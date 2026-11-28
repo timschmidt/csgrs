@@ -612,8 +612,11 @@
     {
       "path": "crates/perf-atlas/Cargo.toml",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "13abe55f3662845f145c0fe25f7782d64ee283b754cac2c785f234715de7172e"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "13abe55f3662845f145c0fe25f7782d64ee283b754cac2c785f234715de7172e",
+      "review_base_revision": "45afed576",
+      "reviewed_sha256": "613dae10c4910404f7672b10059a8d2ee68a9f5848744e69e658ec9fbfb4cf52",
+      "generated_scope": "Package manifest. Linux target dependencies supply stack probing, serde_json is a test dependency."
     },
     {
       "path": "crates/perf-atlas/src/lib.rs",

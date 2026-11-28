@@ -7,7 +7,7 @@
 //! perf-atlas/1 schema.
 //!
 //! One initial call estimates a fixed batch size; subsequent batches are not extended
-//! until they reach the target. Only the initial result is checked through Outcome.
+//! until they reach the target. Timing mode checks the initial result through Outcome.
 //! Fresh input objects are built outside each timed batch by default, but factories
 //! may share state or caches; no cache reset or input-equivalence proof is provided.
 //! Reuse mode retains one separate input for the repeated batches after the probe.
@@ -70,6 +70,7 @@ pub struct Config {
     pub peak_ceiling: u64,
 }
 
+/// Create the full and quick sampling presets.
 impl Config {
     /// Return report defaults: 2 ms target, seven samples, 250 ms point budget, and 2 s ceiling.
     ///
@@ -121,6 +122,7 @@ pub struct Rng(
     u64,
 );
 
+/// Generate repeatable fixture values from one mutable stream.
 impl Rng {
     /// Start at max(seed,1), making zero and one select the same deterministic stream.
     pub fn new(seed: u64) -> Self {
@@ -201,17 +203,17 @@ impl Rng {
     }
 }
 
-/// Callback-defined initial-probe status used for atlas error marking.
+/// Callback-defined completion status and optional resource description.
 ///
-/// Only the first result of a measurement is inspected; later repeated results are
-/// black-boxed and dropped. Presence-based implementations do not recursively inspect
-/// payloads: Some(Err(...)) and Ok(false) still succeed. Numeric and String results
+/// Timing mode checks its initial probe and drops subsequent batch results. Resource
+/// mode drops its warm-up result and checks the fresh measured result. For Option
+/// and Result the outer variant determines success: Some(Err(...)) and Ok(false) still succeed. Numeric and String results
 /// always succeed, including nonfinite floats. Choose a callback return contract that
 /// actually checks the intended completion condition and preserves needed evidence.
 pub trait Outcome {
-    /// Report whether this callback result satisfies the caller's completion contract; the harness checks only its first probe.
+    /// Report whether this callback result satisfies the caller's completion contract; resource mode checks the measured call after warm-up.
     fn succeeded(&self) -> bool;
-    /// Default to no failure explanation; implementations may provide one for the initial failed probe.
+    /// Supply an optional diagnostic when the inspected callback reports failure.
     fn reason(&self) -> Option<String> {
         None
     }
@@ -233,7 +235,9 @@ pub struct Shape {
     /// Largest stored scalar, in bits (for example numerator plus denominator).
     pub bits: u64,
 }
+/// Aggregate independently reported structural measures.
 impl Shape {
+    /// Take each field’s maximum separately. The maxima may come from different results.
     fn max(self, other: Self) -> Self {
         Self {
             nodes: self.nodes.max(other.nodes),
@@ -244,13 +248,15 @@ impl Shape {
 }
 
 /// A result with a deferred shape reader, so the shape is computed only by
-/// resource atlases and only after the measured call. Wrapping costs one
-/// function pointer, which keeps timed batches unaffected.
+/// resource atlases after the measured call. The wrapper stores a function pointer
+/// alongside the value and moves and drops the value with the wrapper.
 pub struct Shaped<T> {
     /// The operation's own result.
     pub value: T,
+    /// Deferred structural measurement for this result, callable after the heap window.
     shape: fn(&T) -> Option<Shape>,
 }
+/// Attach a deferred shape reader to an owned callback result.
 impl<T> Shaped<T> {
     /// Pair `value` with the function that describes its structure (`None`
     /// for results without one, such as a failed call).
@@ -258,13 +264,17 @@ impl<T> Shaped<T> {
         Self { value, shape }
     }
 }
+/// Delegate completion and diagnostics to the wrapped value and shape to its reader.
 impl<T: Outcome> Outcome for Shaped<T> {
+    /// Forward the wrapped value’s completion decision.
     fn succeeded(&self) -> bool {
         self.value.succeeded()
     }
+    /// Forward the wrapped value’s optional diagnostic.
     fn reason(&self) -> Option<String> {
         self.value.reason()
     }
+    /// Invoke the supplied reader on the current wrapped value.
     fn shape(&self) -> Option<Shape> {
         (self.shape)(&self.value)
     }
@@ -292,12 +302,14 @@ fn short(text: String) -> String {
     }
     format!("{}…", &text[..end])
 }
+/// Treat presence as callback success.
 impl<T> Outcome for Option<T> {
     /// Accept Some without inspecting the contained value; None reports failure.
     fn succeeded(&self) -> bool {
         self.is_some()
     }
 }
+/// Preserve the outer result status and render a bounded prefix of an error message.
 impl<T, E: std::fmt::Debug> Outcome for Result<T, E> {
     /// Accept Ok without inspecting its payload; Err reports failure.
     fn succeeded(&self) -> bool {
@@ -308,6 +320,7 @@ impl<T, E: std::fmt::Debug> Outcome for Result<T, E> {
         self.as_ref().err().map(|e| short(format!("{e:?}")))
     }
 }
+/// Use the Boolean as the caller’s completion decision.
 impl Outcome for bool {
     /// Use the Boolean value itself as the status.
     fn succeeded(&self) -> bool {
@@ -316,7 +329,9 @@ impl Outcome for bool {
 }
 /// Implement unconditional Outcome success for the listed scalar/string/unit types, without validating their values.
 macro_rules! always_succeeds {
-    ($($t:ty),*) => {$(impl Outcome for $t {
+    ($($t:ty),*) => {$(
+        /// Accept a completed callback returning this value.
+        impl Outcome for $t {
         /// Always accept this value without validation, including nonfinite floats where applicable.
         fn succeeded(&self) -> bool { true }
     })*};
@@ -339,6 +354,7 @@ always_succeeds!(
     f64,
     String
 );
+/// Combine the completion, diagnostic and shape of two callback results.
 impl<A: Outcome, B: Outcome> Outcome for (A, B) {
     /// Require both tuple members to succeed, short-circuiting before the second when the first fails.
     fn succeeded(&self) -> bool {
@@ -348,10 +364,12 @@ impl<A: Outcome, B: Outcome> Outcome for (A, B) {
     fn reason(&self) -> Option<String> {
         self.0.reason().or_else(|| self.1.reason())
     }
+    /// Take componentwise maxima across all available child shapes.
     fn shape(&self) -> Option<Shape> {
         combine([self.0.shape(), self.1.shape()])
     }
 }
+/// Inspect individual elements for failures and aggregate the shapes they report.
 impl<T: Outcome> Outcome for Vec<T> {
     /// Require every element to succeed, stopping at the first failure; the empty vector succeeds.
     fn succeeded(&self) -> bool {
@@ -361,11 +379,12 @@ impl<T: Outcome> Outcome for Vec<T> {
     fn reason(&self) -> Option<String> {
         self.iter().find_map(Outcome::reason)
     }
+    /// Take componentwise maxima across all available child shapes.
     fn shape(&self) -> Option<Shape> {
         combine(self.iter().map(Outcome::shape))
     }
 }
-// Largest of each field over the parts that report a shape.
+/// Take independent field maxima, returning None when every part lacks a shape.
 fn combine(shapes: impl IntoIterator<Item = Option<Shape>>) -> Option<Shape> {
     shapes.into_iter().flatten().reduce(Shape::max)
 }
@@ -387,28 +406,38 @@ struct Point {
     max_ns: f64,
     /// Calls per repeated batch, not total calls; one for initial-only records and zero when skipped/panicked.
     iterations: u64,
-    /// One of ok, single, error, ceiling, predicted, or skipped for emitted records; Default is empty.
+    /// Measurement or sampling status, including memory-ceiling for resource series.
     status: &'static str,
-    /// Initial Outcome reason or truncated unwind description when retained; absent for ceiling/skipped records.
+    /// Callback failure reason or caught panic message when available. Resource stops preserve the reason.
     reason: Option<String>,
+    /// Measurements for a completed resource call, including one that returned a failure.
     resources: Option<Resources>,
 }
 
 /// Resource use of one measured call.
 #[derive(Clone, Debug, Default)]
 struct Resources {
+    /// Outcome of the measured callback before applying any sampling ceiling.
+    succeeded: bool,
+    /// Requested heap usage over the measured call.
     heap: Heap,
-    // Live bytes left after the result is dropped (input still held).
+    /// Net growth across the call and result destruction while the input is still alive.
     residue: u64,
+    /// Page-rounded depth above the empty-call baseline when measurement was available.
     stack: Option<usize>,
+    /// Optional structural description supplied by the measured result.
     shape: Option<Shape>,
+    /// Saturating differences of the registered counters in registration order.
     counters: Vec<u64>,
 }
 
 /// Resource-atlas state shared by every measurement of one atlas.
 struct ResourceState {
+    /// Reusable private stack after successful setup on a supported host.
     probe: Option<stack::Probe>,
+    /// Whether stack setup has been attempted, including an unavailable result.
     probe_ready: bool,
+    /// Report labels and readers sampled on either side of a measured call.
     counters: Vec<(String, fn() -> u64)>,
 }
 
@@ -440,8 +469,9 @@ struct Grid {
     b: Vec<f64>,
     /// Optional per-call nanoseconds for each row/column; ceiling durations remain present.
     ns: Vec<Vec<Option<f64>>>,
-    /// Parallel matrix marking failed probes or caught panics; skipped/ceiling cells are false.
+    /// Parallel matrix marking failed probes or caught panics; skipped and warm-up time-ceiling cells are false.
     errors: Vec<Vec<bool>>,
+    /// Measured resource cells aligned with the axes, including calls that exceeded the heap ceiling.
     resources: Vec<Vec<Option<Resources>>>,
 }
 
@@ -487,6 +517,7 @@ pub struct Atlas {
     started: Instant,
     /// Whether repeated batches share one input; the initial probe always uses a separate input.
     reuse: bool,
+    /// Counter registrations and private-stack setup shared across resource measurements.
     state: ResourceState,
 }
 
@@ -505,7 +536,7 @@ enum Measured {
     ),
     /// Measured peak heap exceeded the ceiling; completed resource record is retained.
     TooLarge(
-        /// Resource record whose status is memory-ceiling.
+        /// Completed record retaining the measured callback status before the series records its stop.
         Point,
     ),
     /// Initial callback completed after the configured single-call ceiling.
@@ -533,10 +564,12 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
     short(format!("panic: {text}"))
 }
 
+/// Collect operation declarations, measure their callbacks and serialize the accumulated report.
 impl Atlas {
     /// Parse process arguments into atlas settings and an optional output path.
     ///
-    /// Recognizes --quick, --out PATH, --filter TEXT, and --seed U64; --bench and
+    /// Recognizes --resources, --counters, --quick, --out PATH, --filter TEXT, and
+    /// --seed U64. The harness flags --bench and
     /// --nocapture are ignored. Unknown arguments panic. Missing option values become
     /// None and an invalid seed falls back to the full/quick default. Repeated options
     /// use their latest parsed value. No report file is opened until finish.
@@ -687,7 +720,9 @@ impl Atlas {
     }
 
     /// One warm-up call (which also enforces the time ceiling), then one
-    /// measured call on a fresh input, on the private stack.
+    /// measured call on a fresh input. A native probe runs both on its private stack
+    /// when available. Inspect the second result and retain its Outcome even when
+    /// peak heap usage stops further sampling.
     fn measure_resources<I, R: Outcome>(
         config: &Config,
         state: &mut ResourceState,
@@ -750,6 +785,7 @@ impl Atlas {
             status: if succeeded { "ok" } else { "error" },
             reason,
             resources: Some(Resources {
+                succeeded,
                 heap,
                 residue,
                 stack,
@@ -758,10 +794,7 @@ impl Atlas {
             }),
         };
         if heap.peak > config.peak_ceiling {
-            Measured::TooLarge(Point {
-                status: "memory-ceiling",
-                ..point
-            })
+            Measured::TooLarge(point)
         } else {
             Measured::Done(point)
         }
@@ -894,8 +927,9 @@ impl Atlas {
     /// external mutable state is not reset. Magnitudes are used in caller order.
     ///
     /// Ordinary failed Outcome probes retain timings and do not stop the series. Their
-    /// finite timings also feed prediction. A ceiling stores the initial duration and
-    /// discards its Outcome status/reason; a panic stores an error and stops. Prediction
+    /// finite timings also feed prediction. A time ceiling stores the initial duration and
+    /// discards its Outcome status/reason. A heap ceiling preserves the measured result
+    /// status. A panic stores an error and stops. Prediction
     /// marks its first omitted point predicted; all subsequent points are skipped. An
     /// empty axis still appends an empty Series. No complete-axis or hard-timeout promise
     /// is made; measurement's setup, reuse, and resource limitations apply.
@@ -937,7 +971,11 @@ impl Atlas {
                 Measured::Done(point) => Point { magnitude, ..point },
                 Measured::TooLarge(point) => {
                     stopped = true;
-                    Point { magnitude, ..point }
+                    Point {
+                        magnitude,
+                        status: "memory-ceiling",
+                        ..point
+                    }
                 }
                 Measured::TooSlow(ns) => {
                     stopped = true;
@@ -1021,7 +1059,11 @@ impl Atlas {
                 ) {
                     Measured::Done(point) => points.push(Point { magnitude, ..point }),
                     Measured::TooLarge(point) => {
-                        points.push(Point { magnitude, ..point });
+                        points.push(Point {
+                            magnitude,
+                            status: "memory-ceiling",
+                            ..point
+                        });
                         hit_ceiling = true;
                         break;
                     }
@@ -1070,7 +1112,8 @@ impl Atlas {
     /// This assumes cost grows in caller axis order and does not validate that assumption.
     ///
     /// Decided/failed probe durations remain present, with error=true only for failed
-    /// probes. A ceiling retains its duration with error=false, even if its probe failed;
+    /// probes, including measured resource calls above the heap ceiling. A warm-up time
+    /// ceiling retains its duration with error=false because its outcome went uninspected;
     /// a caught panic stores None/error=true and discards its message. Skipped cells use
     /// None/error=false. Per-cell reasons, timing spread, and iteration counts are lost.
     /// Factories and clocks inherit measure's limitations, including zero-sample panics;
@@ -1134,7 +1177,7 @@ impl Atlas {
                         stopped = true;
                         blocked[column] = true;
                         row.push(Some(point.median_ns));
-                        failed.push(false);
+                        failed.push(point.status == "error");
                         cells.push(point.resources);
                     }
                     Measured::TooSlow(ns) => {
@@ -1287,9 +1330,9 @@ fn quote(text: &str) -> String {
     out
 }
 
-/// Serialize a series using ordered seven-element point rows.
+/// Serialize a series using ordered eight-element point rows.
 ///
-/// Row order is magnitude, median_ns, min_ns, max_ns, iterations, status, reason.
+/// Row order is magnitude, median_ns, min_ns, max_ns, iterations, status, reason, and optional resources.
 /// Nonfinite numbers and absent reasons become null. Builds per-point strings and
 /// joins them; no schema, status, reason, or timing-consistency validation occurs.
 fn series_json(series: &Series) -> String {
@@ -1317,7 +1360,7 @@ fn series_json(series: &Series) -> String {
     )
 }
 
-/// Serialize grid axes, row-major optional durations, and the Boolean error matrix.
+/// Serialize grid axes and aligned matrices of durations, error flags and resource records.
 ///
 /// None and nonfinite durations both become null. Matrix dimensions are trusted;
 /// no reason/status reconstruction or consistency validation occurs. Intermediate
@@ -1380,6 +1423,7 @@ fn grid_json(grid: &Grid) -> String {
     )
 }
 
+/// Serialize optional per-call metrics, preserving callback success independently of heap usage.
 fn resources_json(resources: Option<&Resources>) -> String {
     let Some(r) = resources else {
         return "null".to_owned();
@@ -1391,7 +1435,8 @@ fn resources_json(resources: Option<&Resources>) -> String {
         )
     });
     format!(
-        "{{\"allocations\":{},\"reallocations\":{},\"allocated\":{},\"peak\":{},\"retained\":{},\"residue\":{},\"stack\":{},\"shape\":{shape},\"counters\":[{}]}}",
+        "{{\"succeeded\":{},\"allocations\":{},\"reallocations\":{},\"allocated\":{},\"peak\":{},\"retained\":{},\"residue\":{},\"stack\":{},\"shape\":{shape},\"counters\":[{}]}}",
+        r.succeeded,
         r.heap.allocations,
         r.heap.reallocations,
         r.heap.allocated,

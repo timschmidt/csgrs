@@ -127,7 +127,8 @@ hit.addEventListener('pointerleave',()=>{ring.style.display='none';hideTip();});
 document.querySelectorAll('svg[data-h]').forEach(svg=>{const d=JSON.parse(svg.dataset.h);const hit=svg.querySelector('.hit');
 hit.addEventListener('pointermove',e=>{const p=local(svg,e);const i=Math.floor((p.x-d.x0)/d.w*d.a.length),j=d.b.length-1-Math.floor((p.y-d.y0)/d.h*d.b.length);
 if(i<0||j<0||i>=d.a.length||j>=d.b.length){hideTip();return;}const v=d.ns[j][i];
-showTip(e,[{value:v==null?'skipped':fmt(v),name:d.e[j]&&d.e[j][i]?'error':VALUE}],d.al+' = '+d.a[i]+', '+d.bl+' = '+d.b[j]);});
+const stop=d.stops&&d.stops[j][i];
+showTip(e,[{value:v==null?(stop?'unmeasured':'skipped'):fmt(v),name:stop||(d.e[j]&&d.e[j][i]?'error':VALUE)}],d.al+' = '+d.a[i]+', '+d.bl+' = '+d.b[j]);});
 hit.addEventListener('pointerleave',hideTip);});
 // Toggle the root theme attribute from its explicit or system-selected initial theme.
 document.getElementById('theme').addEventListener('click',()=>{const r=document.documentElement;const dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;r.dataset.theme=dark?'light':'dark';});
@@ -320,6 +321,32 @@ def why(p):
     return p[6] if len(p) > 6 and p[6] else None
 
 
+def ceiling_outcome(p):
+    """Read the measured outcome at a heap stop. Legacy records may only retain a failure reason."""
+    if len(p) > 7 and p[7] is not None and "succeeded" in p[7]:
+        return p[7]["succeeded"]
+    return False if len(p) > 6 and p[6] is not None else None
+
+
+def failed(p):
+    """Identify recorded failures, including measured failures that stopped sampling."""
+    return p[5] == "error" or (p[5] == "memory-ceiling" and ceiling_outcome(p) is False)
+
+
+def ceiling_label(outcome):
+    """Display a measured success, failure or unavailable historical outcome at a heap stop."""
+    return {True: "ok, memory-ceiling", False: "error, memory-ceiling",
+            None: "memory-ceiling (outcome unrecorded)"}[outcome]
+
+
+def point_label(p):
+    """Describe the sampling status, available callback outcome and optional diagnostic."""
+    label = p[5]
+    if label == "memory-ceiling":
+        label = ceiling_label(ceiling_outcome(p))
+    return label + (": " + why(p) if why(p) else "")
+
+
 def anomalies(points):
     """Find ratio changes among retained successful rows and collect ordinary error/stop statuses.
 
@@ -338,7 +365,7 @@ def anomalies(points):
         if b[1] > 0 and a[1] / b[1] >= VALLEY and c[1] / b[1] >= VALLEY:
             found.append(("valley", min(a[1], c[1]) / b[1], b, a if a[1] <= c[1] else c))
     for p in points:
-        if p[5] == "error":
+        if failed(p):
             found.append(("error", 0, p, p))
         if p[5] in ("ceiling", "predicted", "memory-ceiling"):
             found.append(("ceiling", 0, p, p))
@@ -373,12 +400,12 @@ def line_chart(op, series, xlabel, slots):
         var = f"--series-{slot + 1}"
         shape = SHAPES[slot % 4]
         pts = [p for p in s["points"] if p[1] is not None]
-        good = [p for p in pts if p[5] != "error"]
+        good = [p for p in pts if not failed(p)]
         if len(good) > 1:
             d = "M" + "L".join(f"{xs(p[0]):.1f},{ys(p[1]):.1f}" for p in good)
             out.append(f'<path d="{d}" fill="none" stroke="var({var})" stroke-width="2" stroke-linejoin="round"/>')
         for p in pts:
-            out.append(marker(shape, xs(p[0]), ys(p[1]), var, hollow=p[5] == "error"))
+            out.append(marker(shape, xs(p[0]), ys(p[1]), var, hollow=failed(p)))
             if p[5] == "ceiling":
                 out.append(f'<text class="note" x="{xs(p[0]) + 6:.1f}" y="{ys(p[1]) - 6:.1f}">ceiling</text>')
         if good:
@@ -386,7 +413,7 @@ def line_chart(op, series, xlabel, slots):
         by_x = {p[0]: p for p in s["points"]}
         data["series"].append({"name": s["kind"], "c": var,
                                "ys": [sig(by_x[x][1]) if x in by_x else None for x in xvals],
-                               "st": [(by_x[x][5] + (": " + why(by_x[x]) if why(by_x[x]) else "")) if x in by_x else None for x in xvals]})
+                               "st": [point_label(by_x[x]) if x in by_x else None for x in xvals]})
         for kind, ratio, a, b in anomalies(s["points"]):
             if kind == "cliff":
                 notes.append((ratio, xs(b[0]), ys(b[1])))
@@ -448,8 +475,8 @@ def fuzz_chart(op, series, xlabel):
         for i, p in enumerate(group):
             jitter = (i / max(len(group) - 1, 1) - 0.5) * spacing if len(group) > 1 else 0
             x, y = xs(m) + jitter, ys(p[1])
-            out.append(marker("circle", x, y, "--series-1", hollow=p[5] == "error", size=4))
-            label = ("error: " + (why(p) or "failed")) if p[5] == "error" else ("ceiling" if p[5] == "ceiling" else "")
+            out.append(marker("circle", x, y, "--series-1", hollow=failed(p), size=4))
+            label = point_label(p) if p[5] in ("error", "ceiling", "memory-ceiling") else ""
             pdata.append([round(x, 1), round(y, 1), sig(p[1]), fmt_mag(m), label])
     med = []
     for m in mags:
@@ -475,7 +502,7 @@ def heatmap(op, grid):
 
     Rows increase upward. Colour classes use the count of RAMP entries, not their
     stored colour strings; CSS reverses the palette in dark mode. Hover data rounds
-    durations, and the data table separately omits error flags."""
+    durations, and resource tables can also show heap stops."""
     a, b, ns = grid["a"], grid["b"], grid["ns"]
     errors = grid.get("errors") or [[False] * len(a) for _ in b]
     vals = [v for row in ns for v in row if v is not None]
@@ -485,7 +512,7 @@ def heatmap(op, grid):
     span = (hi - lo) or 1.0
     cw, ch = PW / len(a), PH / len(b)
     hdata = {"al": grid["a_label"], "bl": grid["b_label"], "a": [fmt_mag(x) for x in a], "b": [fmt_mag(y) for y in b],
-             "ns": [[sig(v) for v in row] for row in ns], "e": errors, "x0": ML, "y0": MT, "w": PW, "h": PH}
+             "ns": [[sig(v) for v in row] for row in ns], "e": errors, "stops": grid.get("stops"), "x0": ML, "y0": MT, "w": PW, "h": PH}
     out = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="{esc(op["name"])}: {esc(grid["kind"])} grid" '
            f'data-h="{esc(json.dumps(hdata, separators=(",", ":")))}">']
     for j, y in enumerate(b):
@@ -531,7 +558,7 @@ def table(op):
     hover's last-row selection. They show formatted median/status, not min/max or
     iteration counts; a missing-duration error omits its reason. Fuzz tables aggregate
     all measured durations, including errors/ceilings, without their statuses. Grid
-    tables show durations and omit error flags. These summaries are not raw-data exports."""
+    tables include outcome labels for projected heap stops. These summaries are not raw-data exports."""
     parts = []
     if op["series"]:
         mags = sorted(set(p[0] for s in op["series"] for p in s["points"] if p[0] is not None))
@@ -541,7 +568,7 @@ def table(op):
             cells = []
             for s in op["series"]:
                 p = next((p for p in s["points"] if p[0] == m), None)
-                text = "—" if p is None else (p[5] if p[1] is None else fmt_ns(p[1]) + ("" if p[5] in ("ok", "single") else f" ({p[5]}{': ' + why(p) if why(p) else ''})"))
+                text = "—" if p is None else (p[5] if p[1] is None else fmt_ns(p[1]) + ("" if p[5] in ("ok", "single") else f" ({point_label(p)})"))
                 cells.append(f"<td>{esc(text)}</td>")
             rows.append(f"<tr><td>{esc(fmt_mag(m))}</td>{''.join(cells)}</tr>")
         parts.append(f"<table><tr><th>{esc(op['magnitude'])}</th>{head}</tr>{''.join(rows)}</table>")
@@ -557,8 +584,17 @@ def table(op):
         parts.append(f"<p>Fuzzed inputs ({esc(f['kind'])})</p><table><tr><th>{esc(op['magnitude'])}</th><th>inputs</th><th>fastest</th><th>median</th><th>slowest</th></tr>{''.join(rows)}</table>")
     for g in op["grids"]:
         head = "".join(f"<th>{esc(fmt_mag(x))}</th>" for x in g["a"])
-        rows = "".join(f"<tr><td>{esc(fmt_mag(y))}</td>" + "".join(f"<td>{esc(fmt_ns(v))}</td>" for v in g["ns"][j]) + "</tr>" for j, y in enumerate(g["b"]))
-        parts.append(f"<p>{esc(g['kind'])}: rows {esc(g['b_label'])}, columns {esc(g['a_label'])}</p><table><tr><th></th>{head}</tr>{rows}</table>")
+        rows = []
+        stops = g.get("stops")
+        for j, y in enumerate(g["b"]):
+            cells = []
+            for i, v in enumerate(g["ns"][j]):
+                text = fmt_ns(v)
+                if stops and stops[j][i]:
+                    text += f" ({stops[j][i]})"
+                cells.append(f"<td>{esc(text)}</td>")
+            rows.append(f"<tr><td>{esc(fmt_mag(y))}</td>{''.join(cells)}</tr>")
+        parts.append(f"<p>{esc(g['kind'])}: rows {esc(g['b_label'])}, columns {esc(g['a_label'])}</p><table><tr><th></th>{head}</tr>{''.join(rows)}</table>")
     return f'<details><summary>Data table</summary><div class="tbl">{"".join(parts)}</div></details>'
 
 
@@ -710,6 +746,7 @@ host and toolchain; allocator and stack figures depend on both.</p>"""
 def project(doc, read):
     """Copy of `doc` with each point's value slot replaced by one measure."""
     def value(r):
+        """Select a metric, preserving absence and mapping zero to the log-axis display floor."""
         if not r:
             return None
         v = read(r)
@@ -718,12 +755,13 @@ def project(doc, read):
         return ZERO if v == 0 else float(v)
 
     def points(series):
+        """Project the plotted value while retaining its sampling and outcome evidence."""
         out = []
         for p in series["points"]:
             r = p[7] if len(p) > 7 else None
             v = value(r)
             status = p[5] if v is not None or p[5] != "ok" else "unmeasured"
-            out.append([p[0], v, v, v, p[4], status, p[6] if len(p) > 6 else None])
+            out.append([p[0], v, v, v, p[4], status, p[6] if len(p) > 6 else None, r])
         return {"kind": series["kind"], "points": out}
 
     copy = dict(doc)
@@ -732,7 +770,10 @@ def project(doc, read):
         grids = []
         for g in op["grids"]:
             cells = g.get("resources") or [[None] * len(g["a"]) for _ in g["b"]]
-            grids.append(dict(g, ns=[[value(c) for c in row] for row in cells]))
+            limit = doc["settings"]["peak_ceiling_bytes"]
+            statuses = [[ceiling_label(c.get("succeeded")) if c and c["peak"] > limit else ""
+                         for c in row] for row in cells]
+            grids.append(dict(g, ns=[[value(c) for c in row] for row in cells], stops=statuses))
         copy["operations"].append(dict(op, series=[points(x) for x in op["series"]],
                                        fuzz=[points(x) for x in op["fuzz"]], grids=grids))
     return copy

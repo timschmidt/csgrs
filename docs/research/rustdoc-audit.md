@@ -30060,6 +30060,41 @@ The wire format stores the status in a positional series record. The corrected
 assertion checks the success status in that record and independently checks
 both the callback count and absent stack depth.
 
+## Callback outcomes above the atlas heap ceiling (28 November 2026)
+
+The P37 measurement witness on 45afed576 used a Boolean callback with a
+4,096-byte allocation and a 1,024-byte peak ceiling. The callback returned
+false and its serialized grid error flag was false. The old heap-stop series
+and fuzz status also lost that outcome when there was no diagnostic string.
+A new resource-object field records the actual measured outcome before the
+sampler applies its stopping rule. Inspection runs once. A true and a false
+callback with the same allocation now exercise sweep, fuzz and grid, including
+the skipped successor and fuzz stopping rule.
+
+| File | Reviewed scope | Evidence |
+| --- | --- | --- |
+| `crates/perf-atlas/tests/ceiling_outcome.rs` | Entire integration fixture, allocator, callback and test. Reads public JSON with a dev dependency on serde_json. | The original grid assertion failed. Identical workloads with opposite outcomes now retain distinct evidence in every sampling mode. |
+| `scripts/perf-atlas/test_ceiling_outcome.py` | Entire chart fixture, both methods and their current and historical cases. | Four initial projection cases failed before repair. Both tests pass, including the strict peak threshold, missing grid cells, and reasonless historical input. |
+| `crates/perf-atlas/Cargo.toml` | Entire current package manifest including Linux measurement dependencies, test-only parser and updated description. | Locked compilation, tests, Clippy and private-doc builds. |
+
+The review also covers the changed Outcome/Shape implementations and
+always_succeeds macro, resource record fields, measurement/collection paths,
+point serialization and renderer projections. Eight-element series rows retain
+the sampling stop. Resource figures include callback failures, and grid errors
+preserve failures even when the peak also stops further sampling. The renderer
+shows the two facts on the same point and marks historical heap stops with
+missing outcome evidence. The complete current driver and renderer reviews
+remain pending. The lockfile review is limited to the affected package entry.
+
+All ten perf-atlas tests and its allocator doctest pass. The public ceiling
+regression also passes in release. Both Python tests pass. The renderer emits
+a timing index and eleven metric pages plus an index for an older resource
+report. Native and WASI private-doc builds pass with warnings denied. Native
+rendered docs include the new field and all sixteen macro-emitted Outcome impl
+descriptions. All-target Clippy, the downstream Hyperreal atlas example build,
+workspace formatting, and diff checks pass. The original failures are recorded
+under /tmp/csgrs-atlas-ceiling/.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

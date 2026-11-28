@@ -171,7 +171,12 @@ How it works, and why it costs production code nothing:
   registers its dispatch-trace event total when built with `dispatch-trace`
   (as `run.sh` does with `--all-features`).
 - **Ceilings.** A call over the time ceiling, or whose peak heap exceeds 4 GiB
-  (1 GiB in `--quick`), ends its series like a timing ceiling.
+  (1 GiB in `--quick`), triggers the sampling stop for that mode. A measured
+  resource record includes the Boolean `succeeded` from the callback. Series
+  and fuzz rows keep the `memory-ceiling` status, and a failed measured grid
+  cell sets its error flag even above the ceiling. Older heap-stop records
+  may lack the callback outcome. The renderer labels those as unrecorded
+  unless a saved reason identifies the failure.
 
 Heap and stack figures depend on the host's allocator, toolchain and
 optimization settings. Compare resource reports only when they come from the

@@ -1,5 +1,17 @@
 # Migrations
 
+## Performance atlas resource outcomes (2026-11-28)
+
+Resource objects in `perf-atlas/1` now include a Boolean `succeeded` reporting
+the measured callback's outcome. A series or fuzz row can have status
+`memory-ceiling` with either outcome. Consumers that count completed work
+should read the new field and handle older records where it is absent. In an
+older series or fuzz row, a recorded failure reason establishes failure.
+A reasonless historical heap stop has an unknown outcome. Grid readers should
+also account for older writers that emitted a false error flag for every heap
+stop. Compare the recorded peak with the report's peak ceiling to identify
+these historical cells.
+
 ## Hyperreal product-sum dimensions (2026-11-28)
 
 `Real::sum_products` now returns `Problem::DimensionMismatch` for unequal
