@@ -700,7 +700,7 @@ MEASURES = [
 
 RESOURCE_INTRO = """<p>{what} of one warm call per point, on a freshly built input, for each operation swept across input kinds,
 magnitudes and fuzzed inputs. Heap figures come from a counting global allocator installed only in the atlas binaries; the stack
-high-water mark comes from running each call on a private stack whose touched pages are counted (to within one page); tree
+depth estimates the page-rounded extent of the deepest resident private-stack page above the empty-call baseline. Tree
 measures come from operations that report the structure of their results. Zero values are drawn at the bottom of the axis and
 printed as 0. A <b>cliff</b> is a rise of at least {cliff:.0f}× between adjacent magnitudes; a <b>valley</b> is a point at least
 {valley:.0f}× smaller than both neighbours. Hollow markers are calls that returned an error. These are single observations on one

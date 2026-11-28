@@ -153,8 +153,9 @@ How it works, and why it costs production code nothing:
 - **Stack.** Each measured call runs on a private stack: an anonymous mapping
   with a guard page, entered through `psm::on_stack`, reset with
   `MADV_DONTNEED` before the call and inspected with `mincore` afterwards.
-  The deepest touched page, refined to its first nonzero word, gives the
-  high-water mark within one page (4 KiB). Transparent huge pages are disabled
+  The deepest resident page gives a page-rounded extent. The reported depth
+  subtracts the extent of an empty calibration call. A failed reset or
+  residency query leaves the point’s stack depth unavailable. Transparent huge pages are disabled
   on the mapping. The private stack reserves 1 GiB of address space, so calls
   far deeper than an ordinary 8 MiB thread stack can still be measured; a call
   beyond that hits the guard page and ends the run. Stack depth is measured

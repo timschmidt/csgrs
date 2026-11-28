@@ -633,14 +633,20 @@
     {
       "path": "crates/perf-atlas/src/stack.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "e64faf541ecae4e6f5b1cb3efd689096b041f61231b63bac0e9b0162eea6e3ac"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "e64faf541ecae4e6f5b1cb3efd689096b041f61231b63bac0e9b0162eea6e3ac",
+      "review_base_revision": "7a54952b1",
+      "reviewed_sha256": "0cd72071afd7ca6301010c2a95f513a0bc1f7642440adae5834838f9d1cb6c22",
+      "generated_scope": "Native tests executed, WASI test configuration compiled. Generated test harness and TLS expansion review remains open."
     },
     {
       "path": "crates/perf-atlas/tests/resources.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "4c62c39dce52bde3e4e12f4a71d13492ee0b7c3117f7f79b4236ab93ae3c58c6"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "4c62c39dce52bde3e4e12f4a71d13492ee0b7c3117f7f79b4236ab93ae3c58c6",
+      "review_base_revision": "7a54952b1",
+      "reviewed_sha256": "830a7f4c08c84dc51928ad919ddbcd28cd1db8583cad1376487337d418a67df1",
+      "generated_scope": "Native tests executed, WASI test configuration compiled. Generated test harness and TLS expansion review remains open."
     },
     {
       "path": "docs/MIGRATIONS.md",

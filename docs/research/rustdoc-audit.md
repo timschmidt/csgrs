@@ -30024,6 +30024,42 @@ All-target perf-atlas Clippy passes with warnings denied, and the all-feature
 Hyperreal atlas example compiles. Review of the larger atlas driver and README
 covers the affected measurement and description only.
 
+## Performance atlas private stack (28 November 2026)
+
+The incoming stack probe rounded an arbitrary public reserve to a page count
+and multiplied back to bytes unchecked. At 7a54952b1, the maximum usize
+reserve panicked in a checked build. A real failed reset also contaminated a
+new reading. With the lowest usable page locked, an empty callback reported
+1,040,200 bytes. The callback returned its expected value in both the old and
+new reset test. On this Linux host the lock succeeded in debug and release.
+
+Checked size rounding now declines unrepresentable reservations. Probe creation
+checks the requested huge-page policy and reserves the residency buffer while
+the mapping has a cleanup owner. A failed reset still runs the callback once
+on its private stack and suppresses the depth. Unlocking the page restores a
+valid reading on the next call. The probe takes the start of the lowest
+resident page as the extent boundary and subtracts its empty-call calibration.
+This removes the word scan through stack contents. The zero-filled-page fixture
+measured 1,040,384 bytes under the old word refinement and 1,044,480 bytes with
+the page-boundary definition. Historical byte-refined values and current
+page-rounded estimates therefore have different granularity. Stack overflow
+can terminate the process. The metric depends on page residency at query time.
+
+| File | Current authored review | Evidence |
+| --- | --- | --- |
+| `crates/perf-atlas/src/stack.rs` | Reviewed native and fallback types, fields and methods, mapping lifetime, reset/query failures, panic transport and all native regression fixtures. | Three native regressions pass in both debug and release. Private docs render both Linux and WASI configurations. |
+| `crates/perf-atlas/tests/resources.rs` | Reviewed allocator and mutex statics, event reader, recursion helper, report-field parser, thread-local cache, and all three integration tests. Unsupported hosts exercise shallow ordinary-thread calls and null depths. | Linux tests retain the 1,024-frame recursion witness. The maximum-reserve case checks warm and measured calls, successful serialized status and null depth. WASI test targets compile. Generated harness and TLS expansion review remains open. |
+
+All nine native tests and the allocator doctest pass. Perf-atlas Clippy passes
+for all targets and features, and the Hyperreal atlas example compiles with all
+features. The updated renderer generated its index and eleven resource pages.
+The stack explanation renders on the depth page. WASI evidence is limited to
+compilation and rendered private docs. No aarch64 execution is claimed.
+The first draft of the public fallback fixture looked for a named status field.
+The wire format stores the status in a positional series record. The corrected
+assertion checks the success status in that record and independently checks
+both the callback count and absent stack depth.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
