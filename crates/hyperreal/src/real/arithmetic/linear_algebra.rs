@@ -1,55 +1,94 @@
-/// Certified floating filter for repeated affine 2D determinant signs.
+/// Reusable floating proof of the sign of `(b - a) x (c - a)`.
 ///
-/// Construction succeeds only when the fixed points have exact dyadic `f64`
-/// views and their direction is normal or zero. Each query is independently
-/// range checked and certified against the same conservative roundoff bound as
-/// [`Real::certified_affine_det2_sign`]. An inconclusive query returns `None`,
-/// preserving the caller's exact fallback.
+/// Stores the exact binary64 anchor and the rounded direction from two fixed
+/// points. The direction rounding is included in the determinant filter's bound;
+/// the stored direction is not an exact replacement for `b - a`. Positive means
+/// that `c` lies to the left of the directed supporting line. Queries return only
+/// certified positive/negative signs; zero, insufficient separation and unsafe
+/// floating ranges return `None` for a caller-supplied fallback.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct AffineDet2Filter {
+    /// Exact binary64 first endpoint of the fixed directed line.
     a: [f64; 2],
+    /// Rounded `b - a`, with each component normal or zero; its error is covered by the query bound.
     direction: [f64; 2],
 }
 
-/// Certified floating filters for both orientations of a segment pair.
+/// Retained endpoints for testing both directed supports of a segment pair.
 ///
-/// All four endpoints are converted to exact dyadic `f64` views once. The two
-/// direction-specific queries remain lazy, so a caller can retain an early
-/// separation exit without reloading the same scalar views.
+/// Conversion is shared, while each direction is formed only when its corresponding
+/// query method is called. This allows segment consumers to stop after one
+/// separating pair of signs. The carrier alone neither decides segment intersection
+/// nor clips to either segment; all returned signs concern supporting lines.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct AffineDet2PairFilter {
+    /// First directed pair in start/end order; raw construction does not validate its floats.
     first: [[f64; 2]; 2],
+    /// Second directed pair in start/end order; raw construction does not validate its floats.
     second: [[f64; 2]; 2],
 }
 
-/// Exact word-sized filter for repeated affine 2D determinant signs.
+/// Checked integer proof of `(b - a) x (c - a)` for rational points.
 ///
-/// The fixed points are compiled into homogeneous integer line coefficients.
-/// Each exact-rational query point is converted to a homogeneous integer
-/// triple without GCD work, then evaluated with checked `i128` arithmetic.
-/// Values that do not fit return `None` for the arbitrary-precision fallback.
+/// The fixed homogeneous endpoints are crossed into line coefficients; positive
+/// homogeneous weights preserve the affine determinant sign. Unlike the floating
+/// filter, checked integer evaluation can also certify zero. Overflow or an
+/// unavailable rational representation returns `None`, even when a reduced or
+/// arbitrary-precision calculation could succeed. No GCD reduction is performed
+/// by the homogeneous assembly itself; rational accessors may canonicalize input.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct AffineDet2ExactWordFilter {
+    /// Cross product of the two positive-weight homogeneous endpoints, in x/y/weight coefficient order.
     line: [i128; 3],
 }
 
-/// Exact word-sized homogeneous representation of a reusable 2D query point.
+/// Reusable exact homogeneous coordinates for checked 2D line queries.
 ///
-/// Retaining the query avoids repeating exact-rational numerator and
-/// denominator conversion when several fixed lines classify the same point.
-/// Construction and evaluation are checked; unsupported values return `None`
-/// to preserve the caller's arbitrary-precision fallback.
+/// For `x = nx/dx` and `y = ny/dy`, stores `[nx*dy, ny*dx, dx*dy]`
+/// with positive weight. Retention avoids repeated rational extraction across
+/// several lines, but does not guarantee that their dot products fit `i128`.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct AffineDet2ExactWordQuery {
+    /// Exact `[x*weight, y*weight, weight]` with positive weight; no primitive-coordinate approximation.
     point: [i128; 3],
 }
 
+/// Prepare checked integer coordinates reusable across homogeneous line filters.
 impl AffineDet2ExactWordQuery {
-    /// Construct a checked homogeneous query from exact-rational coordinates.
+    /// Extract exact rational coordinates and form their positive-weight integer triple.
+    ///
+    /// Requires each unsigned numerator magnitude and denominator to fit positive
+    /// `i128`, followed by checked cross-denominator products. Thus even the otherwise
+    /// representable signed numerator `i128::MIN` is declined. Returns `None` on any
+    /// ineligible value or overflowing intermediate; no normalization rescue is tried.
     #[inline]
     pub fn from_reals(point: [&Real; 2]) -> Option<Self> {
         Some(Self {
@@ -58,11 +97,14 @@ impl AffineDet2ExactWordQuery {
     }
 }
 
+/// Build a checked homogeneous line and evaluate exact signs while every intermediate fits `i128`.
 impl AffineDet2ExactWordFilter {
-    /// Construct a checked word-sized line filter from exact-rational points.
+    /// Cross two exact-rational homogeneous endpoints using checked `i128` operations.
     ///
-    /// Each point may use unrelated coordinate denominators. Values that do
-    /// not fit the homogeneous `i128` representation return `None`.
+    /// Unrelated coordinate denominators are multiplied rather than reduced to their
+    /// LCM. Returns `None` for unavailable exact-rational views, failed magnitude
+    /// conversion, or any overflowing product/subtraction. Coincident endpoints may
+    /// produce a zero coefficient vector; construction does not require a proper line.
     #[inline]
     pub fn from_reals(a: [&Real; 2], b: [&Real; 2]) -> Option<Self> {
         let [ax, ay, aw] = Real::exact_rational_homogeneous_point2_i128(a)?;
@@ -75,13 +117,21 @@ impl AffineDet2ExactWordFilter {
         })
     }
 
-    /// Try to decide the exact determinant sign for query point `c`.
+    /// Convert `c` to a checked homogeneous query, then evaluate its exact orientation.
+    ///
+    /// Returns positive, negative or zero when all conversion and dot-product steps
+    /// fit. `None` combines representation and width failures and leaves fallback to
+    /// the caller; it is not a geometric classification.
     #[inline]
     pub fn sign(&self, c: [&Real; 2]) -> Option<RealSign> {
         self.sign_query(&AffineDet2ExactWordQuery::from_reals(c)?)
     }
 
-    /// Try to decide the exact determinant sign for a retained query point.
+    /// Evaluate the retained integer line at a reusable homogeneous point.
+    ///
+    /// Checks three products, then the x-plus-y and final weight additions in that
+    /// order. Returns the exact sign, including zero, or `None` if any intermediate
+    /// overflows, even if later cancellation would make the final value fit.
     #[inline]
     pub fn sign_query(&self, query: &AffineDet2ExactWordQuery) -> Option<RealSign> {
         let [cx, cy, cw] = query.point;
@@ -97,15 +147,26 @@ impl AffineDet2ExactWordFilter {
     }
 }
 
+/// Prepare one directed line and query nonzero orientations without building exact determinant expressions.
 impl AffineDet2Filter {
-    /// Construct a reusable determinant filter from exact-dyadic real points.
+    /// Convert `a`, then `b`, through exact dyadic scalar views and prepare their direction.
+    ///
+    /// Returns `None` if any coordinate lacks that representation or if a direction
+    /// component is subnormal or nonfinite. Coincident endpoints are accepted, but
+    /// their queries cannot certify a nonzero orientation. Conversion can warm caches;
+    /// this method does not evaluate an arbitrary symbolic coordinate to a float.
     #[inline]
     pub fn from_reals(a: [&Real; 2], b: [&Real; 2]) -> Option<Self> {
         let [ax, ay, bx, by] = Real::exact_dyadic_f64([a[0], a[1], b[0], b[1]])?;
         Self::from_f64([ax, ay], [bx, by])
     }
 
-    /// Construct a determinant filter directly from exact binary64 points.
+    /// Prepare a directed line from coordinates adopted as exact binary64 values.
+    ///
+    /// When these floats stand for other exact geometry, the caller must establish
+    /// lossless conversion; rounded display coordinates do not qualify. Checks the
+    /// two rounded differences for normal-or-zero range, returning `None` otherwise.
+    /// It does not validate a nondegenerate line or retain the second endpoint.
     #[inline]
     pub fn from_f64(a: [f64; 2], b: [f64; 2]) -> Option<Self> {
         let direction = [b[0] - a[0], b[1] - a[1]];
@@ -117,7 +178,11 @@ impl AffineDet2Filter {
         Some(Self { a, direction })
     }
 
-    /// Try to certify the determinant sign for query point `c`.
+    /// Certify the orientation of an exactly binary64-representable query `c`.
+    ///
+    /// Converts both coordinates in order, then applies the retained-direction error
+    /// bound. Returns `None` for unavailable exact views, unsafe arithmetic or a
+    /// determinant not separated from zero; it never returns `Some(RealSign::Zero)`.
     #[inline]
     pub fn sign(&self, c: [&Real; 2]) -> Option<RealSign> {
         let [cx, cy] = Real::exact_dyadic_f64(c)?;
@@ -128,7 +193,12 @@ impl AffineDet2Filter {
         )
     }
 
-    /// Try to certify two exact-dyadic binary64 query points.
+    /// Certify two orientations in input order against this directed supporting line.
+    ///
+    /// Every supplied coordinate must be the exact binary64 value intended by the
+    /// caller, or a proved lossless view of its source. Each query is independently
+    /// range checked and returns positive/negative or `None`; failure of the first
+    /// does not suppress the second. No source-conversion proof is checked here.
     #[inline]
     pub fn signs_exact_dyadic_f64(
         &self,
@@ -149,8 +219,13 @@ impl AffineDet2Filter {
     }
 }
 
+/// Retain two endpoint pairs and independently filter their two orientation directions.
 impl AffineDet2PairFilter {
-    /// Construct both determinant directions from exact-dyadic real points.
+    /// Retain four points after lossless exact-dyadic conversion in argument order.
+    ///
+    /// Returns `None` on the first unavailable scalar view. Direction arithmetic and
+    /// degeneracy are not checked during construction, so successful preparation does
+    /// not imply that either subsequent orientation query will succeed.
     #[inline]
     pub fn from_reals(
         first_start: [&Real; 2],
@@ -174,54 +249,88 @@ impl AffineDet2PairFilter {
         })
     }
 
-    /// Construct both determinant directions from exact binary64 points.
+    /// Copy two directed pairs without validation or conversion.
+    ///
+    /// To certify source geometry, callers must supply exact binary64 coordinates or
+    /// proved lossless views. Even NaN and infinity can be stored; query range checks
+    /// can decline the affected orientations. This constructor is not an input
+    /// validator, a source-fidelity check or a nondegeneracy certificate.
     #[inline]
     pub const fn from_f64(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> Self {
         Self { first, second }
     }
 
-    /// Orient both endpoints of the second pair against the first pair.
+    /// Orient the second start and end against the directed first support.
+    ///
+    /// Forms that support's direction once. An unsafe direction returns `(None, None)`;
+    /// otherwise the two endpoint queries independently return a certified nonzero
+    /// sign or `None`, in start/end order. Collinearity remains inconclusive here.
     #[inline]
     pub fn first_signs(&self) -> (Option<RealSign>, Option<RealSign>) {
         Real::certified_affine_det2_signs_f64(self.first[0], self.first[1], self.second)
     }
 
-    /// Orient both endpoints of the first pair against the second pair.
+    /// Orient the first start and end against the directed second support.
+    ///
+    /// Forms that support's direction once. An unsafe direction returns `(None, None)`;
+    /// otherwise the two endpoint queries independently return a certified nonzero
+    /// sign or `None`, in start/end order. Collinearity remains inconclusive here.
     #[inline]
     pub fn second_signs(&self) -> (Option<RealSign>, Option<RealSign>) {
         Real::certified_affine_det2_signs_f64(self.second[0], self.second[1], self.first)
     }
 }
 
-/// Certified floating filter for repeated affine 3D determinant signs.
+/// Reusable floating sign proof for `det(a - d, b - d, c - d)`.
 ///
-/// The three fixed points are converted once from exact dyadic `Real` values.
-/// Query points remain range checked, and uncertain determinants still return
-/// `None` for exact fallback.
+/// Retains three exact binary64 points and translates them by each query `d`.
+/// For `a=(0,0,0)`, `b=(1,0,0)`, `c=(0,1,0)`, positive query z gives a
+/// negative sign. Range-checked arithmetic and an absolute error bound certify
+/// only nonzero signs; coplanarity and unresolved cases return `None`.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct AffineDet3Filter {
+    /// Exact binary64 coordinates of the first fixed point, preserving argument order.
     a: [f64; 3],
+    /// Exact binary64 coordinates of the second fixed point, preserving argument order.
     b: [f64; 3],
+    /// Exact binary64 coordinates of the third fixed point, preserving argument order.
     c: [f64; 3],
 }
 
-/// Exact word-sized filter for repeated affine 3D determinant signs.
+/// Checked rational counterpart of the translated 3D orientation filter.
 ///
-/// Three fixed exact-rational points are compiled into homogeneous integer
-/// plane coefficients. Query evaluation uses checked `i128` arithmetic and
-/// returns `None` whenever conversion or an operation would overflow.
+/// Stores signed homogeneous cofactors for `det(a - d, b - d, c - d)`;
+/// positive endpoint/query weights preserve that sign. Checked dot products can
+/// prove zero as well as either nonzero sign. The representation has fixed stored
+/// size, but conversion may inspect arbitrary-precision rational inputs.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct AffineDet3ExactWordFilter {
+    /// Last-row cofactors of the fixed homogeneous rows, in x/y/z/weight order with signs minus/plus/minus/plus.
     plane: [i128; 4],
 }
 
+/// Prepare homogeneous plane cofactors and query their exact signs with checked integer arithmetic.
 impl AffineDet3ExactWordFilter {
-    /// Construct a checked word-sized plane filter from exact-rational points.
+    /// Convert three rational points and form their four signed 3-by-3 minors.
     ///
-    /// Each point may use unrelated coordinate denominators. Values that do
-    /// not fit the homogeneous `i128` representation return `None`.
+    /// Coordinate denominators are multiplied without LCM reduction in this helper.
+    /// Returns `None` on unavailable rational views, magnitude conversion failure or
+    /// any overflowing homogeneous product, determinant intermediate or cofactor
+    /// negation. A collinear triple is not rejected merely for being degenerate.
     #[inline]
     pub fn from_reals(a: [&Real; 3], b: [&Real; 3], c: [&Real; 3]) -> Option<Self> {
         let [ax, ay, az, aw] = Real::exact_rational_homogeneous_point3_i128(a)?;
@@ -259,7 +368,11 @@ impl AffineDet3ExactWordFilter {
         })
     }
 
-    /// Try to decide the exact determinant sign for query point `d`.
+    /// Evaluate the plane cofactors at a positive-weight homogeneous query `d`.
+    ///
+    /// Returns the exact sign of `det(a - d, b - d, c - d)`, including zero,
+    /// when query conversion and each ordered dot-product multiply/add fit `i128`.
+    /// Otherwise returns `None`; cancellation does not rescue an earlier overflow.
     #[inline]
     pub fn sign(&self, d: [&Real; 3]) -> Option<RealSign> {
         let point = Real::exact_rational_homogeneous_point3_i128(d)?;
@@ -275,8 +388,13 @@ impl AffineDet3ExactWordFilter {
     }
 }
 
+/// Retain three exact dyadic points and filter their translated 3D determinant queries.
 impl AffineDet3Filter {
-    /// Construct a reusable determinant filter from exact-dyadic real points.
+    /// Convert the nine coordinates in point order through lossless exact-dyadic views.
+    ///
+    /// Returns `None` if any conversion is unavailable. Performs no determinant,
+    /// collinearity or range check on subsequent translated arithmetic; degenerate
+    /// triples can be prepared successfully.
     #[inline]
     pub fn from_reals(a: [&Real; 3], b: [&Real; 3], c: [&Real; 3]) -> Option<Self> {
         let [ax, ay, az, bx, by, bz, cx, cy, cz] = Real::exact_dyadic_f64([
@@ -289,7 +407,11 @@ impl AffineDet3Filter {
         })
     }
 
-    /// Try to certify the determinant sign for query point `d`.
+    /// Certify `det(a - d, b - d, c - d)` after exact-dyadic conversion of `d`.
+    ///
+    /// Returns positive/negative only when the translated determinant exceeds its
+    /// rounding bound. Conversion failure, rejected arithmetic ranges and zero or
+    /// insufficiently separated determinants all return `None`, without fallback.
     #[inline]
     pub fn sign(&self, d: [&Real; 3]) -> Option<RealSign> {
         let [dx, dy, dz] = Real::exact_dyadic_f64(d)?;
@@ -297,20 +419,31 @@ impl AffineDet3Filter {
     }
 }
 
-/// Certified floating filter for repeated signs of a three-variable linear
-/// form with one constant coefficient.
+/// Reusable sign proof for `a*x + b*y + c*z + d` with exact dyadic inputs.
 ///
-/// Fixed coefficients are converted once from exact dyadic `Real` values.
-/// Query coordinates remain independently range checked, and uncertain
-/// results return `None` for the caller's exact fallback.
+/// Stores four lossless binary64 coefficients. Each query converts its three
+/// coordinates and uses normal-or-zero arithmetic with a conservative absolute
+/// rounding bound. Only separated nonzero signs are returned. No nonzero-normal
+/// requirement is imposed, so this carrier need not describe a proper plane.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct LinearForm3Filter {
+    /// Exact binary64 coefficients `[a, b, c, d]`, with `d` the affine constant.
     coefficients: [f64; 4],
 }
 
+/// Prepare exact dyadic coefficients and filter affine linear-form queries.
 impl LinearForm3Filter {
-    /// Construct a reusable filter from exact-dyadic coefficients.
+    /// Retain four coefficients after exact-dyadic conversion in array order.
+    ///
+    /// Returns `None` for any unavailable exact binary64 view. Zero coefficients and
+    /// the all-zero form are accepted; query arithmetic is checked only on use.
     #[inline]
     pub fn from_reals(coefficients: [&Real; 4]) -> Option<Self> {
         Some(Self {
@@ -318,7 +451,11 @@ impl LinearForm3Filter {
         })
     }
 
-    /// Try to certify the linear-form sign for an exact-dyadic query point.
+    /// Certify the affine form at a three-coordinate exact-dyadic query.
+    ///
+    /// Returns `None` for failed lossless conversion, unsafe arithmetic or a value
+    /// not separated from zero by the error bound. Never returns a zero sign and
+    /// does not perform exact fallback or choose a predicate policy.
     #[inline]
     pub fn sign(&self, point: [&Real; 3]) -> Option<RealSign> {
         let point = Real::exact_dyadic_f64(point)?;
@@ -326,49 +463,94 @@ impl LinearForm3Filter {
     }
 }
 
-/// Certified floating filter for repeated signs of a homogeneous
-/// four-variable linear form with exact-rational coefficients and queries.
+/// Reusable floating sign proof for a rational homogeneous four-term dot product.
 ///
-/// Each retained value satisfies the uniform conversion-error bound used by
-/// the filter. Uncertain results return `None` for the caller's exact fallback.
+/// Stores approximated coefficients scaled by one positive power of two. Rational
+/// conversion error remains bounded; the sign kernel accounts for conversion and
+/// arithmetic error, including an absolute underflow floor. The floats are not
+/// exact coefficients or an authoritative replacement for the rational form.
+/// Queries certify nonzero signs or return `None`, including at exact zero.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct RationalLinearForm4Filter {
+    /// Approximate coefficients sharing a positive power-of-two normalization and the relative conversion bound.
     coefficients: [f64; 4],
 }
 
-/// Certified floating approximation of a reusable exact-rational homogeneous
-/// point query.
+/// Reusable bounded approximation of four rational homogeneous coordinates.
 ///
-/// Retaining the query avoids repeating arbitrary-precision-to-`f64`
-/// conversion when the same point is classified against several fixed linear
-/// forms. A filter that cannot certify a sign still returns `None` for the
-/// caller's exact fallback.
+/// All four lanes share one positive power-of-two normalization; each nonzero
+/// lane remains normal after preparation. The fourth lane is a weight, not
+/// implicitly one: homogeneous sign evaluation uses its supplied sign, while
+/// affine intersection enclosure divides by it. Zero and negative weights can
+/// be constructed. Zero weights do not represent finite affine points; negative
+/// weights do.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct RationalLinearForm4Query {
+    /// Normalized approximate `[x, y, z, w]` lanes; the common positive scale is not retained separately.
     values: [f64; 4],
 }
 
-/// Certified floating intervals for a reusable exact-rational 3D point.
+/// Reusable enclosing midpoint/radius pairs for three exact coordinates.
 ///
-/// Each coordinate is retained as a finite midpoint and absolute radius, so
-/// the same 48 bytes provide outward bounds and repeated projected-predicate
-/// inputs. Uncertain predicates still return `None` for their exact fallback.
+/// Rational construction obtains certified bounds from each rational; the explicit
+/// enclosure constructor can also accept another caller-certified source. Each
+/// coordinate retains a finite midpoint and nonnegative radius whose reconstructed
+/// bounds are finite. These six binary64 fields occupy 48 bytes on the supported
+/// host, but neither retain the exact point nor prove its source identity.
+/// Projection consumers use the bounds as filters and retain their own exact
+/// fallback; accepting an enclosure does not certify its caller-supplied origin.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct RationalPoint3Query {
+    /// Finite coordinate midpoints; a point enclosure retains its exact binary64 endpoint.
     values: [f64; 3],
+    /// Nonnegative absolute radii enlarged as needed so finite `values ± errors` enclose the supplied bounds.
     errors: [f64; 3],
 }
 
+/// Private outward-rounded interval arithmetic for a filtered segment-plane ratio.
+///
+/// Inputs must already enclose their intended values; this type stores no proof
+/// or source. Constructors validate their numeric bounds, but multiplication and
+/// reciprocal only check finiteness before outward rounding: a returned bound
+/// can therefore be infinite. `Clone`/`Copy` duplicate the endpoint pair without
+/// validation, allocation or refinement. This is a narrow binary64 filter helper,
+/// not the authoritative exact interval representation.
 #[derive(Clone, Copy)]
 struct CertifiedF64Interval {
+    /// Inclusive lower enclosure endpoint, potentially negative infinity after outward rounding.
     lower: f64,
+    /// Inclusive upper enclosure endpoint, potentially positive infinity after outward rounding.
     upper: f64,
 }
 
+/// Propagate conservative binary64 enclosures through the affine crossing formula.
 impl CertifiedF64Interval {
+    /// Enclose a finite center with a finite nonnegative certified absolute error.
+    ///
+    /// Zero error produces a point interval; positive error rounds both endpoints
+    /// outward by one step. Returns `None` for invalid input or nonfinite expanded
+    /// endpoints. It checks the shape of the bound, not the truth of the error proof.
     #[inline]
     fn from_value_and_error(value: f64, error: f64) -> Option<Self> {
         if !value.is_finite() || !error.is_finite() || error < 0.0 {
@@ -385,6 +567,12 @@ impl CertifiedF64Interval {
         (lower.is_finite() && upper.is_finite()).then_some(Self { lower, upper })
     }
 
+    /// Apply the prepared rational lane's conservative 32-epsilon relative radius.
+    ///
+    /// The caller must have established the rational conversion and normalization
+    /// bound, including that a zero approximation denotes exact zero. Zero then maps
+    /// to `[0, 0]`; a nonzero lane requires a normal absolute radius and finite
+    /// outward endpoints, otherwise returns `None`. No source rational is rechecked.
     #[inline]
     fn from_normalized_rational_approximation(value: f64) -> Option<Self> {
         if value == 0.0 {
@@ -400,6 +588,7 @@ impl CertifiedF64Interval {
         Self::from_value_and_error(value, error)
     }
 
+    /// Reverse and negate endpoints to enclose the additive inverse, without rounding or validation.
     #[inline]
     fn negated(self) -> Self {
         Self {
@@ -408,6 +597,10 @@ impl CertifiedF64Interval {
         }
     }
 
+    /// Enclose the sum by adding matching bounds and rounding outward one step.
+    ///
+    /// Returns `None` unless both resulting endpoints are finite, including after the
+    /// outward steps. Assumes each input is an ordered enclosure of its source.
     #[inline]
     fn add(self, other: Self) -> Option<Self> {
         let lower = (self.lower + other.lower).next_down();
@@ -415,6 +608,11 @@ impl CertifiedF64Interval {
         (lower.is_finite() && upper.is_finite()).then_some(Self { lower, upper })
     }
 
+    /// Enclose a product using the extrema of all four endpoint products.
+    ///
+    /// Returns `None` if a rounded endpoint product is nonfinite. Extrema are then
+    /// rounded outward, without a second finiteness check; multiplying a point at
+    /// `f64::MAX` by one can therefore return an infinite upper bound.
     #[inline]
     fn multiply(self, other: Self) -> Option<Self> {
         let values = [
@@ -434,6 +632,11 @@ impl CertifiedF64Interval {
         Some(Self { lower, upper })
     }
 
+    /// Enclose the reciprocal of an interval strictly separated from zero.
+    ///
+    /// Rejects a closed interval containing zero and nonfinite rounded endpoint
+    /// reciprocals. Sorts the two reciprocal values and rounds outward; the final
+    /// outward endpoints are not checked again for finiteness.
     #[inline]
     fn reciprocal(self) -> Option<Self> {
         if self.lower <= 0.0 && self.upper >= 0.0 {
@@ -452,29 +655,42 @@ impl CertifiedF64Interval {
         })
     }
 
+    /// Enclose a quotient by reciprocating the divisor, then multiplying.
+    ///
+    /// Returns `None` whenever either helper declines. Inherits their enclosure
+    /// preconditions and possibility of an infinite endpoint after outward rounding.
     #[inline]
     fn divide(self, other: Self) -> Option<Self> {
         self.multiply(other.reciprocal()?)
     }
 
+    /// Test whether the lower bound is above zero, proving the entire enclosed value positive.
     #[inline]
     const fn is_strictly_positive(self) -> bool {
         self.lower > 0.0
     }
 
+    /// Test whether the upper bound is below zero, proving the entire enclosed value negative.
     #[inline]
     const fn is_strictly_negative(self) -> bool {
         self.upper < 0.0
     }
 
+    /// Expose `[lower, upper]` as stored, without a finiteness or source-validity check.
     #[inline]
     const fn into_bounds(self) -> [f64; 2] {
         [self.lower, self.upper]
     }
 }
 
+/// Build compact enclosing coordinates and project them for repeated line-side tests.
 impl RationalPoint3Query {
-    /// Construct a reusable query from exact-rational coordinates.
+    /// Obtain three outward rational enclosures, then retain enclosing midpoint/radius pairs.
+    ///
+    /// Returns `None` if any rational lacks a finite binary64 enclosure or if compact
+    /// midpoint/radius reconstruction cannot cover the bounds with finite endpoints.
+    /// Conversions occur in axis order; success preserves enclosure, not exact scalar
+    /// coordinates in the carrier.
     #[inline]
     pub fn from_rationals(point: [&Rational; 3]) -> Option<Self> {
         let mut enclosures = [[0.0; 2]; 3];
@@ -484,14 +700,15 @@ impl RationalPoint3Query {
         Self::from_certified_enclosures(enclosures)
     }
 
-    /// Construct a reusable query from certified outward binary64
-    /// enclosures of exact-rational coordinates.
+    /// Retain bounds that the caller has already certified for the intended exact point.
     ///
-    /// Each `[lower, upper]` pair must enclose its exact coordinate. Invalid,
-    /// non-finite, or unrepresentable interval widths return `None`, preserving
-    /// the caller's exact fallback.
+    /// Checks finite ordered endpoint pairs and that midpoint/radius reconstruction
+    /// covers each pair with finite bounds. Equal endpoints use radius zero; other
+    /// pairs enlarge the radius by one outward binary64 step. Subnormal widths can
+    /// be admitted. Returns `None` on reversed/nonfinite bounds, overflowing span or
+    /// failed reconstruction. This method has no exact source argument and cannot
+    /// verify that the supplied intervals enclose the caller's geometry.
     #[inline]
-    #[doc(hidden)]
     pub fn from_certified_enclosures(point: [[f64; 2]; 3]) -> Option<Self> {
         let mut values = [0.0; 3];
         let mut errors = [0.0; 3];
@@ -526,15 +743,25 @@ impl RationalPoint3Query {
         Some(Self { values, errors })
     }
 
-    /// Return retained finite certified bounds for one coordinate.
+    /// Return the finite retained lower and upper bounds of coordinate `axis`.
+    ///
+    /// They may be wider than the supplied pair because of compact midpoint/radius
+    /// storage. Source certification remains the constructor caller's obligation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `axis >= 3`; this accessor uses ordinary array indexing.
     #[inline]
-    #[doc(hidden)]
     pub fn certified_enclosure(&self, axis: usize) -> [f64; 2] {
         let value = self.values[axis];
         let error = self.errors[axis];
         [value - error, value + error]
     }
 
+    /// Copy midpoint and radius lanes in the requested ordered projection.
+    ///
+    /// Returns `None` for an out-of-range or repeated axis. No new interval arithmetic
+    /// or exact-source validation occurs; reversing axes reverses the coordinate order.
     fn projection(&self, axes: [usize; 2]) -> Option<([f64; 2], [f64; 2])> {
         let [first, second] = axes;
         if first >= 3 || second >= 3 || first == second {
@@ -547,19 +774,42 @@ impl RationalPoint3Query {
     }
 }
 
-/// Certified floating filter for repeated exact-rational point queries
-/// against one fixed 2D line.
+/// Reusable orientation filter for a directed 2D line with enclosing endpoints.
+///
+/// Coordinates and errors come from exact-rational conversions or projected
+/// certified point enclosures. Queries certify the sign of
+/// `(to - from) x (point - from)`, with positive meaning left of the directed
+/// support, or return `None`. Zero is never certified by this floating filter.
+/// The projection axes are not stored: callers must use the same ordered axes
+/// for endpoint preparation and every projected query. Construction does not
+/// check that the endpoints define a nondegenerate line.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct RationalLine2Filter {
+    /// Finite midpoint coordinates of the directed line start.
     from: [f64; 2],
+    /// Certified nonnegative absolute errors of the start coordinates.
     from_errors: [f64; 2],
+    /// Finite midpoint coordinates of the directed line end.
     to: [f64; 2],
+    /// Certified nonnegative absolute errors of the end coordinates.
     to_errors: [f64; 2],
 }
 
+/// Prepare bounded line endpoints and filter individual or paired projected orientations.
 impl RationalLine2Filter {
-    /// Construct a reusable filter from exact-rational `Real` endpoints.
+    /// Convert exact-rational endpoints to finite approximations with absolute error radii.
+    ///
+    /// For each axis, converts `from` then `to`, potentially establishing/reusing
+    /// scalar conversion caches. Exact zero gets zero error; nonzero conversion needs
+    /// a normal 32-epsilon radius. Returns `None` on ineligible representation/range.
+    /// Does not compute or certify the line direction until a query is made.
     #[inline]
     pub fn from_reals(from: [&Real; 2], to: [&Real; 2]) -> Option<Self> {
         let mut from_values = [0.0; 2];
@@ -580,7 +830,11 @@ impl RationalLine2Filter {
         })
     }
 
-    /// Construct a reusable filter by projecting two rational 3D queries.
+    /// Copy endpoint bounds in an ordered two-axis projection.
+    ///
+    /// Returns `None` for repeated or out-of-range axes. The carrier does not store
+    /// `axes`; all later projected queries must use the same ordered pair. It trusts
+    /// the endpoint enclosure contracts and does not prove nondegeneracy.
     #[inline]
     pub fn from_point3(
         from: &RationalPoint3Query,
@@ -597,7 +851,12 @@ impl RationalLine2Filter {
         })
     }
 
-    /// Try to certify the orientation sign of an exact-rational `Real` query.
+    /// Convert a rational 2D query and filter its orientation against this support.
+    ///
+    /// Coordinates must use the same 2D frame as the retained endpoints. Conversion
+    /// may establish cached views. Propagates endpoint/query error through direction,
+    /// products and subtraction; returns a certified nonzero sign or `None` for any
+    /// conversion, range or separation failure.
     #[inline]
     pub fn sign_reals(&self, point: [&Real; 2]) -> Option<RealSign> {
         let mut values = [0.0; 2];
@@ -617,7 +876,11 @@ impl RationalLine2Filter {
         )
     }
 
-    /// Try to certify a projected orientation using a rational 3D query.
+    /// Filter an enclosed 3D query projected into this line's ordered 2D frame.
+    ///
+    /// The caller must reuse the endpoint preparation's axes; only distinctness and
+    /// range are checked here. Returns `None` for invalid axes, unsafe arithmetic or
+    /// an interval not separated from zero, including exact collinearity.
     #[inline]
     pub fn sign_point3(
         &self,
@@ -635,13 +898,13 @@ impl RationalLine2Filter {
         )
     }
 
-    /// Try to certify two projected query signs against the same line.
+    /// Filter two projected query orientations while forming the line direction once.
     ///
-    /// The line direction and its conservative error are computed once. An
-    /// inconclusive direction or query returns `None` in the corresponding
-    /// slot for the caller's exact fallback.
+    /// The caller must reuse the endpoint preparation's ordered axes. Invalid axes or
+    /// an unrepresentable bounded direction return `[None, None]`. Otherwise each
+    /// query independently returns a nonzero sign or `None`, in input order; one
+    /// inconclusive query does not suppress the other. No exact fallback is executed.
     #[inline]
-    #[doc(hidden)]
     pub fn sign_point3_pair(
         &self,
         points: [&RationalPoint3Query; 2],
@@ -682,8 +945,14 @@ impl RationalLine2Filter {
     }
 }
 
+/// Prepare rational homogeneous or affine points under the shared conversion and normalization bound.
 impl RationalLinearForm4Query {
-    /// Construct a reusable homogeneous query from exact-rational values.
+    /// Approximate four rationals, then normalize them by a common positive power of two.
+    ///
+    /// Returns `None` for nonfinite conversion, a nonzero input rounded to zero or
+    /// subnormal, or a nonzero lane made subnormal/zero by normalization. All-zero
+    /// vectors and arbitrary fourth-lane signs are accepted; this is not projective
+    /// point validation. Conversion may canonicalize or cache rational data.
     #[inline]
     pub fn from_rationals(point: [&Rational; 4]) -> Option<Self> {
         let mut values = [0.0; 4];
@@ -695,7 +964,11 @@ impl RationalLinearForm4Query {
         })
     }
 
-    /// Construct a reusable affine 3D query with exact homogeneous weight one.
+    /// Prepare `[x, y, z, 1]` from three exact rational affine coordinates.
+    ///
+    /// Uses the same conversion and normalization gates as [`Self::from_rationals`].
+    /// The stored weight is the normalized view of exact one and need not equal
+    /// binary64 one; it can be too small relative to another lane, causing `None`.
     #[inline]
     pub fn from_affine_point3(point: [&Rational; 3]) -> Option<Self> {
         let mut values = [0.0; 4];
@@ -709,8 +982,14 @@ impl RationalLinearForm4Query {
     }
 }
 
+/// Prepare a bounded rational form, filter signs and enclose proper affine segment crossings.
 impl RationalLinearForm4Filter {
-    /// Construct a reusable filter from exact-rational coefficients.
+    /// Extract exact-rational coefficients and prepare their normalized approximations.
+    ///
+    /// Returns `None` if any `Real` lacks an exact-rational reference, if its nonzero
+    /// conversion is not finite normal, or if normalization loses a nonzero normal
+    /// lane. The all-zero form is accepted. No symbolic refinement, plane validation
+    /// or exact sign decision is performed during preparation.
     #[inline]
     pub fn from_reals(coefficients: [&Real; 4]) -> Option<Self> {
         let mut values = [0.0; 4];
@@ -724,18 +1003,21 @@ impl RationalLinearForm4Filter {
         })
     }
 
-    /// Return this filter's positive-power-of-two normalized binary64 coefficients.
+    /// Copy the four normalized binary64 coefficient approximations.
     ///
-    /// Conversion error remains governed by the filter proof; these values are
-    /// not exact coefficients.
+    /// One positive power-of-two scale is common to all coefficients. These values
+    /// retain conversion error, whose bound is consumed by this filter's kernels;
+    /// using them as exact model coefficients would change the source contract.
     #[inline]
-    #[doc(hidden)]
     pub fn normalized_coefficients(&self) -> [f64; 4] {
         self.coefficients
     }
 
-    /// Try to certify the homogeneous linear-form sign for an exact-rational
-    /// query.
+    /// Prepare a four-lane rational query and certify its homogeneous dot-product sign.
+    ///
+    /// Returns positive/negative or `None` if preparation fails or the error interval
+    /// contains zero. This evaluates the supplied homogeneous lanes, without dividing
+    /// by their weight or interpreting them as a normalized affine point.
     #[inline]
     pub fn sign_rationals(
         &self,
@@ -744,7 +1026,12 @@ impl RationalLinearForm4Filter {
         self.sign(&RationalLinearForm4Query::from_rationals(point)?)
     }
 
-    /// Try to certify the sign of a reusable rational query.
+    /// Certify the dot product with a reusable normalized rational query.
+    ///
+    /// The independently positive normalization scales preserve the homogeneous sign.
+    /// The shared conversion/rounding bound and underflow floor must separate the
+    /// computed value from zero; otherwise returns `None`. No exact zero proof or
+    /// source identity check is performed.
     #[inline]
     pub fn sign(
         &self,
@@ -756,16 +1043,22 @@ impl RationalLinearForm4Filter {
         )
     }
 
-    /// Certify one coordinate of the proper intersection between an affine
-    /// segment and this exact-rational linear form.
+    /// Enclose one affine coordinate of a segment's proper crossing of this form.
     ///
-    /// The endpoint query scales are removed before the two support values
-    /// are combined, while the coefficient normalization remains common and
-    /// cancels from the ratio. If the floating intervals cannot prove that
-    /// the endpoints lie on opposite sides, or any intermediate range is not
-    /// representable, this returns `None` for the caller's exact fallback.
+    /// The endpoints are interpreted as `[x/w, y/w, z/w]`. Interval division removes
+    /// their separate query scales and weights, including negative weights; the common
+    /// coefficient scale cancels in the final interpolation ratio. Both weights must
+    /// be separated from zero, and the two affine support intervals must prove
+    /// opposite strict signs. This excludes endpoint contact and a segment contained
+    /// in the plane, even when an exact fallback could handle them.
+    ///
+    /// Returns `None` for `axis >= 3`, failed separation or rejected intermediate
+    /// arithmetic. On success `[lower, upper]` encloses that coordinate; it is not an
+    /// exact point, incidence record or source identity. Outward rounding in the
+    /// private interval operations can produce an infinite endpoint, so consumers
+    /// requiring finite bounds must check them. Retain exact sources for reconstruction
+    /// and for any subsequent decision that the enclosure cannot certify.
     #[inline]
-    #[doc(hidden)]
     pub fn segment_intersection_coordinate_enclosure(
         &self,
         first: &RationalLinearForm4Query,
@@ -812,20 +1105,36 @@ impl RationalLinearForm4Filter {
     }
 }
 
-/// Certified floating filter for repeated 2D in-circle predicates.
+/// Reusable floating sign proof for the translated 2D in-circle determinant.
 ///
-/// The three defining points are converted once. Query conversion, range
-/// checks, and the conservative in-circle error bound remain per call.
+/// For query `d`, rows are `[p.x-d.x, p.y-d.y, |p-d|^2]` for `p=a,b,c`.
+/// For a noncollinear counterclockwise triple, positive means strictly inside its
+/// circumcircle; reversing the orientation reverses the sign. Construction does
+/// not validate that a unique circle exists. Range/error checks certify only
+/// nonzero determinant signs; boundary or inconclusive queries return `None`.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct Incircle2Filter {
+    /// Exact binary64 coordinates of the first defining point; order determines orientation.
     a: [f64; 2],
+    /// Exact binary64 coordinates of the second defining point; order determines orientation.
     b: [f64; 2],
+    /// Exact binary64 coordinates of the third defining point; order determines orientation.
     c: [f64; 2],
 }
 
+/// Retain three dyadic points and filter their translated lifted determinant.
 impl Incircle2Filter {
-    /// Construct a reusable filter from three exact-dyadic points.
+    /// Convert the three defining points to exact binary64 coordinates in argument order.
+    ///
+    /// Returns `None` if any exact dyadic view is unavailable. Does not test
+    /// collinearity, circumcircle existence or the range of subsequent arithmetic.
     #[inline]
     pub fn from_reals(
         a: [&Real; 2],
@@ -841,7 +1150,11 @@ impl Incircle2Filter {
         })
     }
 
-    /// Try to certify the in-circle sign for query point `d`.
+    /// Certify the oriented in-circle determinant after lossless conversion of `d`.
+    ///
+    /// Its interpretation as inside/outside requires the defining triple's orientation
+    /// and noncollinearity. Returns positive/negative or `None` for unavailable views,
+    /// unsafe arithmetic or insufficient separation from zero; never certifies zero.
     #[inline]
     pub fn sign(&self, d: [&Real; 2]) -> Option<RealSign> {
         let [dx, dy] = Real::exact_dyadic_f64(d)?;
@@ -849,22 +1162,38 @@ impl Incircle2Filter {
     }
 }
 
-/// Certified floating filter for repeated 3D in-sphere predicates.
+/// Reusable floating sign proof for the translated 3D in-sphere determinant.
 ///
-/// The four defining points are converted once. Each query still passes the
-/// full range checks and conservative in-sphere error bound before a sign can
-/// be returned.
+/// For query `e`, the four rows are `[p-e, |p-e|^2]` for `p=a,b,c,d`.
+/// For a nondegenerate tetrahedron, an interior query has the same sign as
+/// `det(a-d, b-d, c-d)`; reversing defining-point orientation reverses the sign.
+/// Preparation does not validate a unique sphere. Queries return a certified
+/// nonzero determinant sign or `None`, including for an unresolved boundary.
+///
+/// This is a value snapshot, without source ownership, source identity or mutation
+/// tracking. Rebuild it after changing the defining geometry. It carries no
+/// predicate policy, fallback, cancellation token or total-work budget. Conversion
+/// may populate scalar caches; a declined specialization is not a proof of zero or
+/// invalid geometry. Derived `Clone`/`Copy` duplicate the stored numeric fields;
+/// derived `Debug` prints those fields without reconstructing exact source data.
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
 pub struct Insphere3Filter {
+    /// Exact binary64 coordinates of the first defining point; order determines orientation.
     a: [f64; 3],
+    /// Exact binary64 coordinates of the second defining point; order determines orientation.
     b: [f64; 3],
+    /// Exact binary64 coordinates of the third defining point; order determines orientation.
     c: [f64; 3],
+    /// Exact binary64 coordinates of the fourth defining point; order determines orientation.
     d: [f64; 3],
 }
 
+/// Retain four dyadic points and filter their translated lifted determinant.
 impl Insphere3Filter {
-    /// Construct a reusable filter from four exact-dyadic points.
+    /// Convert four defining points to exact binary64 coordinates in argument order.
+    ///
+    /// Returns `None` on any unavailable exact dyadic view. Coplanarity and repeated
+    /// points are not rejected during preparation; query range checks remain deferred.
     #[inline]
     pub fn from_reals(
         a: [&Real; 3],
@@ -883,7 +1212,11 @@ impl Insphere3Filter {
         })
     }
 
-    /// Try to certify the in-sphere sign for query point `e`.
+    /// Certify the oriented in-sphere determinant after exact-dyadic conversion of `e`.
+    ///
+    /// Inside/outside interpretation requires the defining tetrahedron's orientation
+    /// and nondegeneracy. Returns `None` for failed conversion, rejected intermediate
+    /// ranges, zero or insufficient determinant separation; no fallback is performed.
     #[inline]
     pub fn sign(&self, e: [&Real; 3]) -> Option<RealSign> {
         let [ex, ey, ez] = Real::exact_dyadic_f64(e)?;

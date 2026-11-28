@@ -52,7 +52,12 @@ pub(crate) enum FixedGcd<const N: usize> {
     /// shift is the minimum of the original nonzero operands' trailing-zero counts.
     /// The complete represented result fits the original buffer but need not fit a
     /// native word. Raw construction does not enforce these producer invariants.
-    Word { /** Unshifted factor. */ value: u128, /** Power-of-two exponent. */ shift: u32 },
+    Word {
+        /** Unshifted factor. */
+        value: u128,
+        /** Power-of-two exponent. */
+        shift: u32,
+    },
     /// The complete GCD magnitude with any removed binary factor already restored.
     ///
     /// Zero-input exits copy the other operand, including high zero padding and the

@@ -41,7 +41,10 @@ pub(crate) enum Magnitude {
     /// A native unsigned factor, eligible for the checked two-term native path.
     Word(/** The complete factor value, including zero; no sign or denominator is encoded. */ u128),
     /// A four-limb factor consumed by the fixed-buffer path, retaining its storage tag.
-    Wide(/** Base-2^64 magnitude, least significant limb first; all four digits are retained. */ [u64; 4]),
+    Wide(
+        /** Base-2^64 magnitude, least significant limb first; all four digits are retained. */
+        [u64; 4],
+    ),
 }
 
 /// Unreduced signed product descriptor shared by both accumulation schedules.

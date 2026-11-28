@@ -34,6 +34,7 @@ repository rules for later sessions or authorize implementation edits.
 
 | File | Review and change | Remaining validation |
 | --- | --- | --- |
+| `crates/hyperreal/src/real/arithmetic/linear_algebra.rs` (partial) | All 3027 baseline lines read for context; this batch documents only the filter/query carriers and private interval helper at baseline lines 1–893: 104 authored declarations. | Both private-doc modes render every description and expose thirteen previously hidden public carriers. Remaining Real methods/helpers and generated attached-doc coverage stay open; no whole-file completion credit. See retained linear-filter audit. |
 | `crates/hyperreal/src/real/mod.rs`, `real/arithmetic.rs`, `real/immediate_equality_tests.rs` | Every baseline line reviewed (29/41/56); seven descriptions explain module authority/visibility, include assembly, test gates and both independent equality witnesses. | Both private-doc modes and scratch test-body rendering pass; four local and one downstream test executions pass; executable tokens, gates and assertions unchanged. Included descendants/generated tables remain separately in scope. See Real module-boundary audit. |
 | `crates/hyperreal/src/real/arithmetic/facts.rs` | All 1829 baseline lines reviewed; 82 descriptions cover scalar facts, prepared arithmetic, certificates/enclosures and line-carrier adapters. Sixteen existing public methods become visible in Rustdoc. | Both private-doc modes render all descriptions; 57 focused/downstream test and doctest executions pass; public outputs/serialization/traces match baseline. Compact parameter and cyclotomic overflow gaps reproduce, including incorrect zero with arithmetic/debug checks disabled. See scalar-facts audit. |
 | `crates/hyperreal/src/real/arithmetic/mul_div.rs` | All 924 baseline lines reviewed; 43 descriptions cover product/quotient operators, assignments, outputs and rational-prefix iterator reduction. | Both private-doc modes and nineteen tests pass; probe outputs/serialization/traces match baseline. Stale Log10 quotient float cache reproduced in both feature modes; reciprocal-boundary and adapter panics remain open. See multiplication/division/product audit. |
@@ -29262,6 +29263,124 @@ Cargo artifacts reuse the shared nonincremental target. AGENTS.md already mandat
 100% public/private/generated Rustdoc. Authored whole-file review is complete;
 known correctness/resource/cancellation gaps, remaining Real implementation files
 and repository-wide coverage remain open.
+
+## Hyperreal retained linear-filter audit (28 November 2026)
+
+At 575578743, read all 3027 lines of real/arithmetic/linear_algebra.rs. This
+batch completes documentation only for the filter/query carrier prefix at
+baseline lines 1–893. The remaining Real implementation was read as dependency
+context; its documentation and full-file acceptance remain pending. The scalar
+layer owns exact input conversion, homogeneous integer preparation and filtered
+sign/enclosure arithmetic (P1/P3/P4/P5/P6/P10/P37). Missing private declarations,
+hidden public carriers and incomplete sign/precondition/failure claims were the
+acceptance witnesses. Existing filter tests and the relevant Hyperlimit plane,
+Hypercurve segment and Hypermesh deferred-crossing consumers were inspected.
+Those context reads add no other whole-file review credit.
+
+The prefix now documents 104 authored declarations: fourteen types, twenty-eight
+fields, fourteen impls and forty-eight methods. Thirteen types are public filter
+or query carriers; CertifiedF64Interval is private. Eighteen existing doc(hidden)
+attributes are removed from the reviewed carriers/methods without changing Rust
+visibility, signatures, feature gates or runtime behavior. Both ordinary private
+Rustdoc configurations render all 104 complete descriptions and link all thirteen
+public carriers from the crate index. Remaining hidden Real helper methods are
+outside this batch and remain visible only with the extra hidden-item option.
+
+The contracts distinguish binary64 values adopted exactly or obtained through
+lossless conversion from approximate source views. A raw segment-pair constructor
+copies even nonfinite values without validation; query checks can independently
+decline either endpoint. Floating filters only certify nonzero signs. Integer
+filters can prove zero, but any checked intermediate overflow declines even if
+later cancellation could make the final result fit. Their homogeneous conversion
+multiplies coordinate denominators without a local LCM/GCD rescue; extracting
+rational components may still canonicalize. The signed numerator i128::MIN is
+currently declined because its unsigned magnitude is first converted to positive
+i128. None is a specialization decline, not invalidity, zero, no intersection,
+undecidability or typed resource exhaustion.
+
+Orientation formulas and their signs are explicit: the 2D support cross product,
+the translated 3D determinant det(a-d,b-d,c-d), and oriented lifted in-circle/
+in-sphere determinants. Preparation does not establish nondegeneracy or a unique
+circle/sphere. Reusable records retain numeric snapshots, not source ownership,
+identity, mutation detection, policy receipts or exact fallback. Conversion can
+warm scalar caches and inspect arbitrarily large rational inputs; fixed stored
+size does not establish total work, cancellation or memory bounds for preparation.
+
+Rational linear-form queries retain a common positive normalization scale. Their
+homogeneous signs use the supplied weight; segment-crossing enclosure instead
+divides by the weight, including negative weights, to recover affine values.
+Zero-weight queries and unresolved/non-proper crossings decline. Returned bounds
+do not replace an exact constructed point or incidence record. The private
+interval helper rejects nonfinite endpoint products before outward rounding but
+does not repeat that check afterward. A source-copy probe reproduces
+[f64::MAX,f64::MAX] times [1,1] returning [f64::MAX.next_down(), infinity]. This
+is an enclosure-range caveat, not a reproduced incorrect predicate or a claim
+that a public valid-source crossing reaches that boundary. Documentation no longer
+implies that every nonfinite intermediate/result boundary is necessarily rejected.
+
+Projected line carriers do not retain their projection axes. A caller must use
+the same ordered pair for endpoint preparation and queries; merely checking two
+distinct in-range axes does not enforce that correspondence. Explicit point-bound
+construction validates finite ordered enclosure shape and compact reconstruction,
+not that the intervals contain an external source point. The coordinate accessor
+panics for axis >= 3. These caller obligations and the array-index panic are now
+visible in the public docs rather than hidden behind an unconditional certification
+claim.
+
+The source-copy derive expansion was read in full. On the recorded compiler,
+fourteen Clone, fourteen Copy, thirteen Debug and fourteen compiler-generated
+TrivialClone impls account for fifty-five impls and twenty-seven methods. Clone
+copies numeric fields; Debug prints fields in declaration order; the marker impls
+add no arithmetic or validation. Type docs explain those roles. Attached custom
+Rustdoc on generated impls/methods remains an open coverage gap; type-level prose
+and compiler-added doc(hidden) on TrivialClone do not count as completing it.
+
+A baseline/final public probe exercises all thirteen public carriers and compares
+complete output/debug text and dispatch snapshots byte-for-byte. Independent
+expectations cover positive/negative/zero signs, degeneracy, conversion refusal,
+checked overflow, i128::MIN eligibility, raw nonfinite pairs, projected-axis
+mismatch, invalid axes, supplied enclosure containment and accessor panic. The
+proper-crossing witness gives coordinate -1 in both endpoint orders and with
+independent positive/negative homogeneous weights. Invalid-source controls are
+not adopted as exact geometry. A private source-copy probe checks outward overflow,
+zero/negative-error rejection, reciprocal separation, negation and a quotient
+containing one half. These are contract probes, not performance measurements.
+
+Thirty-three focused scalar tests pass in each of no-default-features and
+all-features configurations, retaining all independent exact comparisons,
+randomized case counts, range-boundary witnesses and completion thresholds.
+Five all-feature downstream tests cover oriented-plane evidence, symbolic query
+fallback, the existing rational-plane dispatch-count assertion, segment support
+separation/crossing, and exact lazy-crossing materialization under both STRICT
+and APPROXIMATE_512. Agreement with wrapper paths alone is not treated as an
+independent oracle. Both private doc builds pass with warnings and broken/private
+links denied; all 208 mode/description matches are recorded.
+
+The optional full formatting check exposed two pre-existing inline-field layout
+differences in verified/aggregate.rs and verified/fixed_gcd.rs. Their nearby types
+were re-read and the comments were reformatted without changing their text or
+meaning. The only non-whitespace tokens added are optional trailing commas in
+Magnitude::Wide and FixedGcd::Word. These are documentation-layout corrections
+to already audited types, with no change to functions, proofs, fields or variants.
+Private docs are rebuilt after those final edits in both modes; their field
+comments render. The fixed-512-GCD independent BigUint comparison and four-product
+wide-dyadic fallback fixture each pass in both modes. This brings the focused test
+execution total to seventy-five. No fresh Verus verification is claimed.
+
+Every executable token in linear_algebra.rs is identical to baseline after
+excluding documentation attributes/comments; the remaining Real impl suffix is
+byte-identical. There are no test/assertion/policy changes. cargo fmt --all --
+--check and git diff --check pass. Full workflow/Clippy/benchmark validation remains
+waived by the owner for this docs-only session; no new correctness-completeness,
+performance or resource-completion claim is made.
+
+Reproduction scripts, baseline sources, command/feature logs, public and private
+probe sources/outputs, derive expansion, item/render inventories and compressed
+HTML are under /tmp/csgrs-hyperreal-linear-filters-audit/. Checks use locked offline
+Cargo, two jobs and the shared nonincremental target. Owned scratch executables
+and redundant copied sources are removed after inspection; compact evidence is
+retained. AGENTS.md already mandates 100% public/private/generated documentation.
+The remainder of this file and repository-wide coverage remain open.
 
 ## Next work
 
