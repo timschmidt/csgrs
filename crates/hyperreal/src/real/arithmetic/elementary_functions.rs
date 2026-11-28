@@ -523,10 +523,7 @@ impl Real {
 
     /// The base 2 logarithm of this Real or Problem::NotANumber if this Real is not positive.
     pub fn log2(self) -> Result<Real, Problem> {
-        // Domain check uses structural sign first. Refinement-forced sign
-        // (`best_sign`) is reserved for the case where cheap inspection cannot
-        // decide; rejecting structurally known nonpositive inputs avoids
-        // ~2µs of computable work on the typical hot path.
+        // Consult the bounded sign decision only when structural facts leave the domain unresolved.
         match self.structural_facts().sign {
             Some(RealSign::Positive) => {}
             Some(RealSign::Zero | RealSign::Negative) => {

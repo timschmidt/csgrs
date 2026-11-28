@@ -3014,8 +3014,13 @@ mod tests {
         Real::new(Rational::from_bigint_fraction(n, d).unwrap())
     }
 
+    /// Format a normal-reference fixture with n fractional digits, requiring a known sign.
     fn trunc_str(real: &Real, n: usize) -> String {
-        let neg = real.best_sign() == num::bigint::Sign::Minus;
+        let sign = real
+            .certified_sign_until(-2000)
+            .sign()
+            .expect("normal-reference fixture needs a decided sign");
+        let neg = sign == RealSign::Negative;
         let c = real.fold_ref();
         let bits = -((n as i32) * 3322 / 1000 + 64);
         let appr = c.approx(bits).magnitude().clone();
@@ -5862,6 +5867,7 @@ mod tests {
         assert_eq!(got, expected);
     }
 
+    /// Distinguish a tiny positive difference from zero and preserve inconclusive domain decisions.
     #[test]
     fn unresolved_opaque_sign_is_not_treated_as_exact_zero() {
         use crate::Computable;
@@ -5894,7 +5900,22 @@ mod tests {
 
         let value = Real::irrational_from_computable(opaque_positive);
         assert_eq!(f64::from(value.clone()), 0.0);
-        assert_eq!(value.best_sign(), num::bigint::Sign::NoSign);
+        #[allow(
+            deprecated,
+            reason = "pin the legacy projection during its compatibility release"
+        )]
+        let legacy_sign = value.best_sign();
+        assert_eq!(legacy_sign, num::bigint::Sign::NoSign);
+        assert_eq!(
+            value.certified_sign_until(-2000),
+            CertifiedRealSign::Unknown {
+                min_precision: -2000
+            },
+        );
+        assert_eq!(
+            Real::zero().certified_sign_until(-2000).sign(),
+            Some(RealSign::Zero)
+        );
         assert_eq!(value.clone().sqrt(), Err(Problem::Exhausted));
         assert_eq!(value.clone().inverse(), Err(Problem::UnknownZero));
         assert_eq!(value.clone().cot(), Err(Problem::UnknownZero));
@@ -5908,7 +5929,15 @@ mod tests {
             (Real::one() + value.clone()).acos(),
             Err(Problem::Exhausted)
         );
-        assert_eq!(value.try_atan2(-Real::one()), Err(Problem::Exhausted));
+        assert_eq!(
+            value.clone().try_atan2(-Real::one()),
+            Err(Problem::Exhausted)
+        );
+        // Strict monotonicity of exp proves exp(pi + 2t) - exp(pi + t) > 0 for t = 2^-5000.
+        assert_eq!(
+            value.certified_sign_until(-6144).sign(),
+            Some(RealSign::Positive)
+        );
     }
 
     #[test]

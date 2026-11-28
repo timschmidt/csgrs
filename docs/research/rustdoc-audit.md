@@ -30095,6 +30095,44 @@ descriptions. All-target Clippy, the downstream Hyperreal atlas example build,
 workspace formatting, and diff checks pass. The original failures are recorded
 under /tmp/csgrs-atlas-ceiling/.
 
+## Hyperreal legacy sign projection (28 November 2026)
+
+On b7738cb63 the positive difference exp(pi + 2t) - exp(pi + t), with
+t = 2^-5000, reproduced the documented ambiguity. The old sign projection
+returned NoSign at its fixed refinement floor. The existing domain tests
+preserve their original failure assertions. The expanded regression checks the
+replacement API at the same floor (-2000), where it reports Unknown with that
+floor, and checks exact zero separately. A later -6144 query certifies Positive,
+as follows independently from strict monotonicity of exp.
+
+P3 and P6 require unresolved decisions to remain distinguishable from zero.
+The public migration deprecates best_sign in 0.14 and directs consumers to
+certified_sign_until. Its established return type cannot express Unknown. Its
+compatibility implementation and trace routes are retained during deprecation.
+The remaining in-tree reference formatter now requires a decided sign and the
+mpmath reference corpus passes with its original decimal expectations. A stale
+log2 comment now describes the existing bounded sign decision it actually uses.
+The compatibility assertion is the only Rust call in the implementation and
+test tree that locally permits the deprecated projection. The compile-fail
+doctest independently exercises the caller-visible deprecation diagnostic.
+Before the attribute was added that test failed because the call compiled.
+
+Changed scope is the existing best_sign declaration in
+`crates/hyperreal/src/real/arithmetic/inversion.rs`, the log2 comment, the
+reference formatter and the unresolved-sign fixture in
+`crates/hyperreal/src/real/tests.rs`, plus the changelog and public migration.
+The larger fixture file still requires full authored review. The compatibility
+method continues to conflate zero and unknown when called directly. The
+deprecation is a migration step and does not change mathematical decidability.
+
+The augmented sign fixture and both migration doctests pass with minimal and
+all features. The minimal-feature normal-reference test matches all 28 stored
+1,000-digit cases. The all-feature GMP API classification test and three
+downstream Hyperlimit point-equality tests pass. All-feature Hyperreal library
+and test Clippy, both private-doc builds with warnings denied, workspace
+formatting and diff checks pass. The rendered Real method displays the
+deprecation notice. Before-fix evidence is in /tmp/csgrs-best-sign-migration/.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

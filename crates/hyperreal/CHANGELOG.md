@@ -2,6 +2,12 @@
 
 ## [0.14.0] - Unreleased
 
+### Deprecated
+
+- `Real::best_sign` collapses an unresolved sign to `Sign::NoSign`.
+  Use `Real::certified_sign_until` to preserve both uncertainty and proof route.
+  The legacy method remains available during the 0.14 release.
+
 ### Breaking
 
 - `Real::sum_products` reports unequal slice lengths as the new

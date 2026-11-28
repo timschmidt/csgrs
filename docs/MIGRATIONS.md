@@ -1,5 +1,16 @@
 # Migrations
 
+## Hyperreal sign decisions (2026-11-28)
+
+`Real::best_sign` is deprecated in 0.14. Its `Sign::NoSign` can mean either
+exact zero or an unresolved sign. The method retains its original behavior
+during the compatibility release. Migrate branches that consume a sign to
+`value.certified_sign_until(min_precision)`. Match `CertifiedRealSign::Known`
+to consume a sign and its certificate, and propagate `Unknown` or retry with a
+finer floor. Zero is represented by a known `RealSign::Zero`. The legacy method
+used a floor of -2000 on the computable basis. The certificate-bearing API also
+consults structural evidence, so the two queries can take different paths.
+
 ## Performance atlas resource outcomes (2026-11-28)
 
 Resource objects in `perf-atlas/1` now include a Boolean `succeeded` reporting

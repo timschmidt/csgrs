@@ -62,6 +62,26 @@ impl Real {
     /// decisions. The hard-coded floor is neither a total-work nor memory bound; this
     /// convenience projection carries no uncertainty reason, resource receipt or proof
     /// route.
+    ///
+    /// Use [`Real::certified_sign_until`] to distinguish a proved zero from an
+    /// unresolved query. Keep the certificate when another operation consumes the sign.
+    ///
+    /// ```
+    /// use hyperreal::{CertifiedRealSign, Real, RealSign};
+    /// let decision = Real::zero().certified_sign_until(-2000);
+    /// assert!(matches!(decision, CertifiedRealSign::Known { sign: RealSign::Zero, .. }));
+    /// ```
+    ///
+    /// The compatibility method triggers a diagnostic in code that denies deprecated APIs.
+    ///
+    /// ```compile_fail
+    /// #![deny(deprecated)]
+    /// let _ = hyperreal::Real::zero().best_sign();
+    /// ```
+    #[deprecated(
+        since = "0.14.0",
+        note = "use certified_sign_until and handle Unknown explicitly; best_sign maps an unresolved sign to zero"
+    )]
     pub fn best_sign(&self) -> Sign {
         if !matches!(self.class, Irrational) {
             crate::trace_dispatch!("real", "best_sign", "symbolic-or-rational");
