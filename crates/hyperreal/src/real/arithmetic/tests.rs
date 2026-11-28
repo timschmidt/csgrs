@@ -489,7 +489,7 @@ mod tests {
         assert_eq!(Real::sum_products(&left, &right).unwrap(), expected);
         assert_eq!(
             Real::sum_products(&left[..2], &right[..3]),
-            Err(Problem::ParseError)
+            Err(Problem::DimensionMismatch)
         );
     }
 

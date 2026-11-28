@@ -163,7 +163,7 @@ fn hypot_helpers_match_exact_pythagorean_values() {
 
 #[test]
 /// Compare selected dot/linear/affine entry points with explicit integer expectations.
-/// Check mismatched sum-products lengths return ParseError, ascending-coefficient polynomial evaluation
+/// Check mismatched sum-products lengths return DimensionMismatch, ascending-coefficient polynomial evaluation
 /// at two returns 17, the empty polynomial gives zero, and the rational polynomial gives 17/3.
 /// Agreement between active/convenience variants does not independently prove their algorithms.
 fn public_linear_algebra_helpers_match_expanded_arithmetic() {
@@ -176,7 +176,7 @@ fn public_linear_algebra_helpers_match_expanded_arithmetic() {
     assert_eq!(Real::sum_products(&a, &b).unwrap(), dot4);
     assert_eq!(
         Real::sum_products(&a[..3], &b[..2]),
-        Err(Problem::ParseError)
+        Err(Problem::DimensionMismatch)
     );
     assert_eq!(
         Real::diff_of_products(&a[3], &b[2], &a[1], &b[0]),

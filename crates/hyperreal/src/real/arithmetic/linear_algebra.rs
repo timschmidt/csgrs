@@ -2659,14 +2659,14 @@ impl Real {
 
     /// Return the pairwise product sum for two equally long finite slices.
     ///
-    /// Unequal lengths currently return [`Problem::ParseError`]; no parsing is performed.
+    /// Unequal lengths return [`Problem::DimensionMismatch`] before inspecting values.
     /// Empty slices produce zero. Lengths two through four use fixed-size dot kernels;
     /// longer slices accumulate nonzero terms in input order, without a balanced-tree
     /// or global shared-denominator guarantee. Exact rational/symbolic arithmetic remains
     /// authoritative, but work, coefficient growth and retained memory are unbudgeted.
     pub fn sum_products(left: &[Real], right: &[Real]) -> Result<Real, Problem> {
         if left.len() != right.len() {
-            return Err(Problem::ParseError);
+            return Err(Problem::DimensionMismatch);
         }
 
         match left.len() {

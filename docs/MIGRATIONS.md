@@ -1,5 +1,18 @@
 # Migrations
 
+## Hyperreal product-sum dimensions (2026-11-28)
+
+`Real::sum_products` now returns `Problem::DimensionMismatch` for unequal
+slice lengths, instead of `Problem::ParseError`. Update matches that handled
+this arithmetic shape error as a parsing failure. The new unit variant is
+appended to the existing non-exhaustive `Problem` enum; existing variants
+retain their order.
+
+The shape check still precedes scalar arithmetic. An empty slice paired with
+a nonempty slice is invalid even when every supplied value is zero. Two empty
+slices remain valid and return exact zero; all equal-length sums retain their
+existing behavior. No scalar or geometry serialization format changes.
+
 ## Hyperdynamics affine-noise endpoint remainders (2026-11-27)
 
 `FlowNoiseEvolutionOptions` and `FlowNoiseRequest` have a new `remainder`

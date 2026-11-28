@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- `Real::sum_products` reports unequal slice lengths as the new
+  `Problem::DimensionMismatch`, replacing the unrelated `ParseError` category.
+  Shape admission still precedes arithmetic, and matching empty slices still
+  produce exact zero. See the repository migration notes.
 - With the `serde` feature, `Real::from_json`, `Real::from_bytes`, conversion
   from a CBOR `Value` and the `Deserialize` impl for `Real` now validate the
   decoded value instead of trusting it. Invalid named certificates, an opaque

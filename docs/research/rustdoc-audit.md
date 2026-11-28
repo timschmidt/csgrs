@@ -116,7 +116,8 @@ inventory of every open issue in this ledger.
 | `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 was subsequently repaired across inverse/division routes, subsequent exact multiplication and native replay; see reciprocal/trig audit and reciprocal repair. |
 | `crates/hyperreal/src/simple.rs` | All 2363 baseline lines reviewed, including 95 operator tags, private operands/helpers, parser/evaluator and 29 tests; 160 descriptions document grammar, parameter order, exact folding and resource/failure limits. | Both simple-only/all private docs, 29 unit tests, two CLI tests and four doctests per mode pass; 160 authored descriptions render, including test-copy pages. Source-body probes and expanded executable tokens agree. Twelve derive impls/nine methods reviewed; attached generated-doc coverage remains open. See Simple audit, including two corrected Problem descriptions. |
 | `crates/hyperreal/src/lib.rs` | Entire crate facade, 55 named reexports and feature/module boundaries reviewed; crate guidance and private trace-alias docs explain exact ingress, receipts, feature scope and private/hidden documentation limits. | Both ordinary private builds and an unstable-option hidden build pass; 33/38 doctests, 54/55 external type exports, seven negative visibility controls and token/render checks pass. Child implementation and existing hidden/generated gaps remain separate. See root facade audit. |
-| `crates/hyperreal/src/problem.rs` | Entire error carrier and standard trait adapters reviewed; 20 descriptions cover actual producer categories, unresolved evidence, resource granularity and payload-free behavior. | Both private-doc modes, seven focused test runs, before/after format/equality/producer probes and token/render checks pass. Seven derive impls reviewed; generated custom-doc coverage remains open. See scalar error-category audit. |
+| `crates/hyperreal/src/problem.rs` | Entire error carrier and standard trait adapters reviewed; 21 descriptions now include the appended DimensionMismatch category alongside unresolved evidence, resource granularity and payload-free behavior. | Both private-doc modes and focused producer regressions pass. The seven derive impls were rechecked after adding the sixteenth variant; generated custom-doc coverage remains open. See scalar error-category and product-sum dimension audits. |
+| `crates/hyperreal/tests/product_sum_dimensions.rs` | Entire 67-line authored fixture reviewed: three documented tests cover dimension rejection, exact valid sums and rejection before scalar dispatch. | Minimal/all-feature tests pass; supplemental private Rustdoc renders two/three functions. Original ParseError failure retained. See product-sum dimension repair. |
 | `crates/hyperreal/src/main.rs` | Entire calculator entry point and private answer printer reviewed; three descriptions cover line/error handling, exact saved history, rounded diagnostics and unbounded session resources. | Both simple-only/all private binary docs and the existing recovery integration test pass; seven transcripts per mode and a separate exact-history/rounded-display witness match before/after, as do expanded tokens. See calculator entry-point audit. |
 | `crates/hyperreal/src/dispatch_trace.rs` | Entire authored collector, reports, classifiers, private hashing/scope machinery and fixtures reviewed; 143 descriptions correct mutability, heuristic scope, guard lifecycle and partial overflow effects. | Both trace-only/all private docs and ten tests per mode pass, with two selected consumer trace checks and unchanged source/expanded executable tokens. All authored descriptions render, including supplemental local statics; generated derive/TLS custom-doc gaps remain open. See dispatch collector audit. |
 | `crates/hyperreal/src/trace.rs` | Entire authored feature-selected macro and crate-local alias reviewed; four descriptions cover eager enabled arguments, disabled erasure, scope delegation and visibility. | Both-mode private docs, actual-collector source-copy probes and three all-feature scope/trace tests pass; expanded tokens match in both modes. Alias details also render on the module page because Rustdoc omits a separate re-export description. See Hyperreal trace macro audit. |
@@ -29866,6 +29867,60 @@ Source snapshots, repeatable checks, logs, token/render inventories and rendered
 pages are under /tmp/csgrs-hyperreal-linear-operations-audit/. This closes the
 authored-file review left open by the carrier batch, while generated coverage,
 other files and the previously recorded implementation gaps remain active work.
+
+## Hyperreal product-sum dimension error repair (28 November 2026)
+
+At 99f7cc942, reproduced the error-reporting gap recorded in the linear-operations
+audit: Real::sum_products with lengths zero and one returns ParseError even
+though no text is parsed. The new public regression fails on that original
+revision's behavior, while its valid-sum and dispatch-control tests pass.
+Hyperreal owns shape admission and the Problem carrier (P6); the domain is two
+finite Real slices, with equal length required before any scalar arithmetic.
+Empty or all-zero operands must not conceal a mismatched shape.
+
+Added the unit variant Problem::DimensionMismatch to the end of the existing
+non-exhaustive enum and changed only the mismatched-length return branch. Existing
+variant order and successful arithmetic schedules remain intact. No second error
+type, wrapper, length payload, policy or approximate path was introduced. Public
+API docs, the crate changelog and docs/MIGRATIONS.md explain that callers matching
+ParseError for this case must handle DimensionMismatch instead. Other uses of
+ParseError retain their existing categories; this is not a global arity/error
+taxonomy migration.
+
+Permanent tests in product_sum_dimensions.rs cover all 42 unequal length pairs
+from zero through six using zero values, checking the precise category, public
+diagnostic and absence of a chained cause. Seven matching lengths cover empty,
+singleton, fixed-width and generic schedules against the independent rational
+formula n(n+1)/3, then consume each result in further exact arithmetic. With
+dispatch tracing, mismatched symbolic slices must return the new category without
+changing any dispatch row or rational counter. The two existing unit/public
+assertions were updated to the explicit migrated category; their arithmetic
+assertions and original mismatched inputs remain unchanged.
+
+All 26 final focused test executions pass: the new fixture, the full nine-test
+public_numeric_semantics target and the existing product-sum unit test in both
+feature modes, plus the public CLI error-contract test with all features. The
+earlier post-fix three-test run is retained separately and excluded from that
+count. Hyperlattice's unchanged Problem re-export compiles with all features.
+Hyperreal library/test Clippy passes with warnings denied; private cargo doc
+passes in both modes with warnings and broken/private links denied. Formatting
+and diff checks pass. Full workflow and performance checks remain owner-waived;
+no performance or total-resource claim is made.
+
+Every line of the new fixture was reviewed. Removing only test markers in a
+supplemental copy renders all two/three enabled function descriptions. The new
+Problem variant renders in private Rustdoc. The complete current derive expansion
+was inspected: the same seven impls and three methods copy the category, display
+its spelling and compare discriminants, now including DimensionMismatch. Their
+previously recorded attached-documentation gaps remain open. Unchanged portions
+of Problem retain the earlier whole-file review; the larger existing test files
+receive no new whole-file credit.
+
+Evidence under /tmp/csgrs-dimension-error-fix/ includes baseline sources, the
+failing original fixture/log, final commands and test inventory, rendered test
+functions/error variant and the current derive expansion. This repairs the
+specific diagnostic gap; the broader scalar resource/error granularity issues
+and full repository audit remain active.
 
 ## Next work
 

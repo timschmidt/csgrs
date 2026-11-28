@@ -142,6 +142,14 @@ pub enum Problem {
     /// inconsistent input can instead be rejected as ParseError; richer adapter detail
     /// is not retained in this payload-free category.
     UnknownCertificate,
+    /// Operand dimensions do not satisfy the operation's shape requirement.
+    ///
+    /// Real::sum_products requires equally long slices and reports this before
+    /// inspecting their values. Empty or all-zero operands still have dimensions;
+    /// matching empty slices instead produce the successful zero sum. This is a
+    /// definite input-shape error, not a parse failure or an unresolved predicate.
+    /// The category carries no expected/actual lengths or operand data.
+    DimensionMismatch,
 }
 
 use std::fmt;
