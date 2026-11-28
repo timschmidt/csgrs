@@ -106,7 +106,7 @@ inventory of every open issue in this ledger.
 | `crates/hyperreal/src/real/arithmetic/linear_algebra.rs` (partial) | All 3027 baseline lines read for context; this batch documents only the filter/query carriers and private interval helper at baseline lines 1–893: 104 authored declarations. | Both private-doc modes render every description and expose thirteen previously hidden public carriers. Remaining Real methods/helpers and generated attached-doc coverage stay open; no whole-file completion credit. See retained linear-filter audit. |
 | `crates/hyperreal/src/real/mod.rs`, `real/arithmetic.rs`, `real/immediate_equality_tests.rs` | Every baseline line reviewed (29/41/56); seven descriptions explain module authority/visibility, include assembly, test gates and both independent equality witnesses. | Both private-doc modes and scratch test-body rendering pass; four local and one downstream test executions pass; executable tokens, gates and assertions unchanged. Included descendants/generated tables remain separately in scope. See Real module-boundary audit. |
 | `crates/hyperreal/src/real/arithmetic/facts.rs` | All 1829 baseline lines reviewed; 82 descriptions cover scalar facts, prepared arithmetic, certificates/enclosures and line-carrier adapters. Sixteen existing public methods become visible in Rustdoc. | Both private-doc modes render all descriptions; 57 focused/downstream test and doctest executions pass; public outputs/serialization/traces match baseline. Compact parameter and cyclotomic overflow gaps reproduce, including incorrect zero with arithmetic/debug checks disabled. See scalar-facts audit. |
-| `crates/hyperreal/src/real/arithmetic/mul_div.rs` | All 924 baseline lines reviewed; 43 descriptions cover product/quotient operators, assignments, outputs and rational-prefix iterator reduction. | Both private-doc modes and nineteen tests pass; probe outputs/serialization/traces match baseline. Stale Log10 quotient float cache reproduced in both feature modes; reciprocal-boundary and adapter panics remain open. See multiplication/division/product audit. |
+| `crates/hyperreal/src/real/arithmetic/mul_div.rs` | All 924 baseline lines reviewed; 43 descriptions cover product/quotient operators, assignments, outputs and rational-prefix iterator reduction. | Both private-doc modes and nineteen tests pass; probe outputs/serialization/traces match baseline. Log10 quotient cache defect subsequently fixed with a permanent regression; reciprocal-boundary and adapter panics remain open. See multiplication/division/product audit. |
 | `crates/hyperreal/src/real/arithmetic/add_sub.rs` | All 604 baseline lines reviewed; 61 descriptions cover helpers, arithmetic/assignment traits, outputs, averaging, adaptive sums and root-product preconditions. | Both private-doc modes render all descriptions; nineteen focused/downstream tests pass and probe results/serialization/dispatch counts match baseline. Forty-two nonfinite-float panics characterize an existing P6 gap. See addition/subtraction/sum audit. |
 | `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 still panics through all three reciprocal routes; six reproductions are recorded as an open defect. See reciprocal/trig audit. |
 | `crates/hyperreal/src/simple.rs` | All 2363 baseline lines reviewed, including 95 operator tags, private operands/helpers, parser/evaluator and 29 tests; 160 descriptions document grammar, parameter order, exact folding and resource/failure limits. | Both simple-only/all private docs, 29 unit tests, two CLI tests and four doctests per mode pass; 160 authored descriptions render, including test-copy pages. Source-body probes and expanded executable tokens agree. Twelve derive impls/nine methods reviewed; attached generated-doc coverage remains open. See Simple audit, including two corrected Problem descriptions. |
@@ -29450,6 +29450,57 @@ Cargo, two jobs and the shared nonincremental target. Owned scratch executables
 and redundant copied sources are removed after inspection; compact evidence is
 retained. AGENTS.md already mandates 100% public/private/generated documentation.
 The remainder of this file and repository-wide coverage remain open.
+
+## Base-ten logarithm quotient cache repair (28 November 2026)
+
+After the main merge at a67cb483f, the owner explicitly required permanent
+regression fixtures for repaired defects. The scalar layer owns this P4/P1/P7
+failure: the ln(x)/ln(10) shortcut constructs a new exact basis and scale but
+previously copied the numerator's primitive approximation cache. The original
+ln(5) witness reproduced on merged sources: its quotient had a certified exact
+interval inside (0,1), while its warmed binary64 view was 1.6094379124341003.
+Native replay produced 0.6989700043360187. This was an incorrect cached view,
+not an authorized approximation or a loss of exact geometric source data.
+
+The canonical regression is Real's private test
+log10_ln_quotient_invalidates_numerator_primitive_views in real/tests.rs. Before
+the implementation edit, it failed for the binary32-warmed borrowed quotient:
+1.6094378232955933 lies outside (0,1). The expectation follows independently
+from 1 < 5 < 10 and logarithm monotonicity. Four rational scale/sign pairs,
+four cache histories and three ownership routes exercise forty-eight cases:
+cold/F32/F64/F64-then-F32, borrowed/owned/assignment division, scaled positive
+and negative numerator/denominator forms. Every case checks an exact rational
+enclosure, both primitive view bounds and repeat F64 access; serde-enabled
+cases also replay the exact native object and reconsume its enclosure/view.
+No assertion accepts the old value or relaxes an earlier fixture.
+
+The smallest owning-layer fix initializes an empty primitive cache for the
+Log10 quotient, replacing the inherited cache in the struct-update expression.
+The exact rational scale, Log10 certificate, retained computable expression,
+operand decision order and existing branch-specific cancellation behavior are
+unchanged. This is a correctness repair, not a behavior-preserving refactor or
+an API rename; no migration or performance claim is made. Rustdoc no longer
+states that this branch has the stale-view defect, and the changelog names it.
+Other recorded reciprocal and cyclotomic defects remain open.
+
+After the final implementation/test edits, the regression passes with no default
+features, cached-f32-approx alone, cached-f64-approx alone and all features: 192
+case executions in total, with 48 native replays in the all-feature run. Both
+minimal/all configurations also pass the three existing log2 quotient fixtures
+and the exact base-two/base-ten logarithm round-trip fixture. Hyperlimit's
+exact-normal-form-before-terminal-equality fixture passes downstream. That is
+thirteen test executions; passing this finite corpus does not establish every
+scalar cache path. Scoped all-feature hyperreal Clippy (--lib --tests -D warnings),
+both warnings-denied private-doc builds, formatting and diff checks pass.
+The new test's complete description also renders in a standalone private-doc
+copy with its test gate removed; no whole-file audit credit is added for tests.rs.
+
+Evidence is retained in /tmp/csgrs-log10-cache-fix and the merge directory's
+log10-before.log. The initial draft's two ordinary compile corrections are
+retained separately and are not counted as a failing runtime witness. The actual
+unfixed assertion failure and fixed checks are preserved. The priority queue
+marks only this defect fixed. Remaining incoming-file reviews, all other recorded
+issues, private/generated coverage and the full repository audit stay active.
 
 ## Next work
 

@@ -2926,6 +2926,79 @@ mod tests {
         assert_close(quotient, 5.0_f64.log2(), 1e-12);
     }
 
+    /// Quotient construction must invalidate primitive views of its numerator.
+    /// Since 1 < 5 < 10, log(5)/log(10) lies strictly between zero and one;
+    /// rational scaling supplies independent bounds for both signs. Exercise
+    /// cold, binary32-warm, binary64-warm and mixed views through borrowed,
+    /// owned and assignment division, then reconsume the exact result and,
+    /// when serialization is enabled, its native replay.
+    #[test]
+    fn log10_ln_quotient_invalidates_numerator_primitive_views() {
+        for (numerator_scale, denominator_scale) in [(1_i64, 1_i64), (2, 3), (-1, 1), (1, -1)] {
+            let scale = Rational::fraction(
+                numerator_scale * denominator_scale.signum(),
+                denominator_scale.unsigned_abs(),
+            )
+            .unwrap();
+            let (lower, upper) = if scale.is_positive() {
+                (Rational::zero(), scale)
+            } else {
+                (scale, Rational::zero())
+            };
+            let lower_float = lower.to_f64_lossy().unwrap();
+            let upper_float = upper.to_f64_lossy().unwrap();
+            for warm in 0..4 {
+                for route in 0..3 {
+                    let numerator = Real::from(numerator_scale) * Real::from(5).ln().unwrap();
+                    match warm {
+                        0 => {}
+                        1 => {
+                            numerator.to_f32_lossy().unwrap();
+                        }
+                        2 => {
+                            numerator.to_f64_lossy().unwrap();
+                        }
+                        _ => {
+                            numerator.to_f64_lossy().unwrap();
+                            numerator.to_f32_lossy().unwrap();
+                        }
+                    }
+                    let denominator = Real::from(denominator_scale) * Real::from(10).ln().unwrap();
+                    let quotient = match route {
+                        0 => (&numerator / &denominator).unwrap(),
+                        1 => (numerator / denominator).unwrap(),
+                        _ => {
+                            let mut value = numerator;
+                            value /= denominator;
+                            value
+                        }
+                    };
+                    let [lo, hi] = quotient.certified_rational_interval(-64).unwrap();
+                    assert!(lower < lo && hi < upper);
+                    let narrow = f64::from(quotient.to_f32_lossy().unwrap());
+                    let wide = quotient.to_f64_lossy().unwrap();
+                    assert!(
+                        lower_float < narrow && narrow < upper_float,
+                        "binary32 warm={warm}, route={route}, scales={numerator_scale}/{denominator_scale}: {narrow}"
+                    );
+                    assert!(
+                        lower_float < wide && wide < upper_float,
+                        "binary64 warm={warm}, route={route}, scales={numerator_scale}/{denominator_scale}: {wide}"
+                    );
+                    assert_eq!(quotient.to_f64_lossy(), Some(wide));
+                    #[cfg(feature = "serde")]
+                    {
+                        let replay = Real::from_json(&quotient.to_json()).unwrap();
+                        let [replay_lo, replay_hi] =
+                            replay.certified_rational_interval(-64).unwrap();
+                        assert!(lower < replay_lo && replay_hi < upper);
+                        assert_eq!(replay.to_f64_lossy(), Some(wide));
+                    }
+                }
+            }
+        }
+    }
+
     fn assert_close(value: Real, expected: f64, tolerance: f64) {
         let actual: f64 = value.into();
         let scale = expected.abs().max(1.0);

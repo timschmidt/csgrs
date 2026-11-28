@@ -156,6 +156,11 @@
 
 ### Fixed
 
+- Base-ten logarithm quotients clear the numerator's primitive float cache.
+  Warming `ln(5)` before dividing by `ln(10)` no longer makes the quotient
+  export the numerator's old binary32 or binary64 value. Regression coverage
+  includes scaled and negative logs, all division ownership routes, and replay.
+
 - Interned small rationals (word-sized arithmetic results, unit values and
   the small integer, dyadic and fraction pools) now cache only results that
   live as long as they do. They live for the whole process, and each cached

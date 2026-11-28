@@ -700,8 +700,17 @@
     {
       "id": "log10-primitive-cache",
       "owner": "hyperreal Real division",
-      "status": "reproduced-on-merged-source",
-      "witness": "Warm ln(5), divide by ln(10), compare primitive view to fresh/reloaded quotient and exact interval."
+      "status": "fixed-with-permanent-regression",
+      "witness": "Warm ln(5), divide by ln(10), compare primitive view to fresh/reloaded quotient and exact interval.",
+      "fix_base_revision": "a67cb483f",
+      "regression": "crates/hyperreal/src/real/tests.rs::log10_ln_quotient_invalidates_numerator_primitive_views",
+      "validation_features": [
+        "no-default-features",
+        "cached-f32-approx only",
+        "cached-f64-approx only",
+        "all-features"
+      ],
+      "evidence_directory": "/tmp/csgrs-log10-cache-fix"
     },
     {
       "id": "cyclotomic-order-overflow",

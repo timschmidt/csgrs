@@ -712,11 +712,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
     ///
     /// Most new results clear primitive caches; rational-denominator division retains
     /// the numerator's basis payload. Signals follow individual branches rather than
-    /// a merged operand contract. The base-ten log shortcut currently also copies the
-    /// numerator's primitive cache: after warming `ln(5)`, its quotient by `ln(10)`
-    /// can incorrectly export that old float even though the retained exact quotient
-    /// and certified interval describe `log10(5)`. This is an existing cache defect,
-    /// not a permitted approximation error. The base-two shortcut clears that cache.
+    /// a merged operand contract. Both named logarithm-quotient shortcuts start with
+    /// an empty primitive cache: a cached view of the numerator is not a view of
+    /// the quotient, even when the numerator's exact basis remains shared.
     ///
     /// # Errors and panics
     ///
@@ -1081,7 +1079,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                         rational,
                         class: Log10(r.clone()),
                         computable: Some(computable),
-                        ..self.clone()
+                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                            PrimitiveApproxCache::Empty,
+                        ),
                     });
                 }
                 if s == *rationals::TWO {
@@ -1122,8 +1122,8 @@ impl<T: AsRef<Real>> Div<T> for Real {
     /// Borrow the consumed numerator and divide by `other.as_ref()`.
     ///
     /// Returns the borrowed implementation's typed zero/unknown failures and exact
-    /// retained result. Its branch-specific signal/cache behavior, including the
-    /// base-ten log cache defect, and unchecked reciprocal exponent boundary remain;
+    /// retained result. Its branch-specific signal/cache behavior and unchecked
+    /// reciprocal exponent boundary remain;
     /// ownership adds no validation, resource budget or separate quotient algorithm.
     fn div(self, other: T) -> Self::Output {
         &self / other.as_ref()
