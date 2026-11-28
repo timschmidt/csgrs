@@ -35,6 +35,7 @@ repository rules for later sessions or authorize implementation edits.
 | File | Review and change | Remaining validation |
 | --- | --- | --- |
 | `crates/hyperreal/src/real/mod.rs`, `real/arithmetic.rs`, `real/immediate_equality_tests.rs` | Every baseline line reviewed (29/41/56); seven descriptions explain module authority/visibility, include assembly, test gates and both independent equality witnesses. | Both private-doc modes and scratch test-body rendering pass; four local and one downstream test executions pass; executable tokens, gates and assertions unchanged. Included descendants/generated tables remain separately in scope. See Real module-boundary audit. |
+| `crates/hyperreal/src/real/arithmetic/facts.rs` | All 1829 baseline lines reviewed; 82 descriptions cover scalar facts, prepared arithmetic, certificates/enclosures and line-carrier adapters. Sixteen existing public methods become visible in Rustdoc. | Both private-doc modes render all descriptions; 57 focused/downstream test and doctest executions pass; public outputs/serialization/traces match baseline. Compact parameter and cyclotomic overflow gaps reproduce, including incorrect zero with arithmetic/debug checks disabled. See scalar-facts audit. |
 | `crates/hyperreal/src/real/arithmetic/mul_div.rs` | All 924 baseline lines reviewed; 43 descriptions cover product/quotient operators, assignments, outputs and rational-prefix iterator reduction. | Both private-doc modes and nineteen tests pass; probe outputs/serialization/traces match baseline. Stale Log10 quotient float cache reproduced in both feature modes; reciprocal-boundary and adapter panics remain open. See multiplication/division/product audit. |
 | `crates/hyperreal/src/real/arithmetic/add_sub.rs` | All 604 baseline lines reviewed; 61 descriptions cover helpers, arithmetic/assignment traits, outputs, averaging, adaptive sums and root-product preconditions. | Both private-doc modes render all descriptions; nineteen focused/downstream tests pass and probe results/serialization/dispatch counts match baseline. Forty-two nonfinite-float panics characterize an existing P6 gap. See addition/subtraction/sum audit. |
 | `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 still panics through all three reciprocal routes; six reproductions are recorded as an open defect. See reciprocal/trig audit. |
@@ -29147,6 +29148,120 @@ review is complete; cache/failure/resource gaps, remaining Real implementations 
 repository-wide coverage stay open. Future agents must fix the stale cache at its
 owning shortcut with cold/warm/clone/replay acceptance evidence rather than weakening
 the scalar cache contract or suppressing the reproduction.
+
+## Hyperreal scalar facts and prepared arithmetic audit (28 November 2026)
+
+At 10c205e38, read all 1829 lines of real/arithmetic/facts.rs. The owning scalar
+layer supplies conservative representation facts, optional exact recognition,
+prepared rational/dyadic arithmetic and certificate/enclosure queries; the final
+impls adapt retained line carriers to Real values. P1/P2/P3/P4/P5/P6/P37 govern
+exact meanings, conservative unknowns, proof/cache reuse, honest resource/failure
+claims and documentation. Missing/private descriptions, unchecked adapter
+preconditions, concealed public methods and incomplete cache/cancellation claims
+were the acceptance witnesses. Relevant rational reducers, line planners/materializers,
+computable fact/normalization methods, existing fixtures and consumers were read
+for context. No whole-file credit is added for those other sources.
+
+The file now has 2294 lines and 82 descriptions covering 76 functions/methods and
+six impls. All descriptions render under ordinary private Rustdoc in both feature
+configurations. The nested scaled_integer function has its own source documentation;
+because Rustdoc omits a separate nested-item page, its complete contract is also
+included in interval_from_approximation's rendered description. Sixteen existing
+public methods lose doc(hidden), exposing their documented preconditions and limits
+without changing signatures, visibility, implementation, feature gates or traces.
+There are no local derives or item-producing macros; unchanged trace macros expand
+to calls/erasure. This does not establish repository-wide generated-API coverage.
+
+Facts documentation distinguishes stored zero/unit/rational tests from mathematical
+identity or rationality. Structural/detailed snapshots request no new numerical
+approximation but may reconstruct a named basis, traverse graphs, recognize exact
+structure and update caches. Non-rational-class placeholder flags/storage categories
+are not proofs of irrationality or actual memory use. Unit-interval domain fields
+mean symmetric [-1,1]/(-1,1), and Unknown is not invalidity. Optional normal forms
+require defined input graphs; early opaque-atom cancellation is not import-domain
+validation. Their ordered attempts and existing local counters remain unchanged;
+those counters do not bound all arithmetic, graph comparisons or allocation.
+
+Prepared known_exact/known_dyadic wrappers generally forward rational scales without
+checking Real classes. Caller classification is mandatory: a deliberately invalid
+symbolic-input control produces the scale-only answer, while the checked product-sum
+entry declines it. This control characterizes the precondition and is never adopted
+as geometry. The shared-denominator shortcut rechecks denominator eligibility, not
+Real class. Matrix singularity/zero normalization failures, N=0 panic, dyadic
+precondition panics, signed-product polarity/empty cases and fixed-order structural
+recognizers are now explicit. A successful sparse homogeneous tuple need not prove
+rank, uniqueness or a finite point.
+
+Line adapters operate on infinite supporting lines, not clipped segments. None
+combines input/intermediate width or dyadic ineligibility with parallel/coincident/
+degenerate supports. Wide determinants do not expand native source-coordinate
+eligibility. Exact binary64 inputs retain their binary fractions and nonfinite
+inputs decline. The existing compact materialization gap still reproduces: lines
+(0,0)–(2^100,0) and (2^-100,-1)–(2^-100,1) yield exact point (2^-100,0), but their
+compact first parameter 2^-200 panics at materialization. The wide parameter route
+materializes the correct value. This valid output/consumer gap remains open; it is
+not a precondition violation, proof of no intersection or typed exhaustion.
+
+The previously recorded cyclotomic order-overflow defect was reproduced through
+this public normal-form wrapper on the current executable code. For
+Real::new(Rational::fraction(1_i64, (1_u64 << 62) + 1).unwrap()).sin_pi(),
+exact_rational_normal_form has these observed outcomes:
+
+- Ordinary checked build: panic "attempt to multiply with overflow".
+- Dev build with arithmetic overflow checks disabled but debug assertions enabled:
+  panic "inconsistent exact signs for an immutable expression".
+- Dev build with both overflow checks and debug assertions disabled: returns the
+  incorrect exact rational zero. Since the argument is strictly between zero and
+  pi/2, its sine is strictly positive. No sampling or wrapper agreement is needed
+  to establish the contradiction.
+
+These are isolated failure-characterization probes, not conformance successes.
+The latter two use per-command Cargo profile environment overrides, not a changed
+repository profile or an optimized release build. Their explicit settings and
+outputs are retained. The docs disclose the inherited correctness defect rather
+than narrowing the admitted rational-turn domain or reporting resource exhaustion.
+Executable repair is outside the owner's docs-only scope.
+
+Sign/equality/ordering docs explain the actual cascade and proof-route projection.
+Precision floors bound outer requests, not prior finer cache evidence, child guard
+bits or total work/memory. The wrappers add no cancellation-history validation to
+the underlying sign routine. Rational interval paths precede abort checks and can
+succeed for flagged exact rationals; other paths poll before/after evaluation.
+Cached intervals require an existing payload/cache and do not reconstruct a lazy
+named basis. Rational scaling changes enclosure width; the dyadic grid spacing is
+not a width guarantee. Extreme precision/shift arithmetic remains unbudgeted.
+
+After the final edit, minimal/all private cargo doc pass with warnings and broken/
+private links denied. All 82 descriptions match full rendered text. Each mode passes
+the retained immediate-equality doctest, dominant-axis fixture, and selected fact,
+domain, interval/cache/abort, product-sum, normal-form, matrix/normalization and
+line-construction fixtures. The all-feature configuration also runs the original
+lazy-coordinate dispatch-count assertion. Counts are 27 minimal and 28 all-feature
+test/doctest executions. Hyperlimit's exact-normal-form equality fixture and
+Hyperlattice's general integer 4x4 determinant/inverse composition fixture pass,
+for 57 executions total. The latter is a downstream composition witness, not an
+independent inverse oracle or route-count proof. All original assertions remain.
+
+A baseline/final public probe matches outputs, five serialized symbolic snapshots
+and the complete dispatch snapshot byte-for-byte. Independent expectations cover
+68 rational inputs, domain/sign/normal-form projections, abort behavior for exact
+versus symbolic intervals, prepared products/quotients, complex arithmetic, a
+matrix inverse, 3-4-5 normalization and supporting-line parameters outside the
+segment range. It also reproduces the compact parameter gap with a wide exact
+control. These finite witnesses do not establish arbitrary exact-recognition or
+operation closure.
+
+Executable tokens match after excluding documentation and three rustfmt trailing
+comma changes; all sixteen removed attributes are documentation-only. Scoped
+rustfmt, source/render inventories and git diff --check pass. Full workflows and
+performance checks remain owner-waived; no performance/total-memory claim is made.
+Evidence under /tmp/csgrs-hyperreal-real-facts-audit/ retains baseline, probe sources,
+commands/logs, inventories and compressed HTML. Owned probe executables and selected
+new overflow-disabled compilation units are removed after inspection; ordinary
+Cargo artifacts reuse the shared nonincremental target. AGENTS.md already mandates
+100% public/private/generated Rustdoc. Authored whole-file review is complete;
+known correctness/resource/cancellation gaps, remaining Real implementation files
+and repository-wide coverage remain open.
 
 ## Next work
 

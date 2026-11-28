@@ -1,17 +1,37 @@
+/// Scalar facts, exact prepared arithmetic and certificate-bearing queries.
+///
+/// Named class and caller-proved representation invariants determine which
+/// shortcuts apply. Optional recognizers may decline without proving a negative;
+/// prepared unchecked adapters require their documented input classification.
+/// These APIs do not supply a single total resource or cancellation contract.
 impl Real {
+    /// Check only whether the stored rational multiplier has zero sign.
+    ///
+    /// For admitted values, true proves exact zero. False says nothing about an
+    /// opaque basis that may itself vanish. No graph, primitive cache, refinement
+    /// or cancellation state is inspected.
     #[inline]
     fn has_zero_scale(&self) -> bool {
         self.rational.sign() == Sign::NoSign
     }
 
-    /// Is this Real exactly zero?
+    /// Prove zero only from the stored zero rational scale.
+    ///
+    /// False is inconclusive for opaque expressions, even when another query has
+    /// proved their basis zero. This structural shortcut emits its dispatch event
+    /// and performs no approximation; use `zero_status` for broader retained facts.
     #[inline]
     pub fn definitely_zero(&self) -> bool {
         crate::trace_dispatch!("real", "definitely_zero", "rational-sign");
         self.has_zero_scale()
     }
 
-    /// Returns whether this value is structurally known to be exactly one.
+    /// Return true only when detailed identity facts recognize exact one.
+    ///
+    /// The present identity rule requires class One and unit rational scale. False
+    /// is not a proof of inequality for a symbolic expression. Computing the full
+    /// detailed snapshot can traverse structural graph facts and update caches,
+    /// though it requests no new numerical approximation.
     #[inline]
     pub fn definitely_one(&self) -> bool {
         crate::trace_dispatch!("real", "definitely_one", "identity-facts");
@@ -35,8 +55,9 @@ impl Real {
     /// Classifies the value as exact zero or exact one when structural facts prove it.
     ///
     /// Returns `Some(false)` for zero, `Some(true)` for one, and `None` for
-    /// every other value or values whose identity status cannot be decided
-    /// without refinement.
+    /// other values and identities this query does not recognize. The full detailed
+    /// snapshot is computed first and can inspect/cache structural graph facts,
+    /// though it requests no new numerical refinement.
     #[inline]
     pub fn zero_or_one(&self) -> Option<bool> {
         crate::trace_dispatch!("real", "zero_or_one", "identity-facts");
@@ -47,20 +68,25 @@ impl Real {
         }
     }
 
-    /// Classifies this value as exact zero, one, or minus one when structural
-    /// facts prove it.
+    /// Classify zero, one or minus one from the detailed identity snapshot.
     ///
-    /// This combined query serves hot dispatch paths that need all three
-    /// identity cases, such as sparse vectors, homogeneous transforms, and
-    /// signed-permutation matrices. It performs no approximation or refinement;
-    /// callers get only stored exact scalar structure.
+    /// Zero scale certifies zero; unit-class scales certify the two units. The
+    /// remaining status combines other values with unrecognized identities. This
+    /// supports sparse-vector and signed-permutation dispatch without introducing
+    /// a tolerance. The full detailed snapshot is evaluated first and can inspect
+    /// or cache structural graph facts; no new numerical refinement is requested.
     #[inline]
     pub fn zero_one_or_minus_one(&self) -> ZeroOneMinusOneStatus {
         crate::trace_dispatch!("real", "zero_one_or_minus_one", "identity-facts");
         self.detailed_facts().identity.zero_one_or_minus_one
     }
 
-    /// Return this value as an owned exact rational when that is structurally known.
+    /// Return an owned canonical rational only for a stored unit symbolic basis.
+    ///
+    /// Class One exposes its rational scale, canonicalizing lazy storage as needed
+    /// and cloning the result. Other classes return None even if an optional exact
+    /// normalizer could prove their value rational. Canonicalization may allocate
+    /// and retain reduction state; this query is not a general rationality decision.
     #[inline]
     pub fn exact_rational(&self) -> Option<Rational> {
         match self.class {
@@ -157,6 +183,25 @@ impl Real {
     /// expression and its serialized form remain unchanged. This proof cache
     /// shares the owning node's lifetime and is distinct from the temporary
     /// per-query polynomial memoization described above.
+    ///
+    /// Input graphs and native atoms must already be defined. The early Laurent
+    /// attempt can cancel opaque atoms without proving all original domains, so
+    /// this cascade must not validate arbitrary imported expressions. It tries the
+    /// stored rational first, then Laurent, ring, cyclotomic zero, quotient, shared
+    /// root squares, trig congruence, ordinary relations and native relations in
+    /// that order. A successful unscaled projection is multiplied by the outer
+    /// rational scale. The ordinary relation attempt additionally requires its
+    /// relation-use flag; the extended entry point accepts any completed projection.
+    /// Successful lower-layer attempts may retain exact signs or reduction state;
+    /// None is not proof of irrationality, invalid input or exhausted total resources.
+    ///
+    /// Known implementation limit: sufficiently large rational-turn denominators
+    /// can overflow unchecked order arithmetic in the cyclotomic attempt. For
+    /// `sin(pi / (2^62 + 1))`, checked arithmetic panics before a normal decline;
+    /// with overflow checks disabled a debug sign assertion can panic instead.
+    /// Disabling both arithmetic overflow checks and debug assertions can return
+    /// an incorrect exact zero for this positive value. This is an unresolved
+    /// correctness defect, not a valid proof, invalid input or typed exhaustion.
     pub fn exact_rational_normal_form(&self) -> Option<Rational> {
         if let Some(rational) = self.exact_rational() {
             return Some(rational);
@@ -204,13 +249,17 @@ impl Real {
     /// [`Self::exact_rational_normal_form`], [`Self::quadratic_tower_sign`] and
     /// [`Self::radical_tower_sign`] decline, as Hyperlimit's sign
     /// cascade does.
+    ///
+    /// This entry point first accepts stored rationals, then runs only that larger
+    /// relation attempt, scaling its answer by the outer rational multiplier. It
+    /// does not itself run the cheaper cascade. Defined inputs remain a caller
+    /// precondition; local counters do not bound every nested comparison, allocation
+    /// or arithmetic operation.
     pub fn extended_rational_normal_form(&self) -> Option<Rational> {
         if let Some(rational) = self.exact_rational() {
             return Some(rational);
         }
-        let rational = self
-            .computable_ref()
-            .bounded_extended_relation_rational()?;
+        let rational = self.computable_ref().bounded_extended_relation_rational()?;
         Some(rational * &self.rational)
     }
 
@@ -222,6 +271,11 @@ impl Real {
     /// square roots. It performs no approximation. `None` means only that
     /// the bounded normal form did not establish a quadratic value; the
     /// original exact expression remains available unchanged.
+    ///
+    /// The nontrivial path projects the unscaled basis through Laurent normalization
+    /// with depth allowance 64, requiring power zero, no opaque atoms and at most
+    /// one radical, then scales both coefficients. A missing radical becomes zero.
+    /// This is not import-domain validation or a total-work/memory bound.
     pub fn exact_quadratic_normal_form(&self) -> Option<(Rational, Rational, Rational)> {
         if let Some(rational) = self.exact_rational() {
             return Some((rational, Rational::zero(), Rational::zero()));
@@ -295,9 +349,14 @@ impl Real {
         multiply_public_sign(Some(scale_sign), self.computable_ref().immediate_sign())
     }
 
-    /// Return the dominant component and its sign for `(b - a) × (c - a)`
-    /// when all coordinates fit the checked word-sized exact-rational path.
-    #[doc(hidden)]
+    /// Attempt the largest-magnitude component of `(b-a) cross (c-a)` exactly.
+    ///
+    /// All nine inputs must have stored rational class and fit the checked native
+    /// word computation, including intermediate differences and determinants. Return
+    /// axis 0/1/2 and its nonzero sign; equal magnitudes prefer the lowest index.
+    /// None combines non-rational representation, width failure and zero cross
+    /// product, so it does not prove collinearity. No unit normal or segment/topology
+    /// certificate is produced, and eligibility can depend on stored rational form.
     pub fn exact_rational_dominant_affine_cross_axis(
         a: [&Real; 3],
         b: [&Real; 3],
@@ -345,6 +404,14 @@ impl Real {
         matches!(self.class, One).then(|| self.rational.has_arithmetic_reuse_evidence())
     }
 
+    /// Scale an admitted Real without folding its symbolic basis into a product graph.
+    ///
+    /// Zero scale or zero source multiplier returns canonical zero first. Unit scale
+    /// clones the source; minus one delegates to borrowed negation. Otherwise multiply
+    /// rational scales, returning a pure rational for class One or retaining the
+    /// source class/payload with a fresh primitive cache. Consequently cache and
+    /// abort-signal retention depend on the shortcut; zero drops source controls.
+    /// There is no general sign decision, policy receipt or total resource budget.
     #[inline]
     fn scaled_by_rational(&self, scale: &Rational) -> Real {
         // Keep exact rational scaling as a structural operation. This is the
@@ -380,6 +447,10 @@ impl Real {
     /// rationals reduce by shifts in `Rational`, so algorithms with more
     /// multiplications but fewer shared inverses can be profitable only on this
     /// structural class.
+    ///
+    /// False also covers values not stored as rationals, even if their mathematical
+    /// value is dyadic. The denominator query can canonicalize lazy rational storage;
+    /// no numerical approximation is needed and no total work bound is provided.
     #[inline]
     pub fn is_exact_dyadic_rational(&self) -> bool {
         matches!(self.class, One) && self.rational.is_dyadic()
@@ -391,6 +462,11 @@ impl Real {
     /// carry common-scale eligibility without inspecting rational internals.
     /// Scalar representation facts are produced here, while geometry crates
     /// decide how long to retain them.
+    ///
+    /// The input is an iterator sequence: duplicates count and order/emptiness follow
+    /// the aggregate helper. The snapshot is not bound to source identity or lifetime
+    /// and carries no geometry/predicate-policy receipt. Recompute it when associated
+    /// values change. No total iterator work or memory budget is imposed here.
     pub fn exact_set_facts<'a, I>(values: I) -> crate::real::RealExactSetFacts
     where
         I: IntoIterator<Item = &'a Real>,
@@ -406,6 +482,12 @@ impl Real {
     /// reducing each product and partial sum dominates runtime. Non-rational
     /// symbolic and computable values keep their existing arithmetic trees so
     /// precision is still deferred in the established representation.
+    ///
+    /// True polarity adds and false subtracts each product. Every factor's class is
+    /// checked, including factors in zero or cancelling terms. None means a stored
+    /// class was ineligible, not that the mathematical sum is irrational. Empty
+    /// products use the multiplicative identity and no terms gives zero. Rational
+    /// intermediates and fixed-shape stack arrays have no total resource budget.
     pub fn exact_rational_signed_product_sum<const TERMS: usize, const FACTORS: usize>(
         positive_terms: [bool; TERMS],
         terms: [[&Real; FACTORS]; TERMS],
@@ -429,6 +511,11 @@ impl Real {
     /// This deliberately bypasses per-factor class checks. It is for prepared
     /// exact matrix kernels that cache an aggregate exact-rational certificate
     /// before entering dense cofactor algebra.
+    ///
+    /// Every Real must already have class One. This adapter reads rational scales
+    /// without checking that classification; a symbolic argument can silently give
+    /// the scale-only answer. This is a caller-proof API, not an admission test.
+    /// No policy receipt, merged abort signal or total work/memory budget is added.
     pub fn exact_rational_signed_product_sum_known_exact<
         const TERMS: usize,
         const FACTORS: usize,
@@ -447,6 +534,11 @@ impl Real {
     /// This fixed-shape entry point lets complex and 2x2 determinant kernels
     /// attempt the scalar word reducer without first entering the generic
     /// product-shape planner.
+    ///
+    /// Every Real must already have class One. This adapter reads rational scales
+    /// without checking that classification; a symbolic argument can silently give
+    /// the scale-only answer. This is a caller-proof API, not an admission test.
+    /// No policy receipt, merged abort signal or total work/memory budget is added.
     pub fn exact_rational_signed_product_sum2_known_exact(
         positive_terms: [bool; 2],
         terms: [[&Real; 2]; 2],
@@ -464,6 +556,12 @@ impl Real {
     /// Prepared matrix kernels use this to enter the shift-aligned scalar
     /// reducer directly, without repeating denominator classification for
     /// every minor and cofactor.
+    ///
+    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
+    /// are not checked: only their rational scales reach the lower layer. Active
+    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
+    /// fallback is not a complete classification check. There is no total work,
+    /// output-memory or cancellation budget on this adapter.
     pub fn exact_rational_signed_product_sum_known_dyadic<const TERMS: usize>(
         positive_terms: [bool; TERMS],
         terms: [[&Real; 2]; TERMS],
@@ -481,6 +579,16 @@ impl Real {
     /// `origin + t * delta`. The caller must have proved every input is an
     /// exact dyadic rational. Keeping the two affine numerators in the scalar
     /// layer avoids canonicalizing `t * delta` before adding the origin.
+    ///
+    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
+    /// are not checked: only their rational scales reach the lower layer. Active
+    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
+    /// fallback is not a complete classification check. There is no total work,
+    /// output-memory or cancellation budget on this adapter.
+    ///
+    /// A zero denominator returns DivideByZero. The parameter is not restricted to
+    /// `[0,1]` and a zero direction is allowed; output does not certify a segment hit.
+    /// Numerator/denominator dyadic exponents are required even at zero numerator.
     pub fn exact_rational_parameterized_point2_known_dyadic(
         origin: [&Real; 2],
         delta: [&Real; 2],
@@ -493,11 +601,7 @@ impl Real {
             &numerator.rational,
             &denominator.rational,
         )?;
-        crate::trace_dispatch!(
-            "real",
-            "parameterized-point2",
-            "exact-dyadic-quotient"
-        );
+        crate::trace_dispatch!("real", "parameterized-point2", "exact-dyadic-quotient");
         Ok((Real::new(parameter), coordinates.map(Real::new)))
     }
 
@@ -507,7 +611,17 @@ impl Real {
     /// `start * denominator + numerator * end - numerator * start` before its
     /// one quotient reduction. The caller must have proved all inputs exact
     /// dyadics and the denominator nonzero.
-    #[doc(hidden)]
+    ///
+    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
+    /// are not checked: only their rational scales reach the lower layer. Active
+    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
+    /// fallback is not a complete classification check. There is no total work,
+    /// output-memory or cancellation budget on this adapter.
+    ///
+    /// A zero stored denominator scale is rejected with DivideByZero before coordinate
+    /// construction. The internal quotient expect relies on that guard plus the
+    /// caller's dyadic classification. Interpolation permits extrapolation; no range,
+    /// segment membership or source-identity evidence accompanies the coordinates.
     pub fn exact_rational_interpolate_point3_known_dyadic(
         start: [&Real; 3],
         end: [&Real; 3],
@@ -533,11 +647,7 @@ impl Real {
                     .expect("the interpolation denominator was checked nonzero"),
             )
         });
-        crate::trace_dispatch!(
-            "real",
-            "interpolate-point3",
-            "exact-dyadic-parameter-ratio"
-        );
+        crate::trace_dispatch!("real", "interpolate-point3", "exact-dyadic-parameter-ratio");
         Ok(coordinates)
     }
 
@@ -548,14 +658,27 @@ impl Real {
     /// been formed. Non-rational inputs and parallel lines return `None`; a
     /// caller that already certified a proper segment crossing can use this as
     /// a construction schedule and retain its unchanged general fallback.
-    #[doc(hidden)]
+    ///
+    /// Despite known_exact in its name, this entry point does check all stored
+    /// classes. The lines are infinite supports: success can lie outside either
+    /// segment, and degenerate/coincident supports also decline with zero determinant.
+    /// No geometric selection, source identity or total-resource receipt is returned.
     pub fn exact_rational_line_intersection2_point_known_exact(
         first_start: [&Real; 2],
         first_end: [&Real; 2],
         second_start: [&Real; 2],
         second_end: [&Real; 2],
     ) -> Option<[Real; 2]> {
-        let [Some(ax), Some(ay), Some(bx), Some(by), Some(cx), Some(cy), Some(dx), Some(dy)] = [
+        let [
+            Some(ax),
+            Some(ay),
+            Some(bx),
+            Some(by),
+            Some(cx),
+            Some(cy),
+            Some(dx),
+            Some(dy),
+        ] = [
             first_start[0],
             first_start[1],
             first_end[0],
@@ -601,18 +724,24 @@ impl Real {
             );
             Real::new(&affine_numerator / &denominator)
         };
-        crate::trace_dispatch!(
-            "real",
-            "line-intersection2",
-            "exact-rational-fused-point"
-        );
+        crate::trace_dispatch!("real", "line-intersection2", "exact-rational-fused-point");
         Some([coordinate(ax, bx), coordinate(ay, by)])
     }
 
-    /// Solve a certified proper crossing between exact dyadic endpoints while
-    /// retaining intermediate differences and determinants in native scalar
-    /// accumulators. Wider inputs return `None` for the general exact path.
-    #[doc(hidden)]
+    /// Attempt an exact supporting-line intersection from caller-classified dyadic Reals.
+    ///
+    /// Reads rational scales without checking Real classes. The owning rational
+    /// helper checks dyadic/source/intermediate eligibility and a nonzero determinant;
+    /// None combines these declines and parallel/coincident/degenerate lines. No
+    /// segment-range or proper-crossing predicate is applied, so success alone does
+    /// not certify the caller's geometric selection. Symbolic inputs violate the
+    /// precondition even if their scales happen to pass the compact checks.
+    ///
+    /// Return retained compact parameters and exact coordinates, with lazy reduction
+    /// where available. Parameter materializers have stricter quotient bounds than
+    /// this constructor: a valid returned parameter such as 2^-200 can later panic
+    /// on materialization. None is not proof of no intersection or typed exhaustion.
+    /// Output allocation and arithmetic have no total resource bound.
     pub fn exact_rational_line_intersection2_point_known_dyadic(
         first_start: [&Real; 2],
         first_end: [&Real; 2],
@@ -628,9 +757,19 @@ impl Real {
         .map(|(parameters, point)| (parameters, point.map(Real::new)))
     }
 
-    /// Solve a certified proper crossing whose dyadic determinants exceed the
-    /// native-word carrier but fit the wider fixed-stack envelope.
-    #[doc(hidden)]
+    /// Attempt an exact supporting-line intersection from caller-classified dyadic Reals.
+    ///
+    /// Reads rational scales without checking Real classes. The owning rational
+    /// helper checks dyadic/source/intermediate eligibility and a nonzero determinant;
+    /// None combines these declines and parallel/coincident/degenerate lines. No
+    /// segment-range or proper-crossing predicate is applied, so success alone does
+    /// not certify the caller's geometric selection. Symbolic inputs violate the
+    /// precondition even if their scales happen to pass the compact checks.
+    ///
+    /// The wider tier uses four-limb determinants while source coordinates and their
+    /// differences still require native dyadic words. Return retained wide parameters
+    /// and exact coordinates, with lazy reduction where available. Wider scratch does
+    /// not bound shifted output denominators, allocation or total work.
     pub fn exact_rational_line_intersection2_point_known_dyadic_wide(
         first_start: [&Real; 2],
         first_end: [&Real; 2],
@@ -646,23 +785,32 @@ impl Real {
         .map(|(parameters, point)| (parameters, point.map(Real::new)))
     }
 
-    /// Solve a certified proper crossing between exact dyadic endpoints while
-    /// retaining intermediate differences and determinants in native scalar
-    /// accumulators. Wider inputs return `None` for the general exact path.
-    #[doc(hidden)]
+    /// Attempt an exact supporting-line intersection from caller-classified dyadic Reals.
+    ///
+    /// Reads rational scales without checking Real classes. The owning rational
+    /// helper checks dyadic/source/intermediate eligibility and a nonzero determinant;
+    /// None combines these declines and parallel/coincident/degenerate lines. No
+    /// segment-range or proper-crossing predicate is applied, so success alone does
+    /// not certify the caller's geometric selection. Symbolic inputs violate the
+    /// precondition even if their scales happen to pass the compact checks.
+    ///
+    /// Return both materialized line parameters followed by exact coordinates. Native
+    /// parameter quotient limits are checked here: an exponent difference must fit
+    /// i32 and reduced parts must fit u128. Thus this path can decline even when the
+    /// retained-parameter point path succeeds. No partial tuple or typed exhaustion
+    /// is published; output allocation and arithmetic are unbudgeted.
     pub fn exact_rational_line_intersection2_known_dyadic(
         first_start: [&Real; 2],
         first_end: [&Real; 2],
         second_start: [&Real; 2],
         second_end: [&Real; 2],
     ) -> Option<(Real, Real, [Real; 2])> {
-        let (first_parameter, second_parameter, point) =
-            Rational::line_intersection2_known_dyadic(
-                first_start.map(|value| &value.rational),
-                first_end.map(|value| &value.rational),
-                second_start.map(|value| &value.rational),
-                second_end.map(|value| &value.rational),
-            )?;
+        let (first_parameter, second_parameter, point) = Rational::line_intersection2_known_dyadic(
+            first_start.map(|value| &value.rational),
+            first_end.map(|value| &value.rational),
+            second_start.map(|value| &value.rational),
+            second_end.map(|value| &value.rational),
+        )?;
         Some((
             Real::new(first_parameter),
             Real::new(second_parameter),
@@ -675,6 +823,16 @@ impl Real {
     /// Cross-cancellation happens before applying their power-of-two scales,
     /// avoiding the expanded numerator and denominator built by general exact
     /// rational division.
+    ///
+    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
+    /// are not checked: only their rational scales reach the lower layer. Active
+    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
+    /// fallback is not a complete classification check. There is no total work,
+    /// output-memory or cancellation budget on this adapter.
+    ///
+    /// The rational helper checks zero denominator before zero numerator. Zero over
+    /// a non-dyadic stored denominator can therefore return zero without checking its
+    /// dyadic shape; callers still owe the declared classification.
     pub fn exact_rational_quotient_known_dyadic(
         numerator: &Real,
         denominator: &Real,
@@ -688,6 +846,11 @@ impl Real {
     /// The scalar layer converts each rational storage value once and returns
     /// `(ac - bd, ad + bc)` without exposing numerator or denominator storage
     /// to the complex-number layer.
+    ///
+    /// Every Real must already have class One. This adapter reads rational scales
+    /// without checking that classification; a symbolic argument can silently give
+    /// the scale-only answer. This is a caller-proof API, not an admission test.
+    /// No policy receipt, merged abort signal or total work/memory budget is added.
     pub fn exact_rational_complex_product_known_exact(
         left: [&Real; 2],
         right: [&Real; 2],
@@ -705,6 +868,11 @@ impl Real {
     /// This keeps conjugate-product formation, norm construction, and the two
     /// final quotient reductions in the scalar layer. Division by an exact
     /// zero norm returns [`Problem::DivideByZero`].
+    ///
+    /// Every Real must already have class One. This adapter reads rational scales
+    /// without checking that classification; a symbolic argument can silently give
+    /// the scale-only answer. This is a caller-proof API, not an admission test.
+    /// No policy receipt, merged abort signal or total work/memory budget is added.
     pub fn exact_rational_complex_quotient_known_exact(
         left: [&Real; 2],
         right: [&Real; 2],
@@ -722,6 +890,12 @@ impl Real {
     /// plane row has exactly one nonzero coefficient. The successful result
     /// preserves the expanded determinant's exact signed cofactor tuple while
     /// evaluating its three nonzero coordinates as scaled two-by-two minors.
+    ///
+    /// Checks every coefficient's stored rational class and chooses the first row
+    /// with exactly one nonzero coefficient. The signed four-cofactor result can be
+    /// all zero; success does not establish a unique finite intersection or permit
+    /// dividing by its homogeneous coordinate without a separate nonzero decision.
+    /// No approximate pivot, geometry certificate or total resource limit is added.
     pub fn exact_rational_sparse_homogeneous_plane_intersection3(
         matrix: [[&Real; 4]; 3],
     ) -> Option<[Real; 4]> {
@@ -743,11 +917,8 @@ impl Real {
             }
         }
         let (sparse_row, sparse_column) = sparse?;
-        let result = Rational::homogeneous_plane_intersection3_sparse(
-            rationals,
-            sparse_row,
-            sparse_column,
-        );
+        let result =
+            Rational::homogeneous_plane_intersection3_sparse(rationals, sparse_row, sparse_column);
         crate::trace_dispatch!(
             "real",
             "homogeneous-plane-intersection3",
@@ -763,6 +934,11 @@ impl Real {
     /// cofactors and their shared determinant reciprocal inside the scalar
     /// representation layer. Division by a singular exact matrix returns
     /// [`Problem::DivideByZero`].
+    ///
+    /// Every Real must already have class One. This adapter reads rational scales
+    /// without checking that classification; a symbolic argument can silently give
+    /// the scale-only answer. This is a caller-proof API, not an admission test.
+    /// No policy receipt, merged abort signal or total work/memory budget is added.
     pub fn exact_rational_matrix3_inverse_known_exact(
         matrix: [[&Real; 3]; 3],
     ) -> Result<[[Real; 3]; 3], crate::Problem> {
@@ -774,6 +950,15 @@ impl Real {
 
     /// Invert a dense 3x3 matrix after the caller has proved every component
     /// is an exact dyadic rational.
+    ///
+    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
+    /// are not checked: only their rational scales reach the lower layer. Active
+    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
+    /// fallback is not a complete classification check. There is no total work,
+    /// output-memory or cancellation budget on this adapter.
+    ///
+    /// A singular exact matrix returns DivideByZero. Fixed dimensions do not bound
+    /// coefficient growth or output allocations; success is the exact row-major inverse.
     pub fn exact_rational_matrix3_inverse_known_dyadic(
         matrix: [[&Real; 3]; 3],
     ) -> Result<[[Real; 3]; 3], crate::Problem> {
@@ -789,6 +974,11 @@ impl Real {
     /// The scalar aggregate keeps minors and cofactors in the rational layer
     /// and wraps only the final result. Division by a singular exact matrix returns
     /// [`Problem::DivideByZero`].
+    ///
+    /// Every Real must already have class One. This adapter reads rational scales
+    /// without checking that classification; a symbolic argument can silently give
+    /// the scale-only answer. This is a caller-proof API, not an admission test.
+    /// No policy receipt, merged abort signal or total work/memory budget is added.
     pub fn exact_rational_matrix4_inverse_known_exact(
         matrix: [[&Real; 4]; 4],
     ) -> Result<[[Real; 4]; 4], crate::Problem> {
@@ -800,6 +990,15 @@ impl Real {
 
     /// Invert a dense 4x4 matrix after the caller has proved every component
     /// is an exact dyadic rational.
+    ///
+    /// Every Real must already be a stored exact dyadic rational. Symbolic classes
+    /// are not checked: only their rational scales reach the lower layer. Active
+    /// non-dyadic scales can panic in unchecked dyadic helpers; a returned error or
+    /// fallback is not a complete classification check. There is no total work,
+    /// output-memory or cancellation budget on this adapter.
+    ///
+    /// A singular exact matrix returns DivideByZero. Fixed dimensions do not bound
+    /// coefficient growth or output allocations; success is the exact row-major inverse.
     pub fn exact_rational_matrix4_inverse_known_dyadic(
         matrix: [[&Real; 4]; 4],
     ) -> Result<[[Real; 4]; 4], crate::Problem> {
@@ -816,6 +1015,17 @@ impl Real {
     /// aggregate clears it before forming the norm. The returned coordinates
     /// are exactly equivalent to dividing each original value by its Euclidean
     /// magnitude; a zero vector returns [`Problem::DivideByZero`].
+    ///
+    /// Every Real must already have class One. This adapter reads rational scales
+    /// without checking that classification; a symbolic argument can silently give
+    /// the scale-only answer. This is a caller-proof API, not an admission test.
+    /// No policy receipt, merged abort signal or total work/memory budget is added.
+    ///
+    /// N=0 panics at the explicit assertion. For N>0, a zero norm returns
+    /// DivideByZero through reciprocal admission; other scalar errors propagate.
+    /// The nonzero result can have a radical basis despite rational inputs. Clearing
+    /// a common positive denominator preserves direction but supplies no source-
+    /// identity receipt. Retained scalar/cache behavior follows sqrt and inverse.
     pub fn exact_rational_normalize_known_exact<const N: usize>(
         values: [&Real; N],
     ) -> Result<[Real; N], crate::Problem> {
@@ -840,6 +1050,12 @@ impl Real {
     /// object facts fall back to the generic exact reducer instead of becoming
     /// arithmetic assumptions. Object structure is preserved until a certified
     /// arithmetic package can consume it, with fraction normalization delayed.
+    ///
+    /// Only the denominator opportunity is rechecked: Real class One remains a
+    /// caller obligation. A symbolic factor's scale can pass that check and silently
+    /// produce a scale-only result. Shared-denominator decline uses the ordinary
+    /// exact rational reducer; it is not a failure of the mathematical product sum.
+    /// There is no total-work/memory or cancellation receipt.
     pub fn exact_rational_signed_product_sum_known_shared_denominator<
         const TERMS: usize,
         const FACTORS: usize,
@@ -862,19 +1078,20 @@ impl Real {
         Real::new(Rational::signed_product_sum(positive_terms, rational_terms))
     }
 
-    /// Return a fixed-size signed sum of products while preserving its shape.
+    /// Evaluate a fixed signed sum of products using retained exact structure.
     ///
-    /// This is the general expression-layer counterpart to the matrix dot
-    /// helpers. It retains the fixed Pythagorean sine identity, then attempts the
-    /// exact rational reducer. That reducer keeps one shared denominator and makes
-    /// one final canonicalization for the determinant/cofactor polynomial. Other
-    /// symbolic or computable factors fall back to a bounded expression tree that
-    /// still prunes exact-zero factors and applies exact-rational scales directly.
+    /// True polarity adds and false subtracts. Try the two-square complementary
+    /// SinPi identity, then all-rational reduction, then the single sine/cosine-pair
+    /// orthonormal zero recognizer. On decline, call active_signed_product_sum,
+    /// which repeats those recognizers before its opposite-product and generic paths.
+    /// This exact dispatch order is part of cache/proof reuse behavior.
     ///
-    /// The API is intentionally fixed-arity and caller-directed rather than a
-    /// general symbolic optimizer. Predicate, matrix, and solver crates should
-    /// pass known geometric polynomials here before expanding them. The
-    /// exact-rational route uses delayed normalization.
+    /// The fallback folds active terms in encounter order, prunes zero-scale factors
+    /// and keeps rational multipliers separate. No terms gives zero; factor-free
+    /// terms are units through the rational path. Fixed generic dimensions constrain
+    /// shape, not coefficient growth, total work or retained expression memory.
+    /// Inputs must already be defined; this is not domain validation under zero or
+    /// cancellation. No predicate-policy receipt or uniform signal merge is produced.
     pub fn signed_product_sum<const TERMS: usize, const FACTORS: usize>(
         positive_terms: [bool; TERMS],
         terms: [[&Real; FACTORS]; TERMS],
@@ -896,23 +1113,24 @@ impl Real {
         Self::active_signed_product_sum(positive_terms, terms)
     }
 
-    /// Return a fixed-size signed sum of products whose terms are already active.
+    /// Evaluate a fixed signed product sum, including already-active prepared terms.
     ///
-    /// Callers use this after object-level facts have already removed
-    /// structurally zero terms. Exact-rational inputs still go through the
-    /// whole-polynomial reducer; mixed symbolic inputs keep rational factors as
-    /// scales. Opposite identical two-factor products cancel before expansion,
-    /// including reversed factor order; structural equality is the proof.
+    /// Try the complementary two-square identity, all-rational reduction and the
+    /// single-pair orthonormal zero recognizer, in that order. Next cancel exactly
+    /// two opposite two-factor products when factors match in direct or reversed
+    /// order. Remaining terms use product_term, which still skips zero scales even
+    /// though callers commonly remove them first; signed products fold left in order.
+    ///
+    /// Empty input returns zero and factor-free terms reach the rational identity
+    /// path. Active is a scheduling description, not a checked proof token. All
+    /// inputs must be defined, and a failed structural match is not inequality.
+    /// The fixed shape adds no total work, memory or cancellation bound.
     pub fn active_signed_product_sum<const TERMS: usize, const FACTORS: usize>(
         positive_terms: [bool; TERMS],
         terms: [[&Real; FACTORS]; TERMS],
     ) -> Real {
         if let Some(sum) = Self::sin_pi_pythagorean_product_sum(positive_terms, terms) {
-            crate::trace_dispatch!(
-                "real",
-                "product_sum",
-                "active-sin-pi-pythagorean"
-            );
+            crate::trace_dispatch!("real", "product_sum", "active-sin-pi-pythagorean");
             return sum;
         }
         if let Some(sum) = Self::exact_rational_signed_product_sum(positive_terms, terms) {
@@ -920,11 +1138,7 @@ impl Real {
             return sum;
         }
         if let Some(sum) = Self::sin_pi_orthonormal_zero_product_sum(positive_terms, terms) {
-            crate::trace_dispatch!(
-                "real",
-                "product_sum",
-                "active-sin-pi-orthonormal-zero"
-            );
+            crate::trace_dispatch!("real", "product_sum", "active-sin-pi-orthonormal-zero");
             return sum;
         }
         if Self::opposite_products_cancel(positive_terms, terms) {
@@ -969,6 +1183,14 @@ impl Real {
         cancel
     }
 
+    /// Recognize two equally weighted complementary SinPi squares exactly.
+    ///
+    /// Require two terms with two factors and equal polarity. The first factor of
+    /// each term supplies a SinPi argument; the other must share its symbolic basis.
+    /// Arguments must sum exactly to one half and the two rational scale products
+    /// must agree. Then `sin(pi*r)^2 + sin(pi*(1/2-r))^2 = 1` yields that common
+    /// scale, negated for negative polarity. None means a shape/identity check failed,
+    /// not inequality. No evaluation or domain validation of arbitrary graphs occurs.
     fn sin_pi_pythagorean_product_sum<const TERMS: usize, const FACTORS: usize>(
         positive_terms: [bool; TERMS],
         terms: [[&Real; FACTORS]; TERMS],
@@ -989,8 +1211,7 @@ impl Real {
         };
         if !first_left.same_symbolic_basis(first_right)
             || !second_left.same_symbolic_basis(second_right)
-            || first_argument + second_argument
-                != Rational::fraction(1, 2).expect("two is nonzero")
+            || first_argument + second_argument != Rational::fraction(1, 2).expect("two is nonzero")
         {
             return None;
         }
@@ -1013,10 +1234,16 @@ impl Real {
     /// Geometry kernels use this at fixed determinant boundaries, where each
     /// factor is still either rational or one rational-scaled `SinPi` atom.
     /// It is deliberately not a general expression-tree simplifier.
-    fn sin_pi_orthonormal_zero_product_sum<
-        const TERMS: usize,
-        const FACTORS: usize,
-    >(
+    ///
+    /// Choose the first encountered SinPi argument as the sine basis; every remaining
+    /// factor must be rational, that same sine or its exact half-turn-complement cosine.
+    /// Multiply rational scales and signed polarities, then expand each cosine pair
+    /// as `1-sine^2` with exact binomial coefficients, retaining odd cosine parity.
+    /// Return zero only when all resulting coefficients vanish; other cases decline.
+    /// Zero-scaled factors are still inspected for supported classes. The temporary
+    /// coefficient table has 2*(2*FACTORS+1) rational slots; factor counts, BigUint
+    /// binomials and coefficient sizes have no total-work/memory/cancellation budget.
+    fn sin_pi_orthonormal_zero_product_sum<const TERMS: usize, const FACTORS: usize>(
         positive_terms: [bool; TERMS],
         terms: [[&Real; FACTORS]; TERMS],
     ) -> Option<Real> {
@@ -1068,8 +1295,7 @@ impl Real {
             let mut binomial = BigUint::from(1_u8);
             for expanded_pair in 0..=pairs {
                 let degree = sine_power + expanded_pair * 2;
-                let mut coefficient =
-                    &scale * &Self::rational_from_biguint(binomial.clone());
+                let mut coefficient = &scale * &Self::rational_from_biguint(binomial.clone());
                 if expanded_pair % 2 == 1 {
                     coefficient = -coefficient;
                 }
@@ -1089,7 +1315,21 @@ impl Real {
             .then(Real::zero)
     }
 
-    /// Conservatively inspect public structural facts about this value.
+    /// Inspect admitted scalar representation and retained graph facts without new approximation.
+    ///
+    /// Class One uses rational facts first; other zero scales produce exact-zero
+    /// facts while retaining a false stored-rational flag. Otherwise obtain the
+    /// unscaled computable basis facts, reconstructing a missing named payload if
+    /// necessary. Named positive class certificates derive sign from the outer scale;
+    /// opaque bases combine their sign with that scale. Known signs establish zero
+    /// status, with unsigned nonzero graph evidence retained when sign is unknown.
+    ///
+    /// Scale the magnitude index using rational metadata. Its exact_msd flag survives
+    /// only when the basis index was exact and the outer scale is a power of two;
+    /// general significands can carry into the next binade. No new approximation is
+    /// requested, but graph traversal, rational recognition, allocation and shared
+    /// fact/cache updates can occur. This snapshot neither validates arbitrary input
+    /// domains nor binds facts to a source identity, policy or total resource budget.
     #[inline]
     pub fn structural_facts(&self) -> RealStructuralFacts {
         if matches!(self.class, One) {
@@ -1141,14 +1381,16 @@ impl Real {
         };
 
         let magnitude = computable.magnitude.and_then(|magnitude| {
-            self.rational.msd_exact_with_offset(magnitude.msd).map(|(msd, power_of_two)| {
-                MagnitudeBits {
-                    msd,
-                    // Adding binade indices is exact only when the outer scale
-                    // is itself a power of two; general significands can carry.
-                    exact_msd: magnitude.exact_msd && power_of_two,
-                }
-            })
+            self.rational
+                .msd_exact_with_offset(magnitude.msd)
+                .map(|(msd, power_of_two)| {
+                    MagnitudeBits {
+                        msd,
+                        // Adding binade indices is exact only when the outer scale
+                        // is itself a power of two; general significands can carry.
+                        exact_msd: magnitude.exact_msd && power_of_two,
+                    }
+                })
         });
 
         RealStructuralFacts {
@@ -1159,18 +1401,21 @@ impl Real {
         }
     }
 
-    /// Return richer opt-in structural facts for dispatch-heavy callers.
+    /// Build the richer scalar dispatch snapshot from structural facts and stored class data.
     ///
-    /// This intentionally does not run approximation or refinement. It is
-    /// derived from the same stored rational/class metadata as
-    /// `structural_facts`, plus bit-length and denominator-shape checks. Keep
-    /// expensive decomposition out of this query so solvers and matrix kernels
-    /// can call it speculatively.
+    /// Calls structural_facts first, so graph inspection and cache updates can occur
+    /// without requesting new numerical refinement. Exact rationals use structural
+    /// comparisons with ±1. Other values use magnitude/sign comparison only for outer
+    /// scale ±1; other scales leave those ordering fields Unknown.
     ///
-    /// Structural-dispatch note: this fact set is the right boundary for future
-    /// algorithm selection. Keep additions descriptive, such as integer grid,
-    /// dyadic scale, algebraic class, or magnitude envelope, so higher crates
-    /// can choose faster exact kernels without learning `Real` internals.
+    /// Identity fields recognize zero scale and rational-class units, not every
+    /// identity the graph can prove. Non-rational classes get false rational-property
+    /// flags and the VeryLarge storage placeholder; these do not prove irrationality
+    /// or actual memory size. Domain certificates derive from sign, zero and the
+    /// unit comparisons. The unit_interval fields describe the symmetric interval
+    /// `[-1,1]` or `(-1,1)`, not `[0,1]`. Symbolic dependencies describe retained class
+    /// metadata, not a full graph dependency proof; computable_required also reflects
+    /// payload presence. No source binding, policy receipt or total-work bound is added.
     #[inline]
     pub fn detailed_facts(&self) -> RealDetailedFacts {
         let base = self.structural_facts();
@@ -1284,48 +1529,89 @@ impl Real {
     /// `Valid` and `Invalid` are certificates, while `Unknown` means callers
     /// need an exact predicate, a symbolic rewrite, or an explicit refinement
     /// policy.
+    ///
+    /// The delegated detailed snapshot can reconstruct a lazy named basis, traverse
+    /// structural graph evidence and update shared caches. This is not a pure field
+    /// read, full expression-domain validator or total-work bound. Unit-interval
+    /// fields here use the symmetric bounds `[-1,1]` and `(-1,1)`.
     #[inline]
     pub fn domain_facts(&self) -> DomainFacts {
         self.detailed_facts().domains
     }
 
-    /// Return whether reciprocal/inverse is structurally in-domain.
+    /// Project the detailed structural domain status for `x != 0`.
+    ///
+    /// Valid and Invalid certify that condition for admitted inputs; Unknown means
+    /// insufficient retained evidence, not invalidity. This computes the complete
+    /// detailed snapshot and can inspect/cache structural facts without new numeric
+    /// refinement. It does not perform the operation or validate arbitrary source domains.
     #[inline]
     pub fn reciprocal_domain(&self) -> DomainStatus {
         self.domain_facts().reciprocal
     }
 
-    /// Return whether square root is structurally in-domain.
+    /// Project the detailed structural domain status for `x >= 0`.
+    ///
+    /// Valid and Invalid certify that condition for admitted inputs; Unknown means
+    /// insufficient retained evidence, not invalidity. This computes the complete
+    /// detailed snapshot and can inspect/cache structural facts without new numeric
+    /// refinement. It does not perform the operation or validate arbitrary source domains.
     #[inline]
     pub fn sqrt_domain(&self) -> DomainStatus {
         self.domain_facts().sqrt
     }
 
-    /// Return whether natural logarithm is structurally in-domain.
+    /// Project the detailed structural domain status for `x > 0`.
+    ///
+    /// Valid and Invalid certify that condition for admitted inputs; Unknown means
+    /// insufficient retained evidence, not invalidity. This computes the complete
+    /// detailed snapshot and can inspect/cache structural facts without new numeric
+    /// refinement. It does not perform the operation or validate arbitrary source domains.
     #[inline]
     pub fn log_domain(&self) -> DomainStatus {
         self.domain_facts().log
     }
 
-    /// Return whether asin/acos are structurally in-domain.
+    /// Project the detailed structural domain status for `-1 <= x <= 1`.
+    ///
+    /// Valid and Invalid certify that condition for admitted inputs; Unknown means
+    /// insufficient retained evidence, not invalidity. This computes the complete
+    /// detailed snapshot and can inspect/cache structural facts without new numeric
+    /// refinement. It does not perform the operation or validate arbitrary source domains.
     #[inline]
     pub fn asin_acos_domain(&self) -> DomainStatus {
         self.domain_facts().asin_acos
     }
 
-    /// Return whether acosh is structurally in-domain.
+    /// Project the detailed structural domain status for `x >= 1`.
+    ///
+    /// Valid and Invalid certify that condition for admitted inputs; Unknown means
+    /// insufficient retained evidence, not invalidity. This computes the complete
+    /// detailed snapshot and can inspect/cache structural facts without new numeric
+    /// refinement. It does not perform the operation or validate arbitrary source domains.
     #[inline]
     pub fn acosh_domain(&self) -> DomainStatus {
         self.domain_facts().acosh
     }
 
-    /// Return whether atanh is structurally in-domain.
+    /// Project the detailed structural domain status for `-1 < x < 1`.
+    ///
+    /// Valid and Invalid certify that condition for admitted inputs; Unknown means
+    /// insufficient retained evidence, not invalidity. This computes the complete
+    /// detailed snapshot and can inspect/cache structural facts without new numeric
+    /// refinement. It does not perform the operation or validate arbitrary source domains.
     #[inline]
     pub fn atanh_domain(&self) -> DomainStatus {
         self.domain_facts().atanh
     }
 
-    /// Conservatively report whether structural inspection proves this value is zero.
+    /// Report Zero, NonZero or Unknown from the admitted representation.
+    ///
+    /// Zero scale returns Zero. Any named class with nonzero scale returns NonZero
+    /// using its admission invariant. Only an opaque basis delegates to computable
+    /// zero_status, which may derive/cache exact-sign or cheap-bound facts without
+    /// new approximation. Unknown is not a nonzero proof. This is broader than
+    /// definitely_zero but not a universal zero solver or source-domain validator.
     #[inline]
     pub fn zero_status(&self) -> ZeroKnowledge {
         match self.rational.sign() {
@@ -1348,20 +1634,33 @@ impl Real {
         }
     }
 
-    /// Try to prove the sign without refining past `min_precision`.
+    /// Project the sign from certified_sign_until, discarding its proof-route receipt.
+    ///
+    /// None retains an unresolved result rather than zero. The supplied precision
+    /// floor limits outer requests, not finer existing evidence, child guard bits,
+    /// total work or memory. Shared proof/cache updates and the underlying query's
+    /// interruption limitations remain; use the certificate-bearing method when the
+    /// consumed proof route must be preserved.
     #[inline]
     pub fn refine_sign_until(&self, min_precision: i32) -> Option<RealSign> {
         self.certified_sign_until(min_precision).sign()
     }
 
-    /// Try to prove the sign and report the proof route used.
+    /// Try the exact sign cascade and report the route used for this query.
     ///
-    /// This method is the certificate-bearing counterpart to
-    /// [`Real::refine_sign_until`]. It never returns a primitive-float
-    /// approximation and must not be interpreted as a tolerance policy. A known
-    /// result is an exact sign proof from structural facts, exact zero scale, or
-    /// bounded exact-real refinement. This matches Yap's EGC requirement that
-    /// combinatorial predicates consume certified facts or explicit uncertainty.
+    /// First consume structural_facts; if it has a sign, return StructuralFacts even
+    /// when that fact was retained by an earlier finer evaluation. The explicit zero-
+    /// scale branch follows. Otherwise ask the unscaled basis sign_until, multiply
+    /// its sign by the rational scale and report BoundedRefinement with the requested
+    /// floor. Unknown records that floor, not a proof of zero or total exhaustion.
+    ///
+    /// The floor constrains outer refinement requests, not child guard bits, prior
+    /// cached precision or total work/memory. Structural analysis and numerical
+    /// refinement may publish reusable facts. No approximate-policy terminal is
+    /// selected here, but this wrapper adds no abort check or cancellation receipt:
+    /// interrupted underlying numerical work must not be adopted as a certified
+    /// result merely because it returns a value. The caller must preserve defined
+    /// input and valid uninterrupted-evaluation conditions for consumed proofs.
     #[inline]
     pub fn certified_sign_until(&self, min_precision: i32) -> CertifiedRealSign {
         let facts = self.structural_facts();
@@ -1406,6 +1705,15 @@ impl Real {
     /// structural facts, and finally proving the sign of `self - other` through
     /// bounded exact-real refinement. `Unknown` means the requested refinement
     /// budget did not decide the result.
+    ///
+    /// The precise cascade is structural equality, exact-rational comparison,
+    /// rational/proved-irrational separation, different scales over the same named
+    /// basis, zero/sign/exact-magnitude separation, then the certified difference
+    /// sign. The returned certificate projects the successful route; it is not bound
+    /// to operand identity or policy. None/Unknown is not equality or inequality.
+    /// The floor constrains outer refinement rather than child guard bits, prior
+    /// cache precision, total work or memory. The underlying sign query's cancellation
+    /// limitations apply; this wrapper performs no additional interruption validation.
     #[inline]
     pub fn certified_eq_until(&self, other: &Self, min_precision: i32) -> CertifiedRealEquality {
         if self == other {
@@ -1527,6 +1835,12 @@ impl Real {
     /// structural facts and bounded exact-real refinement used by
     /// [`Real::certified_sign_until`]. `Unknown` means the requested refinement
     /// budget did not certify an ordering; it is not an approximate equality.
+    ///
+    /// Before constructing a difference, operand structural facts can also prove an
+    /// ordering. Returned route certificates are not source-identity or policy receipts.
+    /// The precision floor bounds outer requests only, not prior finer cache evidence,
+    /// child guard bits, total work or memory. Shared caches may change, and the
+    /// underlying sign query's interruption limitations are not strengthened here.
     #[inline]
     pub fn certified_cmp_until(&self, other: &Self, min_precision: i32) -> CertifiedRealOrdering {
         if self == other {
@@ -1585,8 +1899,16 @@ impl Real {
     /// Exact rational values retain point intervals. Bounds may have arbitrary
     /// rational denominators, including after scaling a computable value.
     ///
-    /// Returns `None` if evaluation was aborted; aborted approximations are not
-    /// certificates.
+    /// Observing an abort flag before or after non-rational evaluation returns
+    /// `None`; interrupted approximations are not certificates. These two polls
+    /// are not an atomic cancellation history or a typed cancellation receipt.
+    ///
+    /// The rational-class point-interval path precedes the abort checks, so a flagged
+    /// exact rational still succeeds. Other values check the attached flag before and
+    /// after basis evaluation; no separate typed cancellation status is returned.
+    /// Precision applies to the unscaled basis, so rational scaling changes width.
+    /// No input precision/total-work/memory guard is imposed here; extreme shifts or
+    /// child precision arithmetic can allocate heavily or panic. Inputs must be defined.
     pub fn certified_rational_interval(&self, precision: i32) -> Option<[Rational; 2]> {
         if let Some(exact) = self.exact_rational_ref() {
             return Some([exact.clone(), exact.clone()]);
@@ -1609,6 +1931,11 @@ impl Real {
     /// this method never initiates numeric refinement. The exact rational scale
     /// is applied as in [`Self::certified_rational_interval`], including reversal
     /// of the interval for a negative scale.
+    ///
+    /// Exact rational point intervals also precede abort checks. Other values require
+    /// an existing payload as well as a suitable cache; a lazy named class is not
+    /// reconstructed on this path. Rational scaling/rounding can allocate despite the
+    /// absence of new numerical refinement, and no total resource bound is supplied.
     pub fn cached_rational_interval(&self, precision: i32) -> Option<[Rational; 2]> {
         if let Some(exact) = self.exact_rational_ref() {
             return Some([exact.clone(), exact.clone()]);
@@ -1623,7 +1950,28 @@ impl Real {
         Some(self.interval_from_approximation(approximation, precision))
     }
 
+    /// Turn a valid unscaled integer approximation into an ordered rational enclosure.
+    ///
+    /// The caller guarantees error at most one integer unit at this precision and
+    /// valid uninterrupted evaluation. Expand by one on both sides, restore the
+    /// binary scale, multiply by the Real rational scale and reverse bounds if that
+    /// scale is negative. This helper neither evaluates nor checks cancellation.
+    ///
+    /// Its nested scaled_integer helper performs the following conversion:
+    ///
+    /// Convert an integer to its exact value times `2^precision`.
+    ///
+    /// Negative precision creates a power-of-two denominator; nonnegative precision
+    /// shifts the numerator. The usize conversion is an invariant check on supported
+    /// targets, and the denominator is nonzero by construction. Extreme shifts can
+    /// allocate heavily; there is no typed work or memory limit.
     fn interval_from_approximation(&self, approximation: BigInt, precision: i32) -> [Rational; 2] {
+        /// Convert an integer to its exact value times `2^precision`.
+        ///
+        /// Negative precision creates a power-of-two denominator; nonnegative precision
+        /// shifts the numerator. The usize conversion is an invariant check on supported
+        /// targets, and the denominator is nonzero by construction. Extreme shifts can
+        /// allocate heavily; there is no typed work or memory limit.
         fn scaled_integer(value: BigInt, precision: i32) -> Rational {
             if precision < 0 {
                 let shift = usize::try_from(precision.unsigned_abs())
@@ -1631,8 +1979,8 @@ impl Real {
                 Rational::from_bigint_fraction(value, BigUint::from(1_u8) << shift)
                     .expect("a power-of-two denominator is nonzero")
             } else {
-                let shift = usize::try_from(precision as u32)
-                    .expect("u32 precision should fit usize");
+                let shift =
+                    usize::try_from(precision as u32).expect("u32 precision should fit usize");
                 Rational::from_bigint(value << shift)
             }
         }
@@ -1659,6 +2007,11 @@ impl Real {
     ///
     /// The rational scale still affects the initial enclosure width; the grid
     /// spacing is not a bound on that width. Aborted evaluation returns `None`.
+    ///
+    /// The delegated exact-rational path can succeed even when an abort flag is set.
+    /// Rounding and binary shifts may allocate, and precision is not a bound on total
+    /// work or memory. This is a certified enclosure for admitted defined inputs,
+    /// not a replacement for the retained exact scalar or a topology receipt.
     pub fn certified_dyadic_interval(&self, precision: i32) -> Option<[Rational; 2]> {
         let [lower, upper] = self.certified_rational_interval(precision)?;
         if lower == upper {
@@ -1671,12 +2024,16 @@ impl Real {
     }
 }
 
+/// Real and exact-binary-float adapters for retained dyadic supporting lines.
 impl crate::ExactDyadicLine2 {
-    /// Retain an exact-dyadic line from exact real endpoints.
+    /// Retain a supporting line from caller-classified exact dyadic Real endpoints.
     ///
-    /// Returns `None` when an endpoint or the line delta exceeds the compact
-    /// native-word representation.
-    #[doc(hidden)]
+    /// Reads the rational scales without checking Real classes. The rational helper
+    /// canonicalizes as needed and requires dyadic endpoints and differences fitting
+    /// native words; None is eligibility failure, not invalid geometry. Coincident
+    /// endpoints are allowed and yield a zero direction. Symbolic Reals violate the
+    /// precondition even if their scales fit. No segment or source-identity proof,
+    /// policy receipt or total allocation/work bound is supplied.
     pub fn from_reals(start: [&Real; 2], end: [&Real; 2]) -> Option<Self> {
         Rational::exact_dyadic_line2_from_rationals(
             start.map(|value| &value.rational),
@@ -1684,17 +2041,30 @@ impl crate::ExactDyadicLine2 {
         )
     }
 
-    /// Retain an exact-dyadic line directly from finite binary64 endpoints.
+    /// Retain a supporting line from the exact binary values of finite f64 endpoints.
     ///
-    /// Returns `None` when an endpoint or the line delta exceeds the compact
-    /// native-word representation.
-    #[doc(hidden)]
+    /// NaN/infinity, overwide source values or difference/alignment failure return
+    /// None without distinct causes. Signed zero is canonicalized; coincident endpoints
+    /// are allowed. No segment/nondegeneracy test or approximation is performed:
+    /// `0.1_f64` keeps its binary fraction, not decimal one tenth.
     pub fn from_f64(start: [f64; 2], end: [f64; 2]) -> Option<Self> {
         Rational::exact_dyadic_line2_from_f64(start, end)
     }
 
-    /// Intersect this line with a second exact-dyadic real line.
-    #[doc(hidden)]
+    /// Intersect two supporting lines using the compact determinant carrier.
+    ///
+    /// Second endpoints must already be exact dyadic Real values. Only rational
+    /// scales are forwarded; symbolic classes are not checked.
+    /// Source endpoints/differences still require native dyadic words. None combines
+    /// source/intermediate ineligibility and zero determinant, including coincident
+    /// or degenerate supports. No proper-crossing or segment-range test is performed;
+    /// success can lie outside both segments. The retained first line is trusted.
+    ///
+    /// Return exact Real coordinates, preserving lazy rational reduction where available.
+    /// Compact parameter materializers have stricter bounds: a valid returned
+    /// parameter such as 2^-200 can panic on later materialization.
+    /// No source-identity/selection receipt or total work, memory or cancellation bound
+    /// is added by the wrapper.
     pub fn intersection_point(
         &self,
         second_start: [&Real; 2],
@@ -1708,8 +2078,20 @@ impl crate::ExactDyadicLine2 {
         .map(|(parameters, point)| (parameters, point.map(Real::new)))
     }
 
-    /// Intersect this line with a second exact binary64 line.
-    #[doc(hidden)]
+    /// Intersect two supporting lines using the compact determinant carrier.
+    ///
+    /// Second endpoints denote their exact finite binary values. Nonfinite inputs
+    /// decline; no decimal rounding is performed.
+    /// Source endpoints/differences still require native dyadic words. None combines
+    /// source/intermediate ineligibility and zero determinant, including coincident
+    /// or degenerate supports. No proper-crossing or segment-range test is performed;
+    /// success can lie outside both segments. The retained first line is trusted.
+    ///
+    /// Return exact Real coordinates, preserving lazy rational reduction where available.
+    /// Compact parameter materializers have stricter bounds: a valid returned
+    /// parameter such as 2^-200 can panic on later materialization.
+    /// No source-identity/selection receipt or total work, memory or cancellation bound
+    /// is added by the wrapper.
     pub fn intersection_point_f64(
         &self,
         second_start: [f64; 2],
@@ -1723,8 +2105,20 @@ impl crate::ExactDyadicLine2 {
         .map(|(parameters, point)| (parameters, point.map(Real::new)))
     }
 
-    /// Intersect this line with a binary64 line and retain exact coordinates.
-    #[doc(hidden)]
+    /// Intersect two supporting lines using the compact determinant carrier.
+    ///
+    /// Second endpoints denote their exact finite binary values. Nonfinite inputs
+    /// decline; no decimal rounding is performed.
+    /// Source endpoints/differences still require native dyadic words. None combines
+    /// source/intermediate ineligibility and zero determinant, including coincident
+    /// or degenerate supports. No proper-crossing or segment-range test is performed;
+    /// success can lie outside both segments. The retained first line is trusted.
+    ///
+    /// Return exact retained coordinates without materializing Rational/Real values.
+    /// Compact parameter materializers have stricter bounds: a valid returned
+    /// parameter such as 2^-200 can panic on later materialization.
+    /// No source-identity/selection receipt or total work, memory or cancellation bound
+    /// is added by the wrapper.
     pub fn retained_intersection_point_f64(
         &self,
         second_start: [f64; 2],
@@ -1740,8 +2134,19 @@ impl crate::ExactDyadicLine2 {
         )
     }
 
-    /// Intersect this line with a real line using the wide fixed-stack carrier.
-    #[doc(hidden)]
+    /// Intersect two supporting lines using the wide determinant carrier.
+    ///
+    /// Second endpoints must already be exact dyadic Real values. Only rational
+    /// scales are forwarded; symbolic classes are not checked.
+    /// Source endpoints/differences still require native dyadic words. None combines
+    /// source/intermediate ineligibility and zero determinant, including coincident
+    /// or degenerate supports. No proper-crossing or segment-range test is performed;
+    /// success can lie outside both segments. The retained first line is trusted.
+    ///
+    /// Return exact Real coordinates, preserving lazy rational reduction where available.
+    /// Wide parameters may require large shifted-rational allocations when materialized.
+    /// No source-identity/selection receipt or total work, memory or cancellation bound
+    /// is added by the wrapper.
     pub fn wide_intersection_point(
         &self,
         second_start: [&Real; 2],
@@ -1755,8 +2160,19 @@ impl crate::ExactDyadicLine2 {
         .map(|(parameters, point)| (parameters, point.map(Real::new)))
     }
 
-    /// Intersect this line with a binary64 line using the wide carrier.
-    #[doc(hidden)]
+    /// Intersect two supporting lines using the wide determinant carrier.
+    ///
+    /// Second endpoints denote their exact finite binary values. Nonfinite inputs
+    /// decline; no decimal rounding is performed.
+    /// Source endpoints/differences still require native dyadic words. None combines
+    /// source/intermediate ineligibility and zero determinant, including coincident
+    /// or degenerate supports. No proper-crossing or segment-range test is performed;
+    /// success can lie outside both segments. The retained first line is trusted.
+    ///
+    /// Return exact Real coordinates, preserving lazy rational reduction where available.
+    /// Wide parameters may require large shifted-rational allocations when materialized.
+    /// No source-identity/selection receipt or total work, memory or cancellation bound
+    /// is added by the wrapper.
     pub fn wide_intersection_point_f64(
         &self,
         second_start: [f64; 2],
@@ -1770,8 +2186,19 @@ impl crate::ExactDyadicLine2 {
         .map(|(parameters, point)| (parameters, point.map(Real::new)))
     }
 
-    /// Use the wide carrier and retain the exact intersection coordinates.
-    #[doc(hidden)]
+    /// Intersect two supporting lines using the wide determinant carrier.
+    ///
+    /// Second endpoints denote their exact finite binary values. Nonfinite inputs
+    /// decline; no decimal rounding is performed.
+    /// Source endpoints/differences still require native dyadic words. None combines
+    /// source/intermediate ineligibility and zero determinant, including coincident
+    /// or degenerate supports. No proper-crossing or segment-range test is performed;
+    /// success can lie outside both segments. The retained first line is trusted.
+    ///
+    /// Return exact retained coordinates without materializing Rational/Real values.
+    /// Wide parameters may require large shifted-rational allocations when materialized.
+    /// No source-identity/selection receipt or total work, memory or cancellation bound
+    /// is added by the wrapper.
     pub fn wide_retained_intersection_point_f64(
         &self,
         second_start: [f64; 2],
@@ -1788,41 +2215,79 @@ impl crate::ExactDyadicLine2 {
     }
 }
 
+/// Materialize compact retained line-point coordinates into exact Real scalars.
 impl crate::ExactDyadicLinePoint2 {
-    /// Materialize the two exact rational coordinates retained by this point.
-    #[doc(hidden)]
+    /// Wrap both retained exact rational coordinates as Real values.
+    ///
+    /// The owning carrier materializes x then y using its nonzero-denominator and
+    /// sign/shift invariants; lazy rational reduction can be preserved. This does
+    /// not rerun incidence or segment selection, nor add source identity. Shifted
+    /// parts may allocate and have no total-work, memory or cancellation bound.
     pub fn materialize(&self) -> [Real; 2] {
         self.materialize_rationals().map(Real::new)
     }
 }
 
+/// Materialize wide retained line-point coordinates into exact Real scalars.
 impl crate::ExactDyadicWideLinePoint2 {
-    /// Materialize the two exact rational coordinates retained by this point.
-    #[doc(hidden)]
+    /// Wrap both retained exact rational coordinates as Real values.
+    ///
+    /// The owning carrier materializes x then y using its nonzero-denominator and
+    /// sign/shift invariants; lazy rational reduction can be preserved. This does
+    /// not rerun incidence or segment selection, nor add source identity. Shifted
+    /// parts may allocate and have no total-work, memory or cancellation bound.
     pub fn materialize(&self) -> [Real; 2] {
         self.materialize_rationals().map(Real::new)
     }
 }
 
+/// Expose compact retained parameters as Real scalars with native quotient limits.
 impl crate::ExactDyadicLineParameters2 {
-    /// Materialize the exact parameter on the first source line.
+    /// Wrap the exact parameter on the first source supporting line as a Real.
+    ///
+    /// The compact quotient materializer requires an exponent difference fitting i32
+    /// and reduced numerator/denominator fitting u128. It panics when these stricter
+    /// bounds fail, even for a valid returned intersection parameter such as 2^-200.
+    /// This is a current construction/consumption gap, not typed exhaustion.
+    /// No segment-range decision, source-identity receipt or total-work/memory bound
+    /// is added. The fixed parameter index is valid by construction.
     pub fn materialize_first_parameter(&self) -> Real {
         Real::new(self.materialize_parameter(0))
     }
 
-    /// Materialize the exact parameter on the second source line.
+    /// Wrap the exact parameter on the second source supporting line as a Real.
+    ///
+    /// The compact quotient materializer requires an exponent difference fitting i32
+    /// and reduced numerator/denominator fitting u128. It panics when these stricter
+    /// bounds fail, even for a valid returned intersection parameter such as 2^-200.
+    /// This is a current construction/consumption gap, not typed exhaustion.
+    /// No segment-range decision, source-identity receipt or total-work/memory bound
+    /// is added. The fixed parameter index is valid by construction.
     pub fn materialize_second_parameter(&self) -> Real {
         Real::new(self.materialize_parameter(1))
     }
 }
 
+/// Expose wide retained parameters as Real scalars with unbudgeted materialization.
 impl crate::ExactDyadicWideLineParameters2 {
-    /// Materialize the exact parameter on the first source line.
+    /// Wrap the exact parameter on the first source supporting line as a Real.
+    ///
+    /// The wide quotient materializer reduces arbitrary-precision rational parts.
+    /// It trusts the carrier's nonzero denominator and sign/magnitude invariants;
+    /// shift magnitudes must fit usize and output allocation can be large.
+    /// No segment-range decision, source-identity receipt or total-work/memory bound
+    /// is added. The fixed parameter index is valid by construction.
     pub fn materialize_first_parameter(&self) -> Real {
         Real::new(self.materialize_parameter(0))
     }
 
-    /// Materialize the exact parameter on the second source line.
+    /// Wrap the exact parameter on the second source supporting line as a Real.
+    ///
+    /// The wide quotient materializer reduces arbitrary-precision rational parts.
+    /// It trusts the carrier's nonzero denominator and sign/magnitude invariants;
+    /// shift magnitudes must fit usize and output allocation can be large.
+    /// No segment-range decision, source-identity receipt or total-work/memory bound
+    /// is added. The fixed parameter index is valid by construction.
     pub fn materialize_second_parameter(&self) -> Real {
         Real::new(self.materialize_parameter(1))
     }
