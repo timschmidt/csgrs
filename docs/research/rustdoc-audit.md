@@ -34,6 +34,7 @@ repository rules for later sessions or authorize implementation edits.
 
 | File | Review and change | Remaining validation |
 | --- | --- | --- |
+| `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 still panics through all three reciprocal routes; six reproductions are recorded as an open defect. See reciprocal/trig audit. |
 | `crates/hyperreal/src/simple.rs` | All 2363 baseline lines reviewed, including 95 operator tags, private operands/helpers, parser/evaluator and 29 tests; 160 descriptions document grammar, parameter order, exact folding and resource/failure limits. | Both simple-only/all private docs, 29 unit tests, two CLI tests and four doctests per mode pass; 160 authored descriptions render, including test-copy pages. Source-body probes and expanded executable tokens agree. Twelve derive impls/nine methods reviewed; attached generated-doc coverage remains open. See Simple audit, including two corrected Problem descriptions. |
 | `crates/hyperreal/src/lib.rs` | Entire crate facade, 55 named reexports and feature/module boundaries reviewed; crate guidance and private trace-alias docs explain exact ingress, receipts, feature scope and private/hidden documentation limits. | Both ordinary private builds and an unstable-option hidden build pass; 33/38 doctests, 54/55 external type exports, seven negative visibility controls and token/render checks pass. Child implementation and existing hidden/generated gaps remain separate. See root facade audit. |
 | `crates/hyperreal/src/problem.rs` | Entire error carrier and standard trait adapters reviewed; 20 descriptions cover actual producer categories, unresolved evidence, resource granularity and payload-free behavior. | Both private-doc modes, seven focused test runs, before/after format/equality/producer probes and token/render checks pass. Seven derive impls reviewed; generated custom-doc coverage remains open. See scalar error-category audit. |
@@ -28828,6 +28829,88 @@ Cargo reuses the shared target without incremental compilation. AGENTS.md alread
 mandates full public/private/generated Rustdoc. Authored whole-file review of Simple
 is complete; repository-wide and generated-item coverage remain open. Continue with
 remaining Real implementation files and support files after consulting prior records.
+
+## Hyperreal reciprocal and exact trig-reduction audit (28 November 2026)
+
+Owning layer: reciprocal admission/construction, internal sign projections and exact
+rational-angle reduction. P1/P2/P4/P5/P6/P37 govern preserved scalar meaning, proof
+reuse, uncertainty and honest resource/failure claims. At 0ce5e6979, read all 838
+lines of real/arithmetic/inversion.rs, then relevant class invariants, wire admission,
+trig consumers, reciprocal policy wrappers and acceptance fixtures. The missing
+witness was complete documentation of the private carrier/fields/helpers and actual
+public reciprocal preconditions/failure paths. Context reads earn no whole-file
+credit in other files.
+
+The file now has 991 lines and 22 authored descriptions covering the enum, two
+variants, three fields, impl and fifteen methods. Both cosine-reduction variants
+retain exact values; one stores a table result and the other selects a canonical
+positive sine basis and sign. Docs state integer parity/reflection, twelfth-turn
+radicals, exact pi-offset residuals and the canonical-constructor precondition.
+The graph wrapper is a representation choice, not loss of exact value or proof of
+irrationality. Rational/surd recovery and the recursion-avoidance guard are explicit.
+
+Sign docs distinguish definite inequality from failure to prove inequality,
+best_sign's zero/unknown conflation, mandatory versus optional sign decisions and
+nonzero admission. Precision floors are not total work/memory limits. Reciprocal
+branches preserve rational/pi/exp/radical structure where recognized and otherwise
+retain an exact graph. Borrowing does not imply shared-cache purity, and fresh
+primitive caches do not erase all underlying proof/cache state. The external-decision
+hook checks only zero scale before delegating or constructing an opaque inverse; it
+accepts no proof token and returns no certainty receipt. Its caller must preserve
+proof applicability and any policy-authorized approximation qualification.
+
+An implementation gap was reproduced on the target revision and retained unchanged:
+native replay accepts ConstProduct and ConstProductSqrt with pi_power=-32768, but
+negating that i16 exponent panics in checked builds through inverse, inverse_ref and
+inverse_ref_assuming_nonzero. There is no typed rejection. A minimal admitted input
+for the plain product is:
+
+```json
+{"rational":{"sign":1,"numerator":[1],"denominator":[1]},"class":{"ConstProduct":{"pi_power":-32768,"exp_power":{"sign":0,"numerator":[],"denominator":[1]}}},"computable":null}
+```
+
+The radical case replaces the class with ConstProductSqrt and adds positive rational
+radicand two. Baseline/final probes catch all six panics and require the exact
+"attempt to negate with overflow" message. This is failure characterization, not
+conforming geometric completion. With checks disabled, the stored width still
+cannot represent the required positive exponent; that release-path observation is
+source/arithmetic reasoning, not a release-build measurement. The docs now disclose
+this limit. A future implementation change must preserve the admitted input domain
+and exact reciprocal meaning rather than hiding the boundary or relabeling it as
+resource exhaustion. No runtime fix is authorized by this docs-only session.
+
+Executed after the final edit:
+
+- No-default-feature and all-feature private cargo doc pass with warnings and
+  broken/private links denied. All 22 authored descriptions match rendered pages.
+- Each configuration passes six selected unit witnesses: table and nontabulated
+  cosine reduction, integer-pi-offset reduction, negative-power/inverse agreement,
+  symbolic inverse reuse and quadratic-surd recovery. Both also pass the twelfth-turn
+  multiquadratic integration fixture and the unchanged reciprocal doctest.
+- All-feature native trig-certificate replay/scaling integration passes, as does
+  Hyperlimit's policy-reciprocal test, retaining canonical-zero and strict-Unknown
+  assertions. These are finite composition witnesses, not general closure proofs.
+- A before/after public probe agrees byte-for-byte on outputs, six serialized
+  symbolic reciprocals and the complete dispatch-count snapshot: 160 rational
+  inputs across 480 reciprocal routes/reuse checks, six symbolic chains, three
+  canonical-zero failures, three unresolved/assumption controls, four sufficient-
+  inequality cases and 98 exact sixth-turn sine/cosine values. The deliberately
+  false opaque-nonzero control only constructs the lazy reciprocal to expose the
+  guard boundary; it is never evaluated or adopted as valid geometry.
+- Comment-stripped source is identical apart from two rustfmt-required trailing
+  field commas. Scoped rustfmt, source/render inventory and git diff --check pass.
+  No predicates, trace labels, cache actions, tests or feature gates changed. There
+  are no local derives or item-producing macros to audit in this file; unchanged
+  trace invocations expand to calls/erasure. Full workflows and performance checks
+  remain owner-waived, and no performance claim is made.
+
+Evidence under /tmp/csgrs-hyperreal-inversion-audit/ retains baseline, scripts,
+commands/logs, public/boundary probes, inventories and compressed selected HTML.
+Owned executables are removed; shared Cargo artifacts remain nonincremental.
+AGENTS.md already mandates all public/private/generated documentation. Authored
+whole-file review is complete, but the exponent defect, repository-wide review and
+previously recorded generated-item gaps remain open. Continue with Real's remaining
+fact, arithmetic and predicate-support implementations after consulting prior records.
 
 ## Next work
 

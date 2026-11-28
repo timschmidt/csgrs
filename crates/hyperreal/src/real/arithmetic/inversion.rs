@@ -1,10 +1,41 @@
+/// Exact construction choice for cosine of a rational multiple of pi.
+///
+/// Both cases preserve the value: a tabulated Real or a signed sine on the canonical
+/// positive interval. This private carrier selects a constructor without an additional
+/// sign/refinement query; it adds no source-angle record, proof receipt or independent
+/// evaluation cache.
 enum CosPiRationalReduction {
-    Exact(Real),
-    SinPi { negate: bool, reduced: Rational },
+    /// Return the already constructed integer, rational or radical table value.
+    Exact(
+        /// Exact cosine result, including its scalar representation and shared evidence.
+        Real,
+    ),
+    /// Construct the retained cosine value as a signed sin(pi*reduced) basis. The reducer
+    /// has removed integer/half-turn and table cases before choosing this variant.
+    SinPi {
+        /// Whether to negate the positive sine basis after cosine parity/reflection
+        /// reduction.
+        negate: bool,
+        /// Canonical rational sine argument strictly between zero and one half. The
+        /// producing reducer excludes its table entries, including the rational sine case
+        /// one sixth.
+        reduced: Rational,
+    },
 }
 
+/// Preserve scalar structure across reciprocal construction and exact trigonometric
+/// reduction. Internal sign helpers keep unresolved decisions separate from zero; the
+/// assuming-nonzero hook delegates proof ownership to its caller. These methods add no
+/// total resource policy.
 impl Real {
-    /// Are two Reals definitely unequal?
+    /// Return a sufficient inequality witness from exposed rational values or distinct
+    /// known signs.
+    ///
+    /// When both borrowed exact-rational views exist, compare them directly. Otherwise
+    /// read left then right structural facts and return true only for two different known
+    /// signs. False does not prove equality: same-sign symbolic values such as pi and e
+    /// are not distinguished here. No bounded refinement is requested explicitly and no
+    /// certificate is returned; the queries retain their normal cache/fact behavior.
     pub fn definitely_not_equal(&self, other: &Self) -> bool {
         if let (Some(left), Some(right)) = (self.exact_rational_ref(), other.exact_rational_ref()) {
             return left != right;
@@ -19,13 +50,18 @@ impl Real {
         false
     }
 
-    /// Our best attempt to discern the [`Sign`] of this Real.
+    /// Project available sign information to num::Sign, conflating unknown with zero.
     ///
-    /// This is accurate for trivial rationals and many, but not all, other
-    /// cases. In particular, [`Sign::NoSign`] means either exact zero or that
-    /// bounded refinement did not resolve an opaque computable value. Do not
-    /// use this method for domain, endpoint, equality, or quadrant decisions;
-    /// use the certificate-bearing predicate APIs instead.
+    /// For an admitted nonopaque Class, its basis is positive and the rational scale
+    /// supplies the sign. For Irrational, query the unscaled computable basis to floor
+    /// -2000, map an unresolved result to NoSign, then combine with the scale's sign.
+    /// This can refine shared state even when the outer scale is zero. NoSign therefore
+    /// is not a zero certificate.
+    ///
+    /// Use certificate-bearing APIs for domain, equality, endpoint and quadrant
+    /// decisions. The hard-coded floor is neither a total-work nor memory bound; this
+    /// convenience projection carries no uncertainty reason, resource receipt or proof
+    /// route.
     pub fn best_sign(&self) -> Sign {
         if !matches!(self.class, Irrational) {
             crate::trace_dispatch!("real", "best_sign", "symbolic-or-rational");
@@ -48,8 +84,13 @@ impl Real {
         }
     }
 
-    /// Resolve a sign for an internal semantic branch without treating bounded
-    /// refinement failure as exact zero.
+    /// Obtain an internal branch sign from certified_sign_until at
+    /// PARTIAL_CMP_MIN_PRECISION.
+    ///
+    /// Known is projected to num::Sign, discarding its proof route. Unknown maps to
+    /// Exhausted, not zero; that coarse category alone does not establish a consumed
+    /// total-work limit. The query may refine or reuse cached evidence, and the current
+    /// requested floor is -2048.
     #[inline]
     fn operation_sign(&self) -> Result<Sign, Problem> {
         match self.certified_sign_until(Self::PARTIAL_CMP_MIN_PRECISION) {
@@ -58,9 +99,13 @@ impl Real {
         }
     }
 
-    /// Resolve a sign when it is only needed to select an optimization.
+    /// Try the same certified sign query for an optional optimization, returning None if
+    /// unresolved.
     ///
-    /// `None` must fall through to a branch-independent exact construction.
+    /// Known includes exact zero; the Option projection discards route/precision
+    /// metadata. Callers must retain a branch-independent exact construction on None. The
+    /// query can refine shared state to the requested floor -2048; it is not a cheap
+    /// structural-only test.
     #[inline]
     fn operation_sign_if_known(&self) -> Option<Sign> {
         self.certified_sign_until(Self::PARTIAL_CMP_MIN_PRECISION)
@@ -68,7 +113,15 @@ impl Real {
             .map(num_sign_from_real)
     }
 
-    /// Prove that a denominator is nonzero before constructing a reciprocal.
+    /// Admit a reciprocal denominator through zero knowledge, then certified sign if
+    /// needed.
+    ///
+    /// Query zero_status first: known zero returns DivideByZero and known nonzero
+    /// succeeds. Only Unknown requests certified_sign_until at the current -2048 floor. A
+    /// known zero there also fails, a known nonzero sign succeeds, and unresolved sign
+    /// returns UnknownZero. No undecided result is accepted as nonzero. Success returns
+    /// unit rather than a reusable receipt; this helper has no separate total-work,
+    /// memory or cancellation contract.
     #[inline]
     fn require_nonzero(&self) -> Result<(), Problem> {
         match self.zero_status() {
@@ -86,15 +139,27 @@ impl Real {
         }
     }
 
-    // Given a function which makes a [`Computable`] from another
-    // Computable this method
-    // returns a Real of Irrational class with that value.
+    /// Fold the full scaled value into a graph, invoke convert once, then recover useful
+    /// scalar structure.
+    ///
+    /// The caller owns convert's mathematical domain and meaning; this helper performs no
+    /// new domain validation. Try exact rational recognition first, then a retained pure
+    /// quadratic surd. Reconstruct that surd only when extract_square_will_succeed admits
+    /// the radicand, avoiding recursive rediscovery through the generic sqrt path. Its
+    /// expect relies on the recognizer's nonnegative-radicand invariant.
+    ///
+    /// Otherwise store the converted graph under the opaque Irrational tag at unit scale,
+    /// with a fresh empty primitive-view cache. The graph remains authoritative and
+    /// exact; the tag does not prove irrationality or nonzero status.
+    /// Recognition/reconstruction can allocate or consult shared facts and has its own
+    /// limits; no operation-wide bound or certainty/cancellation receipt is supplied
+    /// here.
     fn make_computable<F>(self, convert: F) -> Self
     where
         F: FnOnce(Computable) -> Computable,
     {
-        // This is the boundary where exact/symbolic information is intentionally
-        // discarded. Callers should exhaust local exact shortcuts before using it.
+        // Folding preserves the exact definition but may leave a more general basis.
+        // Callers should exhaust useful local symbolic shortcuts before using it.
         let computable = convert(self.fold());
         if let Some(rational) = computable.exact_rational() {
             return Self::new(rational);
@@ -124,6 +189,13 @@ impl Real {
         }
     }
 
+    /// Wrap the supplied graph unchanged as an opaque unit-scaled Real with an empty
+    /// primitive cache.
+    ///
+    /// Unlike make_computable, do not attempt rational/surd recovery or validate domains.
+    /// The name is a storage classification, not proof of irrationality, nonzero value or
+    /// successful future evaluation. The caller must supply an admitted exact graph; its
+    /// shared node state and attached signal remain those of the supplied handle.
     pub(super) fn irrational_from_computable(computable: Computable) -> Self {
         Self {
             rational: Rational::one(),
@@ -133,6 +205,15 @@ impl Real {
         }
     }
 
+    /// Recognize an admitted ConstOffset of the form k*(pi+offset) for integer rational
+    /// k.
+    ///
+    /// Require pi_power=1 and exp_power=0, then borrow the integer magnitude and return
+    /// its odd parity plus exact residual k*offset. Negative k uses the same magnitude
+    /// parity but retains its sign in the residual. Sine/cosine callers negate for odd k;
+    /// tangent uses its pi-periodicity separately. None means this representation did not
+    /// qualify, not that the value lacks such an identity. Rational multiplication may
+    /// allocate.
     fn integer_pi_offset_residual(&self) -> Option<(bool, Rational)> {
         // `ConstOffset` stores values as scale * (pi + offset). When the scale
         // is an integer k, trig can use k*pi + r periodicity and evaluate only
@@ -154,9 +235,12 @@ impl Real {
         Some((negate_for_odd_multiple, residual))
     }
 
-    /// `sin(pi/12) = (sqrt(6) - sqrt(2))/4`, or `sin(5 pi/12) = (sqrt(6) + sqrt(2))/4`
-    /// when `large`. Both lie in `Q(sqrt(2), sqrt(3))`, so sampled circles and
-    /// spheres at 15-degree steps keep exact quadratic coordinates.
+    /// Construct sin(pi/12) or, when large is true, sin(5*pi/12) in Q(sqrt(2),sqrt(3)).
+    ///
+    /// Use `(sqrt(6)-sqrt(2))/4` or `(sqrt(6)+sqrt(2))/4`, respectively. Positive fixed
+    /// radicands and nonzero four justify the expects. This retains exact radical
+    /// relations for later operations; it does not sample or fit the angle, nor establish
+    /// unrelated circle topology.
     fn sin_pi_twelfth(large: bool) -> Real {
         let sqrt_six = Self::from(6).sqrt().expect("six is positive");
         let sqrt_two = constants::sqrt_constant(2).expect("sqrt(2) is canonical");
@@ -168,6 +252,18 @@ impl Real {
         (sum / Self::from(4)).expect("four is nonzero")
     }
 
+    /// Construct sin(pi*q) for an exact rational q, preserving a named or radical basis.
+    ///
+    /// Integers give zero. Reduced denominators 2, 3, 4, 6 and 12 use fixed exact
+    /// magnitudes and sine parity; the twelfth cases select the 15/75-degree radical
+    /// formula. Other arguments are folded by curve into a sign and a principal rational
+    /// argument and stored as a SinPi certificate with a prescaled sine graph. Both
+    /// routes are exact; falling outside the table is not an approximation or a
+    /// missing-result condition.
+    ///
+    /// Canonical rational observation and graph construction may allocate and warm shared
+    /// state. This constructor exposes no total-work bound or typed failure; internal
+    /// expects retain their construction-invariant obligations.
     fn sin_pi_rational(rational: Rational) -> Real {
         if rational.is_integer() {
             return Self::zero();
@@ -236,6 +332,19 @@ impl Real {
         }
     }
 
+    /// Select an exact cosine table value or a canonical sine definition for rational q.
+    ///
+    /// Integer parity gives +/-1. A positive q below one half uses its complementary
+    /// angle directly, after checking the 3/4/6/12 denominator table. Otherwise use
+    /// cosine's evenness, integer-turn parity and reflection above one half before table
+    /// lookup; half turns produce zero. For a remaining case return the sign and
+    /// `1/2-reduced_cosine_turn`, strictly between zero and one half, for
+    /// sin_pi_from_canonical_reduction.
+    ///
+    /// This performs exact rational reduction, not approximate angle evaluation or a sign
+    /// query on a computed cosine. The returned definition is not a separately serialized
+    /// proof object; rational normalization/construction retains its own allocation
+    /// costs.
     fn reduce_cos_pi_rational(rational: Rational) -> CosPiRationalReduction {
         if rational.is_integer() {
             let odd = rational
@@ -315,6 +424,13 @@ impl Real {
         }
     }
 
+    /// Build the signed SinPi basis already selected by the cosine reducer.
+    ///
+    /// The caller must supply its canonical nontabulated rational turn strictly between
+    /// zero and one half. A debug assertion checks only the interval, not every
+    /// class/table invariant, and is absent in release builds. Store the prescaled sine
+    /// graph and signed unit rational scale with an empty primitive cache; do not repeat
+    /// reduction, table lookup or prove the relationship to an original cosine argument.
     #[inline(always)]
     fn sin_pi_from_canonical_reduction(negate: bool, reduced: Rational) -> Real {
         debug_assert!(reduced.sign() == Sign::Plus && reduced < *rationals::HALF);
@@ -332,8 +448,27 @@ impl Real {
         }
     }
 
-    /// The inverse of this Real, or a [`Problem`] if that's impossible,
-    /// in particular Problem::DivideByZero if this real is zero.
+    /// Consume this value and construct its reciprocal after admitting nonzero status.
+    ///
+    /// Known zero returns DivideByZero; an unresolved nonzero proof can return
+    /// UnknownZero, so an error does not establish mathematical impossibility. Nonzero
+    /// rational scales on the One, Pi, PiInv, Sqrt and ConstProductSqrt branches reuse
+    /// admitted positive-basis invariants before require_nonzero. Other paths perform
+    /// that check before construction.
+    ///
+    /// Preserve rational reciprocals, pi/exp powers and factored radicals where
+    /// recognized. For `a*pi^n*exp(q)*sqrt(r)`, rationalization retains
+    /// `pi^-n*exp(-q)*sqrt(r)/(a*r)`. Remaining values keep an exact reciprocal
+    /// computable basis with inverted rational scale; they are not fitted or rounded.
+    /// Result branches start with empty primitive-view caches, while retained/shared
+    /// computable facts may be reused. This method returns no external policy/certainty
+    /// receipt or total resource cap.
+    ///
+    /// Known implementation limit: signed pi exponents are negated without a checked
+    /// width conversion. An admitted stored exponent of -32768 panics when overflow
+    /// checks are enabled; without them the negation cannot represent the required
+    /// positive exponent. This boundary is an implementation gap, not a typed rejection
+    /// or a valid reciprocal.
     ///
     /// Example
     /// ```
@@ -573,7 +708,20 @@ impl Real {
         })
     }
 
-    /// The multiplicative inverse of this Real without consuming it.
+    /// Construct a reciprocal without consuming this handle, preserving the same admitted
+    /// value as inverse.
+    ///
+    /// Reuse positive named-basis/nonzero-scale branches before require_nonzero, and
+    /// retain rational, pi, exponential and radical structure where available. Otherwise
+    /// build an exact reciprocal graph. DivideByZero denotes rejected zero and
+    /// UnknownZero an unresolved nonzero obligation; internal scalar errors propagate.
+    /// The signed pi-exponent overflow limitation described on inverse also applies here,
+    /// including its unchecked -32768 negation.
+    ///
+    /// Cloning selected rational/computable components preserves the input handle but
+    /// does not promise cache purity: shared facts/refinement can change. The result's
+    /// primitive cache starts empty. Borrowing avoids consuming the source; it is not a
+    /// no-allocation, constant-time or cancellation/total-work guarantee.
     pub fn inverse_ref(&self) -> Result<Self, Problem> {
         if self.rational.sign() != Sign::NoSign {
             match &self.class {
@@ -808,18 +956,23 @@ impl Real {
         }
     }
 
-    /// Construct the multiplicative inverse after an external predicate has
-    /// already decided that this value is nonzero.
+    /// Construct a reciprocal under the caller's already established nonzero decision.
     ///
-    /// This is the low-level construction hook for policy owners such as
-    /// `hyperlimit`. It avoids repeating a potentially expensive bounded sign
-    /// refinement after the caller has retained an exact or policy-authorized
-    /// nonzero decision. A structurally zero value is still rejected, so an
-    /// accidentally stale caller decision cannot manufacture a reciprocal of
-    /// the canonical zero.
+    /// First reject a zero rational scale. Nonopaque classes still delegate to
+    /// inverse_ref; only the Irrational branch skips require_nonzero and builds an
+    /// inverse graph directly. Delegation retains inverse_ref's signed pi-exponent
+    /// overflow limitation. The scale check does not detect every opaque expression whose
+    /// exact value is zero. Calling this with a false nonzero assumption can therefore
+    /// create a mathematically invalid lazy reciprocal; successful construction is not a
+    /// validation of the assumption.
     ///
-    /// Most callers should use `hyperlimit::reciprocal_real`, which performs
-    /// and preserves the centralized certainty decision.
+    /// The caller must bind its exact or explicitly policy-authorized decision to this
+    /// value and preserve the decision's qualification. No proof token or certainty
+    /// receipt enters or leaves this hook. Policy-owning clients should use
+    /// hyperlimit::reciprocal_real, which performs that decision and preserves its
+    /// outcome on success. Construction retains the exact graph definition and uses a
+    /// fresh empty primitive cache; it adds no resource bound and does not guarantee
+    /// later refinement completes.
     pub fn inverse_ref_assuming_nonzero(&self) -> Result<Self, Problem> {
         if self.has_zero_scale() {
             return Err(Problem::DivideByZero);
