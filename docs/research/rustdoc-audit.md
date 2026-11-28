@@ -108,7 +108,7 @@ inventory of every open issue in this ledger.
 
 | File | Review and change | Remaining validation |
 | --- | --- | --- |
-| `crates/hyperreal/src/real/arithmetic/linear_algebra.rs` (partial) | All 3027 baseline lines read for context; this batch documents only the filter/query carriers and private interval helper at baseline lines 1–893: 104 authored declarations. | Both private-doc modes render every description and expose thirteen previously hidden public carriers. Remaining Real methods/helpers and generated attached-doc coverage stay open; no whole-file completion credit. See retained linear-filter audit. |
+| `crates/hyperreal/src/real/arithmetic/linear_algebra.rs` | Entire authored file reviewed across the carrier and operations batches: 198 documented declarations, including 17 function-local constants and the nested polynomial evaluator. The carrier prefix remains byte-identical to its reviewed version. | Both private-doc modes render the carrier and Real-method descriptions; a supplemental fixture renders local items. Six remaining hidden public methods are exposed. Generated attached-doc gaps remain open. See retained linear-filter and linear-operations audits. |
 | `crates/hyperreal/src/real/mod.rs`, `real/arithmetic.rs`, `real/immediate_equality_tests.rs` | Every baseline line reviewed (29/41/56); seven descriptions explain module authority/visibility, include assembly, test gates and both independent equality witnesses. | Both private-doc modes and scratch test-body rendering pass; four local and one downstream test executions pass; executable tokens, gates and assertions unchanged. Included descendants/generated tables remain separately in scope. See Real module-boundary audit. |
 | `crates/hyperreal/src/real/arithmetic/facts.rs` | All 1829 baseline lines reviewed; 82 descriptions cover scalar facts, prepared arithmetic, certificates/enclosures and line-carrier adapters. Sixteen existing public methods become visible in Rustdoc. | Both private-doc modes render all descriptions; 57 focused/downstream test and doctest executions pass; public outputs/serialization/traces match baseline. Compact parameter and cyclotomic overflow gaps were subsequently repaired with permanent private/public/downstream regressions. See scalar-facts audit and the dedicated repair records. |
 | `crates/hyperreal/src/real/arithmetic/mul_div.rs` | All 924 baseline lines reviewed; 43 descriptions cover product/quotient operators, assignments, outputs and rational-prefix iterator reduction. | Both private-doc modes and nineteen tests pass; probe outputs/serialization/traces match baseline. Log10 quotient cache defect subsequently fixed with a permanent regression; reciprocal boundary subsequently fixed with composition/replay regressions; adapter panics remain open. See multiplication/division/product audit and reciprocal repair. |
@@ -29781,6 +29781,91 @@ integration queue records this authored file's current hash separately from its
 merge snapshot and marks this question resolved for current callers. Other
 integration files, prior findings, generated APIs and the full repository audit
 remain pending.
+
+## Hyperreal linear operations and filter-kernel audit (28 November 2026)
+
+At ca4fb9302, reread the entire Real implementation suffix of the 3360-line
+real/arithmetic/linear_algebra.rs. The earlier carrier/interval prefix is
+byte-identical to its reviewed version. Together these passes cover every line
+of the current authored file; the final version has 3736 lines. Context reads
+covered rational conversion/caches, rational/symbolic classification, sign and
+root admission, product cancellation, the exact filter/polynomial/norm fixtures,
+and Hyperlattice matrix/vector consumers. These bounded reads do not add
+whole-file credit for those dependencies or test files.
+
+The scalar layer owns the exact aggregate arithmetic and optional sign filters
+(P1/P3/P4/P5/P6/P10/P37). Missing private helper and local-item descriptions,
+hidden public methods, incomplete failure semantics and misleading comments
+were the acceptance gaps. A baseline run of the existing filter fixtures passed
+24 tests. No production wrong-answer defect was reproduced in this batch.
+
+Added or replaced descriptions for the Real impl, all 75 methods, 17 local
+constants and the nested balanced polynomial evaluator: 94 blocks. With the
+104 previously reviewed carrier blocks, all 198 authored declarations now have
+semantic documentation. Removed the remaining six doc(hidden) attributes from
+public methods, without changing signatures, visibility, names or feature gates.
+The prior 55 generated derive impls and their attached-documentation gaps remain
+open; authored coverage is not a claim of complete generated API coverage.
+
+The contracts distinguish checked-integer signs (including exact zero) from
+floating filters (only positive/negative or decline). Homogeneous denominator
+products are checked intermediates, not a complete rational-sign procedure;
+i128::MIN magnitude remains ineligible, and an early overflow can decline a
+small final determinant. Floating inputs must be exact views of their intended
+source or carry the stated rational conversion/enclosure bound. No filter adopts
+rounded display coordinates as an exact source. Query order, nonzero separation,
+range checks and fallback ownership are explicit.
+
+Corrected the stale relative-filter comment that said normalization prevented
+subnormal products. The implemented four-lane filter preserves normal input
+lanes but permits intermediate underflow within its absolute error floor. Other
+normal-product helpers deliberately decline underflow, including nonzero factors
+rounded to zero. The local error coefficients, magnitude masks and floors are
+documented in their actual owner context; no bound or numerical code changed.
+
+Aggregate descriptions cover exact rational reduction, self-dot reuse, mixed
+symbolic scaling, the active three-term retained computable form, sparse/dense
+addition order, polynomial rational/symbolic dispatch and shared even/odd power
+decomposition. Linear combinations have no implicit affine weight constraint;
+affine combinations add an explicit offset. The private product helper's empty
+input is None, while public factor-free signed sums reach the rational unit
+identity before that helper. Zero-elimination and cancellation can drop source
+controls; fixed shape or shallow decomposition does not establish total work,
+coefficient-growth, memory or cancellation guarantees.
+
+Existing diagnostic limitations are disclosed rather than reclassified:
+sum_products uses ParseError for unequal slice lengths, and norm construction
+can propagate sign-decision failure despite mathematical nonnegativity. Rational
+polynomial evaluation retains ordinary division admission and does not extend
+excluded roots by cancelling common factors. Historical timing/count narratives
+were removed from API descriptions; their original text remains in the recorded
+baseline. No current performance claim follows from those historical numbers.
+
+Focused validation passes: 76 scalar test executions in each feature mode
+(67 distinct tests per mode; filters overlap), plus six downstream tests in
+Hyperlimit, Hypercurve, Hypermesh and Hyperlattice, for 158 executions. Independent
+expectations include exact determinant formulas, GMP rational power sums,
+specified norm lengths, exact squared distance six and negative homogeneous
+weight outputs. Wrapper-agreement and approximate symbolic checks are supplemental,
+not independent exactness proofs. Existing trace counts, randomized case counts,
+completion thresholds and all other assertions are unchanged.
+
+Private cargo doc passes with no default features and with all features, with
+warnings and broken/private links denied. All 152 mode/impl-method descriptions
+match rendered HTML. A supplemental source fixture preserves and renders the
+17 local constants and nested function, which ordinary Rustdoc does not list.
+That check caught a draft powers[level] link typo; the source now uses inline
+code, and the corrected fixture passes. The initial diagnostic is retained.
+Both ordinary doc modes were rebuilt after that final correction. Scoped
+Hyperreal library Clippy, cargo fmt --all -- --check and diff checks pass.
+
+Every executable token is identical to the base revision after excluding
+comments and the removed hiding attributes; no operation, predicate ordering,
+test or policy was changed. Full workflow/performance checks remain owner-waived.
+Source snapshots, repeatable checks, logs, token/render inventories and rendered
+pages are under /tmp/csgrs-hyperreal-linear-operations-audit/. This closes the
+authored-file review left open by the carrier batch, while generated coverage,
+other files and the previously recorded implementation gaps remain active work.
 
 ## Next work
 

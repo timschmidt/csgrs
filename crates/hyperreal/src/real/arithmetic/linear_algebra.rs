@@ -1224,17 +1224,28 @@ impl Insphere3Filter {
     }
 }
 
+/// Exact aggregate arithmetic and optional sign filters for geometric consumers.
+///
+/// The floating filters consume exact binary64 inputs or explicitly bounded rational
+/// views and return only certified nonzero signs. Checked-integer filters can also
+/// prove zero. A filter's `None` is an eligibility/range/separation decline; these
+/// methods do not run the caller's exact fallback or select a predicate policy.
+///
+/// Aggregate methods retain rational/symbolic structure where their recognizers
+/// apply, otherwise using ordinary Real arithmetic. They do not supply certainty
+/// receipts, source-incidence records, total-work limits or retained-memory budgets.
+/// Zero/cancellation shortcuts can discard source control state; exact numeric
+/// identity alone does not promise preservation of every operand's abort signal.
 impl Real {
-    /// Try to decide the exact sign of a 3x3 rational determinant with
-    /// word-sized arithmetic.
+    /// Decide `det(a,b,c)` for three exact-rational rows using checked i128 arithmetic.
     ///
-    /// Each row is independently converted to homogeneous `i128`
-    /// coordinates. Since all three homogeneous weights are positive, the
-    /// sign of the integer coordinate determinant is the sign of the original
-    /// rational determinant. Values that do not fit return `None` for the
-    /// arbitrary-precision fallback.
+    /// Each row is multiplied by its coordinate-denominator product, a positive scale
+    /// that preserves the determinant sign. Returns positive, negative or exact zero.
+    /// Missing rational structure, unrepresentable parts, or any intermediate overflow
+    /// returns `None`, even if a wider computation could simplify to a small answer.
+    /// No arbitrary-precision fallback is run. Conversion can canonicalize input ratios
+    /// and is not bounded by the fixed size of the retained integer coordinates.
     #[inline]
-    #[doc(hidden)]
     pub fn exact_rational_det3_word_sign(
         a: [&Real; 3],
         b: [&Real; 3],
@@ -1253,13 +1264,14 @@ impl Real {
         })
     }
 
-    /// Try to decide an affine 2D determinant sign with checked word arithmetic.
+    /// Decide the sign of `(b-a) × (c-a)` for 3 exact-rational points.
     ///
-    /// Each exact-rational point may use unrelated coordinate denominators.
-    /// Values that do not fit the homogeneous `i128` representation return
-    /// `None` for the arbitrary-precision fallback.
+    /// Delegates preparation and query to [`AffineDet2ExactWordFilter`], including exact-zero
+    /// results and checked homogeneous integer arithmetic. Nonrational structure,
+    /// unrepresentable components or intermediate overflow returns `None`; this is not
+    /// an invalid-input, degeneracy or resource-exhaustion classification. No wider
+    /// fallback is performed, and input canonicalization has no total-work budget.
     #[inline]
-    #[doc(hidden)]
     pub fn exact_rational_affine_det2_word_sign(
         a: [&Real; 2],
         b: [&Real; 2],
@@ -1268,13 +1280,14 @@ impl Real {
         AffineDet2ExactWordFilter::from_reals(a, b)?.sign(c)
     }
 
-    /// Try to decide an affine 3D determinant sign with checked word arithmetic.
+    /// Decide the sign of `det(a-d,b-d,c-d)` for 4 exact-rational points.
     ///
-    /// Each exact-rational point may use unrelated coordinate denominators.
-    /// Values that do not fit the homogeneous `i128` representation return
-    /// `None` for the arbitrary-precision fallback.
+    /// Delegates preparation and query to [`AffineDet3ExactWordFilter`], including exact-zero
+    /// results and checked homogeneous integer arithmetic. Nonrational structure,
+    /// unrepresentable components or intermediate overflow returns `None`; this is not
+    /// an invalid-input, degeneracy or resource-exhaustion classification. No wider
+    /// fallback is performed, and input canonicalization has no total-work budget.
     #[inline]
-    #[doc(hidden)]
     pub fn exact_rational_affine_det3_word_sign(
         a: [&Real; 3],
         b: [&Real; 3],
@@ -1284,13 +1297,13 @@ impl Real {
         AffineDet3ExactWordFilter::from_reals(a, b, c)?.sign(d)
     }
 
-    /// Try to certify the sign of `a*x + b*y + c*z + d` without constructing
-    /// an exact expression tree.
+    /// Certify a nonzero sign of `a*x + b*y + c*z + d` from exact binary64 views.
     ///
-    /// This succeeds only when every coefficient and point coordinate has an
-    /// exact dyadic `f64` view and the conservative floating error bound
-    /// separates the result from zero. All other cases return `None` for exact
-    /// fallback.
+    /// Checks query coordinates before coefficients, preserving that conversion/cache
+    /// schedule. Nonrepresentable input, rejected intermediate range or an error bound
+    /// containing zero returns `None`; exact zero is never certified by this filter.
+    /// No exact fallback or predicate policy is selected. Use [`LinearForm3Filter`]
+    /// when the same coefficients serve repeated queries.
     #[inline]
     pub fn certified_linear_form3_sign(
         coefficients: [&Real; 4],
@@ -1304,12 +1317,14 @@ impl Real {
         Self::certified_linear_form3_sign_f64([a, b, c, d], [x, y, z])
     }
 
-    /// Try to certify a rational homogeneous four-term linear-form sign.
+    /// Certify a nonzero homogeneous dot-product sign for four rational lanes.
     ///
-    /// Inconclusive conversion or error bounds return `None` for exact
-    /// fallback.
+    /// Prepares [`RationalLinearForm4Filter`] and a rational query with independent
+    /// positive normalization scales. The fourth lane is a supplied weight, not an
+    /// implicit one; no division by it occurs. Missing rational coefficient structure,
+    /// ineligible conversion/normalization or inconclusive bounds returns `None`.
+    /// Zero weights and the zero form are not rejected as malformed geometry.
     #[inline]
-    #[doc(hidden)]
     pub fn certified_rational_linear_form4_sign(
         coefficients: [&Real; 4],
         point: [&Rational; 4],
@@ -1317,12 +1332,13 @@ impl Real {
         RationalLinearForm4Filter::from_reals(coefficients)?.sign_rationals(point)
     }
 
-    /// Try to certify the orientation of three exact-rational 2D points.
+    /// Certify the nonzero sign of `(to-from) × (point-from)` for rational 2D points.
     ///
-    /// Inconclusive conversion or error bounds return `None` for exact
-    /// fallback.
+    /// Delegates bounded conversion and error propagation to [`RationalLine2Filter`].
+    /// Missing exact-rational structure, unsafe ranges and unresolved orientation return
+    /// `None`, including collinearity. This is supporting-line orientation, not a test
+    /// of segment membership or a construction of a crossing.
     #[inline]
-    #[doc(hidden)]
     pub fn certified_rational_line2_sign(
         from: [&Real; 2],
         to: [&Real; 2],
@@ -1331,6 +1347,12 @@ impl Real {
         RationalLine2Filter::from_reals(from, to)?.sign_reals(point)
     }
 
+    /// Encode `(nx/dx, ny/dy)` as `[nx*dy, ny*dx, dx*dy]` with positive weight.
+    ///
+    /// Requires structural rational references, positive denominators fitting i128,
+    /// representable signed numerators and checked products. Any decline returns `None`;
+    /// there is no LCM/GCD scale rescue. Public ratio accessors can canonicalize lazy
+    /// parts before these checks, so this is not a constant-work conversion.
     #[inline]
     fn exact_rational_homogeneous_point2_i128(point: [&Real; 2]) -> Option<[i128; 3]> {
         let x = point[0].exact_rational_ref()?;
@@ -1346,6 +1368,12 @@ impl Real {
         ])
     }
 
+    /// Encode a rational 3D point using the product of its three denominators as weight.
+    ///
+    /// Numerator lanes multiply by the other two denominators. Every component and
+    /// intermediate must fit i128; otherwise returns `None`, without trying a smaller
+    /// common scale. Rational accessors may canonicalize lazy storage. The positive
+    /// weight proves sign preservation for downstream homogeneous determinants.
     #[inline]
     fn exact_rational_homogeneous_point3_i128(point: [&Real; 3]) -> Option<[i128; 4]> {
         let x = point[0].exact_rational_ref()?;
@@ -1365,6 +1393,12 @@ impl Real {
         ])
     }
 
+    /// Recover the signed canonical numerator through a positive i128 magnitude.
+    ///
+    /// Returns `None` if the unsigned magnitude does not first fit positive i128.
+    /// Consequently the mathematically representable negative value i128::MIN is also
+    /// ineligible. NoSign becomes zero; the denominator and a total conversion budget
+    /// are not examined here. Reading canonical parts may initialize reduction caches.
     #[inline]
     fn exact_rational_numerator_i128(value: &Rational) -> Option<i128> {
         let magnitude = i128::try_from(value.numerator().to_u128()?).ok()?;
@@ -1375,6 +1409,12 @@ impl Real {
         }
     }
 
+    /// Evaluate the six signed triple products of a 3×3 integer determinant.
+    ///
+    /// Uses three positive products, then subtracts the three negative products in the
+    /// written order. Every multiplication and accumulation is checked; `None` can occur
+    /// before later cancellation, so it does not prove the final determinant exceeds
+    /// i128. A successful result, including zero, is exact.
     #[inline]
     fn checked_det3_i128(rows: [[i128; 3]; 3]) -> Option<i128> {
         let positive_a = rows[0][0]
@@ -1403,6 +1443,11 @@ impl Real {
             .checked_sub(negative_c)
     }
 
+    /// Filter an affine form whose coefficients and query lanes are exact binary64 data.
+    ///
+    /// Delegates with zero coordinate-error radii. Callers must preserve the relation
+    /// to any external exact source; passing rounded views as exact would invalidate
+    /// the proof. Returns only a separated nonzero sign or `None`.
     #[inline]
     fn certified_linear_form3_sign_f64(
         coefficients: [f64; 4],
@@ -1415,6 +1460,13 @@ impl Real {
         )
     }
 
+    /// Obtain a rational Real's binary64 view and a conservative absolute-error radius.
+    ///
+    /// Requires exact-rational structure. A shared rational flag permits reuse of the
+    /// Real's primitive view; otherwise establish the direct rational-conversion bound
+    /// before seeding that cache. The invariant excludes unrelated computable payloads
+    /// and is debug-asserted. Nonfinite, nonzero-to-zero or too-small-radius conversions
+    /// decline. The flag certifies conversion eligibility, not a cached sign or policy.
     #[inline]
     fn exact_rational_real_f64_with_error(value: &Real) -> Option<(f64, f64)> {
         let rational = value.exact_rational_ref()?;
@@ -1438,6 +1490,13 @@ impl Real {
         Self::establish_exact_rational_real_f64_with_error(value, rational)
     }
 
+    /// Establish the direct rational rounding bound before publishing a relative-filter view.
+    ///
+    /// The supplied ratio must be this Real's exact value. Convert it directly, check
+    /// the absolute radius, then mark the shared rational and install the F64 view in
+    /// the scalar-local cache. A declined conversion leaves both unmodified here;
+    /// conversion itself can still learn rational facts. Returns value/radius, not a
+    /// source-identity or general approximation certificate.
     #[inline(never)]
     fn establish_exact_rational_real_f64_with_error(
         value: &Real,
@@ -1462,6 +1521,13 @@ impl Real {
         Some(certified)
     }
 
+    /// Attach a 32-epsilon relative radius to a directly rounded rational view.
+    ///
+    /// The caller must establish the direct conversion's rounding guarantee. Nonfinite
+    /// views decline; a zero view succeeds only with exact_zero, returning zero radius.
+    /// Nonzero views require the computed radius itself to be normal, excluding tiny
+    /// values even when their central approximation is representable. This helper does
+    /// not validate an arbitrary supplied approximation against an exact rational.
     #[inline]
     fn rational_approximation_with_error(
         approximation: f64,
@@ -1484,11 +1550,17 @@ impl Real {
         error.is_normal().then_some((approximation, error))
     }
 
+    /// Convert a rational to finite normal binary64, permitting zero only for exact zero.
+    ///
+    /// The direct converter supplies the rounding guarantee. Unlike the absolute-radius
+    /// wrapper, this does not require a normal representable relative-error radius;
+    /// normalization and a combined error bound belong to the consuming four-lane
+    /// filter. Nonfinite, subnormal or nonzero-to-zero views return `None`.
     #[inline]
     fn rational_f64_for_relative_filter(value: &Rational) -> Option<f64> {
         // Four-term filters consume only the proved relative conversion bound;
-        // their shared normalizer rejects every exponent span that could make
-        // a nonzero product subnormal. Interval filters call the wrapper above
+        // their shared normalizer preserves normal input lanes, and their
+        // combined bound covers intermediate underflow. Interval filters use the wrapper above
         // to additionally require a representable absolute-error radius.
         let approximation = value.to_f64_lossy()?;
         if !approximation.is_finite() {
@@ -1500,6 +1572,14 @@ impl Real {
         approximation.is_normal().then_some(approximation)
     }
 
+    /// Certify an affine form from exact coefficients and bounded query-coordinate views.
+    ///
+    /// Callers supply nonnegative absolute coordinate-error radii enclosing the exact
+    /// query. Accumulate three products and the offset, then combine propagated input
+    /// error with an eight-epsilon magnitude bound. Range gates reject unsafe products
+    /// or sums; a strict separation from the final radius yields positive/negative.
+    /// `None` includes exact zero and inconclusive or unrepresentable bounds. The input
+    /// radii and their relation to a source are trusted, not independently validated.
     #[inline]
     fn certified_linear_form3_sign_f64_with_input_error(
         coefficients: [f64; 4],
@@ -1525,6 +1605,7 @@ impl Real {
         // three rounded additions are bounded by a gamma_7-style absolute
         // term sum. Eight machine epsilons deliberately cover conversion from
         // the computed product magnitudes to the exact magnitudes as well.
+        /// Eight machine epsilons bounding the affine arithmetic magnitude contribution.
         const ERROR_FACTOR: f64 = 8.0 * f64::EPSILON;
         let arithmetic_error =
             Self::normal_product_f64(ERROR_FACTOR, magnitude_sum)?;
@@ -1546,6 +1627,14 @@ impl Real {
         }
     }
 
+    /// Evaluate normalized rational views with a combined absolute-error bound.
+    ///
+    /// Both vectors must come from the shared positive-power-of-two normalizer and the
+    /// bounded rational conversion. Uses four products, left-associated accumulation,
+    /// a conservative 82-epsilon magnitude term and an absolute underflow floor.
+    /// Unlike the stricter interval kernels, intermediate underflow is allowed within
+    /// that floor. A nonnormal/nonfinite final radius returns `None`. No sign decision
+    /// or validation of arbitrary caller-supplied floating arrays occurs here.
     #[inline(always)]
     fn rational_linear_form4_value_with_error_f64(
         coefficients: [f64; 4],
@@ -1557,9 +1646,12 @@ impl Real {
             coefficients[2] * point[2],
             coefficients[3] * point[3],
         ];
+        /// Unsigned binary64 magnitude encoding of the smallest normal radius.
         const MIN_NORMAL_MAGNITUDE_BITS: u64 =
             f64::MIN_POSITIVE.to_bits();
+        /// Exclusive upper magnitude encoding for a finite normal error radius.
         const INFINITY_MAGNITUDE_BITS: u64 = f64::INFINITY.to_bits();
+        /// Width of the normal finite magnitude interval used by the wrapping range test.
         const NORMAL_MAGNITUDE_RANGE: u64 =
             INFINITY_MAGNITUDE_BITS - MIN_NORMAL_MAGNITUDE_BITS;
         // Preparation scales both vectors by exact positive powers of two and
@@ -1583,7 +1675,9 @@ impl Real {
         // absolute floor covers at most four underflowing products and the
         // seven sum operations with margin; it is too small to affect a normal
         // relative bound outside that boundary.
+        /// Combined rational-conversion and arithmetic margin of 82 machine epsilons.
         const ERROR_FACTOR: f64 = 82.0 * f64::EPSILON;
+        /// Absolute margin for underflow in four products and the two accumulation schedules.
         const UNDERFLOW_ERROR_FLOOR: f64 =
             16.0 * f64::MIN_POSITIVE;
         let error_bound = ERROR_FACTOR * magnitude_sum + UNDERFLOW_ERROR_FLOOR;
@@ -1598,6 +1692,12 @@ impl Real {
         Some((value, error_bound))
     }
 
+    /// Separate a normalized rational four-term value from its combined error radius.
+    ///
+    /// Requires the prepared-view preconditions of the shared value/radius evaluator.
+    /// Returns positive or negative only for strict separation; zero, failed radius
+    /// construction and overlapping bounds all return `None`, leaving fallback to the
+    /// caller. Independent positive normalization scales preserve the requested sign.
     #[inline]
     fn certified_rational_linear_form4_sign_f64(
         coefficients: [f64; 4],
@@ -1614,10 +1714,19 @@ impl Real {
         }
     }
 
+    /// Scale four finite normal-or-zero views by one exact positive power of two.
+    ///
+    /// Choose the reciprocal of the largest lane's exponent scale, putting its magnitude
+    /// in `[1,2)`. All-zero input is preserved, including signed zeros. Reject a nonnormal
+    /// largest lane or any originally nonzero lane made subnormal/zero by scaling.
+    /// Callers supply finite normal-or-zero lanes; this is not arbitrary input validation.
+    /// The common scale preserves homogeneous signs, not original magnitudes or weights.
     fn normalize_rational_linear_form4_values(
         mut values: [f64; 4],
     ) -> Option<[f64; 4]> {
+        /// Binary64 exponent field used to choose one common power-of-two scale.
         const EXPONENT_MASK: u64 = 0x7ff0_0000_0000_0000;
+        /// Minimum allowed magnitude encoding for an originally nonzero scaled lane.
         const MIN_NORMAL_MAGNITUDE_BITS: u64 =
             f64::MIN_POSITIVE.to_bits();
         let max_magnitude_bits = values
@@ -1650,6 +1759,12 @@ impl Real {
         Some(values)
     }
 
+    /// Build a bounded direction and filter one rational point's supporting-line orientation.
+    ///
+    /// All centers/radii must satisfy the rational-view enclosure contract. A declined
+    /// direction yields `None`; otherwise the shared direction kernel propagates query
+    /// error and certifies only strict nonzero separation. There is no segment-domain
+    /// check, exact fallback or validation of supplied source enclosures.
     #[inline]
     fn certified_rational_line2_sign_f64(
         from: [f64; 2],
@@ -1675,6 +1790,12 @@ impl Real {
         )
     }
 
+    /// Subtract bounded endpoint coordinates to form `to-from` and its error radii.
+    ///
+    /// Applies the scalar difference bound independently in x then y. Input radii must
+    /// be nonnegative and enclose the intended endpoint coordinates. A rejected range
+    /// returns `None`; a zero direction is accepted and will be inconclusive for later
+    /// orientation. Does not retain the endpoints or their construction provenance.
     #[inline]
     fn rational_line2_direction_f64(
         from: [f64; 2],
@@ -1697,6 +1818,12 @@ impl Real {
         Some(([x, y], [x_error, y_error]))
     }
 
+    /// Filter `direction × (point-from)` using propagated absolute input errors.
+    ///
+    /// The caller supplies a direction already bounded relative to the same origin and
+    /// support. Forms the two products and their difference with the shared range/error
+    /// helpers. Strict separation certifies positive/negative; every decline or interval
+    /// containing zero returns `None`. No equality or incidence proof is manufactured.
     #[inline]
     fn certified_rational_line2_sign_from_direction_f64(
         from: [f64; 2],
@@ -1745,6 +1872,12 @@ impl Real {
         }
     }
 
+    /// Bound a subtraction of two centers with caller-proved absolute-error radii.
+    ///
+    /// Adds the input radii to four epsilons times the sum of center magnitudes.
+    /// Intermediate arithmetic must pass the normal-or-zero gates. Returns `None` on
+    /// range failure, not a typed exhaustion. Nonnegative radii and source containment
+    /// are caller preconditions; these inputs are not revalidated as intervals.
     #[inline]
     fn difference_f64_with_error(
         left: f64,
@@ -1763,6 +1896,12 @@ impl Real {
         Some((value, Self::normal_add_f64(rounding, input)?))
     }
 
+    /// Bound the product of two centers with caller-proved absolute-error radii.
+    ///
+    /// Propagates both linear error terms and their cross term, then adds four epsilons
+    /// times the rounded product magnitude. Uses normal-or-zero arithmetic and rejects
+    /// nonzero products rounded to zero. Any failed range gate yields `None`; the
+    /// nonnegative radii and their source containment remain caller obligations.
     #[inline]
     fn product_f64_with_error(
         left: f64,
@@ -1787,14 +1926,12 @@ impl Real {
         ))
     }
 
-    /// Try to certify the sign of the affine 2x2 determinant
-    /// `(b - a) x (c - a)` without constructing an exact determinant.
+    /// Certify a nonzero sign of the 2D orientation `(b-a) × (c-a)`.
     ///
-    /// This filter accepts `Real` coordinates and succeeds only when every
-    /// coordinate has an exactly representable primitive view and a
-    /// conservative floating error bound separates the determinant from zero.
-    /// Every other case returns `None` so callers can retain their existing
-    /// exact or bounded-refinement path.
+    /// Converts query c, endpoint b, then endpoint a to lossless binary64 views. A missing
+    /// view, unsafe range or nonseparating roundoff bound returns `None`, including
+    /// collinearity. No approximate fallback or predicate policy is selected. The exact
+    /// input objects remain authoritative for subsequent unresolved decisions.
     #[inline]
     pub fn certified_affine_det2_sign(
         a: [&Real; 2],
@@ -1807,15 +1944,14 @@ impl Real {
         Self::certified_affine_det2_sign_f64([ax, ay], [bx, by], [cx, cy])
     }
 
-    /// Certify an affine 2x2 determinant from retained exact-dyadic
-    /// binary64 coordinates.
+    /// Filter 2D orientation using supplied binary64 coordinates as exact dyadic data.
     ///
-    /// Callers must have obtained every coordinate through a lossless exact
-    /// dyadic conversion such as [`Real::to_f64_exact_dyadic`]. The same
-    /// conservative roundoff bound as [`Self::certified_affine_det2_sign`] is
-    /// applied, and an inconclusive determinant returns `None`.
+    /// To decide about existing Real points, callers must obtain these coordinates by
+    /// lossless conversion such as [`Self::to_f64_exact_dyadic`]. Otherwise exactness is
+    /// relative only to the supplied finite floats. The same range/roundoff gates as
+    /// [`Self::certified_affine_det2_sign`] return a nonzero sign or `None`; they do not
+    /// validate preservation of an external source or certify exact collinearity.
     #[inline]
-    #[doc(hidden)]
     pub fn certified_affine_det2_sign_exact_dyadic_f64(
         a: [f64; 2],
         b: [f64; 2],
@@ -1824,6 +1960,12 @@ impl Real {
         Self::certified_affine_det2_sign_f64(a, b, c)
     }
 
+    /// Prepare the rounded direction b-a for exact binary64 orientation inputs.
+    ///
+    /// Reject a subnormal/nonfinite direction component, then delegate to the query
+    /// kernel whose determinant error bound includes these endpoint subtractions.
+    /// Inputs must be exact finite dyadics relative to the intended model. `None` is a
+    /// filter decline, including unseparated zero, not geometric invalidity.
     #[inline]
     fn certified_affine_det2_sign_f64(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<RealSign> {
         let [ax, ay] = a;
@@ -1836,6 +1978,12 @@ impl Real {
         Self::certified_affine_det2_sign_from_direction_f64([ax, ay], [abx, aby], c)
     }
 
+    /// Reuse one bounded binary64 direction for two independent orientation queries.
+    ///
+    /// The endpoint/query inputs have the exact-dyadic contract of the scalar filter.
+    /// A direction range failure declines both queries; otherwise evaluate each in
+    /// input order, allowing either one to certify without the other. No exact zero
+    /// classification, shared-source validation or fallback is provided.
     #[inline]
     fn certified_affine_det2_signs_f64(
         a: [f64; 2],
@@ -1856,6 +2004,13 @@ impl Real {
         )
     }
 
+    /// Filter a query cross product using the rounded direction of the same endpoints.
+    ///
+    /// The caller must supply b-a from the endpoint preparation, not an arbitrary
+    /// approximate direction. Query differences must be normal or zero. A normal
+    /// absolute product-sum error bound covers the written determinant schedule,
+    /// including smaller subnormal products/differences. Nonseparation or a rejected
+    /// magnitude/radius returns `None`; exact zero is not certified.
     #[inline]
     fn certified_affine_det2_sign_from_direction_f64(
         a: [f64; 2],
@@ -1886,6 +2041,7 @@ impl Real {
         // error of any subnormal product or difference, so those intermediates
         // need no separate classification. An overflowed product makes the
         // magnitude non-normal above.
+        /// Conservative first-stage orientation error coefficient applied to absolute products.
         const THETA: f64 = 3.330_669_062_177_372_2e-16;
         let error_bound = THETA * magnitude_sum;
         if magnitude_sum != 0.0 && !error_bound.is_normal() {
@@ -1900,12 +2056,12 @@ impl Real {
         }
     }
 
-    /// Try to certify the sign of the affine 3x3 determinant formed by four
-    /// exact `Real` points without constructing the exact determinant.
+    /// Certify a nonzero sign of `det(a-d,b-d,c-d)` for four exact Real points.
     ///
-    /// As with [`Self::certified_affine_det2_sign`], success requires exact
-    /// primitive views and a conservative error bound. `None` leaves the
-    /// caller's exact or bounded-refinement path fully intact.
+    /// Requires lossless binary64 coordinate views, converted in d/c/b/a order. The
+    /// translated determinant and permanent-based error bound must pass range checks
+    /// and separate from zero. Returns `None` for failed conversion, range or separation;
+    /// no exact fallback or general nondegeneracy test is performed.
     #[inline]
     pub fn certified_affine_det3_sign(
         a: [&Real; 3],
@@ -1924,6 +2080,13 @@ impl Real {
         )
     }
 
+    /// Filter `det(a-d,b-d,c-d)` with exact binary64 source coordinates.
+    ///
+    /// Uses the written translated triple-product schedule and its absolute-term
+    /// permanent. Nonzero products must remain representable and checked intermediates
+    /// normal or zero; a nonzero permanent requires a normal final error radius.
+    /// Returns only a separated nonzero sign. Source exactness and model identity are
+    /// caller preconditions, not established by passing these numerical gates.
     #[inline]
     fn certified_affine_det3_sign_f64(
         a: [f64; 3],
@@ -2001,7 +2164,9 @@ impl Real {
             return None;
         }
 
+        /// Binary64 unit roundoff, half the public machine-epsilon spacing at one.
         const EPSILON: f64 = 1.110_223_024_625_156_5e-16;
+        /// Translated 3D determinant roundoff coefficient multiplied by its permanent.
         const ERROR_FACTOR: f64 = (7.0 + 56.0 * EPSILON) * EPSILON;
         let error_bound = ERROR_FACTOR * permanent;
         if permanent != 0.0 && !error_bound.is_normal() {
@@ -2016,13 +2181,12 @@ impl Real {
         }
     }
 
-    /// Try to certify the sign of the translated in-circle determinant for
-    /// four exact `Real` points without constructing its lifted polynomial.
+    /// Certify the nonzero sign of the translated lifted incircle determinant.
     ///
-    /// This is a proof shortcut only: coordinates must have exact primitive
-    /// views, every intermediate must avoid overflow and underflow, and the
-    /// determinant must clear a conservative rounding-error bound. All other
-    /// inputs return `None` for the caller's exact fallback.
+    /// Rows are `[p.x-d.x, p.y-d.y, |p-d|²] for p=a,b,c`. The sign depends on the defining points' orientation;
+    /// this does not validate existence of a unique circle/sphere. Lossless binary64
+    /// views and a separated rounding bound are required. Failed conversion, unsafe
+    /// ranges, boundary cases and unresolved signs return `None`, without exact fallback.
     #[inline]
     pub fn certified_incircle2_sign(
         a: [&Real; 2],
@@ -2033,6 +2197,11 @@ impl Real {
         Self::certified_incircle2d_sign(a, b, c, d)
     }
 
+    /// Convert exact coordinates in d/c/b/a order for the lifted determinant filter.
+    ///
+    /// Every coordinate must admit the cached lossless binary64 view; the first decline
+    /// returns `None`. Conversion can learn scalar facts. On success delegate to the
+    /// range-checked floating kernel; no source is replaced by its display approximation.
     #[inline]
     fn certified_incircle2d_sign(
         a: [&Real; 2],
@@ -2046,6 +2215,13 @@ impl Real {
         Self::certified_incircle2d_sign_f64([ax, ay], [bx, by], [cx, cy], [dx, dy])
     }
 
+    /// Filter the translated lifted determinant for 2D exact binary64 coordinates.
+    ///
+    /// Rows are `[p.x-d.x, p.y-d.y, |p-d|²] for p=a,b,c`. Form oriented minors and squared lifts, then compare the
+    /// signed determinant against a conservative absolute-term permanent bound.
+    /// Nonzero product underflow, checked intermediate range failure, an unrepresentable
+    /// radius or lack of strict separation yields `None`. This proves no exact-zero,
+    /// unique-center or source-fidelity claim for arbitrary rounded inputs.
     #[inline]
     fn certified_incircle2d_sign_f64(
         a: [f64; 2],
@@ -2123,7 +2299,9 @@ impl Real {
             return None;
         }
 
+        /// Binary64 unit roundoff used by the lifted in-circle error bound.
         const EPSILON: f64 = 1.110_223_024_625_156_5e-16;
+        /// In-circle first-stage error coefficient multiplied by its absolute-term permanent.
         const ERROR_FACTOR: f64 = (10.0 + 96.0 * EPSILON) * EPSILON;
         let error_bound = ERROR_FACTOR * permanent;
         if permanent != 0.0 && !error_bound.is_normal() {
@@ -2138,12 +2316,12 @@ impl Real {
         }
     }
 
-    /// Try to certify the sign of the translated in-sphere determinant for
-    /// five exact `Real` points without constructing its lifted polynomial.
+    /// Certify the nonzero sign of the translated lifted insphere determinant.
     ///
-    /// Primitive arithmetic is used only when it is an exact-input,
-    /// range-checked proof shortcut with a conservative rounding-error bound.
-    /// Uncertain, non-dyadic, overflowing, and underflowing cases return `None`.
+    /// Rows are `[p.x-e.x, p.y-e.y, p.z-e.z, |p-e|²] for p=a,b,c,d`. The sign depends on the defining points' orientation;
+    /// this does not validate existence of a unique circle/sphere. Lossless binary64
+    /// views and a separated rounding bound are required. Failed conversion, unsafe
+    /// ranges, boundary cases and unresolved signs return `None`, without exact fallback.
     #[inline]
     pub fn certified_insphere3_sign(
         a: [&Real; 3],
@@ -2155,6 +2333,11 @@ impl Real {
         Self::certified_insphere3d_sign(a, b, c, d, e)
     }
 
+    /// Convert exact coordinates in e/d/c/b/a order for the lifted determinant filter.
+    ///
+    /// Every coordinate must admit the cached lossless binary64 view; the first decline
+    /// returns `None`. Conversion can learn scalar facts. On success delegate to the
+    /// range-checked floating kernel; no source is replaced by its display approximation.
     #[inline]
     fn certified_insphere3d_sign(
         a: [&Real; 3],
@@ -2177,6 +2360,13 @@ impl Real {
         )
     }
 
+    /// Filter the translated lifted determinant for 3D exact binary64 coordinates.
+    ///
+    /// Rows are `[p.x-e.x, p.y-e.y, p.z-e.z, |p-e|²] for p=a,b,c,d`. Form oriented minors and squared lifts, then compare the
+    /// signed determinant against a conservative absolute-term permanent bound.
+    /// Nonzero product underflow, checked intermediate range failure, an unrepresentable
+    /// radius or lack of strict separation yields `None`. This proves no exact-zero,
+    /// unique-center or source-fidelity claim for arbitrary rounded inputs.
     #[inline]
     fn certified_insphere3d_sign_f64(
         a: [f64; 3],
@@ -2379,7 +2569,9 @@ impl Real {
             Self::normal_add_f64(permanent_c, permanent_d)?,
         )?;
 
+        /// Binary64 unit roundoff used by the lifted in-sphere error bound.
         const EPSILON: f64 = 1.110_223_024_625_156_5e-16;
+        /// In-sphere first-stage error coefficient multiplied by its absolute-term permanent.
         const ERROR_FACTOR: f64 = (16.0 + 224.0 * EPSILON) * EPSILON;
         let error_bound = ERROR_FACTOR * permanent;
         if permanent != 0.0 && !error_bound.is_normal() {
@@ -2394,6 +2586,12 @@ impl Real {
         }
     }
 
+    /// Convert all N Real references to lossless binary64 views in array order.
+    ///
+    /// Uses each scalar's cached exact-dyadic conversion; the first ineligible value
+    /// returns `None`, possibly after warming earlier scalar facts. Empty arrays succeed.
+    /// There is no generic approximation, independent source validation or total-work
+    /// budget associated with this fixed-size output array.
     #[inline]
     fn exact_dyadic_f64<const N: usize>(values: [&Real; N]) -> Option<[f64; N]> {
         let mut result = [0.0; N];
@@ -2403,11 +2601,20 @@ impl Real {
         Some(result)
     }
 
+    /// Accept either signed zero or a finite normal binary64 value.
+    ///
+    /// Subnormals, infinities and NaNs return false. This is a representation-range gate,
+    /// not an assertion that a prior arithmetic operation was exact or error-free.
     #[inline]
     fn normal_or_zero_f64(value: f64) -> bool {
         value == 0.0 || value.is_normal()
     }
 
+    /// Multiply and accept only a normal result or zero caused by an actual zero factor.
+    ///
+    /// Rejects nonfinite/subnormal products and underflow of two nonzero factors to zero.
+    /// A successful result is still rounded; callers must supply any consumed error
+    /// bound. Does not require each input itself to be normal.
     #[inline]
     fn normal_product_f64(left: f64, right: f64) -> Option<f64> {
         let product = left * right;
@@ -2419,13 +2626,22 @@ impl Real {
         Some(product)
     }
 
+    /// Add and accept a finite normal result or either signed zero.
+    ///
+    /// Rejects subnormal/nonfinite sums. Successful cancellation to zero is allowed;
+    /// no rounding-error radius or exact-source validation is supplied by this gate.
     #[inline]
     fn normal_add_f64(left: f64, right: f64) -> Option<f64> {
         let sum = left + right;
         Self::normal_or_zero_f64(sum).then_some(sum)
     }
 
-    /// Return `a * b + c`, preserving zero products before building the sum.
+    /// Return the exact expression `a*b+c`, omitting recognized zero terms.
+    ///
+    /// Uses the shared product helper, then returns c for an absent product or the product
+    /// for a definitely-zero offset. Otherwise performs ordinary Real addition. This is
+    /// not hardware fused floating arithmetic. Rational scaling can preserve symbolic
+    /// forms; zero shortcuts can drop operand controls. No total resource bound is imposed.
     pub fn mul_add(a: &Real, b: &Real, c: &Real) -> Real {
         let Some(product) = Self::product_term([a, b]) else {
             crate::trace_dispatch!("real", "product_sum", "mul-add-zero-product");
@@ -2441,7 +2657,13 @@ impl Real {
         &product + c
     }
 
-    /// Return the pairwise product sum `sum(left[i] * right[i])`.
+    /// Return the pairwise product sum for two equally long finite slices.
+    ///
+    /// Unequal lengths currently return [`Problem::ParseError`]; no parsing is performed.
+    /// Empty slices produce zero. Lengths two through four use fixed-size dot kernels;
+    /// longer slices accumulate nonzero terms in input order, without a balanced-tree
+    /// or global shared-denominator guarantee. Exact rational/symbolic arithmetic remains
+    /// authoritative, but work, coefficient growth and retained memory are unbudgeted.
     pub fn sum_products(left: &[Real], right: &[Real]) -> Result<Real, Problem> {
         if left.len() != right.len() {
             return Err(Problem::ParseError);
@@ -2476,10 +2698,13 @@ impl Real {
         }
     }
 
-    /// Return `a * b - c * d`.
+    /// Return the exact expression `a*b-c*d`, preserving recognized cancellation.
     ///
-    /// Structurally identical products cancel exactly, including reversed
-    /// factor order, without refining the factors.
+    /// Four structurally rational inputs use the shared signed-product reducer. Otherwise
+    /// matching products, including reversed factor order, cancel through Real equality;
+    /// a failed match does not prove inequality. Remaining terms use structural scaling
+    /// and ordinary subtraction. A canonical-zero shortcut need not retain source abort
+    /// signals; this operation provides no separate evidence or resource receipt.
     #[inline]
     pub fn diff_of_products(a: &Real, b: &Real, c: &Real, d: &Real) -> Real {
         if let (Some(a), Some(b), Some(c), Some(d)) = (
@@ -2499,9 +2724,20 @@ impl Real {
         Self::signed_product_sum2([true, false], [[a, b], [c, d]])
     }
 
-    /// Evaluate a polynomial in constant-first coefficient order.
+    /// Evaluate a finite coefficient slice in constant-first order.
     ///
-    /// `coeffs = [c0, c1, c2]` evaluates as `c0 + c1*x + c2*x^2`.
+    /// `[c0,c1,c2]` means `c0+c1*x+c2*x²`; empty input is zero. Rational zero/unit arguments
+    /// have direct shortcuts. Fully rational data uses short Horner evaluation or the
+    /// rational polynomial reducer; mixed coefficients at rational x split rational and
+    /// symbolic sums. A symbolic quadratic may prove a root through completing the square;
+    /// unproved candidates retain ordinary evaluation, without asserting root equality.
+    ///
+    /// For other nonrational arguments, at least 64 coefficients use shared repeated
+    /// squares and even/odd decomposition with Horner leaves of at most eight terms.
+    /// Shorter inputs use Horner. These schedules preserve the exact polynomial but need
+    /// not produce structurally identical graphs or retain controls from eliminated
+    /// terms. The logarithmic decomposition depth is not a bound on coefficient growth,
+    /// refinement work, memory or total construction cost.
     pub fn eval_poly(coeffs: &[Real], x: &Real) -> Real {
         let Some((last, rest)) = coeffs.split_last() else {
             crate::trace_dispatch!("real", "polynomial", "eval-poly-empty");
@@ -2590,9 +2826,18 @@ impl Real {
         // guard bits from the complete suffix. Split even and odd powers over
         // a shared x^(2^k) ladder instead, bounding expression depth
         // logarithmically without materializing coefficient sub-vectors.
+        /// Coefficient count selecting even/odd decomposition for a nonrational argument.
         const BALANCED_THRESHOLD: usize = 64;
+        /// Largest recursive coefficient count evaluated sequentially in the shared power variable.
         const HORNER_LEAF: usize = 8;
         if coeffs.len() >= BALANCED_THRESHOLD {
+            /// Evaluate a nonempty strided coefficient subsequence in `powers[level]`.
+            ///
+            /// The caller guarantees every indexed coefficient exists and the shared
+            /// power ladder has enough levels. Leaves use Horner; larger subsequences
+            /// split even/odd indices and combine them as even + power*odd. No coefficient
+            /// sub-vectors are copied. Invalid indices/counts can panic; this private
+            /// recursive helper is not an input-validation or resource-limit boundary.
             fn balanced(
                 coeffs: &[Real],
                 offset: usize,
@@ -2652,7 +2897,13 @@ impl Real {
             .fold(last.clone(), |acc, coeff| Self::mul_add(&acc, x, coeff))
     }
 
-    /// Evaluate a rational polynomial `num(x) / den(x)`.
+    /// Evaluate constant-first numerator and denominator polynomials, then divide.
+    ///
+    /// Empty coefficient slices evaluate to zero, so an empty denominator is a detected
+    /// zero divisor. Propagates ordinary Real division errors, including
+    /// [`Problem::DivideByZero`]; it does not cancel common polynomial factors, extend
+    /// excluded roots or promise a universal symbolic zero decision. Evaluation and
+    /// subsequent division have their ordinary resource and control-state limitations.
     pub fn eval_rational_poly(
         num_coeffs: &[Real],
         den_coeffs: &[Real],
@@ -2662,7 +2913,13 @@ impl Real {
         Self::eval_poly(num_coeffs, x) / Self::eval_poly(den_coeffs, x)
     }
 
-    /// Return `sqrt(x*x + y*y) - x`, using the rationalized form when `x > 0`.
+    /// Return `sqrt(x²+y²)-x`, using `y²/(hypot(x,y)+x)` for a known positive x.
+    ///
+    /// Zero multiplier cases are handled first: x=0 gives |y|, and y=0 uses the known
+    /// sign of x or the exact |x|-x expression. Otherwise compute the norm and rationalize
+    /// only when x's operation sign is known positive. Propagates square-root, power and
+    /// division failures; unknown sign does not justify rationalization. This is exact
+    /// expression construction with no total-work or allocation bound.
     pub fn hypot_minus(x: &Real, y: &Real) -> Result<Real, Problem> {
         if x.rational.is_zero() {
             crate::trace_dispatch!("real", "hypot", "hypot-minus-zero-x");
@@ -2696,7 +2953,13 @@ impl Real {
         Ok(hypot - x)
     }
 
-    /// Euclidean norm of a 2D vector, `sqrt(x*x + y*y)`.
+    /// Return the nonnegative Euclidean norm of 2 exact Real components.
+    ///
+    /// Recognized zero lanes can reduce the expression to the remaining component's
+    /// absolute value. Otherwise compute the self dot product and call Real::sqrt,
+    /// propagating its domain/sign-decision failures. Mathematical nonnegativity of a
+    /// sum of squares does not guarantee the current representation can certify every
+    /// case. There is no geometric tolerance or total resource bound.
     pub fn hypot2(x: &Real, y: &Real) -> Result<Real, Problem> {
         if x.definitely_zero() {
             crate::trace_dispatch!("real", "hypot", "hypot2-zero-x");
@@ -2711,7 +2974,13 @@ impl Real {
         Self::dot2_refs([x, y], [x, y]).sqrt()
     }
 
-    /// Euclidean norm of a 3D vector, `sqrt(x*x + y*y + z*z)`.
+    /// Return the nonnegative Euclidean norm of 3 exact Real components.
+    ///
+    /// Recognized zero lanes can reduce the expression to the remaining component's
+    /// absolute value. Otherwise compute the self dot product and call Real::sqrt,
+    /// propagating its domain/sign-decision failures. Mathematical nonnegativity of a
+    /// sum of squares does not guarantee the current representation can certify every
+    /// case. There is no geometric tolerance or total resource bound.
     pub fn hypot3(x: &Real, y: &Real, z: &Real) -> Result<Real, Problem> {
         if x.definitely_zero() && y.definitely_zero() {
             crate::trace_dispatch!("real", "hypot", "hypot3-zero-xy");
@@ -2730,12 +2999,13 @@ impl Real {
         Self::dot3_refs([x, y, z], [x, y, z]).sqrt()
     }
 
-    /// Return the two-lane dot product of borrowed reals.
+    /// Return the exact 2-lane dot product of borrowed Real values.
     ///
-    /// Sibling of [`Self::dot3_refs`] / [`Self::dot4_refs`] for the
-    /// two-component case (2D coordinates, complex products, planar dot
-    /// products, etc.). Same exact-rational shared-denominator fast path;
-    /// same symbolic fallback policy.
+    /// Structurally rational lanes use the shared rational dot-product authority.
+    /// Mixed symbolic lanes preserve rational scales and omit recognized zero products;
+    /// dense symbolic lanes use the established product/addition tree. These choices
+    /// can change storage and cache reuse, not the intended sum. No predicate policy,
+    /// certainty receipt or total work/memory budget is supplied.
     pub fn dot2_refs(left: [&Real; 2], right: [&Real; 2]) -> Real {
         if let (Some(l0), Some(l1), Some(r0), Some(r1)) = (
             left[0].exact_rational_ref(),
@@ -2750,9 +3020,13 @@ impl Real {
         Self::dot2_refs_fallback(left, right)
     }
 
-    /// Return a two-lane dot product whose lanes were already classified active.
+    /// Evaluate the 2-lane dot product after the caller's zero-lane classification.
     ///
-    /// See [`Self::active_dot3_refs`].
+    /// This entry avoids repeating structural zero probes; it does not receive or check
+    /// a nonzero proof. Rational lanes still use the shared exact reducer; other lanes
+    /// use rational scaling or ordinary multiplication.
+    /// It computes the same numeric sum even if a lane is zero, but can retain a different
+    /// graph from the ordinary dot path. Resource and control-state limits are unchanged.
     pub fn active_dot2_refs(left: [&Real; 2], right: [&Real; 2]) -> Real {
         if let (Some(l0), Some(l1), Some(r0), Some(r1)) = (
             left[0].exact_rational_ref(),
@@ -2771,6 +3045,13 @@ impl Real {
         )
     }
 
+    /// Evaluate non-all-rational 2-lane dots with the established structural schedule.
+    ///
+    /// First detect class-One factors, then any zero rational multipliers, preserving
+    /// probe order. Structural lanes apply rational scales and omit zero terms. Dense
+    /// symbolic lanes form `p0+p1`. Sparse assembly preserves active lane order.
+    /// Kept out of line for the rational caller's code layout; this is not a separate
+    /// numeric authority or a guarantee about expression size or cancellation controls.
     #[inline(never)]
     fn dot2_refs_fallback(left: [&Real; 2], right: [&Real; 2]) -> Real {
         // See `dot3_refs_fallback` for the code-layout rationale.
@@ -2815,21 +3096,13 @@ impl Real {
         &p0 + &p1
     }
 
-    /// Return the three-lane dot product of borrowed reals.
+    /// Return the exact 3-lane dot product of borrowed Real values.
     ///
-    /// Exact-rational lanes are accumulated with one shared denominator and a
-    /// single final canonicalization. This is the vector/matrix analogue of the
-    /// fraction-delaying exact linear-algebra algorithms discussed around
-    /// fraction-free elimination and common factors. The
-    /// fallback intentionally preserves the previous product-then-pairwise-add
-    /// tree for non-rational symbolic values; sharing that path with the
-    /// rational fast path regressed expression-heavy scalar rows. Mixed
-    /// symbolic/rational lanes use a narrower structural fallback: exact
-    /// rational scales are applied directly and exact-zero terms are omitted,
-    /// but dense symbolic lanes still take the original tree. 2026-05
-    /// scalar_micro, 200 samples/8s: mixed dot3/dot4 moved from ~848 ns/~1.006
-    /// us to ~697 ns/~753 ns; dense dot3/dot4 moved from ~4.01 us/~7.72 us
-    /// to ~3.95 us/~7.11 us.
+    /// Structurally rational lanes use the shared rational dot-product authority. Identical reference lanes also permit the retained self-dot schedule before the general rational reducer.
+    /// Mixed symbolic lanes preserve rational scales and omit recognized zero products;
+    /// dense symbolic lanes use the established product/addition tree. These choices
+    /// can change storage and cache reuse, not the intended sum. No predicate policy,
+    /// certainty receipt or total work/memory budget is supplied.
     pub fn dot3_refs(left: [&Real; 3], right: [&Real; 3]) -> Real {
         if let (Some(l0), Some(l1), Some(l2), Some(r0), Some(r1), Some(r2)) = (
             left[0].exact_rational_ref(),
@@ -2854,11 +3127,15 @@ impl Real {
         Self::dot3_refs_fallback(left, right)
     }
 
-    /// Return a three-lane dot product whose lanes were already classified active.
+    /// Evaluate the 3-lane dot product after the caller's zero-lane classification.
     ///
-    /// This is for callers that already paid for zero-lane facts. It preserves
-    /// the shared-denominator exact-rational reducer while avoiding fresh
-    /// scalar zero probes in fixed-size matrix lanes.
+    /// This entry avoids repeating structural zero probes; it does not receive or check
+    /// a nonzero proof. Rational lanes still use the shared exact reducer; other lanes
+    /// use rational scaling or ordinary multiplication. A wholly symbolic vector paired with a wholly
+    /// rational vector can retain one Computable::linear_combination3 node instead of
+    /// materializing three independent product graphs.
+    /// It computes the same numeric sum even if a lane is zero, but can retain a different
+    /// graph from the ordinary dot path. Resource and control-state limits are unchanged.
     pub fn active_dot3_refs(left: [&Real; 3], right: [&Real; 3]) -> Real {
         if let (Some(l0), Some(l1), Some(l2), Some(r0), Some(r1), Some(r2)) = (
             left[0].exact_rational_ref(),
@@ -2930,6 +3207,13 @@ impl Real {
         )
     }
 
+    /// Evaluate non-all-rational 3-lane dots with the established structural schedule.
+    ///
+    /// First detect class-One factors, then any zero rational multipliers, preserving
+    /// probe order. Structural lanes apply rational scales and omit zero terms. Dense
+    /// symbolic lanes form `(p0+p1)+p2`. Sparse assembly preserves active lane order.
+    /// Kept out of line for the rational caller's code layout; this is not a separate
+    /// numeric authority or a guarantee about expression size or cancellation controls.
     #[inline(never)]
     fn dot3_refs_fallback(left: [&Real; 3], right: [&Real; 3]) -> Real {
         // Keep the symbolic fallback out of line so the matrix hot path that
@@ -2988,16 +3272,13 @@ impl Real {
         &sum01 + &p2
     }
 
-    /// Return the four-lane dot product of borrowed reals.
+    /// Return the exact 4-lane dot product of borrowed Real values.
     ///
-    /// See [`Self::dot3_refs`] for the performance policy. Four-lane matrix
-    /// multiplication gets the largest win from delaying rational
-    /// canonicalization because each output cell otherwise builds four product
-    /// rationals plus three partial-sum rationals.
-    ///
-    /// 2026-05 hyperlattice benchmarks: mat4 mul refs on hyperreal moved
-    /// from roughly 10.46 us to 4.33 us after this path, and trace constructors
-    /// for one borrowed mat4 multiply dropped from 448 rational Reals to 64.
+    /// Structurally rational lanes use the shared rational dot-product authority. Identical reference lanes also permit the retained self-dot schedule before the general rational reducer.
+    /// Mixed symbolic lanes preserve rational scales and omit recognized zero products;
+    /// dense symbolic lanes use the established product/addition tree. These choices
+    /// can change storage and cache reuse, not the intended sum. No predicate policy,
+    /// certainty receipt or total work/memory budget is supplied.
     pub fn dot4_refs(left: [&Real; 4], right: [&Real; 4]) -> Real {
         if let (Some(l0), Some(l1), Some(l2), Some(l3), Some(r0), Some(r1), Some(r2), Some(r3)) = (
             left[0].exact_rational_ref(),
@@ -3025,9 +3306,13 @@ impl Real {
         Self::dot4_refs_fallback(left, right)
     }
 
-    /// Return a four-lane dot product whose lanes were already classified active.
+    /// Evaluate the 4-lane dot product after the caller's zero-lane classification.
     ///
-    /// See [`Self::active_dot3_refs`].
+    /// This entry avoids repeating structural zero probes; it does not receive or check
+    /// a nonzero proof. Rational lanes still use the shared exact reducer; other lanes
+    /// use rational scaling or ordinary multiplication.
+    /// It computes the same numeric sum even if a lane is zero, but can retain a different
+    /// graph from the ordinary dot path. Resource and control-state limits are unchanged.
     pub fn active_dot4_refs(left: [&Real; 4], right: [&Real; 4]) -> Real {
         if let (Some(l0), Some(l1), Some(l2), Some(l3), Some(r0), Some(r1), Some(r2), Some(r3)) = (
             left[0].exact_rational_ref(),
@@ -3052,34 +3337,49 @@ impl Real {
         )
     }
 
-    /// Return the three-lane affine combination `c0 * x0 + c1 * x1 + c2 * x2`.
+    /// Return the linear form `sum(coeffs[i]*values[i])` for 3 supplied lanes.
     ///
-    /// The first increment keeps the representation boundary: these forms are
-    /// currently delegates so existing transform callers can target a named
-    /// constructor before stronger symbolic preservation is introduced.
+    /// Delegates to [`Self::dot3_refs`], preserving its exact rational/symbolic schedules.
+    /// No offset, weight-sum constraint or affine normalization is implied by the
+    /// coefficients. The result carries no independent geometric provenance or policy.
     pub fn linear_combination3_refs(coeffs: [&Real; 3], values: [&Real; 3]) -> Real {
         Self::dot3_refs(coeffs, values)
     }
 
-    /// Return a three-lane linear combination whose lanes were already classified active.
+    /// Evaluate a 3-lane linear form using the caller's prior active-lane classification.
+    ///
+    /// Delegates to [`Self::active_dot3_refs`] without introducing another zero scan.
+    /// No coefficient normalization or nonzero proof is checked. Exact arithmetic,
+    /// possible retained structure and resource limitations are those of that kernel.
     pub fn active_linear_combination3_refs(coeffs: [&Real; 3], values: [&Real; 3]) -> Real {
         Self::active_dot3_refs(coeffs, values)
     }
 
-    /// Return the four-lane affine combination `c0 * x0 + c1 * x1 + c2 * x2 + c3 * x3`.
+    /// Return the linear form `sum(coeffs[i]*values[i])` for 4 supplied lanes.
     ///
-    /// As with [`Self::linear_combination3_refs`], this is intentionally a
-    /// thin constructor for the representation slotting work.
+    /// Delegates to [`Self::dot4_refs`], preserving its exact rational/symbolic schedules.
+    /// No offset, weight-sum constraint or affine normalization is implied by the
+    /// coefficients. The result carries no independent geometric provenance or policy.
     pub fn linear_combination4_refs(coeffs: [&Real; 4], values: [&Real; 4]) -> Real {
         Self::dot4_refs(coeffs, values)
     }
 
-    /// Return a four-lane linear combination whose lanes were already classified active.
+    /// Evaluate a 4-lane linear form using the caller's prior active-lane classification.
+    ///
+    /// Delegates to [`Self::active_dot4_refs`] without introducing another zero scan.
+    /// No coefficient normalization or nonzero proof is checked. Exact arithmetic,
+    /// possible retained structure and resource limitations are those of that kernel.
     pub fn active_linear_combination4_refs(coeffs: [&Real; 4], values: [&Real; 4]) -> Real {
         Self::active_dot4_refs(coeffs, values)
     }
 
-    /// Return the three-lane affine sum with an explicit offset.
+    /// Return `offset + sum(coeffs[i]*values[i])` for 3 lanes.
+    ///
+    /// Classifies zero products in lane order, testing coefficient before value. If all
+    /// products vanish, clones the offset; if the offset is definitely zero, returns
+    /// only the masked linear expression. Otherwise adds the offset to that expression.
+    /// The mask avoids repeating zero probes but is not a geometric provenance record.
+    /// No coefficient-sum constraint, policy receipt or total resource bound is imposed.
     pub fn affine_combination3_refs(coeffs: [&Real; 3], values: [&Real; 3], offset: &Real) -> Real {
         let zero0 = coeffs[0].definitely_zero() || values[0].definitely_zero();
         let zero1 = coeffs[1].definitely_zero() || values[1].definitely_zero();
@@ -3103,7 +3403,13 @@ impl Real {
         offset + linear
     }
 
-    /// Return the four-lane affine sum with an explicit offset.
+    /// Return `offset + sum(coeffs[i]*values[i])` for 4 lanes.
+    ///
+    /// Classifies zero products in lane order, testing coefficient before value. If all
+    /// products vanish, clones the offset; if the offset is definitely zero, returns
+    /// only the masked linear expression. Otherwise adds the offset to that expression.
+    /// The mask avoids repeating zero probes but is not a geometric provenance record.
+    /// No coefficient-sum constraint, policy receipt or total resource bound is imposed.
     pub fn affine_combination4_refs(coeffs: [&Real; 4], values: [&Real; 4], offset: &Real) -> Real {
         let zero0 = coeffs[0].definitely_zero() || values[0].definitely_zero();
         let zero1 = coeffs[1].definitely_zero() || values[1].definitely_zero();
@@ -3133,6 +3439,12 @@ impl Real {
         offset + linear
     }
 
+    /// Construct a 3-lane sum using caller-proved zero-product mask entries.
+    ///
+    /// True omits that lane without recomputing its value, so an incorrect mask changes
+    /// the mathematical result. An all-false mask uses the active full-width kernel;
+    /// otherwise lazily constructs only unmasked products and assembles them in order.
+    /// False need not prove nonzero. No new predicate or mask validation occurs here.
     #[inline]
     fn masked_linear_combination3_refs(
         coeffs: [&Real; 3],
@@ -3155,6 +3467,12 @@ impl Real {
         )
     }
 
+    /// Construct a 4-lane sum using caller-proved zero-product mask entries.
+    ///
+    /// True omits that lane without recomputing its value, so an incorrect mask changes
+    /// the mathematical result. An all-false mask uses the active full-width kernel;
+    /// otherwise lazily constructs only unmasked products and assembles them in order.
+    /// False need not prove nonzero. No new predicate or mask validation occurs here.
     #[inline]
     fn masked_linear_combination4_refs(
         coeffs: [&Real; 4],
@@ -3178,6 +3496,13 @@ impl Real {
         )
     }
 
+    /// Evaluate non-all-rational 4-lane dots with the established structural schedule.
+    ///
+    /// First detect class-One factors, then any zero rational multipliers, preserving
+    /// probe order. Structural lanes apply rational scales and omit zero terms. Dense
+    /// symbolic lanes form `(p0+p1)+(p2+p3)`. Sparse assembly preserves active lane order.
+    /// Kept out of line for the rational caller's code layout; this is not a separate
+    /// numeric authority or a guarantee about expression size or cancellation controls.
     #[inline(never)]
     fn dot4_refs_fallback(left: [&Real; 4], right: [&Real; 4]) -> Real {
         // See `dot3_refs_fallback` for the code-layout rationale.
@@ -3238,6 +3563,12 @@ impl Real {
         &sum01 + &sum23
     }
 
+    /// Test whether either factor uses class One, enabling direct rational scaling.
+    ///
+    /// This is a representation-dispatch query, not a mathematical zero or rationality
+    /// decision for arbitrary computable values. Valid constructors represent ordinary
+    /// zero in this class. Rational multiplier signs are intentionally not inspected
+    /// here; the fallback's later path handles those separately.
     #[inline]
     fn dot_product_has_structural_term(left: &Real, right: &Real) -> bool {
         // Gate only on the symbolic class. A broader rational-sign precheck
@@ -3248,6 +3579,11 @@ impl Real {
         matches!(left.class, One) || matches!(right.class, One)
     }
 
+    /// Omit a product if either factor has a zero rational multiplier.
+    ///
+    /// Otherwise delegate to the active term constructor. None means a recognized zero
+    /// term, not unknown arithmetic or exhaustion. It may discard source control state;
+    /// no general symbolic zero decision is attempted.
     #[inline]
     fn dot_product_term(left: &Real, right: &Real) -> Option<Real> {
         if left.rational.sign() == Sign::NoSign || right.rational.sign() == Sign::NoSign {
@@ -3256,6 +3592,12 @@ impl Real {
         Some(Self::dot_product_active_term(left, right))
     }
 
+    /// Multiply a selected lane, applying a class-One factor as a rational scale first.
+    ///
+    /// Tests the left class before the right; two non-One classes use ordinary Real
+    /// multiplication. The caller normally already classified zero lanes, but this
+    /// helper does not enforce nonzero inputs. Scaling retains the other factor's
+    /// symbolic basis subject to its zero/unit shortcuts and control-state behavior.
     #[inline]
     fn dot_product_active_term(left: &Real, right: &Real) -> Real {
         if matches!(left.class, One) {
@@ -3267,6 +3609,13 @@ impl Real {
         left * right
     }
 
+    /// Build an ordered product of FACTORS borrowed values, omitting known zero multipliers.
+    ///
+    /// Clones the first factor, then prefers rational scaling before generic products.
+    /// Any zero rational multiplier returns None immediately; even earlier accumulated
+    /// controls are then discarded. FACTORS=0 also returns None rather than the empty
+    /// product one, so callers needing that identity must handle it separately.
+    /// No total-work, retained-memory or domain-validation contract is added.
     #[inline]
     fn product_term<const FACTORS: usize>(factors: [&Real; FACTORS]) -> Option<Real> {
         let mut product = None::<Real>;
@@ -3290,6 +3639,12 @@ impl Real {
         product
     }
 
+    /// Add two signed two-factor products, with true selecting positive polarity.
+    ///
+    /// Recognizes opposite identical products before constructing terms; a match returns
+    /// canonical zero. Otherwise apply each sign to the shared product helper's optional
+    /// term and sum them. Missing terms mean recognized zero, not uncertainty. Exact
+    /// cancellation can remove source controls and does not produce an incidence receipt.
     #[inline]
     fn signed_product_sum2(signs: [bool; 2], terms: [[&Real; 2]; 2]) -> Real {
         if Self::opposite_products_cancel(signs, terms) {
@@ -3300,6 +3655,11 @@ impl Real {
         Self::sum_dot2_terms(first, second)
     }
 
+    /// Assemble two optional terms, treating None as a proved absent zero contribution.
+    ///
+    /// Both absent returns canonical zero; one present moves that term without adding
+    /// zero; both present use ordinary Real addition in input order. Callers must not
+    /// encode unknown or failed computations as None.
     #[inline]
     fn sum_dot2_terms(p0: Option<Real>, p1: Option<Real>) -> Real {
         match (p0, p1) {
@@ -3309,6 +3669,11 @@ impl Real {
         }
     }
 
+    /// Assemble three optional terms without rebuilding absent zero contributions.
+    ///
+    /// Preserves lane order, moving a sole term and adding two directly; the dense tree
+    /// is `(p0+p1)+p2`. All absent produces canonical zero. None must mean a proved
+    /// absent term, never an undecided or failed computation.
     #[inline]
     fn sum_dot3_terms(p0: Option<Real>, p1: Option<Real>, p2: Option<Real>) -> Real {
         match (p0, p1, p2) {
@@ -3324,6 +3689,11 @@ impl Real {
         }
     }
 
+    /// Assemble four optional terms with the established dense pairwise tree.
+    ///
+    /// All absent returns zero; all present forms `(p0+p1)+(p2+p3)`. Sparse cases use
+    /// ordered accumulation through [`Self::sum_dot_terms`]. None means an absent zero
+    /// contribution, not uncertainty; different sparsity can produce different graphs.
     #[inline]
     fn sum_dot4_terms(
         p0: Option<Real>,
@@ -3342,6 +3712,12 @@ impl Real {
         }
     }
 
+    /// Accumulate present terms sequentially, preserving their original order.
+    ///
+    /// Moves the first present value, then adds each later value. Empty or entirely
+    /// absent input gives canonical zero. None must already mean a zero contribution;
+    /// no classification or validation occurs here. This helper does not balance long
+    /// sums or impose a resource budget.
     #[inline]
     fn sum_dot_terms<const N: usize>(terms: [Option<Real>; N]) -> Real {
         let mut total = None;
