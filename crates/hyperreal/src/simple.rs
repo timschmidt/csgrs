@@ -1,7 +1,25 @@
-//! A Lisp-like expression parser for mathematical expressions.
+//! Feature-gated prefix-expression syntax with exact scalar leaves and retained Real
+//! evaluation.
 //!
-//! This module parses and evaluates prefix-notation expressions with operators like
-//! `+`, `-`, `*`, `/`, `sqrt`, `sin`, `cos`, `pow`, etc.
+//! This is a fixed expression grammar, not a general Lisp interpreter: no assignment,
+//! user-defined operators, quoting, comments or lexical scopes are introduced. Literal
+//! text is normalized and parsed by Rational, never through a primitive float. Nested
+//! expressions retain operator/operand structure; evaluation delegates mathematics,
+//! domain decisions and resource limitations to Rational and Real.
+//!
+//! Parsing and evaluation are separate: parsing accepts wrong operator arity and
+//! unbound names; evaluate checks them when their paths are reached. The parser uses
+//! static text errors, sometimes with an additional stderr diagnostic, while evaluation
+//! returns Problem. Neither API has a recursion, input-length, total-work or memory
+//! budget. Large nested inputs and exact powers can grow stack/storage without a typed
+//! parser-resource outcome. Retained exact meaning is not a universal completion claim.
+//!
+//! Only ASCII space and tab are separators. Simple::parse consumes one expression from
+//! a stream; FromStr requires that the remaining characters are only space/tab. Neither
+//! skips leading whitespace. The calculator trims its input separately. Symbol spelling,
+//! operator aliases and numeric token boundaries follow the scanners below, not a
+//! conventional S-expression tokenizer. Display assertions in these examples concern
+//! formatted output, not exact interchange or a proof of every numerical digit.
 //!
 //! # Examples
 //!
@@ -41,115 +59,273 @@ use std::collections::HashMap;
 use std::iter::Peekable;
 use std::str::Chars;
 
+/// Caller-supplied exact values indexed by case-sensitive symbol spelling.
+/// Evaluation borrows this table without inserting answers; built-in pi, tau and e take
+/// precedence. The calculator owns its separate last/#n history convention.
 type Symbols = HashMap<String, Real>;
 
+/// Closed dispatch vocabulary for parsed scalar operations.
+/// Variants determine operand layout and the Real/Rational entry point; they contain no
+/// values, arity proof or domain certificate. Spelling aliases sometimes share a tag,
+/// while separate normal-distribution tags preserve their named delegation routes.
+/// Clone copies the tag, Debug prints it and PartialEq compares tags only. Individual
+/// operations retain the callee's domain, uncertainty and resource restrictions.
 #[derive(Clone, Debug, PartialEq)]
 enum Operator {
+    /// `+`: sum any number of operands, with zero as the empty result.
     Plus,
+    /// `-`: negate one operand or subtract subsequent operands left to right; empty is an
+    /// arity error.
     Minus,
+    /// `*`: multiply any number of operands, with one as the empty result.
     Star,
+    /// `/`: reciprocate one operand or divide left to right; empty is an arity error and
+    /// zero divisors fail.
     Slash,
+    /// `sqrt` or `√`: one real principal square root; the scalar owner checks the radicand.
     Sqrt,
+    /// `sqrt1pm1 x`: evaluate `sqrt(1+x)-1` through the cancellation-aware scalar
+    /// primitive.
     Sqrt1pm1,
+    /// `sqrt1m1 x`: evaluate `sqrt(1-x)-1` through the scalar primitive.
     Sqrt1m1,
+    /// `floor_certified x`: obtain a proved floor integer and wrap it as Real; unresolved
+    /// decisions propagate.
     FloorCertified,
+    /// `ceil_certified x`: obtain a proved ceiling integer and wrap it as Real.
     CeilCertified,
+    /// `round_certified x`: nearest integer with half ties away from zero, using the
+    /// checked scalar operation.
     RoundCertified,
+    /// `trunc_certified x`: checked integer truncation toward zero, returned as Real.
     TruncCertified,
+    /// `fract_certified x`: checked fractional remainder `x-trunc(x)`.
     FractCertified,
+    /// `rem_euclid_certified x modulus`: checked nonnegative Euclidean remainder for an
+    /// admitted positive modulus.
     RemEuclidCertified,
+    /// `cbrt x`: real cube root, including negative arguments admitted by Real.
     Cbrt,
+    /// `root_n x n`: evaluate x, then admit n as exact u64 and narrow to u32; zero degree
+    /// fails in Real.
     RootN,
+    /// `exp x`: natural exponential through Real::exp.
     Exp,
+    /// `exp2 x`: base-two exponential through Real::exp2.
     Exp2,
+    /// `exp10 x`: base-ten exponential through Real::exp10.
     Exp10,
+    /// `log10 x`: checked base-ten logarithm.
     Log10,
+    /// `log2 x`: checked base-two logarithm.
     Log2,
+    /// `ln x`: checked natural logarithm.
     Ln,
+    /// `ln_1p x` or `log1p x`: checked `ln(1+x)` through the stable scalar entry point.
     Ln1p,
+    /// `ln_1m x` or `log1m x`: checked `ln(1-x)` through the stable scalar entry point.
     Ln1m,
+    /// `expm1 x`: `exp(x)-1` retaining the scalar primitive's cancellation handling.
     Expm1,
+    /// `softplus x`: checked `ln(1+exp(x))`.
     Softplus,
+    /// `logaddexp a b`: checked `ln(exp(a)+exp(b))` in that operand order.
     Logaddexp,
+    /// `logsubexp a b`: checked `ln(exp(a)-exp(b))`, subject to the positive-difference
+    /// domain.
     Logsubexp,
+    /// `logit p`: checked `ln(p/(1-p))`.
     Logit,
+    /// `sigmoid x`: checked logistic function `1/(1+exp(-x))`.
     Sigmoid,
+    /// `cos x`: cosine of a radian argument.
     Cos,
+    /// `sin x`: sine of a radian argument.
     Sin,
+    /// `tan x`: checked tangent of a radian argument; pole decisions belong to Real.
     Tan,
+    /// `sin_pi x`: sine of pi times x, preserving the specialized scalar route.
     SinPi,
+    /// `cos_pi x`: cosine of pi times x.
     CosPi,
+    /// `tan_pi x`: checked tangent of pi times x.
     TanPi,
+    /// `sinc x`: `sin(x)/x` with the admitted removable value one at zero.
     Sinc,
+    /// `sinc_pi x`: `sin(pi*x)/(pi*x)` with the admitted removable value one at zero.
     SincPi,
+    /// `cosc x`: `(1-cos(x))/x^2` with the admitted removable value one half at zero.
     Cosc,
+    /// `mul_add a b c`: exact scalar composition `a*b+c`; this is not a float FMA contract.
     MulAdd,
+    /// `sum_products a b ...`: sum adjacent operand-pair products; even arity including
+    /// zero is admitted.
     SumProducts,
+    /// `diff_of_products a b c d`: exact scalar composition `a*b-c*d`.
     DiffOfProducts,
+    /// `eval_poly x c0 ...`: polynomial in x with at least one coefficient, ordered by
+    /// ascending degree.
     EvalPoly,
+    /// `eval_rational_poly x n ...`: x, exact usize numerator count, then numerator and
+    /// denominator coefficients in ascending degree.
+    /// Requires at least four operands and a nonempty denominator slice; n may be zero.
     EvalRationalPoly,
+    /// `hypot_minus x y`: checked `sqrt(x^2+y^2)-x` through the stable scalar primitive.
     HypotMinus,
+    /// `hypot2 x y`: checked two-coordinate Euclidean norm.
     Hypot2,
+    /// `hypot3 x y z`: checked three-coordinate Euclidean norm.
     Hypot3,
+    /// `erf x`: error function through Real::erf.
     Erf,
+    /// `erfc x`: complementary error function through Real::erfc.
     Erfc,
+    /// `erfcx x`: checked scaled complementary error function `exp(x^2)*erfc(x)`.
     Erfcx,
+    /// `dnorm x`: standard-normal density under the scalar kernel's supported domain/work
+    /// guards.
     Dnorm,
+    /// `pnorm x`: standard-normal lower-tail probability under the scalar kernel's guards.
     Pnorm,
+    /// `normal_sf x`: standard-normal upper-tail probability through that named Real
+    /// method.
     NormalSf,
+    /// `pnorm_upper x`: standard-normal upper tail through the pnorm_upper alias.
     PnormUpper,
+    /// `normal_interval lo hi`: standard-normal probability between ordered finite bounds.
     NormalInterval,
+    /// `pnorm_diff lo hi`: interval probability through Real::pnorm_diff.
     PnormDiff,
+    /// `log_pnorm x`: natural logarithm of the standard-normal lower tail.
     LogPnorm,
+    /// `log_normal_sf x`: natural logarithm of the standard-normal upper tail.
     LogNormalSf,
+    /// `log_dnorm x`: natural logarithm of the standard-normal density.
     LogDnorm,
+    /// `erfinv x`: checked inverse error function on its admitted finite-real domain.
     Erfinv,
+    /// `erfcinv x`: checked inverse complementary error function.
     Erfcinv,
+    /// `qnorm p`: checked standard-normal lower-tail quantile.
     Qnorm,
+    /// `qnorm_upper p`: checked standard-normal upper-tail quantile.
     QnormUpper,
+    /// `normal_pdf x mean sigma`: density with a scalar-validated positive standard
+    /// deviation.
     NormalPdf,
+    /// `normal_cdf x mean sigma`: lower-tail probability after scalar standardization.
     NormalCdf,
+    /// `normal_survival x mean sigma`: upper-tail probability after scalar standardization.
     NormalSurvival,
+    /// `normal_quantile p mean sigma`: lower-tail quantile with an admitted probability and
+    /// positive sigma.
     NormalQuantile,
+    /// `normal_hazard x`: standard-normal density divided by upper-tail probability.
     NormalHazard,
+    /// `normal_log_hazard x`: natural logarithm of the standard-normal hazard.
     NormalLogHazard,
+    /// `normal_mills x`: upper-tail probability divided by standard-normal density.
     NormalMills,
+    /// `normal_inverse_mills x`: standard-normal density divided by lower-tail probability.
     NormalInverseMills,
+    /// `hermite_probabilists n x`: probabilists' Hermite polynomial He_n(x); admit exact
+    /// usize n before evaluating x.
     HermiteProbabilists,
+    /// `dnorm_derivative n x`: nth derivative of standard-normal density; admit exact usize
+    /// n first.
     DnormDerivative,
+    /// `gaussian_derivative n x`: alias of the standard-normal density derivative, with
+    /// exact usize n first.
     GaussianDerivative,
+    /// `standard_normal_moment n`: raw standard-normal moment for an admitted exact usize
+    /// order.
     StandardNormalMoment,
+    /// `normal_interval_moment lo hi n`: raw unnormalized standard-normal interval moment;
+    /// admit order after both bounds.
     NormalIntervalMoment,
+    /// `truncated_normal_mean lo hi`: conditional standard-normal mean on the admitted
+    /// interval.
     TruncatedNormalMean,
+    /// `truncated_normal_variance lo hi`: conditional standard-normal variance on the
+    /// admitted interval.
     TruncatedNormalVariance,
+    /// `gamma x`: gamma through the scalar kernel's supported integer/half-integer
+    /// specialization, not a general argument promise.
     Gamma,
+    /// `lgamma x`: natural logarithm of absolute gamma within that scalar specialization.
     Lgamma,
+    /// `beta a b`: beta through Real::beta and its supported gamma/integer paths.
     Beta,
+    /// `ln_beta a b` or `lbeta a b`: natural logarithm of beta through Real::ln_beta.
     LnBeta,
+    /// `regularized_beta a b x`: lower regularized incomplete beta with scalar-admitted
+    /// parameters.
     RegularizedBeta,
+    /// `regularized_beta_q a b x`: complementary regularized incomplete beta with
+    /// scalar-admitted parameters.
     RegularizedBetaQ,
+    /// `regularized_gamma_p a x`: lower regularized incomplete gamma under the scalar
+    /// support envelope.
     RegularizedGammaP,
+    /// `regularized_gamma_q a x`: upper regularized incomplete gamma under the scalar
+    /// support envelope.
     RegularizedGammaQ,
+    /// `chi_square_cdf x k`: chi-square lower tail; admit exact u64 degrees of freedom
+    /// after evaluating x.
     ChiSquareCdf,
+    /// `chi_square_sf x k`: chi-square upper tail; admit exact u64 degrees of freedom after
+    /// evaluating x.
     ChiSquareSf,
+    /// `acos x`: checked principal inverse cosine in radians.
     Acos,
+    /// `asin x`: checked principal inverse sine in radians.
     Asin,
+    /// `atan x`: checked principal inverse tangent in radians.
     Atan,
+    /// `acosh x`: checked real inverse hyperbolic cosine.
     Acosh,
+    /// `asinh x`: checked real inverse hyperbolic sine.
     Asinh,
+    /// `atanh x`: checked inverse hyperbolic tangent; recognized endpoints +/-1 return
+    /// Infinity.
     Atanh,
+    /// `pow base exponent` or `^`: try rational integer exponentiation before the general
+    /// Real power route.
     Pow,
+    /// `pow_rational base exponent`: require a rational-fast-path exponent before
+    /// evaluating the base.
     PowRational,
 }
 
+/// One retained leaf or nested expression, without source positions or original spelling.
+/// Clone recursively copies owned strings/trees and clones shared rational storage.
+/// Derived equality compares variants and their contents, not evaluated Real values.
 #[derive(Clone, Debug, PartialEq)]
 enum Operand {
-    Literal(Rational),     // e.g. 123_456.789
-    Symbol(String),        // e.g. "pi"
-    SubExpression(Simple), // e.g. (+ 1 2 3)
+    /// An exact parsed scalar leaf after separator normalization.
+    Literal(
+        /// Exact value, with authored grouping and numeric spelling discarded.
+        Rational,
+    ),
+    /// An unresolved case-sensitive name, looked up at evaluation time.
+    Symbol(
+        /// Owned scanner spelling; no symbol-table binding or value is captured.
+        String,
+    ),
+    /// A recursively parsed expression evaluated against the same borrowed names.
+    SubExpression(
+        /// Owned subtree; parsing does not establish arity or mathematical domain.
+        Simple,
+    ),
 }
 
+/// Resolve retained operands through general or rational-only evaluation without changing
+/// the tree.
 impl Operand {
+    /// Obtain an exact Real by cloning a literal, resolving a name or recursively
+    /// evaluating.
+    /// Missing names and nested failures propagate; evaluation can allocate/refine through
+    /// the scalar owner, with no independent budget or cached subtree result here.
     pub fn value(&self, names: &Symbols) -> Result<Real, Problem> {
         match self {
             Operand::Literal(n) => Ok(Real::new(n.clone())),
@@ -158,6 +334,11 @@ impl Operand {
         }
     }
 
+    /// Try the restricted rational route: literal clone, exact stored symbol or arithmetic
+    /// subtree.
+    /// None means unavailable to this route, including a missing symbol; it does not prove
+    /// irrationality or validity. Nested arithmetic failures remain typed. This differs
+    /// from value, which diagnoses a missing name as NotFound.
     fn exact_value(&self, names: &Symbols) -> Result<Option<Rational>, Problem> {
         match self {
             Operand::Literal(n) => Ok(Some(n.clone())),
@@ -166,6 +347,8 @@ impl Operand {
         }
     }
 
+    /// Borrow only an authored literal leaf; do not resolve names or evaluate
+    /// subexpressions.
     fn literal(&self) -> Option<&Rational> {
         match self {
             Operand::Literal(n) => Some(n),
@@ -173,6 +356,9 @@ impl Operand {
         }
     }
 
+    /// Cheap syntax-only permission to attempt rational folding, not a value/domain proof.
+    /// Literals pass, pi/e fail, other symbols (including tau and missing names) pass;
+    /// subexpressions delegate recursively. The exact lookup later rejects tau too.
     fn could_be_exact(&self) -> bool {
         match self {
             Operand::Literal(_) => true,
@@ -182,8 +368,15 @@ impl Operand {
     }
 }
 
-/// An expression consisting of an operator and operands.
-/// These are typically constructed by parsing a string.
+/// Owned prefix-expression tree with exact Rational leaves and deferred symbol resolution.
+///
+/// Parse with FromStr for a complete input, or Simple::parse for a stream prefix.
+/// Successful parsing checks syntax only; evaluate owns arity checks and delegates
+/// mathematical operations to the scalar types. No source positions, original number
+/// spelling, symbol bindings, evaluation cache or certainty receipt is stored here.
+/// Clone copies the owned tree/strings while cloning rational handles. Debug exposes
+/// internal tags and values; PartialEq compares tree contents, so distinct expressions
+/// with equal evaluated values need not compare equal. Debug is not a replay grammar.
 ///
 /// ```rust
 /// # use hyperreal::Simple;
@@ -192,10 +385,18 @@ impl Operand {
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Simple {
+    /// Selected dispatch tag; it carries no evidence that the operand count or values are
+    /// admitted.
     op: Operator,
+    /// Source-ordered owned operands. General evaluation and rational probes may traverse
+    /// them separately.
     operands: Vec<Operand>,
 }
 
+/// Collapse selected numeric-parser categories into static user text.
+/// DivideByZero, NotFound and ParseError have dedicated messages; every other category
+/// also prints its Debug spelling to stderr, then returns a generic message. The typed
+/// cause and location are lost; stderr write failure retains ordinary panic behavior.
 fn parse_problem(problem: Problem) -> &'static str {
     use Problem::*;
     match problem {
@@ -209,7 +410,13 @@ fn parse_problem(problem: Problem) -> &'static str {
     }
 }
 
+/// Evaluate the fixed operator vocabulary and scan its stream grammar.
+/// Private helpers share the same scalar authority; none adds an independent resource
+/// policy.
 impl Simple {
+    /// Resolve pi, tau and e before consulting the caller table; clone the selected Real.
+    /// Built-ins cannot be shadowed. Other absent names return NotFound; no bindings are
+    /// inserted.
     fn lookup(name: &str, names: &Symbols) -> Result<Real, Problem> {
         match name {
             "pi" => Ok(Real::pi()),
@@ -219,6 +426,11 @@ impl Simple {
         }
     }
 
+    /// Read only a symbol's currently exposed exact rational form.
+    /// Built-ins always return None, even if shadowed in the table; an absent or
+    /// nonrational
+    /// entry also returns None. This helper performs no general evaluation/nonrationality
+    /// proof.
     fn lookup_exact(name: &str, names: &Symbols) -> Option<Rational> {
         match name {
             "pi" | "tau" | "e" => None,
@@ -226,6 +438,12 @@ impl Simple {
         }
     }
 
+    /// Require the indexed operand's restricted rational evaluation to yield a nonnegative
+    /// usize integer.
+    /// Callers must establish index validity first; get(index).unwrap() otherwise panics.
+    /// Unavailable rational form, fractional/negative values and width overflow map to
+    /// NotANumber, including missing symbols; nested evaluation errors propagate
+    /// separately.
     fn exact_usize_operand(&self, index: usize, names: &Symbols) -> Result<usize, Problem> {
         let Some(exact) = self.operands.get(index).unwrap().exact_value(names)? else {
             return Err(Problem::NotANumber);
@@ -236,6 +454,11 @@ impl Simple {
         integer.to_usize().ok_or(Problem::NotANumber)
     }
 
+    /// Require the indexed operand's restricted rational evaluation to yield a nonnegative
+    /// u64 integer.
+    /// The caller must prove the index exists. Missing rational form, fractional/negative
+    /// values or width overflow return NotANumber; nested arithmetic failures propagate.
+    /// Some callers impose additional nonzero or u32-width constraints afterward.
     fn exact_u64_operand(&self, index: usize, names: &Symbols) -> Result<u64, Problem> {
         let Some(exact) = self.operands.get(index).unwrap().exact_value(names)? else {
             return Err(Problem::NotANumber);
@@ -246,6 +469,14 @@ impl Simple {
         integer.to_u64().ok_or(Problem::NotANumber)
     }
 
+    /// Try exact rational evaluation only for `+`, `-`, `*`, `/` and integer powers.
+    /// Operands are visited in source order until failure or unavailable rational form;
+    /// the latter returns Ok(None) without visiting later operands. Other operators return
+    /// Ok(None) without checking arity. Empty `+`/`*` yield zero/one, empty -/division
+    /// fail,
+    /// and zero divisors are rejected before the Rational division operator. A rational
+    /// noninteger power exponent falls back via None. No successful result is approximate;
+    /// this restricted route is not a decision procedure for every rational-valued tree.
     fn evaluate_exact(&self, names: &Symbols) -> Result<Option<Rational>, Problem> {
         use Operator::*;
         match self.op {
@@ -338,6 +569,11 @@ impl Simple {
         }
     }
 
+    /// Check whether an arithmetic-tagged tree may use the rational fast path.
+    /// Only +, -, *, / and pow qualify, and every operand must pass its syntax heuristic.
+    /// This checks neither arity nor symbol presence nor integer exponent/domain
+    /// constraints;
+    /// it may return true before evaluate_exact returns None or an error.
     fn could_evaluate_exact(&self) -> bool {
         use Operator::*;
         match self.op {
@@ -346,7 +582,24 @@ impl Simple {
         }
     }
 
-    /// Evaluate this parsed expression using the supplied symbol table.
+    /// Evaluate against borrowed names, preserving exact scalar representations and typed
+    /// failures.
+    ///
+    /// Most fixed-arity operators reject the count before evaluating operands, then visit
+    /// arguments in source order. Empty +/* return zero/one; empty -/division return
+    /// InsufficientParameters, while other count/layout errors use ParseError. Arithmetic
+    /// may first traverse a rational-only path, then revisit operands on fallback. A
+    /// missing
+    /// name normally returns NotFound, but required exact-integer/rational arguments can
+    /// return NotANumber when their restricted evaluation is unavailable.
+    ///
+    /// Evaluation order is part of failure behavior: pow_rational admits its exponent
+    /// before its base; Hermite/derivative/moment orders use the exact-parameter helper;
+    /// root_n instead evaluates its value before admitting the degree. Rational-polynomial
+    /// evaluation reads x and the numerator count before checking the coefficient split.
+    /// No operand is rounded to a primitive float. Returning a Real does not mean that its
+    /// later formatting/refinement will complete. Scalar errors propagate without a new
+    /// policy, cancellation token, work/memory cap or operation-wide certainty receipt.
     pub fn evaluate(&self, names: &Symbols) -> Result<Real, Problem> {
         use Operator::*;
         match self.op {
@@ -1212,6 +1465,9 @@ impl Simple {
         }
     }
 
+    /// Consume a maximal ASCII alphanumeric/underscore token, leaving the first delimiter.
+    /// The caller restricts its initial character to lowercase; this scanner itself accepts
+    /// uppercase letters and digits too. It allocates the token without a length bound.
     fn consume_operator_token(chars: &mut Peekable<Chars>) -> String {
         let mut token = String::new();
         while let Some(c) = chars.peek() {
@@ -1224,6 +1480,10 @@ impl Simple {
         token
     }
 
+    /// Map a greedily consumed named token to its exact, case-sensitive dispatch tag.
+    /// Only the listed spellings/aliases are admitted; symbolic one-character operators
+    /// are handled by parse instead. An unknown token is already consumed when the static
+    /// No such operator error returns; no arity or mathematical domain is checked.
     fn operator(chars: &mut Peekable<Chars>) -> Result<Operator, &'static str> {
         use Operator::*;
         match Self::consume_operator_token(chars).as_str() {
@@ -1322,7 +1582,23 @@ impl Simple {
         }
     }
 
-    /// Parse one parenthesized prefix expression from a character stream.
+    /// Consume one parenthesized prefix expression, leaving any suffix in the iterator.
+    ///
+    /// The next character must be `(`, immediately followed by a symbolic operator or a
+    /// lowercase-starting named token, then at least one ASCII space/tab. Operand scanning
+    /// accepts further spaces/tabs, lowercase/# names, minus/digit numeric candidates and
+    /// nested expressions. A closing `)` completes this node; newlines, leading whitespace,
+    /// leading plus/dot literals and uppercase-starting symbols are not admitted here.
+    /// Token boundaries are scanner-driven: separators between operands are not mandatory,
+    /// so `(+ 1-2)` parses as one plus negative two. This is not conventional Lisp
+    /// tokenization.
+    ///
+    /// Arity, names and mathematical domains are checked later. Static-text errors can
+    /// leave the iterator partly consumed; there is no rollback. Numeric errors pass
+    /// through
+    /// parse_problem and can print an extra stderr line. Recursive nesting, operand vectors
+    /// and token allocation have no parser-specific depth/work/memory limit. FromStr adds
+    /// full-input checking but does not change these rules.
     pub fn parse(chars: &mut Peekable<Chars>) -> Result<Self, &'static str> {
         if let Some('(') = chars.peek() {
             chars.next();
@@ -1401,8 +1677,11 @@ impl Simple {
         Err("Incomplete expression")
     }
 
-    // Consume a symbol, starting with # or a letter and consisting of zero or more:
-    // letters, underscores or digits
+    /// Consume an optional leading # and subsequent ASCII letters/digits into an unresolved
+    /// name.
+    /// The parser calls this only at # or lowercase ASCII. Uppercase letters are allowed
+    /// after that start; underscores are not consumed.
+    /// A lone # is a valid stored name. No lookup occurs and the first delimiter remains.
     fn consume_symbol(c: &mut Peekable<Chars>) -> Operand {
         let mut sym = String::new();
 
@@ -1421,10 +1700,15 @@ impl Simple {
         Operand::Symbol(sym)
     }
 
-    // Consume a literal, for now presumably a single number consisting of:
-    // a possible leading minus symbol, then
-    // digits, the decimal point, a slash, or a scientific exponent and
-    // optionally commas, underscores etc. which are ignored
+    /// Scan a numeric candidate, remove separators, then delegate exact parsing to
+    /// Rational.
+    /// The parser enters at a minus or digit; an optional initial minus is retained.
+    /// Digits,
+    /// dots and slashes are collected, and one e/E may consume an immediately following
+    /// sign. Underscores, commas and apostrophes are discarded wherever encountered; group
+    /// placement is not validated. A second exponent marker ends this token. Rational owns
+    /// syntax/range checks after normalization; failure leaves consumed input advanced.
+    /// No float conversion, rollback, source span or scanner length bound is supplied.
     fn consume_literal(c: &mut Peekable<Chars>) -> Result<Operand, Problem> {
         let mut num = String::new();
         let mut seen_exponent = false;
@@ -1458,9 +1742,16 @@ impl Simple {
     }
 }
 
+/// Parse a complete expression without leading trimming; accept only trailing ASCII
+/// spaces/tabs.
+/// The CLI's line trimming is a separate boundary and is not performed by this trait impl.
 impl std::str::FromStr for Simple {
+    /// Static syntax text; numeric Problem detail and source positions are not retained.
     type Err = &'static str;
 
+    /// Parse one node, then reject every trailing character except space/tab.
+    /// An empty string or leading whitespace fails the opening-parenthesis check. Trailing
+    /// newlines are errors; streaming callers that need the suffix must use Simple::parse.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let mut chars = s.chars().peekable();
         let parsed = Simple::parse(&mut chars)?;
@@ -1477,17 +1768,24 @@ impl std::str::FromStr for Simple {
 }
 
 #[cfg(test)]
+/// Fixed parser/evaluator regressions for syntax, exact folding and delegated scalar
+/// behavior.
+/// Some witnesses compare exact rationals, some formatted digits and others lossy f64
+/// tolerances; these distinct checks do not establish general numerical completeness,
+/// resource bounds or independent proofs of every delegated special function.
 mod tests {
     use super::*;
     use std::collections::HashMap;
 
     #[test]
+    /// Require an unfinished nested expression to report Incomplete expression.
     fn missing_close() {
         let xpr: Result<Simple, &str> = "(+ (* (exp 4) (exp 6))".parse();
         assert_eq!(xpr, Err("Incomplete expression"))
     }
 
     #[test]
+    /// Reject trailing nonseparator text while accepting a trailing space/tab suffix.
     fn parse_rejects_trailing_input() {
         let xpr: Result<Simple, &str> = "(+ 1 2) junk".parse();
         assert_eq!(xpr, Err("Trailing input after expression"));
@@ -1497,6 +1795,8 @@ mod tests {
     }
 
     #[test]
+    /// Check the named spelling corpus parses, without evaluating its domains or asserting
+    /// every enum tag.
     fn parse_named_operators() {
         let cases = [
             "(ln 5)",
@@ -1600,6 +1900,7 @@ mod tests {
     }
 
     #[test]
+    /// Keep the five removed abbreviations rejected as No such operator.
     fn parser_rejects_removed_short_operator_names() {
         for case in ["(l 5)", "(log 5)", "(lg 5)", "(e 5)", "(s 5)"] {
             let parsed: Result<Simple, &str> = case.parse();
@@ -1608,6 +1909,7 @@ mod tests {
     }
 
     #[test]
+    /// Require a mixed fraction/decimal product to format as exact integer two.
     fn two() {
         let empty = HashMap::new();
         let xpr: Simple = "(* 1/3 15/4 1.6)".parse().unwrap();
@@ -1617,6 +1919,8 @@ mod tests {
     }
 
     #[test]
+    /// Require mixed scientific spellings to retain exact 3971/4, separately from Real
+    /// equality.
     fn scientific_literals_delegate_to_exact_rational_parsing() {
         let empty = HashMap::new();
         let xpr: Simple = "(+ 1e3 2.5E-1 -7.5e+0)".parse().unwrap();
@@ -1626,6 +1930,7 @@ mod tests {
     }
 
     #[test]
+    /// Require unary reciprocal of parsed zero to return DivideByZero.
     fn division_zero() {
         let empty = HashMap::new();
         let xpr: Simple = "(/ 0)".parse().unwrap();
@@ -1634,6 +1939,7 @@ mod tests {
     }
 
     #[test]
+    /// Check a nested sum/product remains integer-valued and formats as eleven.
     fn simple_arithmetic() {
         let empty = HashMap::new();
         let xpr: Simple = "(+ 1 (* 2 3) 4)".parse().unwrap();
@@ -1644,6 +1950,8 @@ mod tests {
     }
 
     #[test]
+    /// Check nested rational division displays 1/4 and its scientific decimal view displays
+    /// 2.5e-1.
     fn fractions() {
         let empty = HashMap::new();
         let xpr: Simple = "(/ (+ 1 2) (* 3 4))".parse().unwrap();
@@ -1655,6 +1963,7 @@ mod tests {
     }
 
     #[test]
+    /// Check two products of parsed square roots simplify to the expected integer strings.
     fn sqrts() {
         let empty = HashMap::new();
         let xpr: Simple = "(* (√ 40) (√ 90))".parse().unwrap();
@@ -1668,6 +1977,8 @@ mod tests {
     }
 
     #[test]
+    /// Compare one parsed root-of-pi composition with its fixed 32-place scientific
+    /// fixture.
     fn sqrt_pi() {
         let empty = HashMap::new();
         let xpr: Simple = "(√ (+ pi pi pi pi))".parse().unwrap();
@@ -1677,6 +1988,8 @@ mod tests {
     }
 
     #[test]
+    /// Compare a nested pi product with a fixed scientific display; this is a formatting
+    /// fixture, not a set/equality proof.
     fn pi() {
         let empty = HashMap::new();
         let xpr: Simple = "(* (+ pi pi) (* 3 pi))".parse().unwrap();
@@ -1686,6 +1999,7 @@ mod tests {
     }
 
     #[test]
+    /// Compare `4*pi*e` with a fixed 32-place scientific display.
     fn pi_e_4() {
         let empty = HashMap::new();
         let xpr: Simple = "(* pi e 4)".parse().unwrap();
@@ -1695,6 +2009,7 @@ mod tests {
     }
 
     #[test]
+    /// Require the logarithm of two exponential factors to simplify to integer ten.
     fn ln_e() {
         let empty = HashMap::new();
         let xpr: Simple = "(ln (* (exp 4) (exp 6)))".parse().unwrap();
@@ -1705,6 +2020,7 @@ mod tests {
     }
 
     #[test]
+    /// Require log10(100) to retain integer two, distinct from natural-log dispatch.
     fn log10_parses_as_base10() {
         let empty = HashMap::new();
         let xpr: Simple = "(log10 100)".parse().unwrap();
@@ -1714,6 +2030,7 @@ mod tests {
     }
 
     #[test]
+    /// Require log2(1024) to retain integer ten.
     fn log2_parses_as_base2() {
         let empty = HashMap::new();
         let xpr: Simple = "(log2 1024)".parse().unwrap();
@@ -1723,6 +2040,8 @@ mod tests {
     }
 
     #[test]
+    /// Check inverse log/exp compositions equal exact integers and two invalid arities
+    /// remain ParseError.
     fn exp2_and_exp10_parse_and_preserve_exact_results() {
         let empty = HashMap::new();
 
@@ -1739,6 +2058,7 @@ mod tests {
     }
 
     #[test]
+    /// Distinguish the negative log2 domain error from the two-operand arity error.
     fn log2_parser_rejects_bad_domain_and_arity() {
         let empty = HashMap::new();
 
@@ -1750,6 +2070,7 @@ mod tests {
     }
 
     #[test]
+    /// Check multi-operand division is left-associative through its fixed pi/e/4 display.
     fn div_pi_e_4() {
         let empty = HashMap::new();
         let xpr: Simple = "(/ pi e 4)".parse().unwrap();
@@ -1759,6 +2080,8 @@ mod tests {
     }
 
     #[test]
+    /// Despite the historical name, check unary division computes reciprocal e by its
+    /// scientific display.
     fn e_minus_one() {
         let empty = HashMap::new();
         let xpr: Simple = "(/ e)".parse().unwrap();
@@ -1768,6 +2091,8 @@ mod tests {
     }
 
     #[test]
+    /// Square a long exact decimal and compare the requested fixed decimal view, without
+    /// adopting display as source data.
     fn precision() {
         let empty = HashMap::new();
         let xpr: Simple =
@@ -1780,6 +2105,7 @@ mod tests {
     }
 
     #[test]
+    /// Require a parsed tangent-ratio identity to equal exact -79/10.
     fn tan() {
         let empty = HashMap::new();
         let xpr: Simple = "(/ (* (tan (* pi 3.8)) 7.9) (tan (/ pi 5)))"
@@ -1791,6 +2117,11 @@ mod tests {
     }
 
     #[test]
+    /// Exercise delegated special functions using three distinct expectation styles: fixed
+    /// scientific strings,
+    /// scaled f64 tolerances and fixed decimal strings. These are finite
+    /// presentation/numeric
+    /// fixtures, not universal exact-value certificates or independent kernel proofs.
     fn normal_functions_evaluate() {
         let empty = HashMap::new();
         for (case, expected) in [
@@ -1871,6 +2202,10 @@ mod tests {
     }
 
     #[test]
+    /// Check exact endpoint/identity and rational-composition cases, then preserve domain,
+    /// unsupported-parameter, pole, resource-guard and denominator failure categories. The
+    /// current NotANumber/Exhausted cases document kernel restrictions, not full
+    /// mathematical support.
     fn normal_functions_exact_cases_and_domains() {
         let empty = HashMap::new();
 
@@ -2215,6 +2550,8 @@ mod tests {
     }
 
     #[test]
+    /// Require the fixed wrong-count/layout corpus to parse first and then return
+    /// ParseError during evaluation.
     fn normal_function_wrong_arity_errors() {
         let empty = HashMap::new();
         for case in [
@@ -2300,6 +2637,8 @@ mod tests {
     }
 
     #[test]
+    /// Keep rejected inverse-function domains typed, including Infinity at both atanh
+    /// endpoints.
     fn inverse_function_domain_errors_propagate() {
         let empty = HashMap::new();
         for case in [
@@ -2322,6 +2661,8 @@ mod tests {
     }
 
     #[test]
+    /// Compare three valid nested inverse-function compositions with fixed scientific
+    /// displays.
     fn inverse_function_nested_valid_values_evaluate() {
         let empty = HashMap::new();
         for (case, expected) in [
@@ -2336,6 +2677,7 @@ mod tests {
     }
 
     #[test]
+    /// Require an arithmetic-only nested tree to equal exact 35/18.
     fn nested_exact_subexpressions() {
         let empty = HashMap::new();
         let xpr: Simple = "(/ (* (+ 1/2 1/3) (- 7/5 2/5)) (+ 1/7 2/7))"
@@ -2346,6 +2688,7 @@ mod tests {
     }
 
     #[test]
+    /// Require rational symbol lookup and nested folding to produce exact one.
     fn exact_symbol_subexpressions() {
         let mut names = HashMap::new();
         names.insert(

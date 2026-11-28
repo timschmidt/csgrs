@@ -34,6 +34,7 @@ repository rules for later sessions or authorize implementation edits.
 
 | File | Review and change | Remaining validation |
 | --- | --- | --- |
+| `crates/hyperreal/src/simple.rs` | All 2363 baseline lines reviewed, including 95 operator tags, private operands/helpers, parser/evaluator and 29 tests; 160 descriptions document grammar, parameter order, exact folding and resource/failure limits. | Both simple-only/all private docs, 29 unit tests, two CLI tests and four doctests per mode pass; 160 authored descriptions render, including test-copy pages. Source-body probes and expanded executable tokens agree. Twelve derive impls/nine methods reviewed; attached generated-doc coverage remains open. See Simple audit, including two corrected Problem descriptions. |
 | `crates/hyperreal/src/lib.rs` | Entire crate facade, 55 named reexports and feature/module boundaries reviewed; crate guidance and private trace-alias docs explain exact ingress, receipts, feature scope and private/hidden documentation limits. | Both ordinary private builds and an unstable-option hidden build pass; 33/38 doctests, 54/55 external type exports, seven negative visibility controls and token/render checks pass. Child implementation and existing hidden/generated gaps remain separate. See root facade audit. |
 | `crates/hyperreal/src/problem.rs` | Entire error carrier and standard trait adapters reviewed; 20 descriptions cover actual producer categories, unresolved evidence, resource granularity and payload-free behavior. | Both private-doc modes, seven focused test runs, before/after format/equality/producer probes and token/render checks pass. Seven derive impls reviewed; generated custom-doc coverage remains open. See scalar error-category audit. |
 | `crates/hyperreal/src/main.rs` | Entire calculator entry point and private answer printer reviewed; three descriptions cover line/error handling, exact saved history, rounded diagnostics and unbounded session resources. | Both simple-only/all private binary docs and the existing recovery integration test pass; seven transcripts per mode and a separate exact-history/rounded-display witness match before/after, as do expanded tokens. See calculator entry-point audit. |
@@ -28745,6 +28746,88 @@ Owned executables are removed and the shared nonincremental Cargo target is reus
 AGENTS.md already mandates full public/private/generated Rustdoc. Authored facade
 review is complete; the repository-wide audit remains open. Continue with Simple
 and the remaining Real implementation files, consulting prior whole-file records.
+
+## Hyperreal Simple grammar, evaluation and fixture audit (28 November 2026)
+
+Owning layer: the optional scalar expression grammar and evaluation adapter,
+under P1/P2/P5/P6/P37. At 4424af228, read all 2363 lines of src/simple.rs, including
+all 95 operator tags, operand storage, rational fast paths, general dispatch,
+stream scanners, FromStr and 29 tests. Read the calculator/CLI consumer and relevant
+scalar special-function implementations as context; those reads add no whole-file
+credit outside Simple. Missing witnesses were undocumented private items and public
+descriptions that omitted actual token boundaries, parameter evaluation order,
+failure granularity and absent parser resource bounds.
+
+The file now has 2706 lines and 160 authored descriptions: 130 runtime/module/item
+blocks and 30 test-module/function blocks. Operator docs specify spelling, operand
+order, arity/layout and delegated mathematical role without advertising a general
+special-function domain that the scalar kernel does not implement. Tuple fields,
+private symbol alias, helpers, trait impl and associated error type are included.
+Existing executable examples and every test assertion remain intact.
+
+Grammar review distinguishes parser behavior from calculator trimming: no leading
+whitespace, only ASCII space/tab separators, no underscores in names, and no leading
+plus/dot numeric token through the public parser. Internal literal scanning can
+accept a minus followed by a dot and removes commas/underscores/apostrophes without
+checking grouping. Scanner-driven boundaries admit adjacent operands such as 1-2.
+Stream parsing consumes a prefix without rollback; FromStr rejects a nonseparator
+suffix. Numeric-parser failures lose their typed category and may print to stderr.
+The old symbol-scanner comment falsely allowed underscores and is corrected.
+
+Evaluation docs distinguish rational-only probing from mathematical exactness.
+Unknown/missing/nonrational symbols may yield None on that probe; general lookup
+instead diagnoses NotFound, while required exact parameters may use NotANumber.
+The syntactic heuristic excludes pi/e but not tau, which exact lookup later rejects.
+Arity can be checked before operand work; pow_rational admits its exponent before
+its base; root_n evaluates its value first. Failed fast-path attempts can revisit
+operands. Built-ins cannot be shadowed. No AST evaluation cache, source span,
+operation-wide certainty receipt or parser-specific work/memory/depth cap is added.
+
+The review also reproduces and corrects two descriptions from the earlier Problem
+batch: Infinity is used at recognized atanh endpoints +/-1 as well as float ingress,
+and SqrtNegative covers even-degree root_n, not only square roots. Read the actual
+producer branches and retain existing endpoint/negative-root tests. These two
+comment corrections do not change variants, failure behavior or the target contract.
+
+Final validation:
+
+- Both simple-only and all-feature configurations pass all 29 Simple unit tests,
+  both CLI integration tests and all four selected Simple doctests. Exact/rational
+  assertions, fixed display fixtures and lossy-tolerance checks retain their distinct
+  meanings; agreement with the scalar owner is not an independent universal oracle.
+- Private library cargo doc passes in both modes with warnings and broken/private
+  links denied. All 130 runtime descriptions and both corrected Problem descriptions
+  match rendered pages. A warnings-denied source-copy render exposes the test module
+  and 29 functions by removing only its cfg(test) gate and test markers; all 30 test
+  descriptions render there. This is documentation inspection, not a substitute for
+  the actual Cargo test runs. Two bare-asterisk formulas were changed to code spans
+  after rendered-text checks detected Markdown emphasis swallowing the operators.
+- Before/after source-body probes agree on ten independent exact-value cases,
+  twelve grammar rejections, two stream-consumption cases, ten typed evaluation
+  failures and eleven private/identity checks. Additional captured output checks
+  the three dedicated parse-error messages and the generic/stderr fallback. The
+  probes compile the copied Simple implementation against the shared scalar library,
+  not a separate numerical kernel; they do not claim general parser fuzz coverage.
+- Comment-stripped source differs only by three rustfmt-required trailing commas
+  around newly documented tuple fields. Ordinary compiler-expanded executable tokens
+  are identical. Problem tokens are unchanged. Scoped rustfmt, source/render item
+  inventories and git diff --check pass. Full workflow/benchmark/cross-target checks
+  remain owner-waived; no performance or total-resource guarantee is claimed.
+
+Read all 12 ordinary derive-generated impls and nine methods for Operator, Operand
+and Simple. Clone copies tags or recursively clones fields; Debug exposes their
+representation; PartialEq compares tags and stored contents rather than evaluated
+values. Their behavior is described on the authored types, but the generated impls
+and methods have no custom attached descriptions. That coverage remains open;
+no derive was replaced and no documentation suppression was introduced.
+
+Evidence under /tmp/csgrs-hyperreal-simple-audit/ retains baselines, source-copy
+probes, expansions/generated bodies, scripts, commands/logs, inventories and gzip
+HTML. Owned executables, source copies and duplicate HTML are removed after checking;
+Cargo reuses the shared target without incremental compilation. AGENTS.md already
+mandates full public/private/generated Rustdoc. Authored whole-file review of Simple
+is complete; repository-wide and generated-item coverage remain open. Continue with
+remaining Real implementation files and support files after consulting prior records.
 
 ## Next work
 

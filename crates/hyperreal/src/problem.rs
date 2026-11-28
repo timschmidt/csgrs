@@ -39,11 +39,12 @@ pub enum Problem {
     /// mismatches. The variant carries no offset, offending token or detailed cause.
     /// Simple's outer FromStr parser returns separate text errors instead.
     ParseError,
-    /// A real-valued square-root path rejected a negative radicand.
+    /// A real root path rejected a negative radicand in an even-degree domain.
     ///
-    /// The scalar API does not substitute a complex result. This denotes the caller's
-    /// negative-domain rejection, distinct from an unresolved sign decision; it does
-    /// not carry the radicand or the evidence used to establish its sign.
+    /// Includes square roots and even-degree root_n calls. The scalar API does not
+    /// substitute a complex result. This is the producer's negative-domain rejection,
+    /// distinct from an unresolved sign decision; it carries neither the radicand
+    /// nor the evidence used to establish its sign.
     SqrtNegative,
     /// A denominator or divisor was found to be exactly zero.
     ///
@@ -70,11 +71,13 @@ pub enum Problem {
     /// required nonnegative bounded integer parameter. The category is not itself an
     /// IEEE NaN value and does not preserve a NaN payload or a specific domain cause.
     NotANumber,
-    /// Positive or negative floating-point infinity was rejected at scalar ingress.
+    /// An infinite input or a recognized infinite endpoint result was rejected.
     ///
-    /// These finite-real carriers do not represent an infinite scalar. The category
-    /// does not retain the input sign; it is not an unbounded-geometry output marker
-    /// or a substitute result for division by zero.
+    /// Used for positive/negative floating-point infinity at scalar ingress and for
+    /// recognized endpoints of atanh at -1 or 1. These finite-real carriers do not
+    /// return an infinite scalar. The category retains neither the sign nor the
+    /// operation; it is not an unbounded-geometry output marker or a substitute
+    /// result for division by zero.
     Infinity,
     /// The rational fraction parser could not decode its numerator/denominator text.
     ///
