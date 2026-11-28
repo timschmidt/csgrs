@@ -26,10 +26,9 @@
 // The attempt visits distinct DAG nodes once, so shared subexpressions cost
 // one evaluation per prime. Node count, field order and degree, and modular
 // work have explicit limits. Exhaustion, cancellation, an unsupported leaf or
-// an unproved reciprocal normally declines; none of these is retained as negative
-// evidence. Publication is intended to require a completed zero proof. Extreme
-// turn-order LCM overflow can violate field admission and publish an incorrect
-// zero with overflow checks disabled; see the documented existing defect below.
+// an unproved reciprocal declines; none of these is retained as negative
+// evidence. Publication requires a completed zero proof. Oversized turn orders
+// are rejected before LCM arithmetic, preserving the field-admission invariant.
 
 /// Track an integrality denominator and a uniform complex-embedding magnitude bound.
 /// For the represented field element A, denominator*A is an algebraic integer and
@@ -242,11 +241,9 @@ impl Computable {
     /// None combines unsupported leaves, nonzero residues, unproved inverse domains,
     /// size/work limits, unsuitable primes and cancellation; it is not a retained
     /// nonzero/undecidable fact. Graph admission and nested leaf/bound arithmetic are
-    /// not wholly charged by the modular allowance. Existing limitation: very large
-    /// rational-turn denominators can overflow unchecked u64 LCM arithmetic before
-    /// order rejection. Debug checks panic; with overflow checks disabled, wrapped orders
-    /// can incorrectly publish zero, e.g. for sin(pi/(2^62+1)). This is an unresolved
-    /// correctness defect, not an admitted exact success.
+    /// not wholly charged by the modular allowance. Oversized rational-turn orders
+    /// decline before LCM arithmetic; the original exact value remains available
+    /// to other recognizers or certified refinement.
     pub(crate) fn bounded_cyclotomic_zero(&self) -> Option<Rational> {
         let graph = self.cyclotomic_graph()?;
         let mut proof = CyclotomicZeroProof {
@@ -272,10 +269,9 @@ impl Computable {
     /// Leaf parsing and bound construction happen before modular work accounting.
     ///
     /// The resulting root is last. Failure discards local state and publishes nothing;
-    /// leaf helpers may have their own retained facts. Large turn LCM arithmetic can
-    /// panic or wrap to an invalid accepted order before its cap test. Nested exact
-    /// recognition/square extraction is not
-    /// a total-resource-bounded admission procedure.
+    /// leaf helpers may have their own retained facts. Turn orders are bounded before
+    /// LCM arithmetic. Nested exact recognition/square extraction is not a
+    /// total-resource-bounded admission procedure.
     fn cyclotomic_graph(&self) -> Option<CyclotomicGraph> {
         let mut graph = CyclotomicGraph {
             nodes: Vec::new(),
@@ -554,15 +550,18 @@ impl CyclotomicGraph {
     /// Compute a sufficient common N by LCM, then require N≤16384 and phi(N)≤1024.
     /// Cos(pi*u/v) requires 2v; sine additionally requires four, and the root generators
     /// require eight or twelve. Return the new order without modifying this graph.
-    /// Denominator conversion/doubling is checked, but both LCM operations are not:
-    /// large finite rational denominators can panic with debug checks or wrap when
-    /// overflow checks are disabled. For sin(pi/(2^62+1)), wrapping admits order four
-    /// and can produce an incorrect zero certificate. This existing defect remains
-    /// unfixed; None/typed exhaustion is not guaranteed for that input envelope.
+    /// The existing graph order must already be admitted. Denominator conversion and
+    /// doubling are checked; reject 2v above the order cap before either LCM. This
+    /// construction requires a multiple of 2v, so no order this recognizer could
+    /// admit is lost. With 2v and the existing order at most 2^14, both LCM products fit u64.
+    /// None declines this optional proof without changing the source or its facts.
     fn require_order(&self, leaf: &CyclotomicLeaf) -> Option<u64> {
         let leaf_order = match leaf {
             CyclotomicLeaf::Cos(turn) | CyclotomicLeaf::Sin(turn) => {
                 let twice = u64::try_from(turn.denominator()).ok()?.checked_mul(2)?;
+                if twice > Computable::CYCLOTOMIC_MAX_ORDER {
+                    return None;
+                }
                 if matches!(leaf, CyclotomicLeaf::Sin(_)) {
                     num::integer::Integer::lcm(&twice, &4)
                 } else {

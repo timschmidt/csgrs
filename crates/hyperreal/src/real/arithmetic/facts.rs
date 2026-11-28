@@ -195,13 +195,9 @@ impl Real {
     /// Successful lower-layer attempts may retain exact signs or reduction state;
     /// None is not proof of irrationality, invalid input or exhausted total resources.
     ///
-    /// Known implementation limit: sufficiently large rational-turn denominators
-    /// can overflow unchecked order arithmetic in the cyclotomic attempt. For
-    /// `sin(pi / (2^62 + 1))`, checked arithmetic panics before a normal decline;
-    /// with overflow checks disabled a debug sign assertion can panic instead.
-    /// Disabling both arithmetic overflow checks and debug assertions can return
-    /// an incorrect exact zero for this positive value. This is an unresolved
-    /// correctness defect, not a valid proof, invalid input or typed exhaustion.
+    /// Rational-turn denominators requiring a field above the cyclotomic attempt's
+    /// order cap decline before order reconciliation. Later recognizers still run;
+    /// a final None leaves the exact value available for certified refinement.
     pub fn exact_rational_normal_form(&self) -> Option<Rational> {
         if let Some(rational) = self.exact_rational() {
             return Some(rational);

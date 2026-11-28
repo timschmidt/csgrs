@@ -156,6 +156,11 @@
 
 ### Fixed
 
+- Cyclotomic zero recognition rejects oversized rational-turn orders before
+  LCM arithmetic. Large finite angles such as `sin(pi/(2^62+1))` no longer
+  panic in checked builds or acquire a false exact-zero certificate when
+  overflow checks are disabled. Regression tests preserve both outcomes,
+  shared-cache behavior, field limits and downstream exact sign decisions.
 - Base-ten logarithm quotients clear the numerator's primitive float cache.
   Warming `ln(5)` before dividing by `ln(10)` no longer makes the quotient
   export the numerator's old binary32 or binary64 value. Regression coverage

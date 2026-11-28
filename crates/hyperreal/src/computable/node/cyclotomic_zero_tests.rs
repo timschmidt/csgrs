@@ -135,6 +135,63 @@ mod cyclotomic_zero_tests {
         }
     }
 
+    /// Oversized rational turns must decline before either field-order LCM can
+    /// overflow. In particular sin(pi/(2^62+1)) is strictly positive, although
+    /// wrapping its required order previously admitted a false zero certificate.
+    /// A declined query must leave the shared sign cache and numerical sample empty.
+    #[test]
+    fn oversized_turn_orders_decline_without_publishing() {
+        for denominator in [(1_u64 << 62) + 1, (1_u64 << 63) - 1, u64::MAX] {
+            let turn = Rational::fraction(1, denominator).unwrap();
+            for order in [1, 8, 12] {
+                let graph = CyclotomicGraph {
+                    nodes: Vec::new(),
+                    order,
+                };
+                for leaf in [
+                    CyclotomicLeaf::Sin(turn.clone()),
+                    CyclotomicLeaf::Cos(turn.clone()),
+                ] {
+                    assert_eq!(graph.require_order(&leaf), None);
+                }
+            }
+            let sine = raw(Approximation::PrescaledSin(raw(Approximation::Multiply(
+                Computable::pi(),
+                ratio(1, denominator),
+            ))));
+            let copy = sine.clone();
+            for value in [sine, copy] {
+                assert_eq!(value.bounded_cyclotomic_zero(), None);
+                assert!(value.cached().is_none());
+                assert!(matches!(
+                    value.internal.facts.exact_sign(),
+                    ExactSignCache::Invalid
+                ));
+            }
+        }
+    }
+
+    /// Preserve admitted field orders and the independent degree/common-order caps.
+    /// Phi(2048)=1024 meets the degree limit; phi(4096)=2048 exceeds it. Combining
+    /// two individually admissible orders may still exceed the common-order cap.
+    #[test]
+    fn field_order_and_degree_limits_preserve_admitted_turns() {
+        let mut graph = CyclotomicGraph {
+            nodes: Vec::new(),
+            order: 1,
+        };
+        for (denominator, expected) in [(1024, Some(2048)), (2048, None), (8193, None)] {
+            let turn = Rational::fraction(1, denominator).unwrap();
+            for leaf in [CyclotomicLeaf::Sin(turn.clone()), CyclotomicLeaf::Cos(turn)] {
+                assert_eq!(graph.require_order(&leaf), expected);
+            }
+        }
+        let leaf = CyclotomicLeaf::Sin(Rational::fraction(1, 17).unwrap());
+        assert_eq!(graph.require_order(&leaf), Some(68));
+        graph.order = 2310;
+        assert_eq!(graph.require_order(&leaf), None);
+    }
+
     #[test]
     /// Reject heptagon*(1/heptagon)-1 because the reciprocal has no nonzero operand witness.
     fn reciprocal_of_a_zero_is_never_admitted() {

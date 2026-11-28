@@ -96,3 +96,23 @@ fn identities_outside_the_extended_attempt_stay_undecided() {
         }
     ));
 }
+
+/// The original overflowing cyclotomic-order witness is positive by its angle
+/// domain. Declining that optional proof must preserve exact sign decisions after
+/// repeated queries and strict/approximate/strict policy transitions.
+#[test]
+fn oversized_turn_orders_preserve_exact_positive_signs() {
+    let sine = Real::new(Rational::fraction(1, (1_u64 << 62) + 1).unwrap()).sin_pi();
+    assert_eq!(sine.exact_rational_normal_form(), None);
+    for policy in [
+        PredicatePolicy::STRICT,
+        PredicatePolicy::APPROXIMATE_512,
+        PredicatePolicy::STRICT,
+    ] {
+        assert_eq!(decided(classify_real_sign(&sine, policy)), Sign::Positive);
+        assert_eq!(
+            decided(compare_reals(&sine, &Real::zero(), policy)),
+            Ordering::Greater
+        );
+    }
+}

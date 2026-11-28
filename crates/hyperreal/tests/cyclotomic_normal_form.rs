@@ -162,3 +162,22 @@ fn proofs_are_stable_across_cold_and_warm_queries() {
     assert_zero(value);
     assert_zero(copy);
 }
+
+/// Large finite rational angles remain positive after an optional normal-form
+/// attempt declines. Preserve the original LCM-overflow witness, repeat the query
+/// through shared state, and consume a certified enclosure of the retained value.
+#[test]
+fn oversized_turn_orders_never_certify_positive_sines_as_zero() {
+    for denominator in [(1_u64 << 62) + 1, (1_u64 << 63) - 1, u64::MAX] {
+        let sine = q(1, denominator).sin_pi();
+        let copy = sine.clone();
+        for value in [sine, copy] {
+            assert_eq!(value.exact_rational_normal_form(), None);
+            assert_ne!(value.zero_status(), ZeroKnowledge::Zero);
+            let [lower, upper] = value.certified_rational_interval(-96).unwrap();
+            // 0 < pi/denominator < pi/2, so 0 < sin(pi/denominator) < 1.
+            assert!(Rational::zero() < lower && upper < Rational::one());
+            assert_eq!(value.exact_rational_normal_form(), None);
+        }
+    }
+}

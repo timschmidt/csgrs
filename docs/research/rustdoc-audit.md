@@ -94,8 +94,10 @@ inside (0,1); compact line parameter 2^-200 panics while the wide carrier succee
 two admitted pi-exponent -32768 representations panic on three reciprocal routes;
 and sin_pi(1/(2^62+1)) normal-form recognition overflows in the checked build.
 These are failure-characterization probes, not successful acceptance fixtures.
-The earlier unchecked incorrect-zero cyclotomic result has not yet been rerun
-on this merged source. Repair and fresh regression evidence remain required.
+The unchecked incorrect-zero result was subsequently reproduced on f08b2e008.
+The logarithm cache and cyclotomic order defects now have implementation repairs
+and permanent regressions; the repair sections below record their evidence.
+Compact parameter and minimum-exponent reciprocal repairs remain required.
 The JSON queue tracks these priorities without claiming it is an exhaustive
 inventory of every open issue in this ledger.
 
@@ -105,7 +107,7 @@ inventory of every open issue in this ledger.
 | --- | --- | --- |
 | `crates/hyperreal/src/real/arithmetic/linear_algebra.rs` (partial) | All 3027 baseline lines read for context; this batch documents only the filter/query carriers and private interval helper at baseline lines 1–893: 104 authored declarations. | Both private-doc modes render every description and expose thirteen previously hidden public carriers. Remaining Real methods/helpers and generated attached-doc coverage stay open; no whole-file completion credit. See retained linear-filter audit. |
 | `crates/hyperreal/src/real/mod.rs`, `real/arithmetic.rs`, `real/immediate_equality_tests.rs` | Every baseline line reviewed (29/41/56); seven descriptions explain module authority/visibility, include assembly, test gates and both independent equality witnesses. | Both private-doc modes and scratch test-body rendering pass; four local and one downstream test executions pass; executable tokens, gates and assertions unchanged. Included descendants/generated tables remain separately in scope. See Real module-boundary audit. |
-| `crates/hyperreal/src/real/arithmetic/facts.rs` | All 1829 baseline lines reviewed; 82 descriptions cover scalar facts, prepared arithmetic, certificates/enclosures and line-carrier adapters. Sixteen existing public methods become visible in Rustdoc. | Both private-doc modes render all descriptions; 57 focused/downstream test and doctest executions pass; public outputs/serialization/traces match baseline. Compact parameter and cyclotomic overflow gaps reproduce, including incorrect zero with arithmetic/debug checks disabled. See scalar-facts audit. |
+| `crates/hyperreal/src/real/arithmetic/facts.rs` | All 1829 baseline lines reviewed; 82 descriptions cover scalar facts, prepared arithmetic, certificates/enclosures and line-carrier adapters. Sixteen existing public methods become visible in Rustdoc. | Both private-doc modes render all descriptions; 57 focused/downstream test and doctest executions pass; public outputs/serialization/traces match baseline. Compact parameter gap remains open. Cyclotomic overflow was subsequently repaired with permanent private/public/downstream regressions, including unchecked builds. See scalar-facts audit and cyclotomic repair. |
 | `crates/hyperreal/src/real/arithmetic/mul_div.rs` | All 924 baseline lines reviewed; 43 descriptions cover product/quotient operators, assignments, outputs and rational-prefix iterator reduction. | Both private-doc modes and nineteen tests pass; probe outputs/serialization/traces match baseline. Log10 quotient cache defect subsequently fixed with a permanent regression; reciprocal-boundary and adapter panics remain open. See multiplication/division/product audit. |
 | `crates/hyperreal/src/real/arithmetic/add_sub.rs` | All 604 baseline lines reviewed; 61 descriptions cover helpers, arithmetic/assignment traits, outputs, averaging, adaptive sums and root-product preconditions. | Both private-doc modes render all descriptions; nineteen focused/downstream tests pass and probe results/serialization/dispatch counts match baseline. Forty-two nonfinite-float panics characterize an existing P6 gap. See addition/subtraction/sum audit. |
 | `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 still panics through all three reciprocal routes; six reproductions are recorded as an open defect. See reciprocal/trig audit. |
@@ -29501,6 +29503,62 @@ retained separately and are not counted as a failing runtime witness. The actual
 unfixed assertion failure and fixed checks are preserved. The priority queue
 marks only this defect fixed. Remaining incoming-file reviews, all other recorded
 issues, private/generated coverage and the full repository audit stay active.
+
+## Cyclotomic field-order overflow repair (28 November 2026)
+
+The owning scalar admission layer violates P1/P3/P4 when a wrapped field order
+publishes a false zero. On f08b2e008, the new permanent public regression first
+reproduced the checked multiplication panic for sin(pi/(2^62+1)); with both
+arithmetic overflow checks and debug assertions disabled it instead received
+Some(0). The latter is independently incorrect because the argument lies in
+(0, pi/2), where sine is strictly positive. Both failing runtime outcomes are
+recorded before the implementation edit, not inferred from earlier revisions.
+
+require_order now rejects doubled turn denominators above the existing order
+cap before either u64 LCM. This recognizer constructs a field order divisible
+by that doubled denominator, so no previously admissible order is lost. The
+remaining LCM operands are bounded by the existing small-field constants and
+cannot overflow u64. The order and degree caps, graph traversal, predicate
+sequence, exact source, cancellation and proof-publication rules are unchanged.
+No new helper, scalar demotion, resource limit, API or migration is introduced.
+None is still an optional recognition decline, not invalid input, a zero proof
+or a claim that the entire computation exhausted its resources.
+
+Permanent acceptance witnesses are:
+
+- Private oversized_turn_orders_decline_without_publishing: original denominators
+  2^62+1 and 2^63-1, plus u64::MAX; sine/cosine admission with existing field
+  orders 1, 8 and 12; repeated shared sine queries retain neither zero signs nor
+  numerical samples when this attempt declines.
+- Private field_order_and_degree_limits_preserve_admitted_turns: exact admission
+  at degree 1024, rejection above that degree and the order cap, and rejection of
+  an oversized common field assembled from individually admissible orders.
+- Public oversized_turn_orders_never_certify_positive_sines_as_zero: all three
+  large denominators, repeated original/clone queries and positive certified
+  enclosures after recognition decline. Both original hard cases remain present.
+- Downstream oversized_turn_orders_preserve_exact_positive_signs: exact positive
+  sign and greater-than-zero decisions through STRICT, APPROXIMATE_512 and STRICT
+  again after explicit normal-form decline. Exact certainty is required each time.
+
+The eleven cyclotomic unit tests, ten public identity/geometry regressions and
+three downstream normal-form predicate tests pass in each of three configurations:
+no default features, all features, and all features with test-profile arithmetic
+checks and debug assertions disabled. That is 72 test executions. The unchecked
+run exercises the release-relevant arithmetic behavior without claiming a full
+release build. Existing cancellation, reciprocal-domain, shared-graph, field-limit
+and sampled-sphere identity fixtures retain all their assertions. Scoped
+all-feature hyperreal/hyperlimit Clippy (--lib --tests -D warnings), both
+warnings-denied private-doc builds, full formatting and diff checks pass. The
+all-feature private docs are refreshed after the final documentation wording.
+No full workflow, benchmark, universal closure or performance claim is made.
+
+Current Rustdoc and the changelog describe the repair; historical audit records
+above remain revision-specific. New test bodies and comments were reviewed and
+compiled, but no new whole-file or generated-item Rustdoc coverage is claimed
+for the integration test files. The priority queue marks this defect fixed and
+retains the other open findings. Baseline sources, commands, failing-before logs,
+passing-after logs and a test inventory are in /tmp/csgrs-cyclotomic-order-fix/.
+The full repository audit and remaining implementation repairs stay active.
 
 ## Next work
 

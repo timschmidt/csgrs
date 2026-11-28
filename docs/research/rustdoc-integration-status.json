@@ -715,9 +715,22 @@
     {
       "id": "cyclotomic-order-overflow",
       "owner": "hyperreal cyclotomic normalization",
-      "status": "reproduced-on-merged-source",
+      "status": "fixed-with-permanent-regressions",
       "witness": "sin_pi(1/(2^62+1)).exact_rational_normal_form: checked panic; unchecked arithmetic and assertions previously yielded incorrect exact zero.",
-      "merged_evidence_scope": "checked-build overflow reproduced; unchecked incorrect-zero result remains prior-revision evidence pending revalidation"
+      "merged_evidence_scope": "checked panic and unchecked incorrect exact zero both reproduced before the repair on f08b2e008",
+      "fix_base_revision": "f08b2e008",
+      "regressions": [
+        "crates/hyperreal/src/computable/node/cyclotomic_zero_tests.rs::oversized_turn_orders_decline_without_publishing",
+        "crates/hyperreal/src/computable/node/cyclotomic_zero_tests.rs::field_order_and_degree_limits_preserve_admitted_turns",
+        "crates/hyperreal/tests/cyclotomic_normal_form.rs::oversized_turn_orders_never_certify_positive_sines_as_zero",
+        "crates/hyperlimit/tests/extended_normal_form_predicates.rs::oversized_turn_orders_preserve_exact_positive_signs"
+      ],
+      "validation_configurations": [
+        "no-default-features",
+        "all-features",
+        "all-features with test-profile overflow checks and debug assertions disabled"
+      ],
+      "evidence_directory": "/tmp/csgrs-cyclotomic-order-fix"
     },
     {
       "id": "minimum-exponent-reciprocal",
