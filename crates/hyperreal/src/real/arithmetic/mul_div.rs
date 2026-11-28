@@ -1,6 +1,26 @@
+/// Multiply admitted exact reals while borrowing the left operand.
 impl<T: AsRef<Real>> Mul<T> for &Real {
+    /// An owned exact product, with no typed total-resource failure channel.
     type Output = Real;
 
+    /// Construct a product using rational shortcuts before the symbolic class table.
+    ///
+    /// Two rational classes multiply their scales directly. Next come zero scales,
+    /// left rational scaling and right rational scaling, in that order. The table
+    /// keeps recognized pi powers, rational exponentials, roots and log products
+    /// factored; selected small forms precede general constant/root decompositions.
+    /// Those decompositions combine checked pi exponents and exact rational scales,
+    /// then try the general constant-product helper before retaining an opaque graph.
+    /// Unsupported combinations and checked exponent overflow preserve an exact
+    /// computable product instead of claiming a compact named result.
+    ///
+    /// New symbolic results start with empty primitive caches; rational scaling uses
+    /// its own reuse rules. Named reconstructions need not preserve operand abort
+    /// signals, and generic graph children do not constitute a universal merged
+    /// signal contract. An opaque class is not proof of irrationality. Inputs must
+    /// already be admitted Real values: zero shortcuts are not general expression-
+    /// domain validation. This operator returns no policy receipt or typed total
+    /// work/memory exhaustion, and retained graphs/coefficient sizes can grow.
     fn mul(self, other: T) -> Self::Output {
         let other = other.as_ref();
         if self.class == One && other.class == One {
@@ -39,7 +59,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (Pi, Pi) => {
@@ -51,7 +73,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (PiPow(power), Pi) | (Pi, PiPow(power)) => {
@@ -66,7 +90,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                             self.computable_clone(),
                             other.computable_clone(),
                         )),
-                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                            PrimitiveApproxCache::Empty,
+                        ),
                     };
                 };
                 let (class, computable) = Class::make_pi_power(power);
@@ -75,7 +101,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (PiPow(left), PiPow(right)) => {
@@ -90,7 +118,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                             self.computable_clone(),
                             other.computable_clone(),
                         )),
-                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                            PrimitiveApproxCache::Empty,
+                        ),
                     };
                 };
                 let (class, computable) = Class::make_pi_power(power);
@@ -99,7 +129,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (Pi, Exp(r)) | (Exp(r), Pi) => {
@@ -111,7 +143,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (PiPow(power), Exp(exp)) | (Exp(exp), PiPow(power)) => {
@@ -123,7 +157,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (PiExp(r), Exp(s)) | (Exp(s), PiExp(r)) => {
@@ -135,7 +171,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (ConstProduct(product), Exp(exp)) | (Exp(exp), ConstProduct(product)) => {
@@ -147,7 +185,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (ConstProduct(product), Pi) | (Pi, ConstProduct(product)) => {
@@ -162,7 +202,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                             self.computable_clone(),
                             other.computable_clone(),
                         )),
-                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                            PrimitiveApproxCache::Empty,
+                        ),
                     };
                 };
                 let (class, computable) =
@@ -172,7 +214,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (ConstProduct(product), PiPow(power)) | (PiPow(power), ConstProduct(product)) => {
@@ -187,7 +231,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                             self.computable_clone(),
                             other.computable_clone(),
                         )),
-                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                            PrimitiveApproxCache::Empty,
+                        ),
                     };
                 };
                 let (class, computable) =
@@ -197,7 +243,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (ConstProduct(left), ConstProduct(right)) => {
@@ -212,7 +260,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                             self.computable_clone(),
                             other.computable_clone(),
                         )),
-                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                            PrimitiveApproxCache::Empty,
+                        ),
                     };
                 };
                 let (class, computable) =
@@ -222,7 +272,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (Pi, Sqrt(r)) | (Sqrt(r), Pi) => {
@@ -234,7 +286,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (Exp(exp), Sqrt(r)) | (Sqrt(r), Exp(exp)) => {
@@ -246,7 +300,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (PiExp(exp), Sqrt(r)) | (Sqrt(r), PiExp(exp)) => {
@@ -259,7 +315,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (PiInvExp(exp), Sqrt(r)) | (Sqrt(r), PiInvExp(exp)) => {
@@ -272,7 +330,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (ConstProduct(product), Sqrt(r)) | (Sqrt(r), ConstProduct(product)) => {
@@ -288,7 +348,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (PiSqrt(r), Sqrt(s)) | (Sqrt(s), PiSqrt(r)) if r == s => {
@@ -299,7 +361,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class: Pi,
                     computable: Some(Computable::pi()),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             (Ln(r), Ln(s)) => {
@@ -311,7 +375,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
             _ => {
@@ -337,7 +403,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                                     rational,
                                     class,
                                     computable: Some(computable),
-                                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                                        PrimitiveApproxCache::Empty,
+                                    ),
                                 };
                             }
                             Sqrt(radicand) => {
@@ -347,7 +415,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                                     rational,
                                     class,
                                     computable: Some(computable),
-                                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                                        PrimitiveApproxCache::Empty,
+                                    ),
                                 };
                             }
                             _ => unreachable!(),
@@ -370,7 +440,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                             rational,
                             class,
                             computable: Some(computable),
-                            primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                            primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                                PrimitiveApproxCache::Empty,
+                            ),
                         };
                     }
                     if let (Some((product_pi, product_exp)), Some((sqrt_pi, sqrt_exp, radicand))) = (
@@ -388,7 +460,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                             rational,
                             class,
                             computable: Some(computable),
-                            primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                            primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                                PrimitiveApproxCache::Empty,
+                            ),
                         };
                     }
                 }
@@ -402,7 +476,9 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                         rational,
                         class,
                         computable: Some(computable),
-                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                            PrimitiveApproxCache::Empty,
+                        ),
                     };
                 }
                 let rational = &self.rational * &other.rational;
@@ -413,66 +489,144 @@ impl<T: AsRef<Real>> Mul<T> for &Real {
                         self.computable_clone(),
                         other.computable_clone(),
                     )),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 }
             }
         }
     }
 }
 
+/// Forward owned multiplication to the borrowed exact product implementation.
 impl<T: AsRef<Real>> Mul<T> for Real {
+    /// An owned exact product, with no typed total-resource failure channel.
     type Output = Self;
 
+    /// Borrow the consumed left operand and multiply by `other.as_ref()`.
+    ///
+    /// Shortcut order, structure/cache handling and resource limitations are those
+    /// of borrowed multiplication. Consuming the left value does not select a
+    /// separate in-place product algorithm.
     fn mul(self, other: T) -> Self {
         &self * other.as_ref()
     }
 }
 
+/// Multiply with an exactly converted finite-float operand.
 impl Mul<f64> for Real {
+    /// An owned exact product, with no typed total-resource failure channel.
     type Output = Self;
 
+    /// Convert the finite float exactly, then multiply the left real by the right float.
+    ///
+    /// The float denotes its IEEE binary fraction, so `0.1_f64` is not `1/10`.
+    /// Ordinary real arithmetic supplies the structural shortcuts and retained graph.
+    ///
+    /// # Panics
+    ///
+    /// NaN and either infinity panic during conversion, before arithmetic. Convert
+    /// with `Real::try_from` first when nonfinite input must yield a typed error.
     fn mul(self, other: f64) -> Self {
         &self * &finite_f64_operand(other)
     }
 }
 
+/// Multiply with an exactly converted finite-float operand.
 impl Mul<f64> for &Real {
+    /// An owned exact product, with no typed total-resource failure channel.
     type Output = Real;
 
+    /// Convert the finite float exactly, then multiply the left real by the right float.
+    ///
+    /// The float denotes its IEEE binary fraction, so `0.1_f64` is not `1/10`.
+    /// Ordinary real arithmetic supplies the structural shortcuts and retained graph.
+    ///
+    /// # Panics
+    ///
+    /// NaN and either infinity panic during conversion, before arithmetic. Convert
+    /// with `Real::try_from` first when nonfinite input must yield a typed error.
     fn mul(self, other: f64) -> Self::Output {
         self * &finite_f64_operand(other)
     }
 }
 
+/// Multiply with an exactly converted finite-float operand.
 impl Mul<Real> for f64 {
+    /// An owned exact product, with no typed total-resource failure channel.
     type Output = Real;
 
+    /// Convert the finite float exactly, then multiply the left float by the owned right real.
+    ///
+    /// The float denotes its IEEE binary fraction, so `0.1_f64` is not `1/10`.
+    /// Ordinary real arithmetic supplies the structural shortcuts and retained graph.
+    ///
+    /// # Panics
+    ///
+    /// NaN and either infinity panic during conversion, before arithmetic. Convert
+    /// with `Real::try_from` first when nonfinite input must yield a typed error.
     fn mul(self, other: Real) -> Self::Output {
         finite_f64_operand(self) * other
     }
 }
 
+/// Assign products with a direct rational-class scale update.
 impl<T: AsRef<Real>> MulAssign<T> for Real {
+    /// Multiply this value by `other`, updating only the scale for two rational classes.
+    ///
+    /// That path clears the primitive cache but retains the existing class and
+    /// payload, even when the product is zero; it does not replace the whole value
+    /// with canonical zero. Other inputs assign the ordinary borrowed product,
+    /// including its ordered shortcuts, signal handling and resource limitations.
     #[inline]
     fn mul_assign(&mut self, other: T) {
         let other = other.as_ref();
         if matches!(self.class, One) && matches!(other.class, One) {
             crate::trace_dispatch!("real", "mul", "exact-rational-assign");
             self.rational = &self.rational * &other.rational;
-            self.primitive_approx_cache
-                .set(PrimitiveApproxCache::Empty);
+            self.primitive_approx_cache.set(PrimitiveApproxCache::Empty);
             return;
         }
         *self = &*self * other;
     }
 }
 
+/// Assign a product with an exact finite-float operand.
 impl MulAssign<f64> for Real {
+    /// Compute borrowed float multiplication and then replace this value.
+    ///
+    /// The float keeps its exact binary value. This route uses the ordinary product,
+    /// not generic assignment's direct rational-class mutation.
+    ///
+    /// # Panics
+    ///
+    /// NaN or infinity panics during conversion before assignment. Use
+    /// `Real::try_from` for typed float validation.
     fn mul_assign(&mut self, other: f64) {
         *self = &*self * other;
     }
 }
 
+/// Multiply a rational-class prefix, then continue in mixed iterator order.
+///
+/// Clone each leading rational scale into the shared balanced Rational reducer.
+/// The first non-rational-class factor ends that prefix and is cloned into a
+/// saved Real, even for owned input. With no symbolic factor, return a fresh
+/// rational product (one for empty input). Otherwise retain the saved value
+/// when the prefix is one, or multiply it by the exact prefix, then fold the
+/// remaining factors with assignment multiplication in encounter order.
+///
+/// Zero does not short-circuit iterator consumption: the rational reducer still
+/// reads its prefix and the mixed loop still visits its remaining factors.
+/// Producer side effects and panics remain observable; infinite input need not
+/// complete. Prefix reduction transports rational values without their Real
+/// payload signals or primitive views. Later signal/cache behavior follows
+/// cloning and multiplication, without a merged cancellation guarantee.
+///
+/// Balancing applies only to the rational prefix. Bounded factor counts per
+/// chunk and logarithmic partial slots do not bound retained bytes, coefficient
+/// growth, expression depth or total work for the whole product. No new domain
+/// admission, policy receipt or typed resource exhaustion is provided.
 fn real_product<I, T>(mut iter: I) -> Real
 where
     I: Iterator<Item = T>,
@@ -509,21 +663,70 @@ where
     product
 }
 
+/// Reduce owned factors through an exact rational prefix and a mixed left fold.
 impl std::iter::Product for Real {
+    /// Consume owned factors using the shared adaptive product reducer.
+    ///
+    /// Empty input returns one. The leading rational-class factors use the balanced
+    /// Rational reducer; the first symbolic value is cloned and subsequent factors
+    /// use assignment multiplication in iterator order. A zero product does not
+    /// stop iterator consumption. No total work, memory or cancellation bound is added.
     fn product<I: Iterator<Item = Self>>(iter: I) -> Self {
         real_product(iter)
     }
 }
 
+/// Reduce borrowed factors through an exact rational prefix and a mixed left fold.
 impl<'a> std::iter::Product<&'a Real> for Real {
+    /// Consume references with the same product schedule as owned factors.
+    ///
+    /// Leading rational scales and the first symbolic value are cloned; later
+    /// factors are passed by reference to assignment multiplication. Empty input
+    /// returns one and a zero product still consumes the remainder. Retained graph
+    /// and rational size are not bounded by the reducer's partial-slot count.
     fn product<I: Iterator<Item = &'a Real>>(iter: I) -> Self {
         real_product(iter)
     }
 }
 
+/// Divide admitted reals with nonzero admission before ordinary identity rewrites.
 impl<T: AsRef<Real>> Div<T> for &Real {
+    /// An owned retained quotient or a typed scalar error; implementation panics remain possible.
     type Output = Result<Real, Problem>;
 
+    /// Construct a quotient, retaining recognized exact symbolic relations.
+    ///
+    /// The unit-scale `sqrt(2)/sqrt(3)` cache shortcut comes first. Otherwise reject
+    /// zero denominator scale, then require nonzero evidence for an opaque
+    /// denominator before simplifying a zero numerator or cancelling equal bases.
+    /// Named classes supply their admitted nonzero certificate. Opaque admission
+    /// uses zero knowledge followed, if needed, by certified sign refinement to the
+    /// current -2048 precision floor; that floor does not bound total work or memory.
+    ///
+    /// After same-basis cancellation, handle rational denominators and rational
+    /// numerators, then the explicit pi/exponential quotient table. Rationalize
+    /// supported radical quotients, try general constant-product division, then
+    /// recognize natural-log ratios with denominator bases ten and two. Remaining
+    /// cases multiply by the checked reciprocal. Checked exponent differences can
+    /// decline a compact shortcut without deciding the mathematical quotient invalid.
+    ///
+    /// Most new results clear primitive caches; rational-denominator division retains
+    /// the numerator's basis payload. Signals follow individual branches rather than
+    /// a merged operand contract. The base-ten log shortcut currently also copies the
+    /// numerator's primitive cache: after warming `ln(5)`, its quotient by `ln(10)`
+    /// can incorrectly export that old float even though the retained exact quotient
+    /// and certified interval describe `log10(5)`. This is an existing cache defect,
+    /// not a permitted approximation error. The base-two shortcut clears that cache.
+    ///
+    /// # Errors and panics
+    ///
+    /// Known zero yields `DivideByZero`; unresolved opaque nonzero admission yields
+    /// `UnknownZero`, even with zero numerator or identical operands. Reciprocal
+    /// errors propagate. A Result does not cover every implementation boundary:
+    /// reciprocating admitted constant-product classes with pi exponent `i16::MIN`
+    /// currently panics on unchecked exponent negation in checked builds, including
+    /// through rational-numerator division. There is no typed total-resource limit
+    /// or policy certainty receipt.
     fn div(self, other: T) -> Self::Output {
         let other = other.as_ref();
         if self.rational.is_one()
@@ -565,7 +768,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                 rational,
                 class: self.class.clone(),
                 computable: self.computable.clone(),
-                primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                    PrimitiveApproxCache::Empty,
+                ),
             });
         }
         if self.class == One {
@@ -576,7 +781,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                     rational: &self.rational / &other.rational,
                     class: Exp(exp.clone()),
                     computable: Some(Computable::exp_rational(exp)),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 });
             }
             crate::trace_dispatch!("real", "div", "lhs-rational-symbolic-inverse");
@@ -598,7 +805,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                     rational: &self.rational / &other.rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 });
             }
             (ConstProduct(product), Exp(exp)) => {
@@ -609,7 +818,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                     rational: &self.rational / &other.rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 });
             }
             (ConstProduct(product), Pi) if product.pi_power > 0 => {
@@ -620,7 +831,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                     rational: &self.rational / &other.rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 });
             }
             (PiExp(exp), Exp(divisor_exp)) => {
@@ -630,7 +843,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                     rational: &self.rational / &other.rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 });
             }
             (PiExp(exp), Pi) => {
@@ -640,7 +855,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                     rational: &self.rational / &other.rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 });
             }
             (Exp(exp), Pi) => {
@@ -651,7 +868,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                     rational: &self.rational / &other.rational,
                     class: PiInvExp(exp.clone()),
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 });
             }
             (Pi, Exp(exp)) => {
@@ -661,7 +880,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                     rational: &self.rational / &other.rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 });
             }
             (ConstProductSqrt(product), Exp(exp)) => {
@@ -685,7 +906,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                     rational: &self.rational / &other.rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 });
             }
             _ => {}
@@ -748,7 +971,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                             rational,
                             class,
                             computable: Some(computable),
-                            primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                            primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                                PrimitiveApproxCache::Empty,
+                            ),
                         }
                     }
                     Sqrt(radicand) => {
@@ -758,7 +983,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                             rational,
                             class,
                             computable: Some(computable),
-                            primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                            primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                                PrimitiveApproxCache::Empty,
+                            ),
                         }
                     }
                     _ => unreachable!(),
@@ -788,7 +1015,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                         rational: &self.rational / &other.rational,
                         class,
                         computable: Some(computable),
-                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                            PrimitiveApproxCache::Empty,
+                        ),
                     });
                 }
             }
@@ -814,7 +1043,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                     rational,
                     class,
                     computable: Some(computable),
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 });
             }
         }
@@ -827,7 +1058,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                 rational: &self.rational / &other.rational,
                 class,
                 computable: Some(computable),
-                primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                    PrimitiveApproxCache::Empty,
+                ),
             });
         }
         // Simplify ln(x) / ln(10) to just log10(x)
@@ -866,7 +1099,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
                         rational,
                         class: Log2(r.clone()),
                         computable: Some(self.inherit_abort(computable)),
-                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                            PrimitiveApproxCache::Empty,
+                        ),
                     });
                 }
             } else {
@@ -879,45 +1114,119 @@ impl<T: AsRef<Real>> Div<T> for &Real {
     }
 }
 
+/// Forward owned division to borrowed nonzero admission and exact quotient construction.
 impl<T: AsRef<Real>> Div<T> for Real {
+    /// An owned retained quotient or a typed scalar error; implementation panics remain possible.
     type Output = Result<Self, Problem>;
 
+    /// Borrow the consumed numerator and divide by `other.as_ref()`.
+    ///
+    /// Returns the borrowed implementation's typed zero/unknown failures and exact
+    /// retained result. Its branch-specific signal/cache behavior, including the
+    /// base-ten log cache defect, and unchecked reciprocal exponent boundary remain;
+    /// ownership adds no validation, resource budget or separate quotient algorithm.
     fn div(self, other: T) -> Self::Output {
         &self / other.as_ref()
     }
 }
 
+/// Divide with an exactly converted finite-float operand.
 impl Div<f64> for Real {
+    /// An owned retained quotient or a typed scalar error; implementation panics remain possible.
     type Output = Result<Self, Problem>;
 
+    /// Convert the finite float exactly, then divide the left real by the right float.
+    ///
+    /// The float denotes its IEEE binary fraction, so `0.1_f64` is not `1/10`.
+    /// Ordinary real arithmetic supplies the structural shortcuts and retained graph.
+    /// Zero or unresolved denominators return the ordinary division error; its
+    /// reciprocal boundary and branch-specific cache/signal limitations also apply.
+    ///
+    /// # Panics
+    ///
+    /// NaN and either infinity panic during conversion, before arithmetic. Convert
+    /// with `Real::try_from` first when nonfinite input must yield a typed error.
     fn div(self, other: f64) -> Self::Output {
         &self / &finite_f64_operand(other)
     }
 }
 
+/// Divide with an exactly converted finite-float operand.
 impl Div<f64> for &Real {
+    /// An owned retained quotient or a typed scalar error; implementation panics remain possible.
     type Output = Result<Real, Problem>;
 
+    /// Convert the finite float exactly, then divide the left real by the right float.
+    ///
+    /// The float denotes its IEEE binary fraction, so `0.1_f64` is not `1/10`.
+    /// Ordinary real arithmetic supplies the structural shortcuts and retained graph.
+    /// Zero or unresolved denominators return the ordinary division error; its
+    /// reciprocal boundary and branch-specific cache/signal limitations also apply.
+    ///
+    /// # Panics
+    ///
+    /// NaN and either infinity panic during conversion, before arithmetic. Convert
+    /// with `Real::try_from` first when nonfinite input must yield a typed error.
     fn div(self, other: f64) -> Self::Output {
         self / &finite_f64_operand(other)
     }
 }
 
+/// Divide with an exactly converted finite-float operand.
 impl Div<Real> for f64 {
+    /// An owned retained quotient or a typed scalar error; implementation panics remain possible.
     type Output = Result<Real, Problem>;
 
+    /// Convert the finite float exactly, then divide the left float by the owned right real.
+    ///
+    /// The float denotes its IEEE binary fraction, so `0.1_f64` is not `1/10`.
+    /// Ordinary real arithmetic supplies the structural shortcuts and retained graph.
+    /// Zero or unresolved denominators return the ordinary division error; its
+    /// reciprocal boundary and branch-specific cache/signal limitations also apply.
+    ///
+    /// # Panics
+    ///
+    /// NaN and either infinity panic during conversion, before arithmetic. Convert
+    /// with `Real::try_from` first when nonfinite input must yield a typed error.
     fn div(self, other: Real) -> Self::Output {
         finite_f64_operand(self) / other
     }
 }
 
+/// Assign a checked quotient, converting any returned error into a panic.
 impl<T: AsRef<Real>> DivAssign<T> for Real {
+    /// Evaluate borrowed division first and replace this value only on success.
+    ///
+    /// The quotient retains the ordinary division path's structure, caches and
+    /// signals, including its current limitations. A returned error leaves the
+    /// left-hand assignment unperformed, although shared evaluation caches may have
+    /// been warmed while checking the denominator.
+    ///
+    /// # Panics
+    ///
+    /// Every `Err`, including `UnknownZero`, panics with a message beginning
+    /// "division assignment by zero Real". That message does not prove zero.
+    /// Reciprocal implementation panics also propagate. Use ordinary division when
+    /// the caller must handle its typed error instead of panicking.
     fn div_assign(&mut self, other: T) {
         *self = (&*self / other.as_ref()).expect("division assignment by zero Real");
     }
 }
 
+/// Assign a float quotient, panicking on conversion or division failure.
 impl DivAssign<f64> for Real {
+    /// Convert the float exactly, evaluate borrowed division, then assign on success.
+    ///
+    /// The float is its binary rational value. Zero is rejected before numerator
+    /// identity rewrites. Conversion or division failure leaves assignment unperformed;
+    /// ordinary division's graph/cache behavior otherwise applies.
+    ///
+    /// # Panics
+    ///
+    /// NaN and infinities panic in the shared conversion adapter. Any returned
+    /// division error panics with a message beginning "division assignment by zero
+    /// finite f64"; a zero denominator reaches that path. Use explicit checked
+    /// conversion followed by ordinary division to handle their typed errors.
     fn div_assign(&mut self, other: f64) {
         *self = (&*self / other).expect("division assignment by zero finite f64");
     }

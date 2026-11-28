@@ -35,6 +35,7 @@ repository rules for later sessions or authorize implementation edits.
 | File | Review and change | Remaining validation |
 | --- | --- | --- |
 | `crates/hyperreal/src/real/mod.rs`, `real/arithmetic.rs`, `real/immediate_equality_tests.rs` | Every baseline line reviewed (29/41/56); seven descriptions explain module authority/visibility, include assembly, test gates and both independent equality witnesses. | Both private-doc modes and scratch test-body rendering pass; four local and one downstream test executions pass; executable tokens, gates and assertions unchanged. Included descendants/generated tables remain separately in scope. See Real module-boundary audit. |
+| `crates/hyperreal/src/real/arithmetic/mul_div.rs` | All 924 baseline lines reviewed; 43 descriptions cover product/quotient operators, assignments, outputs and rational-prefix iterator reduction. | Both private-doc modes and nineteen tests pass; probe outputs/serialization/traces match baseline. Stale Log10 quotient float cache reproduced in both feature modes; reciprocal-boundary and adapter panics remain open. See multiplication/division/product audit. |
 | `crates/hyperreal/src/real/arithmetic/add_sub.rs` | All 604 baseline lines reviewed; 61 descriptions cover helpers, arithmetic/assignment traits, outputs, averaging, adaptive sums and root-product preconditions. | Both private-doc modes render all descriptions; nineteen focused/downstream tests pass and probe results/serialization/dispatch counts match baseline. Forty-two nonfinite-float panics characterize an existing P6 gap. See addition/subtraction/sum audit. |
 | `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 still panics through all three reciprocal routes; six reproductions are recorded as an open defect. See reciprocal/trig audit. |
 | `crates/hyperreal/src/simple.rs` | All 2363 baseline lines reviewed, including 95 operator tags, private operands/helpers, parser/evaluator and 29 tests; 160 descriptions document grammar, parameter order, exact folding and resource/failure limits. | Both simple-only/all private docs, 29 unit tests, two CLI tests and four doctests per mode pass; 160 authored descriptions render, including test-copy pages. Source-body probes and expanded executable tokens agree. Twelve derive impls/nine methods reviewed; attached generated-doc coverage remains open. See Simple audit, including two corrected Problem descriptions. |
@@ -29046,6 +29047,106 @@ already mandates public/private/generated coverage. Authored review of these thr
 files is complete; complete include expansions, remaining fixtures/generators and
 repository-wide documentation coverage remain open. Continue with the remaining Real
 fact, arithmetic and predicate-support implementations after consulting earlier records.
+
+## Hyperreal multiplication, division and product audit (28 November 2026)
+
+At 81ac5963e, read all 924 lines of real/arithmetic/mul_div.rs. Owning layer:
+exact scalar product/quotient construction and iterator/assignment adapters.
+P1/P2/P4/P5/P6/P37 cover exact retained meaning, symbolic closure, cache correctness,
+honest resources, failure distinctions and documentation. The missing acceptance
+witness was documentation of every operator, output type and product reducer,
+including nonzero checks and branch-specific cache/signal handling. Context reads
+covered the Rational product reducer, Real clone/float cache, nonzero admission,
+existing symbolic/iterator/log tests and downstream equality consumption; no extra
+whole-file credit is assigned for those reads.
+
+The file now has 1233 lines and 43 descriptions: sixteen impls, seventeen functions/
+methods and ten associated outputs. Docs preserve the exact shortcut sequence,
+recognized pi/exp/root/log combinations, checked compact-exponent fallbacks and
+opaque retained definitions. The fixed sqrt(2)/sqrt(3) shortcut precedes ordinary
+nonzero admission; opaque denominators are checked before zero-numerator or
+same-basis cancellation. UnknownZero is not DivideByZero. Rational assignment
+updates differ from ordinary owned forwarding, and multiplication assignment can
+retain a rational-class payload at zero. Named reconstructions do not provide a
+universal signal merge or total-work/memory contract.
+
+Iterator products balance only their rational-class prefix. The first symbolic
+factor is cloned even on owned input; the remaining mixed factors fold in order.
+Zero does not stop iterator consumption. Prefix reduction transports rational
+values without their Real payload signals/primitive views. The borrowed/owned
+routes and the logarithmic slot/bounded chunk-count claims do not bound retained
+bytes, coefficient growth, mixed expression depth or total work.
+
+A new P4 defect was reproduced before editing and remains unchanged: the base-ten
+natural-log quotient shortcut copies the numerator's primitive cache via struct
+update from self.clone(). A warmed ln(5) divided by ln(10) has a certified exact
+interval strictly inside (0,1), but to_f64_lossy returns the old ln(5) value,
+approximately 1.60943791243410028. A fresh quotient or native save/reload exports
+approximately 0.69897000433601875. The exact quotient/interval remains correct;
+the stale primitive projection is not an allowed rounding error. Both no-default
+and all-feature builds reproduce the same failure. The base-two shortcut clears
+its primitive cache and the existing warmed-log2 fixture passes. A minimal public
+reproducer is:
+
+```rust
+use hyperreal::{Rational, Real};
+let numerator = Real::from(5).ln().unwrap();
+let old_float = numerator.to_f64_lossy().unwrap();
+let quotient = (&numerator / Real::from(10).ln().unwrap()).unwrap();
+let [lo, hi] = quotient.certified_rational_interval(-64).unwrap();
+assert!(lo > Rational::zero() && hi < Rational::one());
+assert!(old_float > 1.0);
+assert_eq!(quotient.to_f64_lossy().unwrap(), old_float); // Existing defect.
+```
+
+The already recorded minimum pi-exponent reciprocal defect also propagates through
+division. Two admitted native ConstProduct/ConstProductSqrt inputs with exponent
+-32768 each panic through owned rational numerator, borrowed rational numerator
+and division assignment, with the checked-build overflow message. Six baseline/
+final reproductions agree. This is an implementation gap, not invalid input or
+typed exhaustion. Float adapters also panic for NaN/infinities, and division
+assignment panics for every returned error, including UnknownZero despite its
+zero-only message. Documentation discloses these behaviors without weakening the
+target contracts or changing executable code in this docs-only session.
+
+Executed after the final edit:
+
+- Minimal and all-feature private cargo doc pass with warnings and broken/private
+  links denied; all 43 complete descriptions render in both configurations.
+  Every local item has a source description. No doctests existed or were added.
+- Nine existing unit cases pass in each configuration: denominator-before-identity,
+  pi/exp composition, symbolic product/quotient reductions, balanced rational-prefix/
+  mixed products, natural-log division, assignments and three base-two log-quotient
+  cases. Hyperlimit's exact-normal-form equality fixture also passes, retaining exact
+  Structural receipts for warm/fresh comparisons and a 2^-600 residual. Nineteen
+  test executions retain every original assertion.
+- A baseline/final public probe matches byte-for-byte on the complete dispatch
+  snapshot, outputs and 242 serialized products/quotients from 121 symbolic pairs.
+  Independent rational expectations cover 165 operand pairs and eight finite-float
+  routes, including exact binary 0.1. Six telescoping product lengths around the
+  512-factor chunk boundary check both iterator ownership forms; four consumption
+  controls include empty/one and zeros before/after symbolic factors.
+- The same probe characterizes six denominator errors, three assignment panics and
+  24 nonfinite adapter panics; failed assignments leave the left value unassigned.
+  The stale-log10 case uses disjoint certified bounds and native decoding within
+  the probe, not merely wrapper agreement. The reload is in the same process; no
+  fresh-process replay claim is made. A separate no-default/
+  all-feature cache probe confirms the defect without requiring serde.
+- Executable tokens match after removing comments and accounting for 45 rustfmt
+  trailing call commas. Scoped rustfmt, source/render inventories and git diff
+  --check pass. No branch, predicate order, trace label, cache action, assertion or
+  feature gate changed. No local derives or item-producing macros are present;
+  trace invocations retain their existing calls/erasure. Full workflows/performance
+  checks remain owner-waived and no performance claim is made.
+
+Evidence under /tmp/csgrs-hyperreal-mul-div-audit/ retains baseline, public/boundary/
+cache probes, scripts, command logs, inventories and compressed selected HTML.
+Owned probe executables are removed; Cargo reuses the shared nonincremental target.
+AGENTS.md already mandates all public/private/generated Rustdoc. Authored whole-file
+review is complete; cache/failure/resource gaps, remaining Real implementations and
+repository-wide coverage stay open. Future agents must fix the stale cache at its
+owning shortcut with cold/warm/clone/replay acceptance evidence rather than weakening
+the scalar cache contract or suppressing the reproduction.
 
 ## Next work
 
