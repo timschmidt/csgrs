@@ -11,6 +11,9 @@ const NO_GMP_ANALOG: &[&str] = &[
     // Cancellation and formatting-framework hooks.
     "abort",
     "abort_signal",
+    // Native reciprocal admission distinguishes an unresolved zero condition,
+    // proved zero and cancellation. GMP rational division has no such proof floor.
+    "inverse_until",
     "approx_signal",
     "approximate",
     "decimal",

@@ -150,6 +150,9 @@ pub enum Problem {
     /// definite input-shape error, not a parse failure or an unresolved predicate.
     /// The category carries no expected/actual lengths or operand data.
     DimensionMismatch,
+    /// The operation observed an asserted cancellation signal and declined to publish a result.
+    /// A fresh request can retry the same input with a clear signal.
+    Cancelled,
 }
 
 use std::fmt;

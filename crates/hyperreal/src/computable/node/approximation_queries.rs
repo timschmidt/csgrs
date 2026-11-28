@@ -417,9 +417,10 @@ impl Computable {
     ///
     /// Some signs are retained for later calls. The floor is not a total-work bound,
     /// and extreme recurrence/child exponents are not uniformly checked. The attached
-    /// signal is polled between attempts, not at every return. This Option carries
-    /// no cancellation receipt; as with approx_signal, interrupted numerical work
-    /// must not be treated as certified merely because a value was returned.
+    /// signal is also checked after numerical sampling, before using that sample
+    /// for a sign or separation-bound zero. Keep an asserted flag set until the
+    /// call returns. Exact and cached proof paths may still complete. None alone
+    /// cannot distinguish interruption from insufficient sign evidence.
     pub fn sign_until(&self, min_precision: Precision) -> Option<RealSign> {
         if let Some(sign) = self.exact_sign() {
             crate::trace_dispatch!("computable", "sign_until", "exact-sign-cache");
@@ -463,6 +464,11 @@ impl Computable {
                 "sign_until_attempt_precision",
                 p,
             );
+            // A kernel may have stopped with a partial integer. Only uninterrupted
+            // samples can establish a persistent sign or a separation-bound zero.
+            if should_stop(&self.signal) {
+                return None;
+            }
             if appr.abs() > BigInt::one() {
                 let sign = appr.sign();
                 self.internal

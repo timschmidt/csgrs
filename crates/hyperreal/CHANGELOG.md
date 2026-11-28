@@ -2,6 +2,13 @@
 
 ## [0.14.0] - Unreleased
 
+### Native reciprocal admission
+
+- `Computable::inverse_until` checks the nonzero domain of a defined native
+  operand before constructing its reciprocal. `Problem::Cancelled` reports
+  an observed root cancellation. Numeric sign refinement now discards a
+  sampled integer when it observes cancellation before publishing the sign.
+
 ### Deprecated
 
 - `Real::best_sign` collapses an unresolved sign to `Sign::NoSign`.

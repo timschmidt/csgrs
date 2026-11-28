@@ -144,7 +144,7 @@ inventory of every open issue in this ledger.
 | `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 was subsequently repaired across inverse/division routes, subsequent exact multiplication and native replay; see reciprocal/trig audit and reciprocal repair. |
 | `crates/hyperreal/src/simple.rs` | All 2363 baseline lines reviewed, including 95 operator tags, private operands/helpers, parser/evaluator and 29 tests; 160 descriptions document grammar, parameter order, exact folding and resource/failure limits. | Both simple-only/all private docs, 29 unit tests, two CLI tests and four doctests per mode pass; 160 authored descriptions render, including test-copy pages. Source-body probes and expanded executable tokens agree. Twelve derive impls/nine methods reviewed; attached generated-doc coverage remains open. See Simple audit, including two corrected Problem descriptions. |
 | `crates/hyperreal/src/lib.rs` | Entire crate facade, 55 named reexports and feature/module boundaries reviewed; crate guidance and private trace-alias docs explain exact ingress, receipts, feature scope and private/hidden documentation limits. | Both ordinary private builds and an unstable-option hidden build pass; 33/38 doctests, 54/55 external type exports, seven negative visibility controls and token/render checks pass. Child implementation and existing hidden/generated gaps remain separate. See root facade audit. |
-| `crates/hyperreal/src/problem.rs` | Entire error carrier and standard trait adapters reviewed; 21 descriptions now include the appended DimensionMismatch category alongside unresolved evidence, resource granularity and payload-free behavior. | Both private-doc modes and focused producer regressions pass. The seven derive impls were rechecked after adding the sixteenth variant; generated custom-doc coverage remains open. See scalar error-category and product-sum dimension audits. |
+| `crates/hyperreal/src/problem.rs` | Entire error carrier and standard trait adapters reviewed. Subsequent reviews cover DimensionMismatch and the appended Cancelled category for native reciprocal admission. | Both private-doc modes and focused producer regressions pass. The seven derive impls were rechecked after adding the sixteenth variant; generated custom-doc coverage remains open. See scalar error-category and product-sum dimension audits. |
 | `crates/hyperreal/tests/product_sum_dimensions.rs` | Entire 67-line authored fixture reviewed: three documented tests cover dimension rejection, exact valid sums and rejection before scalar dispatch. | Minimal/all-feature tests pass; supplemental private Rustdoc renders two/three functions. Original ParseError failure retained. See product-sum dimension repair. |
 | `crates/hyperreal/src/main.rs` | Entire calculator entry point and private answer printer reviewed; three descriptions cover line/error handling, exact saved history, rounded diagnostics and unbounded session resources. | Both simple-only/all private binary docs and the existing recovery integration test pass; seven transcripts per mode and a separate exact-history/rounded-display witness match before/after, as do expanded tokens. See calculator entry-point audit. |
 | `crates/hyperreal/src/dispatch_trace.rs` | Entire authored collector, reports, classifiers, private hashing/scope machinery and fixtures reviewed; 143 descriptions correct mutability, heuristic scope, guard lifecycle and partial overflow effects. | Both trace-only/all private docs and ten tests per mode pass, with two selected consumer trace checks and unchanged source/expanded executable tokens. All authored descriptions render, including supplemental local statics; generated derive/TLS custom-doc gaps remain open. See dispatch collector audit. |
@@ -30132,6 +30132,57 @@ downstream Hyperlimit point-equality tests pass. All-feature Hyperreal library
 and test Clippy, both private-doc builds with warnings denied, workspace
 formatting and diff checks pass. The rendered Real method displays the
 deprecation notice. Before-fix evidence is in /tmp/csgrs-best-sign-migration/.
+
+## Checked native reciprocal and interrupted sign evidence (28 November 2026)
+
+On 8394d4089 the legacy native zero reciprocal evaluated to the integer zero at
+precision zero. Its builder requires a defined, nonzero operand and has no
+typed failure channel. Native callers can now discharge that precondition with
+`Computable::inverse_until`. It checks zero knowledge first and asks for a
+bounded sign only when the zero obligation remains unresolved. Proved zero and
+missing evidence have different errors. An observed root stop flag returns the
+new `Problem::Cancelled`. Success delegates construction to the existing
+normalizer and carries an attached root control to the returned wrapper. The
+original proof-assuming builder still accepts invalid callers. Checked admission
+assumes a defined operand, including valid child domains and child evaluations.
+The precision floor leaves nested precision, work and memory unbounded.
+
+P3, P4 and P6 also apply to the evidence used to admit a reciprocal. An
+interrupted exp sample made sign_until return Negative for
+100 exp(1/4) - 123. The first two terms of the exponential series already
+give a strict lower bound of 2. The old sign path published the sign of the
+partial integer before its next abort poll. The sign loop now checks the
+attached flag immediately after sampling and before either a nonzero sign or
+a separation-bound zero can be published from that sample. The caller must
+keep a requested stop asserted until return. This repair covers that numerical
+publication path. Exact and cached paths and other control propagation
+limitations have their own contracts.
+
+| File | Reviewed scope and evidence |
+| --- | --- |
+| `crates/hyperreal/tests/computable_inverse.rs` | Entire public fixture and its five tests. Includes exact zero, constructed zero, both rational signs with independent expected reciprocals, subsequent product, proof reuse, unknown-to-known retry, observed cancellation, control retention and clone-shared sign publication. |
+| `crates/hyperreal/src/computable/node/algebra.rs` | Checked native entry and its existing reciprocal normalization consumer. The raw constructor remains preconditioned. |
+| `crates/hyperreal/src/computable/node/approximation_queries.rs` | Numerical sign-refinement publication and the root control check. Reviewed the surrounding proof order and cache access. |
+| `crates/hyperreal/src/problem.rs` | Appended the seventeenth unit category to the non-exhaustive enum. The public outcome identifies observed cancellation independently of missing zero evidence. Generated attached-documentation review remains open. |
+
+The initial fixture expected an exponential with a single perturbed exponent
+to need refinement. The current structural path already proves it nonzero.
+That input remains as a successful shallow case. A difference of two perturbed
+exponentials with t = 2^-5000 requires more evidence and exercises the shallow
+failure and finer successful retry. A second failing-before probe confirmed
+the incorrect Negative sign under cancellation. The regression reuses the
+shared node with a clear wrapper and independently bounds the resulting
+reciprocal with the exponential series. Hosts and workloads outside the focused
+checks remain unqualified. Original reproduction logs are in
+/tmp/csgrs-computable-inverse/.
+
+All five public regressions pass with minimal and all features. The native
+reciprocal doctest, public GMP API inventory, existing sign-floor and inverse
+normalization unit cases, and the opaque-positive sign retry regression pass.
+All fourteen Hyperlimit adversarial predicate tests pass. Hyperreal library
+and test Clippy passes with warnings denied. Both private-doc configurations
+build with warnings denied, and the rendered Computable method and Problem
+variant are present. Workspace formatting and diff checks pass.
 
 ## Next work
 

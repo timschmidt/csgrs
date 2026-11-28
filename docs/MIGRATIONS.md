@@ -1,5 +1,14 @@
 # Migrations
 
+## Hyperreal native reciprocal admission (2026-11-28)
+
+For a defined `Computable` whose nonzero condition still needs proof, call
+`inverse_until(min_precision)` and handle `DivideByZero`, `UnknownZero` and
+the new `Problem::Cancelled` category. For cancellation, use a root abort
+flag that stays asserted until the attempt finishes. A finer precision floor
+can help an unresolved attempt. Callers of the existing `inverse` constructor
+remain responsible for proving its nonzero precondition.
+
 ## Hyperreal sign decisions (2026-11-28)
 
 `Real::best_sign` is deprecated in 0.14. Its `Sign::NoSign` can mean either

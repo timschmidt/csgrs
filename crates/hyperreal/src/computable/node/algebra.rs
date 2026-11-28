@@ -1924,6 +1924,57 @@ impl Computable {
         }
     }
 
+    /// Construct a reciprocal after proving this defined operand is nonzero.
+    ///
+    /// Consult retained sign and magnitude evidence first. When it leaves zero
+    /// undecided, [`Self::sign_until`] can refine to the requested outer binary
+    /// precision floor. A proved zero returns [`crate::Problem::DivideByZero`].
+    /// Missing nonzero evidence returns [`crate::Problem::UnknownZero`] and
+    /// permits a later attempt with a finer floor.
+    ///
+    /// An asserted root abort flag observed during admission returns
+    /// [`crate::Problem::Cancelled`]. Keep that flag asserted until the request
+    /// finishes, and keep child evaluations valid for the request. Success
+    /// preserves an attached root flag on the result. Input subexpressions must
+    /// already satisfy their own domains. The floor bounds outer sign refinement
+    /// and leaves total work, allocation and child precision unbounded.
+    ///
+    /// ```
+    /// use hyperreal::{Computable, Problem};
+    /// assert!(matches!(Computable::zero().inverse_until(-64), Err(Problem::DivideByZero)));
+    /// let inverse = Computable::one().inverse_until(-64)?;
+    /// assert_eq!(inverse.approx(-4), 16.into());
+    /// # Ok::<(), Problem>(())
+    /// ```
+    pub fn inverse_until(self, min_precision: Precision) -> Result<Self, crate::Problem> {
+        if should_stop(&self.signal) {
+            return Err(crate::Problem::Cancelled);
+        }
+        let nonzero = match self.zero_status() {
+            ZeroKnowledge::Zero => Some(false),
+            ZeroKnowledge::NonZero => Some(true),
+            ZeroKnowledge::Unknown => self.sign_until(min_precision).map(|s| s != RealSign::Zero),
+        };
+        if should_stop(&self.signal) {
+            return Err(crate::Problem::Cancelled);
+        }
+        match nonzero {
+            Some(false) => Err(crate::Problem::DivideByZero),
+            None => Err(crate::Problem::UnknownZero),
+            Some(true) => {
+                let signal = self.signal.clone();
+                let mut result = self.inverse();
+                if should_stop(&signal) {
+                    return Err(crate::Problem::Cancelled);
+                }
+                if let Some(signal) = signal {
+                    result.abort(signal);
+                }
+                Ok(result)
+            }
+        }
+    }
+
     /// Construct a reciprocal, requiring an already-defined nonzero operand.
     /// Reuse the shared pi/inverse-pi constants and exact rational inverses. Peel
     /// negation, binary scales, rational factors, double inverses and squares only
@@ -1933,8 +1984,7 @@ impl Computable {
     ///
     /// This infallible native API does not reject zero: its fallback retains Inverse(0),
     /// and the current approximation kernel can return zero for that invalid reciprocal.
-    /// That is not a valid reciprocal or typed domain failure. Use checked admission
-    /// before this constructor; unresolved sign alone does not prove a domain error.
+    /// That is not a valid reciprocal or typed domain failure. Use [`Self::inverse_until`] for checked admission; unresolved sign alone does not prove a domain error.
     /// Nested recognition/evaluation has no new total-work or allocation budget.
     pub fn inverse(self) -> Computable {
         if self.shared_constant_kind() == Some(SharedConstant::Pi) {

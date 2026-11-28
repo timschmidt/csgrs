@@ -243,6 +243,7 @@ not be replaced with an epsilon comparison.
 | Task | API |
 | --- | --- |
 | Constants and exact input | `Computable::zero`, `one`, `pi`, `tau`, `e`, `rational` |
+| Checked reciprocal of a defined operand | `inverse_until(min_precision)` |
 | Expression nodes | `negate`, `inverse`, `square`, `multiply`, `add`, `sqrt`, `exp`, `expm1`, `ln`, trig and inverse/hyperbolic methods |
 | Approximation | `approx`, `approx_signal` |
 | Decisions | `structural_facts`, `zero_status`, `sign_until`, `try_compare_to_until`, `try_compare_to` |
@@ -254,7 +255,11 @@ precision `p`; it does not promise a fixed decimal digit count.
 sign, and `compare_absolute` reports tolerance overlap as `Equal`; neither
 turns an unresolved comparison into an exact decision. Partial-function expression
 constructors such as `inverse`, `sqrt`, and `ln` assume their mathematical
-domains. Prefer the checked `Real` operations at external decision boundaries.
+domains. For a defined native operand, `inverse_until` checks the nonzero
+condition using retained evidence and, when necessary, sign refinement. It
+returns `DivideByZero` for proved zero, `UnknownZero` for missing evidence,
+or `Cancelled` when it observes the attached root abort flag. Use the checked
+`Real` operations at external modeling boundaries.
 Supported rational-radical graphs may additionally receive a bounded
 algebraic-norm zero certificate; unsupported graphs preserve the same `None`
 result and caller-supplied precision floor.
