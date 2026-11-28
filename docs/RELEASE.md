@@ -54,6 +54,10 @@ release checks still apply:
 
 ### Known limitations
 
+The user-facing summary of this release, its accepted trade-offs and the
+limitations found by the resource atlases are in
+[`RELEASE_NOTES.md`](RELEASE_NOTES.md).
+
 Every repository example completes under `STRICT`, and every result in the
 [successive-operations corpus](successive-operations.md) stays exact,
 certified and closed, with bounded coordinate size and a per-step cost that
