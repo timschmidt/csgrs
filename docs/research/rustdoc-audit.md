@@ -34,6 +34,7 @@ repository rules for later sessions or authorize implementation edits.
 
 | File | Review and change | Remaining validation |
 | --- | --- | --- |
+| `crates/hyperreal/src/real/mod.rs`, `real/arithmetic.rs`, `real/immediate_equality_tests.rs` | Every baseline line reviewed (29/41/56); seven descriptions explain module authority/visibility, include assembly, test gates and both independent equality witnesses. | Both private-doc modes and scratch test-body rendering pass; four local and one downstream test executions pass; executable tokens, gates and assertions unchanged. Included descendants/generated tables remain separately in scope. See Real module-boundary audit. |
 | `crates/hyperreal/src/real/arithmetic/add_sub.rs` | All 604 baseline lines reviewed; 61 descriptions cover helpers, arithmetic/assignment traits, outputs, averaging, adaptive sums and root-product preconditions. | Both private-doc modes render all descriptions; nineteen focused/downstream tests pass and probe results/serialization/dispatch counts match baseline. Forty-two nonfinite-float panics characterize an existing P6 gap. See addition/subtraction/sum audit. |
 | `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 still panics through all three reciprocal routes; six reproductions are recorded as an open defect. See reciprocal/trig audit. |
 | `crates/hyperreal/src/simple.rs` | All 2363 baseline lines reviewed, including 95 operator tags, private operands/helpers, parser/evaluator and 29 tests; 160 descriptions document grammar, parameter order, exact folding and resource/failure limits. | Both simple-only/all private docs, 29 unit tests, two CLI tests and four doctests per mode pass; 160 authored descriptions render, including test-copy pages. Source-body probes and expanded executable tokens agree. Twelve derive impls/nine methods reviewed; attached generated-doc coverage remains open. See Simple audit, including two corrected Problem descriptions. |
@@ -28987,6 +28988,64 @@ Cargo shares the existing nonincremental target. AGENTS.md already mandates comp
 public/private/generated Rustdoc and private-doc builds. Authored whole-file review of
 add_sub.rs is complete. The float failure/resource gaps and the repository-wide review
 remain open; continue with the remaining Real implementations after consulting records.
+
+## Hyperreal Real module boundaries and equality-fixture audit (28 November 2026)
+
+At 8b5dbf8b3, read all 29 lines of real/mod.rs, 41 lines of real/arithmetic.rs
+and 56 lines of real/immediate_equality_tests.rs. Owning layers are module assembly,
+visibility/re-exports and cheap-equality acceptance fixtures. P1/P3/P4/P37 require
+accurate authority, conservative decisions, cache semantics and documented scope.
+Missing witnesses were the arithmetic module overview, test-module boundary docs and
+the two fixture descriptions. Relevant child headers, wire admission, the immediate
+query, the generated-reference consumer and downstream equality assertions were read
+for context. No whole-file review is claimed for the large test suites, reference
+constants, generator, README capability claims or remaining included implementations.
+
+The three files now have 54, 63 and 79 lines, with seven authored descriptions.
+The facade states which exports come from arithmetic and aggregate sequence facts,
+the crate-private serde wire role and the four documentation-only semantic anchors.
+The arithmetic overview explains that its 21 include entries share one scope and
+representation authority; all referenced files exist. Includes are not runtime
+dispatch or separate kernels. Decimal/scientific formatting, conversion, serialization
+and test gates retain their owning modules. Existing child module/item documentation
+continues to supply their descriptions; no copied declaration docs or visibility
+changes were introduced. Reviewing include entries does not audit their expanded
+contents, descendants or generated items.
+
+The rational fixture has 75 small fractions and nine wide fractions, testing all
+7056 ordered pairs against BigRational. Every decided answer must agree with the
+independent oracle and reversed query. Its minimum of 5625 decisions is an aggregate
+assertion, not an assertion that every small pair decides; the docs preserve that
+distinction without changing the fixture. The symbolic fixture warms one exact
+trigonometric-zero expression at -8/-128/-16/-96 and rejects false inequality in
+both directions. Unknown is permitted, so the test does not promise universal
+identity discovery or a total work bound.
+
+After the final edit, both no-default and all-feature private cargo doc builds pass
+with warnings and broken/private links denied. The three ordinary module/boundary
+descriptions render in both modes. The generated-data module is gated out, the outer
+semantic tests module renders empty, and the equality tests are absent from ordinary
+Rustdoc, as documented. A scratch wrapper renders the two original equality bodies
+from a source copy with only their test attributes removed; it also renders the
+outer reference/test module descriptions while retaining their original body gates.
+All seven authored descriptions match complete rendered text. This inspection does
+not document or validate all generated reference values or the other test bodies.
+
+Both unchanged equality fixtures pass in each feature configuration. Hyperlimit's
+exact_normal_form_precedes_terminal_approximate_equality test also passes, preserving
+exact Structural receipts and warm/fresh non-equality for a 2^-600 residual under the
+approximate-capable policy. There are five test executions in this batch. Source
+tokens are identical after comment removal, including exports, cfg gates, include
+order and every test assertion. Scoped rustfmt with child traversal disabled and
+git diff --check pass. No performance claim is made; full workflows remain owner-waived.
+
+Evidence under /tmp/csgrs-hyperreal-real-facade-audit/ retains baselines, scripts,
+commands/logs, inventories and gzip HTML. Duplicate scratch HTML/source copies are
+removed after inspection; Cargo uses the shared nonincremental target. AGENTS.md
+already mandates public/private/generated coverage. Authored review of these three
+files is complete; complete include expansions, remaining fixtures/generators and
+repository-wide documentation coverage remain open. Continue with the remaining Real
+fact, arithmetic and predicate-support implementations after consulting earlier records.
 
 ## Next work
 

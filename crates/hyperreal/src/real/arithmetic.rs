@@ -1,3 +1,25 @@
+//! Shared implementation scope for exact symbolic real construction and operations.
+//!
+//! The included source files define the Real representation, class certificates,
+//! constant recipes, facts, reducers, algebraic and analytic operations, parsing,
+//! operators and comparisons in this module. `include!` is source assembly, not
+//! an additional runtime dispatch or a second arithmetic authority. Included
+//! private helpers share access to the same fields and invariants. Each file's
+//! items and macro expansions need their own documentation review; reviewing this
+//! assembly list does not establish their completeness or correctness.
+//!
+//! The child `decimal` and `scientific` modules provide checked decimal formatting;
+//! `ScientificCase` is re-exported for selecting the exponent marker. Numeric
+//! conversion implementations live in the sibling `convert` module. The `serde`
+//! imports support feature-gated wire serialization/admission in the included
+//! representation implementation. The included test file gates its suite with
+//! `cfg(test)`, so normal private Rustdoc does not expose those test bodies.
+//!
+//! Constructors and operation-specific APIs own domain checks, uncertainty,
+//! cache/signal behavior and any resource guards. Sharing this scope adds no
+//! universal decision guarantee, policy receipt or total-work/memory budget.
+//! Use each method's contract when consuming generated scalar expressions.
+
 use crate::computable::Precision;
 use crate::{
     CertifiedRealEquality, CertifiedRealOrdering, CertifiedRealSign, Computable, DomainFacts,

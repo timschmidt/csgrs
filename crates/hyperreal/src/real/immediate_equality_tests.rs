@@ -1,7 +1,23 @@
+//! Regression witnesses for sound immediate equality of exact scalars.
+//!
+//! Rational cases compare against independent BigRational arithmetic. A symbolic
+//! trigonometric identity checks that changing refinement precision never turns
+//! unresolved equality into a false inequality. These finite tests exercise the
+//! cheap query and shared caches; they do not make it a complete equality solver.
+
 use super::Real;
 use crate::Rational;
 use num::{BigInt, BigRational, One};
 
+/// Compare every returned rational equality decision with an independent fraction oracle.
+///
+/// Build 75 small signed fractions and nine positive wide fractions at 129, 521
+/// and 4097 bit shifts, then examine all 84-by-84 ordered pairs. Every `Some`
+/// answer must agree with BigRational equality and with the reversed query.
+/// Unknown answers are allowed, but at least 5625 pairs must be decided overall;
+/// this aggregate lower bound does not assert that every small pair was decided.
+/// Construction failures and mismatches panic. The corpus is finite, with no
+/// claim of universal equality completeness or measured performance bounds.
 #[test]
 fn immediate_rational_equality_matches_an_independent_fraction_oracle() {
     let mut values = Vec::new();
@@ -42,6 +58,13 @@ fn immediate_rational_equality_matches_an_independent_fraction_oracle() {
     );
 }
 
+/// Keep `sin(e)^2 + cos(e)^2 - 1` from being declared unequal to exact zero.
+///
+/// Warm the same expression's certified interval caches at binary precisions
+/// -8, -128, -16 and -96, then reject `Some(false)` in both query directions.
+/// `None` and `Some(true)` are both admissible: this fixture checks soundness,
+/// not mandatory discovery of the identity. Missing intervals and contradictions
+/// panic. The precision sequence exercises cache reuse, not a total resource bound.
 #[test]
 fn immediate_equality_does_not_turn_symbolic_uncertainty_into_inequality() {
     let sine = Real::e().sin();
