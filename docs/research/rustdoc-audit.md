@@ -30,6 +30,31 @@ full workflow checks on 26 November 2026. Use focused documentation and formatti
 checks before committing and pushing; this exception does not change the standing
 repository rules for later sessions or authorize implementation edits.
 
+### Reproducible file scope
+
+Run `python3 scripts/rustdoc_scope.py > /tmp/rustdoc-scope.json` in a quiescent
+checkout. The selected Git index defines scope: stage intended new files first.
+The report includes every indexed path, its index entries, current content hash,
+byte size and available UTF-8 line count, plus exact backtick-path references in
+this ledger. It includes non-Rust files and lists every tracked Cargo manifest;
+it does not resolve workspace membership, features, targets or macro expansion.
+Symlinks describe their link targets, not the pointed-to file contents. Gitlinks
+require separate inventories. Untracked and ignored files are outside this report.
+
+Exit zero means only that the metadata observations succeeded. Missing, conflicted,
+unreadable, type-changed and observably changing paths prevent that success; Git
+and ledger observations are also checked for changes. These checks do not make
+the scan atomic. Save the JSON with batch evidence outside the tracked tree.
+Its HEAD, index and ledger hashes identify the observed context; per-file content
+hashes include uncommitted edits. Historical references remain locators when those
+bytes change. Neither a mention nor a table entry establishes review credit, and
+the absence of an exact reference does not disprove a grouped or relative review.
+
+Run `python3 scripts/test-rustdoc-scope.py` after changing the inventory tool.
+Its isolated Git fixtures preserve regressions without changing this checkout's
+index. This file inventory is separate from the still-required public/private
+Rust item inventory, rendered-document checks and line-by-line semantic review.
+
 ## Main integration and expanded repair scope (28 November 2026)
 
 The owner has now authorized merging main and repairing implementation defects,
@@ -50,9 +75,11 @@ claims. No implementation defect is claimed fixed by these conflict resolutions.
 
 Earlier whole-file records below are revision-specific. The complete incoming
 review queue is [rustdoc-integration-status.json](rustdoc-integration-status.json):
-all 115 current files require full current-source review, including new public,
-private, test, benchmark and generated APIs. Matching tokens, successful merging,
-compilation and focused tests do not discharge those review obligations. The
+at the merge, all 115 incoming files required full current-source review, including
+new public, private, test, benchmark and generated APIs. Subsequent review records
+and current hashes in that queue discharge only their explicitly recorded scope.
+Matching tokens, successful merging, compilation and focused tests do not
+discharge those review obligations. The
 existing audit remains incomplete across the repository. New atlas carriers,
 resource instrumentation and Taylor/ODE APIs must not inherit earlier coverage
 claims merely because their files merged without a conflict.
@@ -61,9 +88,10 @@ Rational retention changes were read at their insertion points and consumers.
 Descriptions now account for protected cache admission, the reduced packed
 exponent field (bits 8–29, maximum 2^22-2), and promotion before slot installation.
 The new may_retain function does not inspect existing descendants or establish a
-total graph-memory bound. Whether promoting an already-populated small result can
-pin an old unprotected graph remains a newly identified review question, not yet
-a reproduced defect. This question is tracked separately from confirmed failures.
+total graph-memory bound. The question of promoting an already-populated small
+result was subsequently resolved for current callers, with permanent transitive
+lifetime regressions; see the protected rational retention follow-up below.
+That result does not certify arbitrary future callers or a total memory bound.
 
 Focused integration evidence in /tmp/csgrs-main-merge-audit includes:
 
@@ -29921,6 +29949,53 @@ failing original fixture/log, final commands and test inventory, rendered test
 functions/error variant and the current derive expansion. This repairs the
 specific diagnostic gap; the broader scalar resource/error granularity issues
 and full repository audit remain active.
+
+## Tracked-file scope inventory (28 November 2026)
+
+Owning layer: repository audit tooling, under P37's accurate scope and evidence
+claims. The missing witness was a repeatable complete tracked-file inventory that
+keeps content identity separate from ledger mentions and review conclusions.
+The existing interval inventory owns a narrower semantic domain and excludes
+several supporting roles; evidence-archive hashing serves archive integrity.
+Neither supplies this repository-wide scope operation.
+
+| File | Review and change | Validation and limits |
+| --- | --- | --- |
+| `scripts/rustdoc_scope.py` | Entire authored inventory reviewed, including index decoding, streaming hashing, UTF-8 accounting, symlink handling, instability/failure states, ledger locators and CLI. Every function and module/constant role is documented. | Nine fixture tests and real-checkout metadata scan pass. No Rust parsing, item coverage, semantic-review inference, configuration resolution or atomic-snapshot guarantee. |
+| `scripts/test-rustdoc-scope.py` | Entire fixture reviewed, including setup/cleanup, all helpers, nine tests and controlled intervening-write callbacks. Every function/class/module/constant role is documented. | Isolated committed repositories and an actual linked worktree exercise the tool and CLI without touching the working repository's index. |
+
+The first seven-test run found a real inventory defect: stripping all whitespace
+from Git's root-path output removed a legal trailing newline from the checkout
+name. Six tests passed and that CLI fixture failed. The implementation now removes
+only Git's one terminating newline. The original whitespace-bearing path remains
+a permanent regression. Two additional tests cover actual linked-worktree index
+selection and a ledger changing during the scan; all nine pass. Other cases cover
+all file roles, nested manifests, spaces/control characters in indexed paths,
+historical/partial references, changed bytes, missing files, symlinks and escaped
+parents, chunked UTF-8, binary content, conflicts, gitlinks and intervening writes.
+
+At bc252461c, before staging these two new tools, the inventory reads 4,524 tracked
+files, including 2,957 Rust files and 75 Cargo manifests. All metadata records are
+present. There are 422 paths with exact ledger locators; that count is **not** a
+review numerator. Earlier baseline counts remain revision-specific. The tool
+reports semantic review as "not inferred" and Rustdoc item coverage as "not
+measured". The complete repository audit remains unfinished.
+
+After staging the two new tools, the scan reports 4,526 present tracked files,
+the same 2,957 Rust files and 75 manifests, and 424 exact-path locators. All nine
+final tests pass. Python syntax compilation and an AST check find descriptions
+on all eight inventory and seventeen fixture module/function/class declarations;
+these checks complement the line-by-line review rather than establish it.
+`cargo fmt --all -- --check` and `git diff --check` pass. No Rust source changed,
+so no Cargo test, Clippy, private-doc or geometry performance run was needed for
+this tooling-only batch under the owner's waiver.
+
+Evidence in /tmp/csgrs-rustdoc-scope-audit/ retains the original failing log, final
+fixture results and current-checkout JSON. The inventory command and permanent
+tests are maintained in the repository; generated reports remain outside it to
+avoid recursively inventorying their own contents. Only audit tooling and this
+ledger changed; no geometry implementation or mathematical acceptance fixture
+changed. Full workflow checks remain owner-waived.
 
 ## Next work
 

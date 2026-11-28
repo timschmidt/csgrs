@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Acceptance witnesses for honest file scope, stable hashes and ledger locators."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import rustdoc_scope
+
+
+SCRIPT = Path(rustdoc_scope.__file__).resolve()
+"""Actual command exercised in subprocess tests, independent of the current cwd."""
+
+
+class ScopeInventory(unittest.TestCase):
+    """Use isolated Git repositories so tests never change the user's index."""
+
+    def setUp(self):
+        """Create a committed ledger and a writable temporary checkout."""
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.workspace = Path(temporary.name)
+        self.root = self.workspace / "checkout"
+        self.root.mkdir()
+        self.git("init", "-q")
+        self.write("audit.md", "# Audit in progress\n")
+        self.git("add", "audit.md")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "fixture baseline")
+
+    def git(self, *arguments):
+        """Run fixture-local Git with argument boundaries preserved."""
+        return subprocess.run(["git", "-C", self.root, *arguments], check=True,
+                              capture_output=True).stdout
+
+    def write(self, relative, contents):
+        """Create a fixture file, retaining supplied bytes exactly."""
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(contents.encode() if isinstance(contents, str) else contents)
+        return path
+
+    def report(self):
+        """Read the current fixture without granting review or documentation credit."""
+        return rustdoc_scope.scan(self.root, Path("audit.md"))
+
+    def test_scope_includes_support_nested_manifests_and_unusual_names(self):
+        """Track every indexed role, excluding untracked files without ignoring tests."""
+        names = ["src/lib.rs", "nested/Cargo.toml", "nested/fuzz/input.rs",
+                 "examples/a b.rs", "tests/line\nbreak.rs", "README.md"]
+        for name in names:
+            self.write(name, "fixture\n")
+        self.write("untracked.rs", "not indexed\n")
+        self.write("audit.md", "| `src/lib.rs` (partial) | context only |\n"
+                   "`README.md` was mentioned, not audited.\n")
+        self.git("add", "--", *names, "audit.md")
+        report = self.report()
+        records = {row["path"]: row for row in report["files"]}
+        self.assertEqual(set(records), set(names) | {"audit.md"})
+        self.assertEqual(report["summary"]["rust_paths"], 4)
+        self.assertEqual(report["cargo_manifest_paths"], ["nested/Cargo.toml"])
+        self.assertEqual(records["src/lib.rs"]["ledger_references"],
+                         [{"line": 1, "kind": "table_entry"}])
+        self.assertEqual(records["README.md"]["ledger_references"],
+                         [{"line": 2, "kind": "mention"}])
+        self.assertEqual(records["nested/fuzz/input.rs"]["ledger_references"], [])
+        self.assertEqual(report["semantic_review_coverage"], "not inferred")
+        self.assertEqual(report["rustdoc_item_coverage"], "not measured")
+        self.assertTrue(report["metadata_scan_complete"])
+
+    def test_content_change_does_not_inherit_review_and_deletion_stays_visible(self):
+        """Keep a historical locator while exposing changed bytes and missing content."""
+        path = self.write("lib.rs", "old\n")
+        self.write("audit.md", "| `lib.rs` | reviewed at an old revision |\n")
+        self.git("add", "lib.rs", "audit.md")
+        before = self.report()
+        path.write_text("new body\n")
+        after = self.report()
+        old = next(row for row in before["files"] if row["path"] == "lib.rs")
+        new = next(row for row in after["files"] if row["path"] == "lib.rs")
+        self.assertEqual(old["index_entries"], new["index_entries"])
+        self.assertEqual(old["ledger_references"], new["ledger_references"])
+        self.assertNotEqual(old["sha256"], new["sha256"])
+        self.assertEqual(new["sha256"], hashlib.sha256(b"new body\n").hexdigest())
+        path.unlink()
+        missing = self.report()
+        self.assertFalse(missing["metadata_scan_complete"])
+        self.assertEqual(next(row for row in missing["files"] if row["path"] == "lib.rs")["state"],
+                         "missing")
+
+    def test_symlinks_hash_the_target_name_and_decline_escaped_parents(self):
+        """Never adopt outside file contents as tracked source through a symlink."""
+        outside = self.workspace / "outside"
+        outside.mkdir()
+        secret = outside / "value"
+        secret.write_text("outside bytes must not be inventoried")
+        target = os.fspath(secret)
+        (self.root / "link").symlink_to(target)
+        nested = self.write("nested/value", "inside")
+        self.git("add", "link", "nested/value")
+        report = self.report()
+        link = next(row for row in report["files"] if row["path"] == "link")
+        self.assertEqual(link["kind"], "symlink")
+        self.assertEqual(link["sha256"], hashlib.sha256(os.fsencode(target)).hexdigest())
+        nested.unlink()
+        nested.parent.rmdir()
+        nested.parent.symlink_to(outside, target_is_directory=True)
+        escaped = self.report()
+        record = next(row for row in escaped["files"] if row["path"] == "nested/value")
+        self.assertEqual(record["state"], "parent_outside_repository")
+        self.assertNotIn("sha256", record)
+        self.assertFalse(escaped["metadata_scan_complete"])
+
+    def test_utf8_chunks_binary_and_empty_files_have_honest_line_counts(self):
+        """Multibyte boundaries preserve text; NUL and invalid tails have no line count."""
+        for contents, lines in [(b"", 0), (b"abc", 1), ("abcé\n".encode(), 1),
+                                (b"a\nb", 2), (b"a\0b", None), (b"\xc3", None)]:
+            with self.subTest(contents=contents):
+                path = self.write("content", contents)
+                with patch.object(rustdoc_scope, "CHUNK_BYTES", 4):
+                    record = rustdoc_scope.file_content(path)
+                self.assertEqual(record["utf8_lines"], lines)
+                self.assertEqual(record["bytes"], len(contents))
+                self.assertEqual(record["sha256"], hashlib.sha256(contents).hexdigest())
+
+    def test_conflicts_gitlinks_and_malformed_records_cannot_pass_as_complete(self):
+        """Retain conflict stages and decline unsupported repository boundaries."""
+        listing = b"100644 abc 1\tfile\twith\ncontrols\0" + b"100644 def 3\tfile\twith\ncontrols\0"
+        entries = rustdoc_scope.index_entries(listing)
+        record = rustdoc_scope.file_record(self.root, "file\twith\ncontrols",
+                                          entries["file\twith\ncontrols"])
+        self.assertEqual(record["state"], "unmerged")
+        self.assertEqual([entry["stage"] for entry in record["index_entries"]], [1, 3])
+        record = rustdoc_scope.file_record(self.root, "dependency",
+                                          [{"mode": "160000", "stage": 0, "object_id": "abc"}])
+        self.assertEqual(record["state"], "gitlink_unexpanded")
+        for listing in [b"bad\0", b"100644 abc 4\tfile\0", b"100644 abc 0\t../outside\0"]:
+            with self.subTest(listing=listing), self.assertRaises(ValueError):
+                rustdoc_scope.index_entries(listing)
+
+    def test_observable_write_during_hashing_invalidates_the_file_observation(self):
+        """A hash from a changing path cannot silently become a stable file record."""
+        path = self.write("changing", "before")
+        original = rustdoc_scope.file_content
+
+        def change_after_read(candidate):
+            """Read the original bytes, then perform the controlled intervening write."""
+            result = original(candidate)
+            candidate.write_text("different bytes after read")
+            return result
+
+        with patch.object(rustdoc_scope, "file_content", side_effect=change_after_read):
+            record = rustdoc_scope.file_record(self.root, path.name,
+                                              [{"mode": "100644", "stage": 0, "object_id": "abc"}])
+        self.assertEqual(record["state"], "changed_during_read")
+
+    def test_command_supports_named_worktrees_and_reports_missing_files(self):
+        """CLI JSON survives a whitespace-bearing checkout name; missing files exit 1."""
+        renamed = self.workspace / "named worktree\n"
+        self.root.rename(renamed)
+        self.root = renamed
+        command = [sys.executable, SCRIPT, "--root", self.root, "--ledger", "audit.md"]
+        complete = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(complete.returncode, 0, complete.stderr)
+        self.assertTrue(json.loads(complete.stdout)["metadata_scan_complete"])
+        self.write("missing", "temporary")
+        self.git("add", "missing")
+        (self.root / "missing").unlink()
+        incomplete = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(incomplete.returncode, 1, incomplete.stderr)
+        self.assertEqual(json.loads(incomplete.stdout)["summary"]["states"]["missing"], 1)
+
+    def test_linked_worktree_uses_its_own_index(self):
+        """A .git indirection file must work without inspecting another worktree's files."""
+        linked = self.workspace / "linked worktree"
+        self.git("worktree", "add", "--detach", os.fspath(linked), "HEAD")
+        self.write("main-only.rs", "untracked in the main fixture")
+        report = rustdoc_scope.scan(linked, Path("audit.md"))
+        self.assertEqual([row["path"] for row in report["files"]], ["audit.md"])
+        self.assertTrue(report["metadata_scan_complete"])
+
+    def test_ledger_change_invalidates_reference_snapshot(self):
+        """Retain the reference-source hash and decline a ledger changed during the scan."""
+        original = rustdoc_scope.file_record
+
+        def change_ledger(root, relative, entries):
+            """Produce a valid file record, then replace the reference source text."""
+            result = original(root, relative, entries)
+            (root / "audit.md").write_text("a different reference source\n")
+            return result
+
+        with patch.object(rustdoc_scope, "file_record", side_effect=change_ledger):
+            report = self.report()
+        self.assertFalse(report["metadata_scan_complete"])
+        self.assertFalse(report["ledger_observation_unchanged"])
+        self.assertEqual(report["ledger_sha256"], hashlib.sha256(b"# Audit in progress\n").hexdigest())
+
+
+if __name__ == "__main__":
+    unittest.main()
