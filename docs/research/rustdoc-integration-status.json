@@ -404,8 +404,12 @@
     {
       "path": "crates/hyperreal/src/rational/arithmetic/retention_tests.rs",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "12c1e78d7e06d99e685a998e95e0b52e1aba89576d0cfe52eefe7e2cf55d7de8"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "12c1e78d7e06d99e685a998e95e0b52e1aba89576d0cfe52eefe7e2cf55d7de8",
+      "review_base_revision": "14c553546",
+      "reviewed_sha256": "10e34c4e9b1cc175bcd4045610b523420aaf1244fc91638a6498f23866dea7fd",
+      "review_evidence_directory": "/tmp/csgrs-protected-retention-audit",
+      "generated_scope": "Test harness compiled; no exhaustive generated-harness Rustdoc claim."
     },
     {
       "path": "crates/hyperreal/src/rational/arithmetic/squares_powers.rs",
@@ -778,8 +782,19 @@
     {
       "id": "protected-retention-existing-graph",
       "owner": "hyperreal rational cache retention",
-      "status": "new-review-question-not-yet-reproduced",
-      "witness": "may_retain marks a small result without inspecting existing descendants; determine whether promotion can retain an already-populated unprotected graph and how concurrent promotion behaves."
+      "status": "review-question-resolved-for-current-callers",
+      "witness": "may_retain marks a small result without inspecting existing descendants; determine whether promotion can retain an already-populated unprotected graph and how concurrent promotion behaves.",
+      "review_base_revision": "14c553546",
+      "finding": "No production path to late promotion of an already-used unprotected graph was found: current producers pass unpublished fresh payloads or already-protected pool values, and stop after first successful publication. The gate alone does not enforce that caller obligation.",
+      "regressions": [
+        "crates/hyperreal/src/rational/arithmetic/retention_tests.rs::protected_publication_preserves_transitive_word_limits",
+        "crates/hyperreal/src/rational/arithmetic/retention_tests.rs::concurrent_protected_publication_does_not_pin_wide_descendants"
+      ],
+      "validation_configurations": [
+        "no-default-features",
+        "all-features"
+      ],
+      "evidence_directory": "/tmp/csgrs-protected-retention-audit"
     }
   ],
   "evidence_directory": "/tmp/csgrs-main-merge-audit"

@@ -585,6 +585,15 @@ impl Rational {
     /// therefore a retention policy, not proof that a live pool owns this value.
     /// Existing cached descendants are neither inspected nor cleared; the check
     /// limits future individual links, not total retained graph bytes or depth.
+    ///
+    /// Promotion requires an unpublished result: its existing strong cache links
+    /// must lead only to protected values, and no other thread may yet add links.
+    /// Arithmetic producers satisfy this with fresh payloads (possibly containing
+    /// weak unary backlinks) or already-protected pool values. They stop after
+    /// the first successful strong publication. The cache's release/acquire
+    /// publication then carries this flag to readers before they extend the graph.
+    /// This gate alone cannot safely promote an arbitrary previously used value;
+    /// a future caller accepting one would need a different ownership protocol.
     #[inline]
     pub(super) fn may_retain(owner: &Self, result: &Self) -> bool {
         if !owner.retained_fact(RETAINED_INTERNED) || result.retained_fact(RETAINED_INTERNED) {

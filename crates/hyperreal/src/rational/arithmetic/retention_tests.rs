@@ -176,8 +176,13 @@ fn wide(numerator: i64, denominator: u64) -> Rational {
         * &Rational::from_bigint(BigInt::from(1_u8) << 80_u32)
 }
 
+/// Static integer, dyadic and general-fraction owners must release wide results.
+///
+/// Exhausts the nonpooled operand's eligible slots first so that any surviving
+/// result would be retained through the process-lifetime owner. Exact products
+/// are checked against BigRational independently of the cache layout.
 #[test]
-fn interned_constants_do_not_pin_results_computed_with_them() {
+fn interned_constants_do_not_pin_wide_results() {
     // Word-sized arithmetic results come from the interned pools, which live
     // for the whole process (simulation states start out this small).
     let pooled = |make: &dyn Fn() -> Rational| {
@@ -230,8 +235,13 @@ fn interned_constants_do_not_pin_results_computed_with_them() {
     }
 }
 
+/// A small result retained by a pool must inherit protection before further use.
+///
+/// Multiplies a nonpooled small fraction by pooled three, then checks expiration
+/// of wide products and sums formed from that result after their other owners
+/// are dropped. This tests one generation beyond the original static owner.
 #[test]
-fn small_results_kept_by_interned_constants_start_no_chain() {
+fn small_results_kept_by_interned_constants_do_not_pin_wide_descendants() {
     let pooled = &Rational::fraction(3, 2).unwrap() * &Rational::new(2);
     let again = &Rational::fraction(3, 2).unwrap() * &Rational::new(2);
     assert!(Arc::ptr_eq(&pooled.0, &again.0), "3 is interned");
@@ -262,4 +272,166 @@ fn small_results_kept_by_interned_constants_start_no_chain() {
         "a kept small result pinned a product"
     );
     assert!(sums.upgrade().is_none(), "a kept small result pinned a sum");
+}
+
+/// Inspect every strong cache edge reachable from a quiescent protected root.
+///
+/// Includes inert placeholder results, all five linear slots, the primary product
+/// and both square factors. Weak operand keys and unary backlinks are excluded.
+/// The visited set tolerates sharing and pooled cycles; the caller must join
+/// writers first because a concurrent snapshot could miss a later publication.
+/// Returns the number of distinct payloads, without claiming a memory bound.
+fn assert_protected_graph(root: &Rational) -> usize {
+    let mut pending = vec![root.clone()];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(value) = pending.pop() {
+        if !seen.insert(Arc::as_ptr(&value.0)) {
+            continue;
+        }
+        assert!(value.retained_fact(RETAINED_INTERNED));
+        assert!(value.numerator.bits() <= 64);
+        assert!(value.denominator.bits() <= 64);
+        if let Some(product) = value.product_cache.get() {
+            pending.push(product.result.clone());
+        }
+        if let Some(cache) = value.linear_cache.get() {
+            pending.push(cache.primary.result.clone());
+            for entry in [
+                cache.secondary.get(),
+                cache.tertiary.get(),
+                cache.quaternary.get(),
+                cache.quinary.get(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                pending.push(entry.result.clone());
+            }
+            if let Some(pair) = cache.square_reduction.get() {
+                pending.extend([pair.square.clone(), pair.rest.clone()]);
+            }
+        }
+    }
+    seen.len()
+}
+
+/// Exercise every publishing operation, then consume its promoted result again.
+///
+/// Fresh local protected owners use the same policy as static pools without
+/// inheriting other tests' slot history. Product, sum, difference, reciprocal,
+/// negation and both square factors are checked by independent exact arithmetic.
+/// Their wide descendants must expire while the protected ancestors remain live;
+/// the final graph walk checks every retained strong edge, not only direct slots.
+#[test]
+fn protected_publication_preserves_transitive_word_limits() {
+    for operation in 0..6 {
+        let owner = Rational::interned(Plus, BigUint::from(97_u8), BigUint::from(89_u8));
+        let other = Rational::fraction(1_000_000_007, 1_000_000_009).unwrap();
+        let a = exact_reference(&owner);
+        let b = exact_reference(&other);
+        let outputs = match operation {
+            0 => vec![(&owner * &other, &a * &b)],
+            1 => {
+                let _ = &owner + &other;
+                vec![(&owner + &other, &a + &b)]
+            }
+            2 => {
+                let _ = &owner - &other;
+                vec![(&owner - &other, &a - &b)]
+            }
+            3 => vec![(owner.clone().inverse().unwrap(), a.recip())],
+            4 => vec![(-&owner, -a)],
+            5 => {
+                let _ = owner.clone().extract_square_reduced_retained();
+                let (square, rest) = owner.clone().extract_square_reduced_retained();
+                vec![
+                    (square, num::BigRational::new(1.into(), 89.into())),
+                    (rest, num::BigRational::from_integer(8633.into())),
+                ]
+            }
+            _ => unreachable!(),
+        };
+        for (result, expected) in outputs {
+            assert_eq!(exact_reference(&result), expected);
+            assert!(result.retained_fact(RETAINED_INTERNED));
+            let large = wide(1, 1);
+            let factor = num::BigRational::from_integer(BigInt::one() << 80_usize);
+            let descendants = [&result * &large, &result + &large, &result - &large];
+            for (actual, expected) in descendants.iter().zip([
+                &expected * &factor,
+                &expected + &factor,
+                &expected - &factor,
+            ]) {
+                assert_eq!(exact_reference(actual), expected);
+            }
+            let weak = descendants.each_ref().map(|value| Arc::downgrade(&value.0));
+            drop((descendants, large));
+            assert!(weak.iter().all(|value| value.upgrade().is_none()));
+            assert_protected_graph(&result);
+        }
+        assert!(assert_protected_graph(&owner) > 1);
+        let weak = Arc::downgrade(&owner.0);
+        drop(owner);
+        assert!(weak.upgrade().is_none());
+    }
+}
+
+/// Race publication and subsequent use through one shared protected owner.
+///
+/// Four workers each run 32 exact product/sum rounds with distinct small operands,
+/// immediately consuming every output in a wide product. Those wide products must
+/// expire despite the live root. One operand reduces to one: the uncached add-one
+/// shortcut may return an unprotected value, which must release its descendants
+/// when dropped. After joining, inspect the whole protected graph and release the
+/// local root. This finite schedule does not exhaust interleavings.
+#[test]
+fn concurrent_protected_publication_does_not_pin_wide_descendants() {
+    let owner = Rational::interned(Plus, BigUint::from(97_u8), BigUint::from(89_u8));
+    let _ = &owner + Rational::new(101);
+    let barrier = Arc::new(Barrier::new(5));
+    let workers = (0..4)
+        .map(|worker| {
+            let owner = owner.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                for round in 0..32 {
+                    let other =
+                        Rational::fraction(1_000_003 + worker * 32 + round, 1_000_037).unwrap();
+                    let a = exact_reference(&owner);
+                    let b = exact_reference(&other);
+                    for (result, expected) in
+                        [(&owner * &other, &a * &b), (&owner + &other, &a + &b)]
+                    {
+                        assert_eq!(exact_reference(&result), expected);
+                        let protected = result.retained_fact(RETAINED_INTERNED);
+                        if !protected {
+                            assert!(other.is_one());
+                            assert_eq!(expected, &a + num::BigRational::one());
+                        }
+                        let large = wide(1, 1);
+                        let product = &result * &large;
+                        assert_eq!(
+                            exact_reference(&product),
+                            expected * num::BigRational::from_integer(BigInt::one() << 80_usize)
+                        );
+                        let weak = Arc::downgrade(&product.0);
+                        drop((product, large));
+                        if !protected {
+                            drop(result);
+                        }
+                        assert!(weak.upgrade().is_none());
+                    }
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    barrier.wait();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    assert!(assert_protected_graph(&owner) > 1);
+    let weak = Arc::downgrade(&owner.0);
+    drop(owner);
+    assert!(weak.upgrade().is_none());
 }

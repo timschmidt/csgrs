@@ -144,7 +144,7 @@ inventory of every open issue in this ledger.
 | `crates/hyperreal/src/rational/arithmetic/format_parse.rs` | Entire formatter and decimal/scientific parser reviewed; every helper, guard, error and presentation rule documented, including reproduced fallback syntax defects. | Both-mode private docs, focused tests and doctests pass; all 16 blocks render, outputs/traces remain identical, and independent exact expectations pass. See rational-formatting/parsing batch. |
 | `crates/hyperreal/src/rational/arithmetic/representation.rs` | Entire storage, cache layouts, flags/pools, trait methods, wire helper and tracing macros reviewed; all authored items documented and payload unhidden. | Both-mode private docs/focused tests, lifecycle/race/trace probes and wire replay pass; Serde-generated internal doc gaps remain. See rational-storage batch. |
 | `crates/hyperreal/src/rational/arithmetic/as_ref.rs` | Entire borrow adapter reviewed; documented same-handle borrowing without clone/reduction/cache effects. | Private docs and downstream generic arithmetic tests pass; direct pointer-identity probe passes. See rational-storage batch. |
-| `crates/hyperreal/src/rational/arithmetic/retention_tests.rs` | Entire three-test suite and reference helper reviewed; documented exact expectations, first-cache layouts, lifetime assertions and finite concurrency scope. | All three tests pass in both modes; supplemental rendering preserves bodies while removing only test markers in an isolated copy. See rational-storage batch. |
+| `crates/hyperreal/src/rational/arithmetic/retention_tests.rs` | Entire current 437-line file reviewed after the main merge: seven tests, three helpers, exact expectations, cache layouts, protected publication and finite concurrency scope. | All seven tests pass in both modes; all ten functions render with private Rustdoc in isolated copies that remove only test markers. See rational-storage and protected-retention batches. |
 | `crates/hyperreal/src/rational/arithmetic.rs` | Entire include facade reviewed; documented shared numerical authority, resource limits and retention-test module. Included files retain separate review obligations. | Both-mode docs/tests and test-module rendered descriptions pass. See rational-storage batch. |
 | `crates/hyperreal/src/rational/arithmetic/comparison.rs` | Entire equality/hash/order and borrowed magnitude/iterator implementation reviewed; all item roles, exact filters, cache effects and helper restrictions documented. | Both-mode private docs and focused tests pass; 26 normal plus two supplemental local descriptions, independent bounds/stream checks and unchanged before/after probes verified. See rational-comparison batch. |
 | `crates/hyperreal/src/rational/arithmetic/algorithm_dispatch.rs` | Entire classifier/trace/remainder file reviewed; every enum variant, helper, derived role and configuration documented, including reproduced backend-label discrepancies. | All 27 blocks render where enabled; focused tests, before/after traces and logging-only backend probes pass. See backend-dispatch documentation batch. |
@@ -29706,6 +29706,81 @@ original regression source, failing-before public/private logs, passing-after
 command and test inventories, focused Clippy/private-doc logs and compressed
 rendered fixture pages. This completes the four scalar repairs reproduced after
 the main merge; it does not establish completion of the full repository audit.
+
+## Protected rational retention follow-up (28 November 2026)
+
+Reviewed the current 265-line retention_tests.rs at 14c553546 in full, including
+the two tests added by main, and every line of the final 437-line file. Context
+reads traced may_retain and all of its callers through product, sum, difference,
+negation, reciprocal and square-factor producers, plus reduction, raw allocation,
+small-value pools, lazy canonicalization and exclusive owned negation. These
+bounded consumer reads do not grant new whole-file credit to their larger files.
+The owning layer is Hyperreal rational cache ownership; relevant contracts are
+P1, P4, P5 and P20, plus private/test Rustdoc coverage. The missing witness was
+transitive protected retention across all publication families and concurrent
+use, rather than just direct links from selected static constants.
+
+The suspected late-promotion defect was **not reproduced in current production
+callers**. may_retain alone can mark a previously used small value without
+inspecting its older descendants; it is not an arbitrary-graph promotion
+algorithm. Current callers avoid that situation:
+
+- Raw arithmetic results are fresh, unpublished payloads, or already-protected
+  values from static pools. Reduction preserves that fresh ownership or returns
+  another fresh/pool value. Identity and retained-result shortcuts return before
+  attempting a new binary publication.
+- A binary installer stops after its first successful strong publication. Failed
+  slot attempts do not expose its candidate result. Newly made reciprocal and
+  negation results contain weak backlinks before the forward publication; their
+  only other strong placeholder is already-protected zero.
+- Square factors are fresh until publication, apart from protected zero results.
+  Pool initialization establishes protection before publication. Cache
+  release/acquire publication carries the protection flag to readers before
+  they can extend the result's graph. Concurrent arithmetic can publish competing
+  fresh results, but does not share an unprotected candidate before this point.
+
+Documented that confinement obligation on may_retain. An arbitrary future caller
+with an already-used target would need a different protocol. No executable cache
+behavior changed. This resolves the specific review question for the current
+callers; it does not establish a total retained-byte, graph-depth or work bound.
+
+Added two permanent regression tests. The sequential test covers six publishing
+operations, both square factors, independent BigRational expectations, subsequent
+wide products/sums/differences and weak-handle expiration while ancestors remain
+live. A graph walk follows every strong product, linear and square-factor edge,
+checking protection and the existing 64-bit part limits. The concurrency test
+runs four workers with 32 rounds each, checking 256 small results and their wide
+products before inspecting the joined graph. Local protected owners avoid static
+slot-history interference. These tests extend the main agent's existing lifetime
+regressions without weakening or removing their assertions.
+
+The initial concurrent draft incorrectly required protection on every returned
+value. One operand reduces exactly to one, whose add-one shortcut returns an
+uncached value. The original case remains: it checks that this unprotected result
+has the independent exact sum and releases its descendants when dropped, while
+the protected root stays alive. The initial failing log is retained. This was a
+fixture assumption error, not a production retention failure.
+
+Documented the two incoming tests and renamed them to refer specifically to
+**wide** results/descendants: small cached chains remain possible. No public name,
+arithmetic result, dispatch ordering, policy or serialization changed. All seven
+tests and three helpers now have semantic Rustdoc. The test harness is compiled;
+no exhaustive generated-harness documentation claim is made.
+
+Focused validation: all seven tests pass with no default features and with all
+features (14 final executions). Hyperreal library/test Clippy passes with warnings
+denied. Private cargo doc passes in both modes with warnings and broken/private
+links denied. Supplemental cfg(test) source copies remove only the seven test
+attributes and render all ten documented functions in both modes. Formatting and
+diff checks pass. No production implementation changed, so broader downstream
+and performance suites were not rerun under the owner's full-check waiver.
+
+Evidence is in /tmp/csgrs-protected-retention-audit/: base sources, initial and
+final logs, commands, source-copy renderer and compressed rendered pages. The
+integration queue records this authored file's current hash separately from its
+merge snapshot and marks this question resolved for current callers. Other
+integration files, prior findings, generated APIs and the full repository audit
+remain pending.
 
 ## Next work
 
