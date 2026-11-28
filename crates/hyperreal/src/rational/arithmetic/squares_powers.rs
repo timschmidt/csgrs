@@ -359,8 +359,13 @@ impl Rational {
     /// untouched; failure to install the outer cache is not retried. Losing
     /// candidate handles are dropped. Fixed slot counts do not bound the byte
     /// size of retained factors, and this helper reports no allocation budget.
+    /// Both factors first pass the process-lifetime retention gate, in order.
+    /// Either rejection skips installation; a first-factor promotion is not undone.
     #[cold]
     fn retain_square_reduction(&self, square: &Self, rest: &Self) {
+        if !Self::may_retain(self, square) || !Self::may_retain(self, rest) {
+            return;
+        }
         let reduction = CachedRationalSquareReduction {
             square: square.clone(),
             rest: rest.clone(),

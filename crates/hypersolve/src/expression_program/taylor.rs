@@ -6,7 +6,9 @@ use super::{
 };
 use crate::SymbolId;
 use hyperreal::{Rational, Real};
-pub use model::{TaylorModel, TaylorRemainderTerm, TaylorRequest, TaylorTerm};
+pub use model::{
+    OdeBinding, TaylorModel, TaylorRemainder, TaylorRemainderTerm, TaylorRequest, TaylorTerm,
+};
 use num::BigInt;
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
@@ -41,8 +43,17 @@ pub enum TaylorError {
     DegreeOverflow,
     /// A native monomial image did not cover its whole operand domain.
     MonomialDomain { variable: SymbolId, exponent: usize },
+    /// [`TaylorRemainder::MeanValue`] is defined only for order-one models.
+    RemainderOrder { order: usize },
     /// Two independently valid enclosures unexpectedly have empty intersection.
     InconsistentEnclosure { output: usize },
+    /// ODE outputs, state lanes and bindings disagree (`lane` is out of range,
+    /// or the output count differs from the state dimension).
+    OdeShape {
+        outputs: usize,
+        state: usize,
+        lane: Option<usize>,
+    },
     /// Native interval resource, domain or representation failure.
     Interval(hyperinterval::IntervalError),
     /// Original validation, resource, cancellation or scalar diagnostic.

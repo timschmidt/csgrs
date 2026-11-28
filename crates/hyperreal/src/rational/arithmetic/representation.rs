@@ -336,12 +336,15 @@ const RETAINED_DYADIC_SHIFT_OFFSET: u32 = 8;
 /// A relative-error binary64 filter view has been learned by its consumer.
 /// This scheduling evidence does not assert exact binary64 representability.
 const RETAINED_RELATIVE_F64_FILTER_VIEW: u32 = 1 << 31;
-/// Bits 8 through 30 for denominator exponent plus one; zero means not encoded.
-/// The top relative-filter bit is excluded, as are the low flag bits.
+/// Protect strong cache links from an interned pool or a promoted small result.
+/// The flag can be set before insertion succeeds; it does not prove actual lifetime.
+const RETAINED_INTERNED: u32 = 1 << 30;
+/// Bits 8 through 29 encode denominator exponent plus one; zero means absent.
+/// The two top flags and the low flag bits are excluded.
 const RETAINED_DYADIC_SHIFT_MASK: u32 =
-    (RETAINED_RELATIVE_F64_FILTER_VIEW - 1) & !((1 << RETAINED_DYADIC_SHIFT_OFFSET) - 1);
-/// Largest directly retained exponent: 2^23 - 2. Larger dyadic denominators
-/// remain admissible but need exponent recovery instead of this packed field.
+    (RETAINED_INTERNED - 1) & !((1 << RETAINED_DYADIC_SHIFT_OFFSET) - 1);
+/// Largest directly retained exponent: 2^22 - 2. Larger dyadic denominators
+/// remain admissible but require exponent recovery instead of this packed field.
 const RETAINED_DYADIC_SHIFT_MAX: u64 =
     ((RETAINED_DYADIC_SHIFT_MASK >> RETAINED_DYADIC_SHIFT_OFFSET) - 1) as u64;
 
@@ -501,16 +504,17 @@ static FIVE: LazyLock<BigUint> = LazyLock::new(|| BigUint::from(5_u8));
 static TEN: LazyLock<BigUint> = LazyLock::new(|| BigUint::from(10_u8));
 /// Shared canonical zero (NoSign, 0/1), retained for the process lifetime.
 static RATIONAL_ZERO: LazyLock<Rational> = LazyLock::new(|| {
-    Rational::from_parts_raw(NoSign, BigUint::ZERO, BigUint::one())
+    Rational::interned(NoSign, BigUint::ZERO, BigUint::one())
 });
 /// Shared canonical positive unit (Plus, 1/1), retained for the process lifetime.
 static RATIONAL_ONE: LazyLock<Rational> =
-    LazyLock::new(|| Rational::from_parts_raw(Plus, BigUint::one(), BigUint::one()));
-/// Shared canonical negative unit (Minus, 1/1), retained for the process lifetime.
+    LazyLock::new(|| Rational::interned(Plus, BigUint::one(), BigUint::one()));
+/// Shared canonical negative unit, protected by the process-lifetime retention policy.
 static RATIONAL_MINUS_ONE: LazyLock<Rational> =
-    LazyLock::new(|| Rational::from_parts_raw(Minus, BigUint::one(), BigUint::one()));
+    LazyLock::new(|| Rational::interned(Minus, BigUint::one(), BigUint::one()));
+
 /// Lazy process-lifetime intern slots for positive integers 2 through 64.
-/// Index is magnitude minus two; initialized values and their caches are retained.
+/// Index is magnitude minus two; cached results must pass may_retain.
 static SMALL_POSITIVE_RATIONALS: [OnceLock<Rational>; 63] =
     [const { OnceLock::new() }; 63];
 /// Lazy process-lifetime intern slots for negative integers -2 through -64.
@@ -568,6 +572,29 @@ impl Rational {
             .load(std::sync::atomic::Ordering::Relaxed)
             & fact
             != 0
+    }
+
+    /// Gate strong-result retention using the process-lifetime protection flag.
+    ///
+    /// Ordinary owners and already-protected results pass immediately. A protected
+    /// owner can also retain a result whose stored numerator and denominator each
+    /// use at most 64 bits; this check marks the result protected before returning
+    /// true. Larger unprotected results are declined without changing their value.
+    ///
+    /// Marking can occur even if subsequent slot installation fails. The flag is
+    /// therefore a retention policy, not proof that a live pool owns this value.
+    /// Existing cached descendants are neither inspected nor cleared; the check
+    /// limits future individual links, not total retained graph bytes or depth.
+    #[inline]
+    pub(super) fn may_retain(owner: &Self, result: &Self) -> bool {
+        if !owner.retained_fact(RETAINED_INTERNED) || result.retained_fact(RETAINED_INTERNED) {
+            return true;
+        }
+        if result.numerator.bits() <= 64 && result.denominator.bits() <= 64 {
+            result.retain_fact(RETAINED_INTERNED);
+            return true;
+        }
+        false
     }
 
     /// OR justified bits into the shared word without changing the exact value.

@@ -111,7 +111,7 @@ done
 
 # This path-pattern filter is not a positive restriction to this crate's src tree;
 # other local workspace dependencies may remain in LLVM's report.
-ignore_regex='/(\.cargo/registry|\.rustup|rustc|hyperreal|target|tests|benches|examples|fuzz)/'
+ignore_regex='/(\.cargo/registry|\.rustup|rustc|hyperreal|perf-atlas|target|tests|benches|examples|fuzz)/'
 
 echo "Instrumented Rust source (inline #[cfg(test)] code included):"
 "${llvm_cov}" report \

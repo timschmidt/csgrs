@@ -2,6 +2,25 @@
 
 ## [0.4.0] - Unreleased
 
+- `Contour2::straight_skeleton` completes on polygons whose edge lengths bring
+  in several distinct square roots. Before, it stopped with
+  `UncertainWavefrontRelation` before the first event. A reported survey
+  completed 8.8% of 10,000 building footprints, all with at most four sides.
+  - Each edge event is now solved along the collapsing edge's own direction.
+    Both moving vertices lie on that edge's moving line, so their difference
+    vanishes exactly when its component along the line does.
+  - Each run of adjacent edges collapsing at the same time becomes one node,
+    and new wavefront vertices inherit the node of the edge that collapsed
+    between them.
+  - Before, both relations were proved by testing exact zeros, or coordinate
+    equality, across unrelated radicals, which exact arithmetic cannot always
+    decide. Duplicate nodes at one point no longer appear after split events.
+  - Results are unchanged wherever the earlier code completed.
+  - The final ridges of a fully simultaneous collapse are split at the final
+    nodes inside them. Before, an axis-aligned T of uniform width got a ridge
+    straight through its multi-way vertex event, which closed a cycle.
+  - Remaining work is planned in `STRAIGHT_SKELETON_PLAN.md`.
+
 - **Breaking:** the re-exported `BudgetExceeded` receipt has private fields
   and exact `u64` accessors. See Hypersolve's changelog and
   [the migration note](../../docs/MIGRATIONS.md).

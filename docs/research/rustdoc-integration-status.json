@@ -1,0 +1,733 @@
+{
+  "schema": 1,
+  "purpose": "Track current-source review obligations introduced by the main integration; inventory and test success do not establish semantic or Rustdoc coverage.",
+  "main_revision": "129f17824",
+  "rustdoc_revision_before_merge": "cb11ce939",
+  "integration_status": "focused-validation-passed",
+  "files": [
+    {
+      "path": ".github/workflows/perf-atlas.yml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "4442dbb3e1072825501661b1107955438682229002f2c7842144e2f77fe089d0"
+    },
+    {
+      "path": "Cargo.lock",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "356e485d4f508601cf8191c4a439a5ca9990e59c072f9d9016782842ec26ed51"
+    },
+    {
+      "path": "Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "d00f5ec6185b8d463e01916314b41e1362fe327cb1ae38b12f25fcb590a73bb7"
+    },
+    {
+      "path": "INTERVAL_REFACTOR_PROGRESS.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "9260660fc3b4a5d63f86679622ac13f08ffe6b2a2edc55177949b8eae71d0a63"
+    },
+    {
+      "path": "crates/hyperbrep-io/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "bfeb15d00ede60fa469b3f60eba37db8ab9aa43073a192b19ea42844f642137d"
+    },
+    {
+      "path": "crates/hyperbrep-io/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "545b255f207dcf6ae13d99c3a99426db6a4114080b609507268604463293eebd"
+    },
+    {
+      "path": "crates/hyperbrep/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "b20838e3324bd8057071fd5b20047d0ccc46c54f2ea455fcc6e38dd07753e0b8"
+    },
+    {
+      "path": "crates/hyperbrep/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "2d083ce0290644860a6e50f7b99cf8be8b089941786bfcd66614348107a94247"
+    },
+    {
+      "path": "crates/hypercircuit/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "c399b4726d78bcc2aea86d612caa44a978d9953470e39044d18a3a7d52a1cc18"
+    },
+    {
+      "path": "crates/hypercircuit/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "73b7e6fb33ee607c2a313779e7399e4ba83500304a824b20f4fc8e5c5bde2238"
+    },
+    {
+      "path": "crates/hypercurve/BLOCKER_REGRESSIONS.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "8dedf065523a171e2ad8a013908ccff4d3ae6681e7c247a02756ca63dc446c54"
+    },
+    {
+      "path": "crates/hypercurve/CHANGELOG.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "558c5e510499e714e992e6e4921ffd43a8d3414ee5bf07934741aecb30a96c0c"
+    },
+    {
+      "path": "crates/hypercurve/FUTURE_WORK.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "0893cf1a4251a9903293b3afaa31dbe0bd34503bfd4e4fa415d719193eed44c1"
+    },
+    {
+      "path": "crates/hypercurve/README.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "1a3811a6d0a2df2a7950e8c4e7c21c676ae9d9a6f0299b2d535abbbbf23e482d"
+    },
+    {
+      "path": "crates/hypercurve/STRAIGHT_SKELETON_PLAN.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "7fb9fa93eb0f9ed87da7a79b4fecb88e058f3fd2140e46584fc00aac6b038b2b"
+    },
+    {
+      "path": "crates/hypercurve/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "406dcdcb79b2a2b27e336120a43e6bea32c2dbf0bd0ac81334fcd026ece286ad"
+    },
+    {
+      "path": "crates/hypercurve/src/interval_ranges/tests.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "7d5d55fad2b48c0ff7114f39e1fb65b4befe946e16774e74d3f612157d22245e"
+    },
+    {
+      "path": "crates/hypercurve/src/straight_skeleton.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "fb2fbc86bb501b45005963151bbceda43267df04f0fa9772e9731be2dfeb004a"
+    },
+    {
+      "path": "crates/hypercurve/src/straight_skeleton/line_builders.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "1f1a82a0507523fd3bd0891279e523758cfbd7d5c1b8682cc6f0a83dd3101c9d"
+    },
+    {
+      "path": "crates/hypercurve/tests/straight_skeleton_radicals.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "265dff40bd0143a94bd365e6178cc66e5832fc5fc5bc987afb55c11e38f5b1bb"
+    },
+    {
+      "path": "crates/hyperdrc/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "efbfaea0347ad2c889e657c3a76ee24eb1a890d2acfaa66d0866da70b50af3a8"
+    },
+    {
+      "path": "crates/hyperdrc/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "d67cb2e975841dd2cbb0e8212203c2fc92b430ea0b956e85a00d32cae5d29c9a"
+    },
+    {
+      "path": "crates/hyperdynamics/CHANGELOG.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "b7ffeb8a7365f3bdb1f02a7d80d183d421d29813dddbf98bed17af03909f768f"
+    },
+    {
+      "path": "crates/hyperdynamics/README.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "bcbf244d124ab609af1bc6f626708c442acec3df9220cb1f492ade518da2cfe7"
+    },
+    {
+      "path": "crates/hyperdynamics/benches/flow_noise_evolution.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "74def980daadf586c2a9540846d50686ceeaf6efe9f40ead8ab968805b451729"
+    },
+    {
+      "path": "crates/hyperdynamics/examples/flow_noise.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "0c55cf600436ad49a879dbea9aae718e973ffbfba53fb5df08136f025acd80b5"
+    },
+    {
+      "path": "crates/hyperdynamics/examples/flow_noise_evolution.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "011421789db7135cf93f3bc2c2f522413f0b59cf40a56874ea3e8c3bce60c7c4"
+    },
+    {
+      "path": "crates/hyperdynamics/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "ea2a3837ae4f2af8f4077af0b5dd05b1be090d0b39bd41dd597ffde92b20576c"
+    },
+    {
+      "path": "crates/hyperdynamics/src/field.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "a950a1b55bf74f1e45eb1a3e5654f0775145204ba29b5204851f3b1d48009933"
+    },
+    {
+      "path": "crates/hyperdynamics/src/field/coordinates/qr_evolution.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "25db74d83266bbf571c5fb032bfafb2eda6e4b4e0c4798537270ca40a67d7573"
+    },
+    {
+      "path": "crates/hyperdynamics/src/field/taylor_flow.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "3dfa7db56c5264c9f69540db388872a5e567a442219575714c4ee2da743c91b7"
+    },
+    {
+      "path": "crates/hyperdynamics/src/field/taylor_flow/noise.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "1c01896f21eb77a0c3b22dde5fa2c619b51c47c272656f008bb063364082e61b"
+    },
+    {
+      "path": "crates/hyperdynamics/src/field/taylor_flow/noise/evolution.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "5c139553fad536b4e0daf5f65150b8c4713bf35f7100af6fb31e49c3d4020d45"
+    },
+    {
+      "path": "crates/hyperdynamics/src/field/taylor_flow/orders.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "2243c0881df001fd813cdde98ccfbcce3de62caf2a62adc7efabdf4a3b3f8406"
+    },
+    {
+      "path": "crates/hyperdynamics/tests/field_taylor_recurrence.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "4cc91b7d7e57350fd567f63a8e350b298aeb046a005143b313590860d1a1e1d4"
+    },
+    {
+      "path": "crates/hyperdynamics/tests/fixtures/flow_noise_trace.txt",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "37f2f2e941279a1d8a8d4b0d1f629cdacd8926bf32e928325086796172197c7f"
+    },
+    {
+      "path": "crates/hyperdynamics/tests/flow_noise_evolution.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "6af73c2ead87d8e85c8fd39b430a016d88fb6875a5213fc8a74199b14663c517"
+    },
+    {
+      "path": "crates/hyperdynamics/tests/flow_noise_witness.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "eb552168f08062c8fefae70fe409487817ba3d1f0db7daa2f50b3521bfb23183"
+    },
+    {
+      "path": "crates/hyperdynamics/tests/flow_sensitivity.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "27300f72ea147834f4e30ea9209fb048d35871611fdb1420791822efbe597e6a"
+    },
+    {
+      "path": "crates/hyperdynamics/tests/qr_evolution.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "a46513edb9b8ce901760159387bab10d5a24ba3523c60463bc142586e5913127"
+    },
+    {
+      "path": "crates/hyperevolution/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "b9215bf3fb679342de875699438922b18dd586adee216fdffa48a3bea9b05e1b"
+    },
+    {
+      "path": "crates/hyperevolution/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "5c586252c5440321e045db74fb42303c93104959eca956c84a1f3d8213c4be12"
+    },
+    {
+      "path": "crates/hypergraphics/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "3c9187bba464b8a82efee31bd166a00e3866ae8b357ba5e309ede5ffe0b7a2d1"
+    },
+    {
+      "path": "crates/hypergraphics/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "fb11f5db93b85335ecb948c660b48b8a4186bdcdf123ffa8e7c1586684e0efa4"
+    },
+    {
+      "path": "crates/hyperinterval/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "280df4a6e49a12158310018201c1931cd1bd744d79c3e16bcafcd44b5b239af0"
+    },
+    {
+      "path": "crates/hyperlattice-interval/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "d7a4ca874a1c116fba90204f821dba48e64d415758c733981718d31be8fff6bc"
+    },
+    {
+      "path": "crates/hyperlattice/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "bc74d5a430b2ad96da8cd612035f1226330636a3fefde14f79402e36de65359a"
+    },
+    {
+      "path": "crates/hyperlattice/scripts/coverage.sh",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "0888042227ff400e13af733745a82d8ef6b0cee0ac6856444d04e1855fd6d145"
+    },
+    {
+      "path": "crates/hyperlimit/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "cdc0006da2b089f1c778b590a26562fee508878201a2bd92c6b238b13ff89fb0"
+    },
+    {
+      "path": "crates/hyperlimit/scripts/coverage.sh",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "3b33bf9b423f214efaba35e3c37b49b99bcd8a06c2e69848ae03d6784708b7c1"
+    },
+    {
+      "path": "crates/hypermesh/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "e11d84f9f2ed14ccf1b9fb98d03ac22e1fa1e56cd7c277d350212ba9f6d32446"
+    },
+    {
+      "path": "crates/hypermesh/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "0b17af1da1112e0e5646acc3e312943421f7d16f815569d09b268c166c44f517"
+    },
+    {
+      "path": "crates/hyperpack/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "25b09f6e8e34eae2132080a610d3d2b31fd78fec0d893ebd08332ec214dfc38e"
+    },
+    {
+      "path": "crates/hyperpack/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "6a8a7c4e3db6b38f2d9796db380dc9c6757bf2a9ce42a31a64b55c4529677f38"
+    },
+    {
+      "path": "crates/hyperparts/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "1d3fe0810ef6856988fd2c333e174b7a78a7848e031fc34046dd19535a31b64f"
+    },
+    {
+      "path": "crates/hyperparts/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "a91038577a0bda6bb4701983ab62353e0c07473edfe65e1bb3e3cdf23b01de12"
+    },
+    {
+      "path": "crates/hyperpath/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "01c1ae1c23891509a7b836ad991ff6ced735dbbc9cab4bc8d11b3a5dc17998e6"
+    },
+    {
+      "path": "crates/hyperpath/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "e6105c84c8ff134c7c79ce702f72708aceea136882f06464838b2a585622d2cd"
+    },
+    {
+      "path": "crates/hyperphysics/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "a68c05cda198ad4ca07c178f5e90f4ad1c6930989bd79c72ca298d9048ddc234"
+    },
+    {
+      "path": "crates/hyperphysics/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "bb38a37c1967b7a5bf78271bb39994e6a4ab507c9d00a79af950e976f144be7d"
+    },
+    {
+      "path": "crates/hyperreal/CHANGELOG.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "5d5848e14b306ecf9b23600cbdc2f889455dbad8c4ed948656e631fa11560412"
+    },
+    {
+      "path": "crates/hyperreal/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "7dc650147c884b1be04be931b9419155814d5c1519ed7b087ea10e640ad5ce3e"
+    },
+    {
+      "path": "crates/hyperreal/scripts/coverage.sh",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "26e98ba2d6ed4b179ca8ae187daff41cbd614c757e83a0ed0a8dc02c84f4ea36"
+    },
+    {
+      "path": "crates/hyperreal/src/rational/arithmetic/construction.rs",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "f01c6f6fde3371458013e51efad74d5f5152e6857783102de29a656f9091067c"
+    },
+    {
+      "path": "crates/hyperreal/src/rational/arithmetic/ops.rs",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "603120c575eab00bab448f93802bb1d462b1f21b6b853e8f5b92d2759d776277"
+    },
+    {
+      "path": "crates/hyperreal/src/rational/arithmetic/representation.rs",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "0e39aa9d8741b97f01b6309697e20cf6205fb7ebb6d7c011fa32b35f2d2f3e1a"
+    },
+    {
+      "path": "crates/hyperreal/src/rational/arithmetic/retention_tests.rs",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "12c1e78d7e06d99e685a998e95e0b52e1aba89576d0cfe52eefe7e2cf55d7de8"
+    },
+    {
+      "path": "crates/hyperreal/src/rational/arithmetic/squares_powers.rs",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "4b32f4ad9ca15a19d1d4241cf114e57a7a1425108e389d74e2a5c2d2de749858"
+    },
+    {
+      "path": "crates/hypersdf/CHANGELOG.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "fbee746b12da197539eca883a1c57bd684da4b250fe4e3c432eefc6a6d88b3be"
+    },
+    {
+      "path": "crates/hypersdf/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "8fee66a35d82144d77391f9e04d9705cccccbca2eb169b292e9225ad268adb0e"
+    },
+    {
+      "path": "crates/hypersdf/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "a243d76d539411c6250a1a2ed6ab19876a87ffddbdf485fd0c887353d6110b94"
+    },
+    {
+      "path": "crates/hypersdf/src/interval.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "214f1ee54c756dc7d3c45a061687b703805d06249ad5ecf1e4f4eacd6435869c"
+    },
+    {
+      "path": "crates/hypersdf/tests/torus_enclosure.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "e40759c96205f9be6112d31b22f2b15a1a41bc04e57612be382f5e1265bce77c"
+    },
+    {
+      "path": "crates/hypersolve/CHANGELOG.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "7b2a3bfd7e686ec5ec4a9809ef1813a5b33b9a7cdf419ba9a2c428e285bfad64"
+    },
+    {
+      "path": "crates/hypersolve/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "ce9f112fbaa73e129eef9e12c66a7268f58419f74ac17822b8f14d301c689912"
+    },
+    {
+      "path": "crates/hypersolve/README.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "4d65bfdb92b9ad298859bcd389ece1e47299f103c97e24c410919c50a1dab138"
+    },
+    {
+      "path": "crates/hypersolve/benches/support/benchmark_report.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "6a3034427e07a2124a67ff8227403c82271ed700fcf3889f3b2a1fc6b47e473d"
+    },
+    {
+      "path": "crates/hypersolve/benches/taylor_composition.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "538d6bf15eda7bc5e6b8571ac95879cd1b167948114397d4816a2404a6faed2d"
+    },
+    {
+      "path": "crates/hypersolve/benches/taylor_model_orders.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "7c968476945131bb7748791547fe935bc2f1ae7284145667a501618a30350219"
+    },
+    {
+      "path": "crates/hypersolve/benches/taylor_polynomial.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "9477b226b4c8dda93fde4e89f745d6f40e39099fecc7f5f7906574fd27f60d8b"
+    },
+    {
+      "path": "crates/hypersolve/benchmarks.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "38282e3a649e1fd97025e002efe7fb0ad940ab858153281525bef78479b35dbd"
+    },
+    {
+      "path": "crates/hypersolve/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "26ab64882b09e9ba2aae7b5d6e0b19afdb4422743ca0f7323eee03c3cf36a007"
+    },
+    {
+      "path": "crates/hypersolve/src/expression_program.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "8277743b038930c5385e38b935b529b5ec3c19ffe769be4a9277dbbb09c7969c"
+    },
+    {
+      "path": "crates/hypersolve/src/expression_program/taylor.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "d3c34e7bbd56c2fabb611b69cddf4bf5e86f9d094b1d87b8919412265b666081"
+    },
+    {
+      "path": "crates/hypersolve/src/expression_program/taylor/model.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "80306e14cea695c8e1f713e0919d0cda6a92c61485470460d6c925376414b3d0"
+    },
+    {
+      "path": "crates/hypersolve/src/expression_program/taylor/model/affine.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "39f97e7587b80b579bda179668d7a909e8e85685c4a3707f47d60902ba545433"
+    },
+    {
+      "path": "crates/hypersolve/src/expression_program/taylor/model/polynomial.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "a8ce9959eef38d18f520c0646b0e1aaaaf86034dbca9245a664b34b97b80f7f1"
+    },
+    {
+      "path": "crates/hypersolve/src/expression_program/taylor/model/polynomial/composition.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "edc746dd4962d1980dbc5ccd46e6111c368b426b54ecfb1cbe2b80eb795df8ab"
+    },
+    {
+      "path": "crates/hypersolve/src/expression_program/taylor/model/recurrence.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "a5ebc5ceb552a1542d0afdb57573610c23023cd59d0b85ce200cd1744652ac42"
+    },
+    {
+      "path": "crates/hypersolve/tests/program_taylor_mean_value.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "b45d0e80063c5fbedaeacfb42e5fcd2b8fc75862f5800bb322675fdb1426f1b1"
+    },
+    {
+      "path": "crates/hypersolve/tests/program_taylor_model.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "59bb54160436646aa4736f1e723106d0ae9fcdecfac7e196111a52e07fc859fd"
+    },
+    {
+      "path": "crates/hypersolve/tests/program_taylor_ode.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "7347c47755a9fe8f55d08e5499d9fbd4f057c66161e6a0836f7302f0e5217c5b"
+    },
+    {
+      "path": "crates/hypersolve/tests/program_taylor_recurrence.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "b209be8b8abd5c5893d003c7f654092594556e0174bd66094b76ce9a074cc4da"
+    },
+    {
+      "path": "crates/hyperspatial/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "c43cdc9c5ac6701c4fa4328a2118ef0ba2f23d67111e178029f760515d901ac5"
+    },
+    {
+      "path": "crates/hyperspatial/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "193db6a252e1e23cfb6f50f5b5c075d5799e556f74228f2472af024847422046"
+    },
+    {
+      "path": "crates/hypertri/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "91f590ddc5bd3e58720c10f7487fe565331ff7c529436de3bb7b50b315771ed1"
+    },
+    {
+      "path": "crates/hypertri/scripts/coverage.sh",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "ef58273f6f1f751cc3ea9e6f51193c88656260d32039511c82c3e19bddf28d01"
+    },
+    {
+      "path": "crates/hypervoxel/Cargo.lock",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "d7a787ff9413df4a4d9e7db19974584e72336cdea594672f9e2cdeb6f3a6692f"
+    },
+    {
+      "path": "crates/hypervoxel/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "216b696d2756ac37b937337c4e28882bb9d62ff63ee811d63bad4a32f519e686"
+    },
+    {
+      "path": "crates/hypervoxel/examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "b52860f45ae45db77cddb37d9d4f906b612d89d0276aae1455c2383cad39cf74"
+    },
+    {
+      "path": "crates/perf-atlas/Cargo.toml",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "13abe55f3662845f145c0fe25f7782d64ee283b754cac2c785f234715de7172e"
+    },
+    {
+      "path": "crates/perf-atlas/src/lib.rs",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "5c2dbb0d606af702c021f9308a3ab6a3d0be295d0a5996d9b9c92a4f72a7fcfe"
+    },
+    {
+      "path": "crates/perf-atlas/src/memory.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "0fabf58b4bd41fa4ac691ccec444d5448ce03a97b2b4b1eb8a55dcf74d54b378"
+    },
+    {
+      "path": "crates/perf-atlas/src/stack.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "e64faf541ecae4e6f5b1cb3efd689096b041f61231b63bac0e9b0162eea6e3ac"
+    },
+    {
+      "path": "crates/perf-atlas/tests/resources.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "4c62c39dce52bde3e4e12f4a71d13492ee0b7c3117f7f79b4236ab93ae3c58c6"
+    },
+    {
+      "path": "docs/MIGRATIONS.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "9a939fda20ffb920db75f0b42e3312da496df1e191e0decc8300d4c0d1c18c78"
+    },
+    {
+      "path": "docs/RELEASE.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "4728b810bfdfe0a416cc506c2c6c302b8c185d18d2f3d96deffac5fb50911f98"
+    },
+    {
+      "path": "docs/RELEASE_NOTES.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "0ca712b8e5bca4972f73d18480c9ed04e993e1f419841c9f9f60e436b0e1e5e6"
+    },
+    {
+      "path": "docs/research/feature-tradeoffs.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "c8f8f2fe197d8a882c252b870139b70e03f09c916a0c288eb2814c5cc0bbc958"
+    },
+    {
+      "path": "examples/perf_atlas.rs",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "a080114d9227844b7981070f82516c3fca91a3d92c3ad96158f963547bebdbbc"
+    },
+    {
+      "path": "scripts/perf-atlas/README.md",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "1076888d018d0f430b29ba9b57a8aa71b76c1a37f4d04939ac7b03aa3200fd9c"
+    },
+    {
+      "path": "scripts/perf-atlas/render.py",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "1c4bca3032b85ea099a9128fbc4ff72e616ab2a9af5841438181630ddb4ca759"
+    },
+    {
+      "path": "scripts/perf-atlas/run.sh",
+      "overlaps_rustdoc_branch": true,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "d97315d7989ef1b1eb93dedca38f839a81fa0c973c2706f8a7990087a80a209b"
+    },
+    {
+      "path": "scripts/run-examples.sh",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "32ffa33409093920aefe11defbe61997d620489983c2bda4c61173badb5dd8c3"
+    },
+    {
+      "path": "scripts/validated-dynamics/README.md",
+      "overlaps_rustdoc_branch": false,
+      "review_status": "full-current-file-review-pending",
+      "merged_sha256": "5f561a96c7dcc26c173eecaf16697208816223790c18e62ab6fb3912795ad44f"
+    }
+  ],
+  "priority_reproductions": [
+    {
+      "id": "log10-primitive-cache",
+      "owner": "hyperreal Real division",
+      "status": "reproduced-on-merged-source",
+      "witness": "Warm ln(5), divide by ln(10), compare primitive view to fresh/reloaded quotient and exact interval."
+    },
+    {
+      "id": "cyclotomic-order-overflow",
+      "owner": "hyperreal cyclotomic normalization",
+      "status": "reproduced-on-merged-source",
+      "witness": "sin_pi(1/(2^62+1)).exact_rational_normal_form: checked panic; unchecked arithmetic and assertions previously yielded incorrect exact zero.",
+      "merged_evidence_scope": "checked-build overflow reproduced; unchecked incorrect-zero result remains prior-revision evidence pending revalidation"
+    },
+    {
+      "id": "minimum-exponent-reciprocal",
+      "owner": "hyperreal symbolic inversion",
+      "status": "reproduced-on-merged-source",
+      "witness": "Admitted pi exponent -32768 in ConstProduct/ConstProductSqrt; inverse routes must not overflow i16 negation."
+    },
+    {
+      "id": "compact-dyadic-parameter",
+      "owner": "hyperreal rational line materialization",
+      "status": "reproduced-on-merged-source",
+      "witness": "Intersection first parameter 2^-200 for line from (0,0) to (2^100,0); compact carrier panicked while wide carrier materialized exactly."
+    },
+    {
+      "id": "protected-retention-existing-graph",
+      "owner": "hyperreal rational cache retention",
+      "status": "new-review-question-not-yet-reproduced",
+      "witness": "may_retain marks a small result without inspecting existing descendants; determine whether promotion can retain an already-populated unprotected graph and how concurrent promotion behaves."
+    }
+  ],
+  "evidence_directory": "/tmp/csgrs-main-merge-audit"
+}

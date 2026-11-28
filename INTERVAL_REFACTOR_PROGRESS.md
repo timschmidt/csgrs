@@ -65,7 +65,7 @@ No existing arithmetic or predicate dispatch has been changed.
 | 10 predicate filters | initial native-stage experiments and exact admission corpus qualified; two placements rejected | useful native-stage proof/cost/trace admission and representative geometry workloads |
 | 11 path dynamics | direct joins require certified evidence through lookahead replay; all 449 Hyperpath checks pass on native and WASI; zero-tangent G1 joins are refused through strict half-line constraints (`b74ad2851`) and variable affine-box verdicts are repaired (`afbfd52c9` … `b22df7250`, `a3c220ccf`); the domain-neutral extraction stacks remain archived on their measured stack excess | implement and qualify domain-neutral ownership while preserving exact reports, dispatch, canonical lowering and owner runtime; coordinated consumer releases for the new strict half-line constraint |
 | 12 ODE/reachability | owned fields/Jacobians, Picard tubes/end enclosures, bounded native integration in retained exact state charts, rational clocks, RK proposals and finite epsilon endpoint covers implemented and locally qualified | wider reachability/wrapping, whole-resource closure and remaining platform/consumer qualification |
-| 13 Taylor/adoption | exact coefficients/remainder, source-bound affine forms and nonlinear program composition, polynomial arithmetic over existing Taylor proofs, certified composition of retained Taylor models, validated trajectory Taylor steps and fixed-order whole-horizon composition, bounded automatic order/duration selection with local remainder limits, direct exact chart transport, certified QR frame construction and bounded two-chart automatic evolution with exact endpoint-diameter selection, fixed state charts/Picard and whole-horizon transport, native SDF cell/Taylor enclosures for smooth expressions, polynomial primitives and affine frames, plus bounded adaptive covers, a measured three-strategy dynamics corpus and circuit residual/Jacobian enclosures with component tolerance bindings plus continuous point-mass flow with retained force/mass evidence and sensitivity-retained noise columns for static affine field-image queries and explicit sharing of prepared trajectory orders, retained after local qualification, plus a measured external CAPD comparison on twenty validated point/box IVPs, including a long-horizon correlated tier (23 November) and manually composed affine-noise flow with continuous two-rate qualification, plus adaptive-controller continuation of the previous prepared order, plus policy-grid rounding of correlated endpoints and a relative noise-column cutoff (23 November), plus certified whole-horizon initial-state sensitivity of native Picard evolutions (24 November), extended to Taylor, adaptive Taylor, fixed-chart, QR-frame and affine-noise evolutions (25 November), with sensitivity-driven noise-column ranking measured and not pursued (25 November), plus an opt-in backoff schedule for QR frame proposals (25 November), plus arithmetic across independently built nonlinear remainder models over shared parameters, with division and transcendental maps over certified ranges and interval Taylor-mode remainder recurrences (25 November) | further automatic frame strategies (making backoff the default awaits owner review), a fixed 1–3 µs recurrence overhead on tiny polynomial models (tracked), wider adoption and broader competitive completed-workload portfolio qualification remain open |
+| 13 Taylor/adoption | exact coefficients/remainder, source-bound affine forms and nonlinear program composition, polynomial arithmetic over existing Taylor proofs, certified composition of retained Taylor models, validated trajectory Taylor steps and fixed-order whole-horizon composition, bounded automatic order/duration selection with local remainder limits, direct exact chart transport, certified QR frame construction and bounded two-chart automatic evolution with exact endpoint-diameter selection, fixed state charts/Picard and whole-horizon transport, native SDF cell/Taylor enclosures for smooth expressions, polynomial primitives and affine frames, plus bounded adaptive covers, a measured three-strategy dynamics corpus and circuit residual/Jacobian enclosures with component tolerance bindings plus continuous point-mass flow with retained force/mass evidence and sensitivity-retained noise columns for static affine field-image queries and explicit sharing of prepared trajectory orders, retained after local qualification, plus a measured external CAPD comparison on twenty validated point/box IVPs, including a long-horizon correlated tier (23 November) and manually composed affine-noise flow with continuous two-rate qualification, plus adaptive-controller continuation of the previous prepared order, plus policy-grid rounding of correlated endpoints and a relative noise-column cutoff (23 November), plus certified whole-horizon initial-state sensitivity of native Picard evolutions (24 November), extended to Taylor, adaptive Taylor, fixed-chart, QR-frame and affine-noise evolutions (25 November), with sensitivity-driven noise-column ranking measured and not pursued (25 November), plus an opt-in backoff schedule for QR frame proposals (25 November), plus arithmetic across independently built nonlinear remainder models over shared parameters, with division and transcendental maps over certified ranges and interval Taylor-mode remainder recurrences (25 November), with exact centered coefficients from the same recurrences (26 November); Taylor curve ranges measured against exact Bernstein hulls and not adopted (26 November), opt-in Taylor-mode ODE step coefficients (26 November) | further automatic frame strategies (backoff and recurrence coefficients are the defaults since 26 November), wider adoption and broader competitive completed-workload portfolio qualification remain open |
 | 14 release | Interface native/browser lint and local packaging; 21 packages reproduce byte-for-byte across clean checkouts with each of Rust 1.95 and 1.99, and all 34 required checks pass on both, including seven worked interval examples from the release archives, 42 interval feature checks, dedicated Hyperdynamics workflow, 65 Cartesian arithmetic/replay tests, the original scalar Rust and MPFR oracle suites, Hypersolve and Hyperdynamics numerical and fresh-process replay cases, and Hyperpath and Interface schedules locally qualified on WASI Preview 1 | whole-stack CI/feature/platform qualification, hosted/HIL consumers, publication and remaining package gates |
 
 ## Executed checks
@@ -16266,3 +16266,603 @@ scale, radicand, convolution and pairing mutants). Removing the redundant
 degree-zero override survived as an equivalent mutant, so the override was
 deleted.
 
+## 2026-11-26: exact Taylor coefficients from Taylor-mode recurrences
+
+A curve-range probe found the next bottleneck in `taylor_model`. The probe
+built Taylor models of rational Bézier coordinates. At order 8, generating the
+repeatedly differentiated coefficient formulas took about 45 ms (about 42,000
+nodes). Evaluating them exactly at the center took 0.3–2.1 s. The interval
+remainder recurrence took 0.2 ms.
+
+`taylor/model/recurrence.rs` is now generic over its coefficient arithmetic.
+The interval instance is unchanged, and the same recurrences now also run in
+exact `Real` arithmetic at the center:
+- degree zero of each node is the primitive's own exact operation;
+- every higher coefficient divides only by values that the source evaluation
+  and its regularity proof already require to be nonzero.
+
+The generated formulas are built only when needed:
+- if an exact scalar operation is refused, they are evaluated at the center
+  exactly as before;
+- if an interval recurrence is unavailable, they are bounded by natural
+  evaluation exactly as before;
+- on request, through `TaylorModel::coefficient_program(graph)`.
+
+The model now retains its request list instead (`coefficient_requests`).
+`hypersolve` 0.4.0 is unreleased, so the accessor change is recorded as
+breaking in its changelog.
+
+**Equality.** The new `exact_center_coefficients_match_generated_formulas_off_zero`
+test and every case of the existing recurrence tests compare each coefficient
+with the generated formulas evaluated exactly at the center. Rational
+coefficients are compared exactly; others (centers at 1/8, for example
+ln(17/8) and sin(1/8)) through 2^-80 enclosures that must agree to 2^-70. An
+order-zero case covers the series without a unit slot, a regression that the
+full suite caught first in `program_taylor_affine`. Six mutants of the exact
+arithmetic were all killed by failing tests: swapped subtraction, wrong ln 10,
+an always-true zero skip, identity negation, a product that ignores its right
+operand, and sine evaluated as cosine. The Hyperdynamics
+`flow_noise` example prints byte-identical exact endpoints from separately
+built main and changed binaries. Its exact dispatch-count fixture was
+regenerated (still an exact equality) because the work fell: 1,170 to 815
+temporary rationals, and no `powi` or quotient dispatches.
+
+**Benchmarks.** These are pinned to CPU 0 with ASLR off. Criterion compares
+binaries built from main 8c22379b7 and from the change in separate target
+directories. A first attempt shared one target directory. Cargo hashes
+workspace members by their relative path, so the main worktree's release
+build replaced this checkout's artifacts, which then looked fresh: both sides
+ran main, and the null results were discarded. Results of the new
+`taylor_model_orders` bench (complete model construction):
+
+| Case | Order 2 | Order 4 | Order 6 | Order 8 |
+| --- | --- | --- | --- | --- |
+| 1/(1+x) | 72 → 47 µs | 150 → 63 µs | 364 → 78 µs | 1.07 ms → 93 µs |
+| rational conic coordinate | 416 → 213 µs | 1.27 ms → 251 µs | 9.78 ms → 284 µs | 170 ms → 0.32 ms |
+| sin(x)cos(x) | 1.09 → 1.06 ms | 1.27 → 1.10 ms | 1.78 → 1.15 ms | 3.62 → 1.22 ms |
+| sqrt(1+x) | 96 → 58 µs | 261 → 79 µs | 945 → 104 µs | 3.80 ms → 138 µs |
+| x/(2+y)+sin(xy) | 865 → 729 µs | 1.54 → 0.88 ms | 4.04 → 1.09 ms | |
+
+Existing benches:
+- polynomial re-differentiation: −23% to −45%;
+- composition re-differentiation and preparation: −8% to −43%;
+- fresh combination builds: −11% and −16%;
+- noise: −1% to −3%;
+- reuse paths whose code is unchanged: −2.0% to +1.6%.
+
+This removes the fixed small-model overhead recorded on 25 November. The
+second instantiation of the recurrence adds 32–42 KB of `.text` to the
+development Taylor benches and the `flow_noise` example. No shipped image
+enables Taylor features.
+
+**Curve adoption probe.** The same probe compared Taylor ranges with the
+existing `hypercurve/interval-ranges` boxes. It found no adoption case yet:
+- on the whole unit span every rational fixture fails in both, because the
+  natural weight enclosure in the power basis contains zero;
+- on subspans of length 1/8 to 1/2, order-4 Taylor boxes were 1.0 to 46
+  times narrower per coordinate (1.0 on two of the eight subspan rows; 7 and
+  46 on the quartic over [3/8, 1/2]);
+- they cost 5–6 times as much as a natural box even after this change.
+
+No comparison with Bernstein subdivision boxes or with the cost of the
+subdivision a natural box needs was made here; the next section makes it.
+
+Checks: `cargo fmt`, strict all-target/all-feature Clippy and rustdoc, the
+1,607 all-target/all-feature Hypersolve tests, all-target/all-feature
+Hypersdf (187) and Hyperdynamics (191) tests.
+
+Evidence: csgrs-evidence daf58e5d6,
+`docs/evidence/2026-11-26-interval-taylor-exact-recurrence`. It holds the
+Criterion outputs, the superseded shared-target runs, the curve probe and its
+outputs, the mutation log, `.text` sizes, test summaries and the diff.
+
+## 2026-11-26: curve range boxes, Taylor against Bernstein subdivision (not adopted)
+
+This closes the comparison left open above. A temporary Hypercurve probe
+compared x/y box widths and costs for the same three positive-weight rational
+spans (conic, cubic, quartic) over [0,1], [0,1/2], [1/4,1/2] and [3/8,1/2].
+It ran in release at main 9b1a49bb5. The methods were:
+- the existing natural `interval-ranges` box;
+- the hull of 2 or 4 natural sub-boxes;
+- Taylor images at orders 2 and 4;
+- the exact `Aabb2` of the affine control points after two exact
+  `split_at_exact` calls, a valid range box because every weight is positive.
+
+| Span | Natural | Natural ×4 | Taylor order 4 | Bernstein hull |
+| --- | --- | --- | --- | --- |
+| conic [0,1] | fails | 1.33/1.33, 164 µs | fails | 1.00/1.00, 8 µs |
+| conic [1/4,1/2] | 0.63/0.51, 36 µs | 0.34/0.39, 140 µs | 0.29/0.38, 255 µs | 0.26/0.36, 15 µs |
+| cubic [1/4,1/2] | 2.96/5.08, 49 µs | 1.19/1.25, 192 µs | 1.65/1.50, 350 µs | 0.63/0.12, 23 µs |
+| quartic [0,1/2] | fails | 4.93/5.88, 219 µs | fails | 2.00/1.60, 16 µs |
+| quartic [3/8,1/2] | 4.26/5.82, 57 µs | 1.25/1.26, 227 µs | 0.59/0.13, 439 µs | 0.48/0.015, 30 µs |
+
+On all twelve rows the Bernstein box is the narrowest and never fails. It
+costs 8–30 µs, less than one natural box (12–57 µs). Taylor boxes cost
+190–440 µs and fail wherever the natural weight enclosure contains zero.
+Taylor-model curve ranges therefore have no adoption case for positive-weight
+rational spans. None is added, and this Phase 13 curve-consumer question is
+closed. The exact hull needs positive weights; mixed-sign weights have no
+convex-hull property, and that domain was not measured. The interval adapter
+remains the way to get derivative and C1 evidence, which hulls do not supply.
+
+Evidence: csgrs-evidence 94e05c240,
+`docs/evidence/2026-11-26-interval-curve-taylor-bernstein` (probe source, all
+twelve rows, notes). Timings are means of 20 runs on one unpinned host.
+
+## 2026-11-26: reusing the incoming chart's Taylor program in QR windows (not retained)
+
+With Taylor windows, `integrate_qr` prepares `flow_taylor(order)` for both
+branches in every window. The incoming chart is the previous window's chosen
+chart, so a trial shared that program by handle instead of re-deriving it.
+Hyperdynamics' 191 all-target, all-feature tests passed. The `qr_evolution`
+bench compared main 9b1a49bb5 and the trial, built in separate target
+directories, on CPU 0 with ASLR off. QR rows moved −0.7% to +0.8%; the
+unchanged fixed path moved +1.4% to +2.7%, so all of this is noise. Endpoint
+widths were identical. At order 3 preparation is a small part of a window.
+The trial was reverted.
+
+## 2026-11-26: profile of the Hyperdynamics side of the CAPD cost gap
+
+The 15 November comparison left this cost gap unprofiled. In it, point
+oscillator prepared reuse took 1191.7 µs in Hyperdynamics and 55.7 µs in
+CAPD. Temporary cumulative timers (since reverted) were placed in
+`FlowTaylorProgram::verify` and the Taylor-evolution step loop. The
+`scripts/validated-dynamics` adapter then ran its `oscillator` case 200 times
+in reuse mode, in release on one host at main c4bcbf56c. One integration
+averaged about 945 µs over 4 steps, with one `verify` per step:
+
+| Part | Point | Box | Share |
+| --- | --- | --- | --- |
+| Picard existence search (`integrate`, one-step) | 181 µs | 179 µs | 19% |
+| Natural evaluation of the four Lie-derivative stage programs | 535 µs | 546 µs | 57% |
+| Order-0 analytic `taylor_model` check per step | 172 µs | 172 µs | 18% |
+| Everything else (evidence, projection) | about 57 µs | about 62 µs | 6% |
+
+The stage programs are small: 3, 17, 45 and 73 nodes. That is about 1 µs per
+node evaluation in BigInt-backed dyadic interval arithmetic, so the cost is
+arithmetic representation and the number of node evaluations, not formula
+swell at order 3. CAPD's order-12 hardware-float Taylor method costs
+nanoseconds per operation.
+
+The next candidate is an opt-in Taylor-mode ODE recurrence for the stage
+coefficients, x_(k+1) = [f(x)]_k / (k+1), over the same boxes. It would reuse
+the per-primitive recurrences now in Hypersolve and would need far fewer
+operations than evaluating every stage program. It changes enclosure values,
+so it would have to sit beside the current method, with width and
+completed-workload comparisons, and would not replace it in place. The
+analytic check, the Picard search and the rest still cost about 43%, which
+bounds the achievable speedup near 2.3× on this case. Nothing is changed by
+this profile.
+
+## 2026-11-26: opt-in Taylor-mode ODE coefficients for trajectory Taylor steps
+
+This follows the cost-gap profile above, where natural evaluation of the
+Lie-derivative stage programs was 57% of an oscillator integration.
+
+**Hypersolve.** `ExpressionProgram::ode_taylor_coefficients` (`taylor-model`)
+encloses `x^(k)(tau)/k!` for solutions of `x' = f(t, x)` over a time interval
+and a state box:
+- it uses x_(k+1) = [f(t, x)]_k / (k+1), with the univariate Taylor-mode
+  coefficient computed by the same per-primitive recurrences as
+  `taylor_model`;
+- the recurrence engine now also accepts caller-supplied variable series;
+- `OdeBinding` maps binding slots to time or state lanes;
+- the result is `None` when a recurrence is unavailable, and the new
+  `TaylorError::OdeShape` rejects mismatched shapes.
+
+The new `program_taylor_ode` tests check point series exactly (to 2^-60)
+against closed forms: cos/−sin rotation, 1/(1−t), exp(t²/2) from t = 0 and
+t = 1, and a sin + ln field to degree 4. They also check corner containment
+over boxes and interval starts, the unavailable square root at zero, empty
+boxes, degree zero and the shape errors.
+
+**Hyperdynamics.** `FlowTaylorProgram::with_coefficients(FlowTaylorCoefficients::Recurrence)`
+makes `verify` take the step coefficients and the remainder coefficient from
+the recurrence, over (start, initial) and (Picard time, tube). It falls back
+to the stage formulas for whichever is unavailable. The default stays
+`Formulas`, so every existing output, fixture and QR or noise choice is
+unchanged. `restrict_order` keeps the method. Programs prepared inside the
+adaptive controller and QR evolution still use the formulas.
+
+`field_taylor_recurrence` checks rotation from a box, Riccati, time-dependent
+growth and a sin + ln/x field. Both methods must complete the same pieces,
+and every recurrence coefficient must meet the formula coefficient of the
+same step. Polynomial fields must agree to grid rounding. The transcendental
+quotient field is pinned as strictly narrower (about 5%).
+
+**Validated-dynamics corpus.** The harness used a temporary method switch,
+release builds, CPU 0 and ASLR off, at 100 iterations × 3 samples. Medians:
+
+| Case | Reuse, formulas → recurrence | Fresh |
+| --- | --- | --- |
+| oscillator point / box | 933 → 636 µs (−31.8%) / 940 → 636 µs (−32.3%) | −27.6% / −28.7% |
+| noncommuting point / box | 1283 → 817 µs (−36.3%) / 1220 → 764 µs (−37.4%) | −28.0% / −29.1% |
+| two_rate point / box | 3950 → 2968 µs (−24.9%) / 3945 → 2953 µs (−25.1%) | −23.6% / −24.0% |
+| riccati point / box | −20.5% / −20.5% | −19.3% / −18.4% |
+| exponential point / box | −16.9% / −16.0% | −14.6% / −15.3% |
+| time_growth point / box | −13.4% / −13.9% | −11.3% / −11.9% |
+| constant point / box | +5.0% / +6.0% | +4.4% / +6.1% |
+| turnaround point / box | +3.5% / +3.8% | +3.2% / +2.9% |
+
+The long tier uses noise evolution and was run only at 2 iterations × 3
+samples. It moved −0.7% to −1.3%, with one +9.9% outlier (oscillator_long
+point reuse). Its cost lies outside the coefficients.
+
+`validate.py` accepted all twenty cases for both methods (independent
+rational analytic containment and width limits). Ten of the sixteen short
+records differ in low-order bits: the recurrence was wider in 28 lane
+widths, by at most 2.27e-11 relative. Point oscillator reuse now costs
+636 µs, against CAPD's 55.7 µs on 15 November.
+
+**Default.** `Formulas` stays the default. Switching changes exact outputs
+across the pinned qualification, so like the QR backoff schedule it is
+recorded as a tracked candidate for owner review.
+
+Checks: `cargo fmt`; Clippy with `-D warnings` for Hyperdynamics with no
+features and all features, and Hypersolve all-target/all-feature; a
+per-feature `cargo check --all-targets` of all 20 Hyperdynamics features
+(emulating `cargo hack --each-feature`, which is not installed locally);
+Hypersolve 1,610 all-target/all-feature tests; Hyperdynamics no-default,
+all-target/all-feature (192), release (192) and doc tests; rustdoc with
+`-D warnings` for both crates.
+
+Evidence: csgrs-evidence e5df9af38,
+`docs/evidence/2026-11-26-interval-ode-taylor-recurrence`.
+
+## 2026-11-26: recurrence coefficients and QR backoff become defaults
+
+On 26 November the owner said the API is intentionally fluid during
+build-out, a constraint-based search of the solution space, and that useful
+CAD/CAM/simulation workflows come first. With that guidance both tracked
+candidates became defaults:
+- `FlowTaylorCoefficients::default()` is `Recurrence`. Freshly prepared
+  programs use it, including those from the adaptive controller and QR
+  evolution.
+- `QrProposalPolicy::default()` is `Backoff { maximum_interval: 16 }`, the
+  interval measured in the perf atlas.
+
+Both alternatives remain. Options serialized without `proposals` still
+deserialize as `EveryWindow`, so stored runs replay unchanged.
+`docs/MIGRATIONS.md` records the change.
+
+Three tests were adjusted, none weakened:
+- `field_taylor_recurrence` now asserts the new default and selects both
+  methods explicitly.
+- The QR sensitivity cases in `flow_sensitivity`, which pin every window's
+  comparison to exercise each transition pattern, request `EveryWindow`
+  explicitly. The backoff test already covers sensitivity under deferral.
+- A diagnostic print in `qr_evolution` reads `choice()`, which deferred
+  windows support, instead of `comparison()`.
+
+No other Hyperdynamics expectation, including the `flow_noise` dispatch-count
+fixture, needed changing. The validated-dynamics README records that its
+Hyperdynamics runs now use recurrence coefficients.
+
+## 2026-11-26: memory and depth atlases
+
+The owner asked for memory atlases and evaluation-tree depth atlases
+comparable to the perf atlases, covering representations, operations and
+inputs across the stack, ideally at no production cost. They are a resource
+mode of the existing perf-atlas harness, so every crate atlas
+(`examples/perf_atlas.rs` in nine crates) produces them from its existing
+declarations:
+
+```sh
+scripts/perf-atlas/run.sh --resources [--counters] [--quick] [--crates "..."]
+```
+
+Each point records one warm call, after a discarded warm-up, on a fresh
+input:
+- **Heap** (memory atlas), from `perf_atlas::CountingAllocator`: allocations,
+  reallocations, bytes requested, peak live bytes, bytes retained by the
+  result, and residue (live bytes left after the result is dropped, meaning
+  caches on the input, global caches or leaks).
+- **Stack high-water mark** (depth atlas). The call runs on a private
+  1 GiB-reserved stack, entered through `psm::on_stack`, with a guard page,
+  reset with `MADV_DONTNEED` and read with `mincore`. Transparent huge pages
+  are disabled, and the reading is accurate to one page. Linux x86_64 and
+  aarch64 only.
+- **Result shape** (depth atlas): nodes, depth and largest stored scalar in
+  bits, from operations that return `Shaped::new(value, reader)`.
+  - Hyperreal reports `Real::representation_size` for arithmetic.
+  - Hypersolve reports flat-program size and longest path for compile,
+    replay, Jacobian, composition and Taylor coefficient programs, and Real
+    sizes for exact evaluation.
+- **Counters**, with `--counters`: per-call deltas of registered process
+  counters. Hyperreal registers its dispatch-trace event total, which links
+  this atlas to the existing path-tracing infrastructure.
+
+`render.py` writes one page per measure, with an index, using the existing
+charts, cliff and valley flags, heatmaps and tables. Zero values are drawn at
+the axis floor and printed as 0. The on-demand `perf-atlas` workflow gains a
+`resources` input; zizmor reports no findings.
+
+**Production cost: none.** All new code is in the unpublished `perf-atlas`
+dev crate and in atlas examples. Library builds are unchanged. The allocator
+is installed only in atlas binaries, and its counting stays dormant (one
+relaxed load per allocation) unless a resource run activates it, so timing
+atlases are essentially unaffected.
+
+**Checks.** `perf-atlas` tests cover heap peak and retained bytes, the memory
+ceiling, residue from a growing cache, stack growth with recursion (at least
+1 MiB for 1,024 frames of 1 KiB), shapes, counters and panics. They pass in
+debug and release, 8 of 8 repeated runs. Development exposed and fixed
+several measurement bugs:
+- 2 MiB-quantized depths from transparent huge pages;
+- a warm-up overflowing the ordinary 2 MiB test-thread stack;
+- the probe's own residency buffer counted inside the measured window;
+- signed live accounting across activation;
+- cross-test interference, because the counters are process-wide.
+
+A quick `--resources --counters` run of Hyperreal and Hyperlimit rendered 11
+measure pages. Examples:
+- stack 0.6–5.4 KiB per call;
+- 4–13 dispatch events per Hyperreal call;
+- a 656 KB residue on Hyperlimit's 512-point `insphere3` batch, showing
+  evidence cached on the input.
+
+A hypersolve program run shows the Taylor coefficient program for 1/(1−x)
+growing to 49,594 nodes, depth 165 and a 6.3 MB peak heap at order 16. That is
+the expression swell that the recurrence work removed from `taylor_model`.
+
+**Coverage.** All nine crates that have a perf atlas get memory and stack
+measures with no further code. Result shapes cover Hyperreal and Hypersolve so
+far. Crates without a perf atlas yet (hypermesh, hyperbrep, hyperpath,
+hypergraphics, hyperspatial, hypervoxel, hypersdf, hyperphysics,
+hypercircuit, hyperdrc and the csgrs root) need atlas declarations before
+either kind of atlas covers them.
+
+
+## 2026-11-27: atlases for every crate, and the first findings
+
+Every workspace crate now has a perf atlas, and so memory, stack and result
+shape atlases from the same declarations. The exceptions are `perf-atlas`
+itself, `csgrs-ffi` (a C ABI over the root crate) and `comparisons` (which
+needs the external exactCorelib oracle).
+
+**New atlases.** Fifteen crates gained an atlas:
+
+| Crate | Operations |
+| --- | --- |
+| hypermesh | 39 |
+| csgrs | 37 |
+| hyperbrep | 36 |
+| hyperdrc | 36 |
+| hypercircuit | 33 |
+| hyperpath | 33 |
+| hypervoxel | 22 |
+| hyperpack | 56 |
+| hypersdf | 16 |
+| hyperspatial | 16 |
+| hyperphysics | 16 |
+| hyperbrep-io | 15 |
+| hypergraphics | 13 |
+| hyperevolution | 12 |
+| hyperparts | 11 |
+
+**Result shapes.** The seven older atlases without result shapes now report
+them: interval endpoint bits, hyperlimit escalation stage, matrix entry bits,
+spline control points, Taylor orders and triangle counts.
+
+**Script and CI changes.**
+- `run.sh` lists all crates. It builds the root package from the top level
+  and builds nested hypervoxel from its own directory.
+- `run-examples.sh` only smoke-starts the root `perf_atlas` example (with a
+  filter that matches no operation). It does not run a full debug sweep.
+
+**First findings.** The quick runs were made on a loaded host, so the absolute
+times are indicative only. Targets they suggest:
+
+- **Hyperreal retention (fixed on `interned-seal`).** Interned small
+  rationals cached results, and through those results the whole history of a
+  computation. A 1024-step spring kept 3.8 MB alive after every value was
+  dropped. Sealed interned values cache nothing. See the ledger entry
+  "Sealed interned rationals".
+- **Exact trigonometric primitive coordinates dominate csgrs costs.**
+  - A plate with one 16-segment cylinder hole costs about 1000× a plate with
+    a square pocket (2.19 s against 2.2 ms).
+  - Sphere(6) ∪ cylinder(6) costs 60× the 4-segment version.
+  - In hypermesh, rotated boxes cost 60× axis-aligned ones.
+- **hyperbrep: union and difference cost 100–300× intersection.**
+  - Two 4-sided prisms take 1.2–2.2 s to union.
+  - Extrude, sweep and planar face grow quadratically in vertex count.
+  - The archive decoder's default limits reject a 1024-face archive that the
+    encoder wrote.
+- **hyperdrc:**
+  - A violation costs about 1000× a pass.
+  - `annular_ring` is O(n²).
+  - `paste_aperture_spacing` has no bounding-box prefilter.
+  - `solder_mask_expansion` grows about 4.5× per doubling when violating.
+- **hypersdf:**
+  - The gradient on left-deep CSG chains is quadratic.
+  - Queries recurse with 1.4–4.7 KiB of stack per level, so `Sdf::new`
+    overflows an 8 MiB stack at 4096 levels.
+- **hypervoxel:** voxelization visits every cell, with no octree pruning.
+  A 64-plane prism costs about 300 µs per cell.
+- **Exact state growth in simulation:**
+  - Rational transient steps grow the state about 30 bits per step in
+    hyperphysics and about 10× in cost per doubling in hypercircuit.
+  - Stiff circuits reach more than 2000 bits in 32 steps.
+- **Exponential or quadratic searches:**
+  - piecewise-linear DC search (11 devices take 1.6 s);
+  - event agenda with shuffled events;
+  - Skyline packing (about cubic);
+  - 3D corner and extreme point heuristics (ceiling at 128 parts).
+- **Earcut:** convex 2048 → 4096 vertices is a 500–870× cliff.
+- **Capability gaps the atlases exposed:**
+  - hyperpath trace clearance decides only axis-aligned pairs.
+  - hypercircuit `solve_exact` refuses sqrt-valued conductances.
+  - The MOSFET cascade DC fails.
+  - The KiCad schematic round trip fails on mesh netlists.
+  - `gyroid_solid` at 16³ returns an empty mesh, while 8³ does not.
+
+All 24 crates ran through `run.sh --quick --resources` in 84 minutes,
+including release builds. Evidence: csgrs-evidence f706cf45b,
+`docs/evidence/2026-11-27-resource-atlas-coverage`.
+
+## 2026-11-27: exact torus cell ranges (Phase 13, F-rep consumer)
+
+The Hypersdf atlas showed `classify_cell` never certifying a torus cell
+outside, at any gap. The torus field was bounded term by term, so the
+dependence of `(u + a + c)^2` and `4 R^2 u` on the same radial range was lost.
+This is a wrapping-control problem of the kind Phase 13 names.
+
+**Method.** The field is convex in the exact radial and axial ranges, so its
+exact range over a cell follows from at most three evaluations on a ring torus.
+Other tori take the corners and the edge stationary points, after the old
+bound when that already decides the sign.
+
+**Results.**
+- Near-surface outside cells: 0 of 11 certified before, 11 of 11 now, down to
+  a gap of 2^-40 in the new tests.
+- On the 16^3 atlas torus grid, boundary cells drop from 1,488 to 472 and 96
+  cells are certified inside (none before).
+- Classifying the whole grid costs 1.0x at 8^3, 1.13x at 16^3 and 1.2x at
+  24^3 (probe binaries built from base and change; atlas exact voxel
+  classification 1.2-1.4x).
+
+**Checks.** Hypersdf tests pass under default and all features, as do Clippy
+for both, `-D warnings` docs, and the root crate's `sdf` tests in release.
+
+## 2026-11-27: CAPD comparison on current main, and the long-tier cost
+
+The validated-dynamics comparison was rerun on main 8b9b84334: 20 iterations
+and 3 samples per case, and all 40 outcomes validated. CAPD 6.1.0 at
+`37057e58` was built without its Boost-dependent upstream tests (Boost is not
+installed on this host). These are reuse medians:
+
+| Case | Hyperdynamics | CAPD | Ratio |
+| --- | --- | --- | --- |
+| oscillator, point | 691 µs | 56 µs | 12.3× (21× on 15 November) |
+| constant, point | 298 µs | 36 µs | 8.2× |
+| riccati, point | 638 µs | 157 µs | 4.1× |
+| two_rate, point | 3.09 ms | 231 µs | 13.4× |
+| riccati_long, point | 16.4 ms | 352 µs | 47× |
+| oscillator_long, point | 701 ms | 912 µs | 769× |
+
+**Long-tier profile.** Temporary timers, since reverted, were placed in the
+affine-noise evolution and in `taylor_model`. One `oscillator_long`
+integration took about 660 ms:
+
+| Part | Share |
+| --- | --- |
+| order-1 `taylor_model` of the composed noise program (128 calls, about 4.5 ms each) | 89% |
+| `verify` | 1.3% (9 ms) |
+| native Picard search | 0.5% (3 ms) |
+| endpoint polynomial and composition | 0.2% |
+
+Inside `taylor_model`:
+- about 60% is the interval recurrence bounds, which reach order 2 for the
+  remainder over every noise column;
+- about 25% is `jacobian(..).enclose_regular`, the regularity evidence;
+- about 8% is the exact center recurrence.
+
+**Next target.** The composed noise program is a polynomial: the endpoint
+polynomial applied to affine inputs. So the regularity check proves no domain
+condition for it, and its second-order remainder is the largest cost. Two
+candidates:
+- derive the regularity evidence from the recurrence's first-order bounds;
+- use a cheaper remainder for polynomial programs, such as exact higher-order
+  coefficients and bounds on their monomials.
+
+Both change what each model records as evidence, so either needs an evidence
+review and width comparisons before adoption. Nothing is changed by this
+profile.
+
+**Sparse-zero trial (not retained).** Adding exact-zero fast paths to the
+interval recurrence's series addition, with budget charges kept the same:
+- the comparison adapter's preflight went from 29.4 s to 27.7 s, about 6%;
+- `scalar_work` counters changed (for example 3,837,301 to 3,837,181).
+
+Products already skip exact zeros. The remaining cost is products of genuinely
+nonzero coefficients: every noise column enters every state input, so the
+series are dense. Sparse bookkeeping is therefore not the lever for the long
+tier. The remainder strategy above is.
+
+## 2026-11-27: mean-value remainder for the long tier (opt-in)
+
+This acts on the long-tier profile above. Order-one Taylor models can now
+bound their remainder in mean-value form:
+
+```text
+f(x) - f(c) - J(c)(x - c) = (J(xi) - J(c))(x - c)
+```
+
+Here J(xi) lies in the regularity proof's Jacobian enclosure, so no
+second-order coefficients are bounded over the noise columns. The option is
+`TaylorRemainder::MeanValue` through `taylor_model_with`, and
+`FlowNoiseEvolutionOptions::remainder` for affine-noise evolution. The default
+stays `Lagrange`.
+
+**Comparison adapter**, long cases switched by a local edit that was not
+committed:
+
+| Case | Lagrange | MeanValue | Endpoint width |
+| --- | --- | --- | --- |
+| oscillator_long, point | 701 ms | 328 ms | identical (linear field) |
+| oscillator_long, box | 711 ms | 331 ms | identical |
+| riccati_long, point | 16.4 ms | 10.1 ms | +0.01% |
+| riccati_long, box | 20.1 ms | 11.6 ms | +0.14% |
+
+The whole preflight went from 29.1 s to 15.1 s. The oscillator gap to CAPD
+falls from about 770× to about 360×.
+
+**Tests.**
+- Hypersolve: sampled-point enclosure on a nonlinear two-output program, and
+  refusal at orders 0 and 2.
+- Hyperdynamics: a Riccati evolution under both forms contains the exact
+  solution 2/3, with the mean-value width at most twice the Lagrange width.
+
+**Next.** Survey widths on more nonlinear fields before changing the default.
+Then remove the remaining regularity cost by deriving it from the same
+Jacobian enclosure.
+
+**Nonlinear width survey.** This used a temporary release test, since deleted,
+covering five two-state fields to t = 2 with default noise options:
+- `MeanValue` was 2.9–3.6× faster on every field.
+- Endpoint widths grew by 0.1–1.4% from narrow initial boxes (2^-9 wide).
+- They grew by 20–25% for Van der Pol from a 16x wider box.
+
+The default therefore stays `Lagrange`. A width-aware choice is the next
+candidate: `MeanValue` when the noise domain is narrow.
+
+## 2026-11-27: Phase 14 preparation, docs.rs builds
+
+hypervoxel was the only published crate with optional features that did not
+document all of them on docs.rs. It now sets `all-features = true`, like the
+others. Its optional dependencies all have version requirements, so docs.rs
+can resolve them.
+
+A docs.rs-equivalent build of every published crate passes with
+`RUSTDOCFLAGS="-D warnings"`:
+- `cargo doc --locked --no-deps --workspace --exclude csgrs --all-features`;
+- the root crate with `--no-default-features` and its declared docs.rs feature
+  list.
+
+These need the owner: the coordinated release itself, version and publishing
+decisions, and the hardware-in-the-loop and representative application runs.
+
+## 2026-11-27: adaptive endpoint remainders become the noise default
+
+The owner chose automatic remainder selection. `TaylorRemainder::Adaptive`
+builds the mean-value remainder first. It keeps that remainder when, for every
+output, its width is at most 1/16 of the polynomial's own range. Otherwise it
+also bounds the omitted order-two terms and keeps the intersection. Both are
+valid enclosures of the same remainder over the whole domain, so the result is
+never wider than `Lagrange`. `TaylorRemainderTerm::kind` records each term's
+form.
+
+**Survey.** The same five fields to t = 2, release build:
+
+| Field | Lagrange | MeanValue | Adaptive | Adaptive width |
+| --- | --- | --- | --- | --- |
+| Van der Pol | 2,458 ms | 704 ms | 805 ms | +1.0–1.2% |
+| cubic pendulum | 1,134 ms | 359 ms | 409 ms | +0.1–0.2% |
+| Lotka-Volterra | 1,629 ms | 470 ms | 472 ms | +1.4% |
+| quadratic shear | 748 ms | 262 ms | 302 ms | +0.2–0.5% |
+| Van der Pol, 16x wider box | 1,942 ms | 567 ms | 2,022 ms | identical |
+
+`FlowNoiseEvolutionOptions::default()` now uses `Adaptive`. The
+validated-dynamics preflight takes 15.0 s instead of 29.1 s, and all 20
+records validate. The long-tier endpoints are unchanged except the
+`riccati_long` box (+0.14%). The migration is recorded in `docs/MIGRATIONS.md`.

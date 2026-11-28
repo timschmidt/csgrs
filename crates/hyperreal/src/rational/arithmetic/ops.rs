@@ -934,8 +934,11 @@ impl Rational {
     /// This is best-effort write-once retention with no returned success flag,
     /// replacement or relation validation. Bounded slots do not bound retained
     /// magnitude/graph bytes or allocation failures.
+    /// Each candidate owner must also pass the process-lifetime retention gate;
+    /// rejection skips that owner without replacing the arithmetic result.
     fn retain_product_pair(&self, other: &Self, result: &Self) {
         if !self.is_internally_unreduced()
+            && Self::may_retain(self, result)
             && self
                 .product_cache
                 .set(CachedRationalProduct {
@@ -947,6 +950,7 @@ impl Rational {
             return;
         }
         if !other.is_internally_unreduced()
+            && Self::may_retain(other, result)
             && other
                 .product_cache
                 .set(CachedRationalProduct {
@@ -1051,7 +1055,9 @@ impl Rational {
     /// The other operand is weakly keyed and the result strongly retained. The
     /// caller owns kind/direction correctness and acyclic ownership. False reports
     /// slot/publication ineligibility, not invalid arithmetic or exhaustion.
-    /// No equation verification or retained-byte limit is implemented here.
+    /// The process-lifetime retention gate runs before slot inspection and can
+    /// also decline the result. No equation verification or retained-byte limit
+    /// is implemented here.
     #[inline]
     fn retain_linear(
         owner: &Self,
@@ -1059,6 +1065,9 @@ impl Rational {
         kind: CachedRationalLinearKind,
         result: &Self,
     ) -> bool {
+        if !Self::may_retain(owner, result) {
+            return false;
+        }
         if let Some(cached) = owner.linear_cache.get() {
             let primary_placeholder = cached.primary.kind.is_primary_placeholder();
             // Avoid cloning the result and touching both Arc counters when
@@ -1345,7 +1354,14 @@ impl Rational {
     /// False reports occupancy/publication failure, without replacement or outer
     /// race retry. The caller must establish the negative relation and prevent
     /// strong ownership cycles; slot count is not a retained-byte budget.
+    /// Strong targets first pass the process-lifetime retention gate; a declined
+    /// target returns false before slot inspection. Weak targets bypass this gate.
     fn retain_negation_entry(&self, negation: CachedRationalUnary) -> bool {
+        if let CachedRationalUnary::Strong(negation) = &negation
+            && !Self::may_retain(self, negation)
+        {
+            return false;
+        }
         if let Some(cached) = self.linear_cache.get() {
             if cached.primary.kind.is_negation_placeholder() {
                 return false;

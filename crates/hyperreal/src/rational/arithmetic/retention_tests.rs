@@ -169,3 +169,97 @@ fn wide_values_and_replaced_operands_keep_independent_exact_answers() {
         assert_eq!(exact_reference(&actual), expected);
     }
 }
+
+/// `numerator · 2^80 / denominator`, wider than a machine word.
+fn wide(numerator: i64, denominator: u64) -> Rational {
+    &Rational::fraction(numerator, denominator).unwrap()
+        * &Rational::from_bigint(BigInt::from(1_u8) << 80_u32)
+}
+
+#[test]
+fn interned_constants_do_not_pin_results_computed_with_them() {
+    // Word-sized arithmetic results come from the interned pools, which live
+    // for the whole process (simulation states start out this small).
+    let pooled = |make: &dyn Fn() -> Rational| {
+        let (a, b) = (make(), make());
+        assert!(Arc::ptr_eq(&a.0, &b.0), "{a:?} is not interned");
+        a
+    };
+    let third = Rational::fraction(1, 3).unwrap();
+    let constants = [
+        pooled(&|| &Rational::fraction(3, 2).unwrap() * &Rational::new(2)),
+        pooled(&|| &Rational::fraction(-3, 2).unwrap() * &Rational::new(2)),
+        pooled(&|| &Rational::fraction(1, 128).unwrap() * &Rational::new(2)),
+        pooled(&|| &Rational::fraction(-5, 21).unwrap() * &(&third * &Rational::new(9))),
+        Rational::one(),
+        Rational::minus_one(),
+    ];
+    for constant in &constants {
+        let pooled = Arc::downgrade(&constant.0);
+        // Wider than a word, so the interned owner may not keep the results.
+        let value = wide(5_000_000_011, 1_000_000_007);
+        // Fill the value's own write-once slots, so later results can only be
+        // retained on the interned partner.
+        for partner in 0..3_i64 {
+            let partner = wide(17 + partner, 1_000_000_009);
+            let _ = &value * &partner;
+            let _ = &value + &partner;
+            let _ = &value - &partner;
+        }
+        let product = &value * constant;
+        let sum = &value + constant;
+        let difference = constant - &value;
+        let products = Arc::downgrade(&product.0);
+        let sums = Arc::downgrade(&sum.0);
+        let differences = Arc::downgrade(&difference.0);
+        assert_eq!(
+            exact_reference(&product),
+            exact_reference(&value) * exact_reference(constant)
+        );
+        drop((product, sum, difference, value));
+        assert!(
+            products.upgrade().is_none(),
+            "{constant:?} pinned a product"
+        );
+        assert!(sums.upgrade().is_none(), "{constant:?} pinned a sum");
+        assert!(
+            differences.upgrade().is_none(),
+            "{constant:?} pinned a difference"
+        );
+        assert!(pooled.upgrade().is_some());
+    }
+}
+
+#[test]
+fn small_results_kept_by_interned_constants_start_no_chain() {
+    let pooled = &Rational::fraction(3, 2).unwrap() * &Rational::new(2);
+    let again = &Rational::fraction(3, 2).unwrap() * &Rational::new(2);
+    assert!(Arc::ptr_eq(&pooled.0, &again.0), "3 is interned");
+    // A word-sized result that the interned value may keep, and so lives as
+    // long as the pool.
+    let small = Rational::fraction(1_000_000_007, 1_000_000_009).unwrap();
+    for partner in 0..3_i64 {
+        let partner = Rational::fraction(1_000_000_011 + partner, 1_000_000_013).unwrap();
+        let _ = &small * &partner;
+        let _ = &small + &partner;
+    }
+    let kept = &small * &pooled;
+    // Results computed from the kept value must not stay alive through it.
+    let value = wide(5_000_000_011, 1_000_000_007);
+    for partner in 0..3_i64 {
+        let partner = wide(17 + partner, 1_000_000_009);
+        let _ = &value * &partner;
+        let _ = &value + &partner;
+        let _ = &value - &partner;
+    }
+    let product = &value * &kept;
+    let sum = &value + &kept;
+    let products = Arc::downgrade(&product.0);
+    let sums = Arc::downgrade(&sum.0);
+    drop((product, sum, value, small, kept));
+    assert!(
+        products.upgrade().is_none(),
+        "a kept small result pinned a product"
+    );
+    assert!(sums.upgrade().is_none(), "a kept small result pinned a sum");
+}

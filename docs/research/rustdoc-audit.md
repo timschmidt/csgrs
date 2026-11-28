@@ -30,6 +30,75 @@ full workflow checks on 26 November 2026. Use focused documentation and formatti
 checks before committing and pushing; this exception does not change the standing
 repository rules for later sessions or authorize implementation edits.
 
+## Main integration and expanded repair scope (28 November 2026)
+
+The owner has now authorized merging main and repairing implementation defects,
+API naming and organization as well as completing the full public/private audit.
+The earlier docs-only restriction no longer describes the active goal. The
+session-specific waiver of full workflow checks remains; each implementation
+repair still needs its owning-layer acceptance witness and affected checks.
+
+Main revision 129f17824 is integrated with rustdoc revision cb11ce939. It brings
+115 changed files, including fourteen files also changed by this audit branch.
+Eleven content conflicts were resolved by retaining main's implementation changes
+and preserving/adapting audited descriptions. The ten overlapping Rust files have
+main-equivalent executable tokens, apart from optional trailing commas introduced
+by documented tuple fields. The other 101 incoming files are byte-identical to
+main. Shell conflict resolution retains main's resource/nested-workspace support;
+the renderer retains resource reports and the previously corrected timing-report
+claims. No implementation defect is claimed fixed by these conflict resolutions.
+
+Earlier whole-file records below are revision-specific. The complete incoming
+review queue is [rustdoc-integration-status.json](rustdoc-integration-status.json):
+all 115 current files require full current-source review, including new public,
+private, test, benchmark and generated APIs. Matching tokens, successful merging,
+compilation and focused tests do not discharge those review obligations. The
+existing audit remains incomplete across the repository. New atlas carriers,
+resource instrumentation and Taylor/ODE APIs must not inherit earlier coverage
+claims merely because their files merged without a conflict.
+
+Rational retention changes were read at their insertion points and consumers.
+Descriptions now account for protected cache admission, the reduced packed
+exponent field (bits 8–29, maximum 2^22-2), and promotion before slot installation.
+The new may_retain function does not inspect existing descendants or establish a
+total graph-memory bound. Whether promoting an already-populated small result can
+pin an old unprotected graph remains a newly identified review question, not yet
+a reproduced defect. This question is tracked separately from confirmed failures.
+
+Focused integration evidence in /tmp/csgrs-main-merge-audit includes:
+
+- All-feature compilation of the four overlapping atlas examples: hyperreal,
+  hyperlattice, hyperlattice-interval and hyperlimit.
+- Four perf-atlas unit/integration tests; its allocator example doctest remains
+  ignored. Sixteen rational retention tests pass with original assertions.
+- Four straight-skeleton radical tests, three exact torus enclosure tests,
+  twenty Taylor model/recurrence/mean-value/ODE tests, and fifty-eight flow,
+  sensitivity, witness and QR-evolution tests pass.
+- The changed warm high-degree curve dispatch fixture is separately exercised;
+  main intentionally changed the exact temporary-rational count from 2567 to
+  2569 after rejecting two retained multi-word products. This is an imported
+  cache-policy change, not a claim of identical pre-merge dispatch behavior.
+- Warnings-denied all-feature private docs build for hyperreal, hyperlattice,
+  hyperlimit, hyperlattice-interval and perf-atlas. This is build validation,
+  not complete item-description/render coverage for the new APIs.
+- Python syntax and shell syntax checks, a timing renderer fixture, and eleven
+  resource-measure pages plus their index pass. Existing audited timing semantics
+  remain in report text; resource output is exercised independently.
+- cargo fmt --all -- --check passes. zizmor --pedantic --strict-collection .
+  reports no findings for the merged workflows. Hosted atlas publication was
+  inspected but not executed; no full-workspace CI or performance run is claimed.
+
+Four prior scalar defects reproduce on the merged sources: the warmed ln(5)/ln(10)
+quotient returns the stale numerator primitive view despite an exact interval
+inside (0,1); compact line parameter 2^-200 panics while the wide carrier succeeds;
+two admitted pi-exponent -32768 representations panic on three reciprocal routes;
+and sin_pi(1/(2^62+1)) normal-form recognition overflows in the checked build.
+These are failure-characterization probes, not successful acceptance fixtures.
+The earlier unchecked incorrect-zero cyclotomic result has not yet been rerun
+on this merged source. Repair and fresh regression evidence remain required.
+The JSON queue tracks these priorities without claiming it is an exhaustive
+inventory of every open issue in this ledger.
+
 ## Reviewed Rust files
 
 | File | Review and change | Remaining validation |

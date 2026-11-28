@@ -18,6 +18,28 @@ pub struct TaylorRequest {
     /// Outward grid for native enclosure operations, not a final-width bound.
     pub precision: i32,
 }
+/// How a Taylor model bounds what its polynomial omits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum TaylorRemainder {
+    /// Order n+1 coefficients bounded over the whole domain (the integral form
+    /// of the remainder): one term per omitted monomial.
+    #[default]
+    Lagrange,
+    /// Mean-value form, for order-one models only: the deviation of each
+    /// regular Jacobian entry over the domain from its exact value at the
+    /// center, times the shift of its variable. It reuses the regularity
+    /// proof's Jacobian enclosure, so no second-order coefficients are
+    /// bounded. It is also of second order in the domain width, usually with
+    /// a larger constant.
+    MeanValue,
+    /// Mean-value form when, for every output, its width is at most 1/16 of
+    /// the polynomial's range over the domain. Otherwise the order n+1 terms
+    /// are also bounded and the remainder is the intersection of both forms,
+    /// so it is never wider than `Lagrange`. Models of order other than one
+    /// use `Lagrange`.
+    Adaptive,
+}
 /// One exact coefficient of the centered polynomial.
 #[derive(Clone, Debug)]
 pub struct TaylorTerm {
@@ -38,11 +60,19 @@ impl TaylorTerm {
 #[derive(Clone, Debug)]
 pub struct TaylorRemainderTerm {
     request: usize,
+    kind: TaylorRemainder,
     bound: DyadicInterval,
     monomial: Option<DyadicInterval>,
     contribution: DyadicInterval,
 }
 impl TaylorRemainderTerm {
+    /// Which remainder form this term belongs to: `Lagrange` (an omitted
+    /// order n+1 coefficient) or `MeanValue` (a first-order Jacobian entry's
+    /// deviation). An adaptive model may hold both; its remainder is then the
+    /// intersection of the two sums.
+    pub fn kind(&self) -> TaylorRemainder {
+        self.kind
+    }
     /// Index in the model's coefficient-program requests.
     pub fn request_index(&self) -> usize {
         self.request
@@ -78,7 +108,7 @@ impl TaylorRemainderTerm {
 pub struct TaylorModel {
     source: ExpressionProgram,
     request: TaylorRequest,
-    program: CoefficientProgram,
+    requests: Arc<[CoefficientRequest]>,
     regularity: Option<RegularJacobianEnclosure>,
     terms: Vec<TaylorTerm>,
     remainder_terms: Vec<TaylorRemainderTerm>,
@@ -96,9 +126,20 @@ impl TaylorModel {
     pub fn request(&self) -> &TaylorRequest {
         &self.request
     }
-    /// Generated source-bound normalized partials; regenerate this association for replay.
-    pub fn coefficient_program(&self) -> &CoefficientProgram {
-        &self.program
+    /// Requested normalized partials (output and sparse powers), in term order.
+    pub fn coefficient_requests(&self) -> &[CoefficientRequest] {
+        &self.requests
+    }
+    /// Generate the source-bound partial formulas of these requests.
+    ///
+    /// Construction uses Taylor-mode recurrences and generates these formulas
+    /// only when a recurrence is unavailable, so they are not retained. This
+    /// replays `ExpressionProgram::coefficients` on the original source.
+    pub fn coefficient_program(
+        &self,
+        graph: &mut ExpressionBudget,
+    ) -> Result<CoefficientProgram, TaylorError> {
+        self.source.coefficients(&self.requests, graph)
     }
     /// Original regularity/derivative evidence; the exhaustive grammar check supplies analyticity.
     pub fn regularity(&self) -> Option<&RegularJacobianEnclosure> {
@@ -182,7 +223,7 @@ impl TaylorModel {
             graph.charge(1)?;
             let coefficient =
                 DyadicInterval::from_real(&term.coefficient, self.request.precision, arithmetic)?;
-            let request = &self.program.requests()[term.request];
+            let request = &self.requests[term.request];
             let (_, contribution) = contribution(
                 request,
                 &coefficient,
@@ -229,7 +270,28 @@ impl ExpressionProgram {
         graph: &mut ExpressionBudget,
         arithmetic: &mut DyadicBudget,
     ) -> Result<TaylorModel, TaylorError> {
+        self.taylor_model_with(request, TaylorRemainder::Lagrange, graph, arithmetic)
+    }
+
+    /// [`Self::taylor_model`] with a chosen remainder form.
+    ///
+    /// With [`TaylorRemainder::MeanValue`] each remainder term is keyed by the
+    /// first-order request whose Jacobian entry it bounds; its `bound` is that
+    /// entry's deviation from the center coefficient over the domain.
+    pub fn taylor_model_with(
+        &self,
+        request: TaylorRequest,
+        remainder_form: TaylorRemainder,
+        graph: &mut ExpressionBudget,
+        arithmetic: &mut DyadicBudget,
+    ) -> Result<TaylorModel, TaylorError> {
         graph.charge(0)?;
+        let mean_value = remainder_form == TaylorRemainder::MeanValue;
+        if mean_value && request.order != 1 {
+            return Err(TaylorError::RemainderOrder {
+                order: request.order,
+            });
+        }
         let source = self.definition();
         let dimensions = source.variables.len();
         let outputs = source.outputs.len();
@@ -263,7 +325,7 @@ impl ExpressionProgram {
             )?;
             let model = TaylorModel {
                 source: self.clone(),
-                program: self.coefficients(&[], graph)?,
+                requests: Arc::from([]),
                 request,
                 regularity: None,
                 terms: Vec::new(),
@@ -338,7 +400,8 @@ impl ExpressionProgram {
             graph,
             arithmetic,
         )?;
-        let program = self.coefficients(&requests, graph)?;
+        // The generated formulas are built only if a recurrence is unavailable.
+        let mut program = None;
         let mut center = Vec::new();
         for value in &request.center {
             graph.charge(1)?;
@@ -347,7 +410,26 @@ impl ExpressionProgram {
                 rational.lower().expect("singleton center").clone(),
             ));
         }
-        let exact = program.program().eval_real(&center, graph)?;
+        // Exact Taylor-mode recurrences at the center avoid evaluating the
+        // swollen generated formulas; those formulas remain the authority
+        // whenever an exact scalar operation is refused.
+        let exact_degree = if variables.is_empty() {
+            0
+        } else {
+            request.order
+        };
+        let (exact, mut formulas) =
+            match recurrence::exact(self, &variables, &center, exact_degree, graph)? {
+                Some(exact) => (Some(exact), Vec::new().into_iter()),
+                None => {
+                    let mut values = formulas_for(&mut program, self, &requests, graph)?
+                        .program()
+                        .eval_real(&center, graph)?;
+                    // Original outputs precede the requested coefficients.
+                    values.drain(..outputs);
+                    (None, values.into_iter())
+                }
+            };
         // Without variables the order is irrelevant and may be usize::MAX.
         let last = if variables.is_empty() {
             0
@@ -360,37 +442,52 @@ impl ExpressionProgram {
         // Interval Taylor-mode recurrences avoid the expression swell of
         // repeatedly differentiated partial formulas. Natural evaluation of
         // those formulas remains the bound when a recurrence is unavailable.
-        let partials =
-            match recurrence::bounds(self, &variables, &request, last, graph, arithmetic)? {
-                Some(recurrence) => Partials::Recurrence(recurrence),
-                None => Partials::Natural(program.program().eval_dyadic(
-                    &request.domain,
-                    request.precision,
-                    graph,
-                    arithmetic,
-                )?),
-            };
         let shifts = shifts(&request.domain, &request.center, graph, arithmetic)?;
         graph.check_entries(&[requests.len(), powers, outputs])?;
         graph.charge(outputs)?;
-        let mut remainder = vec![zero()?; outputs];
         let mut terms = Vec::new();
-        let mut remainder_terms = Vec::new();
-        for (index, (coefficient, degree)) in
-            exact.into_iter().skip(outputs).zip(degrees).enumerate()
-        {
+        let mut omitted = Vec::new();
+        for (index, degree) in degrees.into_iter().enumerate() {
             graph.charge(1)?;
+            let formula = formulas.next();
             if degree <= request.order {
+                let coefficient = match &exact {
+                    Some(exact) => exact.coefficient(&requests[index]).clone(),
+                    None => formula.expect("one generated value per request"),
+                };
                 terms.push(TaylorTerm {
                     request: index,
                     coefficient,
                 });
             } else {
-                let spec = &requests[index];
-                let bound = match &partials {
-                    Partials::Recurrence(recurrence) => recurrence.coefficient(spec).clone(),
-                    Partials::Natural(bounds) => bounds[outputs + index].clone(),
+                omitted.push(index);
+            }
+        }
+        let mut remainder_terms = Vec::new();
+        let mut remainder = vec![zero()?; outputs];
+        let first_order = request.order == 1 && !variables.is_empty();
+        let mut lagrange = remainder_form == TaylorRemainder::Lagrange
+            || (remainder_form == TaylorRemainder::Adaptive && !first_order);
+        if !lagrange {
+            // f(x) - f(c) - J(c)(x - c) = (J(xi) - J(c))(x - c) for some xi
+            // on the segment, and J(xi) lies in the regular Jacobian enclosure.
+            for term in &terms {
+                graph.charge(1)?;
+                let spec = &requests[term.request];
+                let [(variable, 1)] = spec.powers[..] else {
+                    continue;
                 };
+                let column = variables
+                    .iter()
+                    .position(|&v| v == variable)
+                    .expect("first-order request of a used variable");
+                let entry = outputs
+                    .checked_mul(column + 1)
+                    .and_then(|v| v.checked_add(spec.output))
+                    .ok_or(ExpressionError::SizeExhausted)?;
+                let center =
+                    DyadicInterval::from_real(&term.coefficient, request.precision, arithmetic)?;
+                let bound = regularity.values()[entry].sub(&center, arithmetic)?;
                 let (monomial, contribution) = contribution(
                     spec,
                     &bound,
@@ -402,7 +499,8 @@ impl ExpressionProgram {
                 )?;
                 remainder[spec.output] = remainder[spec.output].add(&contribution, arithmetic)?;
                 remainder_terms.push(TaylorRemainderTerm {
-                    request: index,
+                    request: term.request,
+                    kind: TaylorRemainder::MeanValue,
                     bound,
                     monomial,
                     contribution,
@@ -412,7 +510,7 @@ impl ExpressionProgram {
         let mut model = TaylorModel {
             source: self.clone(),
             request,
-            program,
+            requests: requests.into(),
             regularity: Some(regularity),
             terms,
             remainder_terms,
@@ -421,15 +519,186 @@ impl ExpressionProgram {
             image: Vec::new(),
             empty: false,
         };
-        (model.polynomial_image, model.image) =
-            model.evaluate_on(&model.request.domain, graph, arithmetic)?;
+        if !lagrange {
+            (model.polynomial_image, model.image) =
+                model.evaluate_on(&model.request.domain, graph, arithmetic)?;
+            if remainder_form == TaylorRemainder::Adaptive {
+                // Keep the mean-value form only where it is negligible next to
+                // the polynomial's own range; otherwise also bound the omitted
+                // terms and keep the intersection of both valid remainders.
+                for (rest, range) in model.remainder.iter().zip(&model.polynomial_image) {
+                    graph.charge(1)?;
+                    let sixteen = DyadicInterval::point(16.into(), 0)?;
+                    let scaled = rest.width(arithmetic)?.mul(&sixteen, arithmetic)?;
+                    let allowed = zero()?.hull(&range.width(arithmetic)?, arithmetic)?;
+                    if !scaled.subset_of(&allowed, arithmetic)? {
+                        lagrange = true;
+                    }
+                }
+            }
+        }
+        if lagrange {
+            // Interval Taylor-mode recurrences avoid the expression swell of
+            // repeatedly differentiated partial formulas. Natural evaluation of
+            // those formulas remains the bound when a recurrence is unavailable.
+            let partials = match recurrence::bounds(
+                self,
+                &variables,
+                &model.request,
+                last,
+                graph,
+                arithmetic,
+            )? {
+                Some(recurrence) => Partials::Recurrence(recurrence),
+                None => Partials::Natural(
+                    formulas_for(&mut program, self, &model.requests, graph)?
+                        .program()
+                        .eval_dyadic(
+                            &model.request.domain,
+                            model.request.precision,
+                            graph,
+                            arithmetic,
+                        )?,
+                ),
+            };
+            let mut lagrange_remainder = vec![zero()?; outputs];
+            for &index in &omitted {
+                graph.charge(1)?;
+                let spec = &model.requests[index];
+                let bound = match &partials {
+                    Partials::Recurrence(recurrence) => recurrence.coefficient(spec).clone(),
+                    Partials::Natural(bounds) => bounds[outputs + index].clone(),
+                };
+                let (monomial, contribution) = contribution(
+                    spec,
+                    &bound,
+                    &shifts,
+                    source,
+                    model.request.precision,
+                    graph,
+                    arithmetic,
+                )?;
+                lagrange_remainder[spec.output] =
+                    lagrange_remainder[spec.output].add(&contribution, arithmetic)?;
+                model.remainder_terms.push(TaylorRemainderTerm {
+                    request: index,
+                    kind: TaylorRemainder::Lagrange,
+                    bound,
+                    monomial,
+                    contribution,
+                });
+            }
+            model.remainder = if model
+                .remainder_terms
+                .iter()
+                .any(|t| t.kind == TaylorRemainder::MeanValue)
+            {
+                // Both forms enclose the same remainder over the whole domain.
+                let mut both = Vec::new();
+                for (output, (mean, integral)) in
+                    model.remainder.iter().zip(&lagrange_remainder).enumerate()
+                {
+                    graph.charge(1)?;
+                    let meet = mean.intersection(integral, arithmetic)?;
+                    if meet.is_empty() {
+                        return Err(TaylorError::InconsistentEnclosure { output });
+                    }
+                    both.push(meet);
+                }
+                both
+            } else {
+                lagrange_remainder
+            };
+            (model.polynomial_image, model.image) =
+                model.evaluate_on(&model.request.domain, graph, arithmetic)?;
+        }
         graph.charge(0)?;
         Ok(model)
     }
 }
+/// How one binding slot of an ODE right-hand side is fed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OdeBinding {
+    /// The independent time variable.
+    Time,
+    /// State lane `j` of `x' = f(t, x)`.
+    State(usize),
+}
+impl ExpressionProgram {
+    /// Taylor-mode coefficients of solutions of `x' = f(t, x)` over boxes.
+    ///
+    /// Output `j` of this program is `f_j`; `bindings[i]` feeds binding slot `i`.
+    /// The result `x[j][k]`, for `k` in `0..=degree`, encloses `x_j^(k)(tau)/k!`
+    /// for every solution with `tau` in `start` and `x(tau)` in `initial`
+    /// (`x[j][0]` is `initial[j]`). Each degree comes from the univariate
+    /// Taylor-mode recurrence `x_(k+1) = [f(t, x)]_k / (k + 1)` of the same
+    /// per-primitive recurrences as `taylor_model`, so no Lie-derivative formulas
+    /// are generated. Degree zero of every primitive is its certified image,
+    /// which enforces its guard over the boxes. This bounds derivative values;
+    /// it does not prove that a solution exists or that `f` is analytic there.
+    /// `None` when a recurrence is unavailable (a guard or zero divisor met on
+    /// the boxes, or an empty box); resource limits are reported as errors.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ode_taylor_coefficients(
+        &self,
+        bindings: &[OdeBinding],
+        start: &DyadicInterval,
+        initial: &[DyadicInterval],
+        degree: usize,
+        precision: i32,
+        graph: &mut ExpressionBudget,
+        arithmetic: &mut DyadicBudget,
+    ) -> Result<Option<Vec<Vec<DyadicInterval>>>, TaylorError> {
+        graph.charge(0)?;
+        let source = self.definition();
+        if bindings.len() != source.variables.len() {
+            return Err(ExpressionError::BindingCount {
+                expected: source.variables.len(),
+                actual: bindings.len(),
+            }
+            .into());
+        }
+        let shape = |lane| TaylorError::OdeShape {
+            outputs: source.outputs.len(),
+            state: initial.len(),
+            lane,
+        };
+        if source.outputs.len() != initial.len() {
+            return Err(shape(None));
+        }
+        graph.check_entries(&[bindings.len(), initial.len()])?;
+        let mut slots = Vec::new();
+        for binding in bindings {
+            graph.charge(1)?;
+            slots.push(match *binding {
+                OdeBinding::Time => None,
+                OdeBinding::State(lane) if lane < initial.len() => Some(lane),
+                OdeBinding::State(lane) => return Err(shape(Some(lane))),
+            });
+        }
+        if start.is_empty() || initial.iter().any(DyadicInterval::is_empty) {
+            return Ok(None);
+        }
+        recurrence::ode(
+            self, &slots, start, initial, degree, precision, graph, arithmetic,
+        )
+    }
+}
+// Generate the requested partial formulas once, on first use.
+fn formulas_for<'a>(
+    program: &'a mut Option<CoefficientProgram>,
+    source: &ExpressionProgram,
+    requests: &[CoefficientRequest],
+    graph: &mut ExpressionBudget,
+) -> Result<&'a CoefficientProgram, TaylorError> {
+    if program.is_none() {
+        *program = Some(source.coefficients(requests, graph)?);
+    }
+    Ok(program.as_ref().expect("generated above"))
+}
 // Enclosures of the degree-(n+1) normalized partials on the whole domain.
 enum Partials {
-    Recurrence(recurrence::Bounds),
+    Recurrence(recurrence::Bounds<DyadicInterval>),
     // Natural evaluation of every coefficient-program output, originals first.
     Natural(Vec<DyadicInterval>),
 }

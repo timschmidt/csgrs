@@ -27,6 +27,23 @@ impl Rational {
         }))
     }
 
+    /// Allocate raw exact parts with empty caches and protected retention enabled.
+    ///
+    /// Pool initializers retain this payload for the process lifetime. The caller
+    /// must supply reduced parts, a positive denominator and a consistent sign;
+    /// this allocator does not validate, reduce or install the value in a pool.
+    /// Strong cache insertions subsequently use [`Rational::may_retain`].
+    fn interned(sign: Sign, numerator: BigUint, denominator: BigUint) -> Self {
+        Self(Arc::new(RationalData {
+            sign,
+            numerator,
+            denominator,
+            product_cache: OnceLock::new(),
+            linear_cache: CompactOnceBox::new(),
+            retained_facts: std::sync::atomic::AtomicU32::new(RETAINED_INTERNED),
+        }))
+    }
+
     /// Allocate exact parts with the explicit internal-unreduced marker.
     ///
     /// The caller supplies a nonzero denominator and a sign consistent with the
@@ -178,7 +195,14 @@ impl Rational {
     /// does not validate reciprocity or ownership-cycle freedom. A strong target
     /// must not own a path back to this owner. Allocation and strong result
     /// retention are not governed by a byte budget.
+    /// Strong entries first pass the process-lifetime retention gate; rejection
+    /// returns false before inspecting slots. Weak entries do not need that gate.
     fn retain_inverse_entry(&self, inverse: CachedRationalUnary) -> bool {
+        if let CachedRationalUnary::Strong(inverse) = &inverse
+            && !Self::may_retain(self, inverse)
+        {
+            return false;
+        }
         if let Some(cached) = self.linear_cache.get() {
             if cached.primary.kind.is_inverse_placeholder() {
                 return false;
@@ -300,7 +324,7 @@ impl Rational {
             NoSign => return Some(Self::zero()),
         };
         let value = values.get(index)?.get_or_init(|| {
-            Self::from_parts_raw(
+            Self::interned(
                 sign,
                 BigUint::from((index + 2) as u8),
                 BigUint::one(),
@@ -336,7 +360,7 @@ impl Rational {
             NoSign => return Some(Self::zero()),
         };
         let value = values.get(index)?.get_or_init(|| {
-            Self::from_parts_raw(
+            Self::interned(
                 sign,
                 BigUint::from(magnitude),
                 BigUint::from(denominator),
@@ -375,7 +399,7 @@ impl Rational {
             NoSign => return Some(Self::zero()),
         };
         let value = values[index].get_or_init(|| {
-            Self::from_parts_raw(
+            Self::interned(
                 sign,
                 BigUint::from(magnitude),
                 BigUint::from(denominator),
