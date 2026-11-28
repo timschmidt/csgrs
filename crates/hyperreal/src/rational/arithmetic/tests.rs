@@ -9,6 +9,61 @@ mod tests {
     use super::*;
     use std::mem::size_of;
 
+    /// Zero and one remain cheap exact values even when the retained determinant
+    /// has a denominator exponent beyond i32. No enormous shifted integer is needed
+    /// to materialize zero or equal numerator/denominator words.
+    #[test]
+    fn compact_line_parameter_zero_avoids_irrelevant_shift_limits() {
+        let zero = DyadicWord {
+            sign: NoSign,
+            magnitude: 0,
+            denominator_shift: 0,
+        };
+        let tiny = DyadicWord {
+            sign: Plus,
+            magnitude: 1,
+            denominator_shift: u64::MAX,
+        };
+        let parameters = ExactDyadicLineParameters2::from_words([zero, tiny], tiny);
+        assert_eq!(parameters.materialize_parameter(0), Rational::zero());
+        assert_eq!(parameters.materialize_parameter(1), Rational::one());
+    }
+
+    /// Materializing an eligible compact quotient must keep the original native
+    /// value and complete dispatch report, including exactly one recorded GCD.
+    /// The fallback must not eagerly allocate or reduce a second rational result.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn compact_line_parameter_keeps_native_dispatch() {
+        for magnitude in [0, 3, (1_u128 << 120) + 1] {
+            let numerator = DyadicWord {
+                sign: if magnitude == 0 { NoSign } else { Minus },
+                magnitude,
+                denominator_shift: 0,
+            };
+            let denominator = DyadicWord {
+                sign: Plus,
+                magnitude: 5,
+                denominator_shift: 0,
+            };
+            let parameters = ExactDyadicLineParameters2::from_words([numerator; 2], denominator);
+            crate::dispatch_trace::reset();
+            let expected = crate::dispatch_trace::with_recording(|| {
+                Rational::quotient_dyadic_words(numerator, denominator)
+                    .unwrap()
+                    .0
+            });
+            let expected_trace = crate::dispatch_trace::take_trace();
+            crate::dispatch_trace::reset();
+            let actual =
+                crate::dispatch_trace::with_recording(|| parameters.materialize_parameter(0));
+            let actual_trace = crate::dispatch_trace::take_trace();
+            assert_eq!(actual, expected);
+            assert_eq!(actual_trace.rational.gcds, 1);
+            assert_eq!(actual_trace, expected_trace);
+        }
+    }
+
     /// Check that borrowed raw parts retain their identity before and after canonical observation.
     ///
     /// For both signs, stores 6f/4f with f = 2^8192 + 7, checks pointers to the

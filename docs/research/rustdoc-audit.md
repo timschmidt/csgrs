@@ -98,7 +98,9 @@ The unchecked incorrect-zero result was subsequently reproduced on f08b2e008.
 The logarithm cache and cyclotomic order defects now have implementation repairs
 and permanent regressions; the repair sections below record their evidence.
 The minimum-exponent reciprocal now also has a repair and permanent regression
-chain, described below. The compact parameter repair remains required.
+chain, described below. The compact parameter repair now also has permanent
+regressions and local/downstream validation. These four repairs do not close the
+remaining implementation findings or repository-wide review obligations.
 The JSON queue tracks these priorities without claiming it is an exhaustive
 inventory of every open issue in this ledger.
 
@@ -108,7 +110,7 @@ inventory of every open issue in this ledger.
 | --- | --- | --- |
 | `crates/hyperreal/src/real/arithmetic/linear_algebra.rs` (partial) | All 3027 baseline lines read for context; this batch documents only the filter/query carriers and private interval helper at baseline lines 1–893: 104 authored declarations. | Both private-doc modes render every description and expose thirteen previously hidden public carriers. Remaining Real methods/helpers and generated attached-doc coverage stay open; no whole-file completion credit. See retained linear-filter audit. |
 | `crates/hyperreal/src/real/mod.rs`, `real/arithmetic.rs`, `real/immediate_equality_tests.rs` | Every baseline line reviewed (29/41/56); seven descriptions explain module authority/visibility, include assembly, test gates and both independent equality witnesses. | Both private-doc modes and scratch test-body rendering pass; four local and one downstream test executions pass; executable tokens, gates and assertions unchanged. Included descendants/generated tables remain separately in scope. See Real module-boundary audit. |
-| `crates/hyperreal/src/real/arithmetic/facts.rs` | All 1829 baseline lines reviewed; 82 descriptions cover scalar facts, prepared arithmetic, certificates/enclosures and line-carrier adapters. Sixteen existing public methods become visible in Rustdoc. | Both private-doc modes render all descriptions; 57 focused/downstream test and doctest executions pass; public outputs/serialization/traces match baseline. Compact parameter gap remains open. Cyclotomic overflow was subsequently repaired with permanent private/public/downstream regressions, including unchecked builds. See scalar-facts audit and cyclotomic repair. |
+| `crates/hyperreal/src/real/arithmetic/facts.rs` | All 1829 baseline lines reviewed; 82 descriptions cover scalar facts, prepared arithmetic, certificates/enclosures and line-carrier adapters. Sixteen existing public methods become visible in Rustdoc. | Both private-doc modes render all descriptions; 57 focused/downstream test and doctest executions pass; public outputs/serialization/traces match baseline. Compact parameter and cyclotomic overflow gaps were subsequently repaired with permanent private/public/downstream regressions. See scalar-facts audit and the dedicated repair records. |
 | `crates/hyperreal/src/real/arithmetic/mul_div.rs` | All 924 baseline lines reviewed; 43 descriptions cover product/quotient operators, assignments, outputs and rational-prefix iterator reduction. | Both private-doc modes and nineteen tests pass; probe outputs/serialization/traces match baseline. Log10 quotient cache defect subsequently fixed with a permanent regression; reciprocal boundary subsequently fixed with composition/replay regressions; adapter panics remain open. See multiplication/division/product audit and reciprocal repair. |
 | `crates/hyperreal/src/real/arithmetic/add_sub.rs` | All 604 baseline lines reviewed; 61 descriptions cover helpers, arithmetic/assignment traits, outputs, averaging, adaptive sums and root-product preconditions. | Both private-doc modes render all descriptions; nineteen focused/downstream tests pass and probe results/serialization/dispatch counts match baseline. Forty-two nonfinite-float panics characterize an existing P6 gap. See addition/subtraction/sum audit. |
 | `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 was subsequently repaired across inverse/division routes, subsequent exact multiplication and native replay; see reciprocal/trig audit and reciprocal repair. |
@@ -134,7 +136,7 @@ inventory of every open issue in this ledger.
 | `crates/hyperreal/src/rational/mod.rs` | Entire module facade reviewed; documented shared arithmetic authority, child-module roles, value identity and failure/resource boundaries. | Both-mode private docs and compiled README/consumer examples pass; four facade blocks and the corrected parse anchor render. All 21 rational Rust sources map to whole-file records; generated Serde gaps remain. See rational source-guide batch. |
 | `crates/hyperreal/src/rational/convert.rs` | Entire primitive conversion file reviewed; 38 authored blocks document exact float ingress, checked integer egress, private helpers, tests and all local macro expansions. | Both-mode private docs, focused tests, doctest, eight Real consumers and independent finite probes pass. All 50 generated integer items render within their concrete impls; 77/78 total applicable descriptions verified. See primitive-conversion batch. |
 | `crates/hyperreal/src/rational/arithmetic/tests.rs` | Entire authored file reviewed across twelve contiguous batches; all 249 declarations documented, including local helpers, tuple fields and a local constant. | Both-mode private docs and focused batch tests pass. Cumulative inventories match the final source; 224 minimal-feature and 249 all-feature supplemental descriptions verified. Executable tokens match the original pre-audit file. See comparison-fixture reconciliation for scope and retained limits. |
-| `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs` | Entire authored carrier, reduction, construction and dispatch implementation reviewed across eight batches; all 256 declarations documented, including fields and function-local items. | Both-mode private docs and focused tests pass; 246 ordinary and ten supplemental descriptions render. Whole-file executable tokens agree with the pre-audit revision except eleven removed hiding attributes. Generated-API review remains separate. See aggregate-dispatch reconciliation. |
+| `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs` | Entire authored carrier, reduction, construction and dispatch implementation reviewed across eight batches; all 256 declarations documented, including fields and function-local items. | Both-mode private docs and focused tests pass; 246 ordinary and ten supplemental descriptions render. Whole-file executable tokens agree with the pre-audit revision except eleven removed hiding attributes. A subsequent compact-parameter materialization repair has its own evidence below; earlier executable-token comparisons are revision-specific. Generated-API review remains separate. See aggregate-dispatch reconciliation. |
 | `crates/hyperreal/src/rational/arithmetic/ops.rs` | Entire exact operator, integer shortcut, mean, retention and balanced-product implementation reviewed; all 48 functions, 17 impls, ten associated outputs and chunk constant documented. | Both-mode private docs and focused tests pass; all 76 descriptions render, 1,215 records match before/after and independent expectations pass. See rational-operator batch. |
 | `crates/hyperreal/src/rational/arithmetic/queries_conversion.rs` | Entire exact query/scaling/rounding/enclosure/fact implementation reviewed; all 53 functions, impl role and local constant documented. | Both-mode private docs, six doctests, focused conversions/filters and independent exact probes pass; 54 ordinary descriptions plus one supplemental local constant checked. See rational-query/conversion batch. |
 | `crates/hyperreal/src/rational/arithmetic/squares_powers.rs` | Entire root, partial-factor extraction, power recognition, retained reduction and exponentiation implementation reviewed; all 22 functions and five constants documented. | Both-mode private docs/focused tests and three doctests pass; 28 descriptions render, exact independent probes pass and outputs/traces remain unchanged. See rational-roots/powers batch. |
@@ -29641,6 +29643,69 @@ The feature tradeoff ledger records the representation change and measurement
 limits. Evidence, baseline sources, unsuccessful intermediate checks, command logs,
 rendered fixture pages and the final inventory are retained under
 /tmp/csgrs-reciprocal-exponent-fix/. The full audit and remaining repairs continue.
+
+## Compact line-parameter materialization repair (28 November 2026)
+
+At f63e3a6f4 the retained compact carrier could construct and compare an exact
+line parameter that its materializer then rejected with an expect panic. The
+owning layer is Hyperreal's retained rational determinant quotient, under P1/P2/P6
+and generated-output composition. Before the edit, both new public regressions
+reproduced the original panic: the crossing of (0,0)–(2^100,0) with
+(2^-100,-1)–(2^-100,1) returns exact point (2^-100,0), but accessing its first
+parameter 2^-200 panics. The private zero-parameter regression separately
+reproduced an irrelevant i32 shift-conversion panic with u64::MAX denominator
+metadata, despite its final result being canonical zero.
+
+materialize_parameter now tries the same native quotient first, then zero-extends
+the two retained dyadic words into the existing wide quotient materializer.
+Zero-extension preserves sign, magnitude and denominator exponent. The shared
+helper applies the exact exponent difference and reduces arbitrary-size rational
+parts; it already owns this conversion for wide parameters. No second arithmetic
+kernel, approximate conversion, new carrier, policy decision or eager fallback is
+introduced. Native successes retain their complete dispatch report and one
+recorded GCD on the checked corpus. The separate eager-parameter accelerator
+retains its existing native admission limits and optional decline semantics.
+
+Permanent public coverage contains 32 exact supporting-line configurations per
+feature configuration: tiny/large quotients, positive/negative scales, non-dyadic
+parameter fractions from dyadic source coordinates, both line orders and both
+vertical traversals. Both materializers match independently computed rational
+expectations, and the results reconstruct both input lines' exact intersection.
+Wide-carrier comparisons supply an additional consistency check, not the sole
+oracle. The all-feature run also reimports all 64 materialized rational parameters;
+this is same-process scalar replay, not a new fresh-process claim. A separate
+fixture preserves exact binary64 ingress and deferred-point construction for the
+original hard case. Zero/equal-word metadata and unchanged native dispatch have
+private fixtures. The downstream test reconstructs the original crossing from
+the materialized parameter and requires exact ordering/membership receipts under
+STRICT, APPROXIMATE_512 and STRICT again.
+
+After the final implementation edits, 28 focused test executions pass across
+minimal and all features: the new regressions, existing compact/wide line
+intersection corpus and downstream line-point/segment tests. Existing assertions
+and dispatch counts are not loosened. All-feature hyperreal/hyperlimit Clippy
+(--lib --tests -D warnings), both warnings-denied private-doc builds, formatting
+and diff checks pass. Full workflow checks remain waived by the owner. No
+performance, universal source-domain closure or total-resource bound is claimed.
+The nonzero determinant and sign/magnitude invariants remain trusted; nonzero
+output shifts must fit usize and allocation/reduction remain unbudgeted, as in
+the shared wide materializer. Compact retention does not bound output size.
+
+Every line of dyadic_line_parameter_materialization.rs was reviewed. Its helper,
+both tests and module documentation render in minimal/serde-enabled standalone
+private Rustdoc copies with test attributes removed. That render caught and
+corrected a draft bracket-link typo; the initial failure is retained separately.
+The existing large unit-test files receive no new whole-file review credit.
+Previously audited carrier/accessor/producer descriptions now state the repaired
+promotion behavior, and historical audit findings above remain revision-specific.
+The priority queue marks only this recorded defect fixed; other findings and
+current-source review obligations remain open.
+
+Evidence in /tmp/csgrs-line-parameter-fix/ includes baseline implementations, the
+original regression source, failing-before public/private logs, passing-after
+command and test inventories, focused Clippy/private-doc logs and compressed
+rendered fixture pages. This completes the four scalar repairs reproduced after
+the main merge; it does not establish completion of the full repository audit.
 
 ## Next work
 

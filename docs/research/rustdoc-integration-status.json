@@ -760,8 +760,20 @@
     {
       "id": "compact-dyadic-parameter",
       "owner": "hyperreal rational line materialization",
-      "status": "reproduced-on-merged-source",
-      "witness": "Intersection first parameter 2^-200 for line from (0,0) to (2^100,0); compact carrier panicked while wide carrier materialized exactly."
+      "status": "fixed-with-permanent-regressions",
+      "witness": "Intersection first parameter 2^-200 for line from (0,0) to (2^100,0); compact carrier panicked while wide carrier materialized exactly.",
+      "fix_base_revision": "f63e3a6f4",
+      "regressions": [
+        "crates/hyperreal/tests/dyadic_line_parameter_materialization.rs",
+        "crates/hyperreal/src/rational/arithmetic/tests.rs::compact_line_parameter_zero_avoids_irrelevant_shift_limits",
+        "crates/hyperreal/src/rational/arithmetic/tests.rs::compact_line_parameter_keeps_native_dispatch",
+        "crates/hyperlimit/src/predicates/segment.rs::retained_compact_parameter_materializes_for_exact_segment_use"
+      ],
+      "validation_configurations": [
+        "no-default-features",
+        "all-features"
+      ],
+      "evidence_directory": "/tmp/csgrs-line-parameter-fix"
     },
     {
       "id": "protected-retention-existing-graph",

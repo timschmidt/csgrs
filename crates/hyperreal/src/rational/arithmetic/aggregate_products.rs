@@ -347,7 +347,8 @@ struct DyadicWideLineIntersectionPlan {
 /// no line identity, segment-membership evidence or topology certificate.
 /// Comparisons order the stored scalars even across unrelated source lines.
 /// Clone/Debug copy or display fields without proving the defining relations.
-/// Materialization has stricter shift/resource requirements than comparison.
+/// Materialization can promote the quotient to arbitrary-size rational parts;
+/// exponent-driven allocation is not bounded by the compact carrier size.
 #[derive(Clone, Debug)]
 pub struct ExactDyadicLineParameters2 {
     /// Unsigned native numerator magnitudes for first and second parameters.
@@ -477,12 +478,12 @@ impl ExactDyadicWideLinePoint2 {
     }
 }
 
-/// Compare retained determinant quotients and materialize them within the native tier.
+/// Compare retained determinant quotients and materialize exact rational values.
 ///
 /// Comparison aligns exact integer products without first reducing parameter
 /// fractions. Normalized and general comparison schedules have distinct admission
-/// contracts; materialization additionally requires reduced quotient parts to fit
-/// u128 and can panic for an otherwise valid retained parameter.
+/// contracts; materialization tries native quotient parts before the shared
+/// arbitrary-precision path. Fixed retention size does not bound output allocation.
 impl ExactDyadicLineParameters2 {
     /// Pack two dyadic numerators and their shared denominator without reduction.
     ///
@@ -747,15 +748,24 @@ impl ExactDyadicLineParameters2 {
     /// Reduce parameter zero or one into an exact Rational.
     ///
     /// The native quotient path cancels the magnitude GCD and applies the exponent
-    /// difference. That difference must fit i32 and the fully reduced numerator
-    /// and denominator must each fit u128. None becomes an expect panic, even for
-    /// a valid retained parameter outside that tier. An invalid index also panics.
-    /// Comparison admits broader exponent metadata than this materializer, and
-    /// allocation is not covered by a total-work or memory budget.
+    /// difference when it and the reduced parts fit the native tier. Otherwise
+    /// zero-extend the same retained words into the shared wide quotient materializer,
+    /// which builds arbitrary-size rational parts and reduces them exactly.
+    /// The nonzero denominator and sign/magnitude invariants are trusted. An invalid
+    /// index panics; nonzero output shifts must fit usize, and output allocation is
+    /// not covered by a total-work, memory or cancellation budget.
     pub(crate) fn materialize_parameter(&self, index: usize) -> Rational {
-        Rational::quotient_dyadic_words(self.numerator(index), self.denominator())
-            .expect("retained dyadic line parameter remains representable")
-            .0
+        let numerator = self.numerator(index);
+        let denominator = self.denominator();
+        Rational::quotient_dyadic_words(numerator, denominator)
+            .map(|(value, _)| value)
+            .unwrap_or_else(|| {
+                Rational::quotient_dyadic_wide_words(
+                    ExactDyadicWideLineParameters2::wide_word(numerator),
+                    ExactDyadicWideLineParameters2::wide_word(denominator),
+                    false,
+                )
+            })
     }
 }
 
@@ -5402,11 +5412,10 @@ impl Rational {
     /// determinant, including parallel, coincident or degenerate lines. It is a
     /// fallback signal, not proof of disjointness or declared resource exhaustion.
     ///
-    /// Retained parameters are not checked against their later materializer's
-    /// stricter native quotient bounds: a valid point can be returned while a
-    /// parameter accessor would panic. Endpoint canonicalization and coordinate
-    /// materialization can allocate; fixed scratch buffers do not bound total work,
-    /// output size or cancellation latency. Success records dyadic-stack-fused-point.
+    /// Retained parameter accessors promote quotient parts beyond the native tier
+    /// to arbitrary-precision rationals. Endpoint canonicalization and coordinate
+    /// or parameter materialization can allocate; fixed scratch buffers do not bound
+    /// total work, output size or cancellation latency. Success records dyadic-stack-fused-point.
     pub(crate) fn line_intersection2_point_known_dyadic(
         first_start: [&Self; 2],
         first_end: [&Self; 2],
@@ -5435,9 +5444,9 @@ impl Rational {
     /// retaining lazy reduction for nonzero coordinates.
     ///
     /// No segment membership is checked. None combines input/width ineligibility
-    /// and zero determinant. Returned parameters retain the stricter materialization
-    /// limitation of line_intersection2_point_known_dyadic. Conversion and output
-    /// allocation are unbudgeted; success emits the first-line fused-point event.
+    /// and zero determinant. Returned parameters can promote quotient parts beyond
+    /// the native tier during exact materialization. Conversion and output allocation
+    /// are unbudgeted; success emits the first-line fused-point event.
     pub(crate) fn line_intersection2_point_with_first_line(
         first: &ExactDyadicLine2,
         second_start: [&Self; 2],
@@ -5466,8 +5475,8 @@ impl Rational {
     ///
     /// Uses compact determinant parameters and materialized x/y rationals with
     /// lazy reduction for nonzero coordinates. Supporting-line parameters need not
-    /// lie in the segments or fit their later native materializers. Trusts the
-    /// retained first line. Output allocation is unbudgeted; success emits the
+    /// lie in the segments; materialization can promote their quotient parts.
+    /// Trusts the retained first line. Output allocation is unbudgeted; success emits the
     /// first-line-f64 fused-point event.
     pub(crate) fn line_intersection2_point_with_first_line_exact_dyadic_f64(
         first: &ExactDyadicLine2,

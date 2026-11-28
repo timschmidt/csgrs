@@ -156,6 +156,11 @@
 
 ### Fixed
 
+- Compact retained line parameters promote to arbitrary-size rational parts when
+  their reduced quotient exceeds `u128`, instead of panicking after a successful
+  intersection. Regression coverage includes the original `2^-200` witness,
+  both parameter positions, signed large quotients, exact reconstruction,
+  binary64/deferred-point entry points and downstream segment predicates.
 - Reciprocals of constant products with pi exponent `-32768` retain an exact
   expression when the positive exponent exceeds the compact certificate.
   Large pi powers use shallow graphs, and Laurent recognition preserves the

@@ -734,9 +734,8 @@ impl Real {
     /// precondition even if their scales happen to pass the compact checks.
     ///
     /// Return retained compact parameters and exact coordinates, with lazy reduction
-    /// where available. Parameter materializers have stricter quotient bounds than
-    /// this constructor: a valid returned parameter such as 2^-200 can later panic
-    /// on materialization. None is not proof of no intersection or typed exhaustion.
+    /// where available. Parameter materializers promote reduced quotient parts beyond
+    /// the native tier exactly. None is not proof of no intersection or typed exhaustion.
     /// Output allocation and arithmetic have no total resource bound.
     pub fn exact_rational_line_intersection2_point_known_dyadic(
         first_start: [&Real; 2],
@@ -2057,8 +2056,8 @@ impl crate::ExactDyadicLine2 {
     /// success can lie outside both segments. The retained first line is trusted.
     ///
     /// Return exact Real coordinates, preserving lazy rational reduction where available.
-    /// Compact parameter materializers have stricter bounds: a valid returned
-    /// parameter such as 2^-200 can panic on later materialization.
+    /// Compact parameter materializers promote to arbitrary-size rational parts when
+    /// the reduced quotient exceeds the native tier.
     /// No source-identity/selection receipt or total work, memory or cancellation bound
     /// is added by the wrapper.
     pub fn intersection_point(
@@ -2084,8 +2083,8 @@ impl crate::ExactDyadicLine2 {
     /// success can lie outside both segments. The retained first line is trusted.
     ///
     /// Return exact Real coordinates, preserving lazy rational reduction where available.
-    /// Compact parameter materializers have stricter bounds: a valid returned
-    /// parameter such as 2^-200 can panic on later materialization.
+    /// Compact parameter materializers promote to arbitrary-size rational parts when
+    /// the reduced quotient exceeds the native tier.
     /// No source-identity/selection receipt or total work, memory or cancellation bound
     /// is added by the wrapper.
     pub fn intersection_point_f64(
@@ -2111,8 +2110,8 @@ impl crate::ExactDyadicLine2 {
     /// success can lie outside both segments. The retained first line is trusted.
     ///
     /// Return exact retained coordinates without materializing Rational/Real values.
-    /// Compact parameter materializers have stricter bounds: a valid returned
-    /// parameter such as 2^-200 can panic on later materialization.
+    /// Compact parameter materializers promote to arbitrary-size rational parts when
+    /// the reduced quotient exceeds the native tier.
     /// No source-identity/selection receipt or total work, memory or cancellation bound
     /// is added by the wrapper.
     pub fn retained_intersection_point_f64(
@@ -2237,14 +2236,14 @@ impl crate::ExactDyadicWideLinePoint2 {
     }
 }
 
-/// Expose compact retained parameters as Real scalars with native quotient limits.
+/// Expose compact retained parameters as exact Real scalars, promoting quotient parts as needed.
 impl crate::ExactDyadicLineParameters2 {
     /// Wrap the exact parameter on the first source supporting line as a Real.
     ///
-    /// The compact quotient materializer requires an exponent difference fitting i32
-    /// and reduced numerator/denominator fitting u128. It panics when these stricter
-    /// bounds fail, even for a valid returned intersection parameter such as 2^-200.
-    /// This is a current construction/consumption gap, not typed exhaustion.
+    /// The compact quotient materializer first tries native reduced parts, then
+    /// promotes the retained determinant words to the shared arbitrary-precision
+    /// rational path. Nonzero shifted output requires a usize-sized shift and can
+    /// allocate according to the exponent difference; no precision is discarded.
     /// No segment-range decision, source-identity receipt or total-work/memory bound
     /// is added. The fixed parameter index is valid by construction.
     pub fn materialize_first_parameter(&self) -> Real {
@@ -2253,10 +2252,10 @@ impl crate::ExactDyadicLineParameters2 {
 
     /// Wrap the exact parameter on the second source supporting line as a Real.
     ///
-    /// The compact quotient materializer requires an exponent difference fitting i32
-    /// and reduced numerator/denominator fitting u128. It panics when these stricter
-    /// bounds fail, even for a valid returned intersection parameter such as 2^-200.
-    /// This is a current construction/consumption gap, not typed exhaustion.
+    /// The compact quotient materializer first tries native reduced parts, then
+    /// promotes the retained determinant words to the shared arbitrary-precision
+    /// rational path. Nonzero shifted output requires a usize-sized shift and can
+    /// allocate according to the exponent difference; no precision is discarded.
     /// No segment-range decision, source-identity receipt or total-work/memory bound
     /// is added. The fixed parameter index is valid by construction.
     pub fn materialize_second_parameter(&self) -> Real {

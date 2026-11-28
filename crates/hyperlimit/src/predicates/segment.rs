@@ -1616,6 +1616,56 @@ mod tests {
         );
     }
 
+    /// A retained tiny parameter must remain an exact downstream operand. Rebuild
+    /// the original crossing and require exact ordering and segment membership
+    /// under both policies, including approximate-to-strict reuse.
+    #[test]
+    fn retained_compact_parameter_materializes_for_exact_segment_use() {
+        let extent = real(2).powi_i64(100).unwrap();
+        let tiny = real(2).powi_i64(-100).unwrap();
+        let a = p2(0, 0);
+        let b = Point2::new(extent.clone(), real(0));
+        let c = Point2::new(tiny.clone(), real(-1));
+        let d = Point2::new(tiny.clone(), real(1));
+        let (parameters, point) = Real::exact_rational_line_intersection2_point_known_dyadic(
+            [&a.x, &a.y],
+            [&b.x, &b.y],
+            [&c.x, &c.y],
+            [&d.x, &d.y],
+        )
+        .unwrap();
+        let parameter = parameters.materialize_first_parameter();
+        assert_eq!(parameter, real(2).powi_i64(-200).unwrap());
+        let reconstructed = Point2::new(extent * &parameter, real(0));
+        assert_eq!([reconstructed.x.clone(), reconstructed.y.clone()], point);
+        for policy in [PredicatePolicy::STRICT, APPROX, PredicatePolicy::STRICT] {
+            assert!(matches!(
+                compare_reals_with_policy(&parameter, &real(0), policy),
+                PredicateOutcome::Decided {
+                    value: Ordering::Greater,
+                    certainty: Certainty::Exact,
+                    ..
+                }
+            ));
+            assert!(matches!(
+                compare_reals_with_policy(&parameter, &real(1), policy),
+                PredicateOutcome::Decided {
+                    value: Ordering::Less,
+                    certainty: Certainty::Exact,
+                    ..
+                }
+            ));
+            assert!(matches!(
+                point_on_segment_with_policy(&a, &b, &reconstructed, policy),
+                PredicateOutcome::Decided {
+                    value: true,
+                    certainty: Certainty::Exact,
+                    ..
+                }
+            ));
+        }
+    }
+
     /// Require small dyadic-kernel decline and the exact midpoint of a large-integer crossing.
     ///
     /// Extent is `i64::MAX^2`; the final constructor result is checked, without an
