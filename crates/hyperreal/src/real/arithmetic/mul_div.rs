@@ -720,11 +720,9 @@ impl<T: AsRef<Real>> Div<T> for &Real {
     ///
     /// Known zero yields `DivideByZero`; unresolved opaque nonzero admission yields
     /// `UnknownZero`, even with zero numerator or identical operands. Reciprocal
-    /// errors propagate. A Result does not cover every implementation boundary:
-    /// reciprocating admitted constant-product classes with pi exponent `i16::MIN`
-    /// currently panics on unchecked exponent negation in checked builds, including
-    /// through rational-numerator division. There is no typed total-resource limit
-    /// or policy certainty receipt.
+    /// errors propagate. Reciprocals of constant products whose positive pi exponent
+    /// no longer fits their compact certificate retain an exact computable definition.
+    /// There is no typed total-resource limit or policy certainty receipt.
     fn div(self, other: T) -> Self::Output {
         let other = other.as_ref();
         if self.rational.is_one()
@@ -1122,9 +1120,8 @@ impl<T: AsRef<Real>> Div<T> for Real {
     /// Borrow the consumed numerator and divide by `other.as_ref()`.
     ///
     /// Returns the borrowed implementation's typed zero/unknown failures and exact
-    /// retained result. Its branch-specific signal/cache behavior and unchecked
-    /// reciprocal exponent boundary remain;
-    /// ownership adds no validation, resource budget or separate quotient algorithm.
+    /// retained result and its branch-specific signal/cache behavior. Ownership adds
+    /// no validation, resource budget or separate quotient algorithm.
     fn div(self, other: T) -> Self::Output {
         &self / other.as_ref()
     }
@@ -1140,7 +1137,7 @@ impl Div<f64> for Real {
     /// The float denotes its IEEE binary fraction, so `0.1_f64` is not `1/10`.
     /// Ordinary real arithmetic supplies the structural shortcuts and retained graph.
     /// Zero or unresolved denominators return the ordinary division error; its
-    /// reciprocal boundary and branch-specific cache/signal limitations also apply.
+    /// branch-specific cache/signal behavior also applies.
     ///
     /// # Panics
     ///
@@ -1161,7 +1158,7 @@ impl Div<f64> for &Real {
     /// The float denotes its IEEE binary fraction, so `0.1_f64` is not `1/10`.
     /// Ordinary real arithmetic supplies the structural shortcuts and retained graph.
     /// Zero or unresolved denominators return the ordinary division error; its
-    /// reciprocal boundary and branch-specific cache/signal limitations also apply.
+    /// branch-specific cache/signal behavior also applies.
     ///
     /// # Panics
     ///
@@ -1182,7 +1179,7 @@ impl Div<Real> for f64 {
     /// The float denotes its IEEE binary fraction, so `0.1_f64` is not `1/10`.
     /// Ordinary real arithmetic supplies the structural shortcuts and retained graph.
     /// Zero or unresolved denominators return the ordinary division error; its
-    /// reciprocal boundary and branch-specific cache/signal limitations also apply.
+    /// branch-specific cache/signal behavior also applies.
     ///
     /// # Panics
     ///

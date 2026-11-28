@@ -735,8 +735,27 @@
     {
       "id": "minimum-exponent-reciprocal",
       "owner": "hyperreal symbolic inversion",
-      "status": "reproduced-on-merged-source",
-      "witness": "Admitted pi exponent -32768 in ConstProduct/ConstProductSqrt; inverse routes must not overflow i16 negation."
+      "status": "fixed-with-permanent-regressions",
+      "witness": "Admitted pi exponent -32768 in ConstProduct/ConstProductSqrt; inverse routes must not overflow i16 negation.",
+      "fix_base_revision": "29bd9d158",
+      "regressions": [
+        "crates/hyperreal/tests/reciprocal_exponent_boundary.rs",
+        "crates/hyperreal/src/real/arithmetic/tests.rs::pi_power_graphs_preserve_small_shapes_and_bound_large_depth",
+        "crates/hyperreal/src/computable/node/tests.rs::laurent_powers_cover_reciprocal_certificates_without_wrapping",
+        "crates/hyperreal/src/computable/node/shared_square_quotient_tests.rs::laurent_reciprocal_relations_require_nonzero_evidence",
+        "crates/hyperlimit/tests/extended_normal_form_predicates.rs::minimum_pi_exponent_policy_reciprocals_remain_exact_operands"
+      ],
+      "validation_configurations": [
+        "no-default-features",
+        "all-features",
+        "all-features with test-profile overflow checks and debug assertions disabled"
+      ],
+      "related_repairs": [
+        "shallow large pi-power graphs avoid the reproduced ordinary-test-stack overflow",
+        "i32 Laurent exponents cover both signs of the admitted i16 certificate exponents",
+        "retained nonzero reciprocal relation survives failed coefficient expansion and native replay"
+      ],
+      "evidence_directory": "/tmp/csgrs-reciprocal-exponent-fix"
     },
     {
       "id": "compact-dyadic-parameter",

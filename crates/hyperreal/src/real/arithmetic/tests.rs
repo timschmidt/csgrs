@@ -3,6 +3,59 @@ mod tests {
     use super::*;
     use std::mem::size_of;
 
+    /// Keep the dedicated u8 pi-power graph shape, while the former deep boundary
+    /// graph uses fifteen squares and one shared pi leaf. Measure actual computable
+    /// nodes rather than the named Real certificate's one-node accounting.
+    #[test]
+    fn pi_power_graphs_preserve_small_shapes_and_bound_large_depth() {
+        for power in [0_u16, 1, 2, 127, 255] {
+            let mut expected = if power == 0 {
+                Computable::one()
+            } else {
+                Computable::pi()
+            };
+            for _ in 1..power {
+                expected = expected.multiply(Computable::pi());
+            }
+            assert!(Computable::internal_structural_eq(
+                &Class::pi_power_computable(power),
+                &expected
+            ));
+        }
+        #[cfg(feature = "dispatch-trace")]
+        crate::dispatch_trace::reset();
+        #[cfg(feature = "dispatch-trace")]
+        let graph = crate::dispatch_trace::with_recording(|| Class::pi_power_computable(32768));
+        #[cfg(not(feature = "dispatch-trace"))]
+        let graph = Class::pi_power_computable(32768);
+        #[cfg(feature = "dispatch-trace")]
+        assert_eq!(
+            crate::dispatch_trace::take_trace().path_count("real", "pi-power", "binary-squaring"),
+            1
+        );
+        let size = graph.representation_size(64);
+        assert!(size.complete);
+        assert_eq!((size.nodes, size.depth), (16, 16));
+        // Independent high-bit construction of pi^-n checks the produced graph's
+        // value across the compact threshold, parity cases and the u16 boundary.
+        // Keep this oracle within the existing normalizer's 512-node contract.
+        for power in [256_u16, 257, 32767, 32768, u16::MAX] {
+            let mut reciprocal = Computable::one();
+            for bit in (0..16).rev() {
+                reciprocal = reciprocal.square();
+                if power & (1 << bit) != 0 {
+                    reciprocal = reciprocal.multiply(Computable::pi_inverse_constant());
+                }
+            }
+            let product = Class::pi_power_computable(power).multiply(reciprocal);
+            assert_eq!(
+                product.bounded_laurent_rational(64),
+                Some(Rational::one()),
+                "power {power}"
+            );
+        }
+    }
+
     #[test]
     fn radical_magnitude_facts_follow_signed_binary_scales() {
         for (radicand, root_msd) in [(2, 0), (3, 0), (5, 1), (7, 1)] {

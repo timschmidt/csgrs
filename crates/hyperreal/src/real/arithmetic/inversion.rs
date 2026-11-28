@@ -464,11 +464,11 @@ impl Real {
     /// computable facts may be reused. This method returns no external policy/certainty
     /// receipt or total resource cap.
     ///
-    /// Known implementation limit: signed pi exponents are negated without a checked
-    /// width conversion. An admitted stored exponent of -32768 panics when overflow
-    /// checks are enabled; without them the negation cannot represent the required
-    /// positive exponent. This boundary is an implementation gap, not a typed rejection
-    /// or a valid reciprocal.
+    /// Negate a compact signed pi exponent only when the result fits. The reciprocal
+    /// of an admitted exponent -32768 uses the exact computable fallback, with the
+    /// original rational scale inverted. Losing the compact class does not change the
+    /// represented value or authorize an approximation; later exact recognition can
+    /// still consume the retained expression.
     ///
     /// Example
     /// ```
@@ -529,7 +529,7 @@ impl Real {
                         ),
                     });
                 }
-                ConstProductSqrt(product) => {
+                ConstProductSqrt(product) if product.pi_power != i16::MIN => {
                     crate::trace_dispatch!("real", "inverse", "prechecked-const-product-sqrt");
                     let radicand = product.radicand.clone();
                     let rational = if self.rational.is_one() {
@@ -659,7 +659,9 @@ impl Real {
             }
             _ => (),
         }
-        if let Some((pi_power, exp_power, radicand)) = self.class.const_product_sqrt_parts() {
+        if let Some((pi_power, exp_power, radicand)) = self.class.const_product_sqrt_parts()
+            && let Some(pi_power) = pi_power.checked_neg()
+        {
             // Rationalize factored sqrt products as
             // 1 / (a*pi^n*e^q*sqrt(r)) = pi^-n*e^-q*sqrt(r) / (a*r).
             // Keeping the sqrt attached to the constant product lets later
@@ -674,7 +676,7 @@ impl Real {
                 (self.rational * radicand.clone()).inverse()?
             };
             let (class, computable) =
-                Class::make_const_product_sqrt(-pi_power, exp_power.neg(), radicand);
+                Class::make_const_product_sqrt(pi_power, exp_power.neg(), radicand);
             return Ok(Self {
                 rational,
                 class,
@@ -684,12 +686,14 @@ impl Real {
                 ),
             });
         }
-        if let Some((pi_power, exp_power)) = self.class.const_product_parts() {
+        if let Some((pi_power, exp_power)) = self.class.const_product_parts()
+            && let Some(pi_power) = pi_power.checked_neg()
+        {
             // Keep reciprocal constant products symbolic as pi^-n * e^-q. This matters
             // for scalar and matrix division by pi-heavy constants because the product
             // can later collapse back to `One`, `Exp`, `Pi`, or `PiExp`.
             crate::trace_dispatch!("real", "inverse", "const-product");
-            let (class, computable) = Class::make_const_product(-pi_power, exp_power.neg());
+            let (class, computable) = Class::make_const_product(pi_power, exp_power.neg());
             return Ok(Self {
                 rational: self.rational.inverse()?,
                 class,
@@ -715,8 +719,8 @@ impl Real {
     /// retain rational, pi, exponential and radical structure where available. Otherwise
     /// build an exact reciprocal graph. DivideByZero denotes rejected zero and
     /// UnknownZero an unresolved nonzero obligation; internal scalar errors propagate.
-    /// The signed pi-exponent overflow limitation described on inverse also applies here,
-    /// including its unchecked -32768 negation.
+    /// A reciprocal exponent outside the compact class uses the exact computable
+    /// fallback, just as in inverse; no exponent is wrapped or input rejected.
     ///
     /// Cloning selected rational/computable components preserves the input handle but
     /// does not promise cache purity: shared facts/refinement can change. The result's
@@ -778,7 +782,7 @@ impl Real {
                         ),
                     });
                 }
-                ConstProductSqrt(product) => {
+                ConstProductSqrt(product) if product.pi_power != i16::MIN => {
                     crate::trace_dispatch!("real", "inverse_ref", "prechecked-const-product-sqrt");
                     let radicand = product.radicand.clone();
                     let rational = if self.rational.is_one() {
@@ -906,6 +910,7 @@ impl Real {
             }
             _ => {
                 if let Some((pi_power, exp_power, radicand)) = self.class.const_product_sqrt_parts()
+                    && let Some(pi_power) = pi_power.checked_neg()
                 {
                     // Borrowed path mirrors owned rationalization while cloning
                     // only the reduced rational radicand and symbolic powers.
@@ -919,7 +924,7 @@ impl Real {
                         (&self.rational * radicand.clone()).inverse()?
                     };
                     let (class, computable) =
-                        Class::make_const_product_sqrt(-pi_power, exp_power.neg(), radicand);
+                        Class::make_const_product_sqrt(pi_power, exp_power.neg(), radicand);
                     return Ok(Self {
                         rational,
                         class,
@@ -929,11 +934,13 @@ impl Real {
                         ),
                     });
                 }
-                if let Some((pi_power, exp_power)) = self.class.const_product_parts() {
+                if let Some((pi_power, exp_power)) = self.class.const_product_parts()
+                    && let Some(pi_power) = pi_power.checked_neg()
+                {
                     // Rare constant products still stay symbolic in the borrowed
                     // path so `a / (pi^n e^q)` can cancel in the following multiply.
                     crate::trace_dispatch!("real", "inverse_ref", "const-product");
-                    let (class, computable) = Class::make_const_product(-pi_power, exp_power.neg());
+                    let (class, computable) = Class::make_const_product(pi_power, exp_power.neg());
                     return Ok(Self {
                         rational: self.rational.clone().inverse()?,
                         class,
@@ -960,8 +967,8 @@ impl Real {
     ///
     /// First reject a zero rational scale. Nonopaque classes still delegate to
     /// inverse_ref; only the Irrational branch skips require_nonzero and builds an
-    /// inverse graph directly. Delegation retains inverse_ref's signed pi-exponent
-    /// overflow limitation. The scale check does not detect every opaque expression whose
+    /// inverse graph directly. Delegation retains inverse_ref's exact fallback for
+    /// compact exponent overflow. The scale check does not detect every opaque expression whose
     /// exact value is zero. Calling this with a false nonzero assumption can therefore
     /// create a mathematically invalid lazy reciprocal; successful construction is not a
     /// validation of the assumption.

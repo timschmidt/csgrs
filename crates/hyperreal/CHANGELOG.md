@@ -156,6 +156,12 @@
 
 ### Fixed
 
+- Reciprocals of constant products with pi exponent `-32768` retain an exact
+  expression when the positive exponent exceeds the compact certificate.
+  Large pi powers use shallow graphs, and Laurent recognition preserves the
+  reciprocal relation through multiplication and native replay. Regressions
+  cover radical/exponential factors, all inverse/division routes, both signs,
+  fresh-process replay and policy-controlled downstream use.
 - Cyclotomic zero recognition rejects oversized rational-turn orders before
   LCM arithmetic. Large finite angles such as `sin(pi/(2^62+1))` no longer
   panic in checked builds or acquire a false exact-zero certificate when

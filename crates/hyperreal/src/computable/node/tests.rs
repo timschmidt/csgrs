@@ -19,6 +19,29 @@ mod tests {
     use num::bigint::BigUint;
     use std::mem::size_of;
 
+    /// Laurent recognition must cover both signs of every i16 certificate exponent.
+    /// Its own wider boundary still declines checked overflow, never wrapping a
+    /// power or publishing a false cancellation.
+    #[test]
+    fn laurent_powers_cover_reciprocal_certificates_without_wrapping() {
+        let positive =
+            PiLaurentPolynomial::monomial(32768, RadicalCoefficient::rational(Rational::one()));
+        let negative = positive.clone().inverse_monomial().unwrap();
+        assert_eq!(negative.terms[0].0, -32768);
+        let product = positive.multiply(negative).unwrap();
+        assert_eq!(product.terms.len(), 1);
+        assert_eq!(product.terms[0].0, 0);
+        assert_eq!(product.terms[0].1.rational, Rational::one());
+        let minimum =
+            PiLaurentPolynomial::monomial(i32::MIN, RadicalCoefficient::rational(Rational::one()));
+        assert!(minimum.inverse_monomial().is_none());
+        let maximum =
+            PiLaurentPolynomial::monomial(i32::MAX, RadicalCoefficient::rational(Rational::one()));
+        let one_power =
+            PiLaurentPolynomial::monomial(1, RadicalCoefficient::rational(Rational::one()));
+        assert!(maximum.multiply(one_power).is_none());
+    }
+
     #[test]
     /// Require acos(1/2)=pi/3 and acos(-1/2)=2pi/3 to remain exactly composable.
     ///

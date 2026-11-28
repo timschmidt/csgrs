@@ -499,14 +499,15 @@ impl RadicalCoefficient {
 }
 
 /// Sorted finite sum of pi^power times restricted exact RadicalCoefficient values.
-/// Powers are signed i16 and distinct; structurally empty coefficients are omitted.
+/// Powers are signed i32 and distinct, covering reciprocals of every signed-i16
+/// named pi exponent; structurally empty coefficients are omitted.
 /// The empty vector denotes zero. This bounded recognition form does not replace
 /// the source DAG or prove independence of opaque atoms; Clone copies coefficient
 /// storage while retaining shared opaque dependencies.
 #[derive(Clone)]
 struct PiLaurentPolynomial {
     /// Increasing signed powers paired with nonempty coefficients; normal insertion admits at most eight.
-    terms: Vec<(i16, RadicalCoefficient)>,
+    terms: Vec<(i32, RadicalCoefficient)>,
 }
 
 // This normal form is a bounded recognition fast path, not an exactness
@@ -529,7 +530,7 @@ impl PiLaurentPolynomial {
 
     /// Create one term at any representable signed power, or the empty polynomial for structural zero.
     /// The coefficient is trusted to satisfy its own domain/storage invariants.
-    fn monomial(power: i16, coefficient: RadicalCoefficient) -> Self {
+    fn monomial(power: i32, coefficient: RadicalCoefficient) -> Self {
         Self {
             terms: (!coefficient.is_zero())
                 .then_some((power, coefficient))
@@ -541,7 +542,7 @@ impl PiLaurentPolynomial {
     /// Insert in increasing power order or merge an existing coefficient, removing structural zero.
     /// Decline a ninth distinct power or failed coefficient addition. The receiver stays
     /// unchanged on either failure because a matching coefficient is cloned before merging.
-    fn insert(&mut self, power: i16, coefficient: RadicalCoefficient) -> Option<()> {
+    fn insert(&mut self, power: i32, coefficient: RadicalCoefficient) -> Option<()> {
         if coefficient.is_zero() {
             return Some(());
         }
@@ -590,7 +591,7 @@ impl PiLaurentPolynomial {
         self
     }
 
-    /// Convolve term pairs with checked i16 exponent sums and restricted coefficient products.
+    /// Convolve term pairs with checked i32 exponent sums and restricted coefficient products.
     /// Decline exponent overflow, unsupported products or intermediate term/radical caps.
     /// A single right term consumes each left coefficient once, preserving insertion
     /// order; other products clone it per right term. Empty factors yield empty output.
@@ -620,7 +621,7 @@ impl PiLaurentPolynomial {
     }
 
     /// Invert exactly one term by checked exponent negation and coefficient inversion.
-    /// Empty or multi-term polynomials, i16::MIN exponents and unrecognized coefficient
+    /// Empty or multi-term polynomials, i32::MIN exponents and unrecognized coefficient
     /// inverses decline; this is not a general rational-function inversion algorithm.
     fn inverse_monomial(mut self) -> Option<Self> {
         if self.terms.len() != 1 {
@@ -822,8 +823,12 @@ impl Computable {
     /// Use a query-local allocation-keyed memo only for shared nodes; a hit returns before
     /// depth/work checks. Otherwise charge one visit, then descend with depth minus one.
     /// Inverse trig leaves remain atoms; supported arithmetic expands within coefficient
-    /// and exponent limits. Expansion failure becomes an opaque atom for that whole node,
-    /// so a successful form need not be fully expanded or fit reconstruction's envelope.
+    /// and exponent limits. After expansion fails, a product of structurally equal x
+    /// and 1/x can still become one when the divisor retains a nonzero sign. Charge
+    /// one additional visit for that proof; structural comparison has its own work
+    /// outside the visit counter. This query retains the source graph and controls.
+    /// Other failures become opaque atoms, so a successful form need not be fully
+    /// expanded or fit reconstruction's envelope.
     ///
     /// Nonnegative rational sqrt arguments can become radical coefficients. Inverses
     /// expand only for admitted monomials with a recognized coefficient inverse;
@@ -962,6 +967,35 @@ impl Computable {
                 _ => None,
             })();
             expanded.or_else(|| {
+                // A coefficient containing opaque factors may prevent Laurent
+                // expansion even when the complete factors are x and 1/x. Use
+                // their retained nonzero relation without changing either graph.
+                // This proof does not perform the graph-discarding constructor
+                // rewrite, whose separate guard must preserve descendant controls.
+                if *remaining_work > 0
+                    && let Approximation::Multiply(left, right) = &self.internal.approximation
+                {
+                    for (value, inverse) in [(left, right), (right, left)] {
+                        if let Approximation::Inverse(divisor) = &inverse.internal.approximation
+                            && matches!(
+                                divisor.immediate_sign(),
+                                Some(RealSign::Positive | RealSign::Negative)
+                            )
+                            && Self::internal_structural_eq(value, divisor)
+                        {
+                            *remaining_work -= 1;
+                            crate::trace_dispatch!(
+                                "computable",
+                                "normal_form",
+                                "laurent-reciprocal-product"
+                            );
+                            return Some(PiLaurentPolynomial::monomial(
+                                0,
+                                RadicalCoefficient::rational(Rational::one()),
+                            ));
+                        }
+                    }
+                }
                 Some(PiLaurentPolynomial::monomial(
                     0,
                     RadicalCoefficient::atom(self.clone()),

@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Exact reciprocal closure at the compact pi-exponent boundary (28 November 2026)
+
+- **Capability:** admitted exponent -32768 now supports reciprocal construction,
+  subsequent exact multiplication and fresh-process native replay, including
+  rational scales and radical/exponential factors. Ordinary test stacks complete
+  the fixtures that previously aborted or panicked.
+- **Representation:** the pi^32768 computable graph measures 16 distinct nodes and
+  depth 16. The previous recipe was a left-associated chain with a fresh pi leaf
+  per factor; that source-derived description is not a baseline heap measurement.
+  The u8-sized graph construction is retained and checked structurally.
+- **Memory/performance:** graph shape is measured; heap bytes, stack bytes and
+  timing on the same completed workload are not. No general speedup is claimed.
+  Laurent exponent storage widens privately to i32; recognition caps stay fixed.
+- **Code/binary size:** not measured under the owner's session check waiver.
+  This is a correctness/composition repair, not a behavior-preserving refactor.
+- **Evidence:** permanent `reciprocal_exponent_boundary` integration tests, private
+  graph/relation tests, downstream policy tests and the reciprocal repair section
+  of [the Rustdoc audit](rustdoc-audit.md).
+- **Reconsider:** at the next release or when signed pi certificates, native
+  expression replay, or the general bounded recognizers change. Keep the original
+  boundary inputs and exact output-as-input obligations in every replacement.
+
 ### Adaptive Taylor order continuation (22 November 2026)
 
 - **Capability:** none new; the adaptive controller continues the previous

@@ -431,12 +431,28 @@ impl Class {
         }
     }
 
-    /// Build pi^power with one multiplication per additional factor; zero returns one.
-    /// The u16 parameter bounds the loop count, not graph evaluation cost or memory independently.
-    /// This is a left-associated construction, not exponentiation by squaring.
+    /// Build an exact positive integer power of pi; zero returns one.
+    /// Keep the existing left-associated construction for powers fitting the PiPow
+    /// certificate (u8). Larger powers use binary squaring, avoiding a deep graph
+    /// during construction, reciprocal cancellation, native replay and drop.
+    /// This bounds construction depth, not subsequent numerical evaluation work.
     fn pi_power_computable(power: u16) -> Computable {
-        // Retained symbolic pi powers use a linear multiply chain.
-        // Generic powers use their separate pow machinery.
+        if power > u16::from(u8::MAX) {
+            crate::trace_dispatch!("real", "pi-power", "binary-squaring");
+            let mut exponent = power;
+            let mut factor = Computable::pi();
+            let mut value = Computable::one();
+            while exponent != 0 {
+                if exponent & 1 != 0 {
+                    value = value.multiply(factor.clone());
+                }
+                exponent >>= 1;
+                if exponent != 0 {
+                    factor = factor.square();
+                }
+            }
+            return value;
+        }
         if power == 0 {
             return Computable::one();
         }
@@ -565,9 +581,8 @@ impl Class {
     /// Construct nonnegative pi powers directly; negative powers invert the positive unsigned magnitude.
     /// unsigned_abs handles i16::MIN without signed negation overflow; the basis pi is nonzero.
     fn signed_pi_power_computable(power: i16) -> Computable {
-        // Negative pi powers are represented by inverting the positive cached
-        // pi-chain. This is cheaper than creating an opaque reciprocal product
-        // and lets later multiplication cancel back to the exact classes.
+        // Keep the positive power definition shared when constructing its inverse;
+        // large powers use the compact graph from pi_power_computable.
         if power >= 0 {
             return Self::pi_power_computable(power as u16);
         }

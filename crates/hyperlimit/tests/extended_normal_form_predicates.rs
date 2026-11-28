@@ -116,3 +116,22 @@ fn oversized_turn_orders_preserve_exact_positive_signs() {
         );
     }
 }
+
+/// A policy-admitted nonzero value at the compact exponent boundary must produce
+/// an exact reciprocal usable in the next predicate, under either policy.
+#[test]
+fn minimum_pi_exponent_policy_reciprocals_remain_exact_operands() {
+    let mut base = Real::pi().inverse().unwrap();
+    for _ in 0..15 {
+        base = &base * &base;
+    }
+    for value in [base.clone(), base * Real::from(2).sqrt().unwrap()] {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let inverse = decided(hyperlimit::reciprocal_real(&value, policy).unwrap());
+            assert_eq!(
+                decided(compare_reals(&(&value * inverse), &Real::one(), policy)),
+                Ordering::Equal
+            );
+        }
+    }
+}

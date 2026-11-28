@@ -16,6 +16,63 @@ mod shared_square_quotient_tests {
         }
     }
 
+    /// A retained nonzero relation can prove x*(1/x) after coefficient expansion
+    /// declines, including independently allocated but structurally equal operands.
+    /// Zero, unknown-sign and zero-budget inputs must not use this shortcut. Unlike
+    /// constructor cancellation, the query leaves the original operand graph intact.
+    #[test]
+    fn laurent_reciprocal_relations_require_nonzero_evidence() {
+        for independent in [false, true] {
+            let value = raw(Approximation::Add(Computable::pi(), Computable::ln2()));
+            let divisor = if independent {
+                raw(Approximation::Add(Computable::pi(), Computable::ln2()))
+            } else {
+                value.clone()
+            };
+            let query = raw(Approximation::Multiply(
+                value.clone(),
+                raw(Approximation::Inverse(divisor.clone())),
+            ));
+            assert_eq!(query.bounded_laurent_rational(64), None);
+            // pi and ln(2) are both positive; no numerical estimate is needed.
+            divisor
+                .internal
+                .facts
+                .replace_exact_sign(ExactSignCache::Valid(Sign::Plus));
+            assert_eq!(query.bounded_laurent_rational(0), None);
+            #[cfg(feature = "dispatch-trace")]
+            crate::dispatch_trace::reset();
+            #[cfg(feature = "dispatch-trace")]
+            let result =
+                crate::dispatch_trace::with_recording(|| query.bounded_laurent_rational(64));
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = query.bounded_laurent_rational(64);
+            assert_eq!(result, Some(Rational::one()));
+            #[cfg(feature = "dispatch-trace")]
+            assert_eq!(
+                crate::dispatch_trace::take_trace().path_count(
+                    "computable",
+                    "normal_form",
+                    "laurent-reciprocal-product"
+                ),
+                1
+            );
+            assert!(value.cached().is_none());
+            assert!(matches!(
+                query.internal.approximation,
+                Approximation::Multiply(..)
+            ));
+        }
+        let zero = Computable::zero();
+        let query = raw(Approximation::Multiply(
+            zero.clone(),
+            raw(Approximation::Inverse(zero)),
+        ));
+        // The normal-form API assumes defined inputs; this malformed quotient
+        // is not a domain-admission test. It must never acquire a reciprocal-one proof.
+        assert_ne!(query.bounded_laurent_rational(64), Some(Rational::one()));
+    }
+
     /// Build either Square(value) or Multiply(value,value), paired with an explicit inverse of the same node.
     /// Clone the wrappers so all children share node identity while their signal handles can be tested separately.
     fn factors(value: &Computable, square: bool) -> (Computable, Computable) {

@@ -97,7 +97,8 @@ These are failure-characterization probes, not successful acceptance fixtures.
 The unchecked incorrect-zero result was subsequently reproduced on f08b2e008.
 The logarithm cache and cyclotomic order defects now have implementation repairs
 and permanent regressions; the repair sections below record their evidence.
-Compact parameter and minimum-exponent reciprocal repairs remain required.
+The minimum-exponent reciprocal now also has a repair and permanent regression
+chain, described below. The compact parameter repair remains required.
 The JSON queue tracks these priorities without claiming it is an exhaustive
 inventory of every open issue in this ledger.
 
@@ -108,9 +109,9 @@ inventory of every open issue in this ledger.
 | `crates/hyperreal/src/real/arithmetic/linear_algebra.rs` (partial) | All 3027 baseline lines read for context; this batch documents only the filter/query carriers and private interval helper at baseline lines 1–893: 104 authored declarations. | Both private-doc modes render every description and expose thirteen previously hidden public carriers. Remaining Real methods/helpers and generated attached-doc coverage stay open; no whole-file completion credit. See retained linear-filter audit. |
 | `crates/hyperreal/src/real/mod.rs`, `real/arithmetic.rs`, `real/immediate_equality_tests.rs` | Every baseline line reviewed (29/41/56); seven descriptions explain module authority/visibility, include assembly, test gates and both independent equality witnesses. | Both private-doc modes and scratch test-body rendering pass; four local and one downstream test executions pass; executable tokens, gates and assertions unchanged. Included descendants/generated tables remain separately in scope. See Real module-boundary audit. |
 | `crates/hyperreal/src/real/arithmetic/facts.rs` | All 1829 baseline lines reviewed; 82 descriptions cover scalar facts, prepared arithmetic, certificates/enclosures and line-carrier adapters. Sixteen existing public methods become visible in Rustdoc. | Both private-doc modes render all descriptions; 57 focused/downstream test and doctest executions pass; public outputs/serialization/traces match baseline. Compact parameter gap remains open. Cyclotomic overflow was subsequently repaired with permanent private/public/downstream regressions, including unchecked builds. See scalar-facts audit and cyclotomic repair. |
-| `crates/hyperreal/src/real/arithmetic/mul_div.rs` | All 924 baseline lines reviewed; 43 descriptions cover product/quotient operators, assignments, outputs and rational-prefix iterator reduction. | Both private-doc modes and nineteen tests pass; probe outputs/serialization/traces match baseline. Log10 quotient cache defect subsequently fixed with a permanent regression; reciprocal-boundary and adapter panics remain open. See multiplication/division/product audit. |
+| `crates/hyperreal/src/real/arithmetic/mul_div.rs` | All 924 baseline lines reviewed; 43 descriptions cover product/quotient operators, assignments, outputs and rational-prefix iterator reduction. | Both private-doc modes and nineteen tests pass; probe outputs/serialization/traces match baseline. Log10 quotient cache defect subsequently fixed with a permanent regression; reciprocal boundary subsequently fixed with composition/replay regressions; adapter panics remain open. See multiplication/division/product audit and reciprocal repair. |
 | `crates/hyperreal/src/real/arithmetic/add_sub.rs` | All 604 baseline lines reviewed; 61 descriptions cover helpers, arithmetic/assignment traits, outputs, averaging, adaptive sums and root-product preconditions. | Both private-doc modes render all descriptions; nineteen focused/downstream tests pass and probe results/serialization/dispatch counts match baseline. Forty-two nonfinite-float panics characterize an existing P6 gap. See addition/subtraction/sum audit. |
-| `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 still panics through all three reciprocal routes; six reproductions are recorded as an open defect. See reciprocal/trig audit. |
+| `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 was subsequently repaired across inverse/division routes, subsequent exact multiplication and native replay; see reciprocal/trig audit and reciprocal repair. |
 | `crates/hyperreal/src/simple.rs` | All 2363 baseline lines reviewed, including 95 operator tags, private operands/helpers, parser/evaluator and 29 tests; 160 descriptions document grammar, parameter order, exact folding and resource/failure limits. | Both simple-only/all private docs, 29 unit tests, two CLI tests and four doctests per mode pass; 160 authored descriptions render, including test-copy pages. Source-body probes and expanded executable tokens agree. Twelve derive impls/nine methods reviewed; attached generated-doc coverage remains open. See Simple audit, including two corrected Problem descriptions. |
 | `crates/hyperreal/src/lib.rs` | Entire crate facade, 55 named reexports and feature/module boundaries reviewed; crate guidance and private trace-alias docs explain exact ingress, receipts, feature scope and private/hidden documentation limits. | Both ordinary private builds and an unstable-option hidden build pass; 33/38 doctests, 54/55 external type exports, seven negative visibility controls and token/render checks pass. Child implementation and existing hidden/generated gaps remain separate. See root facade audit. |
 | `crates/hyperreal/src/problem.rs` | Entire error carrier and standard trait adapters reviewed; 20 descriptions cover actual producer categories, unresolved evidence, resource granularity and payload-free behavior. | Both private-doc modes, seven focused test runs, before/after format/equality/producer probes and token/render checks pass. Seven derive impls reviewed; generated custom-doc coverage remains open. See scalar error-category audit. |
@@ -29559,6 +29560,87 @@ for the integration test files. The priority queue marks this defect fixed and
 retains the other open findings. Baseline sources, commands, failing-before logs,
 passing-after logs and a test inventory are in /tmp/csgrs-cyclotomic-order-fix/.
 The full repository audit and remaining implementation repairs stay active.
+
+## Minimum-exponent reciprocal and composition repair (28 November 2026)
+
+Base revision 29bd9d158 still admitted ConstProduct and ConstProductSqrt with
+pi_power=-32768 but negated that i16 without checking. The owning Hyperreal
+scalar/certificate layers must preserve P1–P6 and output-as-input composition.
+The new public regression initially aborted on the ordinary Cargo test stack.
+With a diagnostic 16 MiB test stack, both authored and original native-input
+fixtures reproduced the signed-negation panic. With overflow checks and debug
+assertions disabled they instead failed the exact reciprocal-product assertion.
+These before logs are preserved; the larger diagnostic stack is not used by the
+passing conformance runs.
+
+The final repair covers the whole reproduced chain:
+
+- Both owned and borrowed reciprocal constructors guard compact exponent negation
+  and use their existing exact computable fallback at the boundary. The assuming-
+  nonzero and rational-numerator division routes consume that same repair. Zero
+  and unresolved nonzero errors are unchanged; no input becomes invalid or falsely
+  exhausted merely because a compact exponent cannot hold its reciprocal.
+- Class::pi_power_computable preserves the existing u8-sized construction and uses
+  binary squaring for larger powers. The old linear graph was too deep for the
+  ordinary test stack even after negation was guarded. The new pi^32768 graph is
+  measured by the private fixture at 16 nodes and depth 16. This counts actual
+  computable nodes, not the named Real class's one-node accounting. It is not a
+  heap-byte, stack-byte or completed-workload timing measurement.
+- The bounded Laurent recognizer uses checked i32 exponents, sufficient for both
+  signs of all existing signed-i16 certificate exponents. Its own negation/addition
+  overflow still declines. Term, depth and node caps are unchanged.
+- Only after coefficient expansion declines, the Laurent reader can use a retained
+  nonzero divisor and structural equality to prove x*(1/x)=1. The proof consumes
+  one remaining node charge and retains the entire source graph and controls.
+  Structural comparison has its own work outside that visit count, as documented.
+  The separate constructor shortcut and its descendant-control/budget checks are
+  unchanged. Unknown/zero signs do not authorize this new relation proof.
+
+Permanent public cases cover plain pi powers, radical and exponential factors
+(including their combination), two signs/scales and all six inverse/division
+routes. They demand exact subsequent multiplication, bounded graph shape and
+native replay, without a floating-point oracle. Both original payload-free
+native certificates remain literal fixtures. A separate child-process test
+replays only serialized definitions and proves the two reciprocal identities
+without construction-process allocation identities or warmed caches. The policy
+consumer requires exact receipts under STRICT and APPROXIMATE_512.
+
+Private regressions cover independent structural expectations for small powers,
+large even/odd powers through u16::MAX against an independently constructed exact
+reciprocal, i32 arithmetic boundaries, retained versus absent nonzero evidence,
+independent-but-equal operands and zero query depth. They assert the new binary-
+squaring and relation-proof dispatch counts without loosening existing counts.
+The malformed raw zero-inverse fixture checks that this shortcut never proves
+one; it does not claim the normal-form API validates arbitrary invalid domains.
+
+A draft large-power recurrence oracle used a legacy 255-factor chain plus another
+power. That exceeded the existing 512-node recognition allowance; its failure is
+retained in the diagnostic logs and is not misreported as an arithmetic error.
+The final independent high-bit reciprocal oracle checks the same target powers
+within the unchanged allowance. No production cap, old regression, or expected
+mathematical value was weakened to pass. An attempted external graph-size probe
+could not call the private metric; no baseline measurement is claimed from it.
+
+Validation includes minimal/all-feature and unchecked-profile runs of the local
+Laurent, shared-quotient, symbolic inverse and boundary corpus, plus downstream
+normal-form predicates. The full existing representation matrix and three native
+certificate suites pass. Fresh-process replay passes in checked and unchecked
+all-feature runs. The command/test inventory records 104 top-level passing
+test executions (including repeated configurations and focused final reruns),
+plus the two successful replay children. Scoped all-feature hyperreal/hyperlimit
+Clippy, both warnings-denied private-doc builds, formatting and diff checks pass.
+Full CI and performance/size benchmarks remain waived; no universal scalar closure
+or performance claim follows from this finite qualification corpus.
+
+Every line of the new reciprocal_exponent_boundary.rs file was reviewed; all five
+serde-enabled functions and three minimal-mode functions render with their full
+comments in standalone private Rustdoc copies with test gates removed. Changes to
+previously audited implementations were read with their consumers. This adds no
+whole-file credit for the existing large test files or unreviewed generated APIs.
+The feature tradeoff ledger records the representation change and measurement
+limits. Evidence, baseline sources, unsuccessful intermediate checks, command logs,
+rendered fixture pages and the final inventory are retained under
+/tmp/csgrs-reciprocal-exponent-fix/. The full audit and remaining repairs continue.
 
 ## Next work
 
