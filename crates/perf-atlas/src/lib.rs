@@ -729,7 +729,7 @@ impl Atlas {
             None => (run(black_box(&input)), None),
         };
         let ns = t.elapsed().as_nanos() as f64;
-        let heap = memory::since(start);
+        let (heap, live_change) = memory::since(start);
         let counters = state
             .counters
             .iter()
@@ -739,8 +739,7 @@ impl Atlas {
         let succeeded = result.succeeded();
         let reason = if succeeded { None } else { result.reason() };
         let shape = result.shape();
-        drop(result);
-        let residue = memory::residue(start);
+        let residue = memory::residue(live_change, result);
         drop(input);
         let point = Point {
             magnitude: 0.0,

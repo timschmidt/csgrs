@@ -624,8 +624,11 @@
     {
       "path": "crates/perf-atlas/src/memory.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "0fabf58b4bd41fa4ac691ccec444d5448ce03a97b2b4b1eb8a55dcf74d54b378"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "0fabf58b4bd41fa4ac691ccec444d5448ce03a97b2b4b1eb8a55dcf74d54b378",
+      "review_base_revision": "37a76d19a",
+      "reviewed_sha256": "5d0e64fa1c8734d798c75a616c004360e89ded6a56119553931deb5e7ee23049",
+      "generated_scope": "Derived trait documentation remains open. The allocator installation doctest compiles."
     },
     {
       "path": "crates/perf-atlas/src/stack.rs",

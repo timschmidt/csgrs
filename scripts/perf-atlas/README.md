@@ -135,7 +135,7 @@ warm call (after a discarded warm-up call) on a freshly built input:
 | --- | --- | --- |
 | Memory | peak live heap above the call's start | counting allocator |
 | Memory | allocations, reallocations, bytes requested | counting allocator |
-| Memory | live bytes still held by the result | counting allocator |
+| Memory | net live-byte growth while the result is held | counting allocator |
 | Memory | residue: live bytes left after the result is dropped (caches on the input or global caches, or leaks) | counting allocator |
 | Depth | stack high-water mark | private measurement stack |
 | Depth | result tree depth, nodes, largest stored scalar in bits | `Shaped` results |
@@ -145,7 +145,11 @@ How it works, and why it costs production code nothing:
 
 - **Heap.** Each atlas binary installs `perf_atlas::CountingAllocator` as its
   `#[global_allocator]`. It delegates to the system allocator and keeps atomic
-  counters. Only atlas examples install it; library builds are unchanged.
+  counters. Residue adds the signed live-byte changes during the measured call
+  and during result destruction, with the input still alive. Diagnostic and
+  shape collection happens between those windows. A net release reports zero.
+  Other threads allocating during either window contribute to the total.
+  Only atlas examples install it; library builds are unchanged.
 - **Stack.** Each measured call runs on a private stack: an anonymous mapping
   with a guard page, entered through `psm::on_stack`, reset with
   `MADV_DONTNEED` before the call and inspected with `mincore` afterwards.

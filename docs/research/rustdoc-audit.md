@@ -29997,6 +29997,33 @@ avoid recursively inventorying their own contents. Only audit tooling and this
 ledger changed; no geometry implementation or mathematical acceptance fixture
 changed. Full workflow checks remain owner-waived.
 
+## Performance atlas heap residue (28 November 2026)
+
+On 37a76d19a the resource report counted its counter vector and failure message
+as memory left by the measured callback. A permanent single-test integration
+binary installs the counting allocator and exercises the public sweep and JSON
+writer. Each callback frees an input buffer, reports a failure, and installs
+4,096 bytes in the input cache during result destruction. The three initial
+buffer sizes are 0, 2,048 and 8,192 bytes. The old report gave 12,296, 10,248
+and 4,104 bytes. The 8,200 bytes of report storage affected every point.
+
+Resource measurement now retains the signed change during the call, adds the
+signed change across destruction of the result, and clamps the combined value
+to the unsigned output range. The input remains live throughout. The fixture
+now obtains exactly 4,096, 2,048 and zero. Independent allocator activity on
+other threads during these windows still contributes to the total. P37 governs
+this measurement claim.
+
+| File | Current review | Validation |
+| --- | --- | --- |
+| `crates/perf-atlas/src/memory.rs` | Reviewed all allocator entry points, statics, snapshot fields, grow/shrink helpers, activation probe, and call/drop windows against their resource-atlas consumer. Documented their process scope and counter meanings. | Private docs build with warnings denied and the allocator installation example compiles. Derive-generated API review remains open. |
+| `crates/perf-atlas/tests/residue_windows.rs` | Reviewed the full fixture, its failed outcome, heap-backed reason, destructor, fresh input factory, and serialized byte expectations. | Failed on the old implementation and passed after repair. |
+
+All five perf-atlas tests and the allocator doctest pass on Linux x86_64.
+All-target perf-atlas Clippy passes with warnings denied, and the all-feature
+Hyperreal atlas example compiles. Review of the larger atlas driver and README
+covers the affected measurement and description only.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
