@@ -1,17 +1,35 @@
 use std::ops::*;
 
+/// Convert the shared arithmetic adapters' float operand to its exact binary value.
+///
+/// Used by addition, subtraction, multiplication and division; no decimal rounding
+/// is performed, so `0.1_f64` is not the rational `1/10`.
+///
+/// # Panics
+///
+/// NaN and either infinity panic through `expect`, including in division adapters
+/// whose arithmetic result is otherwise fallible. Use `Real::try_from` explicitly
+/// when float validation must return a typed error. This helper does not impose a
+/// total arithmetic work or allocation budget.
 fn finite_f64_operand(value: f64) -> Real {
     Real::try_from(value).expect("Real arithmetic f64 operand must be finite")
 }
 
+/// Exact midpoint construction and symbolic shortcuts shared by sum and difference operators.
 impl Real {
-    /// Returns the exact arithmetic mean of two real values.
+    /// Return the exact arithmetic mean of two admitted real values.
     ///
-    /// Values with the same symbolic basis keep that basis and average only
-    /// their rational scales. This includes pure rationals and avoids building
-    /// an addition node followed by a division node in the common geometry
-    /// midpoint case. Mixed symbolic values retain the normal addition
-    /// simplifications before applying the exact rational scale of one half.
+    /// The first shortcut compares symbolic bases (structural identity for opaque
+    /// bases, not a general equality decision) and averages only the rational scales.
+    /// A zero scale becomes canonical zero; a rational basis becomes a pure rational.
+    /// Otherwise this shortcut retains the left basis and computable payload with a
+    /// fresh primitive approximation cache. It does not merge operand abort signals.
+    ///
+    /// Next, a zero operand scales the other by one half. Mixed bases use ordinary
+    /// addition followed by that exact rational scaling, preserving its recognized
+    /// structure or retained graph. This avoids unnecessary graph nodes in geometry
+    /// midpoints without rounding. There is no total work/memory budget or certainty
+    /// receipt; cache and cancellation handling follow the selected arithmetic path.
     #[inline]
     pub fn average_pair(left: &Self, right: &Self) -> Self {
         if left.same_symbolic_basis(right) {
@@ -46,6 +64,18 @@ impl Real {
         (left + right).scaled_by_rational(&rationals::HALF)
     }
 
+    /// Form the rational log argument `b^a * d^c` for integral coefficients.
+    ///
+    /// For the callers' positive logarithm bases this represents
+    /// `a * ln(b) + c * ln(d)`. Checks `a` before `c`, returning `NotAnInteger`
+    /// if either rational lacks an integer value; then propagates errors from the
+    /// left and right rational powers in that order. Log-domain admission is the
+    /// caller's responsibility, not performed here.
+    ///
+    /// Addition and subtraction treat any error, including a subsequent failure to
+    /// construct the logarithm, as a declined shortcut and retain a generic sum.
+    /// Large exponents can create large rationals: the TODO size guard is absent,
+    /// and this helper has no total work, coefficient-growth or memory limit.
     fn simple_log_sum(
         a: Rational,
         b: Rational,
@@ -66,9 +96,16 @@ impl Real {
         Ok(left * right)
     }
 
-    /// Give a rational translation's new sum the abort flag of its sole
-    /// refining operand. Out of line so the unsignalled generic path keeps its
-    /// codegen; only operands that already carry a flag reach it.
+    /// Attach a rational translation's operand signal to the new sum graph.
+    ///
+    /// If the left operand has a signal and the right has rational class `One`,
+    /// attach that signal; otherwise try the symmetric case. The left case wins
+    /// when both qualify. Two nonrational operands cause no attachment here, and
+    /// signals are never merged. Existing signals inside child graphs are separate.
+    ///
+    /// Only the generic add/subtract path calls this helper, and only when at least
+    /// one operand already has a signal. Keeping it out of line isolates that path;
+    /// this is not a guarantee that all arithmetic branches preserve both signals.
     #[cold]
     #[inline(never)]
     fn inherit_translation_abort(left: &Real, right: &Real, sum: &mut Computable) {
@@ -83,6 +120,18 @@ impl Real {
         }
     }
 
+    /// Try to keep a rational translation in a recognized pi/exponential class.
+    ///
+    /// Zero offset clones the term; zero term scale returns a pure rational offset.
+    /// Otherwise extract the constant basis and existing offset, add
+    /// `offset / term.rational` to that class offset, and ask the class constructor
+    /// for a supported positive basis. `None` means this representation shortcut is
+    /// unavailable, not that the exact sum is invalid or has exhausted resources.
+    ///
+    /// A constructed result keeps the term's rational scale, attaches its abort
+    /// signal to the new class graph, and starts with an empty primitive cache.
+    /// The offset carries no independent signal to combine. Rational arithmetic has
+    /// no total work/memory budget here.
     fn try_add_rational_to_const_term(term: &Real, offset: Rational) -> Option<Real> {
         // Add rational offsets to a recognized pi/e constant without discarding
         // the symbolic certificate. This is the cheap path for facts on values
@@ -105,9 +154,24 @@ impl Real {
     }
 }
 
+/// Construct an exact sum while borrowing the left operand.
 impl<T: AsRef<Real>> Add<T> for &Real {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Real;
 
+    /// Add by the ordered structural shortcuts, then retain an exact sum graph.
+    ///
+    /// First combine equal symbolic bases, then handle left and right zero scales.
+    /// Next try integral log combination, a rational right offset of a recognized
+    /// constant, then the symmetric offset. An unavailable shortcut falls through.
+    /// The generic path folds the left operand before the right and creates a
+    /// unit-scale opaque sum; this tag does not prove irrationality.
+    ///
+    /// Same-basis results retain the left payload except for canonical zero or pure
+    /// rational results. Zero shortcuts clone an operand; new symbolic results clear
+    /// the primitive cache. Translation signal propagation is branch-specific and
+    /// does not merge all operand signals. Construction is exact but has no typed
+    /// total-resource exhaustion result or certainty receipt.
     fn add(self, other: T) -> Self::Output {
         let other = other.as_ref();
         if self.same_symbolic_basis(other) {
@@ -125,7 +189,9 @@ impl<T: AsRef<Real>> Add<T> for &Real {
                 rational,
                 class: self.class.clone(),
                 computable: self.computable.clone(),
-                primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                    PrimitiveApproxCache::Empty,
+                ),
             };
         }
         if self.has_zero_scale() {
@@ -188,39 +254,85 @@ impl<T: AsRef<Real>> Add<T> for &Real {
     }
 }
 
+/// Forward owned addition to the borrowed implementation.
 impl<T: AsRef<Real>> Add<T> for Real {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Self;
 
+    /// Borrow the consumed left value and delegate to exact addition with `other.as_ref()`.
+    ///
+    /// This preserves the borrowed implementation's shortcut order, graph construction
+    /// and limitations; ownership does not select a separate in-place algorithm.
     fn add(self, other: T) -> Self {
         &self + other.as_ref()
     }
 }
 
+/// Add with an exact finite-float operand through the shared conversion adapter.
 impl Add<f64> for Real {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Self;
 
+    /// Convert the float exactly, then add in the order of the left real and right float.
+    ///
+    /// The finite float denotes its binary rational value; `0.1_f64` is not `1/10`.
+    /// The normal real operator supplies structural shortcuts and graph retention.
+    ///
+    /// # Panics
+    ///
+    /// NaN or either infinity panics during conversion. For typed validation, convert
+    /// with `Real::try_from` before performing arithmetic.
     fn add(self, other: f64) -> Self {
         &self + &finite_f64_operand(other)
     }
 }
 
+/// Add with an exact finite-float operand through the shared conversion adapter.
 impl Add<f64> for &Real {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Real;
 
+    /// Convert the float exactly, then add in the order of the left real and right float.
+    ///
+    /// The finite float denotes its binary rational value; `0.1_f64` is not `1/10`.
+    /// The normal real operator supplies structural shortcuts and graph retention.
+    ///
+    /// # Panics
+    ///
+    /// NaN or either infinity panics during conversion. For typed validation, convert
+    /// with `Real::try_from` before performing arithmetic.
     fn add(self, other: f64) -> Self::Output {
         self + &finite_f64_operand(other)
     }
 }
 
+/// Add with an exact finite-float operand through the shared conversion adapter.
 impl Add<Real> for f64 {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Real;
 
+    /// Convert the float exactly, then add in the order of the left float and the owned right real.
+    ///
+    /// The finite float denotes its binary rational value; `0.1_f64` is not `1/10`.
+    /// The normal real operator supplies structural shortcuts and graph retention.
+    ///
+    /// # Panics
+    ///
+    /// NaN or either infinity panics during conversion. For typed validation, convert
+    /// with `Real::try_from` before performing arithmetic.
     fn add(self, other: Real) -> Self::Output {
         finite_f64_operand(self) + other
     }
 }
 
+/// Update a real sum, retaining a direct rational-class assignment path.
 impl<T: AsRef<Real>> AddAssign<T> for Real {
+    /// Add `other` to this value, using direct scale arithmetic for two rational classes.
+    ///
+    /// A zero result replaces the whole value with canonical zero. A nonzero rational
+    /// result updates the scale and clears the primitive cache while retaining the
+    /// existing class and payload. All other cases assign the ordinary borrowed sum,
+    /// including its branch-specific evidence/signal handling and resource limits.
     #[inline]
     fn add_assign(&mut self, other: T) {
         let other = other.as_ref();
@@ -232,27 +344,48 @@ impl<T: AsRef<Real>> AddAssign<T> for Real {
                 return;
             }
             self.rational = rational;
-            self.primitive_approx_cache
-                .set(PrimitiveApproxCache::Empty);
+            self.primitive_approx_cache.set(PrimitiveApproxCache::Empty);
             return;
         }
         *self = &*self + other;
     }
 }
 
+/// Assign a sum with an exact finite-float operand.
 impl AddAssign<f64> for Real {
+    /// Compute ordinary borrowed float addition, then replace this value.
+    ///
+    /// This does not use the generic assignment implementation's direct rational
+    /// update path. The float is its exact binary value, not a rounded decimal.
+    ///
+    /// # Panics
+    ///
+    /// NaN or infinity panics before assignment, leaving this value unchanged.
+    /// Use `Real::try_from` first when typed float rejection is required.
     fn add_assign(&mut self, other: f64) {
         *self = &*self + other;
     }
 }
 
-// Left folds keep short construction-only sums cheap. For longer sums, a
-// streaming binary carry bounds the addition depth logarithmically, preventing
-// the two guard bits requested by each computable Add node from accumulating
-// linearly on the earliest terms. The lower size hint is authoritative: an
-// iterator that selects the balanced path has at least this many values.
+/// Lower iterator size hint at which sums choose streaming binary balancing.
+///
+/// Short-hint iterators use a left fold even if their actual length is large.
+/// The hint selects a strategy, not a checked length or resource bound. Balancing
+/// limits added tree depth for heterogeneous leaves, avoiding linear accumulation
+/// of the two guard bits requested by each computable addition on early leaves.
+/// Existing operand graphs and homogeneous-prefix work are outside that depth
+/// claim; this constant is not a precision, total work or memory budget.
 const BALANCED_REAL_SUM_THRESHOLD: usize = 256;
 
+/// Insert one leaf into a streaming sum's binary-carry partial slots.
+///
+/// An occupied level represents an older block of leaves; combine it on the left
+/// of the incoming carry and advance until a vacant slot is reached. Thus leaf
+/// order is preserved while equal-sized blocks are paired. For `n` inserted
+/// leaves, the slot vector grows logarithmically; the retained values and their
+/// expression graphs can occupy substantially more space. This is no total
+/// resource or cancellation bound, and a panicking addition need not restore
+/// slots already taken from the caller's vector.
 fn push_balanced_sum_partial(partials: &mut Vec<Option<Real>>, mut carry: Real) {
     let mut level = 0;
     loop {
@@ -270,6 +403,21 @@ fn push_balanced_sum_partial(partials: &mut Vec<Option<Real>>, mut carry: Real) 
     }
 }
 
+/// Sum owned values using a same-basis prefix followed by binary balancing.
+///
+/// Empty input yields canonical zero. While each value shares the current
+/// prefix's symbolic basis, assignment addition collapses it into that prefix.
+/// Cancellation can change the prefix to rational zero and hence change the next
+/// basis comparison. The first different basis inserts the collapsed prefix and
+/// that value as leaves, then the remainder enters the binary-carry reducer.
+/// Occupied slots are finally combined from largest to smallest, preserving leaf
+/// order but changing parentheses relative to a left fold.
+///
+/// `guaranteed_len` is the iterator's lower hint, used only to reserve a number
+/// of slots; actual consumption can grow that vector. Logarithmic slot storage
+/// and added tree depth do not bound operand graphs, coefficient growth, total
+/// work or memory. Structural simplifications, caches and signal propagation
+/// follow the chosen grouping; no policy receipt or aggregate budget is returned.
 fn balanced_real_sum<I>(mut iter: I, guaranteed_len: usize) -> Real
 where
     I: Iterator<Item = Real>,
@@ -321,6 +469,14 @@ where
         .unwrap_or_else(Real::zero)
 }
 
+/// Consume owned values with the strategy selected by the initial lower hint.
+///
+/// Below `BALANCED_REAL_SUM_THRESHOLD`, fold left from exact zero; otherwise use
+/// the balanced reducer, including its same-basis prefix shortcut. An unknown or
+/// small lower hint keeps even a long iterator on the left-fold path. Both paths
+/// retain exact arithmetic definitions and return zero for empty input, but can
+/// produce different representations and cache/dispatch histories. Neither path
+/// adds a total work, memory or cancellation contract to the operand arithmetic.
 fn real_sum<I>(iter: I) -> Real
 where
     I: Iterator<Item = Real>,
@@ -332,9 +488,14 @@ where
     balanced_real_sum(iter, guaranteed_len)
 }
 
-// Keep the short borrowed path clone-free, but materialize owned values only
-// after a proven-long iterator selects balancing. The owned entry point above
-// can feed its values straight through without cloning them first.
+/// Sum borrowed values without cloning each input before a short-hint fold.
+///
+/// The initial lower hint selects the same threshold as the owned reducer.
+/// The left fold passes references directly to addition, which can itself clone
+/// payloads. The balanced path clones inputs lazily into owned leaves; it does
+/// not materialize the entire iterator first. Empty input returns canonical zero.
+/// Exact meaning is retained, with grouping-dependent structure, caches and
+/// signals and no total resource bound.
 fn real_sum_borrowed<'a, I>(iter: I) -> Real
 where
     I: Iterator<Item = &'a Real>,
@@ -346,21 +507,37 @@ where
     balanced_real_sum(iter.cloned(), guaranteed_len)
 }
 
+/// Collect owned reals through the adaptive exact sum reducer.
 impl std::iter::Sum for Real {
+    /// Sum owned inputs, selecting left folding or balancing from the initial lower size hint.
+    ///
+    /// Empty input is zero. The balanced path first collapses a same-basis prefix;
+    /// retained graphs, coefficient growth and total work remain unbounded here.
     fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
         real_sum(iter)
     }
 }
 
+/// Collect borrowed reals through the adaptive exact sum reducer.
 impl<'a> std::iter::Sum<&'a Real> for Real {
+    /// Sum references, cloning input leaves only if the lower hint selects balancing.
+    ///
+    /// Short-hint folds borrow inputs directly; additions may still clone payloads.
+    /// Empty input is zero, and the reducer provides no total resource budget.
     fn sum<I: Iterator<Item = &'a Real>>(iter: I) -> Self {
         real_sum_borrowed(iter)
     }
 }
 
+/// Negate an owned real by changing its rational scale.
 impl Neg for Real {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Self;
 
+    /// Reverse the rational scale and clear the primitive approximation cache.
+    ///
+    /// The symbolic class and computable payload, including any attached signal,
+    /// remain in place. This does not perform a sign decision or graph negation.
     #[inline]
     fn neg(mut self) -> Self {
         self.rational = -self.rational;
@@ -369,9 +546,16 @@ impl Neg for Real {
     }
 }
 
+/// Negate a borrowed real while retaining its exact symbolic basis.
 impl Neg for &Real {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Real;
 
+    /// Build a pure rational negation directly when no computable payload is present.
+    ///
+    /// Otherwise clone the value, negate its rational scale and clear its primitive
+    /// approximation cache. The class and cloned payload retain their basis and
+    /// signal; no sign decision or new computable negation node is needed.
     #[inline]
     fn neg(self) -> Self::Output {
         if matches!(self.class, One) && self.computable.is_none() {
@@ -391,9 +575,25 @@ impl Neg for &Real {
     }
 }
 
+/// Construct an exact difference while borrowing the left operand.
 impl<T: AsRef<Real>> Sub<T> for &Real {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Real;
 
+    /// Subtract by structural shortcuts in their defined order.
+    ///
+    /// Combine equal bases first, then recognize cached `pi - 3` and `3 - pi`,
+    /// then handle right zero and left zero. Next try integral log combination with
+    /// the right scale negated, a rational right constant-offset shortcut, then the
+    /// symmetric offset followed by negation. Failed optimizations fall through.
+    /// The generic path folds the left operand before negating the right folded
+    /// graph, then adds them as a unit-scale opaque result.
+    ///
+    /// Same-basis results keep the left payload except for pure rational or zero
+    /// results; zero shortcuts reuse an operand via cloning or negation. Newly built
+    /// symbolic results clear primitive caches. Signals follow each chosen branch,
+    /// without a universal merge, and opaque does not mean proved irrational.
+    /// There is no total-resource exhaustion result or policy certainty receipt.
     fn sub(self, other: T) -> Self::Output {
         let other = other.as_ref();
         if self.same_symbolic_basis(other) {
@@ -410,7 +610,9 @@ impl<T: AsRef<Real>> Sub<T> for &Real {
                 rational,
                 class: self.class.clone(),
                 computable: self.computable.clone(),
-                primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                    PrimitiveApproxCache::Empty,
+                ),
             };
         }
         if self.class == Pi
@@ -486,39 +688,85 @@ impl<T: AsRef<Real>> Sub<T> for &Real {
     }
 }
 
+/// Forward owned subtraction to the borrowed implementation.
 impl<T: AsRef<Real>> Sub<T> for Real {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Self;
 
+    /// Borrow the consumed left value and delegate to exact subtraction with `other.as_ref()`.
+    ///
+    /// Operand order, structural shortcuts and graph/cache limitations are those of
+    /// the borrowed implementation; no separate in-place algorithm is selected.
     fn sub(self, other: T) -> Self {
         &self - other.as_ref()
     }
 }
 
+/// Subtract with an exact finite-float operand through the shared conversion adapter.
 impl Sub<f64> for Real {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Self;
 
+    /// Convert the float exactly, then subtract in the order of the left real and right float.
+    ///
+    /// The finite float denotes its binary rational value; `0.1_f64` is not `1/10`.
+    /// The normal real operator supplies structural shortcuts and graph retention.
+    ///
+    /// # Panics
+    ///
+    /// NaN or either infinity panics during conversion. For typed validation, convert
+    /// with `Real::try_from` before performing arithmetic.
     fn sub(self, other: f64) -> Self {
         &self - &finite_f64_operand(other)
     }
 }
 
+/// Subtract with an exact finite-float operand through the shared conversion adapter.
 impl Sub<f64> for &Real {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Real;
 
+    /// Convert the float exactly, then subtract in the order of the left real and right float.
+    ///
+    /// The finite float denotes its binary rational value; `0.1_f64` is not `1/10`.
+    /// The normal real operator supplies structural shortcuts and graph retention.
+    ///
+    /// # Panics
+    ///
+    /// NaN or either infinity panics during conversion. For typed validation, convert
+    /// with `Real::try_from` before performing arithmetic.
     fn sub(self, other: f64) -> Self::Output {
         self - &finite_f64_operand(other)
     }
 }
 
+/// Subtract with an exact finite-float operand through the shared conversion adapter.
 impl Sub<Real> for f64 {
+    /// The owned exact real produced by this operator; arithmetic retains its definition.
     type Output = Real;
 
+    /// Convert the float exactly, then subtract in the order of the left float and the owned right real.
+    ///
+    /// The finite float denotes its binary rational value; `0.1_f64` is not `1/10`.
+    /// The normal real operator supplies structural shortcuts and graph retention.
+    ///
+    /// # Panics
+    ///
+    /// NaN or either infinity panics during conversion. For typed validation, convert
+    /// with `Real::try_from` before performing arithmetic.
     fn sub(self, other: Real) -> Self::Output {
         finite_f64_operand(self) - other
     }
 }
 
+/// Update a real difference, retaining a direct rational-class assignment path.
 impl<T: AsRef<Real>> SubAssign<T> for Real {
+    /// Subtract `other`, using direct scale arithmetic when both classes are rational.
+    ///
+    /// Zero replaces the whole value with canonical zero. Otherwise this rational
+    /// path updates the scale and clears the primitive cache, retaining the existing
+    /// class and payload. Other cases assign the ordinary borrowed difference with
+    /// its shortcut order, signal behavior and lack of a total resource bound.
     #[inline]
     fn sub_assign(&mut self, other: T) {
         let other = other.as_ref();
@@ -530,21 +778,44 @@ impl<T: AsRef<Real>> SubAssign<T> for Real {
                 return;
             }
             self.rational = rational;
-            self.primitive_approx_cache
-                .set(PrimitiveApproxCache::Empty);
+            self.primitive_approx_cache.set(PrimitiveApproxCache::Empty);
             return;
         }
         *self = &*self - other;
     }
 }
 
+/// Assign a difference with an exact finite-float operand.
 impl SubAssign<f64> for Real {
+    /// Compute ordinary borrowed float subtraction, then replace this value.
+    ///
+    /// This does not use the generic assignment implementation's direct rational
+    /// update path. The float is its exact binary value, not a rounded decimal.
+    ///
+    /// # Panics
+    ///
+    /// NaN or infinity panics before assignment, leaving this value unchanged.
+    /// Use `Real::try_from` first when typed float rejection is required.
     fn sub_assign(&mut self, other: f64) {
         *self = &*self - other;
     }
 }
 
+/// Preserve recognized rational-root products for the multiplication class table.
 impl Real {
+    /// Construct `sqrt(x) * sqrt(y)` for admitted nonnegative rational radicands.
+    ///
+    /// The multiplication class table supplies valid root bases; this helper does
+    /// not check negative inputs and must not serve as root-domain admission.
+    /// Equal bases collapse to `x`. The pair two/three in either order uses the
+    /// direct `sqrt(6)` construction. Otherwise multiply radicands, return exact
+    /// zero for zero product, and extract rational square factors. A residual one
+    /// becomes rational; other residuals keep a scaled `Sqrt` class and exact graph.
+    ///
+    /// Square extraction is partial, so the residual need not be globally squarefree
+    /// or a unique normal form despite the graph constructor's name. No input abort
+    /// signals are available to transport from these rational bases. Every result
+    /// starts with an empty primitive cache; there is no total work/memory budget.
     fn multiply_sqrts<T: AsRef<Rational>>(x: T, y: T) -> Self {
         let x = x.as_ref();
         let y = y.as_ref();
@@ -555,7 +826,9 @@ impl Real {
                 rational: x.clone(),
                 class: One,
                 computable: None,
-                primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                    PrimitiveApproxCache::Empty,
+                ),
             }
         } else if matches!(
             (x.to_integer_i64(), y.to_integer_i64()),
@@ -570,7 +843,9 @@ impl Real {
                 rational: Rational::one(),
                 class: Sqrt(rationals::SIX.clone()),
                 computable: Some(Computable::sqrt_rational(rationals::SIX.clone())),
-                primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                    PrimitiveApproxCache::Empty,
+                ),
             }
         } else {
             let product = x * y;
@@ -579,7 +854,9 @@ impl Real {
                     rational: product,
                     class: One,
                     computable: None,
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 };
             }
             let (a, b) = product.extract_square_reduced();
@@ -590,14 +867,18 @@ impl Real {
                     rational: a,
                     class: One,
                     computable: None,
-                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                        PrimitiveApproxCache::Empty,
+                    ),
                 };
             }
             Self {
                 rational: a,
                 class: Sqrt(b.clone()),
                 computable: Some(Computable::sqrt_squarefree_rational(b)),
-                primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                primitive_approx_cache: AtomicPrimitiveApproxCache::new(
+                    PrimitiveApproxCache::Empty,
+                ),
             }
         }
     }

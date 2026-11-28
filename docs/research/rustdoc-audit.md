@@ -34,6 +34,7 @@ repository rules for later sessions or authorize implementation edits.
 
 | File | Review and change | Remaining validation |
 | --- | --- | --- |
+| `crates/hyperreal/src/real/arithmetic/add_sub.rs` | All 604 baseline lines reviewed; 61 descriptions cover helpers, arithmetic/assignment traits, outputs, averaging, adaptive sums and root-product preconditions. | Both private-doc modes render all descriptions; nineteen focused/downstream tests pass and probe results/serialization/dispatch counts match baseline. Forty-two nonfinite-float panics characterize an existing P6 gap. See addition/subtraction/sum audit. |
 | `crates/hyperreal/src/real/arithmetic/inversion.rs` | All 838 baseline lines reviewed; 22 descriptions cover exact trig-reduction carrier/fields, sign helpers, graph wrappers and reciprocal proof/precondition/cache behavior. | Both private-doc modes, selected scalar/trig/replay tests, reciprocal doctest and downstream policy test pass; public outputs/serialized results/dispatch counts match baseline. Admitted pi exponent -32768 still panics through all three reciprocal routes; six reproductions are recorded as an open defect. See reciprocal/trig audit. |
 | `crates/hyperreal/src/simple.rs` | All 2363 baseline lines reviewed, including 95 operator tags, private operands/helpers, parser/evaluator and 29 tests; 160 descriptions document grammar, parameter order, exact folding and resource/failure limits. | Both simple-only/all private docs, 29 unit tests, two CLI tests and four doctests per mode pass; 160 authored descriptions render, including test-copy pages. Source-body probes and expanded executable tokens agree. Twelve derive impls/nine methods reviewed; attached generated-doc coverage remains open. See Simple audit, including two corrected Problem descriptions. |
 | `crates/hyperreal/src/lib.rs` | Entire crate facade, 55 named reexports and feature/module boundaries reviewed; crate guidance and private trace-alias docs explain exact ingress, receipts, feature scope and private/hidden documentation limits. | Both ordinary private builds and an unstable-option hidden build pass; 33/38 doctests, 54/55 external type exports, seven negative visibility controls and token/render checks pass. Child implementation and existing hidden/generated gaps remain separate. See root facade audit. |
@@ -28911,6 +28912,81 @@ AGENTS.md already mandates all public/private/generated documentation. Authored
 whole-file review is complete, but the exponent defect, repository-wide review and
 previously recorded generated-item gaps remain open. Continue with Real's remaining
 fact, arithmetic and predicate-support implementations after consulting prior records.
+
+## Hyperreal addition, subtraction and sum audit (28 November 2026)
+
+Owning layer: exact scalar sum/difference construction, averaging, iterator reduction,
+operator adapters and the root-product shortcut used by multiplication. P1/P2/P4/P5/P6/P37
+cover exact meaning, symbolic/proof preservation, resource honesty, failure behavior and
+accurate documentation. At cfd722718, read every one of add_sub.rs's 604 lines, then the
+relevant symbolic-basis/class constructors, signal helpers, root extraction/construction,
+float consumers and acceptance fixtures. Those context reads do not earn whole-file
+review credit. The missing acceptance witness was complete helper, operator, output-type
+and reducer documentation, including limitations hidden by the previous brief comments.
+
+The file now has 885 lines and 61 authored descriptions: 28 functions/methods, 20 impls,
+12 associated output types and one threshold constant. Every item is inventoried and
+its full description found in private rendered HTML in both feature configurations.
+The docs explain shortcut order, opaque graph retention, exact rational mean/scaling,
+branch-dependent cache/signal behavior, owned forwarding and assignment differences.
+Symbolic-basis matching is not universal equality, and a generic Irrational tag does
+not prove irrationality. Log combination requires integral coefficients, declines on
+failure and has no implemented size guard. Root-product construction assumes admitted
+nonnegative radicands and uses partial square extraction, not a universal canonical
+squarefree decomposition.
+
+The sum threshold consults only the initial lower size hint. Unknown-length iterators
+can stay on the left-fold path regardless of actual length. The balanced path collapses
+a current same-basis prefix before pairing leaves; prefix cancellation can change the
+next basis comparison. It preserves leaf order while changing grouping. Logarithmic
+partial-slot storage and added tree depth do not bound retained expression graphs,
+coefficient growth or total work/memory. These limits are documented, not repaired or
+presented as a completed P5 resource contract.
+
+The shared finite-float adapter preserves exact binary values (the probe checks the
+independently specified fraction 3602879701896397/36028797018963968 for 0.1_f64).
+An existing P6 gap is explicitly characterized: NaN and both infinities panic through
+expect in arithmetic adapters, including division routes returning Result. Baseline
+and final probes catch 42 panics across fourteen add/subtract/assign/multiply/divide
+routes and require the specific finite-operand message. Assignment controls remain
+unchanged after those panics. Real::try_from remains the typed conversion boundary.
+This characterization is not successful typed failure or permission to narrow the
+contract; executable fixes remain outside the owner's docs-only scope.
+
+Executed after the final source edit:
+
+- No-default-feature and all-feature private cargo doc pass with warnings and broken/
+  private links denied. Minimal docs were regenerated after the last wording correction;
+  all 61 descriptions render in each configuration, including private helpers and the
+  associated trait outputs. No doctest existed or was added in this file.
+- Seven existing unit fixtures pass in each configuration: averaging, assignment,
+  independently enclosed heterogeneous sums, exact rational sums, retained symbolic
+  sums, 128 rational-pair root identities and the opposite-sign uncertainty regression.
+  Both configurations also pass both rational-translation cancellation/retry integration
+  fixtures, including independent clones and flagged rational operands.
+- Hyperlimit's projected affine parameter fixture passes with exact half expectations.
+  There are nineteen passing local/downstream test executions in this batch; original
+  assertions are unchanged. These are finite consumption witnesses, not universal closure.
+- Baseline/final public probe outputs, six serialized symbolic values and the complete
+  dispatch snapshot agree byte-for-byte. Independent rational expectations cover 165
+  operand pairs, owned/borrowed arithmetic, assignment, negation and averages; eight
+  finite-float routes; and seven sum lengths (including 255/256/257) across eight rational/
+  symbolic owned/borrowed/wrapper/low-hint routes per length. Log and root products feed
+  further subtraction. The separate heterogeneous-sum fixture uses integer-derived
+  dyadic enclosures rather than wrapper agreement as its mathematical oracle.
+- Comment-stripped source matches except for seven rustfmt trailing call commas.
+  Scoped rustfmt, source/render inventories and git diff --check pass. No decisions,
+  trace labels, cache actions, feature gates or assertions changed. There are no local
+  derives or item-producing macros; trace macros retain their existing call/erasure
+  behavior. Full workflows and performance checks remain owner-waived; no performance
+  claim or repository-wide generated-API coverage claim is made.
+
+Evidence under /tmp/csgrs-hyperreal-add-sub-audit/ retains the baseline, public probe,
+scripts, command logs, inventories and gzip HTML. The owned executable is removed;
+Cargo shares the existing nonincremental target. AGENTS.md already mandates complete
+public/private/generated Rustdoc and private-doc builds. Authored whole-file review of
+add_sub.rs is complete. The float failure/resource gaps and the repository-wide review
+remain open; continue with the remaining Real implementations after consulting records.
 
 ## Next work
 
