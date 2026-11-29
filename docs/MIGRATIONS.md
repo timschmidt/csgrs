@@ -1,5 +1,18 @@
 # Migrations
 
+## Performance atlas scalar measurements (2026-11-29)
+
+Resource reports now omit the shape of a scalar-based result when traversal
+stops at the reader’s node limit. Treat `shape: null` as unavailable. Keep
+a measured zero as zero and read callback success independently. Earlier
+reports from affected readers can contain partial counts, depths and widths
+without a truncation marker. Regenerate those reports for comparison.
+
+The HTML index now links each counter registration separately, including
+names that normalize to the same filename. Follow the generated index when
+opening those pages. A zero resource value has no finite ratio as a
+denominator and no longer produces a cliff or valley multiplier.
+
 ## Native execution coverage reports (2026-11-29)
 
 With an explicit `CARGO_TARGET_DIR`, collect the five participating crates’

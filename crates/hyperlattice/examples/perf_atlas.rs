@@ -314,18 +314,7 @@ impl Out {
         if matches!(self, Out::Fact) {
             return None;
         }
-        Some(
-            self.entries()
-                .into_iter()
-                .map(|x| x.representation_size(1 << 20))
-                .fold(perf_atlas::Shape::default(), |shape, size| {
-                    perf_atlas::Shape {
-                        nodes: shape.nodes.max(size.nodes as u64),
-                        depth: shape.depth.max(size.depth as u64),
-                        bits: shape.bits.max(size.max_rational_bits),
-                    }
-                }),
-        )
+        perf_atlas::Shape::from_scalars(self.entries(), 1 << 20, perf_atlas::ScalarNodes::Maximum)
     }
 }
 

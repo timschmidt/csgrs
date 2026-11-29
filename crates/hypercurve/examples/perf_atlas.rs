@@ -636,17 +636,8 @@ fn zigzag_string(n: usize, inverted: bool, dy: i64, bulge: &Rational) -> Option<
 /// Largest stored expression over exact values, as the hyperreal atlas reads
 /// it: `nodes` and `depth` of the largest expression DAG, `bits` of the
 /// largest stored rational.
-fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> perf_atlas::Shape {
-    values
-        .into_iter()
-        .map(|value| value.representation_size(1 << 20))
-        .fold(perf_atlas::Shape::default(), |shape, size| {
-            perf_atlas::Shape {
-                nodes: shape.nodes.max(size.nodes as u64),
-                depth: shape.depth.max(size.depth as u64),
-                bits: shape.bits.max(size.max_rational_bits),
-            }
-        })
+fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<perf_atlas::Shape> {
+    perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Maximum)
 }
 
 /// Coordinates of a point given by coordinates (none for implicit points).
@@ -659,7 +650,9 @@ fn point_reals(point: &CurvePoint2) -> Vec<&Real> {
 /// An evaluated point, forced inside the call: its coordinates' expression size.
 fn point_shaped(point: Option<CurvePoint2>) -> Shaped<Option<CurvePoint2>> {
     let point = point.filter(|p| std::hint::black_box(force(p)).is_some());
-    Shaped::new(point, |p| p.as_ref().map(|p| reals_shape(point_reals(p))))
+    Shaped::new(point, |p| {
+        p.as_ref().and_then(|p| reals_shape(point_reals(p)))
+    })
 }
 
 /// `nodes`: contacts plus overlaps; `depth`, `bits`: the largest contact
@@ -669,9 +662,10 @@ fn intersection_shaped(
 ) -> Shaped<Option<CurveIntersectionResult2>> {
     let result = result.filter(|r| r.is_complete());
     Shaped::new(result, |r| {
-        r.as_ref().map(|r| perf_atlas::Shape {
+        let r = r.as_ref()?;
+        Some(perf_atlas::Shape {
             nodes: (r.contacts().len() + r.overlaps().len()) as u64,
-            ..reals_shape(r.contacts().iter().flat_map(|c| point_reals(c.point())))
+            ..reals_shape(r.contacts().iter().flat_map(|c| point_reals(c.point())))?
         })
     })
 }
@@ -698,28 +692,29 @@ fn counted(count: Option<usize>) -> Shaped<Option<usize>> {
 
 /// `nodes`: control points; `depth`, `bits`: the largest stored weight, knot
 /// or affine control coordinate.
-fn nurbs_shape(n: &NurbsCurve2) -> perf_atlas::Shape {
+fn nurbs_shape(n: &NurbsCurve2) -> Option<perf_atlas::Shape> {
     let controls = n.affine_control_points().unwrap_or(&[]);
-    perf_atlas::Shape {
+    Some(perf_atlas::Shape {
         nodes: n.weights().len() as u64,
         ..reals_shape(
             n.weights()
                 .iter()
                 .chain(n.knots())
                 .chain(controls.iter().flat_map(|p| [p.x(), p.y()])),
-        )
-    }
+        )?
+    })
 }
 
-fn spline_shape(s: &PolynomialSplineCurve2) -> perf_atlas::Shape {
-    perf_atlas::Shape {
+/// Count polynomial controls and measure both knots and explicit control coordinates.
+fn spline_shape(s: &PolynomialSplineCurve2) -> Option<perf_atlas::Shape> {
+    Some(perf_atlas::Shape {
         nodes: s.control_points().len() as u64,
         ..reals_shape(
             s.knots()
                 .iter()
                 .chain(s.control_points().iter().flat_map(|p| [p.x(), p.y()])),
-        )
-    }
+        )?
+    })
 }
 
 /// A spline result of either family, kept for its shape.
@@ -728,9 +723,10 @@ enum Spline {
     Polynomial(PolynomialSplineCurve2),
 }
 
+/// Defer measurement of the retained spline until the resource reader runs.
 fn spline_shaped(spline: Option<Spline>) -> Shaped<Option<Spline>> {
     Shaped::new(spline, |s| {
-        s.as_ref().map(|s| match s {
+        s.as_ref().and_then(|s| match s {
             Spline::Nurbs(n) => nurbs_shape(n),
             Spline::Polynomial(p) => spline_shape(p),
         })

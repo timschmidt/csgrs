@@ -226,21 +226,16 @@ fn cartesian(kind: &str, surface: &Arc<Ellipsoid>, rng: &mut Rng) -> EcefPositio
 // ------------------------------------------------------------------ shapes
 
 /// Sum of expression nodes, deepest expression and largest stored rational.
-fn reals_shape<'a>(values: impl Iterator<Item = &'a Real>) -> Shape {
-    values.fold(Shape::default(), |shape, value| {
-        let size = value.representation_size(1 << 20);
-        Shape {
-            nodes: shape.nodes + size.nodes as u64,
-            depth: shape.depth.max(size.depth as u64),
-            bits: shape.bits.max(size.max_rational_bits),
-        }
-    })
+fn reals_shape<'a>(values: impl Iterator<Item = &'a Real>) -> Option<Shape> {
+    perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Sum)
 }
 
+/// Borrow the three Cartesian components in XYZ order.
 fn point_reals(point: &Point3) -> [&Real; 3] {
     [&point.x, &point.y, &point.z]
 }
 
+/// Borrow angular components in radians and signed height in metres.
 fn geodetic_reals(position: &GeodeticPosition) -> [&Real; 3] {
     [
         position.latitude().angle().as_radians(),
@@ -249,28 +244,28 @@ fn geodetic_reals(position: &GeodeticPosition) -> [&Real; 3] {
     ]
 }
 
+/// Measure Cartesian components across the returned Earth-centered positions.
 fn ecef_shape(result: &Checked<Vec<EcefPosition>>) -> Option<Shape> {
     let values = result.as_ref().ok()?;
-    Some(reals_shape(
-        values.iter().flat_map(|p| point_reals(p.coordinates())),
-    ))
+    reals_shape(values.iter().flat_map(|p| point_reals(p.coordinates())))
 }
 
+/// Measure the three Earth-centered coordinates of one successful conversion.
 fn one_ecef_shape(result: &Checked<EcefPosition>) -> Option<Shape> {
     let value = result.as_ref().ok()?;
-    Some(reals_shape(point_reals(value.coordinates()).into_iter()))
+    reals_shape(point_reals(value.coordinates()).into_iter())
 }
 
+/// Accumulate scalar graphs for latitude, longitude and height across the returned positions.
 fn geodetic_shape(result: &Checked<Vec<GeodeticPosition>>) -> Option<Shape> {
     let values = result.as_ref().ok()?;
-    Some(reals_shape(values.iter().flat_map(geodetic_reals)))
+    reals_shape(values.iter().flat_map(geodetic_reals))
 }
 
+/// Measure the projected Cartesian components for the selected projection.
 fn projected_shape<P>(result: &Checked<Vec<ProjectedPosition<P>>>) -> Option<Shape> {
     let values = result.as_ref().ok()?;
-    Some(reals_shape(
-        values.iter().flat_map(|p| point_reals(p.coordinates())),
-    ))
+    reals_shape(values.iter().flat_map(|p| point_reals(p.coordinates())))
 }
 
 fn utm_shape(result: &Checked<Vec<UtmSelection>>) -> Option<Shape> {

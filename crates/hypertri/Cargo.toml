@@ -45,7 +45,7 @@ delaunator = "1.1.0"
 earcutr = "0.5.0"
 proptest = "1.7.0"
 serde_json = "1.0.149"
-perf-atlas = { path = "../perf-atlas" }
+perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
 
 [[example]]
 name = "basic"

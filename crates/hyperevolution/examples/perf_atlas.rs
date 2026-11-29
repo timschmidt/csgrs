@@ -102,17 +102,12 @@ fn candidate(name: String, genes: Vec<Real>) -> Candidate {
 
 // ------------------------------------------------------------------ shapes
 
-fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Shape {
-    values.into_iter().fold(Shape::default(), |shape, value| {
-        let size = value.representation_size(1 << 20);
-        Shape {
-            nodes: shape.nodes + size.nodes as u64,
-            depth: shape.depth.max(size.depth as u64),
-            bits: shape.bits.max(size.max_rational_bits),
-        }
-    })
+/// Sum graph sizes per scalar and report independent depth and rational-width maxima.
+fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<Shape> {
+    perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Sum)
 }
 
+/// Select the scalar, ordered components or interval endpoints used to describe a fitness value.
 fn value_reals(value: &FitnessValue) -> Vec<&Real> {
     match value {
         FitnessValue::Scalar(v) => vec![v.as_ref()],
@@ -130,26 +125,29 @@ fn climbed(report: HillClimbReport) -> Checked<HillClimbReport> {
     }
 }
 
+/// Report evaluation and accepted-step counts with the maximum final gene width.
 fn climb_shape(result: &Checked<HillClimbReport>) -> Option<Shape> {
     let report = result.as_ref().ok()?;
     Some(Shape {
         nodes: report.evaluations as u64,
         depth: report.accepted_steps as u64,
-        bits: reals_shape(&report.final_candidate.genome.genes).bits,
+        bits: reals_shape(&report.final_candidate.genome.genes)?.bits,
     })
 }
 
+/// Count archived reports and measure their fitness values.
 fn archive_shape(result: &Checked<Archive>) -> Option<Shape> {
     let archive = result.as_ref().ok()?;
     Some(Shape {
         nodes: archive.reports().len() as u64,
-        ..reals_shape(archive.reports().iter().flat_map(|r| value_reals(&r.value)))
+        ..reals_shape(archive.reports().iter().flat_map(|r| value_reals(&r.value)))?
     })
 }
 
+/// Count archived reports and measure the genes in the returned population.
 fn ga_shape(result: &Checked<(Vec<Candidate>, Archive)>) -> Option<Shape> {
     let (population, archive) = result.as_ref().ok()?;
-    let genes = reals_shape(population.iter().flat_map(|c| &c.genome.genes));
+    let genes = reals_shape(population.iter().flat_map(|c| &c.genome.genes))?;
     Some(Shape {
         nodes: archive.reports().len() as u64,
         ..genes
@@ -431,7 +429,7 @@ impl Outcome for Gp {
         Some(Shape {
             nodes: self.nodes as u64,
             depth: self.depth as u64,
-            bits: value.representation_size(1 << 20).max_rational_bits,
+            bits: reals_shape([value])?.bits,
         })
     }
 }

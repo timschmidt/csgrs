@@ -72,7 +72,7 @@ static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
 /// Flat program size for resource atlases: nodes, longest input path from an
 /// output to a leaf, and the largest stored constant in bits.
-fn program_shape(program: &ExpressionProgram) -> perf_atlas::Shape {
+fn program_shape(program: &ExpressionProgram) -> Option<perf_atlas::Shape> {
     use hypersolve::expression_program::ExpressionNode;
     let nodes = &program.definition().nodes;
     let mut depth = vec![0u64; nodes.len()];
@@ -80,7 +80,14 @@ fn program_shape(program: &ExpressionProgram) -> perf_atlas::Shape {
     for (index, node) in nodes.iter().enumerate() {
         depth[index] = match node {
             ExpressionNode::Constant(value) => {
-                bits = bits.max(value.representation_size(1 << 16).max_rational_bits);
+                bits = bits.max(
+                    perf_atlas::Shape::from_scalars(
+                        [value],
+                        1 << 16,
+                        perf_atlas::ScalarNodes::Maximum,
+                    )?
+                    .bits,
+                );
                 0
             }
             ExpressionNode::Variable(_) => 0,
@@ -88,7 +95,7 @@ fn program_shape(program: &ExpressionProgram) -> perf_atlas::Shape {
             ExpressionNode::Binary { left, right, .. } => depth[*left].max(depth[*right]) + 1,
         };
     }
-    perf_atlas::Shape {
+    Some(perf_atlas::Shape {
         nodes: nodes.len() as u64,
         depth: program
             .definition()
@@ -98,21 +105,12 @@ fn program_shape(program: &ExpressionProgram) -> perf_atlas::Shape {
             .max()
             .unwrap_or(0),
         bits,
-    }
+    })
 }
 
 /// Largest stored representation over exact results.
-fn reals_shape(values: &[Real]) -> perf_atlas::Shape {
-    values
-        .iter()
-        .map(|value| value.representation_size(1 << 20))
-        .fold(perf_atlas::Shape::default(), |shape, size| {
-            perf_atlas::Shape {
-                nodes: shape.nodes.max(size.nodes as u64),
-                depth: shape.depth.max(size.depth as u64),
-                bits: shape.bits.max(size.max_rational_bits),
-            }
-        })
+fn reals_shape(values: &[Real]) -> Option<perf_atlas::Shape> {
+    perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Maximum)
 }
 
 /// The crate's default exact-comparison policy: certified stages first, with
@@ -2132,7 +2130,7 @@ fn expression_programs(atlas: &mut Atlas) {
             |(e, variables)| {
                 perf_atlas::Shaped::new(
                     ExpressionProgram::compile(std::slice::from_ref(e), variables, &mut graph()),
-                    |r| r.as_ref().ok().map(program_shape),
+                    |r| r.as_ref().ok().and_then(program_shape),
                 )
             },
         );
@@ -2152,7 +2150,7 @@ fn expression_programs(atlas: &mut Atlas) {
             |p| {
                 perf_atlas::Shaped::new(
                     ExpressionProgram::from_definition(p.definition().clone(), &mut graph()),
-                    |r| r.as_ref().ok().map(program_shape),
+                    |r| r.as_ref().ok().and_then(program_shape),
                 )
             },
         );
@@ -2175,7 +2173,7 @@ fn expression_programs(atlas: &mut Atlas) {
             },
             |(p, v)| {
                 perf_atlas::Shaped::new(p.eval_real(v, &mut graph()), |r| {
-                    r.as_ref().ok().map(|values| reals_shape(values))
+                    r.as_ref().ok().and_then(|values| reals_shape(values))
                 })
             },
         );
@@ -2191,7 +2189,7 @@ fn expression_programs(atlas: &mut Atlas) {
         },
         |(p, v)| {
             perf_atlas::Shaped::new(p.eval_real(v, &mut graph()), |r| {
-                r.as_ref().ok().map(|values| reals_shape(values))
+                r.as_ref().ok().and_then(|values| reals_shape(values))
             })
         },
     );
@@ -2347,7 +2345,7 @@ fn expression_programs(atlas: &mut Atlas) {
             },
             |(p, variables)| {
                 perf_atlas::Shaped::new(p.jacobian(variables, &mut graph()), |r| {
-                    r.as_ref().ok().map(|j| program_shape(j.program()))
+                    r.as_ref().ok().and_then(|j| program_shape(j.program()))
                 })
             },
         );
@@ -2398,7 +2396,7 @@ fn expression_programs(atlas: &mut Atlas) {
             },
             |(outer, inner)| {
                 perf_atlas::Shaped::new(outer.compose(inner, &[0], &mut graph()), |r| {
-                    r.as_ref().ok().map(|c| program_shape(c.program()))
+                    r.as_ref().ok().and_then(|c| program_shape(c.program()))
                 })
             },
         );
@@ -2436,7 +2434,7 @@ fn taylor_models(atlas: &mut Atlas) {
             },
             |(p, requests)| {
                 perf_atlas::Shaped::new(p.coefficients(requests, &mut graph()), |r| {
-                    r.as_ref().ok().map(|c| program_shape(c.program()))
+                    r.as_ref().ok().and_then(|c| program_shape(c.program()))
                 })
             },
         );

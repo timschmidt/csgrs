@@ -254,70 +254,70 @@ fn memo<V: Clone>(cache: &mut HashMap<u64, V>, key: f64, build: impl FnOnce() ->
     cache.entry(key.to_bits()).or_insert_with(build).clone()
 }
 
-fn coordinate_shape<'a>(points: impl IntoIterator<Item = &'a Point3>) -> (u64, u64) {
-    points
-        .into_iter()
-        .flat_map(|p| [&p.x, &p.y, &p.z])
-        .map(|c| c.representation_size(1 << 12))
-        .fold((0, 0), |(depth, bits), size| {
-            (
-                depth.max(size.depth as u64),
-                bits.max(size.max_rational_bits),
-            )
-        })
+/// Take independent maxima over explicit XYZ coordinate graphs, with 4,096 nodes per walk.
+fn coordinate_shape<'a>(points: impl IntoIterator<Item = &'a Point3>) -> Option<Shape> {
+    Shape::from_scalars(
+        points.into_iter().flat_map(|p| [&p.x, &p.y, &p.z]),
+        1 << 12,
+        perf_atlas::ScalarNodes::Maximum,
+    )
 }
 
-fn mesh_shape(mesh: &TriangleMesh) -> Shape {
-    let (depth, bits) = coordinate_shape(mesh.positions.iter());
-    Shape {
+/// Count output triangles and report maximum coordinate depth and stored rational width.
+fn mesh_shape(mesh: &TriangleMesh) -> Option<Shape> {
+    Some(Shape {
         nodes: mesh.triangles.len() as u64,
-        depth,
-        bits,
-    }
+        ..coordinate_shape(mesh.positions.iter())?
+    })
 }
 
 type MeshResult = HypermeshResult<TriangleMesh>;
 
+/// Attach a resource reader to the mesh while preserving the operation result.
 fn shaped_mesh(result: MeshResult) -> Shaped<MeshResult> {
-    Shaped::new(result, |result| result.as_ref().ok().map(mesh_shape))
+    Shaped::new(result, |result| result.as_ref().ok().and_then(mesh_shape))
 }
 
 fn shaped_outcome(result: HypermeshResult<MeshOutcome<TriangleMesh>>) -> Shaped<MeshResult> {
     shaped_mesh(result.map(MeshOutcome::into_value))
 }
 
-fn batch_shape(batch: &BooleanMeshBatch) -> Shape {
-    let (depth, bits) = coordinate_shape(batch.vertices.iter());
-    Shape {
+/// Count triangles across all results and measure the shared vertex table once.
+fn batch_shape(batch: &BooleanMeshBatch) -> Option<Shape> {
+    Some(Shape {
         nodes: batch.results.iter().map(|r| r.triangles.len() as u64).sum(),
-        depth,
-        bits,
-    }
+        ..coordinate_shape(batch.vertices.iter())?
+    })
 }
 
 type BatchResult = HypermeshResult<BooleanMeshBatch>;
 
+/// Read shared vertex and triangle measures only for a successful Boolean batch.
 fn shaped_batch(result: BatchResult) -> Shaped<BatchResult> {
-    Shaped::new(result, |result| result.as_ref().ok().map(batch_shape))
+    Shaped::new(result, |result| result.as_ref().ok().and_then(batch_shape))
 }
 
 /// A Boolean result paired with the depth of the CSG program that made it.
 type Chained<T> = (HypermeshResult<T>, u64);
 
+/// Use the supplied CSG program depth with the batch triangle count and coordinate width.
 fn chained_batch(result: Chained<BooleanMeshBatch>) -> Shaped<Chained<BooleanMeshBatch>> {
     Shaped::new(result, |(result, depth)| {
-        result.as_ref().ok().map(|batch| Shape {
+        let batch = result.as_ref().ok()?;
+        Some(Shape {
             depth: *depth,
-            ..batch_shape(batch)
+            ..batch_shape(batch)?
         })
     })
 }
 
+/// Use the supplied CSG program depth with the resulting triangle count and coordinate width.
 fn chained_mesh(result: Chained<TriangleMesh>) -> Shaped<Chained<TriangleMesh>> {
     Shaped::new(result, |(result, depth)| {
-        result.as_ref().ok().map(|mesh| Shape {
+        let mesh = result.as_ref().ok()?;
+        Some(Shape {
             depth: *depth,
-            ..mesh_shape(mesh)
+            ..mesh_shape(mesh)?
         })
     })
 }
@@ -1056,7 +1056,7 @@ fn mesh_operations(atlas: &mut Atlas) {
             |(origin, step, n, values)| {
                 let grid = SurfaceNetsGrid::new(origin, step, [*n; 3], values);
                 let out = surface_nets_standalone(&STRICT, grid).map(|o| o.into_value().mesh);
-                Shaped::new(out, |out| out.as_ref().ok().map(mesh_shape))
+                Shaped::new(out, |out| out.as_ref().ok().and_then(mesh_shape))
             },
         );
     }

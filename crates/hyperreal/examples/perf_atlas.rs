@@ -30,7 +30,7 @@
 //! Arithmetic results can report distinct expression nodes, longest depth
 //! and maximum counted rational width. A truncated traversal omits the shape.
 //! With dispatch tracing enabled the optional counter sums recorded events.
-use hyperreal::{Rational, Real, RepresentationSize};
+use hyperreal::{Rational, Real};
 use num::{BigInt, BigUint};
 use perf_atlas::{Atlas, Rng, Shape, Shaped, powers_of_two};
 
@@ -38,23 +38,16 @@ use perf_atlas::{Atlas, Rng, Shape, Shaped, powers_of_two};
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
-/// Publish distinct nodes, depth and bit width only for a completed traversal.
-/// A truncated traversal supplies lower bounds that the atlas shape cannot encode.
-fn atlas_shape(size: RepresentationSize) -> Option<Shape> {
-    size.complete.then_some(Shape {
-        nodes: size.nodes as u64,
-        depth: size.depth as u64,
-        bits: size.max_rational_bits,
-    })
+/// Measure one scalar with an explicit node limit for the resource reader.
+fn atlas_shape(value: &Real, node_limit: usize) -> Option<Shape> {
+    Shape::from_scalars([value], node_limit, perf_atlas::ScalarNodes::Maximum)
 }
 
 /// Defer traversal until after the measured allocation window. An absent result
 /// or a traversal stopped at the 2²⁰-node limit produces no shape.
 fn shaped(value: Option<Real>) -> Shaped<Option<Real>> {
     Shaped::new(value, |value| {
-        value
-            .as_ref()
-            .and_then(|value| atlas_shape(value.representation_size(1 << 20)))
+        value.as_ref().and_then(|value| atlas_shape(value, 1 << 20))
     })
 }
 
@@ -379,11 +372,11 @@ mod tests {
         let value = Real::one().sin();
         let limited = value.representation_size(0);
         assert!(!limited.complete);
-        assert_eq!(atlas_shape(limited), None);
+        assert_eq!(atlas_shape(&value, 0), None);
         let complete = value.representation_size(128);
         assert!(complete.complete);
         assert_eq!(
-            atlas_shape(complete),
+            atlas_shape(&value, 128),
             Some(Shape {
                 nodes: complete.nodes as u64,
                 depth: complete.depth as u64,

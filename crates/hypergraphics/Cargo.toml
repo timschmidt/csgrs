@@ -39,7 +39,7 @@ glow = "0.16"
 nalgebra = { version = "0.34", optional = true }
 
 [dev-dependencies]
-perf-atlas = { path = "../perf-atlas" }
+perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
 criterion = "0.5"
 
 [[bench]]

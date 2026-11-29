@@ -29,7 +29,9 @@ python3 scripts/perf-atlas/render.py report hyperreal.json
 ```
 
 The `perf-atlas` workflow runs the same script on demand (Actions → perf-atlas
-→ Run workflow) and keeps the report as an artifact. Hosted runners are shared
+→ Run workflow). Its resource mode enables counters. Both modes write to
+`target/perf-atlas/` in CI. The upload step runs even after a failure and can
+retain partial results for 30 days. Hosted runners are shared
 machines, so their absolute times are indicative only.
 
 ## What is measured
@@ -110,8 +112,8 @@ the source JSON for recorded details. Duplicate magnitudes use the last row for
 line-chart hover but the first row in the ordinary table.
 
 The renderer expects trusted harness documents with finite plotted magnitudes,
-positive durations where present, and consistent matrix shapes. Its format-tag
-assertion is not full input validation. Compare equivalent completed workloads
+positive durations where present, and consistent matrix shapes. The CLI checks the format tag and requires all inputs to use the same
+recognized metric. Older documents without a metric are read as timing data. Compare equivalent completed workloads
 under matched host, toolchain, and settings; labels and report metadata alone do
 not establish those conditions.
 
@@ -163,13 +165,24 @@ How it works, and why it costs production code nothing:
 - **Shape.** An operation reports the structure of its result by returning
   `Shaped::new(value, reader)`. The reader runs only in resource atlases and
   only after the measured call; in timing runs wrapping costs one function
-  pointer. Hyperreal reports `Real::representation_size` (expression nodes,
-  depth and largest stored rational) for arithmetic results.
+  pointer. Readers using `Shape::from_scalars` report independent maxima for
+  expression depth and stored rational width. Each reader selects which scalars
+  to visit. Its node count can be the largest individual graph, the sum of
+  individual graphs (shared references count again), or the number of scalar
+  entries. Geometry readers can also report a workload count such as triangles.
+  An empty scalar sequence yields three zeros. If any selected graph exceeds
+  its per-graph traversal limit, the scalar reader returns no shape. A measured
+  call can therefore have `shape: null` and still succeed and report heap or
+  stack use. A measured zero is drawn at the logarithmic display floor and
+  is excluded as a ratio denominator when detecting cliffs or valleys. Generic tuple and vector outcomes take maxima over the child
+  shapes that are available.
 - **Counters.** `Atlas::counter(name, read)` records the change of a process
   counter across each call. Recording can allocate inside the call, so
   binaries register counters only when `--counters` is passed. Hyperreal
   registers its dispatch-trace event total when built with `dispatch-trace`
-  (as `run.sh` does with `--all-features`).
+  (as `run.sh` does with `--all-features`). Each registration has its own
+  column. Repeated names match across documents by occurrence in registration
+  order. Calls that predate a registration have no value for that counter.
 - **Ceilings.** A call over the time ceiling, or whose peak heap exceeds 4 GiB
   (1 GiB in `--quick`), triggers the sampling stop for that mode. A measured
   resource record includes the Boolean `succeeded` from the callback. Series
@@ -199,15 +212,25 @@ same host and settings.
 4. Install the counting allocator for resource atlases:
    `#[global_allocator] static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;`
 5. Optionally wrap results in `Shaped` to report their structure, and
-   register diagnostic counters behind `atlas.config().counters`.
+   register diagnostic counters behind `atlas.config().counters`. Examples
+   measuring Hyperreal graphs enable the `hyperreal` feature on the
+   `perf-atlas` dev-dependency and select a per-graph limit and count convention.
 6. Add the crate to the default list in `run.sh`. The root `csgrs` package
    keeps its atlas at `examples/perf_atlas.rs`. `hypervoxel` is a nested
    workspace with its own lockfile, so `run.sh` builds it from its own
    directory.
 
-Every workspace crate has an atlas except `perf-atlas` itself, `csgrs-ffi` (a
-C ABI over the root crate, whose operations the root atlas covers) and
-`comparisons` (which needs the external exactCorelib C++ oracle).
+The runner lists 23 members of the root workspace and the separately built
+`hypervoxel` package. The two remaining root members are the harness itself
+and `csgrs-ffi`, the C ABI over the root crate. The separate `comparisons`
+workspace uses an external exactCorelib C++ oracle.
+
+## Checking the report
+
+Run `cargo test --locked -p perf-atlas --all-features` for the measurement
+harness and `python3 -m unittest discover -s scripts/perf-atlas` for the
+renderer. The packing example exercises a result above its own scalar limit
+with `cargo test --locked -p hyperpack --example perf_atlas`.
 
 ## Evidence
 

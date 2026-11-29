@@ -40,32 +40,26 @@ static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
 /// Largest stored expression over exact coordinates, as the hyperreal atlas
 /// reads it.
-fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> perf_atlas::Shape {
-    values
-        .into_iter()
-        .map(|value| value.representation_size(1 << 20))
-        .fold(perf_atlas::Shape::default(), |shape, size| {
-            perf_atlas::Shape {
-                nodes: shape.nodes.max(size.nodes as u64),
-                depth: shape.depth.max(size.depth as u64),
-                bits: shape.bits.max(size.max_rational_bits),
-            }
-        })
+fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<perf_atlas::Shape> {
+    perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Maximum)
 }
 
 /// `nodes`: triangles (or D-cells); `depth`, `bits`: the largest output vertex
 /// coordinate expression, which covers inserted intersection vertices.
 trait Mesh {
-    fn mesh(&self) -> perf_atlas::Shape;
+    /// Count retained cells and measure explicit output points when the result owns them.
+    fn mesh(&self) -> Option<perf_atlas::Shape>;
 }
 
-fn mesh_of(cells: usize, points: &[Point2]) -> perf_atlas::Shape {
-    perf_atlas::Shape {
+/// Combine the retained cell count with coordinate depth and width over all output points.
+fn mesh_of(cells: usize, points: &[Point2]) -> Option<perf_atlas::Shape> {
+    Some(perf_atlas::Shape {
         nodes: cells as u64,
-        ..reals_shape(points.iter().flat_map(|p| [&p.x, &p.y]))
-    }
+        ..reals_shape(points.iter().flat_map(|p| [&p.x, &p.y]))?
+    })
 }
 
+/// Count triangles in a flat index array whose vertices belong to the input.
 fn indices_shape(indices: &hypertri::TriangleIndices) -> perf_atlas::Shape {
     perf_atlas::Shape {
         nodes: indices.len() as u64 / 3,
@@ -74,50 +68,50 @@ fn indices_shape(indices: &hypertri::TriangleIndices) -> perf_atlas::Shape {
 }
 
 impl Mesh for hypertri::TriangleIndices {
-    fn mesh(&self) -> perf_atlas::Shape {
-        indices_shape(self)
+    fn mesh(&self) -> Option<perf_atlas::Shape> {
+        Some(indices_shape(self))
     }
 }
 impl Mesh for hypertri::EarcutReport {
-    fn mesh(&self) -> perf_atlas::Shape {
-        indices_shape(&self.triangles)
+    fn mesh(&self) -> Option<perf_atlas::Shape> {
+        Some(indices_shape(&self.triangles))
     }
 }
 impl Mesh for hypertri::SimpleRingTriangulation {
-    fn mesh(&self) -> perf_atlas::Shape {
-        indices_shape(&self.triangles)
+    fn mesh(&self) -> Option<perf_atlas::Shape> {
+        Some(indices_shape(&self.triangles))
     }
 }
 /// Triangles as index triples (vertices are the input points).
 impl Mesh for Vec<[usize; 3]> {
-    fn mesh(&self) -> perf_atlas::Shape {
-        perf_atlas::Shape {
+    fn mesh(&self) -> Option<perf_atlas::Shape> {
+        Some(perf_atlas::Shape {
             nodes: self.len() as u64,
             ..perf_atlas::Shape::default()
-        }
+        })
     }
 }
 impl<R> Mesh for (hypertri::TriangleIndices, R) {
-    fn mesh(&self) -> perf_atlas::Shape {
-        indices_shape(&self.0)
+    fn mesh(&self) -> Option<perf_atlas::Shape> {
+        Some(indices_shape(&self.0))
     }
 }
 impl Mesh for DelaunayTriangulation {
-    fn mesh(&self) -> perf_atlas::Shape {
+    fn mesh(&self) -> Option<perf_atlas::Shape> {
         mesh_of(self.triangles().len(), self.points())
     }
 }
 impl Mesh for ConstrainedTriangulation {
-    fn mesh(&self) -> perf_atlas::Shape {
+    fn mesh(&self) -> Option<perf_atlas::Shape> {
         mesh_of(self.triangles().len(), self.points())
     }
 }
 impl Mesh for DelaunayComplex {
-    fn mesh(&self) -> perf_atlas::Shape {
-        perf_atlas::Shape {
+    fn mesh(&self) -> Option<perf_atlas::Shape> {
+        Some(perf_atlas::Shape {
             nodes: self.cells().len() as u64,
-            ..reals_shape(self.points().iter().flat_map(|p| p.coordinates()))
-        }
+            ..reals_shape(self.points().iter().flat_map(|p| p.coordinates()))?
+        })
     }
 }
 
@@ -125,7 +119,7 @@ type Meshed<T> = Shaped<hypertri::Result<hypertri::TriangulationOutcome<T>>>;
 
 /// A triangulation result kept for its shape.
 fn meshed<T: Mesh>(result: hypertri::Result<hypertri::TriangulationOutcome<T>>) -> Meshed<T> {
-    Shaped::new(result, |r| r.as_ref().ok().map(|o| o.value.mesh()))
+    Shaped::new(result, |r| r.as_ref().ok().and_then(|o| o.value.mesh()))
 }
 
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);

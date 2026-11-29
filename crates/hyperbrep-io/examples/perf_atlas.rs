@@ -242,11 +242,13 @@ fn import(text: &str, representation: u64) -> Result<ImportedRepresentation, Str
         .map_err(|e| format!("{:?}", e.kind))
 }
 
-fn bits(value: &Real) -> u64 {
-    value.representation_size(1 << 16).max_rational_bits
+/// Largest counted rational width when the scalar graph fits the traversal budget.
+fn bits(value: &Real) -> Option<u64> {
+    Some(Shape::from_scalars([value], 1 << 16, perf_atlas::ScalarNodes::Maximum)?.bits)
 }
 
-/// Imported topology (vertices + edges + faces) and the largest coordinate.
+/// Count imported vertices, edges and faces. Measure rational width only for vertices
+/// that expose explicit coordinates, skipping implicit vertex definitions.
 fn imported(
     result: Result<ImportedRepresentation, String>,
 ) -> Shaped<Result<ImportedRepresentation, String>> {
@@ -258,7 +260,9 @@ fn imported(
             shape.nodes += (counts.vertices + counts.edges + counts.faces) as u64;
             for vertex in body.vertices() {
                 if let Some(p) = vertex.vertex.point().try_coordinates() {
-                    shape.bits = shape.bits.max(bits(&p.x).max(bits(&p.y)).max(bits(&p.z)));
+                    shape.bits = shape
+                        .bits
+                        .max(bits(&p.x)?.max(bits(&p.y)?).max(bits(&p.z)?));
                 }
             }
         }
@@ -438,7 +442,7 @@ fn materialize(text: &str) -> Result<u64, String> {
         match value.kind() {
             ValueKind::Real(number) | ValueKind::Integer(number) => {
                 let real = number.to_real(&limits).map_err(|e| format!("{e:?}"))?;
-                largest = largest.max(bits(&real));
+                largest = largest.max(bits(&real).ok_or("incomplete numeric literal shape")?);
             }
             _ => stack.extend(value.children()),
         }
@@ -743,10 +747,11 @@ fn main() {
                             .map_err(|e| format!("{:?}", e.kind))
                     });
                 Shaped::new(units, |units| {
-                    units.as_ref().ok().map(|units| Shape {
+                    let units = units.as_ref().ok()?;
+                    Some(Shape {
                         nodes: 0,
                         depth: 0,
-                        bits: bits(&units.length.scale_to_si),
+                        bits: bits(&units.length.scale_to_si)?,
                     })
                 })
             },

@@ -107,30 +107,13 @@ fn big(bits: u32, rng: &mut Rng) -> Real {
     Real::new(value)
 }
 
-/// Expression nodes, depth and largest stored rational of one coordinate.
-fn real_shape(value: &Real) -> Shape {
-    let size = value.representation_size(1 << 16);
-    Shape {
-        nodes: size.nodes as u64,
-        depth: size.depth as u64,
-        bits: size.max_rational_bits,
-    }
-}
-
-/// `count` generated paths whose deepest coordinate has the given shape.
-fn paths_shape<'a>(count: usize, coordinates: impl IntoIterator<Item = &'a Real>) -> Shape {
-    let deepest = coordinates
-        .into_iter()
-        .map(real_shape)
-        .fold(Shape::default(), |a, b| Shape {
-            nodes: 0,
-            depth: a.depth.max(b.depth),
-            bits: a.bits.max(b.bits),
-        });
-    Shape {
+/// Count the generated paths and measure the largest depth and width among
+/// the selected coordinates. Truncation of any selected graph omits the shape.
+fn paths_shape<'a>(count: usize, coordinates: impl IntoIterator<Item = &'a Real>) -> Option<Shape> {
+    Some(Shape {
         nodes: count as u64,
-        ..deepest
-    }
+        ..Shape::from_scalars(coordinates, 1 << 16, perf_atlas::ScalarNodes::Maximum)?
+    })
 }
 
 fn segment_coordinates(segment: &LinePathSegment) -> [&Real; 4] {
@@ -667,7 +650,7 @@ fn cam(atlas: &mut Atlas) {
                 let radius = step.clone() * ratio(1, 2);
                 let report = rectangular_pocket_rings(pocket, radius, step.clone(), max, STRICT);
                 Shaped::new(report, |r| {
-                    r.as_ref().ok().map(|r| {
+                    r.as_ref().ok().and_then(|r| {
                         paths_shape(
                             r.rings.len(),
                             r.rings.last().into_iter().flat_map(|ring| {
@@ -701,7 +684,7 @@ fn cam(atlas: &mut Atlas) {
                     STRICT,
                 );
                 Shaped::new(graph, |g| {
-                    g.as_ref().ok().map(|g| {
+                    g.as_ref().ok().and_then(|g| {
                         paths_shape(
                             g.ring_segments.len() + g.links.len(),
                             g.links
@@ -736,7 +719,7 @@ fn cam(atlas: &mut Atlas) {
                     STRICT,
                 );
                 Shaped::new(report, |r| {
-                    r.as_ref().ok().map(|r| {
+                    r.as_ref().ok().and_then(|r| {
                         paths_shape(
                             r.beads.len(),
                             r.beads.last().into_iter().map(|b| &b.pitch_position),
@@ -768,7 +751,7 @@ fn cam(atlas: &mut Atlas) {
                     STRICT,
                 );
                 Shaped::new(graph, |g| {
-                    g.as_ref().ok().map(|g| {
+                    g.as_ref().ok().and_then(|g| {
                         paths_shape(
                             g.deposition_segments.len() + g.links.len(),
                             g.links
@@ -809,7 +792,7 @@ fn cam(atlas: &mut Atlas) {
                     |g| g.all_area_certified(),
                 );
                 Shaped::new(graph, |g| {
-                    g.as_ref().ok().map(|g| {
+                    g.as_ref().ok().and_then(|g| {
                         paths_shape(
                             g.remaining.len(),
                             g.remaining.iter().flat_map(|r| [&r.min().x, &r.max().y]),
@@ -904,7 +887,7 @@ fn offsets(atlas: &mut Atlas) {
                 Shaped::new(offset, |o| {
                     o.as_ref()
                         .ok()
-                        .map(|o| paths_shape(1, segment_coordinates(&o.segment)))
+                        .and_then(|o| paths_shape(1, segment_coordinates(&o.segment)))
                 })
             },
         );
@@ -1182,7 +1165,7 @@ fn arrangements(atlas: &mut Atlas) {
             |n, rng| lines_of(kind, n as usize, rng),
             |lines| {
                 Shaped::new(arrange_line_segments(lines, STRICT), |r| {
-                    r.as_ref().ok().map(|r| {
+                    r.as_ref().ok().and_then(|r| {
                         paths_shape(
                             r.fragments.len() + r.cell_graph.faces.len(),
                             r.fragments
@@ -1209,7 +1192,7 @@ fn arrangements(atlas: &mut Atlas) {
             |n, rng| arcs_of(kind, n as usize, rng),
             |arcs| {
                 Shaped::new(arrange_explicit_arcs(arcs, STRICT), |r| {
-                    r.as_ref().ok().map(|r| {
+                    r.as_ref().ok().and_then(|r| {
                         paths_shape(
                             r.fragments.len() + r.cell_graph.faces.len(),
                             r.fragments
@@ -1255,7 +1238,7 @@ fn arrangements(atlas: &mut Atlas) {
                 Shaped::new(
                     arrange_line_segments_with_explicit_arcs(lines, arcs, STRICT),
                     |r| {
-                        r.as_ref().ok().map(|r| {
+                        r.as_ref().ok().and_then(|r| {
                             paths_shape(
                                 r.line_fragments.len() + r.arc_fragments.len(),
                                 r.arc_fragments

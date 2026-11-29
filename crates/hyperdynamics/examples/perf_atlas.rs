@@ -563,14 +563,21 @@ fn shape(nodes: usize, depth: usize, bits: u64) -> Option<perf_atlas::Shape> {
 /// Expression graph: `nodes`, longest output path and largest constant.
 fn definition_shape(
     definition: &hypersolve::expression_program::ExpressionDefinition,
-) -> perf_atlas::Shape {
+) -> Option<perf_atlas::Shape> {
     use hypersolve::expression_program::ExpressionNode;
     let mut depth = vec![0u64; definition.nodes.len()];
     let mut bits = 0;
     for (index, node) in definition.nodes.iter().enumerate() {
         depth[index] = match node {
             ExpressionNode::Constant(value) => {
-                bits = bits.max(value.representation_size(1 << 16).max_rational_bits);
+                bits = bits.max(
+                    perf_atlas::Shape::from_scalars(
+                        [value],
+                        1 << 16,
+                        perf_atlas::ScalarNodes::Maximum,
+                    )?
+                    .bits,
+                );
                 0
             }
             ExpressionNode::Variable(_) => 0,
@@ -578,7 +585,7 @@ fn definition_shape(
             ExpressionNode::Binary { left, right, .. } => depth[*left].max(depth[*right]) + 1,
         };
     }
-    perf_atlas::Shape {
+    Some(perf_atlas::Shape {
         nodes: definition.nodes.len() as u64,
         depth: definition
             .outputs
@@ -587,7 +594,7 @@ fn definition_shape(
             .max()
             .unwrap_or(0),
         bits,
-    }
+    })
 }
 
 impl<T: Measure, E> Measure for Result<T, E> {
@@ -610,7 +617,7 @@ impl<const N: usize> Measure for IntervalMatrix<DyadicInterval, N, N> {
 }
 impl<const N: usize> Measure for ExpressionField<N> {
     fn measure(&self) -> Option<perf_atlas::Shape> {
-        Some(definition_shape(self.identity().source()))
+        definition_shape(self.identity().source())
     }
 }
 impl<const N: usize> Measure for CoordinateField<N> {
@@ -626,16 +633,16 @@ impl<const N: usize> Measure for FieldTaylorModel<N> {
 /// `nodes`: graph nodes over every stage; `depth`: the deepest stage graph.
 impl<const N: usize> Measure for FlowTaylorProgram<N> {
     fn measure(&self) -> Option<perf_atlas::Shape> {
-        Some(
-            self.stages()
-                .iter()
-                .map(|stage| definition_shape(stage.program().definition()))
-                .fold(perf_atlas::Shape::default(), |a, b| perf_atlas::Shape {
-                    nodes: a.nodes + b.nodes,
+        self.stages()
+            .iter()
+            .try_fold(perf_atlas::Shape::default(), |a, stage| {
+                let b = definition_shape(stage.program().definition())?;
+                Some(perf_atlas::Shape {
+                    nodes: a.nodes.checked_add(b.nodes)?,
                     depth: a.depth.max(b.depth),
                     bits: a.bits.max(b.bits),
-                }),
-        )
+                })
+            })
     }
 }
 impl<const N: usize> Measure for PicardReport<N> {

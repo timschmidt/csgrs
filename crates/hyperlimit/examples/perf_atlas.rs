@@ -180,17 +180,8 @@ fn batch(
 }
 
 /// Largest stored expression over exact values, as the hyperreal atlas reads it.
-fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> perf_atlas::Shape {
-    values
-        .into_iter()
-        .map(|value| value.representation_size(1 << 20))
-        .fold(perf_atlas::Shape::default(), |shape, size| {
-            perf_atlas::Shape {
-                nodes: shape.nodes.max(size.nodes as u64),
-                depth: shape.depth.max(size.depth as u64),
-                bits: shape.bits.max(size.max_rational_bits),
-            }
-        })
+fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<perf_atlas::Shape> {
+    perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Maximum)
 }
 
 /// Arbitrary-size signed integer used for exact lattice construction and determinant relations.
@@ -3439,7 +3430,7 @@ fn scalar_predicates(atlas: &mut Atlas) {
                 };
                 Shaped::new(
                     reciprocal_real(&x, APPROX).ok().and_then(|o| o.value()),
-                    |r| r.as_ref().map(|r| reals_shape([r])),
+                    |r| r.as_ref().and_then(|r| reals_shape([r])),
                 )
             },
         );
@@ -3720,7 +3711,7 @@ fn constructions(atlas: &mut Atlas) {
                         construct_line_intersection_point_with_policy(
                             &p[0], &p[1], &p[2], &p[3], pol,
                         ),
-                        |r| r.as_ref().map(|p| reals_shape([&p.x, &p.y])),
+                        |r| r.as_ref().and_then(|p| reals_shape([&p.x, &p.y])),
                     )
                 })
             },
@@ -3754,7 +3745,10 @@ fn constructions(atlas: &mut Atlas) {
                             &g.planes[1],
                             &g.planes[2],
                         )),
-                        |r| r.as_ref().map(|p| reals_shape([&p.x, &p.y, &p.z, &p.w])),
+                        |r| {
+                            r.as_ref()
+                                .and_then(|p| reals_shape([&p.x, &p.y, &p.z, &p.w]))
+                        },
                     )
                 })
             },
@@ -3792,7 +3786,7 @@ fn constructions(atlas: &mut Atlas) {
                     };
                     Shaped::new(result, |r| {
                         let p = r.as_ref().ok()?.point.as_ref()?;
-                        Some(reals_shape([&p.x, &p.y, &p.z]))
+                        reals_shape([&p.x, &p.y, &p.z])
                     })
                 })
             },

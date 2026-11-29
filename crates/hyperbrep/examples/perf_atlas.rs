@@ -249,67 +249,50 @@ fn cap(model: &Model) -> FaceRef<'_> {
 // ---------------------------------------------------------------------------
 // Shape readers (resource atlases only; public API only).
 
-fn scalar_size(value: &Real) -> (u64, u64, u64) {
-    let size = value.representation_size(1 << 20);
-    (size.nodes as u64, size.depth as u64, size.max_rational_bits)
-}
-
-/// Deepest expression and largest stored rational among the coordinates.
-fn coordinates<'a>(points: impl Iterator<Item = &'a Point3>) -> (u64, u64) {
-    let mut depth = 0;
-    let mut bits = 0;
-    for p in points {
-        for c in [&p.x, &p.y, &p.z] {
-            let (_, d, b) = scalar_size(c);
-            depth = depth.max(d);
-            bits = bits.max(b);
-        }
-    }
-    (depth, bits)
-}
-
-fn model_shape(model: &Model) -> Shape {
+/// Count faces and measure scalar graphs for vertices exposing explicit coordinates.
+fn model_shape(model: &Model) -> Option<Shape> {
     let vertices: Vec<_> = model.vertices().collect();
-    let (depth, bits) = coordinates(
-        vertices
-            .iter()
-            .filter_map(|vertex| vertex.point().try_coordinates()),
-    );
-    Shape {
+    let coordinates = vertices
+        .iter()
+        .filter_map(|vertex| vertex.point().try_coordinates())
+        .flat_map(|p| [&p.x, &p.y, &p.z]);
+    Some(Shape {
         nodes: model.counts().faces as u64,
-        depth,
-        bits,
-    }
+        ..Shape::from_scalars(coordinates, 1 << 20, perf_atlas::ScalarNodes::Maximum)?
+    })
 }
 
+/// Measure the retained body set's model on successful construction.
 fn bodies_shape<E>(result: &Result<BodySet, E>) -> Option<Shape> {
-    result
-        .as_ref()
-        .ok()
-        .map(|bodies| model_shape(bodies.model()))
+    model_shape(result.as_ref().ok()?.model())
 }
 
+/// Measure the backing model of a successfully constructed sheet set.
 fn sheet_shape<E>(result: &Result<SheetSet, E>) -> Option<Shape> {
-    result.as_ref().ok().map(|sheet| model_shape(sheet.model()))
+    model_shape(result.as_ref().ok()?.model())
 }
 
+/// Describe a successful model revision using its faces and explicit coordinates.
 fn revision_shape<E>(result: &Result<Model, E>) -> Option<Shape> {
-    result.as_ref().ok().map(model_shape)
+    model_shape(result.as_ref().ok()?)
 }
 
-/// A Boolean tree result with its CSG nesting depth.
+/// Count faces and retain the Boolean tree depth supplied by the workload.
 fn chain_shape<E>(result: &Result<(BodySet, u64), E>) -> Option<Shape> {
-    result.as_ref().ok().map(|(bodies, depth)| Shape {
+    let (bodies, depth) = result.as_ref().ok()?;
+    Some(Shape {
         depth: *depth,
-        ..model_shape(bodies.model())
+        ..model_shape(bodies.model())?
     })
 }
 
+/// Report all three graph measures for a successfully constructed scalar.
 fn real_shape<E>(result: &Result<Real, E>) -> Option<Shape> {
-    result.as_ref().ok().map(|value| {
-        let (nodes, depth, bits) = scalar_size(value);
-        Shape { nodes, depth, bits }
-    })
+    Shape::from_scalars(
+        [result.as_ref().ok()?],
+        1 << 20,
+        perf_atlas::ScalarNodes::Maximum,
+    )
 }
 
 fn graph_shape<E>(result: &Result<SolidIntersectionGraph, E>) -> Option<Shape> {
@@ -1313,27 +1296,30 @@ mod tessellate {
 
     use super::*;
 
-    fn mesh_shape(triangles: usize, points: &[Point3]) -> Shape {
-        let (depth, bits) = coordinates(points.iter());
-        Shape {
+    /// Count triangles and measure the largest depth and width of the output coordinates.
+    fn mesh_shape(triangles: usize, points: &[Point3]) -> Option<Shape> {
+        Some(Shape {
             nodes: triangles as u64,
-            depth,
-            bits,
-        }
+            ..Shape::from_scalars(
+                points.iter().flat_map(|p| [&p.x, &p.y, &p.z]),
+                1 << 20,
+                perf_atlas::ScalarNodes::Maximum,
+            )?
+        })
     }
 
     fn exact_mesh_shape<E>(result: &Result<ExactPlanarFaceTriangulation, E>) -> Option<Shape> {
         result
             .as_ref()
             .ok()
-            .map(|mesh| mesh_shape(mesh.triangles().len(), mesh.points()))
+            .and_then(|mesh| mesh_shape(mesh.triangles().len(), mesh.points()))
     }
 
     fn chordal_shape<E>(result: &Result<ChordalFaceApproximation, E>) -> Option<Shape> {
         result
             .as_ref()
             .ok()
-            .map(|mesh| mesh_shape(mesh.triangles().len(), mesh.points()))
+            .and_then(|mesh| mesh_shape(mesh.triangles().len(), mesh.points()))
     }
 
     fn first_curved(model: &Model) -> FaceRef<'_> {

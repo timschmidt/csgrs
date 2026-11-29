@@ -433,7 +433,7 @@ required-features = ["sdf"]
 
 [dev-dependencies]
 boolmesh = "=0.1.9"
-perf-atlas = { path = "crates/perf-atlas" }
+perf-atlas = { path = "crates/perf-atlas", features = ["hyperreal"] }
 hypersolve = { version = "0.4.0", path = "crates/hypersolve" }
 # The README render example encodes its images as PNG.
 image = { version = "0.25", default-features = false, features = ["png"] }

@@ -115,37 +115,34 @@ fn viewport() -> Viewport {
 
 // ------------------------------------------------------------------ shapes
 
-fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Shape {
-    values.into_iter().fold(Shape::default(), |shape, value| {
-        let size = value.representation_size(1 << 20);
-        Shape {
-            nodes: shape.nodes + size.nodes as u64,
-            depth: shape.depth.max(size.depth as u64),
-            bits: shape.bits.max(size.max_rational_bits),
-        }
-    })
+/// Sum graph nodes over the selected exact values and retain maximum depth and width.
+fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<Shape> {
+    perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Sum)
 }
 
-fn mesh_shape(mesh: &ExactMesh) -> Shape {
-    Shape {
+/// Count exact vertices and measure their XYZ positions.
+fn mesh_shape(mesh: &ExactMesh) -> Option<Shape> {
+    Some(Shape {
         nodes: mesh.vertex_count() as u64,
         ..reals_shape(
             mesh.vertices()
                 .iter()
                 .flat_map(|v| [&v.position.x, &v.position.y, &v.position.z]),
-        )
-    }
+        )?
+    })
 }
 
+/// Measure the retained vertices only after successful mesh construction.
 fn mesh_result_shape(result: &Checked<ExactMesh>) -> Option<Shape> {
-    Some(mesh_shape(result.as_ref().ok()?))
+    mesh_shape(result.as_ref().ok()?)
 }
 
+/// Count line segments and measure their exact mesh vertex coordinates.
 fn line_mesh_shape(result: &Checked<CertifiedCurveLineMesh>) -> Option<Shape> {
     let mesh = result.as_ref().ok()?;
     Some(Shape {
         nodes: mesh.segment_count() as u64,
-        ..mesh_shape(mesh.mesh())
+        ..mesh_shape(mesh.mesh())?
     })
 }
 
@@ -171,7 +168,7 @@ impl Outcome for Frame {
     }
     fn shape(&self) -> Option<Shape> {
         let c = &self.camera;
-        Some(reals_shape([&c.yaw, &c.pitch, &c.zoom]))
+        reals_shape([&c.yaw, &c.pitch, &c.zoom])
     }
 }
 

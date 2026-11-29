@@ -33,8 +33,12 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 mod memory;
+#[cfg(feature = "hyperreal")]
+mod scalars;
 mod stack;
 pub use memory::{CountingAllocator, Heap};
+#[cfg(feature = "hyperreal")]
+pub use scalars::ScalarNodes;
 
 /// Timing effort and sample-selection settings, accepted without validation.
 ///
@@ -228,9 +232,9 @@ pub trait Outcome {
 /// a polynomial or any other representation a crate can describe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shape {
-    /// Distinct nodes (or terms, cells, entries) in the representation.
+    /// Workload-defined count, such as largest graph, sum of per-scalar nodes, or output cells.
     pub nodes: u64,
-    /// Longest path from the root to a leaf.
+    /// Workload-defined depth, such as the deepest scalar graph, operation chain or iteration count.
     pub depth: u64,
     /// Largest stored scalar, in bits (for example numerator plus denominator).
     pub bits: u64,
@@ -626,7 +630,9 @@ impl Atlas {
     }
 
     /// Register a monotone process counter (for example a dispatch-trace event
-    /// total). Resource atlases record its change across each measured call.
+    /// total). Later resource calls store one saturating delta per registration
+    /// in insertion order. Repeated names occupy separate slots. Earlier calls
+    /// retain the shorter set that was registered when they ran.
     pub fn counter(&mut self, name: &str, read: fn() -> u64) {
         self.state.counters.push((name.to_owned(), read));
     }

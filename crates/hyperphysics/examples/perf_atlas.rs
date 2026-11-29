@@ -92,15 +92,8 @@ fn scalar(kind: &str, value: f64, rng: &mut Rng) -> Real {
 // ------------------------------------------------------------------ shapes
 
 /// Sum of expression nodes, deepest expression and largest stored rational.
-fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Shape {
-    values.into_iter().fold(Shape::default(), |shape, value| {
-        let size = value.representation_size(1 << 20);
-        Shape {
-            nodes: shape.nodes + size.nodes as u64,
-            depth: shape.depth.max(size.depth as u64),
-            bits: shape.bits.max(size.max_rational_bits),
-        }
-    })
+fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<Shape> {
+    perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Sum)
 }
 
 /// Display every value as `f64`, forcing lazily represented results.
@@ -110,10 +103,12 @@ fn displayed<'a>(values: impl IntoIterator<Item = &'a Real>) -> bool {
         .all(|value| value.to_f64_lossy().is_some())
 }
 
+/// Borrow the three exact components in XYZ order.
 fn vector_reals(v: &Vector3) -> [&Real; 3] {
     [&v[0], &v[1], &v[2]]
 }
 
+/// Select proposed position, velocity and kinetic energy from one replay.
 fn step_reals(report: &StepReplayReport3) -> impl Iterator<Item = &Real> {
     vector_reals(&report.proposed_position)
         .into_iter()
@@ -121,21 +116,23 @@ fn step_reals(report: &StepReplayReport3) -> impl Iterator<Item = &Real> {
         .chain([&report.diagnostics.kinetic_energy])
 }
 
+/// Measure the proposed state and kinetic energy of a successful step.
 fn step_shape(result: &PhysicsResult<StepReplayReport3>) -> Option<Shape> {
-    Some(reals_shape(step_reals(result.as_ref().ok()?)))
+    reals_shape(step_reals(result.as_ref().ok()?))
 }
 
+/// Accumulate state and energy scalar graphs over all returned replays.
 fn steps_shape(result: &PhysicsResult<Vec<StepReplayReport3>>) -> Option<Shape> {
-    Some(reals_shape(
-        result.as_ref().ok()?.iter().flat_map(step_reals),
-    ))
+    reals_shape(result.as_ref().ok()?.iter().flat_map(step_reals))
 }
 
+/// Measure the three scalar graphs when the vector is available.
 fn vector_shape(v: &Option<Vector3>) -> Option<Shape> {
     let v = v.as_ref()?;
-    Some(reals_shape(vector_reals(v)))
+    reals_shape(vector_reals(v))
 }
 
+/// Count non-separated reports and measure overlap values from every report.
 fn contacts_shape(result: &PhysicsResult<Vec<AabbContactReport3>>) -> Option<Shape> {
     let reports = result.as_ref().ok()?;
     let contacts = reports
@@ -144,25 +141,27 @@ fn contacts_shape(result: &PhysicsResult<Vec<AabbContactReport3>>) -> Option<Sha
         .count();
     Some(Shape {
         nodes: contacts as u64,
-        ..reals_shape(reports.iter().flat_map(|r| &r.overlaps))
+        ..reals_shape(reports.iter().flat_map(|r| &r.overlaps))?
     })
 }
 
+/// Report support-query and iteration counts with the width of the optional squared distance.
 fn gjk_shape(result: &Checked<GjkQueryReport3>) -> Option<Shape> {
     let report = result.as_ref().ok()?;
     Some(Shape {
         nodes: report.support_queries as u64,
         depth: report.iterations as u64,
-        bits: reals_shape(report.squared_distance.iter()).bits,
+        bits: reals_shape(report.squared_distance.iter())?.bits,
     })
 }
 
+/// Report certificate triangle count and measure volume, mass and center of mass.
 fn mass_shape(result: &PhysicsResult<MassPropertyReport3>) -> Option<Shape> {
     let report = result.as_ref().ok()?;
     let com = vector_reals(&report.center_of_mass);
     Some(Shape {
         nodes: report.certificate.triangle_count as u64,
-        ..reals_shape([&report.volume, &report.mass].into_iter().chain(com))
+        ..reals_shape([&report.volume, &report.mass].into_iter().chain(com))?
     })
 }
 
@@ -174,25 +173,25 @@ fn mass_displayed(report: &MassPropertyReport3) -> bool {
     )
 }
 
+/// Measure the returned temperature and net heat rate.
 fn thermal_shape(result: &PhysicsResult<LumpedRcThermalStepReport>) -> Option<Shape> {
     let report = result.as_ref().ok()?;
-    Some(reals_shape([
-        &report.next_temperature,
-        &report.net_heat_rate,
-    ]))
+    reals_shape([&report.next_temperature, &report.net_heat_rate])
 }
 
+/// Measure a single successful scalar result.
 fn real_shape(result: &Checked<Real>) -> Option<Shape> {
-    Some(reals_shape([result.as_ref().ok()?]))
+    reals_shape([result.as_ref().ok()?])
 }
 
+/// Measure cure depth and any retained decision margin.
 fn cure_shape(result: &Checked<WorkingCurveReport>) -> Option<Shape> {
     let report = result.as_ref().ok()?;
-    Some(reals_shape(
+    reals_shape(
         [&report.cure_depth]
             .into_iter()
             .chain(&report.decision.margin),
-    ))
+    )
 }
 
 // ------------------------------------------------------------- integration

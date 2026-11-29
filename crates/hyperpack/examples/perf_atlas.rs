@@ -43,8 +43,9 @@ fn id(prefix: &str, index: usize) -> ItemId {
     ItemId::new(format!("{prefix}-{index:05}")).expect("non-empty id")
 }
 
-fn bits(value: &Real) -> u64 {
-    value.representation_size(1 << 10).max_rational_bits
+/// Maximum exact scalar width across all placement coordinates, absent on truncation.
+fn coordinate_bits<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<u64> {
+    Some(Shape::from_scalars(values, 1 << 10, perf_atlas::ScalarNodes::Maximum)?.bits)
 }
 
 // ---------------------------------------------------------------------------
@@ -304,50 +305,43 @@ fn nesting(n: usize, vertices: usize, fill_percent: f64, rng: &mut Rng) -> Nesti
 // Result shapes
 // ---------------------------------------------------------------------------
 
+/// Count candidates and free rectangles and measure the widths of candidate placement origins.
 fn sheet_shape(report: &Checked<SheetHeuristicReport2>) -> Option<Shape> {
     let report = report.as_ref().ok()?;
     Some(Shape {
         nodes: (report.candidates.len() + report.free_rects.len()) as u64,
         depth: 0,
-        bits: report
-            .candidates
-            .iter()
-            .flat_map(|c| [bits(&c.placement.x), bits(&c.placement.y)])
-            .max()
-            .unwrap_or(0),
+        bits: coordinate_bits(
+            report
+                .candidates
+                .iter()
+                .flat_map(|c| [&c.placement.x, &c.placement.y]),
+        )?,
     })
 }
 
+/// Count candidates, points and free boxes and measure the widths of candidate origins.
 fn cuboid_shape(report: &Checked<CuboidHeuristicReport3>) -> Option<Shape> {
     let report = report.as_ref().ok()?;
     Some(Shape {
         nodes: (report.candidates.len() + report.points.len() + report.free_boxes.len()) as u64,
         depth: 0,
-        bits: report
-            .candidates
-            .iter()
-            .flat_map(|c| {
-                [
-                    bits(&c.placement.x),
-                    bits(&c.placement.y),
-                    bits(&c.placement.z),
-                ]
-            })
-            .max()
-            .unwrap_or(0),
+        bits: coordinate_bits(
+            report
+                .candidates
+                .iter()
+                .flat_map(|c| [&c.placement.x, &c.placement.y, &c.placement.z]),
+        )?,
     })
 }
 
-fn placements_shape(placements: &[Placement3]) -> Shape {
-    Shape {
+/// Count placements and measure the largest stored rational in their XYZ origins.
+fn placements_shape(placements: &[Placement3]) -> Option<Shape> {
+    Some(Shape {
         nodes: placements.len() as u64,
         depth: 0,
-        bits: placements
-            .iter()
-            .flat_map(|p| [bits(&p.x), bits(&p.y), bits(&p.z)])
-            .max()
-            .unwrap_or(0),
-    }
+        bits: coordinate_bits(placements.iter().flat_map(|p| [&p.x, &p.y, &p.z]))?,
+    })
 }
 
 fn sheet_checked(
@@ -372,6 +366,7 @@ fn cuboid_checked(
     Shaped::new(checked, cuboid_shape)
 }
 
+/// Retain placements and their shape only for a replay classified as feasible.
 fn order_checked(best: &OrderEvaluation3) -> Shaped<Checked<Vec<Placement3>>> {
     let checked = if best.replay.feasibility.status == FeasibilityStatus::Feasible {
         Ok(best.placements.clone())
@@ -379,7 +374,7 @@ fn order_checked(best: &OrderEvaluation3) -> Shaped<Checked<Vec<Placement3>>> {
         Err(format!("replay {:?}", best.replay.feasibility.status))
     };
     Shaped::new(checked, |placements| {
-        placements.as_ref().ok().map(|p| placements_shape(p))
+        placements.as_ref().ok().and_then(|p| placements_shape(p))
     })
 }
 
@@ -1236,4 +1231,33 @@ fn main() {
     bounds_and_models(&mut atlas);
     nesting_ops(&mut atlas);
     atlas.finish();
+}
+
+#[cfg(test)]
+/// Packing-specific checks for the resource report's coordinate traversal.
+mod tests {
+    use super::*;
+
+    /// A graph larger than the placement reader's 1,024-node limit suppresses
+    /// the shape, even when the other coordinates have known widths.
+    #[test]
+    fn placement_shape_requires_complete_widths_for_every_coordinate() {
+        let mut placements = grid_layout_3d(1, 0, false).placements;
+        placements[0].y = Real::from(255);
+        assert_eq!(
+            placements_shape(&placements),
+            Some(Shape {
+                nodes: 1,
+                depth: 0,
+                bits: 9
+            })
+        );
+        let mut graph = Real::pi();
+        for n in 1..=1200_u32 {
+            graph += Real::from(n).sqrt().unwrap();
+        }
+        assert!(!graph.representation_size(1 << 10).complete);
+        placements[0].z = graph;
+        assert_eq!(placements_shape(&placements), None);
+    }
 }

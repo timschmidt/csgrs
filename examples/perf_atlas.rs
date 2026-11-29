@@ -78,30 +78,29 @@ fn fresh_region(region: &CurveRegion2) -> CurveRegion2 {
     curve::translated(region, 1, 0).expect("finite translation")
 }
 
-fn coordinate_shape<'a>(points: impl IntoIterator<Item = &'a Point3>) -> (u64, u64) {
-    points
-        .into_iter()
-        .flat_map(|p| [&p.x, &p.y, &p.z])
-        .map(|c| c.representation_size(1 << 12))
-        .fold((0, 0), |(depth, bits), size| {
-            (depth.max(size.depth as u64), bits.max(size.max_rational_bits))
-        })
+/// Take independent maxima over explicit XYZ coordinate graphs, with 4,096 nodes per walk.
+fn coordinate_shape<'a>(points: impl IntoIterator<Item = &'a Point3>) -> Option<Shape> {
+    Shape::from_scalars(
+        points.into_iter().flat_map(|p| [&p.x, &p.y, &p.z]),
+        1 << 12,
+        perf_atlas::ScalarNodes::Maximum,
+    )
 }
 
-fn mesh_shape(mesh: &TriangleMesh) -> Shape {
-    let (depth, bits) = coordinate_shape(mesh.positions.iter());
-    Shape {
+/// Count output triangles and report maximum coordinate depth and stored rational width.
+fn mesh_shape(mesh: &TriangleMesh) -> Option<Shape> {
+    Some(Shape {
         nodes: mesh.triangles.len() as u64,
-        depth,
-        bits,
-    }
+        ..coordinate_shape(mesh.positions.iter())?
+    })
 }
 
+/// Attach a resource reader to the mesh while preserving the operation result.
 fn shaped_mesh<E>(result: Result<TriangleMesh, E>) -> Shaped<Result<TriangleMesh, E>>
 where
     E: std::fmt::Debug,
 {
-    Shaped::new(result, |result| result.as_ref().ok().map(mesh_shape))
+    Shaped::new(result, |result| result.as_ref().ok().and_then(mesh_shape))
 }
 
 fn region_shape(region: &CurveRegion2) -> Shape {
@@ -593,9 +592,10 @@ fn solid_booleans(atlas: &mut Atlas) {
                 }
                 let depth = tools.len() as u64 + 1;
                 Shaped::new((acc, depth), |(acc, depth)| {
-                    acc.as_ref().ok().map(|mesh| Shape {
+                    let mesh = acc.as_ref().ok()?;
+                    Some(Shape {
                         depth: *depth,
-                        ..mesh_shape(mesh)
+                        ..mesh_shape(mesh)?
                     })
                 })
             },
@@ -636,9 +636,10 @@ fn solid_booleans(atlas: &mut Atlas) {
                     .evaluate_with_context(STRICT)
                     .map(|o| o.into_value());
                 Shaped::new((mesh, *depth), |(mesh, depth)| {
-                    mesh.as_ref().ok().map(|mesh| Shape {
+                    let mesh = mesh.as_ref().ok()?;
+                    Some(Shape {
                         depth: *depth,
-                        ..mesh_shape(mesh)
+                        ..mesh_shape(mesh)?
                     })
                 })
             },
@@ -730,14 +731,11 @@ fn manufacturing(atlas: &mut Atlas) {
         |s, _| sphere(s as usize),
         |mesh| {
             Shaped::new(solid::exact_mass_properties(mesh, 1), |report| {
-                report.as_ref().ok().map(|report| {
-                    let size = report.volume.representation_size(1 << 12);
-                    Shape {
-                        nodes: size.nodes as u64,
-                        depth: size.depth as u64,
-                        bits: size.max_rational_bits,
-                    }
-                })
+                Shape::from_scalars(
+                    [&report.as_ref().ok()?.volume],
+                    1 << 12,
+                    perf_atlas::ScalarNodes::Maximum,
+                )
             })
         },
     );

@@ -8,8 +8,11 @@
     {
       "path": ".github/workflows/perf-atlas.yml",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "4442dbb3e1072825501661b1107955438682229002f2c7842144e2f77fe089d0"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "4442dbb3e1072825501661b1107955438682229002f2c7842144e2f77fe089d0",
+      "generated_scope": "Read manual inputs, permissions, pinned actions, cancellation, time budget, shell arguments, output selection and always-run artifact upload. Exercised the runner locally with matching quick resource and timing arguments. Hosted action execution is outside this check.",
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "4442dbb3e1072825501661b1107955438682229002f2c7842144e2f77fe089d0"
     },
     {
       "path": "Cargo.lock",
@@ -22,9 +25,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "d00f5ec6185b8d463e01916314b41e1362fe327cb1ae38b12f25fcb590a73bb7",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "36109720c161720b72dff87ca9de0535ffdafa73704da796275c6fd4a36bca3e",
-      "generated_scope": "Root workspace admission, separate workspaces, feature and profile declarations, explicit targets and release documentation selection reviewed. Verified the Bevy export in the rendered release module index. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "a75fa3d83c3593088e499369d4c55e7ad256c7911a0597437fdb90299225b6ca",
+      "generated_scope": "Root workspace admission, separate workspaces, feature and profile declarations, explicit targets and release documentation selection reviewed. Verified the Bevy export in the rendered release module index. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "INTERVAL_REFACTOR_PROGRESS.md",
@@ -37,9 +40,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "bfeb15d00ede60fa469b3f60eba37db8ab9aa43073a192b19ea42844f642137d",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "bfeb15d00ede60fa469b3f60eba37db8ab9aa43073a192b19ea42844f642137d",
-      "generated_scope": "Reviewed disabled dependency defaults, std predicate dependency, thirteen exchange benchmark declarations and the discovered atlas. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "4929f6ec745069b6910d17d1c8e052dbb04f915372bdd7a37c5e71e98756b22e",
+      "generated_scope": "Reviewed disabled dependency defaults, std predicate dependency, thirteen exchange benchmark declarations and the discovered atlas. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "crates/hyperbrep-io/examples/perf_atlas.rs",
@@ -52,9 +55,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "b20838e3324bd8057071fd5b20047d0ccc46c54f2ea455fcc6e38dd07753e0b8",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "b20838e3324bd8057071fd5b20047d0ccc46c54f2ea455fcc6e38dd07753e0b8",
-      "generated_scope": "Reviewed optional tessellation and interval paths, surface-range target gates, shipped dependencies and individual benchmark declarations. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "2ea3a0eae5e2df503e2d2522ca6f6dec9509b4f6049771f4b59a2715535619c4",
+      "generated_scope": "Reviewed optional tessellation and interval paths, surface-range target gates, shipped dependencies and individual benchmark declarations. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "crates/hyperbrep/examples/perf_atlas.rs",
@@ -67,9 +70,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "c399b4726d78bcc2aea86d612caa44a978d9953470e39044d18a3a7d52a1cc18",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "c399b4726d78bcc2aea86d612caa44a978d9953470e39044d18a3a7d52a1cc18",
-      "generated_scope": "Reviewed layout, geometry, DRC, interchange and residual dependencies and required features for the CLI, examples and benches. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "46d4111dcf5f124da7f6e2fa7878e070c92f9594c5fae29c18d33e4e0adedfb3",
+      "generated_scope": "Reviewed layout, geometry, DRC, interchange and residual dependencies and required features for the CLI, examples and benches. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "crates/hypercircuit/examples/perf_atlas.rs",
@@ -304,9 +307,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "b9215bf3fb679342de875699438922b18dd586adee216fdffa48a3bea9b05e1b",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "b9215bf3fb679342de875699438922b18dd586adee216fdffa48a3bea9b05e1b",
-      "generated_scope": "Reviewed strict predicate dependency, trace forwarding, release includes and fitness benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "73fd4575e82e597ee0caf27f603e094292d76c6e20b6c4417d84502205acb26a",
+      "generated_scope": "Reviewed strict predicate dependency, trace forwarding, release includes and fitness benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "crates/hyperevolution/examples/perf_atlas.rs",
@@ -319,9 +322,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "3c9187bba464b8a82efee31bd166a00e3866ae8b357ba5e309ede5ffe0b7a2d1",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "3c9187bba464b8a82efee31bd166a00e3866ae8b357ba5e309ede5ffe0b7a2d1",
-      "generated_scope": "Reviewed default exact geometry, rendering dependencies and required exact feature on the benchmark and both examples. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "273efc4f63cc3803e8b4a29dd1108f9c7491b8e2162808ecd85f3c7eaa4b312f",
+      "generated_scope": "Reviewed default exact geometry, rendering dependencies and required exact feature on the benchmark and both examples. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "crates/hypergraphics/examples/perf_atlas.rs",
@@ -376,9 +379,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "e11d84f9f2ed14ccf1b9fb98d03ac22e1fa1e56cd7c277d350212ba9f6d32446",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "e11d84f9f2ed14ccf1b9fb98d03ac22e1fa1e56cd7c277d350212ba9f6d32446",
-      "generated_scope": "Reviewed exact geometry dependencies, pinned comparative dev dependencies and trace-gated benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "7c3cd106f020bb23ed46365960c9cd198344d180f486d122dceb24914b9b20c3",
+      "generated_scope": "Reviewed exact geometry dependencies, pinned comparative dev dependencies and trace-gated benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "crates/hypermesh/examples/perf_atlas.rs",
@@ -391,9 +394,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "25b09f6e8e34eae2132080a610d3d2b31fd78fec0d893ebd08332ec214dfc38e",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "25b09f6e8e34eae2132080a610d3d2b31fd78fec0d893ebd08332ec214dfc38e",
-      "generated_scope": "Reviewed curve and scalar dependencies, trace forwarding, feasibility and replay benchmarks. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "27dd98c929ca7dbe30ce985ad06108b1eee64adfe8c116cd63a21193d076ba96",
+      "generated_scope": "Reviewed curve and scalar dependencies, trace forwarding, feasibility and replay benchmarks. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "crates/hyperpack/examples/perf_atlas.rs",
@@ -421,9 +424,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "01c1ae1c23891509a7b836ad991ff6ced735dbbc9cab4bc8d11b3a5dc17998e6",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "01c1ae1c23891509a7b836ad991ff6ced735dbbc9cab4bc8d11b3a5dc17998e6",
-      "generated_scope": "Reviewed disabled geometry dependency defaults, separate native/WASI test dependencies and packaged certified schedule example. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "29d818cedb3862c745ac67fc7625a19bea490053685616f079b850b746a4fbed",
+      "generated_scope": "Reviewed disabled geometry dependency defaults, separate native/WASI test dependencies and packaged certified schedule example. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "crates/hyperpath/examples/perf_atlas.rs",
@@ -436,9 +439,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "a68c05cda198ad4ca07c178f5e90f4ad1c6930989bd79c72ca298d9048ddc234",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "a68c05cda198ad4ca07c178f5e90f4ad1c6930989bd79c72ca298d9048ddc234",
-      "generated_scope": "Reviewed optional flow feature and benchmark, trace forwarding and development-only interval dependencies. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "a15290611e8f02a395ce911f9e7a135d8f9a311eb76c4ba0ee777bfb7c313d9a",
+      "generated_scope": "Reviewed optional flow feature and benchmark, trace forwarding and development-only interval dependencies. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "crates/hyperphysics/examples/perf_atlas.rs",
@@ -457,9 +460,9 @@
       "overlaps_rustdoc_branch": true,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "7dc650147c884b1be04be931b9419155814d5c1519ed7b087ea10e640ad5ce3e",
-      "review_base_revision": "2420035b1",
-      "reviewed_sha256": "4129eb9863b816a3887c066aca8107c30f977302a684968eddad6098813cc252",
-      "generated_scope": "Reviewed generator ranges, callback and allocator boundaries, trace registration, resource shape eligibility and timing/status limitations. Two regressions pass under minimal and all features. Private example HTML and quick resource JSON with dispatch counts checked for add and the asin operand-size sweep."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "fc95acfaeb8575aef075d2d07ecaef898539063445003a5c38c56905bfa384b4",
+      "generated_scope": "Reviewed generator ranges, callback and allocator boundaries, trace registration, resource shape eligibility and timing/status limitations. Two regressions pass under minimal and all features. Private example HTML and quick resource JSON with dispatch counts checked for add and the asin operand-size sweep. Rechecked the scalar reader, truncation and retry assertions against the shared implementation."
     },
     {
       "path": "crates/hyperreal/scripts/coverage.sh",
@@ -560,9 +563,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "ce9f112fbaa73e129eef9e12c66a7268f58419f74ac17822b8f14d301c689912",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "ce9f112fbaa73e129eef9e12c66a7268f58419f74ac17822b8f14d301c689912",
-      "generated_scope": "Reviewed layered expression/Taylor and serde features, target-specific WASI dev dependencies, package include list and example/benchmark gates. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "b5f790b9554728454b968644b047fb9f1ba7303daaa5a83cbf259329bd830599",
+      "generated_scope": "Reviewed layered expression/Taylor and serde features, target-specific WASI dev dependencies, package include list and example/benchmark gates. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "crates/hypersolve/README.md",
@@ -710,9 +713,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "c43cdc9c5ac6701c4fa4328a2118ef0ba2f23d67111e178029f760515d901ac5",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "c43cdc9c5ac6701c4fa4328a2118ef0ba2f23d67111e178029f760515d901ac5",
-      "generated_scope": "Reviewed unpublished package, diagnostic feature forwarding, comparison dependencies, gated probe and projection benchmarks. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "7c501d814372fb8bec3c7550065dfb2b378536c591016d567b83efe31571ca7f",
+      "generated_scope": "Reviewed unpublished package, diagnostic feature forwarding, comparison dependencies, gated probe and projection benchmarks. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
     },
     {
       "path": "crates/hyperspatial/examples/perf_atlas.rs",
@@ -761,15 +764,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "13abe55f3662845f145c0fe25f7782d64ee283b754cac2c785f234715de7172e",
-      "review_base_revision": "45afed576",
-      "reviewed_sha256": "613dae10c4910404f7672b10059a8d2ee68a9f5848744e69e658ec9fbfb4cf52",
-      "generated_scope": "Package manifest. Linux target dependencies supply stack probing, serde_json is a test dependency."
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "a85a1e7053fd62a83b8d7ace2edd8ba190222dd7852a6bc6b8838bc3e366fe01",
+      "generated_scope": "Package manifest. Linux target dependencies supply stack probing, serde_json is a test dependency. Reviewed the optional non-default scalar dependency and both harness configurations."
     },
     {
       "path": "crates/perf-atlas/src/lib.rs",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "5c2dbb0d606af702c021f9308a3ab6a3d0be295d0a5996d9b9c92a4f72a7fcfe"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "5c2dbb0d606af702c021f9308a3ab6a3d0be295d0a5996d9b9c92a4f72a7fcfe",
+      "generated_scope": "Reconciled the whole-file review at 8770db430 with all subsequent changes to sampling, outcome composition, memory and stack measurement, ceilings, registration, serialization and scalar feature exposure. Exercised core and all-feature tests, macro-provided Outcome implementations, native private docs and integration consumers. Dedicated module and workload evidence is recorded in the audit ledger.",
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "a88c65e54b548202444754eb9f1a064d59d7c7681150deaf26c4fb09854bc3ad"
     },
     {
       "path": "crates/perf-atlas/src/memory.rs",
@@ -831,20 +837,29 @@
     {
       "path": "scripts/perf-atlas/README.md",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "1076888d018d0f430b29ba9b57a8aa71b76c1a37f4d04939ac7b03aa3200fd9c"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "1076888d018d0f430b29ba9b57a8aa71b76c1a37f4d04939ac7b03aa3200fd9c",
+      "generated_scope": "Checked runner flags and inventories, timing and resource sampling contracts, scalar selection, counter registration, data reduction, report paths, ceilings and evidence claims against producer, renderer and workflow. Exercised actual quick timing and resource output.",
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "e46ca6a1cd05d56e7e1bb4ed31e040ca4278bdacc168a898466b10cbd13e06b7"
     },
     {
       "path": "scripts/perf-atlas/render.py",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "1c4bca3032b85ea099a9128fbc4ff72e616ab2a9af5841438181630ddb4ca759"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "1c4bca3032b85ea099a9128fbc4ff72e616ab2a9af5841438181630ddb4ca759",
+      "generated_scope": "Reconciled the whole-file review at d4522357c with all subsequent changes, including embedded JavaScript, resource projections, units, grid labels, counter registration, page and fragment selection, format and metric handling. Tested synthetic collisions, missing and zero values, heap stops and optimized CLI validation. Rendered live Hyperreal timing and resource reports.",
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "70ff7583da09a7ab51505c1a90ee3e010035149d285533ff2abfa182de30b2b0"
     },
     {
       "path": "scripts/perf-atlas/run.sh",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "d97315d7989ef1b1eb93dedca38f839a81fa0c973c2706f8a7990087a80a209b"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "d97315d7989ef1b1eb93dedca38f839a81fa0c973c2706f8a7990087a80a209b",
+      "generated_scope": "Read option parsing, relative paths, default crate list, missing examples, sequential execution and nested Hypervoxel workspace handling. ShellCheck and bash syntax checks passed. Matched the list against locked Cargo metadata and ran Hyperreal timing and resource examples through the release runner.",
+      "review_base_revision": "1231dceea",
+      "reviewed_sha256": "d97315d7989ef1b1eb93dedca38f839a81fa0c973c2706f8a7990087a80a209b"
     },
     {
       "path": "scripts/run-examples.sh",

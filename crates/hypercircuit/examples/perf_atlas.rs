@@ -66,23 +66,14 @@ fn net(name: impl Into<String>) -> NetId {
 }
 
 /// Largest expression depth and stored rational over solved values.
-fn value_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> (u64, u64, u64) {
-    let mut count = 0;
-    let mut depth = 0;
-    let mut bits = 0;
-    for value in values {
-        let size = value.representation_size(1 << 12);
-        count += 1;
-        depth = depth.max(size.depth as u64);
-        bits = bits.max(size.max_rational_bits);
-    }
-    (count, depth, bits)
+fn value_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<Shape> {
+    Shape::from_scalars(values, 1 << 12, perf_atlas::ScalarNodes::Coordinates)
 }
 
+/// Count the candidate entries and measure their graph depths and widths after a successful solve.
 fn solve_shape(report: &Checked<LinearSolveReport>) -> Option<Shape> {
     let report = report.as_ref().ok()?;
-    let (nodes, depth, bits) = value_shape(&report.candidate);
-    Some(Shape { nodes, depth, bits })
+    value_shape(&report.candidate)
 }
 
 fn checked<T, E: std::fmt::Debug>(result: Result<T, E>) -> Checked<T> {
@@ -548,7 +539,7 @@ fn transient_checked(
     Shaped::new(report, |report| {
         let report = report.as_ref().ok()?;
         let last = report.samples.last()?;
-        let (_, depth, bits) = value_shape(last.unknowns.values());
+        let Shape { depth, bits, .. } = value_shape(last.unknowns.values())?;
         Some(Shape {
             nodes: report.decisions.len() as u64,
             depth,
@@ -1011,7 +1002,7 @@ fn nonlinear_ops(atlas: &mut Atlas) {
                         });
                 Shaped::new(report, |report| {
                     let report = report.as_ref().ok()?;
-                    let (nodes, _, bits) = value_shape(&report.candidate);
+                    let Shape { nodes, bits, .. } = value_shape(&report.candidate)?;
                     Some(Shape {
                         nodes,
                         depth: report.iterations.len() as u64,
@@ -1041,7 +1032,7 @@ fn nonlinear_ops(atlas: &mut Atlas) {
                         });
                 Shaped::new(report, |report| {
                     let report = report.as_ref().ok()?;
-                    let (nodes, _, bits) = value_shape(&report.candidate);
+                    let Shape { nodes, bits, .. } = value_shape(&report.candidate)?;
                     Some(Shape {
                         nodes,
                         depth: report.iterations.len() as u64,
@@ -1164,8 +1155,7 @@ fn transient_ops(atlas: &mut Atlas) {
                     checked(c.transient_step(q(1, 4), &TransientHistory::default())),
                     |report| {
                         let report = report.as_ref().ok()?;
-                        let (nodes, depth, bits) = value_shape(&report.solution.candidate);
-                        Some(Shape { nodes, depth, bits })
+                        value_shape(&report.solution.candidate)
                     },
                 )
             },
@@ -1273,12 +1263,12 @@ fn ac_ops(atlas: &mut Atlas) {
                     .and_then(|system| checked(system.solve_exact()));
                 Shaped::new(report, |report| {
                     let report = report.as_ref().ok()?;
-                    let (nodes, depth, bits) = value_shape(
+                    let Shape { nodes, depth, bits } = value_shape(
                         report
                             .candidate
                             .iter()
                             .flat_map(|p| [&p.real, &p.imaginary]),
-                    );
+                    )?;
                     Some(Shape {
                         nodes: nodes / 2,
                         depth,

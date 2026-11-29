@@ -10,7 +10,7 @@ retained successful records, which may straddle failures or missing timings.
 Fuzz/grid errors do not enter those highlight tables.
 
 Inputs must provide the expected nested keys, finite plotted magnitudes, and
-positive durations where present. The CLI asserts the format tag but performs no
+positive durations where present. The CLI checks format tags and metric compatibility but performs no
 complete schema, matrix-shape, or HTML-context validation. It is intended for
 trusted harness output, not arbitrary untrusted JSON. Invalid/extreme values can
 raise exceptions. Output construction retains strings and plot data in memory.
@@ -24,6 +24,7 @@ per measure (memory: peak, allocations, allocated, retained, residue; depth:
 stack, tree depth, nodes, largest scalar; plus registered counters) and an
 index, all drawn with the same charts, anomaly flags and tables.
 """
+from collections import Counter
 import html
 import json
 import math
@@ -128,7 +129,7 @@ document.querySelectorAll('svg[data-h]').forEach(svg=>{const d=JSON.parse(svg.da
 hit.addEventListener('pointermove',e=>{const p=local(svg,e);const i=Math.floor((p.x-d.x0)/d.w*d.a.length),j=d.b.length-1-Math.floor((p.y-d.y0)/d.h*d.b.length);
 if(i<0||j<0||i>=d.a.length||j>=d.b.length){hideTip();return;}const v=d.ns[j][i];
 const stop=d.stops&&d.stops[j][i];
-showTip(e,[{value:v==null?(stop?'unmeasured':'skipped'):fmt(v),name:stop||(d.e[j]&&d.e[j][i]?'error':VALUE)}],d.al+' = '+d.a[i]+', '+d.bl+' = '+d.b[j]);});
+showTip(e,[{value:v==null?'unmeasured':fmt(v),name:stop||(d.e[j]&&d.e[j][i]?'error':VALUE)}],d.al+' = '+d.a[i]+', '+d.bl+' = '+d.b[j]);});
 hit.addEventListener('pointerleave',hideTip);});
 // Toggle the root theme attribute from its explicit or system-selected initial theme.
 document.getElementById('theme').addEventListener('click',()=>{const r=document.documentElement;const dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;r.dataset.theme=dark?'light':'dark';});
@@ -154,7 +155,7 @@ ZERO = 0.5
 
 
 def fmt_ns(ns):
-    """Format a duration with seconds/ms/µs/ns units and two, one, or zero decimals.
+    """Format the current metric in time, byte or count units with at most two decimals.
 
     None and nonfinite values display an em dash. Negative finite values use ns;
     the helper does not reject them. Formatting rounds, so displayed text is not
@@ -358,11 +359,15 @@ def anomalies(points):
     statistical-significance check is performed."""
     found = []
     ok = [(i, p) for i, p in enumerate(points) if p[1] is not None and p[5] in ("ok", "single")]
+    def positive_baseline(row):
+        """Exclude a resource zero drawn at the log floor from finite ratio denominators."""
+        return row[1] > 0 and not (len(row) > 7 and row[7] is not None and row[1] == ZERO)
+
     for (i, a), (j, b) in zip(ok, ok[1:]):
-        if a[1] > 0 and b[1] / a[1] >= CLIFF:
+        if positive_baseline(a) and b[1] / a[1] >= CLIFF:
             found.append(("cliff", b[1] / a[1], a, b))
     for (_, a), (_, b), (_, c) in zip(ok, ok[1:], ok[2:]):
-        if b[1] > 0 and a[1] / b[1] >= VALLEY and c[1] / b[1] >= VALLEY:
+        if positive_baseline(b) and a[1] / b[1] >= VALLEY and c[1] / b[1] >= VALLEY:
             found.append(("valley", min(a[1], c[1]) / b[1], b, a if a[1] <= c[1] else c))
     for p in points:
         if failed(p):
@@ -611,12 +616,15 @@ Hover timings are rounded; tables are summaries. Retain the JSON and compare equ
 under matched host, toolchain, and settings.</p>"""
 
 
-def anchor(crate, op):
-    """Make a lowercase operation id from crate, group, and name, replacing nonalphanumerics with hyphens.
-
-    Unicode alphanumerics survive. Distinct inputs can collide after replacement or
-    case folding; no uniqueness check or disambiguating suffix is added."""
-    return "op-" + "".join(c if c.isalnum() else "-" for c in f"{crate}-{op['group']}-{op['name']}").lower()
+def distinct_id(base, used):
+    """Reserve a name for one page or fragment, preserving the first spelling."""
+    candidate = base
+    occurrence = 1
+    while candidate.casefold() in used:
+        occurrence += 1
+        candidate = f"{base}__{occurrence}"
+    used.add(candidate.casefold())
+    return candidate
 
 
 def render(docs, intro=None, nav=""):
@@ -625,38 +633,42 @@ def render(docs, intro=None, nav=""):
     Uses four ordinary kinds per chart panel and cycles eight colour slots. Only
     ordinary series contribute highlights: the largest forty cliffs, twenty valleys,
     and first forty errors/ceilings are listed, with counts for omitted rows. Fuzz and
-    grid summaries are rendered separately. Duplicate names can generate duplicate ids.
+    grid summaries are rendered separately. Repeated names receive distinct fragment ids.
 
-    Most labels are escaped, but some top-level harness metadata is interpolated
-    without escaping; this is not a safe renderer for arbitrary untrusted documents.
+    Labels and host metadata are escaped for their HTML contexts.
     No cross-document hardware, settings, schema, or semantic-equivalence validation
     occurs. Assembly retains the complete report and intermediate strings in memory."""
     highlights = []
     body = []
     toc = []
+    used_ids = set()
     for doc in docs:
         crate = doc["crate"]
-        toc.append(f'<a href="#crate-{esc(crate)}"><b>{esc(crate)}</b> — {len(doc["operations"])} operations</a>')
-        body.append(f'<h2 id="crate-{esc(crate)}">{esc(crate)}</h2>')
+        crate_id = esc(distinct_id(f"crate-{crate}", used_ids))
+        toc.append(f'<a href="#{crate_id}"><b>{esc(crate)}</b> — {len(doc["operations"])} operations</a>')
+        body.append(f'<h2 id="{crate_id}">{esc(crate)}</h2>')
         if doc.get("metric") == "resources":
-            body.append(f'<p>{"Quick" if doc["quick"] else "Full"} resource sweep, {doc["os"]}/{doc["arch"]}, seed {doc["seed"]}, '
+            body.append(f'<p>{"Quick" if doc["quick"] else "Full"} resource sweep, {esc(doc["os"])}/{esc(doc["arch"])}, seed {esc(doc["seed"])}, '
                         f'{doc["elapsed_s"]:.0f} s. One warm call per point on a fresh input; peak-heap ceiling '
                         f'{fmt_bytes(doc["settings"]["peak_ceiling_bytes"])}; stack {"measured" if doc["settings"]["stack_measured"] else "not measured on this host"}.</p>')
         else:
-            body.append(f'<p>{"Quick" if doc["quick"] else "Full"} sweep, {doc["os"]}/{doc["arch"]}, seed {doc["seed"]}, '
+            body.append(f'<p>{"Quick" if doc["quick"] else "Full"} sweep, {esc(doc["os"])}/{esc(doc["arch"])}, seed {esc(doc["seed"])}, '
                         f'{doc["elapsed_s"]:.0f} s. Target batch duration {fmt_ns(doc["settings"]["target_batch_ns"])}, '
-                        f'{doc["settings"]["samples"]} maximum samples per ordinary point, initial-call ceiling {fmt_ns(doc["settings"]["single_ceiling_ns"])}, '
-                        f'{doc["settings"]["fuzz_per_magnitude"]} maximum fuzzed inputs per magnitude.</p>')
+                        f'{esc(doc["settings"]["samples"])} maximum samples per ordinary point, initial-call ceiling {fmt_ns(doc["settings"]["single_ceiling_ns"])}, '
+                        f'{esc(doc["settings"]["fuzz_per_magnitude"])} maximum fuzzed inputs per magnitude.</p>')
         group = None
         for op in doc["operations"]:
             if op["group"] != group:
                 group = op["group"]
                 body.append(f"<h3 style='margin-top:18px'>{esc(crate)} · {esc(group)}</h3>")
+            label = f"{crate}-{op['group']}-{op['name']}"
+            slug = "".join(c if c.isalnum() else "-" for c in label).lower()
+            op_id = distinct_id(f"op-{slug}", used_ids)
             kinds = [s["kind"] for s in op["series"]]
             slots = {k: i % 8 for i, k in enumerate(kinds)}
             for s in op["series"]:
                 for kind, ratio, a, b in anomalies(s["points"]):
-                    highlights.append((kind, ratio, crate, op, s["kind"], a, b))
+                    highlights.append((kind, ratio, crate, op["name"], op_id, s["kind"], a, b))
             charts = []
             for start in range(0, len(op["series"]), 4):
                 panel = op["series"][start:start + 4]
@@ -669,7 +681,7 @@ def render(docs, intro=None, nav=""):
                 h = heatmap(op, g)
                 if h:
                     charts.append(f'<div class="chart"><div class="caption">{esc(g["kind"])}: {esc(UNIT["grid"])}</div>{h}</div>')
-            body.append(f'<div class="card op" id="{anchor(crate, op)}" data-name="{esc((crate + " " + op["group"] + " " + op["name"]).lower())}">'
+            body.append(f'<div class="card op" id="{op_id}" data-name="{esc((crate + " " + op["group"] + " " + op["name"]).lower())}">'
                         f'<h3>{esc(op["name"])}</h3><p>{esc(op["description"])}</p><div class="charts">{"".join(charts)}</div>{table(op)}</div>')
     cliffs = sorted((h for h in highlights if h[0] == "cliff"), key=lambda h: -h[1])
     valleys = sorted((h for h in highlights if h[0] == "valley"), key=lambda h: -h[1])
@@ -682,12 +694,12 @@ def render(docs, intro=None, nav=""):
         when further entries are omitted. Empty input gets a no-findings paragraph.
         Does not independently rank or verify the anomaly records."""
         out = []
-        for kind, ratio, crate, op, series, a, b in items[:limit]:
+        for kind, ratio, crate, name, op_id, series, a, b in items[:limit]:
             where = f"{fmt_mag(a[0])} → {fmt_mag(b[0])}" if kind == "cliff" else fmt_mag(a[0])
             detail = (f"×{ratio:.1f}" if kind in ("cliff", "valley") else ("call failed" + (f": {why(a)}" if why(a) else "")) if kind == "error"
                       else "predicted over ceiling; not run" if a[5] == "predicted"
                       else "peak heap over the ceiling" if a[5] == "memory-ceiling" else "single call over ceiling")
-            out.append(f'<tr><td><a href="#{anchor(crate, op)}">{esc(crate)} · {esc(op["name"])}</a></td><td>{esc(series)}</td>'
+            out.append(f'<tr><td><a href="#{op_id}">{esc(crate)} · {esc(name)}</a></td><td>{esc(series)}</td>'
                        f'<td>{esc(where)}</td><td>{esc(fmt_ns(a[1]))}</td><td>{esc(fmt_ns(b[1]))}</td><td>{esc(detail)}</td></tr>')
         if not out:
             return f"<p>No {what} found.</p>"
@@ -705,13 +717,13 @@ def render(docs, intro=None, nav=""):
 <div class="card"><h3>Valleys</h3>{rows(valleys, 20, "valleys")}</div>
 <div class="card"><h3>Failures and ceilings</h3>{rows(failures, 40, "failures or ceilings")}</div>
 """
-    script = f"const UNIT={json.dumps(UNIT['kind'])},VALUE={json.dumps(UNIT['value'])};" + JS
+    value_label = json.dumps(UNIT['value']).replace("<", r"\u003c")
+    script = f"const UNIT={json.dumps(UNIT['kind'])},VALUE={value_label};" + JS
     return head + "".join(body) + f"<script>{script}</script></div></body></html>\n"
 
 
-
-
 def fmt_bytes(n):
+    """Format a heap ceiling in bytes independently of the page’s active unit."""
     saved = UNIT["kind"]
     UNIT["kind"] = "bytes"
     try:
@@ -738,7 +750,7 @@ RESOURCE_INTRO = """<p>{what} of one warm call per point, on a freshly built inp
 magnitudes and fuzzed inputs. Heap figures come from a counting global allocator installed only in the atlas binaries; the stack
 depth estimates the page-rounded extent of the deepest resident private-stack page above the empty-call baseline. Tree
 measures come from operations that report the structure of their results. Zero values are drawn at the bottom of the axis and
-printed as 0. A <b>cliff</b> is a rise of at least {cliff:.0f}× between adjacent magnitudes; a <b>valley</b> is a point at least
+printed as 0. Ratios with a zero denominator are omitted. A <b>cliff</b> is a rise of at least {cliff:.0f}× between adjacent magnitudes; a <b>valley</b> is a point at least
 {valley:.0f}× smaller than both neighbours. Hollow markers are calls that returned an error. These are single observations on one
 host and toolchain; allocator and stack figures depend on both.</p>"""
 
@@ -780,31 +792,58 @@ def project(doc, read):
 
 
 def has_values(doc):
+    """Keep pages with at least one observed value in an ordinary series, fuzz or grid."""
     return any(p[1] is not None for op in doc["operations"] for x in op["series"] + op["fuzz"] for p in x["points"]) \
         or any(v is not None for op in doc["operations"] for g in op["grids"] for row in g["ns"] for v in row)
 
 
+def counter_slots(names):
+    """Index counter registrations by name and one-based occurrence within a document."""
+    occurrences = Counter()
+    slots = {}
+    for index, name in enumerate(names):
+        occurrences[name] += 1
+        slots[name, occurrences[name]] = index
+    return slots
+
+
+def counter_reader(slot):
+    """Read one registration, leaving calls before registration unmeasured."""
+    def read(record):
+        """Return the saved delta when this call recorded the requested slot."""
+        values = record["counters"]
+        return values[slot] if slot is not None and slot < len(values) else None
+    return read
+
+
 def render_resources(out, docs):
-    measures = [(page, atlas, kind, value, lambda d, read=read: read) for page, atlas, kind, value, read in MEASURES]
-    for name in sorted({c for d in docs for c in d.get("counters", [])}):
-        def per_doc(d, name=name):
-            j = d.get("counters", []).index(name) if name in d.get("counters", []) else None
-            return lambda r: None if j is None else r["counters"][j]
+    """Render each available resource measure and link its page from the report index."""
+    measures = [(page, atlas, kind, value, [read] * len(docs)) for page, atlas, kind, value, read in MEASURES]
+    slots = [counter_slots(d.get("counters", [])) for d in docs]
+    used_pages = set()
+    for name, occurrence in sorted({key for mapping in slots for key in mapping}):
         slug = "".join(c if c.isalnum() else "-" for c in name)
-        measures.append((f"counter-{slug}", "Counters", "count", f"change in {name}", per_doc))
+        page = distinct_id(f"counter-{slug}", used_pages)
+        value = f"change in {name}" if occurrence == 1 else f"change in {name} (registration {occurrence})"
+        readers = [counter_reader(mapping.get((name, occurrence))) for mapping in slots]
+        measures.append((page, "Counters", "count", value, readers))
     pages = []
-    for page, atlas, kind, value, reader in measures:
-        projected = [d for d in (project(doc, reader(doc)) for doc in docs) if has_values(d)]
+    for page, atlas, kind, value, readers in measures:
+        projected = [d for d in (project(doc, read) for doc, read in zip(docs, readers)) if has_values(d)]
         if projected:
             pages.append((page, atlas, kind, value, projected))
     nav = "<p class=\"status\">" + " · ".join(
         f'<a href="{p}.html">{esc(a)}: {esc(v)}</a>' for p, a, _, v, _ in pages) + "</p>"
-    for page, atlas, kind, value, projected in pages:
-        UNIT.update(kind=kind, value=value, axis=f"{value} (log scale)", caption=value[0].upper() + value[1:],
-                    grid=f"{value} over both operand sizes (darker is larger)", column=value[0].upper() + value[1:],
-                    valley="smaller", title=f"{atlas} atlas: {value}")
-        intro = RESOURCE_INTRO.format(what=esc(value[0].upper() + value[1:]), cliff=CLIFF, valley=VALLEY)
-        (out / f"{page}.html").write_text(render(projected, intro=intro, nav=nav))
+    saved_units = UNIT.copy()
+    try:
+        for page, atlas, kind, value, projected in pages:
+            UNIT.update(kind=kind, value=value, axis=f"{value} (log scale)", caption=value[0].upper() + value[1:],
+                        grid=f"{value} over both operand sizes (darker is larger)", column=value[0].upper() + value[1:],
+                        valley="smaller", title=f"{atlas} atlas: {value}")
+            intro = RESOURCE_INTRO.format(what=esc(value[0].upper() + value[1:]), cliff=CLIFF, valley=VALLEY)
+            (out / f"{page}.html").write_text(render(projected, intro=intro, nav=nav))
+    finally:
+        UNIT.update(saved_units)
     index = ["<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
              f"<title>Resource atlas</title><style>{CSS}</style></head><body><div class=\"viz-root\"><h1>Resource atlas</h1>",
              f"<p>{len(docs)} crates: {esc(', '.join(d['crate'] for d in docs))}. Each page charts one measure for every operation.</p>"]
@@ -822,8 +861,8 @@ def main():
     """Load command-line JSON files, sort by crate label, and write OUTPUT_DIR/index.html.
 
     Requires an output directory plus at least one input; otherwise exits with the
-    module usage text. Asserts perf-atlas/1 tags (assertions can be disabled), but
-    other fields are trusted. File/JSON/render failures propagate. Creates parent
+    module usage text. Checks format tags and compatible metric names before writing.
+    Other fields are trusted. File/JSON/render failures propagate. Creates parent
     directories and writes directly after rendering, without atomic replacement;
     write failure can leave partial output and an earlier render failure leaves any
     existing index untouched. Duplicate input files are not rejected."""
@@ -833,12 +872,16 @@ def main():
     docs = []
     for path in sys.argv[2:]:
         doc = json.loads(Path(path).read_text())
-        assert doc.get("format") == "perf-atlas/1", f"{path}: not a perf-atlas document"
+        if doc.get("format") != "perf-atlas/1":
+            sys.exit(f"{path}: expected a perf-atlas/1 document")
+        if doc.get("metric", "time") not in ("time", "resources"):
+            sys.exit(f"{path}: unknown atlas metric")
         docs.append(doc)
     docs.sort(key=lambda d: d["crate"])
-    out.mkdir(parents=True, exist_ok=True)
     metrics = {d.get("metric", "time") for d in docs}
-    assert len(metrics) == 1, "render time and resource documents separately"
+    if len(metrics) != 1:
+        sys.exit("render time and resource documents separately")
+    out.mkdir(parents=True, exist_ok=True)
     if metrics == {"resources"}:
         render_resources(out, docs)
         return

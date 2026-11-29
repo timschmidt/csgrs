@@ -31378,6 +31378,56 @@ ledger. Sixty-one incoming files still await current whole-file review.
 The staged file inventory covers 4,555 paths, including 2,975 Rust files
 and 76 Cargo manifests.
 
+## Scalar resource evidence in atlas examples and reports (2026-11-29)
+
+P5, P6 and P37 apply to measurements consumed as evidence. On
+`1231dceea`, 17 atlas examples read fields from an incomplete
+`RepresentationSize`. A rational 255 followed by an opaque sine reproduced
+the defect at a zero-node limit. The completed rational contributed nine
+bits and masked the later truncation. Reversing the sequence reproduced it
+as well. The existing Hyperreal reader already checked completion.
+
+Reviewed the scalar measurement paths of all 18 examples against their
+local caps, node conventions and geometry-specific counts. The shared
+`crates/perf-atlas/src/scalars.rs` reader retains each convention and
+requires completion for every scalar the workload selects. Explicit
+coordinate readers still visit only the coordinates they expose. Tests
+cover all three counting modes, empty input, repeated references, both
+operand orders, truncation and a sufficient-limit retry. The Hyperpack
+placement test exercises its actual 1,024-node cap with a large third
+coordinate. Missing shape and callback failure remain independent fields.
+
+Reconciled the earlier whole-file review of the harness at `8770db430`
+and renderer at `d4522357c` with their subsequent changes. Traced the
+resource measurement windows, outcome aggregation, grid and series stops,
+serialized fields, metric projections and HTML links. Also reread
+`.github/workflows/perf-atlas.yml`, `scripts/perf-atlas/run.sh` and
+`scripts/perf-atlas/README.md`. The runner includes 23 root workspace
+packages and one separately built Hypervoxel package.
+
+The renderer regressions in `scripts/perf-atlas/test_resource_reports.py`
+exercise an older call with fewer counter slots, two colliding counter
+names, duplicate registrations, repeated operation fragments, missing and
+zero widths, zero ratio denominators and report-unit restoration. Optimized
+Python must reject an unknown format, an unknown metric and mixed units
+before writing output. The existing heap-ceiling outcome fixtures also pass.
+
+Checked the 18 affected examples with locked all-feature Cargo check and
+Clippy with warnings denied. Ran the harness tests with both the core and
+all-feature configurations, the Hyperreal and Hyperpack example tests,
+and all seven renderer tests. Native private Rustdoc with all features
+reports 170/170 counted harness library items, including 6/6 in
+`scalars.rs`. Checked the standalone Hypervoxel lockfile and the normal
+dependency graph of the all-feature root library. ShellCheck and Bash
+syntax checks passed for the atlas runner. Release-mode Hyperreal
+`add` runs produced a timing report and a resource report with 52
+measured ordinary points, one dispatch counter and eleven linked metric
+pages. Hosted artifact upload was reviewed statically.
+
+The integration ledger now records five more whole-file reviews. Fifty-six
+incoming files still await whole-file review at this point. Changes to a
+workload’s scalar reader alone do not certify its remaining operations.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
