@@ -864,8 +864,11 @@
     {
       "path": "scripts/run-examples.sh",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "32ffa33409093920aefe11defbe61997d620489983c2bda4c61173badb5dd8c3"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "32ffa33409093920aefe11defbe61997d620489983c2bda4c61173badb5dd8c3",
+      "review_base_revision": "b6f22d9bc",
+      "reviewed_sha256": "928d5c086ea7d6350134a35aa4ad1c0d7680176fd8603577fa7c9827d4803504",
+      "generated_scope": "Reviewed former directory and filename assumptions, shell compatibility entry point and Python implementation. Reproduced with a real locked Cargo fixture, checked renamed and nested artifacts, optional feature activation, scratch isolation, library examples and missing atlas output."
     },
     {
       "path": "scripts/validated-dynamics/README.md",

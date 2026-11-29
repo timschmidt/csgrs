@@ -31535,6 +31535,29 @@ Rustdoc measurement completed. Its sibling libraries are outside this
 row. All 18 scalar-consuming atlas examples also built explicit native
 private documentation individually with warnings denied.
 
+## Root example target discovery and scratch output (2026-11-29)
+
+P37 covers the example binaries users build from the root package. Reviewed
+`scripts/run-examples.sh`, the implementation now in
+`scripts/run-examples.py`, and its regression
+`scripts/test-run-examples.py`. A locked temporary Cargo package reproduced
+the old failure. Cargo built the binary `renamed` from `examples/source.rs`,
+then the old runner tried to execute `relative build/debug/examples/source`
+from a different working directory. It also missed an example declared at a
+nested path. A successful process exit alone could pass the atlas startup
+probe even if it wrote no report.
+
+The runner reads the root package’s declared binary examples, enables their
+required features, and requires the build’s executable artifacts to match
+that set. Each execution uses the path Cargo returned. The regression
+exercises a relative target directory containing a space, a required
+feature, distinct target and source names, a library example, nested atlas
+source, scratch output and an intentionally missing report. ShellCheck,
+Bash syntax and the real-Cargo fixture passed. The root package built all
+fourteen declared binaries and its actual atlas emitted the expected empty
+report in scratch. The staged inventory contained 4,559 paths, 2,976 Rust
+files and 76 Cargo manifests. Fifty-four incoming whole-file reviews remain.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
