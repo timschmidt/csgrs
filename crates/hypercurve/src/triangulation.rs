@@ -1,9 +1,9 @@
 //! Exact linear and projected finite triangulation adapters for regions.
 //!
 //! [`triangulate_linear_contours`] retains native exact vertices. Finite entry
-//! points consume explicitly projected vertices. In either case,
-//! [`CurveRegion2`](crate::CurveRegion2) owns material/hole grouping and Hypertri
-//! owns the ear-clipping predicates and triangulation certainty.
+//! points consume explicitly projected vertices. Region profiles carry the
+//! material/hole grouping from [`crate::CurveRegion2`]. Callers supplying raw rings
+//! provide that grouping directly. Hypertri owns the ear-clipping predicates.
 
 use crate::finite_projection::normalize_finite_ring_vertices;
 use crate::{
@@ -79,8 +79,15 @@ pub fn triangulate_linear_contours(
 /// projected profile rings. It normalizes repeated adjacent and closing
 /// vertices, lifts finite coordinates into hyperreal-backed hypertri points,
 /// and returns finite triangles by index into the normalized boundary vertices.
-/// Exact predicate decisions happen in hypertri rather than in downstream
-/// crates.
+/// Nonfinite coordinates or repeated nonadjacent vertices in an admitted ring fail
+/// validation. Rings with fewer than three vertices after normalization contribute
+/// no boundary. If the material collapses, each hole must also collapse for the
+/// result to be empty. A surviving hole returns [`CurveError::HoleWithoutMaterial`].
+/// Callers supply hole ownership. Hypertri evaluates predicates on the lifted finite
+/// data. Its failures remain accessible through [`CurveError::Triangulation`].
+/// This adapter uses [`hypertri::earcut`] for supplied material and hole boundaries.
+/// A zero signed-area shell can therefore yield no triangles even when its edges cross.
+/// Callers requiring a proof of simplicity must establish it before using this result.
 pub fn triangulate_finite_rings(
     material: &[[f64; 2]],
     holes: &[&[[f64; 2]]],
@@ -98,44 +105,39 @@ pub(crate) fn triangulate_finite_rings_with_policy(
     holes: &[&[[f64; 2]]],
     policy: &CurveContext,
 ) -> CurveResult<CurveOutcome<Vec<FiniteTriangle2>>> {
-    fn push_ring(
-        ring: &[[f64; 2]],
-        vertices: &mut Vec<[f64; 2]>,
-        exact: &mut Vec<hypertri::Point2>,
-    ) -> CurveResult<Option<usize>> {
+    let mut vertices = Vec::new();
+    let mut exact = Vec::new();
+    let mut hole_indices = Vec::new();
+    for (index, ring) in std::iter::once(material)
+        .chain(holes.iter().copied())
+        .enumerate()
+    {
         let normalized = normalize_finite_ring_vertices(ring)?;
         if normalized.len() < 3 {
-            return Ok(None);
+            continue;
         }
         validate_no_repeated_ring_vertices(&normalized)?;
-
-        let start = vertices.len();
+        if index != 0 {
+            if vertices.is_empty() {
+                return Err(CurveError::HoleWithoutMaterial);
+            }
+            hole_indices.push(vertices.len());
+        }
         for [x, y] in normalized {
             vertices.push([x, y]);
             exact.push(hypertri::Point2::new(
-                Real::try_from(x).map_err(|err| CurveError::Real(err.to_string()))?,
-                Real::try_from(y).map_err(|err| CurveError::Real(err.to_string()))?,
+                Real::try_from(x)?,
+                Real::try_from(y)?,
             ));
         }
-        Ok(Some(start))
     }
-
-    let mut vertices = Vec::new();
-    let mut exact = Vec::new();
-    if push_ring(material, &mut vertices, &mut exact)?.is_none() {
+    if vertices.is_empty() {
         return Ok(CurveOutcome::new(Vec::new(), CurveCertainty::Certified));
     }
 
-    let mut hole_indices = Vec::with_capacity(holes.len());
-    for hole in holes {
-        if let Some(start) = push_ring(hole, &mut vertices, &mut exact)? {
-            hole_indices.push(start);
-        }
-    }
-
     let context = hypertri::TriangulationContext::new(policy.predicate_policy());
-    let outcome = hypertri::earcut(&context, &exact, &hole_indices)
-        .map_err(|err| CurveError::Topology(err.to_string()))?;
+    let outcome =
+        hypertri::earcut(&context, &exact, &hole_indices).map_err(CurveError::Triangulation)?;
     let certainty = match outcome.certainty {
         hypertri::TriangulationCertainty::Certified => CurveCertainty::Certified,
         hypertri::TriangulationCertainty::Approximate512Consumed => {
@@ -146,6 +148,8 @@ pub(crate) fn triangulate_finite_rings_with_policy(
         .map(|triangles| CurveOutcome::new(triangles, certainty))
 }
 
+/// Materialize complete triples of validated vertex indices. A malformed group or
+/// out-of-range index fails the entire triangulation.
 fn triangles_from_indices(
     vertices: &[[f64; 2]],
     indices: &[usize],
@@ -181,6 +185,7 @@ fn triangles_from_indices(
         .collect()
 }
 
+/// Check an already normalized finite ring for repeated vertices by exact `f64` equality.
 fn validate_no_repeated_ring_vertices(ring: &[[f64; 2]]) -> CurveResult<()> {
     for (index, point) in ring.iter().enumerate() {
         if ring[index + 1..].iter().any(|candidate| candidate == point) {
@@ -196,11 +201,8 @@ impl FiniteRegionProfile2 {
     /// Triangulates this projected material-with-holes profile.
     ///
     /// Hole ownership was decided by hypercurve before this finite profile was
-    /// built. The triangulation stage therefore receives a topology-preserving
-    /// profile record rather than a bag of rings whose roles must be recovered
-    /// from winding. Earcut-style triangulation is handled by hypertri using
-    /// exact hyperreal predicates; see ear clipping and the exactness model, cited in
-    /// the module documentation.
+    /// built. Hypertri triangulates the finite rings in those roles under the
+    /// active predicate policy. The triangles use the projected boundary vertices.
     pub fn triangulate(&self) -> crate::ExactCurveResult<Vec<FiniteTriangle2>> {
         self.triangulate_with_policy(&crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -227,10 +229,12 @@ impl FiniteRegionProfile2 {
 }
 
 #[cfg(test)]
+/// Validate downstream triangle index data before materializing a finite mesh.
 mod tests {
     use super::triangles_from_indices;
 
     #[test]
+    /// Reject both a trailing pair and a complete triple with an invalid vertex.
     fn invalid_triangulation_indices_are_not_silently_dropped() {
         let vertices = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
         assert!(triangles_from_indices(&vertices, &[0, 1]).is_err());

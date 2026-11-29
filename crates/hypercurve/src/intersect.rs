@@ -2400,12 +2400,7 @@ fn line_point_at_for_policy(
         let x = start_x.mul_add(1.0 - t, end_x * t);
         let y = start_y.mul_add(1.0 - t, end_y * t);
         if x.is_finite() && y.is_finite() {
-            return Ok(Point2::new(
-                Real::try_from(x)
-                    .map_err(|_| CurveError::Real("could not lift preview x".into()))?,
-                Real::try_from(y)
-                    .map_err(|_| CurveError::Real("could not lift preview y".into()))?,
-            ));
+            return Ok(Point2::new(Real::try_from(x)?, Real::try_from(y)?));
         }
     }
 

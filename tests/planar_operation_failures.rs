@@ -9,6 +9,34 @@ use hypercurve::{BooleanOp, CurveRegion2, ExactCurveError};
 use hyperlattice::Matrix4;
 use std::error::Error;
 
+/// A finite triangulation rejection retains its native reason across the modeling boundary.
+#[test]
+fn modeling_error_exposes_an_unbridgeable_hole() {
+    let material = [[0., 0.], [3., 0.], [0., 3.]];
+    let hole = [[10., 10.], [11., 10.], [10., 11.]];
+    let native = hypercurve::triangulate_finite_rings(&material, &[&hole]).unwrap_err();
+    let error = ValidationError::from(native);
+    assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::InvalidInput);
+    let exact = error
+        .source()
+        .unwrap()
+        .downcast_ref::<ExactCurveError>()
+        .unwrap();
+    let curve = exact
+        .source()
+        .unwrap()
+        .downcast_ref::<hypercurve::CurveError>()
+        .unwrap();
+    assert!(matches!(
+        curve
+            .source()
+            .and_then(|source| source.downcast_ref::<hypertri::Error>()),
+        Some(hypertri::Error::InvalidInput {
+            reason: "hole cannot be connected by a visible bridge"
+        })
+    ));
+}
+
 /// Normalizes legacy values and current fallible APIs without hiding a successful empty/None result.
 /// This compatibility witness ensures changed signatures cannot retroactively reinterpret baseline success as error.
 trait Attempt<T> {

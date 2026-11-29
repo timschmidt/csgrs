@@ -5,6 +5,64 @@
 use csgrs::errors::{ValidationError, ValidationErrorKind};
 use hyperreal::Problem;
 
+/// The modeling boundary exposes the failed scalar through each public conversion.
+/// Operation and curve family stay available on a contextual failure.
+#[test]
+fn scalar_sources_and_categories_survive_curve_and_modeling_wrappers() {
+    use hypercurve::{CurveError, CurveFamily2, CurveOperation2, ExactCurveError};
+    use std::error::Error;
+
+    for (problem, kind) in [
+        (Problem::UnknownZero, ValidationErrorKind::Undecided),
+        (Problem::UnknownCertificate, ValidationErrorKind::Undecided),
+        (Problem::Cancelled, ValidationErrorKind::ResourceExhausted),
+        (Problem::Exhausted, ValidationErrorKind::ResourceExhausted),
+        (Problem::DivideByZero, ValidationErrorKind::InvalidInput),
+        (Problem::SqrtNegative, ValidationErrorKind::InvalidInput),
+        (Problem::Infinity, ValidationErrorKind::InvalidInput),
+        (Problem::NotANumber, ValidationErrorKind::InvalidInput),
+        (Problem::DimensionMismatch, ValidationErrorKind::InvalidInput),
+        (Problem::OutOfRange, ValidationErrorKind::Geometry),
+    ] {
+        let curve = CurveError::from(problem);
+        assert_eq!(
+            curve.source().and_then(|s| s.downcast_ref::<Problem>()),
+            Some(&problem)
+        );
+        let exact = ExactCurveError::Invalid {
+            operation: CurveOperation2::Evaluation,
+            family: Some(CurveFamily2::RationalBezier),
+            cause: curve.clone(),
+        };
+        let error = ValidationError::from(exact.clone());
+        let native = error
+            .source()
+            .unwrap()
+            .downcast_ref::<ExactCurveError>()
+            .unwrap();
+        assert_eq!(native, &exact);
+        assert_eq!(
+            native.source().unwrap().downcast_ref::<CurveError>(),
+            Some(&curve)
+        );
+        for wrapper in [
+            error,
+            ValidationError::from(curve),
+            ValidationError::from(problem),
+            ValidationError::from(hypercurve::MarchingSquaresError::Scalar(problem)),
+            ValidationError::from(hypercurve::MarchingSquaresError::Region(exact)),
+        ] {
+            assert_eq!(wrapper.kind(), kind);
+            let mut cause = wrapper.source().expect("native cause");
+            while let Some(inner) = cause.source() {
+                cause = inner;
+            }
+            assert_eq!(cause.downcast_ref::<Problem>(), Some(&problem));
+        }
+    }
+    assert!(CurveError::Real("DivideByZero".into()).source().is_none());
+}
+
 #[test]
 /// Distinguishes unknown certificates/zero decisions from actual exhaustion and
 /// checks their direct and marching-squares modeling classifications/text.

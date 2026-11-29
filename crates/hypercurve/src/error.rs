@@ -4,10 +4,12 @@ use std::fmt;
 
 use crate::{CurveFamily2, UncertaintyReason};
 
-/// Result alias used by `hypercurve`.
+/// A curve value or a native construction, arithmetic, or topology diagnostic.
 pub type CurveResult<T> = Result<T, CurveError>;
 
-/// Result of a top-level exact curve operation.
+/// A principal operation's value, contextual failure, or typed decision blocker.
+/// A caller using a provisional predicate policy obtains the certainty separately
+/// through [`crate::evaluate_under`].
 pub type ExactCurveResult<T> = Result<T, ExactCurveError>;
 
 /// Exact kernel operation that failed or could not be certified.
@@ -54,9 +56,13 @@ pub enum CurveOperation2 {
 /// Context for an exact operation that could not certify a required branch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExactCurveBlocker {
+    /// Operation reporting the missing decision or capability.
     operation: CurveOperation2,
+    /// First participating support, when attribution is available.
     family: Option<CurveFamily2>,
+    /// Second support on a pairwise decision, in operand order.
     counterpart_family: Option<CurveFamily2>,
+    /// Predicate, capability or resource condition that prevented completion.
     reason: UncertaintyReason,
 }
 
@@ -80,8 +86,7 @@ impl ExactCurveBlocker {
         self.operation
     }
 
-    /// Returns the curve family involved in the blocked operation, when the
-    /// decision concerned one support rather than a whole region or path.
+    /// Returns the first participating support, or `None` for an unattributed path or region.
     pub const fn family(self) -> Option<CurveFamily2> {
         self.family
     }
@@ -110,8 +115,11 @@ pub enum ExactCurveError {
         /// Underlying invariant failure.
         cause: CurveError,
     },
-    /// Exact processing stopped before making a topology decision.
-    Blocked(ExactCurveBlocker),
+    /// The operation could not complete under its representation, policy, or resources.
+    Blocked(
+        /// Operation, participating supports when known, and the condition that stopped work.
+        ExactCurveBlocker,
+    ),
 }
 
 impl ExactCurveError {
@@ -258,7 +266,7 @@ impl ExactCurveError {
         }
     }
 
-    /// Returns the affected curve family, when the failure concerned one support.
+    /// Returns the attributed family, including the first support of a pairwise blocker.
     pub const fn family(&self) -> Option<CurveFamily2> {
         match self {
             Self::Invalid { family, .. } => *family,
@@ -266,6 +274,7 @@ impl ExactCurveError {
         }
     }
 
+    /// Attribute the failure to an enclosing operation, retaining its cause or both blocker families and reason.
     pub(crate) fn with_operation(self, operation: CurveOperation2) -> Self {
         match self {
             Self::Invalid { family, cause, .. } => Self::Invalid {
@@ -282,6 +291,7 @@ impl ExactCurveError {
 }
 
 impl fmt::Display for ExactCurveBlocker {
+    /// Name the operation, reason and any participating support families in operand order.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (self.family, self.counterpart_family) {
             (Some(family), Some(counterpart)) => write!(
@@ -304,6 +314,7 @@ impl fmt::Display for ExactCurveBlocker {
 }
 
 impl fmt::Display for ExactCurveError {
+    /// Include operation context with the native cause or delegate to the blocker description.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid {
@@ -323,6 +334,7 @@ impl fmt::Display for ExactCurveError {
 }
 
 impl std::error::Error for ExactCurveError {
+    /// Expose the native failure on an invalid operation. A blocker carries its reason directly.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Invalid { cause, .. } => Some(cause),
@@ -331,7 +343,8 @@ impl std::error::Error for ExactCurveError {
     }
 }
 
-/// Errors returned by curve constructors and early topology scaffolding.
+/// Native diagnostics from curve construction, scalar arithmetic, topology, and projection.
+/// Principal exact operations add operation context through [`ExactCurveError`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CurveError {
     /// Retained evidence is valid under its construction policy, but the
@@ -374,7 +387,7 @@ pub enum CurveError {
     RadiusMismatch,
     /// Circular-arc endpoint/orientation evidence does not define a valid finite sweep.
     InvalidArcSweep,
-    /// A bulge value is too close to zero to choose line versus arc semantics.
+    /// The bulge cannot select the required directed arc or distinguish it from a straight segment.
     AmbiguousBulge,
     /// A curve string needs at least two vertices or one segment.
     InsufficientVertices,
@@ -453,12 +466,32 @@ pub enum CurveError {
     /// Finite projection needs coordinates with finite `f64` approximations.
     NonFiniteProjectionPoint,
     /// A topology pipeline referenced inconsistent internal state.
-    Topology(String),
-    /// A `Real` division or elementary operation failed.
-    Real(String),
+    Topology(
+        /// Diagnostic from the curve topology pipeline.
+        String,
+    ),
+    /// A curve algorithm could not establish a required scalar decision.
+    Real(
+        /// Curve-level description supplied by the caller.
+        String,
+    ),
+    /// Hyperreal rejected a scalar operation or could not complete its decision.
+    Scalar(
+        /// Original arithmetic diagnostic, also available from [`std::error::Error::source`].
+        hyperreal::Problem,
+    ),
+    /// A finite hole retained at least three vertices after its material ring collapsed.
+    HoleWithoutMaterial,
+    /// Hypertri could not triangulate the supplied finite rings.
+    #[cfg(feature = "triangulation")]
+    Triangulation(
+        /// Native predicate, input, capability or ear-clipping failure.
+        hypertri::Error,
+    ),
 }
 
 impl fmt::Display for CurveError {
+    /// Format the native diagnostic, including any solver index, family, reason, or message.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnsupportedFiniteCurveProjection { family } => {
@@ -582,29 +615,47 @@ impl fmt::Display for CurveError {
                 write!(f, "rational point query has a zero denominator")
             }
             Self::Real(message) => write!(f, "Real operation failed: {message}"),
+            Self::Scalar(source) => write!(f, "Real operation failed: {source}"),
+            Self::HoleWithoutMaterial => write!(f, "finite hole has no owning material ring"),
+            #[cfg(feature = "triangulation")]
+            Self::Triangulation(source) => write!(f, "topology operation failed: {source}"),
         }
     }
 }
 
-impl std::error::Error for CurveError {}
+impl std::error::Error for CurveError {
+    /// Expose the original diagnostic for a failed scalar operation or finite ring triangulation.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Scalar(source) => Some(source),
+            #[cfg(feature = "triangulation")]
+            Self::Triangulation(source) => Some(source),
+            _ => None,
+        }
+    }
+}
 
 impl From<hyperreal::Problem> for CurveError {
+    /// Preserve the original error category without allocating a diagnostic string.
     fn from(value: hyperreal::Problem) -> Self {
-        Self::Real(value.to_string())
+        Self::Scalar(value)
     }
 }
 
 impl From<hypersolve::FieldInvariantError> for CurveError {
+    /// Retain the selected-field invariant message as a topology diagnostic.
     fn from(error: hypersolve::FieldInvariantError) -> Self {
         Self::Topology(error.0)
     }
 }
 
 #[cfg(test)]
+/// Check support attribution when an enclosing operation reports a pairwise blocker.
 mod blocker_tests {
     use super::*;
 
     #[test]
+    /// Rewrap a Boolean blocker as an offset and check both family names and the single-support control.
     fn pair_blocker_names_both_families_through_operation_rewrapping() {
         let blocked = ExactCurveError::blocked_pair(
             CurveOperation2::Boolean,

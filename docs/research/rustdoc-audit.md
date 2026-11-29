@@ -30642,6 +30642,73 @@ stores its display text in `CurveError::Real`. The original scalar error
 cannot be recovered through `std::error::Error::source`. Its consumers
 include predicate fallback and downstream validation classification.
 
+## Hypercurve scalar causes and finite ring admission (29 November 2026)
+
+At `5dc72c44a`, strict evaluation of a rational image at either selected
+root of u² = 3 rejected the vanishing denominator u² − 3. Its error source
+was absent, including for a numerator equal to that denominator. Converting
+`UnknownZero` through the curve and modeling errors also lost the native
+source. A separately compiled public probe confirmed that dividing one by
+zero produced only the string `DivideByZero` after curve conversion.
+
+Hypercurve now carries `hyperreal::Problem` through `CurveError::Scalar`.
+The geometric pole fixture checks the downcast against the independent
+`Problem::DivideByZero` expectation. The modeling regression checks ten
+native problems through raw, curve, contextual curve and marching-squares
+wrappers. It verifies the exact-operation attribution, source types, and
+the binding-facing category. A curve-level string spelled `DivideByZero`
+has no invented scalar source. Existing classification and candidate-fit
+paths that intentionally project scalar failures still perform their own
+fallbacks. These changes address P6 and P30 on the tested paths.
+
+At the same revision, a collapsed or empty material ring skipped all its
+holes. A public probe observed successful empty geometry for a NaN hole, a
+ring with a repeated nonadjacent vertex and a nondegenerate triangular hole.
+The adapter now normalizes and checks each candidate ring before accepting
+empty material. A surviving hole requires an owner. Another probe with an
+exterior hole and a valid material triangle reached Hypertri's bridge
+rejection, but the diagnostic was retained only as text. Native and
+modeling regressions now check the actual Hypertri error through the source
+chain. Ordinary earcut still accepts some zero signed-area rings as empty,
+including a bow tie. The finite adapter documents that limitation.
+
+| Whole file reviewed on this revision | Evidence and scope |
+| --- | --- |
+| `crates/hypercurve/src/error.rs` | Operation, single/pair support attribution, classification conversion, contextual errors, native causes, display, standard error and test module. |
+| `crates/hypercurve/src/triangulation.rs` | Native linear contours, finite normalization and empty admission, hole starts, coordinate lift, native errors, triangle index validation and projected profile consumer. |
+| `crates/hypercurve/src/bezier_offset/selected_fiber/image_tests.rs` | Repeated and dependent fibers, conjugate selection, base authority, exact comparison, poles, denied refinement, retry and source lifetime. |
+| `crates/hypercurve/tests/hypercurve_triangulation.rs` | Input validation under both ring roles, empty material paired with malformed and collapsed holes, bridge rejection, and finite area/count checks. |
+| `tests/scalar_certificate_failures.rs` | Direct, curve, exact-curve, sampled field, marching-squares and SVG error boundaries, including cases with manually constructed errors. |
+
+Review of the changed arms in the rational Bézier, parallel construction,
+line intersection and modeling implementations, and the new downstream
+planar regression, applies only to those paths. In the primary all-feature
+host library inventory Hypercurve's error module had 117/117 items
+documented, its triangulation module 9/9, and the csgrs error module
+99/99. The workspace count was 35,138/56,370 across 25 libraries.
+
+Seven selected Hypercurve unit tests, 22 rational Bézier integration tests,
+eight finite triangulation tests, and 70 downstream tests across planar,
+native, adapter, projected-profile and scalar boundaries passed. Hypercurve
+built private Rustdoc with warnings denied under no default features and
+all features, as did the all-feature csgrs library. Rendered pages exposed the
+typed causes, ring admission rules, zero-area limitation and category mapping.
+Nightly expansion retained the regression descriptions and showed the derived
+modeling error returning the scalar itself from `source()`. The standalone
+private Rustdoc runs covered 5/5 indexed items in the triangulation integration
+target, 1/1 in the scalar target, and 5/5 in the planar target. Test functions
+were reviewed separately in the expanded harnesses.
+
+Targeted Clippy passed with warnings denied, as did the triangulation-enabled
+WASM library check. The aggregate diff against the final source branch
+`129f17824` passed whitespace validation. The local strict pedantic zizmor
+workflow audit reported no findings in offline mode. The owner's full-check
+waiver remains in effect.
+
+The selected-field conversion from `hypersolve::FieldInvariantError`
+still turns its payload into `CurveError::Topology(String)`. That conversion
+and its fallback consumers remain a separate error-chain review.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

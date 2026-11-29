@@ -1384,7 +1384,7 @@ pub(super) fn construct_cubic_parallel_spans(
     let parallel = source.parallel_left(distance.clone())?;
     let candidate = match parallel.levien_cubic_candidate_with_policy(policy) {
         Ok(Classification::Decided(candidate)) => Some(candidate),
-        Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_)) => None,
+        Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_) | CurveError::Scalar(_)) => None,
         Err(error) => return Err(error),
     };
     if let Some(candidate) = candidate {
@@ -1394,7 +1394,9 @@ pub(super) fn construct_cubic_parallel_spans(
             policy,
         ) {
             Ok(Classification::Decided(approximation)) => Some(approximation),
-            Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_)) => None,
+            Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_) | CurveError::Scalar(_)) => {
+                None
+            }
             Err(error) => return Err(error),
         };
         if let Some(approximation) = approximation {
@@ -1461,12 +1463,13 @@ pub(super) fn construct_cubic_reduced_half(
     trace: &mut ParallelPathConstructionTrace,
 ) -> CurveResult<Classification<()>> {
     trace.maximum_depth = trace.maximum_depth.max(depth);
-    let candidate =
-        match reduced.blend2d_offset_left_candidate_with_policy(distance.clone(), policy) {
-            Ok(Classification::Decided(candidate)) => Some(candidate),
-            Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_)) => None,
-            Err(error) => return Err(error),
-        };
+    let candidate = match reduced
+        .blend2d_offset_left_candidate_with_policy(distance.clone(), policy)
+    {
+        Ok(Classification::Decided(candidate)) => Some(candidate),
+        Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_) | CurveError::Scalar(_)) => None,
+        Err(error) => return Err(error),
+    };
     if let Some(candidate) = candidate {
         let parallel = source.parallel_left(distance.clone())?;
         let approximation = match parallel.verify_polynomial_candidate_with_policy(
@@ -1475,7 +1478,9 @@ pub(super) fn construct_cubic_reduced_half(
             policy,
         ) {
             Ok(Classification::Decided(approximation)) => Some(approximation),
-            Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_)) => None,
+            Ok(Classification::Uncertain(_)) | Err(CurveError::Real(_) | CurveError::Scalar(_)) => {
+                None
+            }
             Err(error) => return Err(error),
         };
         if let Some(approximation) = approximation {

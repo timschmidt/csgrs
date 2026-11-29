@@ -1,19 +1,21 @@
+//! Finite-ring admission and triangulation of projected material with owned holes.
 #![cfg(feature = "triangulation")]
-mod support;
-
 use hypercurve::{
     BulgeVertex2, Contour2, CurveError, CurveRegion2, ExactCurveError, FiniteProjectionOptions,
     Point2, Real, triangulate_finite_rings,
 };
 
+/// Lift a fixture integer to its exact scalar.
 fn r(value: i32) -> Real {
     Real::from(value)
 }
 
+/// Build an exact fixture point from integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Construct the four straight sides of a counterclockwise axis-aligned rectangle.
 fn rectangle(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         BulgeVertex2::new(p(min_x, min_y), r(0)),
@@ -24,6 +26,7 @@ fn rectangle(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> Contour2 {
     .unwrap()
 }
 
+/// Sum signed triangle areas in the finite fixture coordinates.
 fn signed_area(triangles: &[[[f64; 2]; 3]]) -> f64 {
     triangles
         .iter()
@@ -37,6 +40,7 @@ fn signed_area(triangles: &[[[f64; 2]; 3]]) -> f64 {
 }
 
 #[test]
+/// A repeated closing vertex contributes no triangle to a four-corner rectangle.
 fn triangulate_finite_rings_normalizes_repeated_closing_vertex() {
     let outer = [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0], [0.0, 0.0]];
 
@@ -47,6 +51,7 @@ fn triangulate_finite_rings_normalizes_repeated_closing_vertex() {
 }
 
 #[test]
+/// Adjacent duplicate vertices leave the expected triangle count and signed-area magnitude.
 fn triangulate_finite_rings_normalizes_adjacent_duplicate_vertices() {
     let outer = [
         [0.0, 0.0],
@@ -64,6 +69,7 @@ fn triangulate_finite_rings_normalizes_adjacent_duplicate_vertices() {
 }
 
 #[test]
+/// A NaN coordinate fails before the ring can enter Hypertri.
 fn triangulate_finite_rings_rejects_nonfinite_before_normalization() {
     let outer = [[0.0, 0.0], [f64::NAN, 0.0], [1.0, 1.0]];
 
@@ -76,7 +82,31 @@ fn triangulate_finite_rings_rejects_nonfinite_before_normalization() {
     ));
 }
 
+/// A hole outside a triangular material has no visible bridge. Retain the native rejection.
 #[test]
+fn exterior_hole_preserves_hypertri_error_source() {
+    use std::error::Error;
+    let shell = [[0., 0.], [3., 0.], [0., 3.]];
+    let hole = [[10., 10.], [11., 10.], [10., 11.]];
+    let error = triangulate_finite_rings(&shell, &[&hole]).unwrap_err();
+    assert_eq!(error.operation(), hypercurve::CurveOperation2::Subdivision);
+    let cause = error
+        .source()
+        .unwrap()
+        .downcast_ref::<CurveError>()
+        .unwrap();
+    assert_eq!(
+        cause
+            .source()
+            .and_then(|source| source.downcast_ref::<hypertri::Error>()),
+        Some(&hypertri::Error::InvalidInput {
+            reason: "hole cannot be connected by a visible bridge"
+        }),
+    );
+}
+
+#[test]
+/// A ring that collapses to one point has empty triangulation.
 fn triangulate_finite_rings_ignores_all_duplicate_rings() {
     let outer = [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]];
 
@@ -84,6 +114,54 @@ fn triangulate_finite_rings_ignores_all_duplicate_rings() {
 }
 
 #[test]
+/// With no material boundary, validate every candidate hole before publishing an empty result.
+fn empty_material_cannot_hide_an_invalid_or_unowned_hole() {
+    let collapsed = [[0.0, 0.0]; 3];
+    let triangle = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+    let repeated = [triangle[0], triangle[1], triangle[0], triangle[2]];
+    for material in [&[][..], &collapsed] {
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let attempt = |hole: &[[f64; 2]]| {
+                hypercurve::evaluate_under(policy, || {
+                    triangulate_finite_rings(material, &[&collapsed, hole])
+                })
+                .certified()
+                .expect("finite ring admission uses exact coordinate equality")
+            };
+            assert_eq!(attempt(&collapsed), Ok(Vec::new()));
+            for invalid in [f64::NAN, f64::INFINITY] {
+                assert!(matches!(
+                    attempt(&[[invalid, 0.0]]),
+                    Err(ExactCurveError::Invalid {
+                        cause: CurveError::NonFiniteProjectionPoint,
+                        ..
+                    })
+                ));
+            }
+            assert!(matches!(
+                attempt(&triangle),
+                Err(ExactCurveError::Invalid {
+                    cause: CurveError::HoleWithoutMaterial,
+                    ..
+                })
+            ));
+            assert!(matches!(
+                attempt(&repeated),
+                Err(ExactCurveError::Invalid {
+                    operation: hypercurve::CurveOperation2::Subdivision,
+                    cause: CurveError::Topology(_),
+                    ..
+                })
+            ));
+        }
+    }
+}
+
+#[test]
+/// A repeated nonadjacent vertex fails admission in either ring role.
 fn triangulate_finite_rings_rejects_nonadjacent_repeated_vertices() {
     let repeated_material = [[0.0, 0.0], [4.0, 0.0], [0.0, 0.0], [0.0, 4.0]];
     assert!(matches!(
@@ -106,6 +184,7 @@ fn triangulate_finite_rings_rejects_nonadjacent_repeated_vertices() {
 }
 
 #[test]
+/// Project two rectangles and check hole ownership and the resulting finite triangle area.
 fn finite_region_profile_triangulates_material_with_owned_hole() {
     let region = CurveRegion2::try_from_native_contours(
         vec![rectangle(0, 0, 6, 6)],

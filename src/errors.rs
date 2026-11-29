@@ -37,8 +37,7 @@ pub enum CurveBooleanError {
 /// implementations wrap the variants marked `#[from]`; their classification is
 /// computed by [`Self::kind`] rather than stored separately.
 ///
-/// Source-chain exposure follows each variant's error attributes. In particular,
-/// [`Self::Scalar`] transparently forwards the scalar's own source chain, while
+/// [`Self::Scalar`] exposes the original Hyperreal diagnostic as its source.
 /// [`Self::PolynomialTopology`] retains a payload without exposing it through
 /// [`std::error::Error::source`]. Match the variant when that detail is required.
 #[derive(Debug, Clone, thiserror::Error, PartialEq)]
@@ -125,7 +124,7 @@ pub enum ValidationError {
         elements: usize,
     },
     /// A checked scalar or lattice operation failed, retaining its native cause.
-    #[error(transparent)]
+    #[error("{0}")]
     Scalar(
         /// Original scalar failure; inspect it to distinguish domain and decision errors.
         #[from]
@@ -357,10 +356,58 @@ const fn uncertainty_reason_kind(
     }
 }
 
+/// Classify a native scalar failure. An interrupted or exhausted computation
+/// shares the binding's resource category. The source distinguishes explicit
+/// cancellation from `Exhausted`, which carries no limit or work count.
+const fn scalar_error_kind(problem: hyperreal::Problem) -> ValidationErrorKind {
+    use hyperreal::Problem;
+    match problem {
+        Problem::UnknownZero | Problem::UnknownCertificate => ValidationErrorKind::Undecided,
+        Problem::Exhausted | Problem::Cancelled => ValidationErrorKind::ResourceExhausted,
+        Problem::DivideByZero
+        | Problem::SqrtNegative
+        | Problem::NotANumber
+        | Problem::Infinity
+        | Problem::DimensionMismatch => ValidationErrorKind::InvalidInput,
+        _ => ValidationErrorKind::Geometry,
+    }
+}
+
+/// Preserve Hypertri's distinction between invalid rings, undecided predicates,
+/// unsupported triangulations and failure to find an ear.
+const fn triangulation_error_kind(source: &hypertri::Error) -> ValidationErrorKind {
+    match source {
+        hypertri::Error::PredicateUndecided { .. } => ValidationErrorKind::Undecided,
+        hypertri::Error::InvalidInput { .. } => ValidationErrorKind::InvalidInput,
+        hypertri::Error::UnsupportedFeature { .. } => ValidationErrorKind::Unsupported,
+        hypertri::Error::NoEarFound => ValidationErrorKind::Geometry,
+    }
+}
+
+/// Retain typed kernel failures through a contextual exact operation. Other invalid
+/// curve states use the enclosing adapter's existing invalid-state category.
+const fn exact_curve_error_kind(
+    source: &ExactCurveError,
+    invalid: ValidationErrorKind,
+) -> ValidationErrorKind {
+    match source {
+        ExactCurveError::Blocked(blocker) => uncertainty_reason_kind(blocker.reason()),
+        ExactCurveError::Invalid {
+            cause: CurveError::Scalar(problem),
+            ..
+        } => scalar_error_kind(*problem),
+        ExactCurveError::Invalid {
+            cause: CurveError::Triangulation(source),
+            ..
+        } => triangulation_error_kind(source),
+        ExactCurveError::Invalid { .. } => invalid,
+    }
+}
+
 /// Classify a lower-level curve diagnostic for the modeling boundary.
 /// Projection blockers keep their reason category; ambiguous connection/bulge and
-/// policy incompatibility are undecided. Topology/scalar wrappers use the generic
-/// geometry category; unmatched variants are treated as invalid input.
+/// policy incompatibility are undecided. Typed scalar causes keep their own
+/// category. Text-only scalar and topology diagnostics use the geometry category.
 const fn curve_error_kind(source: &CurveError) -> ValidationErrorKind {
     match source {
         CurveError::UncertainFiniteCurveProjection { reason } => {
@@ -375,6 +422,8 @@ const fn curve_error_kind(source: &CurveError) -> ValidationErrorKind {
         CurveError::UnsupportedNurbsInterpolationDivision { .. } => {
             ValidationErrorKind::Unsupported
         },
+        CurveError::Scalar(problem) => scalar_error_kind(*problem),
+        CurveError::Triangulation(source) => triangulation_error_kind(source),
         CurveError::Topology(_) | CurveError::Real(_) => ValidationErrorKind::Geometry,
         _ => ValidationErrorKind::InvalidInput,
     }
@@ -437,12 +486,7 @@ impl ValidationError {
                     },
                 },
             },
-            Self::Triangulation(source) => match source {
-                hypertri::Error::PredicateUndecided { .. } => ValidationErrorKind::Undecided,
-                hypertri::Error::InvalidInput { .. } => ValidationErrorKind::InvalidInput,
-                hypertri::Error::UnsupportedFeature { .. } => ValidationErrorKind::Unsupported,
-                hypertri::Error::NoEarFound => ValidationErrorKind::Geometry,
-            },
+            Self::Triangulation(source) => triangulation_error_kind(source),
             Self::MarchingSquares(source) => match source {
                 hypercurve::MarchingSquaresError::GridTooSmall { .. }
                 | hypercurve::MarchingSquaresError::SampleCountMismatch { .. }
@@ -451,17 +495,18 @@ impl ValidationError {
                     ValidationErrorKind::InvalidInput
                 },
                 hypercurve::MarchingSquaresError::CapacityOverflow
-                | hypercurve::MarchingSquaresError::AllocationFailed { .. }
-                | hypercurve::MarchingSquaresError::Scalar(hyperreal::Problem::Exhausted) => {
+                | hypercurve::MarchingSquaresError::AllocationFailed { .. } => {
                     ValidationErrorKind::ResourceExhausted
                 },
-                hypercurve::MarchingSquaresError::PredicateUndecided { .. }
-                | hypercurve::MarchingSquaresError::Scalar(
-                    hyperreal::Problem::UnknownZero | hyperreal::Problem::UnknownCertificate,
-                ) => ValidationErrorKind::Undecided,
-                hypercurve::MarchingSquaresError::Region(ExactCurveError::Blocked(
-                    blocker,
-                )) => uncertainty_reason_kind(blocker.reason()),
+                hypercurve::MarchingSquaresError::PredicateUndecided { .. } => {
+                    ValidationErrorKind::Undecided
+                },
+                hypercurve::MarchingSquaresError::Scalar(problem) => {
+                    scalar_error_kind(*problem)
+                },
+                hypercurve::MarchingSquaresError::Region(source) => {
+                    exact_curve_error_kind(source, ValidationErrorKind::Geometry)
+                },
                 _ => ValidationErrorKind::Geometry,
             },
             #[cfg(any(feature = "sdf", feature = "metaballs"))]
@@ -509,11 +554,9 @@ impl ValidationError {
                     ValidationErrorKind::Undecided
                 },
             },
-            Self::ExactCurve(ExactCurveError::Blocked(blocker)) => {
-                uncertainty_reason_kind(blocker.reason())
-            },
-            Self::ExactCurve(ExactCurveError::Invalid { .. }) => {
-                ValidationErrorKind::InvalidInput
+            Self::Scalar(problem) => scalar_error_kind(*problem),
+            Self::ExactCurve(source) => {
+                exact_curve_error_kind(source, ValidationErrorKind::InvalidInput)
             },
             Self::SurfaceNets(error) => match error {
                 hypermesh::SurfaceNetsError::UnknownSampleSign { .. }
@@ -557,16 +600,11 @@ impl ValidationError {
             },
             Self::UnboundedTransform { .. } => ValidationErrorKind::Unbounded,
             Self::InvalidNumber(_) => ValidationErrorKind::InvalidInput,
-            Self::PredicateUndecided { .. }
-            | Self::Scalar(
-                hyperreal::Problem::UnknownZero | hyperreal::Problem::UnknownCertificate,
-            ) => ValidationErrorKind::Undecided,
-            Self::CapacityOverflow
-            | Self::AllocationFailed { .. }
-            | Self::Scalar(hyperreal::Problem::Exhausted) => {
+            Self::PredicateUndecided { .. } => ValidationErrorKind::Undecided,
+            Self::CapacityOverflow | Self::AllocationFailed { .. } => {
                 ValidationErrorKind::ResourceExhausted
             },
-            Self::Geometry(_) | Self::Scalar(_) | Self::DegenerateOutputTriangle { .. } => {
+            Self::Geometry(_) | Self::DegenerateOutputTriangle { .. } => {
                 ValidationErrorKind::Geometry
             },
             _ => ValidationErrorKind::InvalidInput,

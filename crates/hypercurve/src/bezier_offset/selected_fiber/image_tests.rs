@@ -1,5 +1,8 @@
+//! Exact images, ordering and source retention over selected algebraic fibers.
+
 use super::*;
 
+/// Check both roots of (u² − 3)² over α = √2, then a fiber whose defining relation u² = α depends on that base.
 #[test]
 fn independent_fiber_queries_preserve_multiplicity_and_actual_base_dependencies() {
     let base = source(false, false).defining_fiber().1.clone();
@@ -85,6 +88,7 @@ fn independent_fiber_queries_preserve_multiplicity_and_actual_base_dependencies(
     assert_eq!(selected.defining_fiber(), (&incidence, &base));
 }
 
+/// Compare √3 with √3 shifted by zero or ±2⁻⁸⁰ in both orders under a finite refinement and promotion budget.
 #[test]
 fn selected_fiber_order_consumes_certified_native_evidence_in_either_direction() {
     let native = BezierParameter2::Exact(Real::from(3).sqrt().unwrap());
@@ -152,6 +156,7 @@ fn selected_fiber_order_consumes_certified_native_evidence_in_either_direction()
     );
 }
 
+/// Build a bivariate power basis from integer rows in ascending base degree and columns in ascending fiber degree.
 fn p(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -159,6 +164,8 @@ fn p(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+
+/// Select ±√3 over the positive √2 root of either t² − 2 or (t − 3)(t² − 2).
 fn source(negative: bool, reducible: bool) -> BezierAlgebraicSelectedFiberParameter2 {
     let coefficients = if reducible {
         vec![6.into(), (-2).into(), (-3).into(), 1.into()]
@@ -189,6 +196,8 @@ fn source(negative: bool, reducible: bool) -> BezierAlgebraicSelectedFiberParame
     };
     roots.pop().unwrap()
 }
+
+/// Extract a decided image from a fixture that requires strict completion.
 fn value(
     result: CurveResult<Classification<BezierAlgebraicSelectedFiberParameter2>>,
 ) -> BezierAlgebraicSelectedFiberParameter2 {
@@ -198,6 +207,7 @@ fn value(
     value
 }
 
+/// Check both conjugates, their common squared norm and the original denominator guard, including a vanishing numerator.
 #[test]
 fn rational_images_select_conjugates_reject_poles_and_keep_base_identity() {
     for reducible in [false, true] {
@@ -237,15 +247,18 @@ fn rational_images_select_conjugates_reject_poles_and_keep_base_identity() {
                 Classification::Decided(std::cmp::Ordering::Equal)
             );
             for numerator in [p(&[&[1]]), p(&[&[-3, 0, 1]])] {
+                let error = source
+                    .rational_image_in_retained_field(
+                        &numerator,
+                        &p(&[&[-3, 0, 1]]),
+                        &CurveContext::STRICT,
+                    )
+                    .unwrap_err();
+                assert_eq!(error, CurveError::from(hyperreal::Problem::DivideByZero));
                 assert_eq!(
-                    source
-                        .rational_image_in_retained_field(
-                            &numerator,
-                            &p(&[&[-3, 0, 1]]),
-                            &CurveContext::STRICT
-                        )
-                        .unwrap_err(),
-                    CurveError::from(hyperreal::Problem::DivideByZero)
+                    std::error::Error::source(&error)
+                        .and_then(|cause| cause.downcast_ref::<hyperreal::Problem>()),
+                    Some(&hyperreal::Problem::DivideByZero)
                 );
             }
             value(source.rational_image_in_retained_field(
@@ -257,6 +270,7 @@ fn rational_images_select_conjugates_reject_poles_and_keep_base_identity() {
     }
 }
 
+/// Compare the reciprocal near √2 with its rationalized form, deny refinement, then retry on the same source.
 #[test]
 fn near_pole_images_refine_source_bounds_and_recover_after_exhaustion() {
     let source = source(false, false);
@@ -300,6 +314,7 @@ fn near_pole_images_refine_source_bounds_and_recover_after_exhaustion() {
     value(source.rational_image_in_retained_field(&numerator, &denominator, &CurveContext::STRICT));
 }
 
+/// Require the refined affine parameter to retain its exact point until the last owner drops.
 #[test]
 fn affine_source_identity_survives_refinement_without_a_cycle() {
     let selected = source(false, false);

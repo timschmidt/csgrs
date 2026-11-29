@@ -2734,7 +2734,9 @@ impl RationalBezier2 {
                 RationalBezierPointIncidence2::EntireCurve => true,
                 RationalBezierPointIncidence2::Parameters(parameters) => !parameters.is_empty(),
             }),
-            Err(CurveError::Real(_)) => Classification::Uncertain(UncertaintyReason::RealSign),
+            Err(CurveError::Real(_) | CurveError::Scalar(_)) => {
+                Classification::Uncertain(UncertaintyReason::RealSign)
+            }
             Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
         }
     }
@@ -4024,7 +4026,7 @@ impl RationalBezier2 {
                     return Classification::Uncertain(blocker.reason());
                 }
                 Err(ExactCurveError::Invalid {
-                    cause: CurveError::Real(_),
+                    cause: CurveError::Real(_) | CurveError::Scalar(_),
                     ..
                 }) => return Classification::Uncertain(UncertaintyReason::RealSign),
                 Err(ExactCurveError::Invalid { .. }) => {
@@ -4037,7 +4039,7 @@ impl RationalBezier2 {
                     return Classification::Uncertain(blocker.reason());
                 }
                 Err(ExactCurveError::Invalid {
-                    cause: CurveError::Real(_),
+                    cause: CurveError::Real(_) | CurveError::Scalar(_),
                     ..
                 }) => return Classification::Uncertain(UncertaintyReason::RealSign),
                 Err(ExactCurveError::Invalid { .. }) => {
@@ -4225,7 +4227,7 @@ impl RationalBezier2 {
                 &crate::CurveParameterRange2::unit(),
                 policy,
             ) {
-                Err(CurveError::Real(_)) => {
+                Err(CurveError::Real(_) | CurveError::Scalar(_)) => {
                     return Classification::Uncertain(UncertaintyReason::RealSign);
                 }
                 Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
@@ -4277,7 +4279,7 @@ impl RationalBezier2 {
                 &crate::CurveParameterRange2::unit(),
                 policy,
             ) {
-                Err(CurveError::Real(_)) => {
+                Err(CurveError::Real(_) | CurveError::Scalar(_)) => {
                     return Classification::Uncertain(UncertaintyReason::RealSign);
                 }
                 Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
@@ -4394,7 +4396,8 @@ impl RationalBezier2 {
             | (_, Ok(Classification::Uncertain(reason))) => {
                 return Classification::Uncertain(reason);
             }
-            (Err(CurveError::Real(_)), _) | (_, Err(CurveError::Real(_))) => {
+            (Err(CurveError::Real(_) | CurveError::Scalar(_)), _)
+            | (_, Err(CurveError::Real(_) | CurveError::Scalar(_))) => {
                 return Classification::Uncertain(UncertaintyReason::RealSign);
             }
             (Err(_), _) | (_, Err(_)) => {
@@ -4411,7 +4414,7 @@ impl RationalBezier2 {
             .intersect_line_with_policy(second_line.line(), policy)
         {
             Ok(intersection) => intersection,
-            Err(CurveError::Real(_)) => {
+            Err(CurveError::Real(_) | CurveError::Scalar(_)) => {
                 return Classification::Uncertain(UncertaintyReason::RealSign);
             }
             Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
@@ -5716,7 +5719,9 @@ fn unique_point_incidence_parameter(
         return Classification::Decided(Some(BezierParameter2::Exact(Real::one())));
     }
     match curve.point_incidence_on_range(point, &crate::CurveParameterRange2::unit(), policy) {
-        Err(CurveError::Real(_)) => Classification::Uncertain(UncertaintyReason::RealSign),
+        Err(CurveError::Real(_) | CurveError::Scalar(_)) => {
+            Classification::Uncertain(UncertaintyReason::RealSign)
+        }
         Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
         Ok(Classification::Decided(RationalBezierPointIncidence2::Parameters(mut parameters))) => {
             if parameters.len() == 1 {
@@ -5726,7 +5731,7 @@ fn unique_point_incidence_parameter(
                         Classification::Decided(Some(parameter))
                     }
                     Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-                    Err(CurveError::Real(_)) => {
+                    Err(CurveError::Real(_) | CurveError::Scalar(_)) => {
                         Classification::Uncertain(UncertaintyReason::RealSign)
                     }
                     Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),

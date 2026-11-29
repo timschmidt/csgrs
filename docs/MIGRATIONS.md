@@ -1,5 +1,37 @@
 # Migrations
 
+## Hypercurve scalar error sources (2026-11-29)
+
+`CurveError::from(hyperreal::Problem)` now produces
+`CurveError::Scalar(problem)`. Add an arm for this variant to exhaustive
+matches. Callers can match a particular arithmetic failure or downcast
+`std::error::Error::source()` to `hyperreal::Problem`. The existing
+`Real(String)` constructor remains available for curve-level messages.
+The display prefix for a converted scalar error remains `Real operation failed`.
+
+In csgrs, `ValidationError::Scalar` now exposes the original problem as
+its immediate source. Direct, curve, exact-curve and marching-squares scalar
+errors report the same modeling category. Unknown zero and unknown certificate
+map to `Undecided`. Exhaustion and cancellation map to `ResourceExhausted`
+and can be distinguished by the typed source. Division by zero, negative
+square root, NaN, infinity and dimension mismatch map to `InvalidInput`.
+Other scalar problems on these paths map to `Geometry`.
+
+## Finite triangulation with collapsed material (2026-11-29)
+
+`triangulate_finite_rings` also validates hole rings when the material
+collapses to fewer than three vertices during normalization. The result
+is empty if every hole collapses. A nonfinite coordinate or a repeated
+nonadjacent vertex still fails validation. A surviving hole has no material
+owner and produces the new `CurveError::HoleWithoutMaterial` within the
+subdivision error. Include this variant when matching `CurveError` exhaustively.
+
+With Hypercurve's `triangulation` feature, failures returned by Hypertri now
+use `CurveError::Triangulation`. The original `hypertri::Error` is available
+through its payload and the standard source chain. This includes the native
+reason when a hole cannot be connected to the material. Handle this variant
+when migrating a match on the old text-only `Topology` diagnostic.
+
 ## Hypersolve ODE coefficient budgets (2026-11-29)
 
 Callers with tightly sized graph budgets may now receive `WorkExhausted`
