@@ -25,6 +25,7 @@ pub enum VoxelFaceSide {
 }
 
 impl VoxelFaceSide {
+    /// Unit neighbor displacement for the selected face.
     fn offset(self) -> [i8; 3] {
         match self {
             Self::XNeg => [-1, 0, 0],
@@ -33,6 +34,19 @@ impl VoxelFaceSide {
             Self::YPos => [0, 1, 0],
             Self::ZNeg => [0, 0, -1],
             Self::ZPos => [0, 0, 1],
+        }
+    }
+
+    /// Corner octants in the stored quad order (clockwise viewed from outside).
+    /// Bits zero through two select the upper X, Y and Z bound respectively.
+    pub(crate) fn corner_octants(self) -> [u8; 4] {
+        match self {
+            Self::XNeg => [0, 2, 6, 4],
+            Self::XPos => [1, 5, 7, 3],
+            Self::YNeg => [0, 4, 5, 1],
+            Self::YPos => [2, 3, 7, 6],
+            Self::ZNeg => [0, 1, 3, 2],
+            Self::ZPos => [4, 6, 7, 5],
         }
     }
 
@@ -121,8 +135,8 @@ pub fn lossy_quad_mesh_from_faces(
                     .ok_or(HypervoxelError::LossyExportUnavailable { field: "z" })?,
             ]);
         }
-        triangles.push([base, base + 1, base + 2]);
-        triangles.push([base, base + 2, base + 3]);
+        triangles.push([base, base + 2, base + 1]);
+        triangles.push([base, base + 3, base + 2]);
     }
 
     Ok(LossyQuadMesh {
@@ -281,49 +295,20 @@ pub fn extract_exposed_faces(
     Ok(faces)
 }
 
+/// Select the four metric corners from the same octants used by the lattice mesh.
 fn exact_face_corners(face: &ExactVoxelFace) -> [[hyperreal::Real; 3]; 4] {
-    let min = &face.cell_bounds.min;
-    let max = &face.cell_bounds.max;
-    match face.side {
-        VoxelFaceSide::XNeg => [
-            [min[0].clone(), min[1].clone(), min[2].clone()],
-            [min[0].clone(), max[1].clone(), min[2].clone()],
-            [min[0].clone(), max[1].clone(), max[2].clone()],
-            [min[0].clone(), min[1].clone(), max[2].clone()],
-        ],
-        VoxelFaceSide::XPos => [
-            [max[0].clone(), min[1].clone(), min[2].clone()],
-            [max[0].clone(), min[1].clone(), max[2].clone()],
-            [max[0].clone(), max[1].clone(), max[2].clone()],
-            [max[0].clone(), max[1].clone(), min[2].clone()],
-        ],
-        VoxelFaceSide::YNeg => [
-            [min[0].clone(), min[1].clone(), min[2].clone()],
-            [min[0].clone(), min[1].clone(), max[2].clone()],
-            [max[0].clone(), min[1].clone(), max[2].clone()],
-            [max[0].clone(), min[1].clone(), min[2].clone()],
-        ],
-        VoxelFaceSide::YPos => [
-            [min[0].clone(), max[1].clone(), min[2].clone()],
-            [max[0].clone(), max[1].clone(), min[2].clone()],
-            [max[0].clone(), max[1].clone(), max[2].clone()],
-            [min[0].clone(), max[1].clone(), max[2].clone()],
-        ],
-        VoxelFaceSide::ZNeg => [
-            [min[0].clone(), min[1].clone(), min[2].clone()],
-            [max[0].clone(), min[1].clone(), min[2].clone()],
-            [max[0].clone(), max[1].clone(), min[2].clone()],
-            [min[0].clone(), max[1].clone(), min[2].clone()],
-        ],
-        VoxelFaceSide::ZPos => [
-            [min[0].clone(), min[1].clone(), max[2].clone()],
-            [min[0].clone(), max[1].clone(), max[2].clone()],
-            [max[0].clone(), max[1].clone(), max[2].clone()],
-            [max[0].clone(), min[1].clone(), max[2].clone()],
-        ],
-    }
+    face.side.corner_octants().map(|octant| {
+        std::array::from_fn(|axis| {
+            if octant & (1 << axis) == 0 {
+                face.cell_bounds.min[axis].clone()
+            } else {
+                face.cell_bounds.max[axis].clone()
+            }
+        })
+    })
 }
 
+/// Project a face onto its integral supporting plane and the two in-plane grid axes.
 fn face_grid_coordinates(face: &ExactVoxelFace) -> (u64, u64, u64) {
     let [x, y, z] = face.address.xyz;
     match face.side {
@@ -336,6 +321,7 @@ fn face_grid_coordinates(face: &ExactVoxelFace) -> (u64, u64, u64) {
     }
 }
 
+/// Step one cell through the selected face, returning None at the frame boundary.
 fn neighbor_address(address: VoxelAddress, side: VoxelFaceSide) -> Option<VoxelAddress> {
     let cells = 1_u64 << address.depth;
     let offset = side.offset();

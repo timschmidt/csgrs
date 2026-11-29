@@ -1,3 +1,5 @@
+//! Exact sparse field, edit, path, support and transform regressions.
+
 use hyperreal::{Rational, Real};
 use hypervoxel::{
     AddressRay, AggregateCertainty, AxisPermutationTransform, CellBounds, CertifiedFieldInterval,
@@ -9,18 +11,22 @@ use hypervoxel::{
     sweep_address_segment, trace_address_ray, trace_address_segment,
 };
 
+/// Convert a small fixture integer to its exact scalar value.
 fn r(n: i32) -> Real {
     n.into()
 }
 
+/// Construct an exact fixture fraction with positive denominator.
 fn rf(n: i64, d: u64) -> Real {
     Rational::fraction(n, d).unwrap().into()
 }
 
+/// Construct the unit-pitch frame used by these address fixtures.
 fn frame() -> GridFrame {
     GridFrame::unit(3).unwrap()
 }
 
+/// Check resolved field samples form the exact union interval and enclosing ball.
 #[test]
 fn field_aggregate_unions_certified_side_table_bounds() {
     let mut grid = SparseVoxelGrid::new(frame());
@@ -68,6 +74,7 @@ fn field_aggregate_unions_certified_side_table_bounds() {
     assert!(query.is_fully_resolved());
 }
 
+/// Check componentwise envelopes, incompatible dimensions and empty evidence.
 #[test]
 fn vector_and_tensor_envelopes_merge_component_intervals_conservatively() {
     let a = CertifiedFieldInterval {
@@ -125,6 +132,7 @@ fn vector_and_tensor_envelopes_merge_component_intervals_conservatively() {
     assert!(!empty.certified_envelope_ready);
 }
 
+/// Track absent payloads separately from missing interval endpoints and empty grids.
 #[test]
 fn field_aggregate_reports_missing_records_and_bounds_as_unknown() {
     let mut grid = SparseVoxelGrid::new(frame());
@@ -169,6 +177,7 @@ fn field_aggregate_reports_missing_records_and_bounds_as_unknown() {
     assert!(!query.is_fully_resolved());
 }
 
+/// Require the typed ordering failure for an inverted pair of field bounds.
 #[test]
 fn inverted_field_interval_is_rejected_before_it_can_certify_grid_state() {
     let mut grid = SparseVoxelGrid::new(frame());
@@ -195,6 +204,7 @@ fn inverted_field_interval_is_rejected_before_it_can_certify_grid_state() {
     ));
 }
 
+/// Apply two writes to one address and observe that the last empty write removes it.
 #[test]
 fn edit_batches_apply_in_order_and_empty_cells_remove_explicit_storage() {
     let mut grid = SparseVoxelGrid::new(frame());
@@ -207,6 +217,7 @@ fn edit_batches_apply_in_order_and_empty_cells_remove_explicit_storage() {
     assert!(grid.is_empty());
 }
 
+/// Preserve the two distinct depths in the segment error.
 #[test]
 fn address_segment_trace_rejects_mismatched_depths() {
     let left = VoxelAddress::new(2, [1, 1, 1]).unwrap();
@@ -217,6 +228,7 @@ fn address_segment_trace_rejects_mismatched_depths() {
     ));
 }
 
+/// Verify every sampled cell on the three-address axial path contributes to the filled aggregate.
 #[test]
 fn address_segment_sweep_samples_cells_and_conservative_aggregate() {
     let mut grid = SparseVoxelGrid::new(frame());
@@ -239,6 +251,7 @@ fn address_segment_sweep_samples_cells_and_conservative_aggregate() {
     assert_eq!(sweep.aggregate.material_regions.len(), 1);
 }
 
+/// Distinguish boundary arrival from exhausting a one-move limit and reject an invalid origin.
 #[test]
 fn address_ray_trace_stops_at_grid_boundary_or_step_limit() {
     let ray = AddressRay {
@@ -280,6 +293,7 @@ fn address_ray_trace_stops_at_grid_boundary_or_step_limit() {
     );
 }
 
+/// Check signed permutation and translation on ordered and reversed input bounds.
 #[test]
 fn signed_axis_transform_maps_bounds_without_float_matrices() {
     let transform = AxisPermutationTransform::new(
@@ -307,6 +321,7 @@ fn signed_axis_transform_maps_bounds_without_float_matrices() {
     assert_eq!(transform.map_bounds(&reversed).unwrap(), mapped);
 }
 
+/// Check all six transformed extrema for mixed-sign affine rows.
 #[test]
 fn exact_affine_transform_maps_bounds_by_certified_term_intervals() {
     let affine = ExactAffineTransform::new(
@@ -327,6 +342,7 @@ fn exact_affine_transform_maps_bounds_by_certified_term_intervals() {
     assert_eq!(mapped.max, [r(8), r(22), r(35)]);
 }
 
+/// Require unique source axes in an exact signed permutation.
 #[test]
 fn invalid_signed_axis_transform_rejects_duplicate_source_axes() {
     assert!(matches!(
@@ -342,6 +358,7 @@ fn invalid_signed_axis_transform_rejects_duplicate_source_axes() {
     ));
 }
 
+/// Compare sparse and paged support classes, boundary support, empty inputs and frame mismatch.
 #[test]
 fn support_mask_reports_unsupported_unknown_and_lossy_cells_explicitly() {
     let mut target = SparseVoxelGrid::new(frame());
@@ -509,4 +526,137 @@ fn support_mask_reports_unsupported_unknown_and_lossy_cells_explicitly() {
         .unwrap_err(),
         HypervoxelError::MismatchedAddressDepth { left: 3, right: 2 }
     );
+}
+
+/// Public address fields can bypass the constructor. A point segment must
+/// validate both its depth and coordinates before publishing a trace.
+#[test]
+fn segment_rejects_invalid_addresses_including_point_segments() {
+    let invalid = VoxelAddress {
+        depth: 1,
+        xyz: [0, 2, 0],
+    };
+    let valid = VoxelAddress::new(1, [0, 1, 0]).unwrap();
+    for (start, end) in [(invalid, invalid), (invalid, valid), (valid, invalid)] {
+        assert_eq!(
+            trace_address_segment(start, end).unwrap_err(),
+            HypervoxelError::AddressOverflow
+        );
+    }
+    let deep = VoxelAddress {
+        depth: 22,
+        xyz: [0; 3],
+    };
+    assert!(matches!(
+        trace_address_segment(deep, deep),
+        Err(HypervoxelError::DepthTooLarge { depth: 22, .. })
+    ));
+    let point = trace_address_segment(valid, valid).unwrap();
+    assert_eq!(point.addresses, [valid]);
+    assert!(point.exact_address_trace_ready && point.reached_end);
+}
+
+/// Invalid public coordinates must not alias an occupied octant, sample
+/// empty space, delete a cell, or acquire metric bounds outside the frame.
+#[test]
+fn storage_and_bounds_reject_out_of_range_coordinates() {
+    let invalid = VoxelAddress {
+        depth: 3,
+        xyz: [8, 0, 0],
+    };
+    let valid = VoxelAddress::new(3, [0; 3]).unwrap();
+    let material = VoxelCell::material(MaterialRegionId(1));
+    let mut grid = SparseVoxelGrid::new(frame());
+    grid.set(valid, material).unwrap();
+    let mut svo = hypervoxel::SvoVoxelGrid::from_sparse_grid(&grid).unwrap();
+    let paged = ChunkPagedSparseGrid::from_sparse_grid(&grid, ChunkShape::new(1).unwrap()).unwrap();
+    assert_eq!(
+        invalid.bounds(grid.frame()),
+        Err(HypervoxelError::AddressOverflow)
+    );
+    for cell in [VoxelCell::empty(), material] {
+        assert_eq!(
+            grid.set(invalid, cell),
+            Err(HypervoxelError::AddressOverflow)
+        );
+        assert_eq!(
+            svo.set(invalid, cell),
+            Err(HypervoxelError::AddressOverflow)
+        );
+    }
+    for result in [grid.get(invalid), svo.get(invalid), paged.get(invalid)] {
+        assert_eq!(result, Err(HypervoxelError::AddressOverflow));
+    }
+    assert_eq!(grid.len(), 1);
+    assert_eq!(svo.to_sparse_grid().unwrap(), grid);
+}
+
+/// Root traversal stops before subtracting a level. An unchecked parent
+/// with an unsupported depth must fail before deriving child coordinates.
+#[test]
+fn root_and_invalid_parent_boundaries() {
+    assert_eq!(VoxelAddress::root().parent(), None);
+    for i in 0..8 {
+        assert_eq!(
+            VoxelAddress::root().child(i).unwrap().parent(),
+            Some(VoxelAddress::root())
+        );
+    }
+    let invalid = VoxelAddress {
+        depth: 22,
+        xyz: [0; 3],
+    };
+    assert!(matches!(
+        invalid.child(0),
+        Err(HypervoxelError::DepthTooLarge { depth: 22, .. })
+    ));
+}
+
+/// Reject a later invalid edit before an earlier edit changes the destination.
+#[test]
+fn invalid_edit_batch_preserves_grid_for_retry() {
+    let mut grid = SparseVoxelGrid::new(frame());
+    let original = VoxelAddress::new(3, [2; 3]).unwrap();
+    grid.set(original, VoxelCell::material(MaterialRegionId(3)))
+        .unwrap();
+    let mut batch = VoxelEditBatch::new();
+    batch.push(original, VoxelCell::empty());
+    batch.push(
+        VoxelAddress {
+            depth: 3,
+            xyz: [8, 0, 0],
+        },
+        VoxelCell::material(MaterialRegionId(4)),
+    );
+    let before = grid.clone();
+    for _ in 0..2 {
+        assert_eq!(
+            batch.apply_to(&mut grid),
+            Err(HypervoxelError::AddressOverflow)
+        );
+        assert_eq!(grid, before);
+    }
+}
+
+/// A singleton component inherits the seed's qualification even when all
+/// six neighbors are empty and contribute no further evidence.
+#[test]
+fn paged_component_reports_uncertainty_from_seed() {
+    let seed = VoxelAddress::new(3, [3; 3]).unwrap();
+    for (cell, unknown, lossy) in [
+        (VoxelCell::unknown(), true, false),
+        (VoxelCell::lossy_adapter_value(4), false, true),
+    ] {
+        let mut grid = SparseVoxelGrid::new(frame());
+        grid.set(seed, cell).unwrap();
+        let paged =
+            ChunkPagedSparseGrid::from_sparse_grid(&grid, ChunkShape::new(1).unwrap()).unwrap();
+        let component = paged.query_connected_component(seed).unwrap();
+        assert_eq!(component.addresses, [seed]);
+        assert_eq!(
+            (component.has_unknown, component.has_lossy),
+            (unknown, lossy)
+        );
+        assert!(!component.exact_component_ready);
+    }
 }

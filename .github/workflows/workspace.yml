@@ -129,3 +129,7 @@ jobs:
         run: cargo test --locked
       - name: Test Hypervoxel owner and adapters
         run: cargo test --locked -p hypervoxel --all-features
+      - name: Build Hypervoxel private library and atlas documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked -p hypervoxel --all-features --no-deps --document-private-items --lib --example perf_atlas

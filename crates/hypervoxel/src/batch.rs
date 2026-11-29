@@ -18,6 +18,7 @@ pub struct VoxelEdit {
 /// Deterministic batch of sparse voxel edits.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VoxelEditBatch {
+    /// Pending replacements in insertion order, including repeated addresses.
     edits: Vec<VoxelEdit>,
 }
 
@@ -47,8 +48,12 @@ impl VoxelEditBatch {
         self.edits.iter()
     }
 
-    /// Applies edits in insertion order.
+    /// Validate every address before applying replacements in insertion order.
+    /// On an address error the destination retains its pre-batch contents.
     pub fn apply_to(&self, grid: &mut SparseVoxelGrid) -> HypervoxelResult<()> {
+        for edit in &self.edits {
+            edit.address.validate_in_frame(grid.frame())?;
+        }
         for edit in &self.edits {
             grid.set(edit.address, edit.cell)?;
         }

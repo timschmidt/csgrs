@@ -31,110 +31,95 @@ pub struct ExactSurfaceFaceKey {
     pub side: VoxelFaceSide,
 }
 
+/// Directed link of a lattice vertex. Each face connects two of the six
+/// signed axis directions incident at this vertex.
+#[derive(Default)]
+struct VertexLink {
+    /// Outgoing direction following each incoming direction around the incident faces.
+    next: [Option<u8>; 6],
+}
+
+impl VertexLink {
+    /// A closed oriented manifold has one cycle of at least three distinct
+    /// directions. An open path, repeated direction or second fan fails.
+    fn is_single_cycle(&self) -> bool {
+        let degree = self.next.iter().flatten().count();
+        let Some(start) = self.next.iter().position(Option::is_some) else {
+            return false;
+        };
+        let mut current = start;
+        for visited in 1..=degree {
+            let Some(next) = self.next[current] else {
+                return false;
+            };
+            if usize::from(next) == start {
+                return visited == degree && degree >= 3;
+            }
+            current = usize::from(next);
+        }
+        false
+    }
+}
+
+/// Map one edge of a unit quad to the signed axis at its initial corner.
+/// The corner octants differ by precisely one bit.
+fn direction(from: u8, to: u8) -> usize {
+    2 * (from ^ to).trailing_zeros() as usize + usize::from(to > from)
+}
+
+/// Validate one consistently oriented closed fan at every lattice vertex.
+/// Face keys preserve source identity; the returned vertices are in index order.
 pub(crate) fn validate_surface_topology(
     faces: &[ExactVoxelFace],
-) -> HypervoxelResult<BTreeSet<ExactSurfaceVertex>> {
+) -> HypervoxelResult<Vec<ExactSurfaceVertex>> {
     let Some(common_depth) = faces.first().map(|face| face.address.depth) else {
         return Err(HypervoxelError::InvalidSourceGeometry {
             reason: "surface contains no faces",
         });
     };
+    let nonmanifold = || HypervoxelError::InvalidSourceGeometry {
+        reason: "surface is open or nonmanifold",
+    };
     let mut seen_faces = BTreeSet::new();
-    let mut vertices = BTreeSet::new();
-    let mut edge_incidence = BTreeMap::<ExactSurfaceEdge, usize>::new();
-
+    let mut links = BTreeMap::<ExactSurfaceVertex, VertexLink>::new();
     for face in faces {
         if face.address.depth != common_depth {
             return Err(HypervoxelError::InvalidSourceGeometry {
                 reason: "surface contains mixed-depth faces",
             });
         }
-        let key = ExactSurfaceFaceKey {
+        VoxelAddress::new(common_depth, face.address.xyz)?;
+        if !seen_faces.insert(ExactSurfaceFaceKey {
             address: face.address,
             side: face.side,
-        };
-        if !seen_faces.insert(key) {
+        }) {
             return Err(HypervoxelError::InvalidSourceGeometry {
                 reason: "surface contains duplicate faces",
             });
         }
-
-        let corners = face_lattice_vertices(face);
-        vertices.extend(corners);
-        let edges = [
-            ExactSurfaceEdge::new(corners[0], corners[1]),
-            ExactSurfaceEdge::new(corners[1], corners[2]),
-            ExactSurfaceEdge::new(corners[2], corners[3]),
-            ExactSurfaceEdge::new(corners[3], corners[0]),
-        ];
-        if edges.iter().any(|edge| edge.a == edge.b) {
-            return Err(HypervoxelError::InvalidSourceGeometry {
-                reason: "surface contains a degenerate face",
-            });
-        }
-        for edge in edges {
-            *edge_incidence.entry(edge).or_insert(0) += 1;
+        let octants = face.side.corner_octants();
+        for (i, vertex) in face_lattice_vertices(face).into_iter().enumerate() {
+            let incoming = direction(octants[i], octants[(i + 3) % 4]);
+            let outgoing = direction(octants[i], octants[(i + 1) % 4]);
+            if links.entry(vertex).or_default().next[incoming]
+                .replace(outgoing as u8)
+                .is_some()
+            {
+                return Err(nonmanifold());
+            }
         }
     }
-
-    if edge_incidence.values().any(|count| *count != 2) {
-        return Err(HypervoxelError::InvalidSourceGeometry {
-            reason: "surface is open or nonmanifold",
-        });
+    if !links.values().all(VertexLink::is_single_cycle) {
+        return Err(nonmanifold());
     }
-    Ok(vertices)
+    Ok(links.into_keys().collect())
 }
 
-impl ExactSurfaceEdge {
-    fn new(a: ExactSurfaceVertex, b: ExactSurfaceVertex) -> Self {
-        if a <= b {
-            Self { a, b }
-        } else {
-            Self { a: b, b: a }
-        }
-    }
-}
-
-fn face_lattice_vertices(face: &ExactVoxelFace) -> [ExactSurfaceVertex; 4] {
-    let depth = face.address.depth;
-    let [x, y, z] = face.address.xyz;
-    let vertex = |xyz| ExactSurfaceVertex { depth, xyz };
-    match face.side {
-        VoxelFaceSide::XNeg => [
-            vertex([x, y, z]),
-            vertex([x, y + 1, z]),
-            vertex([x, y + 1, z + 1]),
-            vertex([x, y, z + 1]),
-        ],
-        VoxelFaceSide::XPos => [
-            vertex([x + 1, y, z]),
-            vertex([x + 1, y, z + 1]),
-            vertex([x + 1, y + 1, z + 1]),
-            vertex([x + 1, y + 1, z]),
-        ],
-        VoxelFaceSide::YNeg => [
-            vertex([x, y, z]),
-            vertex([x, y, z + 1]),
-            vertex([x + 1, y, z + 1]),
-            vertex([x + 1, y, z]),
-        ],
-        VoxelFaceSide::YPos => [
-            vertex([x, y + 1, z]),
-            vertex([x + 1, y + 1, z]),
-            vertex([x + 1, y + 1, z + 1]),
-            vertex([x, y + 1, z + 1]),
-        ],
-        VoxelFaceSide::ZNeg => [
-            vertex([x, y, z]),
-            vertex([x + 1, y, z]),
-            vertex([x + 1, y + 1, z]),
-            vertex([x, y + 1, z]),
-        ],
-        VoxelFaceSide::ZPos => [
-            vertex([x, y, z + 1]),
-            vertex([x, y + 1, z + 1]),
-            vertex([x + 1, y + 1, z + 1]),
-            vertex([x + 1, y, z + 1]),
-        ],
-    }
+/// Add unit corner offsets to a validated source address. Octant order is
+/// shared with topology and preview to keep face diagonals and identity stable.
+pub(crate) fn face_lattice_vertices(face: &ExactVoxelFace) -> [ExactSurfaceVertex; 4] {
+    face.side.corner_octants().map(|octant| ExactSurfaceVertex {
+        depth: face.address.depth,
+        xyz: std::array::from_fn(|axis| face.address.xyz[axis] + u64::from((octant >> axis) & 1)),
+    })
 }

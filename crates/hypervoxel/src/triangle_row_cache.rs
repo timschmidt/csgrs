@@ -3,8 +3,8 @@
 //! The cache in this module is deliberately an exact replay cache, not a
 //! geometric oracle. A row key is just the integer arrangement row
 //! `(axis, row_a, row_b)` in the current grid frame, and the cached value is
-//! the certified or ambiguous row result produced by exact predicates in
-//! [`crate::triangle_prepared`]. Acceleration may reuse retained object facts,
+//! the certified or ambiguous row result represented by
+//! [`crate::triangle_solid::AxisRowParity`]. Acceleration may reuse retained object facts,
 //! but it must not introduce approximate decisions or unreported topology.
 
 use std::collections::BTreeMap;
@@ -12,9 +12,12 @@ use std::collections::BTreeMap;
 use crate::HypervoxelResult;
 use crate::triangle_solid::AxisRowParity;
 
+/// One scheduler result and the earliest coordinate its ray window covered.
 #[derive(Clone, Debug, PartialEq)]
 struct RetainedAxisRowParity {
+    /// Lower bound on the retained positive-axis ray window.
     min_axis_coord: u64,
+    /// Certified parameters or the retained ambiguity for that window.
     row: AxisRowParity,
 }
 
@@ -43,6 +46,7 @@ impl ComponentAxisRowKey {
 /// In-memory exact row-certificate cache for one voxelization pass.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ComponentAxisRowCache {
+    /// One currently retained window per axis and perpendicular coordinate pair.
     rows: BTreeMap<ComponentAxisRowKey, RetainedAxisRowParity>,
 }
 
@@ -57,10 +61,8 @@ impl ComponentAxisRowCache {
     /// later component needs an earlier row segment, the scheduler recomputes
     /// and replaces the retained row with the broader certificate.
     ///
-    /// The boolean return value is `true` only when the row came from retained
-    /// cache evidence. A miss runs the caller-provided exact scheduler and
-    /// stores its result for later components that reference a compatible row
-    /// window.
+    /// Return the row, whether it was reused, and whether this call replaced
+    /// a narrower window. A failed computation leaves the previous entry intact.
     pub(crate) fn get_or_insert_window_with<F>(
         &mut self,
         key: ComponentAxisRowKey,
@@ -89,16 +91,19 @@ impl ComponentAxisRowCache {
     }
 }
 
+/// Check the lower-bound condition required for exact cache reuse.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// An empty certified parameter list for a disjoint row.
     fn certified() -> AxisRowParity {
         AxisRowParity::Certified {
             parameters: Vec::new(),
         }
     }
 
+    /// A request farther along the ray can reuse a window, while an earlier start recomputes.
     #[test]
     fn window_cache_reuses_only_when_retained_lower_bound_is_broad_enough() {
         let mut cache = ComponentAxisRowCache::default();

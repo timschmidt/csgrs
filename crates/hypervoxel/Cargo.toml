@@ -36,9 +36,16 @@ glam = { workspace = true, optional = true }
 rustc-hash = { workspace = true }
 
 [dev-dependencies]
-criterion = "0.5"
 perf-atlas = { path = "../perf-atlas" }
+
+# WASI Preview 1 executes tests in-process and benchmarks on a single thread.
+[target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dev-dependencies]
+proptest = { version = "1.7.0", default-features = false, features = ["std", "bit-set"] }
+criterion = { version = "0.5", default-features = false, features = ["plotters", "cargo_bench_support"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "wasi")))'.dev-dependencies]
 proptest = "1.7.0"
+criterion = "0.5"
 
 [package.metadata.docs.rs]
 # Document every feature-gated API.
@@ -54,6 +61,10 @@ legacy-voxelis = ["dep:voxelis", "dep:glam"]
 [[example]]
 name = "affine_enclosure"
 required-features = ["interval-enclosure"]
+
+[[example]]
+name = "perf_atlas"
+test = true
 
 [[bench]]
 name = "grid_frame"

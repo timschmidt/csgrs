@@ -12,7 +12,9 @@ use crate::{
 /// Sparse semantic grid over exact voxel addresses.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SparseVoxelGrid {
+    /// Geometry and maximum admissible level for all address keys.
     frame: GridFrame,
+    /// Explicit nonempty cells ordered by depth and coordinates.
     cells: BTreeMap<VoxelAddress, VoxelCell>,
 }
 
@@ -32,23 +34,13 @@ impl SparseVoxelGrid {
 
     /// Returns a cell, defaulting to exact empty when absent.
     pub fn get(&self, address: VoxelAddress) -> HypervoxelResult<VoxelCell> {
-        if address.depth > self.frame.depth() {
-            return Err(crate::HypervoxelError::DepthOutsideFrame {
-                depth: address.depth,
-                frame_depth: self.frame.depth(),
-            });
-        }
+        address.validate_in_frame(&self.frame)?;
         Ok(*self.cells.get(&address).unwrap_or(&VoxelCell::empty()))
     }
 
     /// Sets a cell after validating the address belongs to the frame.
     pub fn set(&mut self, address: VoxelAddress, cell: VoxelCell) -> HypervoxelResult<()> {
-        if address.depth > self.frame.depth() {
-            return Err(crate::HypervoxelError::DepthOutsideFrame {
-                depth: address.depth,
-                frame_depth: self.frame.depth(),
-            });
-        }
+        address.validate_in_frame(&self.frame)?;
         if cell.occupancy == OccupancyState::Empty {
             self.cells.remove(&address)
         } else {

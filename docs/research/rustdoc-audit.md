@@ -32455,6 +32455,92 @@ and all 93 annealing points completed after the final wording change.
 These are workload checks on this host. The integration ledger has 23
 incoming files pending whole-file review.
 
+## Hypervoxel address, surface and atlas audit (2026-11-29)
+
+Reviewed `crates/hypervoxel/examples/perf_atlas.rs` against the voxelization,
+SVO, meshing and query entry points. P14, P17, P19 and P35–P37 govern the
+distinction between a returned grid and a certified cover. On `9eb05522e`
+the first lateral plane of the rotated cube lay 3/20 from the center instead
+of 1/5. The scatter series at depth four with seed two produced 39 cells
+instead of 40. A grid with explicit unknown boundary cells passed the atlas
+success check. The triangle-count grid also discarded the classification
+report. Each exact cover now requires topology readiness and a classified
+cell count equal to the whole frame volume, including certified empty covers.
+
+The cube now has side 2/5 in all three rotated axes. Sampling without
+replacement produces max(1, floor(volume / 100)) distinct scatter cells in
+one draw per retained cell. All eight prism sizes are checked against the
+retained triangle counts from 12 to 2,044. The 64-sided half-space prism has
+66 planes including its caps. The unit-cube frame is measured in millimetres.
+The corrected cube and scatter results describe different inputs from
+historical measurements. The atlas example's direct command now names the
+owner package in its nested workspace. Cargo reproduced the former command's
+missing-example error.
+
+Address and storage review covered `src/address.rs`, `src/path.rs`,
+`src/storage.rs`, `src/batch.rs`, `src/svo.rs` and `src/chunk_storage.rs`
+under `crates/hypervoxel/`. Public address fields can bypass construction.
+An invalid zero-length segment previously reported exact success, an
+out-of-frame coordinate acquired metric bounds, and asking for the root's
+parent overflowed in debug builds. Sparse and DAG accesses now use the
+same frame/coordinate validation as bounds and paged lookups. Batches
+preflight all addresses before mutation. A component rooted at an unknown
+or lossy cell now reports the seed's qualification, including singleton
+components. Segment documentation describes rounded integer samples and
+the direction-dependent rule at half steps.
+
+Reviewed `src/mesh.rs`, `src/surface_mesh.rs` and `src/surface_topology.rs`.
+At the baseline, the first unit-cube face had a positive triangle cross
+product along X and a negative outward normal. Two cubes touching at a
+single lattice vertex passed the closed-manifold check. Face octants now
+supply the common corner order for topology, indexed triangles and preview.
+A face joins two signed axis directions at each corner. A manifold vertex
+requires one consistently directed cycle through all its incident directions,
+with at least three directions. This catches disconnected fans and reversed
+faces even when undirected edge counts equal two. Regressions check separated
+solids, a hollow block, reversed ownership and both mesh windings. Page
+iteration can group triangles differently; the cavity check compares all
+vertices, oriented indices, split ordinals and source keys in common face
+order. The public output changes are recorded in `docs/MIGRATIONS.md`.
+
+Reviewed `src/serialize.rs`, `src/triangle_row_cache.rs` and the two touched
+integration harnesses, `tests/box_voxelization.rs` and
+`tests/field_path_batch.rs`. The binary address writer emits X, Y and Z as
+little-endian coordinates. Its scalar text is a display representation.
+Fixed private Rustdoc's unresolved triangle scheduler link and documented
+the retained window and the two cache status flags.
+
+The warnings-denied private library and example build is now part of the
+Hypervoxel job in `.github/workflows/workspace.yml`. Nightly private and
+hidden Rustdoc JSON had docs on all 38 example-source items. Among the
+eleven owner source modules listed above, all 355 named local items with
+source spans outside derive attributes had documentation. This count excludes
+compiler-generated trait implementations. Inspected all five expanded atlas
+test registrations and verified Cargo includes the example in the package
+test graph. All 113 all-feature native package tests passed. WASI Preview 1
+passed all 35 tests from the two integration harnesses and the example
+using in-process test dependencies. Crate formatting, focused warnings-denied Clippy and the
+strict pedantic workflow scan passed. Cargo also printed existing manifest
+warnings for workspace metadata and the legacy packages.
+
+Release quick resource runs produced 19 certified box points, 10 certified
+convex-cover points, 15 certified triangle-strategy points and 36 completed
+segment points. The repository runner rendered the indexed surface report with
+18 successful points, nine explicit topology refusals, three ceilings and
+two skipped points. These observations make no timing improvement claim.
+The integration ledger now has 22 incoming files pending whole-file review.
+
+### Open 32-bit SVO count failure
+
+On WASI Preview 1, `SvoVoxelGrid::new(GridFrame::unit(11).unwrap())` panics
+in `logical_leaf_cells` when computing the count of an empty uniform subtree.
+A depth-11 cube has 8,589,934,592 logical finest cells while physical storage
+only needs one uniform leaf. Depth 21 is valid in the address domain. Review
+the representation of logical counts in the public aggregate and occupancy
+interval types, preserve existing supported callers, and qualify compact
+empty and filled grids at depth 21 on native and WASI targets. The passing
+shallow fixture suite leaves this failure open.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

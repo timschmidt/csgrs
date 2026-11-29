@@ -9,9 +9,9 @@
 //! predicates. The indexed vertex/triangle vocabulary uses exact grid-lattice
 //! coordinates rather than display vertices.
 
-use crate::surface_topology::validate_surface_topology;
+use crate::surface_topology::{face_lattice_vertices, validate_surface_topology};
 use crate::{
-    ExactSurfaceFaceKey, ExactSurfaceVertex, ExactVoxelFace, HypervoxelResult, VoxelFaceSide,
+    ExactSurfaceFaceKey, ExactSurfaceVertex, ExactVoxelFace, HypervoxelError, HypervoxelResult,
 };
 use rustc_hash::FxHashMap;
 
@@ -37,7 +37,7 @@ pub struct ExactVoxelSurfaceTriangleMesh {
 
 /// Builds an exact indexed triangle mesh from audited voxel faces.
 ///
-/// Each exact voxel quad is split deterministically into two indexed
+/// Each exact voxel quad is split on its original diagonal into two outward-wound indexed
 /// triangles. The function first validates the surface topology; if the face
 /// set is empty, mixed depth, duplicate, open, degenerate, or nonmanifold, it
 /// returns an error without emitting triangles. This keeps exact mesh handoff
@@ -45,9 +45,8 @@ pub struct ExactVoxelSurfaceTriangleMesh {
 pub fn exact_voxel_surface_triangle_mesh_from_faces(
     faces: &[ExactVoxelFace],
 ) -> HypervoxelResult<ExactVoxelSurfaceTriangleMesh> {
-    let vertices = validate_surface_topology(faces)?
-        .into_iter()
-        .collect::<Vec<_>>();
+    let vertices = validate_surface_topology(faces)?;
+    u32::try_from(vertices.len() - 1).map_err(|_| HypervoxelError::AddressOverflow)?;
     let vertex_index = vertices
         .iter()
         .enumerate()
@@ -62,12 +61,12 @@ pub fn exact_voxel_surface_triangle_mesh_from_faces(
         let corners = face_lattice_vertices(face);
         let indices = corners.map(|vertex| vertex_index[&vertex]);
         triangles.push(ExactSurfaceTriangle {
-            vertices: [indices[0], indices[1], indices[2]],
+            vertices: [indices[0], indices[2], indices[1]],
             source_face: key,
             split: 0,
         });
         triangles.push(ExactSurfaceTriangle {
-            vertices: [indices[0], indices[2], indices[3]],
+            vertices: [indices[0], indices[3], indices[2]],
             source_face: key,
             split: 1,
         });
@@ -77,48 +76,4 @@ pub fn exact_voxel_surface_triangle_mesh_from_faces(
         vertices,
         triangles,
     })
-}
-
-fn face_lattice_vertices(face: &ExactVoxelFace) -> [ExactSurfaceVertex; 4] {
-    let depth = face.address.depth;
-    let [x, y, z] = face.address.xyz;
-    let vertex = |xyz| ExactSurfaceVertex { depth, xyz };
-    match face.side {
-        VoxelFaceSide::XNeg => [
-            vertex([x, y, z]),
-            vertex([x, y + 1, z]),
-            vertex([x, y + 1, z + 1]),
-            vertex([x, y, z + 1]),
-        ],
-        VoxelFaceSide::XPos => [
-            vertex([x + 1, y, z]),
-            vertex([x + 1, y, z + 1]),
-            vertex([x + 1, y + 1, z + 1]),
-            vertex([x + 1, y + 1, z]),
-        ],
-        VoxelFaceSide::YNeg => [
-            vertex([x, y, z]),
-            vertex([x, y, z + 1]),
-            vertex([x + 1, y, z + 1]),
-            vertex([x + 1, y, z]),
-        ],
-        VoxelFaceSide::YPos => [
-            vertex([x, y + 1, z]),
-            vertex([x + 1, y + 1, z]),
-            vertex([x + 1, y + 1, z + 1]),
-            vertex([x, y + 1, z + 1]),
-        ],
-        VoxelFaceSide::ZNeg => [
-            vertex([x, y, z]),
-            vertex([x + 1, y, z]),
-            vertex([x + 1, y + 1, z]),
-            vertex([x, y + 1, z]),
-        ],
-        VoxelFaceSide::ZPos => [
-            vertex([x, y, z + 1]),
-            vertex([x, y + 1, z + 1]),
-            vertex([x + 1, y + 1, z + 1]),
-            vertex([x + 1, y, z + 1]),
-        ],
-    }
 }

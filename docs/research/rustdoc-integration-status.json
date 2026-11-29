@@ -834,15 +834,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "216b696d2756ac37b937337c4e28882bb9d62ff63ee811d63bad4a32f519e686",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "216b696d2756ac37b937337c4e28882bb9d62ff63ee811d63bad4a32f519e686",
-      "generated_scope": "Nested workspace membership, default members, adapter and legacy features, profiles and discovered atlas target reviewed. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "9eb05522e",
+      "reviewed_sha256": "6ddf442fa1614b2607ea572a0408a1730e75ea9a170aab66d984bb23fbae7ec1",
+      "generated_scope": "Nested workspace membership, default members, adapter and legacy features, profiles and discovered atlas target reviewed. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. Checked package-level test selection and the native and WASI development dependencies. WASI uses in-process Proptest and single-threaded Criterion."
     },
     {
       "path": "crates/hypervoxel/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "b52860f45ae45db77cddb37d9d4f906b612d89d0276aae1455c2383cad39cf74"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "b52860f45ae45db77cddb37d9d4f906b612d89d0276aae1455c2383cad39cf74",
+      "review_base_revision": "9eb05522e",
+      "reviewed_sha256": "9d43c42b0d4c5c26818cedabce7f1274736c837ba2e0297cb845be03cd8afe2e",
+      "generated_scope": "Reviewed all command registration, fixtures, geometry, shape readers, counters and query callbacks. Checked private Rustdoc JSON and five expanded test registrations. Exercised the corrected cube, facet counts, scatter cardinality, certificate decisions and the release resource reporter."
     },
     {
       "path": "crates/perf-atlas/Cargo.toml",

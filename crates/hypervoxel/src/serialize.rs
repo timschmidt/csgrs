@@ -85,10 +85,10 @@ impl DeterministicSnapshot {
 
     /// Creates a deterministic binary snapshot from a sparse grid and side tables.
     ///
-    /// The format stores exact scalars as canonical display strings and integer
-    /// grid addresses as little-endian integers. It is a fixture/interchange
-    /// format rather than a compressed store; the important semantic rule is
-    /// that no exact scalar is lowered to a primitive float at this boundary.
+    /// Frame scalars and optional sample bounds use the scalar's display text.
+    /// Reconstructing arbitrary scalar expressions requires their defining data.
+    /// Addresses use little-endian coordinates in X, Y, Z order. Side-table
+    /// records follow the cells in identifier order.
     pub fn binary_v1(grid: &SparseVoxelGrid, side_tables: &VoxelSideTables) -> Self {
         let mut out = Vec::new();
         out.extend_from_slice(b"HYPERVOXEL-BIN-V1\0");
@@ -105,8 +105,8 @@ impl DeterministicSnapshot {
         write_u64(&mut out, grid.len() as u64);
         for (address, cell) in grid.iter() {
             write_u8(&mut out, address.depth);
-            for axis in 0..3 {
-                write_u64(&mut out, address.xyz[axis]);
+            for coordinate in address.xyz {
+                write_u64(&mut out, coordinate);
             }
             write_u8(&mut out, occupancy_tag(cell.occupancy));
             write_payload(&mut out, cell.payload);
@@ -197,30 +197,40 @@ impl DeterministicSnapshot {
     }
 }
 
+/// Consecutive Morton codes sharing depth, occupancy and payload.
 struct Run<'a> {
+    /// Octree level common to every cell in this run.
     depth: u8,
+    /// First included Morton code at this level.
     start_morton: u64,
+    /// Count of adjacent equal cell records.
     len: u64,
+    /// Common cell borrowed from the sparse source while serializing.
     cell: &'a crate::VoxelCell,
 }
 
+/// Append one byte without alignment padding.
 fn write_u8(out: &mut Vec<u8>, value: u8) {
     out.push(value);
 }
 
+/// Append four bytes in little-endian order.
 fn write_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
+/// Append eight bytes in little-endian order.
 fn write_u64(out: &mut Vec<u8>, value: u64) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
+/// Prefix UTF-8 bytes with their 64-bit byte count.
 fn write_string(out: &mut Vec<u8>, value: &str) {
     write_u64(out, value.len() as u64);
     out.extend_from_slice(value.as_bytes());
 }
 
+/// Write a presence byte and the displayed scalar when present.
 fn write_optional_real_string(out: &mut Vec<u8>, value: Option<&hyperreal::Real>) {
     match value {
         Some(value) => {
@@ -231,6 +241,7 @@ fn write_optional_real_string(out: &mut Vec<u8>, value: Option<&hyperreal::Real>
     }
 }
 
+/// Map the frame length unit to its version-one binary tag.
 fn length_unit_tag(units: crate::LengthUnit) -> u8 {
     match units {
         crate::LengthUnit::Unitless => 0,
@@ -241,6 +252,7 @@ fn length_unit_tag(units: crate::LengthUnit) -> u8 {
     }
 }
 
+/// Encode the occupancy classification in the version-one tag space.
 fn occupancy_tag(occupancy: OccupancyState) -> u8 {
     match occupancy {
         OccupancyState::Empty => 0,
@@ -252,6 +264,7 @@ fn occupancy_tag(occupancy: OccupancyState) -> u8 {
     }
 }
 
+/// Write the payload kind and its 32-bit value or side-table identifier.
 fn write_payload(out: &mut Vec<u8>, payload: VoxelPayload) {
     match payload {
         VoxelPayload::Occupancy(occupancy) => {

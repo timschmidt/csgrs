@@ -29,7 +29,7 @@ impl VoxelAddress {
         Ok(Self { depth, xyz })
     }
 
-    /// Returns the root address.
+    /// Return the single cell at depth zero.
     pub fn root() -> Self {
         Self {
             depth: 0,
@@ -37,11 +37,13 @@ impl VoxelAddress {
         }
     }
 
-    /// Returns this cell's child address for an octree child index in `0..8`.
+    /// Validate the child index and parent, then append its three octant bits.
+    /// Descending below the maximum address depth returns a depth error.
     pub fn child(self, child_index: u8) -> HypervoxelResult<Self> {
         if child_index >= 8 {
             return Err(HypervoxelError::InvalidChildIndex(child_index));
         }
+        Self::new(self.depth, self.xyz)?;
         let x = (child_index & 0b001) as u64;
         let y = ((child_index & 0b010) >> 1) as u64;
         let z = ((child_index & 0b100) >> 2) as u64;
@@ -57,7 +59,7 @@ impl VoxelAddress {
 
     /// Returns the parent address, if this is not the root.
     pub fn parent(self) -> Option<Self> {
-        (self.depth > 0).then_some(Self {
+        (self.depth > 0).then(|| Self {
             depth: self.depth - 1,
             xyz: [self.xyz[0] / 2, self.xyz[1] / 2, self.xyz[2] / 2],
         })
@@ -75,7 +77,7 @@ impl VoxelAddress {
             | (spread_morton_bits(self.xyz[2]) << 2)
     }
 
-    /// Reconstructs an address from a Morton/Z-order code and depth.
+    /// Decode the low `3 * depth` Morton bits, ignoring higher bits. Excess depth is rejected.
     pub fn from_morton_code(depth: u8, code: u64) -> HypervoxelResult<Self> {
         if depth > crate::frame::MAX_ADDRESS_DEPTH {
             return Self::new(depth, [0; 3]);
@@ -120,15 +122,21 @@ impl VoxelAddress {
         Ok(address)
     }
 
-    /// Computes exact cell bounds in a grid frame.
-    pub fn bounds(self, frame: &GridFrame) -> HypervoxelResult<CellBounds> {
+    /// Check the frame depth before validating all coordinates at the address's own level.
+    pub(crate) fn validate_in_frame(self, frame: &GridFrame) -> HypervoxelResult<()> {
         if self.depth > frame.depth() {
             return Err(HypervoxelError::DepthOutsideFrame {
                 depth: self.depth,
                 frame_depth: frame.depth(),
             });
         }
+        Self::new(self.depth, self.xyz).map(|_| ())
+    }
 
+    /// Compute the closed metric bounds of an in-frame cell at its own level.
+    /// Reject excessive depth or coordinates outside that level before scaling.
+    pub fn bounds(self, frame: &GridFrame) -> HypervoxelResult<CellBounds> {
+        self.validate_in_frame(frame)?;
         let span = 1_u64 << (frame.depth() - self.depth);
         let mut min = frame.origin().clone();
         let mut max = frame.origin().clone();
@@ -148,6 +156,7 @@ impl VoxelAddress {
     }
 }
 
+/// Spread the low 21 coordinate bits into every third bit of a Morton word.
 #[inline]
 fn spread_morton_bits(mut value: u64) -> u64 {
     value &= 0x1f_ffff;
@@ -158,6 +167,7 @@ fn spread_morton_bits(mut value: u64) -> u64 {
     (value | value << 2) & 0x1249_2492_4924_9249
 }
 
+/// Gather the 21 bits in Morton positions 0, 3, …, 60 into one coordinate.
 #[inline]
 fn compact_morton_bits(mut value: u64) -> u64 {
     value &= 0x1249_2492_4924_9249;

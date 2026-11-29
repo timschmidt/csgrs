@@ -1,5 +1,20 @@
 # Migrations
 
+## Hypervoxel address validation and surface winding (2026-11-29)
+
+Construct voxel addresses with `VoxelAddress::new` when accepting coordinates
+from an external source. Segments, metric bounds and sparse, paged and SVO
+cell access now reject out-of-range coordinates supplied through public fields.
+Edit batches validate every address before applying the first replacement.
+
+Exact surface triangles and OBJ preview triangles now wind toward the
+source face's outward normal. Consumers that previously reversed triangle
+winding to obtain outward normals should remove that reversal when using new
+output. Face keys, split ordinals and the diagonal of each quad retain their
+meaning. Two solids touching only at a vertex have separate surface fans
+there. Meshing their combined grid now returns `InvalidSourceGeometry`;
+separated components and closed cavity boundaries remain admissible.
+
 ## Hyperreal numeric text and square-extraction sizing (2026-11-29)
 
 Use ASCII digits in each unsigned component of a rational or real literal.

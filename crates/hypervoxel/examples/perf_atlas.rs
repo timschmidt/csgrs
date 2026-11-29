@@ -3,7 +3,7 @@
 //! depth, solid shape, scalar representation and occupancy pattern.
 //!
 //! Every frame covers the unit cube `[0, 1]^3` with `2^depth` cells per axis,
-//! so the swept axis is octree depth (resolution doubles per step).
+//! so increasing depth by one doubles linear resolution.
 //!
 //! Groups and axes:
 //! - `voxelize`: exact boxes, half-spaces, convex half-space sets and closed
@@ -20,10 +20,10 @@
 //!   chunk paging and grid diffs.
 //!
 //! Run from `crates/hypervoxel` (a separate workspace):
-//! `cargo run --release --all-features --example perf_atlas -- --out atlas.json`.
+//! `cargo run --release -p hypervoxel --all-features --example perf_atlas -- --out atlas.json`.
 //! With `--resources`, voxelizations report stored cells (`nodes`) and
 //! octree depth (`depth`); SVO builds report DAG nodes and depth. With
-//! `--counters` and `dispatch-trace`, Hyperreal dispatch, predicate and
+//! `--resources --counters` and `dispatch-trace`, Hyperreal dispatch, predicate and
 //! approximation events are recorded per call.
 use hyperreal::{Rational, Real};
 use hypervoxel::{
@@ -47,20 +47,25 @@ use perf_atlas::{Atlas, Rng, Shape, Shaped};
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// Shared material identifier used by source voxelization and generated occupancy.
 const MATERIAL: MaterialRegionId = MaterialRegionId(1);
 
+/// Embed a signed fixture integer exactly in the scalar kernel.
 fn int(v: i64) -> Real {
     Real::from(v)
 }
 
+/// Construct an exact rational for a fixture with nonzero denominator.
 fn ratio(n: i64, d: i64) -> Real {
     Real::new(Rational::new(n) / Rational::new(d))
 }
 
+/// Construct the positive algebraic radical used in the irrational box and plane.
 fn sqrt2() -> Real {
     int(2).sqrt().expect("sqrt(2)")
 }
 
+/// Enumerate the inclusive integer depth range in the atlas coordinate format.
 fn depths(lo: u8, hi: u8) -> Vec<f64> {
     (lo..=hi).map(f64::from).collect()
 }
@@ -77,21 +82,27 @@ fn frame(depth: u8) -> GridFrame {
     .expect("frame depth within limits")
 }
 
+/// Keep boundary cells explicitly under conservative-cover quantization.
 fn policy() -> VoxelizationPolicy {
     VoxelizationPolicy::conservative_cover()
 }
 
-/// Stored cells and octree depth of a voxelization.
-fn voxelized<T>(
-    result: hypervoxel::HypervoxelResult<T>,
-    grid: fn(&T) -> &SparseVoxelGrid,
+/// Report the stored cell count and depth only after the occupancy report certifies
+/// the whole swept frame. A certified empty cover still has classified outside cells.
+fn voxelized(
+    result: hypervoxel::HypervoxelResult<(SparseVoxelGrid, VoxelizationReport)>,
 ) -> Shaped<Result<(usize, u8), String>> {
-    let value = result
-        .map(|r| {
-            let g = grid(&r);
-            (g.len(), g.frame().depth())
-        })
-        .map_err(|e| format!("{e:?}"));
+    let value = result.map_err(|e| format!("{e:?}")).and_then(|(grid, report)| {
+        let counts = &report.predicate_certificates;
+        let expected = grid.frame().cells_per_axis().pow(3);
+        if !report.exact_topology_ready() || counts.classified_cells() as u64 != expected {
+            return Err(format!(
+                "uncertified cover: {counts:?}, expected {expected} cells, {} unknown output cells, lossy={}",
+                report.unknown_cells, report.aggregate.has_lossy
+            ));
+        }
+        Ok((grid.len(), grid.frame().depth()))
+    });
     Shaped::new(value, |v| {
         v.as_ref().ok().map(|&(cells, depth)| Shape {
             nodes: cells as u64,
@@ -101,25 +112,26 @@ fn voxelized<T>(
     })
 }
 
-fn pair_grid(r: &(SparseVoxelGrid, VoxelizationReport)) -> &SparseVoxelGrid {
-    &r.0
+/// Apply the same cover criterion to a triangle-solid strategy with additional scheduling statistics.
+fn voxelized_solid<R>(
+    result: hypervoxel::HypervoxelResult<(SparseVoxelGrid, VoxelizationReport, R)>,
+) -> Shaped<Result<(usize, u8), String>> {
+    voxelized(result.map(|(grid, report, _)| (grid, report)))
 }
 
-fn triple_grid<R>(r: &(SparseVoxelGrid, VoxelizationReport, R)) -> &SparseVoxelGrid {
-    &r.0
-}
-
+/// Box series from aligned dyadic faces to a subcell slab.
 const BOX_KINDS: [&str; 4] = [
-    "grid-aligned box",
+    "dyadic box (grid-aligned from depth 2)",
     "rational box",
     "irrational box",
     "thin rational slab",
 ];
 
+/// Select the box bounds in millimetres, including an off-grid slab of thickness 1/3000.
 fn exact_box(kind: &str) -> ExactBox {
     let p = |a: Real, b: Real, c: Real| [a, b, c];
     match kind {
-        "grid-aligned box" => ExactBox::new(
+        "dyadic box (grid-aligned from depth 2)" => ExactBox::new(
             p(ratio(1, 4), ratio(1, 4), ratio(1, 4)),
             p(ratio(3, 4), ratio(3, 4), ratio(1, 2)),
         ),
@@ -143,6 +155,7 @@ fn exact_box(kind: &str) -> ExactBox {
     }
 }
 
+/// Build the plane inequality using an axial, diagonal or algebraic normal.
 fn halfspace(kind: &str) -> ExactHalfSpace {
     match kind {
         "axis normal" => ExactHalfSpace::new([int(0), int(0), int(1)], ratio(1, 3)),
@@ -168,10 +181,10 @@ fn polytope(kind: &str) -> ExactConvexHalfSpaceSet {
         "rotated cube" => {
             let mut planes = Vec::new();
             for (nx, ny) in [(3, 4), (-4, 3), (-3, -4), (4, -3)] {
-                let offset = ratio(nx + ny, 10) + ratio(1, 1);
+                let offset = ratio(nx + ny, 10) + ratio(1, 5);
                 planes.push(ExactHalfSpace::new(
                     [ratio(nx, 5), ratio(ny, 5), int(0)],
-                    offset * ratio(1, 2),
+                    offset,
                 ));
             }
             planes.push(ExactHalfSpace::new([int(0), int(0), int(1)], ratio(7, 10)));
@@ -182,7 +195,7 @@ fn polytope(kind: &str) -> ExactConvexHalfSpaceSet {
             planes
         }
         // A 64-sided prism with exact rational facet normals.
-        "64-plane prism" => {
+        "64-sided prism (66 planes)" => {
             let mut planes: Vec<_> = circle(64)
                 .into_iter()
                 .map(|(cx, cy)| {
@@ -202,7 +215,9 @@ fn polytope(kind: &str) -> ExactConvexHalfSpaceSet {
 }
 
 /// `n` exact rational points on the circle of radius 3/8 around
-/// `(1/2, 1/2)`, counter-clockwise, from `t = m / 2^12`.
+/// `(1/2, 1/2)`, counter-clockwise. Floating angles select distinct rounded
+/// chart parameters `t = m / 2^12` for the swept sizes. The rational chart
+/// determines the geometry and the angular spacing can vary.
 fn circle(n: usize) -> Vec<(Real, Real)> {
     let d: i64 = 1 << 12;
     let mut out: Vec<(Real, Real)> = Vec::with_capacity(n);
@@ -210,9 +225,11 @@ fn circle(n: usize) -> Vec<(Real, Real)> {
     for i in 0..n {
         let theta = -std::f64::consts::PI + std::f64::consts::TAU * (i as f64 + 0.5) / n as f64;
         let m = (d as f64 * (theta / 2.0).tan()).round() as i64;
-        if last == Some(m) {
-            continue;
-        }
+        assert_ne!(
+            last,
+            Some(m),
+            "prism sides need distinct rational parameters"
+        );
         last = Some(m);
         let den = d * d + m * m;
         out.push((
@@ -223,11 +240,12 @@ fn circle(n: usize) -> Vec<(Real, Real)> {
     out
 }
 
+/// Copy three ordered vertices into one exact triangle with no external facet identifier.
 fn tri(a: &[Real; 3], b: &[Real; 3], c: &[Real; 3]) -> ExactTriangle3 {
     ExactTriangle3::new([a.clone(), b.clone(), c.clone()], None)
 }
 
-/// A closed outward-oriented triangle mesh of the given kind.
+/// Build outward-wound tetrahedron, octahedron or prism triangles in the unit frame.
 fn triangle_mesh(kind: &str) -> ExactTriangleSurfaceMesh {
     let v = |x: Real, y: Real, z: Real| [x, y, z];
     let triangles = match kind {
@@ -281,7 +299,8 @@ fn triangle_mesh(kind: &str) -> ExactTriangleSurfaceMesh {
 
 /// A closed prism over an exact rational `n`-gon: 4n - 4 triangles.
 fn prism_mesh(sides: usize) -> ExactTriangleSurfaceMesh {
-    let ring = circle(sides.max(3));
+    assert!(sides >= 3, "prisms need at least three sides");
+    let ring = circle(sides);
     let n = ring.len();
     let bottom: Vec<[Real; 3]> = ring
         .iter()
@@ -304,13 +323,36 @@ fn prism_mesh(sides: usize) -> ExactTriangleSurfaceMesh {
     ExactTriangleSurfaceMesh::new(triangles)
 }
 
+/// Triangle counts for the power-of-two side counts from 4 through 512.
+fn prism_facet_counts() -> Vec<f64> {
+    (2..=9)
+        .map(|power| f64::from(4 * (1 << power) - 4))
+        .collect()
+}
+
+/// Reconstruct the closed prism from its measured number of triangular facets.
+fn prism_with_facets(facets: usize) -> ExactTriangleSolid {
+    assert!(
+        facets >= 8 && facets.is_multiple_of(4),
+        "expected 4n - 4 facets"
+    );
+    ExactTriangleSolid::new(ExactTriangleSolidMesh::new(
+        prism_mesh(facets / 4 + 1),
+        true,
+    ))
+    .expect("closed prism")
+}
+
+/// Use the closed-source declaration for the outward-wound triangle fixture.
 fn triangle_solid(kind: &str) -> ExactTriangleSolid {
     ExactTriangleSolid::new(ExactTriangleSolidMesh::new(triangle_mesh(kind), true))
         .expect("closed exact solid")
 }
 
+/// Closed triangulated solids compared across frame depths.
 const SOLID_KINDS: [&str; 4] = ["tetrahedron", "octahedron", "16-gon prism", "64-gon prism"];
 
+/// Material patterns shared by compaction, boundary and query workloads.
 const OCCUPANCY_KINDS: [&str; 4] = [
     "solid ball",
     "sphere shell",
@@ -318,7 +360,8 @@ const OCCUPANCY_KINDS: [&str; 4] = [
     "checkerboard slab",
 ];
 
-/// A sparse grid at `depth` filled with the given occupancy pattern.
+/// Fill finest-level material cells. Scatter selects max(1, floor(cell count / 100))
+/// distinct addresses. Ball and shell membership use cell centers in half-cell units.
 fn occupancy(kind: &str, depth: u8, rng: &mut Rng) -> SparseVoxelGrid {
     let mut grid = SparseVoxelGrid::new(frame(depth));
     let n = 1_i64 << depth;
@@ -356,13 +399,20 @@ fn occupancy(kind: &str, depth: u8, rng: &mut Rng) -> SparseVoxelGrid {
             }
         }
         "1% scatter" => {
-            let count = ((n * n * n) / 100).max(1);
-            for _ in 0..count {
-                put(
-                    rng.range(0, n - 1),
-                    rng.range(0, n - 1),
-                    rng.range(0, n - 1),
-                );
+            // Floyd sampling needs one draw per retained address. At iteration j,
+            // j is fresh, so it can stand in for an already selected Morton code.
+            let capacity = grid.frame().cells_per_axis().pow(3);
+            let count = (capacity / 100).max(1);
+            for j in capacity - count..capacity {
+                let sampled =
+                    VoxelAddress::from_morton_code(depth, rng.below(j + 1)).expect("in frame");
+                let address = if grid.get(sampled).expect("in frame") == VoxelCell::empty() {
+                    sampled
+                } else {
+                    VoxelAddress::from_morton_code(depth, j).expect("in frame")
+                };
+                grid.set(address, VoxelCell::material(MATERIAL))
+                    .expect("store cell");
             }
         }
         "checkerboard slab" => {
@@ -381,7 +431,8 @@ fn occupancy(kind: &str, depth: u8, rng: &mut Rng) -> SparseVoxelGrid {
     grid
 }
 
-fn grid_cells(n: usize) -> Shape {
+/// Place an output cardinality in the resource report’s node field.
+fn count_shape(n: usize) -> Shape {
     Shape {
         nodes: n as u64,
         ..Shape::default()
@@ -389,25 +440,30 @@ fn grid_cells(n: usize) -> Shape {
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Snapshot accumulated Hyperreal trace counts on the calling thread.
 fn correlation() -> hyperreal::dispatch_trace::TraceCorrelationSummary {
     hyperreal::dispatch_trace::snapshot_trace().correlation_summary()
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Return the cumulative dispatch count for the resource sampler’s before/after difference.
 fn dispatch_events() -> u64 {
     correlation().dispatch_events
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Return the cumulative predicate count for the same-thread resource sample.
 fn predicate_events() -> u64 {
     correlation().predicate_events
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Return the cumulative approximation count, including events from scalar evaluation.
 fn approximation_events() -> u64 {
     correlation().approximation_events
 }
 
+/// Register all workload groups and enable same-thread trace recording when requested.
 fn main() {
     let mut atlas = Atlas::from_args("hypervoxel");
     // Recording dispatch labels allocates, so it runs only when asked for.
@@ -428,6 +484,7 @@ fn main() {
     atlas.finish();
 }
 
+/// Measure complete conservative covers for primitive, convex and triangulated sources.
 fn voxelize(atlas: &mut Atlas) {
     atlas.operation(
         "voxelize",
@@ -441,10 +498,7 @@ fn voxelize(atlas: &mut Atlas) {
             &depths(1, 8),
             |d, _| (frame(d as u8), exact_box(kind)),
             |(frame, solid)| {
-                voxelized(
-                    voxelize_exact_box(frame.clone(), solid, MATERIAL, policy()),
-                    pair_grid,
-                )
+                voxelized(voxelize_exact_box(frame.clone(), solid, MATERIAL, policy()))
             },
         );
     }
@@ -461,10 +515,12 @@ fn voxelize(atlas: &mut Atlas) {
             &depths(1, 7),
             |d, _| (frame(d as u8), halfspace(kind)),
             |(frame, h)| {
-                voxelized(
-                    voxelize_exact_halfspace(frame.clone(), h, MATERIAL, policy()),
-                    pair_grid,
-                )
+                voxelized(voxelize_exact_halfspace(
+                    frame.clone(),
+                    h,
+                    MATERIAL,
+                    policy(),
+                ))
             },
         );
     }
@@ -473,18 +529,20 @@ fn voxelize(atlas: &mut Atlas) {
         "voxelize",
         "convex half-space set",
         "octree depth",
-        "Exact voxelization of a convex solid given as an intersection of half-spaces.",
+        "Classify the frame against each supporting half-space. Cells unresolved between inside and outside by these plane bounds enter the conservative boundary cover.",
     );
-    for kind in ["octahedron", "rotated cube", "64-plane prism"] {
+    for kind in ["octahedron", "rotated cube", "64-sided prism (66 planes)"] {
         atlas.sweep(
             kind,
             &depths(1, 7),
             |d, _| (frame(d as u8), polytope(kind)),
             |(frame, solid)| {
-                voxelized(
-                    voxelize_exact_convex_halfspace_set(frame.clone(), solid, MATERIAL, policy()),
-                    pair_grid,
-                )
+                voxelized(voxelize_exact_convex_halfspace_set(
+                    frame.clone(),
+                    solid,
+                    MATERIAL,
+                    policy(),
+                ))
             },
         );
     }
@@ -501,10 +559,12 @@ fn voxelize(atlas: &mut Atlas) {
             &depths(1, 6),
             |d, _| (frame(d as u8), triangle_solid(kind)),
             |(frame, solid)| {
-                voxelized(
-                    voxelize_exact_triangle_solid(frame.clone(), solid, MATERIAL, policy()),
-                    triple_grid,
-                )
+                voxelized_solid(voxelize_exact_triangle_solid(
+                    frame.clone(),
+                    solid,
+                    MATERIAL,
+                    policy(),
+                ))
             },
         );
     }
@@ -528,62 +588,68 @@ fn voxelize(atlas: &mut Atlas) {
             |(frame, solid)| {
                 let f = frame.clone();
                 match strategy {
-                    "per-cell parity" => voxelized(
-                        voxelize_exact_triangle_solid(f, solid, MATERIAL, policy()),
-                        triple_grid,
-                    ),
-                    "axis sweeps" => voxelized(
-                        voxelize_exact_triangle_solid_by_axis_sweeps(f, solid, MATERIAL, policy()),
-                        triple_grid,
-                    ),
-                    "adaptive axis sweeps" => voxelized(
-                        voxelize_exact_triangle_solid_by_adaptive_axis_sweeps(
+                    "per-cell parity" => {
+                        voxelized_solid(voxelize_exact_triangle_solid(f, solid, MATERIAL, policy()))
+                    }
+                    "axis sweeps" => voxelized_solid(voxelize_exact_triangle_solid_by_axis_sweeps(
+                        f,
+                        solid,
+                        MATERIAL,
+                        policy(),
+                    )),
+                    "adaptive axis sweeps" => {
+                        voxelized_solid(voxelize_exact_triangle_solid_by_adaptive_axis_sweeps(
                             f,
                             solid,
                             MATERIAL,
                             policy(),
-                        ),
-                        triple_grid,
-                    ),
-                    _ => voxelized(
-                        voxelize_exact_triangle_solid_by_local_component_consensus(
+                        ))
+                    }
+                    _ => {
+                        voxelized_solid(voxelize_exact_triangle_solid_by_local_component_consensus(
                             f,
                             solid,
                             MATERIAL,
                             policy(),
-                        ),
-                        triple_grid,
-                    ),
+                        ))
+                    }
                 }
             },
         );
     }
 
-    let sides = [4.0, 8.0, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0];
+    let facets = prism_facet_counts();
     atlas.operation(
         "voxelize",
         "triangle solid by facet count",
-        "prism side count (4n - 4 triangles)",
-        "Exact voxelization of an n-gon prism at depth 3 (8^3 cells), and over side count and depth together.",
+        "triangle count",
+        "Exact voxelization of an n-gon prism at depth 3 (8^3 cells), with 4n - 4 triangles. The grid varies triangle count and depth together.",
     );
     atlas.sweep(
         "depth 3",
-        &sides,
-        |n, _| (frame(3), triangle_solid(&format!("{n}-gon prism"))),
+        &facets,
+        |n, _| (frame(3), prism_with_facets(n as usize)),
         |(frame, solid)| {
-            voxelized(
-                voxelize_exact_triangle_solid(frame.clone(), solid, MATERIAL, policy()),
-                triple_grid,
-            )
+            voxelized_solid(voxelize_exact_triangle_solid(
+                frame.clone(),
+                solid,
+                MATERIAL,
+                policy(),
+            ))
         },
     );
     atlas.grid(
         "per-cell parity",
-        ("prism side count", &sides[..6]),
+        ("triangle count", &facets[..6]),
         ("octree depth", &depths(1, 4)),
-        |n, d, _| (frame(d as u8), triangle_solid(&format!("{n}-gon prism"))),
+        |n, d, _| (frame(d as u8), prism_with_facets(n as usize)),
         |(frame, solid)| {
-            voxelize_exact_triangle_solid(frame.clone(), solid, MATERIAL, policy()).is_ok()
+            voxelized_solid(voxelize_exact_triangle_solid(
+                frame.clone(),
+                solid,
+                MATERIAL,
+                policy(),
+            ))
         },
     );
 
@@ -599,19 +665,22 @@ fn voxelize(atlas: &mut Atlas) {
             &depths(1, 6),
             |d, _| (frame(d as u8), triangle_mesh(kind)),
             |(frame, mesh)| {
-                voxelized(
-                    voxelize_exact_triangle_surface_mesh(frame.clone(), mesh, MATERIAL, policy()),
-                    pair_grid,
-                )
+                voxelized(voxelize_exact_triangle_surface_mesh(
+                    frame.clone(),
+                    mesh,
+                    MATERIAL,
+                    policy(),
+                ))
             },
         );
     }
 }
 
-/// Occupancy patterns whose exposed faces form closed manifold surfaces at
-/// most depths, for the exact surface-mesh operations.
+/// Surface inputs include connected solids and patterns whose edge or vertex
+/// contacts can trigger a topology refusal.
 const MESHABLE_KINDS: [&str; 4] = ["solid ball", "solid box", "sphere shell", "1% scatter"];
 
+/// Sweep through depth seven for filled solids and depth nine for shell, scatter and slab fixtures.
 fn occupancy_depths(kind: &str) -> Vec<f64> {
     match kind {
         "solid ball" | "solid box" => depths(1, 7),
@@ -619,6 +688,7 @@ fn occupancy_depths(kind: &str) -> Vec<f64> {
     }
 }
 
+/// Measure sparse compaction, expansion and topology-checked surface extraction.
 fn svo(atlas: &mut Atlas) {
     atlas.operation(
         "svo",
@@ -663,7 +733,7 @@ fn svo(atlas: &mut Atlas) {
         "svo",
         "SVO surface mesh",
         "octree depth",
-        "Exact surface triangle mesh of the exposed faces of an SVO DAG; open or nonmanifold face sets are refused.",
+        "Expand the SVO DAG to sparse cells, extract exposed faces and triangulate after topology validation.",
     );
     for kind in MESHABLE_KINDS {
         atlas.sweep(
@@ -672,13 +742,14 @@ fn svo(atlas: &mut Atlas) {
             |d, rng| SvoVoxelGrid::from_sparse_grid(&occupancy(kind, d as u8, rng)).expect("svo"),
             |svo| {
                 Shaped::new(svo_exact_surface_triangle_mesh(svo), |m| {
-                    m.as_ref().ok().map(|m| grid_cells(m.triangles.len()))
+                    m.as_ref().ok().map(|m| count_shape(m.triangles.len()))
                 })
             },
         );
     }
 }
 
+/// Measure exposed faces, greedy rectangle counts and indexed sparse-grid surface meshes.
 fn surface(atlas: &mut Atlas) {
     atlas.operation(
         "surface",
@@ -693,7 +764,7 @@ fn surface(atlas: &mut Atlas) {
             |d, rng| occupancy(kind, d as u8, rng),
             |grid| {
                 Shaped::new(extract_exposed_faces(grid), |f| {
-                    f.as_ref().ok().map(|f| grid_cells(f.len()))
+                    f.as_ref().ok().map(|f| count_shape(f.len()))
                 })
             },
         );
@@ -703,7 +774,7 @@ fn surface(atlas: &mut Atlas) {
         "surface",
         "greedy face patches",
         "octree depth",
-        "Merge exposed faces into maximal coplanar rectangular patches.",
+        "Group by side, depth and plane, then greedily cover the remaining faces with disjoint rectangles.",
     );
     for kind in OCCUPANCY_KINDS {
         atlas.sweep(
@@ -727,17 +798,30 @@ fn surface(atlas: &mut Atlas) {
             |d, rng| occupancy(kind, d as u8, rng),
             |grid| {
                 Shaped::new(sparse_exact_surface_triangle_mesh(grid), |m| {
-                    m.as_ref().ok().map(|m| grid_cells(m.vertices.len()))
+                    m.as_ref().ok().map(|m| count_shape(m.vertices.len()))
                 })
             },
         );
     }
 }
 
-fn seed(grid: &SparseVoxelGrid) -> Option<VoxelAddress> {
-    grid.iter().next().map(|(address, _)| *address)
+/// Flood from the first stored address in map order and require certified component membership.
+fn component_size(grid: &SparseVoxelGrid) -> Result<usize, String> {
+    let (seed, _) = grid
+        .iter()
+        .next()
+        .ok_or("empty occupancy has no component seed")?;
+    let component = grid
+        .query_connected_component(*seed)
+        .map_err(|e| format!("{e:?}"))?;
+    if component.exact_component_ready {
+        Ok(component.addresses.len())
+    } else {
+        Err("uncertified connected component".into())
+    }
 }
 
+/// Measure address queries and grid storage operations over the declared frame and occupancy series.
 fn query(atlas: &mut Atlas) {
     atlas.operation(
         "query",
@@ -750,12 +834,7 @@ fn query(atlas: &mut Atlas) {
             kind,
             &occupancy_depths(kind),
             |d, rng| occupancy(kind, d as u8, rng),
-            |grid| {
-                let seed = seed(grid)?;
-                grid.query_connected_component(seed)
-                    .ok()
-                    .map(|c| c.addresses.len())
-            },
+            component_size,
         );
     }
 
@@ -822,7 +901,7 @@ fn query(atlas: &mut Atlas) {
         "query",
         "segment trace",
         "octree depth",
-        "Trace the cells crossed by an address segment (3D DDA), corner to opposite corner.",
+        "Sample integer addresses from the origin to each endpoint along the longest axis. Round interpolated displacements to nearest with ties away from zero.",
     );
     for (kind, end) in [
         ("main diagonal", [1.0, 1.0, 1.0]),
@@ -947,5 +1026,91 @@ fn query(atlas: &mut Atlas) {
             },
             |(a, b)| diff_sparse_grids(a, b).compared_addresses,
         );
+    }
+}
+
+#[cfg(test)]
+/// Compare measured fixtures and completion claims with independent expectations.
+mod tests {
+    use super::*;
+
+    /// Every supporting plane is one fifth of a unit from the center and
+    /// every face has the opposite face of a centered cube.
+    #[test]
+    fn rotated_cube_has_six_equidistant_unit_normals() {
+        let solid = polytope("rotated cube");
+        assert_eq!(solid.halfspaces.len(), 6);
+        for h in &solid.halfspaces {
+            let norm2 = h.normal.iter().fold(int(0), |sum, n| sum + n * n);
+            assert_eq!(norm2, int(1));
+            let center = h.normal.iter().fold(int(0), |sum, n| sum + n * ratio(1, 2));
+            assert_eq!(h.offset.clone() - center, ratio(1, 5));
+            assert!(
+                solid
+                    .halfspaces
+                    .iter()
+                    .any(|other| (0..3).all(|i| other.normal[i] == -h.normal[i].clone()))
+            );
+        }
+    }
+
+    /// The box classifier can return a grid with unknown cells under an
+    /// explicit output policy. An exact atlas must retain that qualification.
+    #[test]
+    fn uncertified_grid_is_not_exact_completion() {
+        let result = voxelize_exact_box(
+            frame(2),
+            &exact_box("rational box"),
+            MATERIAL,
+            VoxelizationPolicy {
+                boundary: hypervoxel::BoundaryPolicy::BoundaryAsUnknown,
+                ..policy()
+            },
+        );
+        assert!(result.as_ref().unwrap().1.unknown_cells > 0);
+        assert!(voxelized(result).value.is_err());
+    }
+
+    /// Draw the advertised number of distinct occupied cells, even when
+    /// independent random triples would collide.
+    #[test]
+    fn scattered_grid_has_advertised_cardinality() {
+        for depth in 1..=5 {
+            let count = ((1usize << (3 * depth)) / 100).max(1);
+            for seed in 1..=16 {
+                assert_eq!(
+                    occupancy("1% scatter", depth, &mut Rng::new(seed)).len(),
+                    count,
+                    "depth {depth}, seed {seed}"
+                );
+            }
+        }
+    }
+
+    /// An empty grid can certify a completely disjoint solid. Removing one
+    /// outside-cell certificate invalidates the whole-frame completion claim.
+    #[test]
+    fn empty_cover_requires_all_outside_certificates() {
+        let outside = ExactBox::new([int(2), int(2), int(2)], [int(3), int(3), int(3)]);
+        let (grid, mut report) =
+            voxelize_exact_box(frame(2), &outside, MATERIAL, policy()).unwrap();
+        assert_eq!(report.predicate_certificates.outside_cells, 64);
+        assert_eq!(
+            voxelized(Ok((grid.clone(), report.clone()))).value,
+            Ok((0, 2))
+        );
+        report.predicate_certificates.outside_cells -= 1;
+        assert!(voxelized_solid(Ok((grid, report, ()))).value.is_err());
+    }
+
+    /// Each swept coordinate counts retained triangles, including both cap fans.
+    /// The largest registered prism also exercises the rational chart spacing.
+    #[test]
+    fn facet_axis_matches_retained_solid() {
+        let expected = [12, 28, 60, 124, 252, 508, 1020, 2044];
+        assert_eq!(prism_facet_counts(), expected.map(f64::from));
+        for n in expected {
+            assert_eq!(prism_with_facets(n as usize).triangle_count(), n as usize);
+        }
     }
 }

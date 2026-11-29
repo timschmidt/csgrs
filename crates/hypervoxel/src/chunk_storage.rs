@@ -148,9 +148,9 @@ pub struct ChunkPagedConnectedComponentReport {
     pub has_reached_cells: bool,
     /// Number of neighbor edges tested by the traversal.
     pub neighbor_edges: usize,
-    /// Number of neighbor checks whose target page existed.
+    /// Successful page lookups for the seed and newly visited neighbors.
     pub page_hits: usize,
-    /// Number of neighbor checks whose target page was absent.
+    /// Missing pages encountered when looking up the seed and newly visited neighbors.
     pub page_misses: usize,
     /// Number of neighbor checks that crossed an integer page boundary.
     pub cross_page_edges: usize,
@@ -179,9 +179,9 @@ pub struct ChunkPagedManhattanBandReport {
     pub has_reached_cells: bool,
     /// Number of neighbor edges tested by the traversal.
     pub neighbor_edges: usize,
-    /// Number of neighbor checks whose target page existed.
+    /// Successful page lookups for the seed and newly visited neighbors.
     pub page_hits: usize,
-    /// Number of neighbor checks whose target page was absent.
+    /// Missing pages encountered when looking up the seed and newly visited neighbors.
     pub page_misses: usize,
     /// Number of neighbor checks that crossed an integer page boundary.
     pub cross_page_edges: usize,
@@ -200,9 +200,13 @@ pub struct ChunkPagedManhattanBandReport {
 /// Sparse grid cells grouped by exact integer chunk pages.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChunkPagedSparseGrid {
+    /// Original metric frame and maximum address level.
     frame: GridFrame,
+    /// Power-of-two page dimensions used for integer splitting.
     shape: ChunkShape,
+    /// Nonempty pages in deterministic chunk-address order.
     pages: BTreeMap<ChunkAddress, ChunkPagedSparsePage>,
+    /// Storage and evidence summary built alongside the immutable pages.
     report: ChunkPagedSparseStorageReport,
 }
 
@@ -223,7 +227,7 @@ impl ChunkPagedSparseGrid {
         let mut has_lossy = false;
 
         for (address, cell) in grid.iter() {
-            validate_address_in_frame(*address, grid.frame())?;
+            address.validate_in_frame(grid.frame())?;
             if address.depth == grid.frame().depth() {
                 finest_depth_cells += 1;
             } else {
@@ -305,7 +309,7 @@ impl ChunkPagedSparseGrid {
     /// Looks up one exact address, returning exact empty when the page or cell
     /// is absent.
     pub fn get(&self, address: VoxelAddress) -> HypervoxelResult<VoxelCell> {
-        validate_address_in_frame(address, &self.frame)?;
+        address.validate_in_frame(&self.frame)?;
         let chunk = ChunkAddress::containing(address, self.shape);
         Ok(self
             .pages
@@ -496,7 +500,7 @@ impl ChunkPagedSparseGrid {
         &self,
         seed: VoxelAddress,
     ) -> HypervoxelResult<ChunkPagedConnectedComponentReport> {
-        validate_address_in_frame(seed, &self.frame)?;
+        seed.validate_in_frame(&self.frame)?;
         let mut page_hits = 0_usize;
         let mut page_misses = 0_usize;
         let seed_cell = self.get_with_page_probe(seed, &mut page_hits, &mut page_misses)?;
@@ -523,8 +527,9 @@ impl ChunkPagedSparseGrid {
         let mut neighbor_edges = 0_usize;
         let mut cross_page_edges = 0_usize;
         let mut empty_neighbors = 0_usize;
-        let mut has_unknown = false;
-        let mut has_lossy = false;
+        let seed_report = seed_cell.report();
+        let mut has_unknown = seed_report.has_unknown;
+        let mut has_lossy = seed_report.has_lossy;
 
         seen.insert(seed);
         queue.push_back(seed);
@@ -589,7 +594,7 @@ impl ChunkPagedSparseGrid {
         seed: VoxelAddress,
         max_distance: u32,
     ) -> HypervoxelResult<ChunkPagedManhattanBandReport> {
-        validate_address_in_frame(seed, &self.frame)?;
+        seed.validate_in_frame(&self.frame)?;
         let mut page_hits = 0_usize;
         let mut page_misses = 0_usize;
         let seed_cell = self.get_with_page_probe(seed, &mut page_hits, &mut page_misses)?;
@@ -679,13 +684,14 @@ impl ChunkPagedSparseGrid {
         })
     }
 
+    /// Validate the address and count one lookup of its containing page, including the seed probe.
     fn get_with_page_probe(
         &self,
         address: VoxelAddress,
         page_hits: &mut usize,
         page_misses: &mut usize,
     ) -> HypervoxelResult<VoxelCell> {
-        validate_address_in_frame(address, &self.frame)?;
+        address.validate_in_frame(&self.frame)?;
         let chunk = ChunkAddress::containing(address, self.shape);
         if let Some(page) = self.pages.get(&chunk) {
             *page_hits += 1;
@@ -702,6 +708,7 @@ impl ChunkPagedSparseGrid {
 }
 
 impl ChunkPagedSparsePage {
+    /// Create empty ordered maps for the first cell inserted in this chunk.
     fn new(chunk: ChunkAddress) -> Self {
         Self {
             chunk,
@@ -777,16 +784,7 @@ impl ChunkPagedSparsePage {
     }
 }
 
-fn validate_address_in_frame(address: VoxelAddress, frame: &GridFrame) -> HypervoxelResult<()> {
-    if address.depth > frame.depth() {
-        return Err(HypervoxelError::DepthOutsideFrame {
-            depth: address.depth,
-            frame_depth: frame.depth(),
-        });
-    }
-    Ok(())
-}
-
+/// Bound the entire chunk from the metric bounds of its first and last valid cells.
 fn page_aabb(
     chunk: ChunkAddress,
     shape: ChunkShape,
@@ -818,16 +816,24 @@ fn page_aabb(
     })
 }
 
+/// Preserve the three exact frame coordinates when calling the strict AABB predicate.
 fn point3(values: &[hyperreal::Real; 3]) -> hyperlimit::Point3 {
     hyperlimit::Point3::new(values[0].clone(), values[1].clone(), values[2].clone())
 }
 
+/// Result of the integer page-level exclusion test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PageRegionRelation {
+    /// A same-depth axis separates the closed integer ranges.
     Disjoint,
-    Candidate { cross_depth: bool },
+    /// Inspect individual cell addresses before recording region membership.
+    Candidate {
+        /// Different address depths prevented same-level page exclusion.
+        cross_depth: bool,
+    },
 }
 
+/// Compare same-depth integer page bounds, retaining different depths as candidates.
 fn page_relation_to_region(
     chunk: ChunkAddress,
     shape: ChunkShape,

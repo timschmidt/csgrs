@@ -1,3 +1,5 @@
+//! Exact occupancy, sparse query and surface extraction regressions.
+
 use hyperlimit::Aabb3Intersection;
 use hyperreal::{Rational, Real};
 use hypervoxel::{
@@ -9,18 +11,22 @@ use hypervoxel::{
     voxelize_exact_convex_halfspace_set, voxelize_exact_halfspace,
 };
 
+/// Convert a small fixture integer to its exact scalar value.
 fn r(n: i32) -> Real {
     n.into()
 }
 
+/// Construct an exact fixture fraction with positive denominator.
 fn rf(n: i64, d: u64) -> Real {
     Rational::fraction(n, d).unwrap().into()
 }
 
+/// Construct the unit-pitch frame used by these address fixtures.
 fn frame() -> GridFrame {
     GridFrame::unit(2).unwrap()
 }
 
+/// Check inside, outside and boundary accounting for the off-grid box and its occupancy interval.
 #[test]
 fn conservative_cover_preserves_boundary_cells_for_exact_box() {
     let exact_box = ExactBox::new(
@@ -52,6 +58,7 @@ fn conservative_cover_preserves_boundary_cells_for_exact_box() {
     );
 }
 
+/// Reject inverted bounds, zero extent, a zero normal and a convex set without planes.
 #[test]
 fn exact_primitives_reject_degenerate_geometry() {
     let inverted = ExactBox::new([r(2), r(0), r(0)], [r(1), r(1), r(1)]);
@@ -101,6 +108,7 @@ fn exact_primitives_reject_degenerate_geometry() {
     );
 }
 
+/// Count classified cells for a plane and a closed axis-aligned six-plane solid.
 #[test]
 fn exact_halfspace_and_convex_set_classify_without_float_tolerances() {
     let halfspace = ExactHalfSpace::new([r(1), r(0), r(0)], r(2));
@@ -136,6 +144,7 @@ fn exact_halfspace_and_convex_set_classify_without_float_tolerances() {
     assert!(report.exact_topology_ready());
 }
 
+/// Mark overlapping boundary cells unknown and withhold the exact-topology claim.
 #[test]
 fn boundary_as_unknown_keeps_uncertainty_explicit() {
     let exact_box = ExactBox::new(
@@ -162,6 +171,7 @@ fn boundary_as_unknown_keeps_uncertainty_explicit() {
     );
 }
 
+/// Construct an aligned two-cell-wide solid box carrying material region four.
 fn voxelized_box() -> SparseVoxelGrid {
     let exact_box = ExactBox::new([r(1), r(1), r(1)], [r(3), r(3), r(3)]);
     let (grid, _) = voxelize_exact_box(
@@ -174,6 +184,7 @@ fn voxelized_box() -> SparseVoxelGrid {
     grid
 }
 
+/// Check the filled aggregate and distinguish one touching AABB from seven disjoint cells.
 #[test]
 fn grid_queries_use_direct_evidence() {
     let grid = voxelized_box();
@@ -201,6 +212,7 @@ fn grid_queries_use_direct_evidence() {
     );
 }
 
+/// Check extreme lattice corners and the exact half-integer center of a unit cell.
 #[test]
 fn exact_cell_center_and_corners_remain_rational() {
     let bounds = VoxelAddress::new(2, [1, 2, 3])
@@ -212,6 +224,7 @@ fn exact_cell_center_and_corners_remain_rational() {
     assert_eq!(bounds.corners()[7], [r(2), r(3), r(4)]);
 }
 
+/// Trace the solid box through exact faces, greedy patches, preview, OBJ and indexed triangles.
 #[test]
 fn exposed_faces_feed_direct_lossy_and_exact_mesh_paths() {
     let grid = voxelized_box();
@@ -243,6 +256,7 @@ fn exposed_faces_feed_direct_lossy_and_exact_mesh_paths() {
     assert!(extract_exposed_faces(&uncertain).is_err());
 }
 
+/// Check six-neighbor connectivity and the one-step band on the aligned box.
 #[test]
 fn grid_connectivity_stays_in_integer_grid_space() {
     let grid = voxelized_box();
@@ -261,6 +275,7 @@ fn grid_connectivity_stays_in_integer_grid_space() {
     assert_eq!(band.distances[&seed], 0);
 }
 
+/// Verify writing an empty cell removes explicit storage.
 #[test]
 fn sparse_empty_cells_are_absent() {
     let mut grid = SparseVoxelGrid::new(frame());
@@ -273,4 +288,131 @@ fn sparse_empty_cells_are_absent() {
     assert_eq!(grid.len(), 1);
     grid.set(address, VoxelCell::empty()).unwrap();
     assert!(grid.is_empty());
+}
+
+/// Two cubes can have two incident faces per edge while their shared vertex
+/// has two disjoint neighborhoods. Separated components remain valid.
+#[test]
+fn surface_mesh_requires_one_face_cycle_per_vertex() {
+    let mut grid = SparseVoxelGrid::new(frame());
+    let origin = VoxelAddress::new(2, [0; 3]).unwrap();
+    let material = VoxelCell::material(MaterialRegionId(1));
+    grid.set(origin, material).unwrap();
+    let other = VoxelAddress::new(2, [2; 3]).unwrap();
+    grid.set(other, material).unwrap();
+    let separated = hypervoxel::sparse_exact_surface_triangle_mesh(&grid).unwrap();
+    assert_eq!(
+        (separated.vertices.len(), separated.triangles.len()),
+        (16, 24)
+    );
+    grid.set(other, VoxelCell::empty()).unwrap();
+    grid.set(VoxelAddress::new(2, [1; 3]).unwrap(), material)
+        .unwrap();
+    assert!(matches!(
+        hypervoxel::sparse_exact_surface_triangle_mesh(&grid),
+        Err(hypervoxel::HypervoxelError::InvalidSourceGeometry { .. })
+    ));
+}
+
+/// Check the cross product of each indexed triangle against its source side.
+/// Unit cube corners also have an exactly representable binary64 preview.
+#[test]
+fn triangle_winding_agrees_with_each_source_face() {
+    let mut grid = SparseVoxelGrid::new(GridFrame::unit(1).unwrap());
+    grid.set(
+        VoxelAddress::new(1, [0; 3]).unwrap(),
+        VoxelCell::material(MaterialRegionId(1)),
+    )
+    .unwrap();
+    let faces = extract_exposed_faces(&grid).unwrap();
+    let exact = exact_voxel_surface_triangle_mesh_from_faces(&faces).unwrap();
+    let preview = lossy_quad_mesh_from_faces(&faces).unwrap();
+    assert_eq!(exact.triangles.len(), 12);
+    assert_eq!(preview.triangles.len(), 12);
+    for (i, triangle) in exact.triangles.iter().enumerate() {
+        let [a, b, c] = triangle
+            .vertices
+            .map(|index| exact.vertices[index as usize].xyz.map(|x| x as i64));
+        let normal = triangle.source_face.side.integer_normal().map(i64::from);
+        for (axis, expected) in normal.into_iter().enumerate() {
+            let u = (axis + 1) % 3;
+            let v = (axis + 2) % 3;
+            assert_eq!(
+                (b[u] - a[u]) * (c[v] - a[v]) - (c[u] - a[u]) * (b[v] - a[v]),
+                expected
+            );
+        }
+        let preview_points = preview.triangles[i].map(|v| preview.vertices[v as usize]);
+        assert_eq!(preview_points, [a, b, c].map(|p| p.map(|n| n as f64)));
+    }
+}
+
+/// A hollow 3-by-3-by-3 block has two closed boundary components. Cavity
+/// faces point into the empty center. Both sets retain their source keys.
+#[test]
+fn cavity_faces_survive_manifold_validation_and_storage_replay() {
+    let mut grid = SparseVoxelGrid::new(frame());
+    let cell = VoxelCell::material(MaterialRegionId(1));
+    for x in 0..3 {
+        for y in 0..3 {
+            for z in 0..3 {
+                if [x, y, z] != [1; 3] {
+                    grid.set(VoxelAddress::new(2, [x, y, z]).unwrap(), cell)
+                        .unwrap();
+                }
+            }
+        }
+    }
+    let mut mesh = hypervoxel::sparse_exact_surface_triangle_mesh(&grid).unwrap();
+    let mut cavity_faces = std::collections::BTreeSet::new();
+    for triangle in &mesh.triangles {
+        let source = triangle.source_face;
+        let inward = source.side.integer_normal();
+        if (0..3).all(|i| source.address.xyz[i] as i64 + i64::from(inward[i]) == 1) {
+            cavity_faces.insert(source);
+        }
+    }
+    assert_eq!(cavity_faces.len(), 6);
+    assert_eq!(mesh.triangles.len(), 2 * (54 + 6));
+    let svo = hypervoxel::SvoVoxelGrid::from_sparse_grid(&grid).unwrap();
+    assert_eq!(
+        hypervoxel::svo_exact_surface_triangle_mesh(&svo).unwrap(),
+        mesh
+    );
+    let paged = hypervoxel::ChunkPagedSparseGrid::from_sparse_grid(
+        &grid,
+        hypervoxel::ChunkShape::new(1).unwrap(),
+    )
+    .unwrap();
+    let mut paged_mesh = hypervoxel::chunk_paged_exact_surface_triangle_mesh(&paged).unwrap();
+    // Page iteration groups faces by chunk. Compare every oriented triangle and
+    // its provenance in a common face order, retaining the original vertex indices.
+    for output in [&mut mesh, &mut paged_mesh] {
+        output.triangles.sort_by_key(|t| (t.source_face, t.split));
+    }
+    assert_eq!(paged_mesh, mesh);
+}
+
+/// An oppositely owned face on the same plane preserves all undirected
+/// edge counts but reverses the oriented boundary along four edges.
+#[test]
+fn surface_mesh_rejects_a_reversed_boundary_face() {
+    let mut grid = SparseVoxelGrid::new(frame());
+    grid.set(
+        VoxelAddress::new(2, [0; 3]).unwrap(),
+        VoxelCell::material(MaterialRegionId(1)),
+    )
+    .unwrap();
+    let mut faces = extract_exposed_faces(&grid).unwrap();
+    let face = faces
+        .iter_mut()
+        .find(|f| f.side == hypervoxel::VoxelFaceSide::XPos)
+        .unwrap();
+    face.address = VoxelAddress::new(2, [1, 0, 0]).unwrap();
+    face.side = hypervoxel::VoxelFaceSide::XNeg;
+    face.cell_bounds = face.address.bounds(grid.frame()).unwrap();
+    assert!(matches!(
+        exact_voxel_surface_triangle_mesh_from_faces(&faces),
+        Err(HypervoxelError::InvalidSourceGeometry { .. })
+    ));
 }

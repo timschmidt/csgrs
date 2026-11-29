@@ -1,11 +1,8 @@
 //! Integer-grid segment and sweep queries.
 //!
-//! This path API is deliberately address-space based. It traces an exact
-//! integer segment through voxel addresses and reports the cells encountered,
-//! keeping the combinatorial path separate from any later metric or controller
-//! interpolation. Incremental stepping is a three-dimensional Bresenham-style
-//! traversal: grid decisions remain integer/exact until a lossy adapter is
-//! explicitly selected.
+//! Segment queries sample a line between voxel addresses at uniform steps
+//! along its longest axis. They report rounded addresses, so a geometric line
+//! can cross additional cells between samples. Axis rays visit adjacent cells.
 
 use crate::{
     HypervoxelError, HypervoxelResult, SparseVoxelGrid, VoxelAddress, VoxelAggregateFacts,
@@ -49,7 +46,7 @@ pub struct AddressRay {
     pub axis: usize,
     /// Direction, either `1` or `-1`.
     pub direction: i8,
-    /// Maximum number of cells to visit.
+    /// Maximum number of moves after the start. A zero limit still visits the start.
     pub max_steps: u64,
 }
 
@@ -66,16 +63,15 @@ pub struct AddressRayTrace {
     pub stopped_at_step_limit: bool,
     /// Whether the trace is exact address-space evidence.
     ///
-    /// This is a grid-combinatorial fact, not continuous ray casting. The
-    /// Bresenham-style traversal operates entirely on voxel addresses.
+    /// Each move changes one integer coordinate by one.
     pub exact_address_trace_ready: bool,
 }
 
-/// Traces a deterministic integer-grid segment between two addresses.
-///
-/// This is a conservative path fixture, not a replacement for exact metric
-/// ray/solid kernels. It is useful for tool-access, process-grid,
-/// and regression tests that already live in voxel address space.
+/// Sample a segment between valid addresses at the same depth, including both endpoints.
+/// Allocate one address per unit of maximum coordinate displacement plus the start.
+/// Round each interpolated displacement to the nearest integer, with ties away
+/// from zero relative to the start. Reversing a segment can change the samples at ties.
+/// A point segment yields one address. Mismatched depths or invalid endpoints return an error.
 pub fn trace_address_segment(
     start: VoxelAddress,
     end: VoxelAddress,
@@ -86,6 +82,9 @@ pub fn trace_address_segment(
             right: end.depth,
         });
     }
+
+    VoxelAddress::new(start.depth, start.xyz)?;
+    VoxelAddress::new(end.depth, end.xyz)?;
 
     let delta = [
         end.xyz[0] as i128 - start.xyz[0] as i128,
@@ -119,7 +118,8 @@ pub fn trace_address_segment(
     })
 }
 
-/// Sweeps through explicitly stored sparse cells along an address-space segment.
+/// Read each sampled address in order and aggregate the returned cells.
+/// Absent entries supply the sparse grid’s empty value. Propagate trace and grid errors.
 pub fn sweep_address_segment(
     grid: &SparseVoxelGrid,
     start: VoxelAddress,
@@ -194,6 +194,8 @@ pub fn trace_address_ray(ray: AddressRay) -> HypervoxelResult<AddressRayTrace> {
     })
 }
 
+/// Round the signed displacement at `step / steps` and add it to the starting coordinate.
+/// The caller supplies a positive step count. Products and output conversion are checked.
 fn rounded_step(start: u64, delta: i128, step: u64, steps: u64) -> HypervoxelResult<u64> {
     let numerator = delta
         .checked_mul(step as i128)
