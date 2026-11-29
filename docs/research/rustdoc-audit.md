@@ -31553,9 +31553,10 @@ that set. Each execution uses the path Cargo returned. The regression
 exercises a relative target directory containing a space, a required
 feature, distinct target and source names, a library example, nested atlas
 source, scratch output and an intentionally missing report. ShellCheck,
-Bash syntax and the real-Cargo fixture passed. The root package built all
-fourteen declared binaries and its actual atlas emitted the expected empty
-report in scratch. The staged inventory contained 4,559 paths, 2,976 Rust
+Bash syntax and the real-Cargo fixture passed. All fourteen declared root example binaries built and
+passed through the normal runner, including the Boolean, convex-hull,
+Minkowski, export and README rendering examples. The atlas emitted the
+expected empty report. The runner removed the example scratch directory. The staged inventory contained 4,559 paths, 2,976 Rust
 files and 76 Cargo manifests. Fifty-four incoming whole-file reviews remain.
 
 ## Next work
