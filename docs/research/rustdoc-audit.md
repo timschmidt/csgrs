@@ -32064,6 +32064,45 @@ dogleg and BFGS under the 64-step allowance. These outcomes do not establish
 a speed comparison. Only this operation of the Hypersolve atlas was audited
 here. Thirty-one incoming whole-file reviews remain.
 
+## Hypergraphics camera and performance atlas
+
+Reviewed all of `crates/hypergraphics/src/camera.rs` and
+`crates/hypergraphics/examples/perf_atlas.rs` against base `fd841afde`.
+The camera owns the binary64 projection boundary. A ground pick starts at the
+unprojected near point and continues through the far point. On the old revision,
+a translated identity matrix returned the origin for a ray pointing away from
+the ground. The public regression exercises a miss behind the near point and
+hits at the near point, between the clip planes, and beyond the far point.
+Private docs cover the inverse conditioning threshold, near-parallel guard,
+homogeneous division, viewport validation and the renderer-only matrix layout.
+
+Checked every atlas callback from fixture construction through returned value
+and deferred shape measurement (P9, P37). The old unit cube counted ten
+front-facing triangles with an eye above just one face. The corrected fixture
+scales its eye with the edge length and checks the sign convention of the
+oriented determinant. Another witness rejects reversed and coplanar results at
+the smallest near-plane gap. Top-down and grazing views now exercise normal
+incidence and a visible horizon. Square-hole magnitudes include the outer four
+vertices and still reach 1,024 holes. The old 4,096-vertex convex fixture has
+both right turns and collinear triples after rounding. It remains a separate
+atlas input alongside the corrected strictly convex fixture. Integer
+determinants check both rings. Export and grid rows retain their buffers,
+and triangulated surfaces and flattened regions retain their certainty and
+subdivision records through measurement.
+
+Native all-feature validation passed 32 library tests, three integration tests
+and seven atlas tests. Renderer-only validation passed 14 tests. Private HTML
+built with warnings denied in both library configurations and for the exact
+atlas. The nightly private/hidden inventory contains docs for all 44 named
+atlas items, all 57 authored camera items with exact geometry, and all 28
+renderer-only camera items. The remaining named camera entries are derived
+`clone`, `fmt` and `eq` implementations. The library compiled for
+`wasm32-unknown-unknown` with both feature selections. Crate formatting and
+all-feature all-target Clippy passed. The filtered debug resource sweep recorded
+51 certified orientations across three coordinate frames and distances from
+1 through 2^-256. This run covers the near-plane operation only. Thirty
+incoming whole-file reviews remain.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

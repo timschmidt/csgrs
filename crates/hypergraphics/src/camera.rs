@@ -15,9 +15,13 @@ use crate::error::{Error, Result};
 /// Rectangular render viewport in screen coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
+    /// Left screen edge in pixels.
     min_x: f64,
+    /// Top screen edge in pixels.
     min_y: f64,
+    /// Positive horizontal span in pixels.
     width: f64,
+    /// Positive vertical span in pixels.
     height: f64,
 }
 
@@ -34,6 +38,7 @@ impl Viewport {
         Ok(viewport)
     }
 
+    /// Reject nonfinite bounds, nonpositive extents and unrepresentable aspect ratios.
     fn validate(self) -> Result<()> {
         for (value, name) in [
             (self.min_x, "min_x"),
@@ -105,7 +110,9 @@ impl Viewport {
 /// Finite 2D screen point using the viewport's top-left, Y-down convention.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScreenPoint {
+    /// Horizontal screen coordinate increasing to the right.
     x: f64,
+    /// Vertical screen coordinate increasing downward.
     y: f64,
 }
 
@@ -138,6 +145,7 @@ impl ScreenPoint {
 /// decision.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ApproxPoint3 {
+    /// Finite XYZ values after display-space arithmetic.
     coordinates: [f64; 3],
 }
 
@@ -161,8 +169,10 @@ impl ApproxPoint3 {
 /// `f64` render projection matrix.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Projection64 {
+    /// Finite column-major transform used for homogeneous projection and inverse picking.
     #[cfg(feature = "exact")]
     matrix: Matrix4<f64>,
+    /// Column-major uniform values retained in renderer-only builds.
     #[cfg(not(feature = "exact"))]
     matrix: [f64; 16],
 }
@@ -254,6 +264,7 @@ pub struct ExactCamera {
 
 #[cfg(feature = "exact")]
 impl Default for ExactCamera {
+    /// Create an orbit camera tilted −55° at distance 12 from the origin, with a 60° vertical field of view.
     fn default() -> Self {
         Self {
             yaw: Real::zero(),
@@ -276,7 +287,7 @@ impl ExactCamera {
         self.pitch = self.pitch.clone() + pitch_delta;
     }
 
-    /// Apply a multiplicative zoom factor under an explicit predicate policy.
+    /// Divide the camera distance by a factor classified as positive under the supplied policy. A factor above one zooms in.
     pub fn zoom_by(&mut self, factor: Real, policy: PredicatePolicy) -> Result<()> {
         if decide_ordering(&factor, &Real::zero(), "camera zoom factor", policy)?
             != Ordering::Greater
@@ -289,7 +300,7 @@ impl ExactCamera {
         Ok(())
     }
 
-    /// Reset to the default tilted top-down orientation.
+    /// Restore zero yaw and roll, −55° pitch and the origin target, preserving zoom and clipping.
     pub fn reset_top_down(&mut self) {
         self.yaw = Real::zero();
         self.pitch = degrees(-55);
@@ -297,7 +308,9 @@ impl ExactCamera {
         self.target = Point3::origin();
     }
 
-    /// Build a lossy f64 view-projection matrix under an explicit predicate policy.
+    /// Lower the validated camera to a finite perspective view-projection matrix.
+    /// Domain comparisons use the supplied policy. Lowering also checks that the
+    /// field of view, aspect and clipping distances remain usable in binary64.
     pub fn projection64(
         &self,
         viewport: Viewport,
@@ -340,7 +353,10 @@ impl ExactCamera {
     }
 }
 
-/// Project a hyperreal world point through an f64 projection matrix.
+/// Lower a world point and map it to Y-down screen coordinates.
+/// A nonpositive homogeneous W returns `None`. Points outside the viewport or
+/// clip-depth interval can yield screen coordinates. Unrepresentable coordinates
+/// and nonfinite arithmetic return a projection error.
 #[cfg(feature = "exact")]
 pub fn project_point(
     projection: &Projection64,
@@ -380,7 +396,8 @@ pub fn project_point(
 /// [`ApproxPoint3`] is presentation-space evidence, not exact geometry. Returns
 /// `None` when the matrix is singular or ill-conditioned, its homogeneous
 /// points are unstable, or the ray is parallel to the plane at numerical
-/// precision.
+/// precision. A hit behind the near point also returns `None`. The ray extends
+/// beyond the far point. Nonfinite intermediate coordinates return an error.
 #[cfg(feature = "exact")]
 pub fn unproject_to_z0(
     projection: &Projection64,
@@ -434,14 +451,17 @@ pub fn unproject_to_z0(
     ray_intersection_with_z0(near, far)
 }
 
+/// Scale floating-point conditioning and near-parallel guards by this many machine epsilons.
 #[cfg(feature = "exact")]
 const NUMERICAL_TOLERANCE_FACTOR: f64 = 64.0;
 
+/// Scale the display-space stability threshold to the magnitude of the operands.
 #[cfg(feature = "exact")]
 fn numerical_tolerance(scale: f64) -> f64 {
     NUMERICAL_TOLERANCE_FACTOR * f64::EPSILON * scale
 }
 
+/// Bound loss from inversion using the product of the two matrix infinity norms.
 #[cfg(feature = "exact")]
 fn inverse_is_well_conditioned(matrix: &Matrix4<f64>, inverse: &Matrix4<f64>) -> bool {
     let infinity_norm = |value: &Matrix4<f64>| {
@@ -454,6 +474,7 @@ fn inverse_is_well_conditioned(matrix: &Matrix4<f64>, inverse: &Matrix4<f64>) ->
         && condition_estimate * NUMERICAL_TOLERANCE_FACTOR * f64::EPSILON < 1.0
 }
 
+/// Intersect the forward ray starting at the near point with the XY plane in binary64.
 #[cfg(feature = "exact")]
 fn ray_intersection_with_z0(near: [f64; 3], far: [f64; 3]) -> Result<Option<ApproxPoint3>> {
     let direction = [far[0] - near[0], far[1] - near[1], far[2] - near[2]];
@@ -468,6 +489,10 @@ fn ray_intersection_with_z0(near: [f64; 3], far: [f64; 3]) -> Result<Option<Appr
     if direction_scale == 0.0 || direction[2].abs() <= numerical_tolerance(direction_scale) {
         return Ok(None);
     }
+    // Check before division so a tiny negative parameter cannot underflow to -0.0.
+    if near[2] != 0.0 && near[2].is_sign_positive() == direction[2].is_sign_positive() {
+        return Ok(None);
+    }
     let t = -near[2] / direction[2];
     ApproxPoint3::new([near[0] + direction[0] * t, near[1] + direction[1] * t, 0.0])
         .map(Some)
@@ -476,11 +501,13 @@ fn ray_intersection_with_z0(near: [f64; 3], far: [f64; 3]) -> Result<Option<Appr
         })
 }
 
+/// Convert an integer camera angle in degrees to exact radians using symbolic π.
 #[cfg(feature = "exact")]
 fn degrees(value: i32) -> Real {
     (Real::from(value) * Real::pi() / Real::from(180)).expect("180 is a known nonzero divisor")
 }
 
+/// Lower an exact camera scalar to finite binary64 or identify the failing parameter.
 #[cfg(feature = "exact")]
 fn real_to_f64(value: &Real, name: &'static str) -> Result<f64> {
     value
@@ -489,6 +516,7 @@ fn real_to_f64(value: &Real, name: &'static str) -> Result<f64> {
         .ok_or(Error::NonFiniteProjection { value: name })
 }
 
+/// Decide strict positivity, field of view below π, and near/far order under the supplied policy.
 #[cfg(feature = "exact")]
 fn validate_camera_domain(camera: &ExactCamera, policy: PredicatePolicy) -> Result<()> {
     let zero = Real::zero();
@@ -510,6 +538,7 @@ fn validate_camera_domain(camera: &ExactCamera, policy: PredicatePolicy) -> Resu
     Ok(())
 }
 
+/// Reject rounded perspective parameters too close to singularities for the display matrix.
 #[cfg(feature = "exact")]
 fn validate_lowered_camera_domain(
     aspect: f64,
@@ -536,12 +565,14 @@ fn validate_lowered_camera_domain(
     Ok(())
 }
 
+/// Require both an absolute and a scale-relative binary64 gap between clipping distances.
 #[cfg(feature = "exact")]
 fn primitive_values_distinct(left: f64, right: f64) -> bool {
     let difference = (left - right).abs();
     difference > f64::EPSILON && difference > f64::EPSILON * left.abs().max(right.abs())
 }
 
+/// Extract the selected policy’s order or retain its unresolved stage and refinement request.
 #[cfg(feature = "exact")]
 fn decide_ordering(
     left: &Real,
@@ -559,11 +590,13 @@ fn decide_ordering(
     }
 }
 
+/// Check validation, matrix layout and the approximate forward and inverse display maps.
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[cfg(feature = "exact")]
+    /// The nominal target projects to finite screen coordinates.
     #[test]
     fn default_camera_projects_origin() {
         let camera = ExactCamera::default();
@@ -576,6 +609,7 @@ mod tests {
         assert!(screen.y().is_finite());
     }
 
+    /// Reject nonpositive extents, overflowing bounds and overflowing aspect ratios.
     #[test]
     fn viewport_rejects_invalid_projection_domains() {
         assert!(matches!(
@@ -599,6 +633,7 @@ mod tests {
     }
 
     #[cfg(feature = "exact")]
+    /// Reject a zero near distance and a field of view equal to π.
     #[test]
     fn camera_rejects_invalid_projection_domains() {
         let viewport = Viewport::new(0.0, 0.0, 800.0, 600.0).unwrap();
@@ -622,6 +657,7 @@ mod tests {
     }
 
     #[cfg(feature = "exact")]
+    /// Check the default strict projection and reject zero or negative zoom factors.
     #[test]
     fn camera_domain_checks_use_requested_predicate_policy() {
         let viewport = Viewport::new(0.0, 0.0, 800.0, 600.0).unwrap();
@@ -645,6 +681,7 @@ mod tests {
     }
 
     #[cfg(feature = "exact")]
+    /// Reject degenerate aspect ratios and clipping planes that coalesce during lowering.
     #[test]
     fn projection_lowering_rejects_unstable_domains_without_panicking() {
         let tiny_aspect = Viewport::new(0.0, 0.0, f64::MIN_POSITIVE, 1.0).unwrap();
@@ -686,6 +723,7 @@ mod tests {
         ));
     }
 
+    /// Identify the failed boundary when a screen or world coordinate is nonfinite.
     #[test]
     fn checked_screen_and_approximate_points_reject_non_finite_values() {
         assert!(matches!(
@@ -703,6 +741,7 @@ mod tests {
     }
 
     #[cfg(feature = "exact")]
+    /// Pick the projected origin to display precision through a translated viewport.
     #[test]
     fn project_unproject_round_trip_retains_approximate_provenance() {
         let camera = ExactCamera::default();
@@ -724,7 +763,22 @@ mod tests {
         assert_eq!(world[2], 0.0);
     }
 
+    /// A picking ray starts on the near plane and continues through and beyond the far point.
     #[cfg(feature = "exact")]
+    #[test]
+    fn ground_pick_respects_forward_ray_domain() {
+        let view = Viewport::new(0.0, 0.0, 2.0, 2.0).unwrap();
+        for (translation, hits) in [(-2.0, false), (-1.0, true), (0.0, true), (3.0, true)] {
+            let mut matrix = Matrix4::identity();
+            matrix[(2, 3)] = translation;
+            let projection = Projection64::new(matrix).unwrap();
+            let hit = unproject_to_z0(&projection, view, view.center()).unwrap();
+            assert_eq!(hit.map(|point| point.to_array()), hits.then_some([0.0; 3]));
+        }
+    }
+
+    #[cfg(feature = "exact")]
+    /// Reject a poorly separated ray direction and a numerically unstable matrix inverse.
     #[test]
     fn approximate_unprojection_rejects_nearly_parallel_rays() {
         assert_eq!(
@@ -739,6 +793,7 @@ mod tests {
     }
 
     #[cfg(feature = "exact")]
+    /// Reject a nonfinite nalgebra matrix before it reaches the renderer.
     #[test]
     fn projection_rejects_non_finite_matrix() {
         let mut matrix = Matrix4::identity();
@@ -751,6 +806,7 @@ mod tests {
         ));
     }
 
+    /// Distinct entries retain column-major order through widening and uniform export.
     #[test]
     fn projection_accepts_external_column_major_f32_matrix() {
         let values = [
@@ -760,6 +816,7 @@ mod tests {
         assert_eq!(projection.to_f32_array().unwrap(), values);
     }
 
+    /// A single NaN invalidates the externally supplied uniform matrix.
     #[test]
     fn projection_rejects_non_finite_external_matrix() {
         let mut values = [0.0; 16];

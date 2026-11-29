@@ -1,6 +1,6 @@
 //! Performance atlas for Hypergraphics: the exact-to-`f64` render boundary,
-//! camera projection and picking, exact backface orientation, and exact
-//! tessellation of polygons, curves, regions and grids for display.
+//! camera projection and picking, exact backface orientation, and
+//! triangulation and certified chord approximations for display.
 //!
 //! Covers vertex export (`to_render_vertices64`, `to_xyz_rgb_f64`), Hypermesh
 //! import, point projection, the per-frame projection matrix after many exact
@@ -17,12 +17,13 @@
 //! The OpenGL backend needs a GPU context and is not timed.
 //!
 //! With `--resources`, results report `nodes` as their element count
-//! (vertices, triangles, segments, hits), `depth` as the deepest exact
-//! coordinate expression and `bits` as the largest stored rational.
+//! (vertices, packed scalars, chords, projectable points, hits or front-facing triangles).
+//! The frame sweep measures the source yaw, pitch and zoom expression graphs.
+//! Exact mesh coordinates also contribute maximum expression depth and stored scalar payload width.
 //!
 //! Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hypergraphics --all-features --example perf_atlas -- --out atlas.json [--quick] [--resources]`.
-use std::f64::consts::TAU;
+use std::{f64::consts::TAU, sync::Arc};
 
 use hypercurve::{
     BezierFlatteningOptions, CubicBezier2, Curve2, CurveGeometry2, CurvePath2, CurveRegion2,
@@ -30,8 +31,8 @@ use hypercurve::{
 };
 use hypergraphics::camera::{project_point, unproject_to_z0};
 use hypergraphics::{
-    CertifiedCurveLineMesh, Color3, ExactCamera, ExactMesh, ExactVertex, Point2, Point3,
-    PredicatePolicy, Primitive, Rational, Real, ScreenPoint, TriangleOrientation,
+    Certainty, CertifiedCurveLineMesh, Color3, ExactCamera, ExactMesh, ExactVertex, Point2, Point3,
+    PredicatePolicy, Primitive, Projection64, Rational, Real, ScreenPoint, TriangleOrientation,
     TriangulationContext, Viewport, curve_line_mesh, curve_path_line_mesh, curve_region_line_mesh,
     grid_mesh, polygon_surface_mesh, triangle_mesh,
 };
@@ -42,22 +43,28 @@ use perf_atlas::{Atlas, Checked, Outcome, Rng, Shape, Shaped, powers_of_two};
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// Require a certified geometric decision wherever the display adapter consumes a predicate.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
 
+/// Labels for the four random XYZ generators used by export and projection.
 const COORDINATE_KINDS: [&str; 4] = ["integer", "binary64", "rational", "irrational (+√2)"];
 
+/// Embed a signed fixture integer exactly.
 fn int(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Build a rational fixture value from an integer numerator and a nonzero denominator.
 fn frac(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Import the exact binary value of a finite display-space fixture coordinate.
 fn dyadic(value: f64) -> Real {
     Real::try_from(value).expect("finite input")
 }
 
+/// Take the principal real square root of a nonnegative fixture integer.
 fn sqrt(value: i64) -> Real {
     int(value).sqrt().expect("nonnegative radicand")
 }
@@ -87,6 +94,7 @@ fn coordinate(kind: &str, value: f64, rng: &mut Rng) -> Real {
     }
 }
 
+/// Draw three independent coordinates near uniform samples in [−100, 100).
 fn point(kind: &str, rng: &mut Rng) -> Point3 {
     let mut c = || {
         let value = rng.unit() * 200.0 - 100.0;
@@ -96,10 +104,12 @@ fn point(kind: &str, rng: &mut Rng) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Return the fixed finite RGB triple shared by the mesh fixtures.
 fn color() -> Color3 {
     Color3::new(0.2, 0.4, 0.8).expect("finite colour")
 }
 
+/// Generate exactly n independent vertices. Export also visits incomplete triangle tails.
 fn vertices(kind: &str, n: usize, rng: &mut Rng) -> ExactMesh {
     ExactMesh::new(
         Primitive::Triangles,
@@ -109,13 +119,15 @@ fn vertices(kind: &str, n: usize, rng: &mut Rng) -> ExactMesh {
     )
 }
 
+/// Use a 1920 by 1080 Y-down display with its origin at the top left.
 fn viewport() -> Viewport {
     Viewport::new(0.0, 0.0, 1920.0, 1080.0).expect("finite viewport")
 }
 
 // ------------------------------------------------------------------ shapes
 
-/// Sum graph nodes over the selected exact values and retain maximum depth and width.
+/// Sum per-coordinate graph sizes and take maximum depth and payload width.
+/// Any walk truncated at 2^20 nodes suppresses the shape.
 fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<Shape> {
     perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Sum)
 }
@@ -146,6 +158,7 @@ fn line_mesh_shape(result: &Checked<CertifiedCurveLineMesh>) -> Option<Shape> {
     })
 }
 
+/// Record the successful count, including zero. Failed passes have no element count.
 fn count_shape(result: &Checked<usize>) -> Option<Shape> {
     Some(Shape {
         nodes: *result.as_ref().ok()? as u64,
@@ -153,20 +166,39 @@ fn count_shape(result: &Checked<usize>) -> Option<Shape> {
     })
 }
 
+/// Keep the exported allocation live through resource measurement and count its elements.
+fn exported<T>(result: hypergraphics::Result<Vec<T>>) -> Shaped<hypergraphics::Result<Vec<T>>> {
+    Shaped::new(result, |result| {
+        Some(Shape {
+            nodes: result.as_ref().ok()?.len() as u64,
+            ..Shape::default()
+        })
+    })
+}
+
 /// A lowered camera with the exact state it was lowered from.
 struct Frame {
-    shown: Checked<()>,
-    camera: ExactCamera,
+    /// Lowered display matrix or the camera validation error.
+    projection: hypergraphics::Result<Projection64>,
+    /// Shared source state for deferred expression measurements.
+    camera: Arc<ExactCamera>,
 }
 
 impl Outcome for Frame {
+    /// Report whether the validated finite matrix was produced.
     fn succeeded(&self) -> bool {
-        self.shown.is_ok()
+        self.projection.is_ok()
     }
+    /// Preserve the lowering error in the atlas row.
     fn reason(&self) -> Option<String> {
-        self.shown.as_ref().err().cloned()
+        self.projection
+            .as_ref()
+            .err()
+            .map(|error| format!("{error:?}"))
     }
+    /// Measure the three changing exact parameters after a successful lowering.
     fn shape(&self) -> Option<Shape> {
+        self.projection.as_ref().ok()?;
         let c = &self.camera;
         reals_shape([&c.yaw, &c.pitch, &c.zoom])
     }
@@ -175,14 +207,14 @@ impl Outcome for Frame {
 // ----------------------------------------------------------------- meshes
 
 /// A closed cube surface with `k` x `k` quads per face, as an exact
-/// triangle mesh in one coordinate representation.
-fn cube_mesh(kind: &str, k: usize) -> ExactMesh {
+/// triangle mesh together with its exact edge length.
+fn cube_mesh(kind: &str, k: usize) -> (ExactMesh, Real) {
     let k = k.max(1) as i64;
     let scale = sqrt(2);
     let at = |i: i64| -> Real {
         match kind {
             "rational" => frac(i, k as u64),
-            "irrational (+√2)" => int(i) * scale.clone(),
+            "irrational (×√2)" => int(i) * scale.clone(),
             "binary64" => dyadic(i as f64 * 0.1),
             _ => int(i),
         }
@@ -211,7 +243,7 @@ fn cube_mesh(kind: &str, k: usize) -> ExactMesh {
             }
         }
     }
-    ExactMesh::new(Primitive::Triangles, out)
+    (ExactMesh::new(Primitive::Triangles, out), at(k))
 }
 
 /// `n` triangles in the planes z = 0 or x = 0: an eye on both planes is
@@ -230,6 +262,7 @@ fn coplanar_mesh(n: usize) -> ExactMesh {
     ExactMesh::new(Primitive::Triangles, out)
 }
 
+/// Place the eye three edge lengths above the cube base, or on both test planes.
 fn orientation_input(kind: &str, triangles: usize) -> (ExactMesh, Point3) {
     let k = ((triangles as f64 / 12.0).sqrt().round() as usize).max(1);
     match kind {
@@ -237,13 +270,15 @@ fn orientation_input(kind: &str, triangles: usize) -> (ExactMesh, Point3) {
             coplanar_mesh(triangles),
             Point3::new(Real::zero(), int(-5), Real::zero()),
         ),
-        _ => (
-            cube_mesh(kind, k),
-            Point3::new(frac(1, 2), frac(1, 2), int(3)),
-        ),
+        _ => {
+            let (mesh, edge) = cube_mesh(kind, k);
+            let middle = edge.clone() * frac(1, 2);
+            (mesh, Point3::new(middle.clone(), middle, int(3) * edge))
+        }
     }
 }
 
+/// Count triangles whose outward normal points toward the eye. With orient3(a,b,c,eye) those have negative sign.
 fn orient_all(mesh: &ExactMesh, eye: &Point3) -> Checked<usize> {
     let mut facing = 0;
     for t in 0..mesh.triangle_count() {
@@ -251,24 +286,42 @@ fn orient_all(mesh: &ExactMesh, eye: &Point3) -> Checked<usize> {
             .triangle_orientation_against(t, eye, STRICT)
             .map_err(|e| format!("{e:?}"))?
         {
-            TriangleOrientation::Positive(_) => facing += 1,
-            TriangleOrientation::Negative(_) | TriangleOrientation::Coplanar(_) => {}
+            TriangleOrientation::Negative(Certainty::Exact | Certainty::Filtered) => facing += 1,
+            TriangleOrientation::Positive(Certainty::Exact | Certainty::Filtered)
+            | TriangleOrientation::Coplanar(Certainty::Exact | Certainty::Filtered) => {}
             other => return Err(format!("{other:?}")),
         }
     }
     Ok(facing)
 }
 
+/// For a counter-clockwise XY triangle, an eye above its plane must certify a negative determinant.
+fn check_eye_above(mesh: &ExactMesh, eye: &Point3) -> Checked<()> {
+    match mesh.triangle_orientation_against(0, eye, STRICT) {
+        Ok(TriangleOrientation::Negative(Certainty::Exact | Certainty::Filtered)) => Ok(()),
+        other => Err(format!(
+            "expected certified negative orientation, got {other:?}"
+        )),
+    }
+}
+
 // ------------------------------------------------------------ tessellation
 
-/// A counter-clockwise integer polygon of `n` vertices and its hole starts.
+/// Build integer fixtures with at least four vertices. Ring coordinates are rounded
+/// onto a lattice. Square-hole inputs count all vertices and need a multiple of
+/// four starting at eight. Hole starts index the clockwise inner rings.
 fn polygon(kind: &str, n: usize, rng: &mut Rng) -> (Vec<Point2>, Vec<usize>) {
     let n = n.max(4);
-    let frame = 1i64 << 20;
+    // At fixed radius, lattice rounding can reverse the shortest turns as n grows.
+    let frame = if kind == "convex" {
+        (1i64 << 20).max((n as i64).pow(2) / 4)
+    } else {
+        1i64 << 20
+    };
     let c = frame / 2;
     let p = |x: i64, y: i64| Point2::new(int(x), int(y));
     match kind {
-        "convex" | "star" => {
+        "convex" | "star" | "rounded ring with reflex vertices" => {
             let points = (0..n)
                 .map(|i| {
                     let theta = TAU * i as f64 / n as f64;
@@ -296,8 +349,9 @@ fn polygon(kind: &str, n: usize, rng: &mut Rng) -> (Vec<Point2>, Vec<usize>) {
             (out, Vec::new())
         }
         _ => {
-            // A square with n / 4 clockwise square holes on a grid.
-            let holes = (n / 4).max(1);
+            // A square with (n - 4) / 4 clockwise square holes on a grid.
+            assert!(n >= 8 && n.is_multiple_of(4));
+            let holes = (n - 4) / 4;
             let g = (holes as f64).sqrt().ceil() as i64;
             let cell = frame / g;
             let mut out = vec![p(0, 0), p(frame, 0), p(frame, frame), p(0, frame)];
@@ -318,6 +372,7 @@ fn polygon(kind: &str, n: usize, rng: &mut Rng) -> (Vec<Point2>, Vec<usize>) {
     }
 }
 
+/// Build an exact polynomial span. The cusp cubic has zero velocity at parameter 1/2.
 fn curve(kind: &str) -> Curve2 {
     let q = |x: i64, y: i64| CurvePoint2::from_values(x, y);
     Curve2::new(match kind {
@@ -345,6 +400,7 @@ fn curve(kind: &str) -> Curve2 {
     })
 }
 
+/// Join distinct exact endpoints in traversal order.
 fn line(start: CurvePoint2, end: CurvePoint2) -> Curve2 {
     Curve2::new(CurveGeometry2::Line(
         LineSeg2::try_new(start, end).expect("nondegenerate segment"),
@@ -413,6 +469,7 @@ fn region(holes: usize) -> CurveRegion2 {
         .expect("valid region")
 }
 
+/// Request chord error at most 2^-k with a subdivision depth limit of 64.
 fn flattening(k: u32) -> BezierFlatteningOptions {
     BezierFlatteningOptions::try_new(pow2_neg(k), 64).expect("positive tolerance")
 }
@@ -448,21 +505,38 @@ fn camera_after(kind: &str, n: usize) -> ExactCamera {
     camera
 }
 
+/// Set the view angle relative to the XY ground plane, with zero pitch looking along −Z.
 fn pick_camera(kind: &str) -> ExactCamera {
     let mut camera = ExactCamera::default();
     match kind {
-        "top-down" => camera.pitch = (Real::pi() / int(-2)).expect("nonzero") + pow2_neg(20),
-        "grazing (pitch -1°)" => camera.pitch = (Real::pi() / int(-180)).expect("nonzero"),
+        "top-down" => camera.pitch = Real::zero(),
+        "grazing (1° above ground)" => {
+            camera.pitch = (int(-89) * Real::pi() / int(180)).expect("nonzero")
+        }
         _ => {}
     }
     camera
 }
 
+/// Register CPU display operations and emit the selected timing or resource sweeps.
 fn main() {
     let mut atlas = Atlas::from_args("hypergraphics");
 
-    // ------------------------------------------------------------ export
+    let triangle_counts: Vec<f64> = (0..=6)
+        .map(|e| {
+            let k = 1usize << e;
+            12.0 * (k * k) as f64
+        })
+        .collect();
+    export_sweeps(&mut atlas, &triangle_counts);
+    camera_sweeps(&mut atlas);
+    orientation_sweeps(&mut atlas, &triangle_counts);
+    tessellation_sweeps(&mut atlas);
+    atlas.finish();
+}
 
+/// Export finite display coordinates and expand indexed triangle inputs into scene vertices.
+fn export_sweeps(atlas: &mut Atlas, triangle_counts: &[f64]) {
     atlas.operation(
         "export",
         "render vertex export",
@@ -474,7 +548,7 @@ fn main() {
             kind,
             &powers_of_two(0, 16),
             |n, rng| vertices(kind, n as usize, rng),
-            |mesh| mesh.to_render_vertices64().map(|v| v.len()),
+            |mesh| exported(mesh.to_render_vertices64()),
         );
     }
 
@@ -489,16 +563,10 @@ fn main() {
             kind,
             &powers_of_two(0, 16),
             |n, rng| vertices(kind, n as usize, rng),
-            |mesh| mesh.to_xyz_rgb_f64().map(|v| v.len()),
+            |mesh| exported(mesh.to_xyz_rgb_f64()),
         );
     }
 
-    let triangle_counts: Vec<f64> = (0..=6)
-        .map(|e| {
-            let k = 1usize << e;
-            12.0 * (k * k) as f64
-        })
-        .collect();
     atlas.operation(
         "export",
         "Hypermesh scene import",
@@ -508,10 +576,10 @@ fn main() {
     for kind in ["integer", "rational"] {
         atlas.sweep(
             kind,
-            &triangle_counts,
+            triangle_counts,
             |m, _| {
                 let k = ((m / 12.0).sqrt().round() as usize).max(1);
-                let soup = cube_mesh(kind, k);
+                let (soup, _) = cube_mesh(kind, k);
                 let positions: Vec<Point3> =
                     soup.vertices().iter().map(|v| v.position.clone()).collect();
                 let triangles = (0..positions.len() / 3)
@@ -527,9 +595,10 @@ fn main() {
             },
         );
     }
+}
 
-    // ------------------------------------------------------------ camera
-
+/// Measure camera lowering, projectable point counts and forward-ray ground hits.
+fn camera_sweeps(atlas: &mut Atlas) {
     atlas.operation(
         "camera",
         "project points",
@@ -546,20 +615,25 @@ fn main() {
                     .collect::<Vec<_>>()
             },
             |points| {
-                let viewport = viewport();
-                let projection = ExactCamera::default()
-                    .projection64(viewport, STRICT)
-                    .map_err(|e| format!("{e:?}"))?;
-                let mut visible = 0usize;
-                for p in points {
-                    if project_point(&projection, viewport, p)
-                        .map_err(|e| format!("{e:?}"))?
-                        .is_some()
-                    {
-                        visible += 1;
-                    }
-                }
-                Ok::<usize, String>(visible)
+                Shaped::new(
+                    (|| {
+                        let viewport = viewport();
+                        let projection = ExactCamera::default()
+                            .projection64(viewport, STRICT)
+                            .map_err(|e| format!("{e:?}"))?;
+                        let mut projectable = 0usize;
+                        for p in points {
+                            if project_point(&projection, viewport, p)
+                                .map_err(|e| format!("{e:?}"))?
+                                .is_some()
+                            {
+                                projectable += 1;
+                            }
+                        }
+                        Ok(projectable)
+                    })(),
+                    count_shape,
+                )
             },
         );
     }
@@ -578,12 +652,9 @@ fn main() {
         atlas.sweep(
             kind,
             &powers_of_two(0, 12),
-            |n, _| camera_after(kind, n as usize),
+            |n, _| Arc::new(camera_after(kind, n as usize)),
             |camera| Frame {
-                shown: camera
-                    .projection64(viewport(), STRICT)
-                    .map(|_| ())
-                    .map_err(|e| format!("{e:?}")),
+                projection: camera.projection64(viewport(), STRICT),
                 camera: camera.clone(),
             },
         );
@@ -595,7 +666,7 @@ fn main() {
         "resolution (pixels per side)",
         "Unproject every pixel centre of an r x r screen grid onto the ground plane, as a picking or ray-cast pass does.",
     );
-    for kind in ["default orbit", "top-down", "grazing (pitch -1°)"] {
+    for kind in ["default orbit", "top-down", "grazing (1° above ground)"] {
         atlas.sweep(
             kind,
             &powers_of_two(1, 11),
@@ -627,9 +698,10 @@ fn main() {
             },
         );
     }
+}
 
-    // -------------------------------------------------------- visibility
-
+/// Measure cold triangle orientations across counts and shrinking positive plane distances.
+fn orientation_sweeps(atlas: &mut Atlas, triangle_counts: &[f64]) {
     atlas.operation(
         "visibility",
         "backface orientation",
@@ -639,12 +711,12 @@ fn main() {
     for kind in [
         "integer",
         "rational",
-        "irrational (+√2)",
+        "irrational (×√2)",
         "eye in triangle planes",
     ] {
         atlas.sweep(
             kind,
-            &triangle_counts,
+            triangle_counts,
             |m, _| orientation_input(kind, m as usize),
             |(mesh, eye)| Shaped::new(orient_all(mesh, eye), count_shape),
         );
@@ -677,17 +749,13 @@ fn main() {
                 let eye = Point3::new(int(3), int(5), offset.clone() + pow2_neg(k as u32));
                 (mesh, eye)
             },
-            |(mesh, eye)| {
-                matches!(
-                    mesh.triangle_orientation_against(0, eye, STRICT),
-                    Ok(TriangleOrientation::Positive(_) | TriangleOrientation::Negative(_))
-                )
-            },
+            |(mesh, eye)| check_eye_above(mesh, eye),
         );
     }
+}
 
-    // ------------------------------------------------------ tessellation
-
+/// Measure polygon triangulation, certified curve displays and packed grid exports.
+fn tessellation_sweeps(atlas: &mut Atlas) {
     let context = TriangulationContext::new(STRICT);
     atlas.operation(
         "tessellation",
@@ -695,17 +763,30 @@ fn main() {
         "polygon vertex count",
         "Triangulate an exact integer polygon (earcut via Hypertri) into a surface mesh at z = 0.",
     );
-    for kind in ["convex", "star", "comb", "square with holes"] {
+    for kind in [
+        "convex",
+        "star",
+        "comb",
+        "square with holes",
+        "rounded ring with reflex vertices",
+    ] {
+        let mut counts = powers_of_two(2, 12);
+        if kind == "square with holes" {
+            for vertices in &mut counts {
+                *vertices += 4.0;
+            }
+        }
+        if kind == "rounded ring with reflex vertices" {
+            counts = vec![4096.0];
+        }
         atlas.sweep(
             kind,
-            &powers_of_two(2, 12),
+            &counts,
             |n, rng| polygon(kind, n as usize, rng),
             |(points, holes)| {
                 Shaped::new(
-                    polygon_surface_mesh(&context, points, holes, Real::zero(), color())
-                        .map(|outcome| outcome.into_value())
-                        .map_err(|e| format!("{e:?}")),
-                    mesh_result_shape,
+                    polygon_surface_mesh(&context, points, holes, Real::zero(), color()),
+                    |result| mesh_shape(&result.as_ref().ok()?.value),
                 )
             },
         );
@@ -777,10 +858,14 @@ fn main() {
                     Real::zero(),
                     Color3::GREEN,
                     Color3::RED,
-                )
-                .map(|m| m.into_mesh())
-                .map_err(|e| format!("{e:?}")),
-                mesh_result_shape,
+                ),
+                |result| {
+                    let region = result.as_ref().ok()?;
+                    Some(Shape {
+                        nodes: region.segment_count() as u64,
+                        ..mesh_shape(region.mesh())?
+                    })
+                },
             )
         },
     );
@@ -789,7 +874,7 @@ fn main() {
         "tessellation",
         "grid mesh and export",
         "grid half steps",
-        "Build an exact (2h+1)-line square grid and lower it to an interleaved f64 buffer.",
+        "Build an exact square grid of 2h+1 lines per axis and lower it to an interleaved f64 buffer.",
     );
     for kind in [
         "integer step",
@@ -808,12 +893,127 @@ fn main() {
                 (h as u32, step)
             },
             |(h, step)| {
-                grid_mesh(*h, step.clone(), color())
-                    .and_then(|mesh| mesh.to_xyz_rgb_f64())
-                    .map(|buffer| buffer.len())
+                exported(
+                    grid_mesh(*h, step.clone(), color()).and_then(|mesh| mesh.to_xyz_rgb_f64()),
+                )
             },
         );
     }
+}
 
-    atlas.finish();
+/// Independent geometric expectations for the inputs advertised by the atlas.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the upper face points toward an eye above the interior of its square.
+    #[test]
+    fn cube_has_one_front_face_at_every_coordinate_scale() {
+        for kind in ["integer", "binary64", "rational", "irrational (×√2)"] {
+            for k in [1, 4] {
+                let (mesh, eye) = orientation_input(kind, 12 * k * k);
+                assert_eq!(orient_all(&mesh, &eye).unwrap(), 2 * k * k, "{kind}, k={k}");
+            }
+        }
+    }
+
+    /// The reported total includes both the material ring and each four-vertex hole.
+    #[test]
+    fn polygon_magnitude_includes_outer_ring() {
+        for n in [8, 20, 4100] {
+            let (points, starts) = polygon("square with holes", n, &mut Rng::new(1));
+            assert_eq!(points.len(), n);
+            assert_eq!(starts, (4..n).step_by(4).collect::<Vec<_>>());
+        }
+    }
+
+    /// At normal incidence, equal steps along world X and Y project to equal lengths.
+    #[test]
+    fn top_down_view_preserves_equal_ground_steps() {
+        let view = viewport();
+        let matrix = pick_camera("top-down").projection64(view, STRICT).unwrap();
+        let project = |x, y| {
+            project_point(&matrix, view, &Point3::new(int(x), int(y), int(0)))
+                .unwrap()
+                .unwrap()
+        };
+        let origin = project(0, 0);
+        let dx = project(1, 0).x() - origin.x();
+        let dy = origin.y() - project(0, 1).y();
+        assert!(dx > 1.0 && (dx - dy).abs() < 1e-10);
+    }
+
+    /// The near-plane success criterion excludes reversed and coplanar queries at the smallest tested gap.
+    #[test]
+    fn above_plane_requires_the_certified_side() {
+        let mesh = coplanar_mesh(1);
+        for (height, expected) in [
+            (pow2_neg(256), true),
+            (-pow2_neg(256), false),
+            (int(0), false),
+        ] {
+            let result = check_eye_above(&mesh, &Point3::new(int(0), int(0), height));
+            assert_eq!(result.is_ok(), expected);
+            assert_eq!(result.reason().is_some(), !expected);
+        }
+    }
+
+    /// Integer turns expose concavities introduced when the finest ring is rounded to the grid.
+    #[test]
+    fn convex_series_has_strict_left_turns_at_full_resolution() {
+        let (ring, _) = polygon("convex", 4096, &mut Rng::new(1));
+        assert!(ring_turns(&ring).all(|turn| turn > 0));
+        let (original, _) = polygon("rounded ring with reflex vertices", 4096, &mut Rng::new(1));
+        assert!(ring_turns(&original).any(|turn| turn < 0));
+        assert!(ring_turns(&original).any(|turn| turn == 0));
+    }
+
+    /// Compute signed twice-areas from the exact small integer coordinates of the atlas rings.
+    fn ring_turns(ring: &[Point2]) -> impl Iterator<Item = i64> + '_ {
+        let xy = |index: usize| {
+            let p = &ring[index % ring.len()];
+            let integer =
+                |value: &Real| i64::try_from(value.exact_rational_ref().unwrap().clone()).unwrap();
+            (integer(&p.x), integer(&p.y))
+        };
+        (0..ring.len()).map(move |i| {
+            let (a, b, c) = (xy(i), xy(i + 1), xy(i + 2));
+            (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0)
+        })
+    }
+
+    /// A one-degree camera sees the ground below the horizon and misses it above.
+    #[test]
+    fn grazing_view_straddles_the_horizon() {
+        let view = viewport();
+        let projection = pick_camera("grazing (1° above ground)")
+            .projection64(view, STRICT)
+            .unwrap();
+        for (y, hits) in [(0.5, false), (540.0, true), (1079.5, true)] {
+            let screen = ScreenPoint::new(960.0, y).unwrap();
+            assert_eq!(
+                unproject_to_z0(&projection, view, screen)
+                    .unwrap()
+                    .is_some(),
+                hits
+            );
+        }
+    }
+
+    /// A grid exports two independent line families and six packed scalars per vertex.
+    #[test]
+    fn grid_shape_counts_the_retained_output_elements() {
+        let mesh = grid_mesh(2, int(5), color()).unwrap();
+        let vertices = exported(mesh.to_render_vertices64());
+        let buffer = exported(mesh.to_xyz_rgb_f64());
+        assert_eq!(vertices.shape().unwrap().nodes, 20);
+        assert_eq!(buffer.shape().unwrap().nodes, 120);
+        assert_eq!(
+            &buffer.value.unwrap()[..3],
+            vertices.value.unwrap()[0].position()
+        );
+        let failed = exported::<f64>(Err(hypergraphics::Error::RequiresTriangles));
+        assert!(failed.shape().is_none());
+        assert!(failed.reason().is_some());
+    }
 }

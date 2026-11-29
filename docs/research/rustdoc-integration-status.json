@@ -347,8 +347,11 @@
     {
       "path": "crates/hypergraphics/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "fb11f5db93b85335ecb948c660b48b8a4186bdcdf123ffa8e7c1586684e0efa4"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "fb11f5db93b85335ecb948c660b48b8a4186bdcdf123ffa8e7c1586684e0efa4",
+      "review_base_revision": "fd841afde",
+      "reviewed_sha256": "227d1b2e369ae0812b2c5c923a5912d5e732ba2193e93a25a7f38fe90762abd0",
+      "generated_scope": "Reviewed all thirteen CPU sweeps, geometry generators, shape readers, error paths and regression witnesses. Kept the original 4096-point rounded ring as a separate nonconvex fixture. Verified the private example inventory and the translated near-coplanar resource sweep at every advertised distance."
     },
     {
       "path": "crates/hyperinterval/examples/perf_atlas.rs",
