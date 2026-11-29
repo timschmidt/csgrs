@@ -38,6 +38,42 @@ mod magnitude_boundary_tests {
         assert_eq!(Computable::zero().iter_msd_stop(i32::MIN), None);
     }
 
+    /// A cached zero sample for cos(2) − cos(1)² + sin(1)² is valid at every
+    /// precision. Refinement to the smallest exponent must terminate without
+    /// turning that unseparated numerical evidence into a nonzero decision.
+    #[test]
+    fn minimum_precision_sign_search_with_a_fine_zero_sample() {
+        let cosine = Computable::one().cos();
+        let sine = Computable::one().sin();
+        let identity = Computable::rational(Rational::new(2))
+            .cos()
+            .add(cosine.clone().multiply(cosine).negate())
+            .add(sine.clone().multiply(sine));
+        identity.internal.store_cache_value(i32::MIN, BigInt::zero());
+        let query = || identity.sign_until(i32::MIN);
+        #[cfg(not(feature = "dispatch-trace"))]
+        let result = query();
+        #[cfg(feature = "dispatch-trace")]
+        let result = {
+            use crate::dispatch_trace;
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(query);
+            let trace = dispatch_trace::take_trace();
+            // Truncating the exact 3p/2 − 16 recurrence reaches the floor on
+            // the 46th sample. The final 35 requests are finer than −2048.
+            assert_eq!(
+                trace.operation_count("computable", "sign_until_attempt_precision"),
+                46
+            );
+            assert_eq!(
+                trace.path_count("computable", "sign_until_attempt_precision", "p<-2048"),
+                35
+            );
+            result
+        };
+        assert_eq!(result, None);
+    }
+
     #[test]
     /// Transport both known signs without an exponent through seven bound forms and require unresolved magnitude.
     /// Contrast known zero, whose nested Option is Some(None), with absence of any magnitude certificate.

@@ -402,6 +402,12 @@ impl Computable {
         }
     }
 
+    /// Advance a nonpositive outer exponent by the truncated half-step and
+    /// sixteen guard bits. Saturate at the finest representable exponent.
+    fn next_refinement_precision(p: Precision) -> Precision {
+        p.saturating_add(p / 2).saturating_sub(16)
+    }
+
     /// Try to prove a sign with outer refinement requests no finer than min_precision.
     ///
     /// Preserve the cascade: exact-sign analysis, a separated retained approximation,
@@ -416,7 +422,7 @@ impl Computable {
     /// recognizes exact rational zero; otherwise None preserves an unresolved result.
     ///
     /// Some signs are retained for later calls. The floor is not a total-work bound,
-    /// and extreme recurrence/child exponents are not uniformly checked. The attached
+    /// and individual kernels have their own child-exponent limits. The attached
     /// signal is also checked after numerical sampling, before using that sample
     /// for a sign or separation-bound zero. Keep an asserted flag set until the
     /// call returns. Exact and cached proof paths may still complete. None alone
@@ -517,7 +523,7 @@ impl Computable {
             if p <= min_precision {
                 break;
             }
-            let mut next = (p * 3) / 2 - 16;
+            let mut next = Self::next_refinement_precision(p);
             if let Some(target) = algebraic_zero_precision
                 && target < p
                 && next < target
@@ -987,7 +993,7 @@ impl Computable {
         Self::bound_from_approx(precision, &sample).planning_msd().flatten()
     }
 
-    /// Default sentinel/floor for magnitude search, leaving headroom for its precision recurrence.
+    /// Default stopping exponent and unresolved sentinel for magnitude search.
     /// It is neither a smallest nonzero magnitude nor a total resource limit; iter_msd
     /// uses the same value to represent an unresolved search.
     const STOP_PRECISION: Precision = Precision::MIN / 3;
@@ -1007,7 +1013,7 @@ impl Computable {
             if msd.is_some() {
                 return msd;
             }
-            prec = prec.saturating_add(prec / 2).saturating_sub(16);
+            prec = Self::next_refinement_precision(prec);
             if prec <= p {
                 break;
             }

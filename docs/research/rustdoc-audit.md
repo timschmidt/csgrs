@@ -30392,6 +30392,30 @@ tests pass. Six polynomial benchmark preflights pass on the minimal polynomial
 feature. Both benchmarks and the affected native solver tests pass Clippy with
 warnings denied. The failing baseline is in /tmp/csgrs-compose-admission-before.log.
 
+## Hyperreal sign refinement at the precision floor (29 November 2026)
+
+The numerical fallback in `Computable::sign_until` multiplied its current
+signed exponent by three before dividing by two. On `262a642d0`, the new
+minimum-precision test panicked at that multiplication. The exact identity
+`cos(2) − cos(1)² + sin(1)² = 0` admits a zero sample at every exponent.
+Installing that valid sample at the finest exponent isolates the scheduler
+from the resources required to evaluate trigonometric kernels at that precision.
+
+| Reviewed source | Scope |
+| --- | --- |
+| `crates/hyperreal/src/computable/node/approximation_queries.rs` | Sign and magnitude refinement use the same saturating descending step. The sign cascade still consults exact, cached and filtered evidence before numerical refinement. The caller's precision floor and the algebraic separation target still constrain each step. |
+| `crates/hyperreal/src/computable/node/magnitude_boundary_tests.rs` | Reviewed the complete fixture file. The new public-query regression reaches the minimum exponent with 46 samples, including 35 finer than −2048. The unseparated sample yields an unresolved sign. |
+
+P3, P4, P5 and P6 govern the decision, retained evidence, signed exponent and
+failure behavior. The change covers the outer refinement schedule. Child
+kernels retain their own precision and allocation limits. All 1,070 native
+all-feature library tests and 247 downstream Hyperlimit library tests pass.
+The seven magnitude fixtures pass in an optimized build. Hyperreal Clippy
+and the all-feature private library docs pass. The WASI production library
+checks with all features. Its unit-test harness depends on GMP/MPFR, whose
+build script rejects this cross configuration. Native failure and trace logs
+are in /tmp/csgrs-sign-floor-before.log and /tmp/csgrs-sign-floor-trace.log.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
