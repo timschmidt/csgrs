@@ -2,21 +2,22 @@
 //! algorithm composed from the crate's operators, selection, Pareto archives,
 //! diversity, near-tie fitness comparison and typed GP expression genomes.
 //!
-//! Axes: dimension (genes per genome), generations (hill-climb step budget or
-//! GA generations), population size, objective count, distance to a fitness
-//! tie (`2^-k`), operand bits, GP tree depth, GP chain length and GP batch
-//! size. Input kinds are the scalar representations of genes, steps and
-//! mutations (integer, binary64, rational, irrational), fitness encodings
+//! Search varies genome dimension, scan budget, generation count and population
+//! size. Selection varies population size, the fitness-gap exponent (gap
+//! `2^-k`) and integer input width. GP sweeps vary tree depth, chain length,
+//! validation node count and batch size. Series select the objective count,
+//! gene and mutation representations, fitness encodings
 //! (scalar, lexicographic, interval, Pareto) and GP tree shapes.
 //!
-//! The objective is a sphere function `sum (x_i - c_i)^2` evaluated exactly,
+//! The search objective is a sphere function `sum (x_i - c_i)^2` evaluated exactly,
 //! the typical shape of a calibration or tolerance-fitting residual. With
 //! `--resources`, results report their structure: hill climbs give
 //! evaluations as `nodes` and accepted steps as `depth`; the GA gives the
 //! archive size as `nodes` and the deepest gene expression as `depth`;
-//! archives give their size; GP results give the tree's node count and
-//! depth. Scalar readers measure the largest counted payload among their selected
-//! values. A truncated graph omits the shape.
+//! Pareto archives give their size and fitness-expression depth. Individual GP
+//! evaluation reports the input tree size and depth. Batch evaluation checks
+//! each display conversion. Scalar shape readers give the maximum counted
+//! rational width and omit the shape if graph traversal was truncated.
 //!
 //! Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hyperevolution --all-features --example perf_atlas -- --out atlas.json [--quick] [--resources]`.
@@ -37,20 +38,25 @@ use perf_atlas::{Atlas, Checked, Outcome, Rng, Shape, Shaped, powers_of_two};
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// All search and comparison workloads prefer smaller objective values.
 const MIN: FitnessDirection = FitnessDirection::Minimize;
 
+/// Embed a signed fixture integer exactly.
 fn int(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct the exact quotient of the numerator and a positive fixture denominator.
 fn frac(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Embed a finite binary64 sample with its exact binary value.
 fn dyadic(value: f64) -> Real {
     Real::try_from(value).expect("finite input")
 }
 
+/// Take the exact principal square root of a nonnegative fixture integer.
 fn sqrt(value: i64) -> Real {
     int(value).sqrt().expect("nonnegative radicand")
 }
@@ -67,11 +73,13 @@ fn pow2_neg(k: u32) -> Real {
     out
 }
 
+/// Construct the replay identifier from a nonempty generated name.
 fn id(text: String) -> CandidateId {
     CandidateId::new(text).expect("nonempty id")
 }
 
-/// A scalar near `value` in one representation.
+/// From a small finite sample, use its rounded integer, its exact dyadic value,
+/// a rounded ratio on a seeded denominator, or its rounded integer plus √2.
 fn scalar(kind: &str, value: f64, rng: &mut Rng) -> Real {
     match kind {
         k if k.starts_with("integer") => int(value.round() as i64),
@@ -85,7 +93,7 @@ fn scalar(kind: &str, value: f64, rng: &mut Rng) -> Real {
     }
 }
 
-/// Exact sphere objective `sum (x_i - c_i)^2`.
+/// Sum squared coordinate differences for the equal-length gene and target vectors.
 fn sphere(genes: &[Real], target: &[Real]) -> Real {
     genes.iter().zip(target).fold(Real::zero(), |sum, (x, c)| {
         let d = x.clone() - c.clone();
@@ -93,6 +101,7 @@ fn sphere(genes: &[Real], target: &[Real]) -> Real {
     })
 }
 
+/// Attach a stable identifier and proposal seed zero to these ordered genes.
 fn candidate(name: String, genes: Vec<Real>) -> Candidate {
     Candidate {
         id: id(name),
@@ -117,8 +126,8 @@ fn value_reals(value: &FitnessValue) -> Vec<&Real> {
     }
 }
 
-/// A completed hill climb: the search must not stop on an unsupported or
-/// rejected start.
+/// Retain the incumbent after scan exhaustion or a scan with no eligible move.
+/// Surface a rejected or unsupported initial state as a failed measurement.
 fn climbed(report: HillClimbReport) -> Checked<HillClimbReport> {
     match report.reason {
         HillClimbStopReason::LocalOptimum | HillClimbStopReason::BudgetExhausted => Ok(report),
@@ -157,6 +166,7 @@ fn ga_shape(result: &Checked<(Vec<Candidate>, Archive)>) -> Option<Shape> {
 
 // -------------------------------------------------------------- hill climb
 
+/// Scan strategies, step lengths and target shifts used on both climb axes.
 const CLIMB_KINDS: [&str; 4] = [
     "first improvement, integer step",
     "best improvement, integer step",
@@ -164,9 +174,13 @@ const CLIMB_KINDS: [&str; 4] = [
     "best improvement, irrational target (+√2)",
 ];
 
+/// Fixed starting state, center and scan limit for an exact sphere minimization.
 struct Climb {
+    /// Candidate scored before the first neighborhood scan.
     start: Candidate,
+    /// Minimum of the sphere, with one center coordinate per gene.
     target: Vec<Real>,
+    /// Selects the move order, step and maximum number of scans.
     policy: HillClimbPolicy,
 }
 
@@ -204,6 +218,7 @@ fn climb(kind: &str, dimension: usize, max_steps: usize, distance: i64) -> Climb
     }
 }
 
+/// Minimize the sphere with this scan policy, marking each synthetic fitness report replay-accepted.
 fn run_climb(c: &Climb) -> Checked<HillClimbReport> {
     climbed(hill_climb_exact(
         c.start.clone(),
@@ -221,13 +236,20 @@ fn run_climb(c: &Climb) -> Checked<HillClimbReport> {
 
 // ---------------------------------------------------------- genetic search
 
+/// Inputs shared across deterministic generational runs of one fixture.
 struct Ga {
+    /// Initial nonempty generation of positive, equal-length genomes.
     population: Vec<Candidate>,
+    /// Center of the minimized sphere, in genome coordinate order.
     target: Vec<Real>,
+    /// Magnitude of the single signed mutation applied to each retained child.
     delta: Real,
+    /// Number of parent populations to score and replace with their offspring.
     generations: usize,
 }
 
+/// Build a nonempty population of equal, positive dimension. Only the binary64
+/// series starts from dyadic genes. Other series start from rounded integers.
 fn ga_input(
     kind: &str,
     population: usize,
@@ -295,7 +317,7 @@ fn run_ga(g: &Ga) -> Checked<(Vec<Candidate>, Archive)> {
             .collect();
         let best = select_exact_best(&population, &reports, MIN).map_err(|e| format!("{e:?}"))?;
         archive.insert_replayed(best.fitness);
-        let mut children = Vec::with_capacity(n + 1);
+        let mut children = Vec::with_capacity(n);
         while children.len() < n {
             let mut pick = || {
                 let indices = [next(n), next(n), next(n)];
@@ -313,13 +335,14 @@ fn run_ga(g: &Ga) -> Checked<(Vec<Candidate>, Archive)> {
                 id(format!("g{generation}c{}", k + 1)),
             )
             .map_err(|e| format!("{e:?}"))?;
-            let sign = if next(2) == 0 { int(1) } else { int(-1) };
-            let left = mutate_exact_delta(&left, next(d), g.delta.clone() * sign, left.id.clone())
-                .map_err(|e| format!("{e:?}"))?;
-            children.push(left);
-            children.push(right);
+            for child in [left, right].into_iter().take(n - children.len()) {
+                let sign = if next(2) == 0 { int(1) } else { int(-1) };
+                let mutated =
+                    mutate_exact_delta(&child, next(d), g.delta.clone() * sign, child.id.clone())
+                        .map_err(|e| format!("{e:?}"))?;
+                children.push(mutated);
+            }
         }
-        children.truncate(n);
         population = children;
     }
     Ok((population, archive))
@@ -327,10 +350,13 @@ fn run_ga(g: &Ga) -> Checked<(Vec<Candidate>, Archive)> {
 
 // ------------------------------------------------------- selection/archive
 
+/// Bind one accepted fitness to each candidate ID in order. Lexicographic ties
+/// share eight leading components, and interval endpoints are half-integers.
 fn scalar_reports(kind: &str, n: usize, rng: &mut Rng) -> (Vec<Candidate>, Vec<FitnessReport>) {
     let candidates: Vec<Candidate> = (0..n)
         .map(|i| candidate(format!("c{i}"), vec![int(i as i64)]))
         .collect();
+    let mut radicand = 2;
     let reports = candidates
         .iter()
         .enumerate()
@@ -348,7 +374,11 @@ fn scalar_reports(kind: &str, n: usize, rng: &mut Rng) -> (Vec<Candidate>, Vec<F
                         lo + frac(1, 2),
                     )))
                 }
-                "irrational (√n)" => FitnessValue::Scalar(Box::new(sqrt(i as i64 + 2))),
+                "irrational (√n)" => {
+                    let n = next_nonsquare(radicand);
+                    radicand = n + 1;
+                    FitnessValue::Scalar(Box::new(sqrt(n)))
+                }
                 _ => FitnessValue::Scalar(Box::new(scalar(kind, rng.unit() * 1000.0, rng))),
             };
             FitnessReport {
@@ -362,6 +392,8 @@ fn scalar_reports(kind: &str, n: usize, rng: &mut Rng) -> (Vec<Candidate>, Vec<F
     (candidates, reports)
 }
 
+/// Build replay-accepted objective vectors on a tradeoff front, a successively
+/// improving chain, or independently sampled rational objectives.
 fn pareto_reports(kind: &str, n: usize, rng: &mut Rng) -> Vec<FitnessReport> {
     (0..n)
         .map(|i| {
@@ -388,6 +420,8 @@ fn pareto_reports(kind: &str, n: usize, rng: &mut Rng) -> Vec<FitnessReport> {
         .collect()
 }
 
+/// Build positive-dimensional genomes with independent rational draws, shared
+/// genes, or a distinct integer displacement of the final gene.
 fn population(kind: &str, n: usize, dimension: usize, rng: &mut Rng) -> Vec<Candidate> {
     let base: Vec<Real> = (0..dimension)
         .map(|_| scalar("rational", rng.unit() * 10.0, rng))
@@ -395,7 +429,7 @@ fn population(kind: &str, n: usize, dimension: usize, rng: &mut Rng) -> Vec<Cand
     (0..n)
         .map(|i| {
             let mut genes = match kind {
-                "distinct (rational)" => (0..dimension)
+                "independent rational draws" => (0..dimension)
                     .map(|_| scalar("rational", rng.unit() * 10.0, rng))
                     .collect(),
                 _ => base.clone(),
@@ -413,18 +447,25 @@ fn population(kind: &str, n: usize, dimension: usize, rng: &mut Rng) -> Vec<Cand
 
 /// A GP result with its tree's structure, computed outside the timer.
 struct Gp {
+    /// Evaluated exact value, or the evaluation or display failure.
     value: Checked<Real>,
+    /// Longest input expression path, counting the leaf.
     depth: usize,
+    /// Total input operator and leaf occurrences.
     nodes: usize,
 }
 
+/// Expose the evaluation status and combine input tree and result scalar metrics.
 impl Outcome for Gp {
+    /// Require both evaluation and display conversion to finish.
     fn succeeded(&self) -> bool {
         self.value.is_ok()
     }
+    /// Preserve the first failing stage’s diagnostic.
     fn reason(&self) -> Option<String> {
         self.value.as_ref().err().cloned()
     }
+    /// Return tree counts and maximum counted rational width of the evaluated scalar.
     fn shape(&self) -> Option<Shape> {
         let value = self.value.as_ref().ok()?;
         Some(Shape {
@@ -435,11 +476,18 @@ impl Outcome for Gp {
     }
 }
 
+/// Keep a positive nonsquare radicand, or advance a perfect square by one.
+/// Both callers use integers of at least two.
+fn next_nonsquare(n: i64) -> i64 {
+    n + i64::from(n.isqrt().pow(2) == n)
+}
+
+/// Choose a positive literal from the series named in the tree or chain label.
 fn constant(kind: &str, rng: &mut Rng) -> GpRealExpr {
     GpRealExpr::Constant(Box::new(match kind {
-        // Ratios near 1, so long chains stay within the f64 display range.
+        k if k.contains("irrational") => sqrt(next_nonsquare(rng.range(2, 64))),
+        // Bound each rational factor between one half and two.
         k if k.contains("rational") => frac(rng.range(64, 128), rng.range(64, 128) as u64),
-        k if k.contains("irrational") => sqrt(rng.range(2, 64)),
         _ => int(rng.range(1, 9)),
     }))
 }
@@ -462,21 +510,22 @@ fn balanced(kind: &str, depth: usize, rng: &mut Rng) -> GpRealExpr {
     }
 }
 
-/// A left-deep chain of `n` operations: recursion depth equals its length.
+/// Apply `n` operators to input zero. Counting the initial leaf gives depth `n + 1`.
 fn chain(kind: &str, n: usize, rng: &mut Rng) -> GpRealExpr {
     let mut expr = GpRealExpr::Input(0);
     for _ in 0..n {
-        let c = Box::new(constant(kind, rng));
+        let mut c = || Box::new(constant(kind, rng));
         expr = match kind {
-            k if k.starts_with("add") => GpRealExpr::Add(Box::new(expr), c),
-            k if k.starts_with("mul") => GpRealExpr::Mul(Box::new(expr), c),
-            k if k.starts_with("div") => GpRealExpr::Div(Box::new(expr), c),
+            k if k.starts_with("add") => GpRealExpr::Add(Box::new(expr), c()),
+            k if k.starts_with("mul") => GpRealExpr::Mul(Box::new(expr), c()),
+            k if k.starts_with("div") => GpRealExpr::Div(Box::new(expr), c()),
             _ => GpRealExpr::Neg(Box::new(expr)),
         };
     }
     expr
 }
 
+/// Bind the two input slots to exact square roots for the irrational series and rational values otherwise.
 fn gp_inputs(kind: &str) -> Vec<Real> {
     if kind.contains("irrational") {
         vec![sqrt(3), sqrt(5)]
@@ -485,14 +534,16 @@ fn gp_inputs(kind: &str) -> Vec<Real> {
     }
 }
 
-/// Display a value as `f64`, forcing a lazily represented result.
+/// Request the lossy binary64 display view, retaining the exact scalar on success.
 fn shown(value: Real) -> Checked<Real> {
     value
         .to_f64_lossy()
-        .map(|_| value.clone())
+        .map(|_| value)
         .ok_or_else(|| "f64 display failed".to_string())
 }
 
+/// Evaluate with indexed inputs and require a display conversion. Carry the input
+/// tree metrics measured during fixture generation into the resource report.
 fn gp_eval(expr: &GpRealExpr, inputs: &[Real], depth: usize, nodes: usize) -> Gp {
     let value = expr
         .eval(inputs)
@@ -505,6 +556,53 @@ fn gp_eval(expr: &GpRealExpr, inputs: &[Real], depth: usize, nodes: usize) -> Gp
     }
 }
 
+/// Label the original fourteen fixture sizes by the number of operator and leaf occurrences.
+fn validation_axis(kind: &str) -> Vec<f64> {
+    powers_of_two(1, 14)
+        .into_iter()
+        .map(|n| match kind {
+            "balanced (integer)" => n - 1.0,
+            "add chain (integer)" => 2.0 * n + 1.0,
+            "nested divisions (rational)" => 2.0 * n + 3.0,
+            _ => unreachable!("unknown validation series {kind}"),
+        })
+        .collect()
+}
+
+/// Build the validation tree selected by its series and axis coordinate.
+fn validation_tree(kind: &str, n: f64, rng: &mut Rng) -> GpRealExpr {
+    let nodes = n as usize;
+    match kind {
+        "balanced (integer)" => balanced("integer", (nodes + 1).ilog2() as usize, rng),
+        "add chain (integer)" => chain(kind, (nodes - 1) / 2, rng),
+        "nested divisions (rational)" => {
+            // Div(c, Div(c, Div(c, ...))): every divisor is a constant subtree.
+            let mut expr = constant("rational", rng);
+            for _ in 0..(nodes - 3) / 2 {
+                expr = GpRealExpr::Div(Box::new(constant("rational", rng)), Box::new(expr));
+            }
+            GpRealExpr::Div(Box::new(GpRealExpr::Input(0)), Box::new(expr))
+        }
+        _ => unreachable!("unknown validation series {kind}"),
+    }
+}
+
+/// Check the known minimization order and report the observed relation on failure.
+fn verify_near_tie(a: &FitnessValue, b: &FitnessValue) -> Checked<()> {
+    if matches!(a, FitnessValue::Pareto(_)) {
+        match a.compare_pareto(b, MIN) {
+            ParetoRelation::Dominates => Ok(()),
+            other => Err(format!("{other:?}")),
+        }
+    } else {
+        match a.compare_total(b, MIN) {
+            FitnessComparison::Better => Ok(()),
+            other => Err(format!("{other:?}")),
+        }
+    }
+}
+
+/// Register the search, selection and GP sweeps and write the requested atlas report.
 fn main() {
     let mut atlas = Atlas::from_args("hyperevolution");
 
@@ -540,6 +638,7 @@ fn main() {
         );
     }
 
+    /// Gene initialization and signed mutation families used by the generation sweep.
     const GA_KINDS: [&str; 4] = [
         "integer genes, integer mutation",
         "binary64 genes, binary64 mutation",
@@ -596,7 +695,7 @@ fn main() {
         "selection",
         "Pareto archive insertion",
         "population size",
-        "Insert n replayed Pareto reports into a non-dominated archive one by one (each insertion compares against the whole archive).",
+        "Insert n replayed Pareto reports into a non-dominated archive one by one (a dominating archived report can end an insertion early).",
     );
     for kind in [
         "2-objective front",
@@ -624,7 +723,11 @@ fn main() {
         "population size",
         "Exact structural diversity of n 16-gene genomes: every pair is compared gene by gene.",
     );
-    for kind in ["distinct (rational)", "identical", "differ in last gene"] {
+    for kind in [
+        "independent rational draws",
+        "identical",
+        "differ in last gene",
+    ] {
         atlas.sweep(
             kind,
             &powers_of_two(1, 10),
@@ -644,7 +747,7 @@ fn main() {
     atlas.operation(
         "selection",
         "fitness comparison near tie",
-        "distance to tie (2^-k)",
+        "gap exponent k (gap = 2^-k)",
         "Compare two fitness values 2^-k apart: rational and irrational scalars, a 3-objective Pareto pair with one near-tied objective, and two intervals separated by 2^-k. Unknown comparisons are marked.",
     );
     for kind in [
@@ -684,20 +787,15 @@ fn main() {
                     ),
                 }
             },
-            |(a, b)| match (a, b) {
-                (FitnessValue::Pareto(_), _) => {
-                    a.compare_pareto(b, MIN) == ParetoRelation::Dominates
-                }
-                _ => a.compare_total(b, MIN) == FitnessComparison::Better,
-            },
+            |(a, b)| verify_near_tie(a, b),
         );
     }
 
     atlas.operation(
         "selection",
         "simulated annealing classification",
-        "operand bits",
-        "Classify a neighbour against the current scalar fitness under a rational cooling schedule, for rational fitness values with b-bit parts.",
+        "numerator input bits",
+        "Classify a neighbour against the current scalar fitness under a rational cooling schedule, using b-bit numerators and denominators formed by adding one to a max(b, 2)-bit integer before fraction reduction. The fuzz axis bounds the sampled numerator width.",
     );
     let policy = SimulatedAnnealingPolicy {
         initial_temperature: int(100),
@@ -715,12 +813,12 @@ fn main() {
         )
     };
     let annealed = |(current, neighbour): &(FitnessReport, FitnessReport)| {
-        !matches!(
-            classify_simulated_annealing_neighbor(current, neighbour, &policy, MIN),
-            AnnealingAcceptance::UnknownComparison
-                | AnnealingAcceptance::UnknownSchedule
-                | AnnealingAcceptance::InvalidSchedule
-        )
+        match classify_simulated_annealing_neighbor(current, neighbour, &policy, MIN) {
+            AnnealingAcceptance::AcceptImprovement
+            | AnnealingAcceptance::AcceptEqual
+            | AnnealingAcceptance::RequiresProbabilisticProposal => Ok(()),
+            other => Err(format!("{other:?}")),
+        }
     };
     atlas.sweep(
         "rational",
@@ -767,7 +865,7 @@ fn main() {
         "gp",
         "GP eval by chain length",
         "chain length",
-        "Evaluate a left-deep GP chain of n operations (recursion depth n) and display the result as f64. Evaluation recursion uses about 780 bytes of stack per level.",
+        "Evaluate a left-deep GP chain of n operations (tree depth n + 1) and display the result as f64.",
     );
     for kind in [
         "add chain (integer)",
@@ -777,8 +875,7 @@ fn main() {
     ] {
         atlas.sweep(
             kind,
-            // About 780 bytes of stack per level: 2^14 levels overflow an 8 MiB
-            // main-thread stack in timing runs.
+            // Limit the depth of recursive evaluation and destruction.
             &powers_of_two(0, 13),
             |n, rng| {
                 let expr = chain(kind, n as usize, rng);
@@ -807,20 +904,16 @@ fn main() {
     ] {
         atlas.sweep(
             kind,
-            &powers_of_two(1, 14),
-            |n, rng| match kind {
-                "balanced (integer)" => balanced("integer", n.log2().ceil() as usize, rng),
-                "add chain (integer)" => chain(kind, n as usize, rng),
-                _ => {
-                    // Div(c, Div(c, Div(c, ...))): every divisor is a constant subtree.
-                    let mut expr = constant("rational", rng);
-                    for _ in 0..n as usize {
-                        expr = GpRealExpr::Div(Box::new(constant("rational", rng)), Box::new(expr));
-                    }
-                    GpRealExpr::Div(Box::new(GpRealExpr::Input(0)), Box::new(expr))
+            &validation_axis(kind),
+            |n, rng| validation_tree(kind, n, rng),
+            |expr| {
+                let report = expr.validate(limits);
+                if report.is_valid() {
+                    Ok(())
+                } else {
+                    Err(format!("{:?}", report.issues))
                 }
             },
-            |expr| expr.validate(limits).is_valid(),
         );
     }
 
@@ -857,12 +950,13 @@ fn main() {
     atlas.finish();
 }
 
+/// Run the scan and defer measuring its final genes until the resource reader requests them.
 fn run_climb_shaped(c: &Climb) -> Shaped<Checked<HillClimbReport>> {
     Shaped::new(run_climb(c), climb_shape)
 }
 
 #[cfg(test)]
-/// Check the starting distances and evaluator counts used in the hill-climb report.
+/// Exercise the fixture contracts used to label and classify measurements.
 mod tests {
     use super::*;
 
@@ -877,5 +971,97 @@ mod tests {
             assert_eq!(report.accepted_steps, 1);
             assert_eq!(report.evaluations, evaluations);
         }
+    }
+
+    /// Every literal in the irrational series must have an irrational value,
+    /// including seeds and candidate indices that previously produced integer roots.
+    #[test]
+    fn irrational_fixtures_exclude_rational_values() {
+        let mut rng = Rng::new(11);
+        let expected_roots: Vec<_> = (2..=65)
+            .filter(|n| !(2..=8).any(|k| k * k == *n))
+            .map(sqrt)
+            .collect();
+        for _ in 0..256 {
+            let GpRealExpr::Constant(value) = constant("irrational constants (√c)", &mut rng)
+            else {
+                panic!("expected a constant")
+            };
+            assert!(expected_roots.contains(&value));
+            assert!(value.exact_rational_ref().is_none(), "{value:?}");
+        }
+        let (_, reports) = scalar_reports("irrational (√n)", 64, &mut rng);
+        for report in reports {
+            let FitnessValue::Scalar(value) = report.value else {
+                panic!("expected scalar fitness")
+            };
+            assert!(value.exact_rational_ref().is_none(), "{value:?}");
+        }
+    }
+
+    /// With identical zero parents, crossover preserves every gene and each
+    /// retained child exposes its single signed mutation directly.
+    #[test]
+    fn each_retained_child_has_one_exact_mutation() {
+        for n in [2, 3] {
+            let g = Ga {
+                population: (0..n)
+                    .map(|i| candidate(format!("p{i}"), vec![int(0); 3]))
+                    .collect(),
+                target: vec![int(0); 3],
+                delta: frac(1, 3),
+                generations: 1,
+            };
+            let (children, archive) = run_ga(&g).unwrap();
+            assert_eq!(archive.reports().len(), 1);
+            assert_eq!(children.len(), n);
+            for (i, c) in children.iter().enumerate() {
+                assert_eq!(c.id, id(format!("g0c{i}")));
+                let changed: Vec<_> = c.genome.genes.iter().filter(|v| **v != int(0)).collect();
+                assert_eq!(changed.len(), 1, "child {i}");
+                assert!(changed[0] == &frac(1, 3) || changed[0] == &frac(-1, 3));
+            }
+        }
+    }
+
+    /// Check the recorded coordinates against the GP traversal, including
+    /// both the input and the outer division of the nested-divisor workload.
+    #[test]
+    fn validation_axis_counts_real_tree_nodes() {
+        let mut rng = Rng::new(11);
+        for kind in [
+            "balanced (integer)",
+            "add chain (integer)",
+            "nested divisions (rational)",
+        ] {
+            for n in validation_axis(kind).into_iter().take(7) {
+                assert_eq!(
+                    validation_tree(kind, n, &mut rng).node_count(),
+                    n as usize,
+                    "{kind}"
+                );
+            }
+        }
+    }
+
+    /// A reversed order is a decided failure. Overlapping interval fitness
+    /// has no certified total order and must retain that distinct diagnostic.
+    #[test]
+    fn near_tie_measurement_preserves_comparison_outcomes() {
+        let scalar = |n| FitnessValue::Scalar(Box::new(int(n)));
+        assert_eq!(verify_near_tie(&scalar(1), &scalar(2)), Ok(()));
+        assert_eq!(verify_near_tie(&scalar(2), &scalar(1)), Err("Worse".into()));
+        let interval =
+            |a, b| FitnessValue::Interval(Box::new(FitnessInterval::new(int(a), int(b))));
+        assert_eq!(
+            verify_near_tie(&interval(0, 2), &interval(1, 3)),
+            Err("Unknown".into())
+        );
+        let pareto = |a, b| FitnessValue::Pareto(vec![int(a), int(b)]);
+        assert_eq!(verify_near_tie(&pareto(0, 1), &pareto(1, 1)), Ok(()));
+        assert_eq!(
+            verify_near_tie(&pareto(0, 1), &pareto(1, 0)),
+            Err("NonDominated".into())
+        );
     }
 }

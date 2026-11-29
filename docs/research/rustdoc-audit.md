@@ -32409,6 +32409,52 @@ profile cardinalities, and every successful numeric materialization
 reported a positive rational width. These observations classify workload
 outcomes without establishing a timing improvement.
 
+## Hyperevolution search, selection and GP atlas (2026-11-29)
+
+Reviewed the complete `crates/hyperevolution/examples/perf_atlas.rs` and its
+test registration in `crates/hyperevolution/Cargo.toml`. Traced the workloads
+through the scan, selection, archive, GP validation and scalar display
+implementations. P35–P37 apply to the relation between the measured input,
+the outcome and the label published in the report.
+
+Three fixture tests failed before correction on the implementation from
+`a18b27021`. The irrational GP series returned 118/125 for seed 11. A
+two-child generation from identical parents left the second genome at zero.
+The first balanced validation tree had one node at a reported size of two.
+
+The irrational literal and selection fixtures now take square roots of
+nonsquares. Selection enumerates the radicands in order. Every retained GA
+child receives one signed delta, including the last child of an odd
+population. The validation series retain the original tree shapes and report
+their actual node counts. Balanced trees span 1 through 16,383 nodes,
+addition chains 5 through 32,769, and nested divisions 7 through 32,771.
+The corrected GA and irrational series have different inputs from earlier
+timings. Changing the structural diversity label also changes its seeded
+stream of independent rational draws.
+
+The gap axis reports the exponent of the exact fitness difference. Reversed,
+overlapping and Pareto tradeoff cases exercise the comparison diagnostics.
+The annealing series retains its numerator width before reduction and
+describes the independently generated denominator and the fuzz width bound.
+A deterministic classification can route a worse neighbor to a probabilistic
+proposal. These fixtures perform no stochastic acceptance draw.
+
+Default and all-feature package tests passed (31 and 32 respectively),
+including all five example tests. Verified the default Cargo test graph,
+package file list and expanded test registrations. Stable private Rustdoc
+and focused Clippy passed with warnings denied, as did crate formatting.
+Private and hidden nightly Rustdoc JSON carried documentation on all 55
+items sourced from the example, including all ten fields. The local
+series constant and test functions were also reviewed in source.
+
+The release quick resource run exercised all twelve operations. Sweep and
+fuzz output recorded 580 successful points, twelve time ceilings, one
+predicted stop and nineteen skipped points. All 128 grid cells succeeded.
+A focused run verified all 68 near-tie points across the four encodings,
+and all 93 annealing points completed after the final wording change.
+These are workload checks on this host. The integration ledger has 23
+incoming files pending whole-file review.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

@@ -344,15 +344,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "b9215bf3fb679342de875699438922b18dd586adee216fdffa48a3bea9b05e1b",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "73fd4575e82e597ee0caf27f603e094292d76c6e20b6c4417d84502205acb26a",
-      "generated_scope": "Reviewed strict predicate dependency, trace forwarding, release includes and fitness benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
+      "review_base_revision": "a18b27021",
+      "reviewed_sha256": "7c018f45dbe77958180079b1d9b0a4c2768066518b5972e53804196576acc486",
+      "generated_scope": "Reviewed strict predicate dependency, trace forwarding, release includes and fitness benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Verified the default package test graph selects the example harness and the release include list continues to exclude example sources."
     },
     {
       "path": "crates/hyperevolution/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "5c586252c5440321e045db74fb42303c93104959eca956c84a1f3d8213c4be12"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "5c586252c5440321e045db74fb42303c93104959eca956c84a1f3d8213c4be12",
+      "review_base_revision": "a18b27021",
+      "reviewed_sha256": "32146b6c14e9a443d5c45a8704eec01c96e48004776aa8e0d053492a287dc515",
+      "generated_scope": "Reviewed every search, selection and GP fixture, its runtime callback, completion criteria and resource reader. Private Rustdoc JSON documented all 55 items sourced from the example, including ten fields. Checked the five expanded test registrations. Exercised all twelve operations in the release quick resource atlas."
     },
     {
       "path": "crates/hypergraphics/Cargo.toml",
