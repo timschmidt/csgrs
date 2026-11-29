@@ -1092,13 +1092,25 @@ Exact IEEE-754 imports and finite outward binary64 enclosures of rationals.
 
 <!-- END float_convert -->
 
-## Rational square-extraction size check
+## Interpreting historical GMP and MPFR timings
 
 In the historical `extract_square_will_succeed` rows, Hyperreal checked
 operand widths while GMP computed two roots with remainders. The reported
 24.36× ratio compares those different operations. The replacement row,
 `is_small_for_square_extraction`, checks the strict 5,000-bit threshold on
 both magnitudes in both implementations.
+
+The stored MPFR timings for `sinc_pi`, `cosc` and `normal_inverse_mills`
+used different formulas from the native functions. The first omitted π
+from the denominator, the second divided by x, and the third inverted the
+lower-tail ratio. The current references implement the normalized sinc, the
+half-angle cosine quotient and density divided by cumulative probability.
+
+The old GMP add, subtract, multiply, divide and negate timings measured
+creation of deferred expressions. The current rows materialize the rational.
+The exact binary64, finite-enclosure and rational perfect-power reference
+checks also changed. The integer-beta reference now materializes arbitrary-width
+binomial coefficients. The historical values below predate these repairs.
 
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report

@@ -186,7 +186,7 @@ inventory of every open issue in this ledger.
 | `crates/hyperreal/src/rational/arithmetic/toom6_multiplication.rs` | Entire magnitude kernel, selection gate, chunk/evaluation/interpolation helpers and benchmark entry points reviewed; every authored item documented. | Both-mode private docs/tests, public visibility, exact interpolation identities and helper-domain probes pass. See Toom multiplication batch. |
 | `crates/hyperreal/src/rational/arithmetic/toom8_multiplication.rs` | Entire magnitude kernel, selection gate, chunk/evaluation/interpolation helpers and benchmark entry points reviewed; every authored item documented. | Both-mode private docs/tests, public visibility, exact interpolation identities and helper-domain probes pass. See Toom multiplication batch. |
 | `crates/hyperreal/benches/scalar_micro.rs` | Entire 313-case scalar workload, metadata, helpers and registrations; documented domains, exact constructions, timing/cache scope and comparison limits. | All 31 authored blocks render; both-mode private docs and 200-case focused runs pass; full 313-case baseline passes. Two Criterion-generated gaps remain. See scalar microbenchmark batch. |
-| `crates/hyperreal/benches/gmp_api.rs` | Entire 504-case GMP/MPFR comparison suite; all helpers, local macros, exact inputs, output/timing contracts and reproduced comparison defects reviewed. | All 46 authored blocks checked; both-mode private docs/smoke and baseline/final probes pass. Two Criterion-generated doc gaps remain; local macros require supplemental rendering. See GMP API benchmark batch. |
+| `crates/hyperreal/benches/gmp_api.rs` | GMP/MPFR comparison suite, helper and macro contracts, exact inputs and timed outputs. | The original 504-case audit is historical. The November 29 follow-up checks 506 cases in each feature configuration, documents both Criterion entry points and adds independent numerical regressions. Function-local macros remain outside ordinary Rustdoc discovery. |
 | `crates/hyperreal/benches/library_perf.rs` | Entire 176-case public-library workload; documented every authored item, timing/output scope, Wallis domains and parser/error limits. | All 27 blocks render; minimal-simple/all docs and smoke, closed-form product expectations and parsed-output replay pass. Two Criterion-generated doc gaps remain. See public-library benchmark batch. |
 | `crates/hyperreal/benches/numerical_micro.rs` | Entire 134-case suite; documented all private helpers, exact chain formulas, timing/cache scope, actual assertions and stale metadata. | All 40 blocks render; both-mode private docs/smoke and before/after 75-record helper replay pass. Two Criterion-generated doc gaps remain. See numerical microbenchmark batch. |
 | `crates/hyperreal/benches/dispatch_trace.rs` | Entire 156-sample diagnostic runner; documented every function, exact fixture formulas, filter/cache/thread scope, omissions and report effects. | All 28 blocks render; supported minimal/all-feature private docs, full before/after reports and complete-snapshot comparisons pass. See Hyperreal dispatch-runner batch. |
@@ -31813,6 +31813,47 @@ and exact bounds. ShellCheck, Rust formatting and the release artifact
 selection fixture passed. Go was unavailable on this host. The complete
 package and hosted release matrix was outside the session's focused checks.
 Thirty-eight incoming whole-file reviews remain.
+
+## Hyperreal GMP/MPFR benchmark references (29 November 2026)
+
+The P1, P6 and P36 review covered the numeric API comparison suite and its
+reference regressions. At `8dba4d2a5`, the name inventory missed
+`checked_div` and the deprecated `extract_square_will_succeed` alias.
+On the formulas from that revision, the new point tests failed for normalized
+sinc and the cosine quotient at 3/4, and for the lower inverse Mills ratio
+at zero. The power test failed for 16/27 and the directed binary64 test
+failed for half the least positive subnormal. The integer-beta fixture at
+(34, 34, 1/2) overflowed a machine-word intermediate and a zero shape was
+accepted. The regressions call the same reference implementations as the
+timed rows.
+
+The GMP arithmetic rows now require owned rational results from their timed
+closures and compare their exact values before timing. Checked division has
+a timed success pair and separate zero-divisor controls. GMP tests perfect
+powers using the signed product of the coprime numerator and denominator.
+The conversion fixtures cover exact and inexact dyadics, 355/113, directed
+underflow, finite extremes, overflow and nonfinite MPFR input.
+
+The three elementary and Gaussian comparisons enclose the native result
+minus the exact binary value of the rounded MPFR point at precision −144
+and require both endpoints within ±2⁻¹²⁰ on the selected fixtures. The
+cosine quotient also exercises ±3/4, zero and 2⁻¹⁰⁰. The beta tail uses
+arbitrary-width integer coefficients, validates its domain and admits a
+degree through u32::MAX. The moment recurrence preserves usize exponents.
+Historical timings for changed formulas and result materialization are
+identified in the [benchmark report](../../crates/hyperreal/benchmarks.md#interpreting-historical-gmp-and-mpfr-timings).
+
+Reviewed the comparison driver changes, the shared reference module, and
+the API classification and numerical test source. Warnings-denied private
+HTML and private/hidden item inventories passed with all features and with
+defaults disabled. Rustdoc counted 29/29 in the driver, 15/15 in the shared
+reference and 6/6 in the integration source. The 11 expanded test entries
+were matched separately. The two previously undocumented Criterion functions
+now have authored, rendered entry points with the same registration order
+and final summary. Function-local macros remain outside ordinary HTML
+discovery. Both configurations passed all 11 integration tests and all 506
+benchmark smoke cases. Focused warnings-denied Clippy passed. This run
+measured no new timing ratios. The 38 incoming whole-file obligations remain.
 
 ## Next work
 

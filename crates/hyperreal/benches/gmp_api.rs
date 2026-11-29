@@ -8,12 +8,10 @@
 //! rounded reference points before timing; their references use 128, 256 or
 //! 1024 working bits. These distinctions prevent a general same-contract speed ratio.
 //!
-//! Several rational GMP rows only produce Rug borrowed incomplete expressions;
-//! the macro does not force completion. Some paired formulas differ: the MPFR
-//! `sinc_pi` denominator lacks pi, `cosc` divides by x rather than x squared,
-//! and lower inverse Mills uses the reciprocal ratio. The rational binary64 row
-//! also pairs an optional exact dyadic conversion with a rounded conversion.
-//! These existing comparison gaps are preserved and documented, not corrected here.
+//! Rational addition, subtraction, multiplication, division and negation materialize
+//! owned results in both backends. The finite binary64 rows check exact conversion
+//! or compute outward bounds. Numerical regressions exercise the rounded elementary
+//! and lower-tail reference formulas used by the timed rows.
 //!
 //! All timing uses ordinary Criterion iteration, including clones/constructions
 //! spelled inside closures and output destruction. Prepared sources and constants
@@ -22,20 +20,22 @@
 //! failure/convergence guarantees, and precision is not a total-resource limit.
 //! No explicit MPFR cache-cleanup hook is installed by this runner.
 //!
-//! The shared report callback handles its own write guards. Criterion generates
-//! `benches` and `main`; their roles are described here, but those generated items
-//! have no attached Rustdoc. This finite workload does not certify API completeness.
-use criterion::{
-    BenchmarkGroup, BenchmarkId, Criterion, black_box, criterion_group, criterion_main,
-};
+//! After the last group, the report writer checks its command-line and environment
+//! guards before updating the Markdown report. Criterion then prints its final summary.
+use criterion::{BenchmarkGroup, BenchmarkId, Criterion, black_box};
 use hyperreal::{Computable, Rational, Real};
 use num::One;
 use num::bigint::{BigInt, BigUint};
-use rug::{
-    Float, Integer, Rational as GmpRational,
-    float::{Constant, Round},
-    integer::Order,
-    ops::Pow,
+use rug::{Float, Integer, Rational as GmpRational, float::Constant, integer::Order, ops::Pow};
+
+/// GMP rational predicates and rounded MPFR reference points shared with the numerical regressions.
+#[path = "support/gmp_reference.rs"]
+mod gmp_reference;
+use gmp_reference::{
+    GMP_PRECISION, gmp_checked_div, gmp_cosc, gmp_float_exact_f64, gmp_normal_inverse_mills,
+    gmp_rational_exact_f64, gmp_rational_f64_enclosure, gmp_rational_is_perfect_power,
+    gmp_regularized_beta_integer, gmp_sinc_pi, gmp_sqrt_two, gmp_standard_normal_cdf,
+    gmp_standard_normal_pdf,
 };
 
 /// Aggregate Criterion estimates through the shared report writer and its skip guards.
@@ -52,13 +52,6 @@ mod jacobi_oracle;
 /// Reuse Legendre AGM/series references and exact adoption of their rounded binary values.
 #[path = "../tests/support/legendre_oracle.rs"]
 mod legendre_oracle;
-
-/// Default MPFR significand precision for ordinary fixtures and point results.
-///
-/// 128 significand bits differ from Hyperreal's absolute precision -128. Helpers
-/// may inherit supplied Float precision, and elliptic/latitude references use
-/// higher working precision; this is not a universal precision or work bound.
-const GMP_PRECISION: u32 = 128;
 
 /// Import the exact binary value of a finite f64 fixture into `Real`.
 ///
@@ -92,19 +85,6 @@ fn gmp_rational(numerator: i64, denominator: u64) -> GmpRational {
 #[inline]
 fn gmp_small_for_square_extraction(value: &GmpRational) -> bool {
     value.numer().significant_bits() < 5_000 && value.denom().significant_bits() < 5_000
-}
-
-/// Round a rational down/up to 53-bit MPFR, then convert each endpoint to f64.
-///
-/// The final conversions use nearest rounding, so the pair is an enclosure only
-/// when those MPFR endpoints transfer exactly to binary64. Subnormal rounding and
-/// exponent overflow can invalidate it: positive 2^-1075 produces two zeros and
-/// 2^1024 produces two infinities. The ordinary 355/113 fixture avoids these
-/// limits; this helper is not a general directed binary64 conversion.
-fn gmp_rational_f64_enclosure(value: &GmpRational) -> [f64; 2] {
-    let (lower, _) = Float::with_val_round(53, value, Round::Down);
-    let (upper, _) = Float::with_val_round(53, value, Round::Up);
-    [lower.to_f64(), upper.to_f64()]
 }
 
 /// Register a unary exact-construction/rounded-point pair from one binary64 input.
@@ -209,37 +189,6 @@ fn bench_real_ternary<H, G>(
             ))
         })
     });
-}
-
-/// Return sqrt(2) rounded at the default MPFR precision for Gaussian formulas.
-fn gmp_sqrt_two() -> Float {
-    Float::with_val(GMP_PRECISION, 2).sqrt()
-}
-
-/// Form rounded 2*pi and its square root at default precision; no directed enclosure is returned.
-fn gmp_sqrt_two_pi() -> Float {
-    let mut two_pi = Float::with_val(GMP_PRECISION, Constant::Pi);
-    two_pi *= 2;
-    two_pi.sqrt()
-}
-
-/// Evaluate the rounded point formula `exp(-x*x/2)/sqrt(2*pi)`.
-///
-/// The owned x operations inherit its precision; the denominator is built at the
-/// default precision. Fixtures use 128 bits. No tail-error or finiteness check is made.
-fn gmp_standard_normal_pdf(x: Float) -> Float {
-    let mut exponent = x.clone() * &x;
-    exponent /= -2;
-    exponent.exp() / gmp_sqrt_two_pi()
-}
-
-/// Evaluate the rounded standard-normal CDF as `erfc(-x/sqrt(2))/2`.
-///
-/// The sqrt constant uses default precision; arithmetic inherits the owned input's
-/// precision. This returns a point without a directed error or domain receipt.
-fn gmp_standard_normal_cdf(x: Float) -> Float {
-    let scaled = -x / gmp_sqrt_two();
-    scaled.erfc() / 2
 }
 
 /// Evaluate the rounded standard-normal survival function as `erfc(x/sqrt(2))/2`.
@@ -383,8 +332,8 @@ fn gmp_hermite_probabilists(n: usize, x: &Float) -> Float {
 /// Start with CDF(hi)-CDF(lo), then density(lo)-density(hi). For degree n>=2 use
 /// `lo^(n-1)*pdf(lo)-hi^(n-1)*pdf(hi)+(n-1)*moment_(n-2)`.
 /// Endpoints/order/finiteness are unchecked, and CDF subtraction can cancel.
-/// Power exponents cast usize to u32, so excessive degrees truncate. Work grows
-/// with n without a local budget; this is a point recurrence, not an interval proof.
+/// Power exponents retain their usize width. Work grows with n and the
+/// recurrence returns a rounded point without a directed error bound.
 fn gmp_normal_interval_moment(lo: &Float, hi: &Float, n: usize) -> Float {
     let mass = gmp_standard_normal_cdf(hi.clone()) - gmp_standard_normal_cdf(lo.clone());
     if n == 0 {
@@ -400,40 +349,12 @@ fn gmp_normal_interval_moment(lo: &Float, hi: &Float, n: usize) -> Float {
     let mut two_back = mass;
     let mut one_back = first;
     for degree in 2..=n {
-        let boundary = lo.clone().pow((degree - 1) as u32) * &phi_lo
-            - hi.clone().pow((degree - 1) as u32) * &phi_hi;
+        let boundary = lo.clone().pow(degree - 1) * &phi_lo - hi.clone().pow(degree - 1) * &phi_hi;
         let current = boundary + two_back * (degree - 1);
         two_back = one_back;
         one_back = current;
     }
     one_back
-}
-
-/// Compute an integer binomial coefficient by symmetric multiplicative recurrence.
-///
-/// Requires k<=n and every multiply-before-divide intermediate to fit u64.
-/// Violations use ordinary unchecked arithmetic: debug overflow panics and release
-/// wrapping can corrupt results even if the final coefficient would fit. The
-/// helper has no typed failure or arbitrary-size fallback; fixtures use small n.
-fn binomial(n: u32, k: u32) -> u64 {
-    let k = k.min(n - k);
-    (0..k).fold(1_u64, |value, index| {
-        value * u64::from(n - index) / u64::from(index + 1)
-    })
-}
-
-/// Evaluate the finite binomial tail for I_x(a,b) with positive integer parameters.
-///
-/// Sum C(a+b-1,k)*x^k*(1-x)^(a+b-1-k) for k=a through a+b-1. The intended
-/// probability domain is 0<=x<=1, but no validation occurs. Parameter arithmetic
-/// can overflow/underflow u32, binomial intermediates can overflow u64, and the
-/// rounded sum has no directed error certificate or total-work bound.
-fn gmp_regularized_beta_integer(a: u32, b: u32, x: Float) -> Float {
-    let n = a + b - 1;
-    let one_minus_x = gmp(1.0) - &x;
-    (a..=n).fold(gmp(0.0), |sum, k| {
-        sum + x.clone().pow(k) * one_minus_x.clone().pow(n - k) * binomial(n, k)
-    })
 }
 
 /// Register rational construction, arithmetic, inspection and combined-operation pairs.
@@ -442,12 +363,10 @@ fn gmp_regularized_beta_integer(a: u32, b: u32, x: Float) -> Float {
 /// complex, root and mean fixtures. In-loop clones/temporaries and outputs are
 /// timed/dropped by ordinary iteration; prepared operands are reused.
 ///
-/// The local pair macro black-boxes expressions as written. GMP borrowed add,
-/// subtract, multiply, divide and negation return incomplete objects that are never
-/// completed here. Other rows explicitly materialize results. Exact dyadic-to-f64
-/// returns None for 355/113, whereas GMP rounds a value. Square extraction returns
-/// different decompositions; perfect-power predicates are not universally equivalent
-/// when numerator/denominator exponents differ. No paired equality is asserted.
+/// The five borrowed GMP arithmetic expressions are completed inside their timed
+/// closures. Checked division guards the divisor on both sides. The 355/113 fixture
+/// yields no exact binary64 value but admits finite outward bounds. Each backend
+/// uses its own extraction strategy for square factors and its own work limits.
 fn bench_rational_api(c: &mut Criterion) {
     let mut group = c.benchmark_group("gmp_rational_api");
     let lhs = rational(355, 113);
@@ -455,7 +374,7 @@ fn bench_rational_api(c: &mut Criterion) {
     let gmp_lhs = gmp_rational(355, 113);
     let gmp_rhs = gmp_rational(-22, 7);
 
-    /// Register paired ordinary iterations without completing a deferred GMP expression.
+    /// Register paired ordinary iterations, including each expression’s conversions and result drop.
     /// Each side is black-boxed and dropped as written; no matching result type or value is required.
     macro_rules! pair {
         ($name:literal, $hyperreal:expr, $gmp:expr) => {
@@ -468,15 +387,36 @@ fn bench_rational_api(c: &mut Criterion) {
         };
     }
 
+    /// Require both timed closures to return owned rationals. Compare the complete
+    /// values once before timing so a deferred Rug operand cannot stand in for arithmetic.
+    macro_rules! arithmetic_pair {
+        ($name:literal, $native:expr, $reference:expr) => {{
+            let native = || -> Rational { $native };
+            let reference = || -> GmpRational { $reference };
+            assert_eq!(
+                native(),
+                reference().to_string().parse::<Rational>().unwrap(),
+                "{}",
+                $name
+            );
+            pair!($name, native(), reference());
+        }};
+    }
+
     pair!("zero", Rational::zero(), GmpRational::new());
     pair!("one", Rational::one(), GmpRational::from(1));
     pair!("from_integer", Rational::new(17), GmpRational::from(17));
     pair!("from_fraction", rational(355, 113), gmp_rational(355, 113));
-    pair!("add", &lhs + &rhs, &gmp_lhs + &gmp_rhs);
-    pair!("sub", &lhs - &rhs, &gmp_lhs - &gmp_rhs);
-    pair!("mul", &lhs * &rhs, &gmp_lhs * &gmp_rhs);
-    pair!("div", &lhs / &rhs, &gmp_lhs / &gmp_rhs);
-    pair!("neg", -&lhs, -&gmp_lhs);
+    arithmetic_pair!("add", &lhs + &rhs, GmpRational::from(&gmp_lhs + &gmp_rhs));
+    arithmetic_pair!("sub", &lhs - &rhs, GmpRational::from(&gmp_lhs - &gmp_rhs));
+    arithmetic_pair!("mul", &lhs * &rhs, GmpRational::from(&gmp_lhs * &gmp_rhs));
+    arithmetic_pair!("div", &lhs / &rhs, GmpRational::from(&gmp_lhs / &gmp_rhs));
+    pair!(
+        "checked_div",
+        lhs.checked_div(&rhs),
+        gmp_checked_div(&gmp_lhs, &gmp_rhs)
+    );
+    arithmetic_pair!("neg", -&lhs, GmpRational::from(-&gmp_lhs));
     pair!(
         "inverse",
         lhs.clone().inverse().unwrap(),
@@ -514,7 +454,11 @@ fn bench_rational_api(c: &mut Criterion) {
         lhs.is_dyadic(),
         gmp_lhs.denom().is_power_of_two()
     );
-    pair!("to_f64", lhs.dyadic_to_f64_exact(), gmp_lhs.to_f64());
+    pair!(
+        "to_f64",
+        lhs.dyadic_to_f64_exact(),
+        gmp_rational_exact_f64(&gmp_lhs)
+    );
     pair!(
         "to_f64_enclosure",
         lhs.to_f64_enclosure(),
@@ -636,7 +580,7 @@ fn bench_rational_api(c: &mut Criterion) {
     let exact_square = rational(81, 16);
     let gmp_exact_square = gmp_rational(81, 16);
     pair!("is_perfect_power", exact_square.is_perfect_power(), {
-        gmp_exact_square.numer().is_perfect_power() && gmp_exact_square.denom().is_perfect_power()
+        gmp_rational_is_perfect_power(&gmp_exact_square)
     });
     pair!("perfect_nth_root", exact_square.perfect_nth_root(4), {
         let (numerator, numerator_remainder) = gmp_exact_square
@@ -875,9 +819,8 @@ fn bench_real_arithmetic_api(c: &mut Criterion) {
 ///
 /// General unary/binary/ternary rows pair exact Real construction with rounded
 /// MPFR points. The local unary macros require Ok only on fallible Real methods;
-/// no comparison is performed. MPFR sinc_pi spells sin(pi*x)/x, missing pi in the
-/// denominator; MPFR cosc spells (1-cos(x))/x, missing a second x. These partners
-/// therefore disagree with their Real operations at the supplied nonzero input.
+/// numerical checks for the normalized sinc and cosine quotient live in the
+/// integration suite. The MPFR cosine quotient uses the half-angle formula.
 ///
 /// Jacobi/Legendre and inverse rows instead force native -128 rational intervals
 /// and use 1024-bit series/AGM-derived points. Carlson RF/RD use only circular
@@ -1206,15 +1149,9 @@ fn bench_real_elementary_api(c: &mut Criterion) {
         "sinc_pi",
         0.75,
         |x| x.sinc_pi().unwrap(),
-        |x| x.clone().sin_pi() / x,
+        gmp_sinc_pi,
     );
-    bench_real_unary(
-        &mut group,
-        "cosc",
-        0.75,
-        |x| x.cosc().unwrap(),
-        |x| (Float::with_val(GMP_PRECISION, 1) - x.clone().cos()) / x,
-    );
+    bench_real_unary(&mut group, "cosc", 0.75, |x| x.cosc().unwrap(), gmp_cosc);
     unary_value!("erf", 0.75, erf, erf);
     unary_value!("erfc", 0.75, erfc, erfc);
     bench_real_unary(
@@ -1327,10 +1264,8 @@ fn bench_real_elementary_api(c: &mut Criterion) {
 /// beta parameters, Hermite degree six, the fixed eighth moment 105 and fourth
 /// interval moments are finite examples, not general support proofs.
 ///
-/// The MPFR normal_inverse_mills partner computes CDF/PDF at zero, whereas Real
-/// computes PDF/CDF; these are reciprocal values. No equality assertion catches
-/// that mismatch. Timing includes prepared-input clones and output destruction;
-/// all ordinary pairs inherit the helpers' differing output/error contracts.
+/// The lower-tail inverse Mills row evaluates density divided by cumulative
+/// probability. The benchmark includes input clones and output destruction.
 fn bench_real_derived_api(c: &mut Criterion) {
     let mut group = c.benchmark_group("gmp_real_derived_api");
 
@@ -1491,7 +1426,7 @@ fn bench_real_derived_api(c: &mut Criterion) {
         "normal_inverse_mills",
         0.0,
         |x| x.normal_inverse_mills().unwrap(),
-        |x| gmp_standard_normal_cdf(x.clone()) / gmp_standard_normal_pdf(x),
+        gmp_normal_inverse_mills,
     );
     bench_real_unary(
         &mut group,
@@ -1549,14 +1484,14 @@ fn bench_real_derived_api(c: &mut Criterion) {
         "regularized_beta_integer",
         [3.0, 4.0, 0.4],
         |a, b, x| Real::regularized_beta(&a, &b, &x).unwrap(),
-        |_, _, x| gmp_regularized_beta_integer(3, 4, x),
+        |_, _, x| gmp_regularized_beta_integer(3, 4, x).unwrap(),
     );
     bench_real_ternary(
         &mut group,
         "regularized_beta_q_integer",
         [3.0, 4.0, 0.4],
         |a, b, x| Real::regularized_beta_q(&a, &b, &x).unwrap(),
-        |_, _, x| gmp(1.0) - gmp_regularized_beta_integer(3, 4, x),
+        |_, _, x| gmp(1.0) - gmp_regularized_beta_integer(3, 4, x).unwrap(),
     );
     bench_real_unary(
         &mut group,
@@ -1874,8 +1809,8 @@ fn bench_real_linear_algebra_api(c: &mut Criterion) {
 /// outputs; an exact rational result and a rounded point have different contracts.
 ///
 /// The local pair macro measures expressions as written without validating common
-/// semantics. Wrapping GMP to_f64 in Some does not prove exact conversion, and
-/// numeric min/max/finiteness are not general substitutes for exact-real decisions.
+/// semantics. The MPFR exact-binary64 partner checks that the finite conversion
+/// equals its input point. Numeric min/max/finiteness apply to the rounded points.
 /// Prepared data is reused; clones/conversions spelled inside ordinary iteration
 /// and all returned-output drops remain timed.
 fn bench_real_collection_and_conversion_api(c: &mut Criterion) {
@@ -2196,9 +2131,8 @@ fn bench_real_collection_and_conversion_api(c: &mut Criterion) {
     pair!(
         "to_f64_exact_dyadic",
         value.to_f64_exact_dyadic(),
-        Some(g_value.to_f64())
+        gmp_float_exact_f64(&g_value)
     );
-
     let other = real(-3.5);
     let g_other = gmp(-3.5);
     pair!(
@@ -2494,16 +2428,23 @@ fn bench_magnitude_backend_algorithms(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_rational_api,
-    bench_real_arithmetic_api,
-    bench_real_elementary_api,
-    bench_real_derived_api,
-    bench_real_linear_algebra_api,
-    bench_real_collection_and_conversion_api,
-    bench_computable_api,
-    bench_magnitude_backend_algorithms,
-    benchmark_report::finish_benchmark_report,
-);
-criterion_main!(benches);
+/// Configure one Criterion runner from the command line. Run the eight numeric groups
+/// in registration order, then pass their stored estimates to the report callback.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_rational_api(&mut criterion);
+    bench_real_arithmetic_api(&mut criterion);
+    bench_real_elementary_api(&mut criterion);
+    bench_real_derived_api(&mut criterion);
+    bench_real_linear_algebra_api(&mut criterion);
+    bench_real_collection_and_conversion_api(&mut criterion);
+    bench_computable_api(&mut criterion);
+    bench_magnitude_backend_algorithms(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Run the suite and emit Criterion’s final summary under the same command-line settings.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

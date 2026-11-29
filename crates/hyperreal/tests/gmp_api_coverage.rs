@@ -1,13 +1,25 @@
-//! Guards the GMP/MPFR benchmark's public numeric API classification.
+//! Classify public numeric API names and exercise the reference formulas used in timed rows.
 //!
-//! A public function name must either occur in `benches/gmp_api.rs` or be
-//! explicitly classified below as a Hyperreal representation/certification API
-//! without a like-for-like GMP/MPFR operation. The audit is intentionally
-//! name-based: overloads share one numeric operation and one classification.
+//! The catalog scans declarations in the rational, Real and Computable sources and looks
+//! for matching names or listed exceptions. Numerical tests separately check selected
+//! GMP rational results and compare rounded MPFR points with native certified enclosures.
 
+/// Reference implementations used by the timed rows.
+#[path = "../benches/support/gmp_reference.rs"]
+mod gmp_reference;
+/// Release each oracle worker's local MPFR caches on exit.
+#[path = "support/mpfr.rs"]
+mod mpfr;
+
+use gmp_reference::*;
+use hyperreal::{Rational, Real};
+use rug::{Float, Integer, Rational as GmpRational};
 use std::{collections::BTreeSet, fs, path::Path};
 
-const NO_GMP_ANALOG: &[&str] = &[
+/// Public names with representation-specific contracts or a documented benchmarked alias.
+const SEPARATELY_CLASSIFIED_NAMES: &[&str] = &[
+    // Deprecated forwarding name for the benchmarked is_small_for_square_extraction predicate.
+    "extract_square_will_succeed",
     // Cancellation and formatting-framework hooks.
     "abort",
     "abort_signal",
@@ -195,6 +207,7 @@ const NO_GMP_ANALOG: &[&str] = &[
     "wide_retained_intersection_point_f64",
 ];
 
+/// Collect Rust source paths recursively from the three numeric implementation directories.
 fn collect_rust_files(directory: &Path, files: &mut Vec<std::path::PathBuf>) {
     for entry in fs::read_dir(directory).expect("source directory must be readable") {
         let path = entry.expect("source entry must be readable").path();
@@ -206,6 +219,7 @@ fn collect_rust_files(directory: &Path, files: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// Extract function names from single-line public declarations, including const functions.
 fn public_function_names(source: &str) -> impl Iterator<Item = &str> {
     source.lines().filter_map(|line| {
         let declaration = line
@@ -223,6 +237,7 @@ fn public_function_names(source: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// Match a name between ASCII identifier boundaries in the benchmark source.
 fn contains_word(source: &str, word: &str) -> bool {
     source.match_indices(word).any(|(start, _)| {
         let before = source[..start].chars().next_back();
@@ -232,12 +247,13 @@ fn contains_word(source: &str, word: &str) -> bool {
     })
 }
 
+/// Require every discovered numeric name to have a benchmark or classification and reject stale classifications.
 #[test]
 fn every_public_numeric_api_is_benchmarked_or_explicitly_classified() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let benchmark = fs::read_to_string(root.join("benches/gmp_api.rs"))
         .expect("GMP benchmark source must exist");
-    let excluded: BTreeSet<_> = NO_GMP_ANALOG.iter().copied().collect();
+    let excluded: BTreeSet<_> = SEPARATELY_CLASSIFIED_NAMES.iter().copied().collect();
 
     let mut source_files = Vec::new();
     for directory in ["src/rational", "src/real", "src/computable"] {
@@ -257,7 +273,7 @@ fn every_public_numeric_api_is_benchmarked_or_explicitly_classified() {
         .collect();
     assert!(
         unclassified.is_empty(),
-        "public numeric APIs missing a GMP benchmark or explicit no-analog classification: {unclassified:?}"
+        "public numeric APIs missing a GMP benchmark or explicit classification: {unclassified:?}"
     );
 
     let stale_exclusions: Vec<_> = excluded
@@ -267,6 +283,174 @@ fn every_public_numeric_api_is_benchmarked_or_explicitly_classified() {
         .collect();
     assert!(
         stale_exclusions.is_empty(),
-        "stale GMP no-analog classifications: {stale_exclusions:?}"
+        "stale GMP benchmark classifications: {stale_exclusions:?}"
+    );
+}
+
+/// Compare the rounded MPFR point with a certified enclosure of the native difference.
+/// The absolute margin covers working-precision rounding on these small fixtures.
+fn check_point(
+    input: f64,
+    reference: fn(Float) -> Float,
+    native: fn(Real) -> Result<Real, hyperreal::Problem>,
+) {
+    mpfr::cleanup_on_thread_exit();
+    let point = reference(Float::with_val(GMP_PRECISION, input));
+    let rounded: Real = point
+        .to_rational()
+        .expect("finite reference")
+        .to_string()
+        .parse()
+        .unwrap();
+    let [lo, hi] = (native(Real::try_from(input).unwrap()).unwrap() - rounded)
+        .certified_rational_interval(-144)
+        .unwrap();
+    let tolerance = Rational::fraction(1, 2).unwrap().powi(120.into()).unwrap();
+    assert!(
+        lo >= -tolerance.clone() && hi <= tolerance,
+        "input {input}: [{lo}, {hi}]"
+    );
+}
+
+/// Normalize by pi on both sides of zero and preserve the removable value one.
+#[test]
+fn normalized_sinc_reference_agrees_at_the_benchmark_input_and_zero() {
+    for x in [0.75, -0.75, 0.0, 1.0] {
+        check_point(x, gmp_sinc_pi, Real::sinc_pi);
+    }
+}
+
+/// Cosc is even and tends to one half even when the working precision rounds cos(x) to one.
+#[test]
+fn cosine_quotient_reference_preserves_the_small_angle_limit() {
+    for x in [0.75, -0.75, 0.0, 2.0_f64.powi(-100)] {
+        check_point(x, gmp_cosc, Real::cosc);
+    }
+}
+
+/// At zero the ratio is sqrt(2/pi). Opposite nonzero inputs distinguish its lower tail.
+#[test]
+fn inverse_mills_reference_uses_density_over_lower_tail_probability() {
+    for x in [0.0, -0.75, 0.75] {
+        check_point(x, gmp_normal_inverse_mills, Real::normal_inverse_mills);
+    }
+}
+
+/// Reduced numerator and denominator need a common exponent, odd for a negative base result.
+#[test]
+fn rational_perfect_power_requires_one_shared_exponent() {
+    for (n, d, expected) in [
+        (16, 27, false),
+        (81, 16, true),
+        (-81, 16, false),
+        (-8, 27, true),
+        (1, 49, true),
+        (0, 1, true),
+        (-1, 1, true),
+    ] {
+        assert_eq!(
+            gmp_rational_is_perfect_power(&GmpRational::from((n, d))),
+            expected,
+            "{n}/{d}"
+        );
+        assert_eq!(
+            Rational::fraction(n, d as u64).unwrap().is_perfect_power(),
+            expected
+        );
+    }
+}
+
+/// A half-subnormal lies strictly between zero and the least subnormal in either direction.
+#[test]
+fn rational_enclosure_rounds_outward_at_the_subnormal_boundary() {
+    mpfr::cleanup_on_thread_exit();
+    let tiny = GmpRational::from((1, Integer::from(1) << 1075_u32));
+    let least = f64::from_bits(1);
+    assert_eq!(gmp_rational_f64_enclosure(&tiny), Some([0.0, least]));
+    assert_eq!(gmp_rational_f64_enclosure(&-tiny), Some([-least, -0.0]));
+}
+
+/// Exact conversion and finite enclosure separate representable values, rounded values and overflow.
+#[test]
+fn rational_binary64_reference_checks_the_represented_value() {
+    mpfr::cleanup_on_thread_exit();
+    for value in [0.0, -1.25, f64::from_bits(1), f64::MIN_POSITIVE, f64::MAX] {
+        let rational = GmpRational::from_f64(value).unwrap();
+        assert_eq!(gmp_rational_exact_f64(&rational), Some(value));
+        assert_eq!(gmp_rational_f64_enclosure(&rational), Some([value, value]));
+    }
+    let pi_approximation = GmpRational::from((355, 113));
+    assert_eq!(gmp_rational_exact_f64(&pi_approximation), None);
+    let [lo, hi] = gmp_rational_f64_enclosure(&pi_approximation).unwrap();
+    assert!(lo < pi_approximation && pi_approximation < hi);
+    let overflow = GmpRational::from(Integer::from(1) << 1024_u32);
+    for value in [overflow.clone(), -overflow] {
+        assert_eq!(gmp_rational_exact_f64(&value), None);
+        assert_eq!(gmp_rational_f64_enclosure(&value), None);
+    }
+}
+
+/// Reject rounded and nonfinite MPFR values at the exact binary64 boundary.
+#[test]
+fn exact_binary64_checks_the_mpfr_point() {
+    mpfr::cleanup_on_thread_exit();
+    let one = Float::with_val(GMP_PRECISION, 1);
+    let above = one.clone() + (one.clone() >> 80_u32);
+    assert_eq!(gmp_float_exact_f64(&one), Some(1.0));
+    assert_eq!(gmp_float_exact_f64(&above), None);
+    for nonfinite in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            gmp_float_exact_f64(&Float::with_val(GMP_PRECISION, nonfinite)),
+            None
+        );
+    }
+}
+
+/// Division by zero, including zero over zero, returns the same typed cause as checked_div.
+#[test]
+fn checked_rational_quotient_guards_the_reference_divisor() {
+    let zero = GmpRational::from(0);
+    let value = GmpRational::from((3, 5));
+    for dividend in [&zero, &value] {
+        assert_eq!(
+            gmp_checked_div(dividend, &zero),
+            Err(hyperreal::Problem::DivideByZero)
+        );
+    }
+    assert_eq!(
+        gmp_checked_div(&value, &GmpRational::from(-2)),
+        Ok(GmpRational::from((-3, 10)))
+    );
+}
+
+/// Symmetry gives I_(1/2)(34,34) = 1/2 even though binomial intermediates exceed u64.
+#[test]
+fn beta_reference_handles_wide_coefficients() {
+    mpfr::cleanup_on_thread_exit();
+    let half = Float::with_val(GMP_PRECISION, 0.5);
+    assert_eq!(
+        gmp_regularized_beta_integer(34, 34, half.clone()),
+        Some(half)
+    );
+}
+
+/// Reject invalid shapes, an unrepresentable polynomial degree and arguments outside the CDF domain.
+#[test]
+fn beta_reference_checks_shapes_and_argument() {
+    mpfr::cleanup_on_thread_exit();
+    for (a, b, x) in [
+        (0, 1, 0.5),
+        (1, 0, 0.5),
+        (u32::MAX, 2, 0.5),
+        (1, 1, -1.0),
+        (1, 1, 1.5),
+        (1, 1, f64::NAN),
+    ] {
+        assert!(gmp_regularized_beta_integer(a, b, Float::with_val(GMP_PRECISION, x)).is_none());
+    }
+    let one = Float::with_val(GMP_PRECISION, 1);
+    assert_eq!(
+        gmp_regularized_beta_integer(u32::MAX, 1, one.clone()),
+        Some(one)
     );
 }
