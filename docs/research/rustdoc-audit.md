@@ -27,8 +27,9 @@ Keep changes to documentation unless a separately admitted implementation fix
 is needed. Check private-doc generation for affected configurations and inspect
 rendered items. For this documentation-only session, the repository owner explicitly waived
 full workflow checks on 26 November 2026. Use focused documentation and formatting
-checks before committing and pushing; this exception does not change the standing
-repository rules for later sessions or authorize implementation edits.
+checks before committing and pushing. The owner subsequently authorized fixing
+issues found during this audit and requested permanent regression tests for
+reproduced defects. The full-check waiver applies to this session.
 
 ### Reproducible file scope
 
@@ -30356,6 +30357,40 @@ The original failures are recorded in /tmp/csgrs-ode-entries-before.log,
 /tmp/csgrs-ode-empty-before.log, /tmp/csgrs-ode-bindings-before.log,
 /tmp/csgrs-ode-power-before.log and /tmp/csgrs-taylor-orders-wasi-before.log.
 The integration queue now records sixteen reviewed authored files out of 115.
+
+## Taylor composition admission and replay (29 November 2026)
+
+On `262a642d0`, applying an outer program to an already-cancelled model
+reported dyadic work exhaustion when midpoint arithmetic had no work left.
+The request adapter ran before the expression budget saw the cancellation.
+P5 and P6 apply to both direct and generated model inputs. The permanent
+regression also covers wrong binding count, one-short structural size and work
+limits, a genuine dyadic cutoff and successful reuse of the same inputs.
+Rejected requests leave the dyadic work allowance intact. A valid request
+charges for both the center and domain vectors. These are structural entry
+and work checks. Coefficient payloads and heap bytes have separate costs.
+
+| Reviewed file | Scope and evidence |
+| --- | --- |
+| `crates/hypersolve/src/expression_program/taylor/model/polynomial/composition.rs` | Both application and composition entry points, exact midpoint selection, empty components, retained outer maps, sparse expansion and residual transport. Replaying a certified stage requires its source, request and remainder form. |
+| `crates/hypersolve/tests/program_taylor_composition.rs` | All eleven fixtures, four construction helpers, child replay input, conditional dispatch counters and the replay module. The admission regression exercises both public application paths. |
+| `crates/hypersolve/tests/support/replay_binary.rs` | Native compile-time driver selection, current-executable fallback and wasm32 re-export. The host replay test launches two fresh child processes. |
+| `crates/hypersolve/benches/taylor_composition.rs` | All eleven functions, nine case fields and both Criterion entry points. The two workloads check exact coefficients, extrema and width before timing. |
+| `crates/hypersolve/benches/taylor_polynomial.rs` | All eight functions and eight case fields. Three fixtures compare direct differentiation with substitution. Both polynomial fixtures require their exact images. The squared reciprocal must enclose its extrema within a width of one half. |
+
+The direct and reused enclosures agree for the nested reciprocal and square
+root fixtures. Eight Criterion preflights exercise the two preparation paths,
+direct certification and reuse. Private Rustdoc rendered the library under
+minimal composition and all features. Standalone private Rustdoc rendered
+every benchmark function and field, all four test helpers and the native
+replay helper. Libtest executes the feature-gated test functions. The merged
+file queue now records nineteen current authored files out of 115.
+
+Nine minimal composition tests pass natively and on wasm32-wasip1. With all
+features, eleven composition tests, eight combination tests and ten polynomial
+tests pass. Six polynomial benchmark preflights pass on the minimal polynomial
+feature. Both benchmarks and the affected native solver tests pass Clippy with
+warnings denied. The failing baseline is in /tmp/csgrs-compose-admission-before.log.
 
 ## Next work
 

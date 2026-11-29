@@ -1,6 +1,6 @@
 //! Completed certified model composition versus fresh native Taylor construction.
 //! Both paths meet the same explicit range-width contract. Preparation is separate.
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::{Rational, Real};
 use hypersolve::{
@@ -10,27 +10,40 @@ use hypersolve::{
     },
 };
 use std::{hint::black_box, sync::Arc};
+/// Use a fresh structural entry and work allowance for each certification.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Use a fresh dyadic precision and work allowance for each certification.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct a closed dyadic interval by scaling both integer endpoints by the given power of two.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Inputs and independent coefficient and range expectations for one scalar composition.
 struct Case {
+    /// Criterion group suffix identifying the scalar function.
     name: &'static str,
+    /// Prepared inner certificate over the input box.
     inner: Arc<TaylorModel>,
+    /// Prepared outer certificate whose domain covers the inner image.
     outer: Arc<TaylorModel>,
+    /// Direct expression for the mathematical composite.
     native: ExpressionProgram,
+    /// Input box, center, order and grid for direct certification.
     request: TaylorRequest,
+    /// Exact constant, linear and quadratic coefficients about zero.
     expected: [Real; 3],
-    // Exact extremum values, or their squares for the positive sqrt fixture.
+    /// Minimum and maximum on the input box, squared when the function is the positive square root.
     extrema: [Rational; 2],
+    /// Whether endpoint comparisons use positive values squared to give rational expectations.
     squared: bool,
+    /// Singleton containing the largest accepted enclosure width.
     width: DyadicInterval,
 }
+/// Prepare the nested reciprocal and positive square root on the closed interval from −1/16 to 1/16.
 fn cases() -> Vec<Case> {
     let x = Expr::anonymous_symbol(SymbolId(7));
     let u = Expr::anonymous_symbol(SymbolId(20));
@@ -124,17 +137,20 @@ fn cases() -> Vec<Case> {
         )
         .collect()
 }
+/// Substitute the two prepared models and materialize the composed enclosure.
 fn reuse(case: &Case) -> TaylorPolynomialModel {
     case.inner
         .clone()
         .compose(case.outer.clone(), &mut graph(), &mut arithmetic())
         .unwrap()
 }
+/// Certify the direct composite expression from its source on the same input box.
 fn fresh(case: &Case) -> TaylorModel {
     case.native
         .taylor_model(case.request.clone(), &mut graph(), &mut arithmetic())
         .unwrap()
 }
+/// Require containment of both exact extrema and check the case-specific width bound.
 fn validate_range(case: &Case, range: &[DyadicInterval]) {
     assert_eq!(range.len(), 1);
     assert!(
@@ -160,6 +176,7 @@ fn validate_range(case: &Case, range: &[DyadicInterval]) {
     let allowed = case.width.to_rational(&mut arithmetic()).unwrap();
     assert!(r.upper().unwrap() - r.lower().unwrap() <= allowed.upper().unwrap().clone());
 }
+/// Check both completed ranges and certify their first three coefficients under both predicate policies.
 fn validate(case: &Case) {
     let reused = reuse(case);
     let native = fresh(case);
@@ -210,6 +227,7 @@ fn validate(case: &Case) {
         native.image()
     );
 }
+/// Validate each case before timing direct construction, substitution and the two preparation steps separately.
 fn benchmarks(c: &mut Criterion) {
     for case in cases() {
         validate(&case);
@@ -251,5 +269,14 @@ fn benchmarks(c: &mut Criterion) {
         group.finish();
     }
 }
-criterion_group!(benches, benchmarks);
-criterion_main!(benches);
+/// Run the composition groups with Criterion's command-line configuration.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    benchmarks(&mut criterion);
+}
+
+/// Run both workloads and report Criterion's final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

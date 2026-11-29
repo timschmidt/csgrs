@@ -2,7 +2,7 @@
 //! Both paths retain exact coefficients and certify the same function/domain/order.
 //! Polynomial cases have identical ranges. The nonlinear case has an explicit
 //! common width limit; its distinct certified widths are printed, not hidden.
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::{Rational, Real};
 use hypersolve::{
@@ -12,25 +12,38 @@ use hypersolve::{
     },
 };
 use std::{hint::black_box, sync::Arc};
+/// Start a fresh graph budget for each model or program construction.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Start a fresh budget for dyadic enclosure work at up to 16,384 bits.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Build a closed box component from integer endpoints on one binary grid.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// A prepared scalar model, a polynomial in its output, and an independent direct expression.
 struct Case {
+    /// Criterion group suffix naming the compared computation.
     name: &'static str,
+    /// Inner certificate prepared outside the timed substitution.
     seed: Arc<TaylorModel>,
+    /// One-variable polynomial applied to the ordered seed output.
     map: ExpressionProgram,
+    /// Direct expression for the composite as a function of the source variable.
     native: ExpressionProgram,
+    /// Shared expansion center, input box, degree and enclosure grid.
     request: TaylorRequest,
+    /// Expected constant, linear and quadratic coefficients around the chosen center.
     coefficients: [Real; 3],
+    /// Attained minimum and maximum of the composite on its input box.
     extrema: [Rational; 2],
+    /// Exact dyadic image for either polynomial fixture. The reciprocal square uses a width limit.
     exact_range: Option<DyadicInterval>,
 }
+/// Prepare a centered quadratic, a product with cancelling square roots, and a squared reciprocal.
 fn cases() -> Vec<Case> {
     let x = Expr::anonymous_symbol(SymbolId(7));
     let u = Expr::anonymous_symbol(SymbolId(9));
@@ -109,6 +122,7 @@ fn cases() -> Vec<Case> {
         )
         .collect()
 }
+/// Check all three coefficients and containment of both extrema on both paths. Require the exact polynomial image or a width of at most one half for the reciprocal square.
 fn validate(case: &Case) {
     let reused = TaylorPolynomialModel::new(
         case.seed.clone(),
@@ -157,6 +171,7 @@ fn validate(case: &Case) {
         rebuilt.image()
     );
 }
+/// Time certified substitution from the prepared seed and direct differentiation after both pass validation.
 fn benchmarks(c: &mut Criterion) {
     for case in cases() {
         validate(&case);
@@ -190,5 +205,14 @@ fn benchmarks(c: &mut Criterion) {
         group.finish();
     }
 }
-criterion_group!(benches, benchmarks);
-criterion_main!(benches);
+/// Run the polynomial workloads using the Criterion command-line configuration.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    benchmarks(&mut criterion);
+}
+
+/// Run the registered groups and emit Criterion's final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

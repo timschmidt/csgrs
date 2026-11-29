@@ -489,8 +489,11 @@
     {
       "path": "crates/hypersolve/benches/taylor_composition.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "538d6bf15eda7bc5e6b8571ac95879cd1b167948114397d4816a2404a6faed2d"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "538d6bf15eda7bc5e6b8571ac95879cd1b167948114397d4816a2404a6faed2d",
+      "review_base_revision": "262a642d0",
+      "reviewed_sha256": "437f9a93bb6dc9e42953972d59c048ef6ed3468b1a3c507d93fa444d8dd5da39",
+      "generated_scope": "All eleven benchmark functions and all nine Case fields rendered in standalone private Rustdoc. Eight Criterion preflights exercised two scalar functions."
     },
     {
       "path": "crates/hypersolve/benches/taylor_model_orders.rs",
@@ -504,8 +507,11 @@
     {
       "path": "crates/hypersolve/benches/taylor_polynomial.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "9477b226b4c8dda93fde4e89f745d6f40e39099fecc7f5f7906574fd27f60d8b"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "9477b226b4c8dda93fde4e89f745d6f40e39099fecc7f5f7906574fd27f60d8b",
+      "review_base_revision": "262a642d0",
+      "reviewed_sha256": "c3423aa2ca1b5377b4a5b451f0f3daca97e48dcb35ea4adb4386686d7c1c1afc",
+      "generated_scope": "Eight functions including both Criterion entry points and eight Case fields rendered in standalone private Rustdoc. Three scalar fixtures compare both completion paths."
     },
     {
       "path": "crates/hypersolve/benchmarks.md",
@@ -555,8 +561,11 @@
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model/polynomial/composition.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "edc746dd4962d1980dbc5ccd46e6111c368b426b54ecfb1cbe2b80eb795df8ab"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "edc746dd4962d1980dbc5ccd46e6111c368b426b54ecfb1cbe2b80eb795df8ab",
+      "review_base_revision": "262a642d0",
+      "reviewed_sha256": "a522c2438a604116af8391664bc15d2718ac592f27e440420ed14170e65f18b6",
+      "generated_scope": "Both public model implementations, model_over_image, append_model and expansion reviewed. Checked private library Rustdoc in minimal and all-feature configurations."
     },
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model/recurrence.rs",

@@ -9,8 +9,8 @@ impl TaylorModel {
     /// authoritative. No derivatives of either model are regenerated. The outer
     /// polynomial uses the existing truncation/cross-remainder engine, then its
     /// complete residual is added. Both source definitions and proofs remain
-    /// shared. Replay both definitions/requests and this ordered composition;
-    /// serialized certificates are not accepted as proof.
+    /// shared. To replay, rebuild each model from its definition, request and
+    /// [remainder form](TaylorModel::remainder_form), then compose them in order.
     ///
     /// Structural graph/stage limits and native arithmetic share caller budgets;
     /// scalar payload/refinement and total live-heap exclusions are unchanged.
@@ -28,18 +28,20 @@ impl TaylorModel {
         model.append_model(outer, graph, arithmetic)?;
         Ok(model)
     }
-}
-impl TaylorModel {
+
     /// Compose an exact outer program through a certified model of it built over
     /// this model's certified image.
     ///
     /// The outer model's domain is the whole image, centered at its exact dyadic
-    /// midpoint, at the given order and this model's grid. Division, roots and
-    /// the other source primitives thus become model maps; a later `join` lets
-    /// the outer program combine rows from independent models, for example `u/v`.
+    /// midpoint (zero for an empty component), at the given order and this model's
+    /// grid, with a Lagrange remainder. After joining independent rows, this method
+    /// can certify an outer program such as `u/v` across their combined range.
     /// Outer regularity failures, such as a reciprocal over an image containing
     /// zero, are returned as Taylor errors. `model_map` exposes the generated
-    /// outer certificate; replay it from `outer` and this image.
+    /// outer certificate. Rebuild it from `outer`, its request and remainder form.
+    /// Cancellation, binding count and structural request limits are checked
+    /// before midpoint arithmetic. Dyadic arithmetic shares the caller's budget
+    /// with model construction and substitution.
     pub fn apply(
         self: Arc<Self>,
         outer: &ExpressionProgram,
@@ -47,32 +49,57 @@ impl TaylorModel {
         graph: &mut ExpressionBudget,
         arithmetic: &mut DyadicBudget,
     ) -> Result<TaylorPolynomialModel, TaylorPolynomialError> {
-        let request = over(self.image(), order, self.request.precision, arithmetic)?;
-        let model = Arc::new(outer.taylor_model(request, graph, arithmetic)?);
+        let model = model_over_image(
+            outer,
+            self.image(),
+            order,
+            self.request.precision,
+            graph,
+            arithmetic,
+        )?;
         self.compose(model, graph, arithmetic)
     }
 }
-// A request covering a certified image, centered at its exact midpoint.
-fn over(
+/// Certify the supplied program on the ordered image box. Admit the center
+/// and domain vectors before allocating them or computing exact midpoints.
+/// Empty components carry a point center of zero for the empty-domain request.
+fn model_over_image(
+    outer: &ExpressionProgram,
     image: &[DyadicInterval],
     order: usize,
     precision: i32,
+    graph: &mut ExpressionBudget,
     arithmetic: &mut DyadicBudget,
-) -> Result<TaylorRequest, TaylorPolynomialError> {
-    let mut center = Vec::new();
+) -> Result<Arc<TaylorModel>, TaylorPolynomialError> {
+    graph.charge(0)?;
+    let definition = outer.definition();
+    if image.len() != definition.variables.len() {
+        return Err(ExpressionError::BindingCount {
+            expected: definition.variables.len(),
+            actual: image.len(),
+        }
+        .into());
+    }
+    graph.check_entries(&[image.len(), image.len(), definition.outputs.len()])?;
+    // The admitted entry sum includes both vectors, so twice the arity fits.
+    graph.charge(2 * image.len())?;
+    let mut center = Vec::with_capacity(image.len());
     for value in image {
+        graph.charge(0)?;
         center.push(if value.is_empty() {
             DyadicInterval::point(0.into(), 0)?
         } else {
             value.midpoint(arithmetic)?
         });
     }
-    Ok(TaylorRequest {
+    graph.charge(0)?;
+    let request = TaylorRequest {
         center,
         domain: image.to_vec(),
         order,
         precision,
-    })
+    };
+    Ok(Arc::new(outer.taylor_model(request, graph, arithmetic)?))
 }
 impl TaylorPolynomialModel {
     /// Compose an exact outer program over this model's certified range.
@@ -84,13 +111,14 @@ impl TaylorPolynomialModel {
         graph: &mut ExpressionBudget,
         arithmetic: &mut DyadicBudget,
     ) -> Result<Self, TaylorPolynomialError> {
-        let request = over(
+        let model = model_over_image(
+            outer,
             &self.range,
             order,
             self.source.request.precision,
+            graph,
             arithmetic,
         )?;
-        let model = Arc::new(outer.taylor_model(request, graph, arithmetic)?);
         self.compose(model, graph, arithmetic)
     }
     /// Consume this generated model in another certified Taylor map.
@@ -107,15 +135,20 @@ impl TaylorPolynomialModel {
         model.append_model(outer, graph, arithmetic)?;
         Ok(model)
     }
-    /// Retained outer certificate for a composed-model stage; None for a raw map.
+    /// Borrow the retained outer certificate at a zero-based stage index.
+    /// Raw maps, joins and out-of-range indices return `None`.
     pub fn model_map(&self, stage: usize) -> Option<&Arc<TaylorModel>> {
         self.stages.get(stage)?.model.as_ref()
     }
     /// Generated polynomial graph whose node indices identify `product` evidence.
     /// For raw polynomial stages this is the same definition returned by `maps`.
+    /// At a join it expands the appended operand. An absent stage returns `None`.
     pub fn polynomial_map(&self, stage: usize) -> Option<&ExpressionProgram> {
         self.stages.get(stage).map(|s| &s.map)
     }
+    /// Check containment in every outer slot on a nonempty source domain,
+    /// substitute its polynomial, add each certified residual and enclose the
+    /// resulting stage. Callers own the tentative stage list until success.
     fn append_model(
         &mut self,
         outer: Arc<TaylorModel>,
@@ -184,9 +217,11 @@ impl TaylorPolynomialModel {
     }
 }
 
-// Each row is a sum of exact coefficients times powers of (x - c) about the
-// model's center, in its parameter order. Without explicit rows, the model's
-// own exact terms are used.
+/// Build the exact polynomial graph in the model's declared binding order.
+/// Optional rows supply a generated operand's coefficients for a join. Otherwise
+/// use the source coefficient requests. Start every output at zero and expand
+/// each monomial in shifted variables by binary exponentiation. Graph admission
+/// bounds emitted nodes and work. Exact center conversion uses the dyadic budget.
 pub(super) fn expansion(
     model: &TaylorModel,
     rows: Option<&[Arc<Value>]>,

@@ -1,3 +1,4 @@
+//! Exact coefficients, image containment, resource failures and replay for Taylor substitution.
 #![cfg(feature = "taylor-composition")]
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hypersolve::{
@@ -5,15 +6,19 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram, TaylorModel, TaylorRequest},
 };
 use std::sync::Arc;
+/// Give a fixture 100,000 structural entries and ten million graph work units.
 fn g() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 10_000_000)
 }
+/// Give dyadic enclosure arithmetic 16,384 bits and a billion work units.
 fn a() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000)
 }
+/// Construct the closed interval with integer endpoints scaled by a common power of two.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Certify one scalar output on a one-variable box with a Lagrange remainder at grid exponent −64.
 fn model(
     expr: Expr,
     variable: SymbolId,
@@ -37,6 +42,7 @@ fn model(
             .unwrap(),
     )
 }
+/// Check retained proof identity and the constant and slope of the reciprocal at one, then square the result.
 #[test]
 fn reciprocal_model_composes_without_redifferentiating_inner_source() {
     let x = Expr::anonymous_symbol(SymbolId(7));
@@ -74,6 +80,7 @@ fn reciprocal_model_composes_without_redifferentiating_inner_source() {
     );
 }
 
+/// Check the discarded quadratic term and its remainder before composing a second reciprocal.
 #[test]
 fn higher_outer_degree_is_charged_and_generated_models_compose_again() {
     let x = Expr::anonymous_symbol(SymbolId(7));
@@ -125,6 +132,7 @@ fn higher_outer_degree_is_charged_and_generated_models_compose_again() {
     }
 }
 
+/// Bracket the composed square root at the origin and certify its algebraic constant under both policies.
 #[test]
 fn nonlinear_inner_residual_and_algebraic_outer_coefficients_survive() {
     let x = Expr::anonymous_symbol(SymbolId(7));
@@ -176,6 +184,7 @@ fn nonlinear_inner_residual_and_algebraic_outer_coefficients_survive() {
     }
 }
 
+/// Require a constant map to admit every declared input and its entire image.
 #[test]
 fn complete_outer_domain_and_dimensions_are_checked_even_for_unused_inputs() {
     use hypersolve::expression_program::{TaylorError, TaylorPolynomialError as E};
@@ -217,6 +226,7 @@ fn complete_outer_domain_and_dimensions_are_checked_even_for_unused_inputs() {
     ));
 }
 
+/// Distinguish an empty source box, the zero-dimensional unit box and a model with no outputs through composition.
 #[test]
 fn empty_unit_and_zero_output_products_keep_their_original_domain() {
     use hypersolve::expression_program::TaylorPolynomialError as E;
@@ -292,6 +302,7 @@ fn empty_unit_and_zero_output_products_keep_their_original_domain() {
     );
 }
 
+/// Exercise measured completion budgets and cancellation, then retry with the same shared certificates.
 #[test]
 fn work_size_native_cutoffs_and_cancelled_retry_preserve_shared_inputs() {
     use hypersolve::{
@@ -360,10 +371,89 @@ fn work_size_native_cutoffs_and_cancelled_retry_preserve_shared_inputs() {
     assert_eq!(format!("{retried:?}"), format!("{complete:?}"));
 }
 
+/// Applying a program must admit its input bindings and request storage before
+/// spending dyadic work on centers, including when a generated model is reused.
+#[test]
+fn apply_admits_the_outer_request_before_computing_midpoints() {
+    use hypersolve::{
+        expression_program::{ExpressionError, TaylorError, TaylorPolynomialError},
+        work_budget::CancellationToken,
+    };
+
+    let x = SymbolId(7);
+    let domain = d(-1, 1, 0);
+    let inner = model(Expr::anonymous_symbol(x), x, d(0, 0, 0), domain.clone(), 1);
+    let generated = inner
+        .clone()
+        .compose(inner.clone(), &mut g(), &mut a())
+        .unwrap();
+    let identity = inner.source();
+    let unbound = ExpressionProgram::compile(&[Expr::int(3)], &[], &mut g()).unwrap();
+    let token = CancellationToken::new();
+    token.cancel();
+    let mut cancelled = g();
+    cancelled.cancellation = Some(token);
+
+    for generated_input in [false, true] {
+        let apply = |outer: &ExpressionProgram,
+                     graph: &mut ExpressionBudget,
+                     arithmetic: &mut DyadicBudget| {
+            if generated_input {
+                generated.apply(outer, 1, graph, arithmetic)
+            } else {
+                inner.clone().apply(outer, 1, graph, arithmetic)
+            }
+        };
+        for allowance in [0, 1000] {
+            let reject = |outer: &ExpressionProgram, mut graph: ExpressionBudget| {
+                let mut arithmetic = DyadicBudget::new(16384, allowance);
+                let error = apply(outer, &mut graph, &mut arithmetic).unwrap_err();
+                assert_eq!(arithmetic.remaining_work(), allowance);
+                let TaylorPolynomialError::Taylor(TaylorError::Expression(error)) = error else {
+                    panic!("expected a graph admission error, got {error:?}");
+                };
+                error
+            };
+            assert!(matches!(
+                reject(&unbound, cancelled.clone()),
+                ExpressionError::Cancelled
+            ));
+            assert!(matches!(
+                reject(&unbound, g()),
+                ExpressionError::BindingCount {
+                    expected: 0,
+                    actual: 1
+                }
+            ));
+            assert!(matches!(
+                reject(identity, ExpressionBudget::new(2, 100)),
+                ExpressionError::SizeExhausted
+            ));
+            assert!(matches!(
+                reject(identity, ExpressionBudget::new(100, 1)),
+                ExpressionError::WorkExhausted
+            ));
+        }
+        assert!(matches!(
+            apply(identity, &mut g(), &mut DyadicBudget::new(16384, 0)),
+            Err(TaylorPolynomialError::Taylor(TaylorError::Interval(
+                hyperinterval::IntervalError::WorkExhausted
+            )))
+        ));
+        let complete = apply(identity, &mut g(), &mut a()).unwrap();
+        assert_eq!(complete.range(), std::slice::from_ref(&domain));
+        let retained = complete.model_map(usize::from(generated_input)).unwrap();
+        assert_eq!(retained.request().center, [d(0, 0, 0)]);
+        assert_eq!(retained.request().domain, std::slice::from_ref(&domain));
+    }
+}
+
+/// Replay the two Lagrange models and the square map twice in fresh processes and compare the result and work.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_replay_rebuilds_both_certificates_and_generated_chain() {
     use hypersolve::expression_program::ExpressionDefinition;
+    /// Child-process input containing definitions and Taylor requests for this replay.
     const KEY: &str = "HYPERSOLVE_TAYLOR_COMPOSITION_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         let (inner, inner_request, outer, outer_request, map): (
@@ -451,6 +541,7 @@ fn fresh_process_replay_rebuilds_both_certificates_and_generated_chain() {
     }
 }
 
+/// Verify that inspecting the retained graphs and product evidence performs zero recorded predicate dispatches.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn getters_preserve_proof_identity_without_new_predicate_dispatch() {
@@ -491,6 +582,7 @@ fn getters_preserve_proof_identity_without_new_predicate_dispatch() {
     assert_eq!(trace.rational, Default::default());
 }
 
+/// Substitute two affine outputs into a signed product pair and check both residuals and slot order.
 #[test]
 fn mixed_terms_preserve_unsorted_binding_order_and_all_output_residuals() {
     let x = Expr::anonymous_symbol(SymbolId(9));
@@ -554,6 +646,7 @@ fn mixed_terms_preserve_unsorted_binding_order_and_all_output_residuals() {
     );
 }
 
+/// Use three orders of the outer reciprocal centered at 3/2 and check coefficients and enclosures on the inner image.
 #[test]
 fn outer_center_need_not_match_or_lie_inside_the_inner_image() {
     use hyperreal::{Rational, Real};
@@ -624,6 +717,7 @@ fn outer_center_need_not_match_or_lie_inside_the_inner_image() {
     }
 }
 
+/// Locate the host test executable for the isolated replay.
 #[cfg(feature = "serde")]
 #[path = "support/replay_binary.rs"]
 mod replay_binary;
