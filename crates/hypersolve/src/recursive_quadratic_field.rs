@@ -178,6 +178,9 @@ impl RecursiveQuadraticField {
         None
     }
 
+    /// Whether both handles refer to the same retained base or extension.
+    /// Arithmetic can then combine their coefficient representations directly.
+    /// Independently constructed isomorphic fields need an explicit embedding.
     pub fn same_field(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Base(first), Self::Base(second)) => Arc::ptr_eq(first, second),

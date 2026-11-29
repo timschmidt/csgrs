@@ -1,5 +1,13 @@
 # Migrations
 
+## Homogeneous evaluation of zero equations (2026-11-29)
+
+`evaluate_bivariate_homogeneous_polynomial` now returns `None` when its
+three coordinates come from different retained fields, including for an
+empty or all-zero coefficient grid. Embed the coordinates in one field
+before evaluating. A zero equation in a shared field still returns that
+field's exact zero.
+
 ## Recursive projective scalar admission (2026-11-29)
 
 The public components of `RecursiveQuadraticProjectiveScalar` must belong

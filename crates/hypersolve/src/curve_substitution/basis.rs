@@ -5,10 +5,12 @@ use crate::bivariate_arithmetic::{polynomial_add, polynomial_multiply, polynomia
 
 /// Converts scalar Bernstein coefficients to ascending power coefficients.
 ///
-/// The existing bounded-degree conversion preserves native arithmetic order.
-/// Higher degrees use forward differences `binomial(n,k) * delta^k(values)[0]`,
-/// with exact scalar binomial factors rather than fixed-width integer products.
-/// Empty input denotes the zero polynomial.
+/// Input and output have the same length, including trailing zero coefficients.
+/// Empty input denotes the zero polynomial. Through degree 32 the native
+/// conversion sums scaled controls in basis order. Higher degrees use forward
+/// differences `binomial(n,k) * delta^k(values)[0]` with exact scalar factors.
+/// Both perform quadratic scalar work in the number of controls. Individual
+/// coefficients can grow with the degree.
 pub fn bernstein_scalar_power_basis(values: &[Real]) -> Vec<Real> {
     let Some(degree) = values.len().checked_sub(1) else {
         return Vec::new();
@@ -36,12 +38,19 @@ pub fn bernstein_scalar_power_basis(values: &[Real]) -> Vec<Real> {
     result
 }
 
-/// Returns all nonzero B-spline basis polynomials on one knot span.
+/// Expand the B-spline basis functions active on one positive-length knot span.
 ///
-/// Entry `j` belongs to control `span-degree+j`. Polynomials use the original
-/// knot coordinate, not a rebased unit interval. Knot order and positive span
-/// length are checked with the supplied precision contract. Zero knot gaps
-/// contribute zero terms in the Cox-de Boor recurrence.
+/// Returns `degree + 1` polynomials with ascending powers of the original knot
+/// coordinate. Entry `j` belongs to control `span-degree+j`. With
+/// `count = knots.len() - degree - 1`, require `0 < degree < count` and
+/// `degree <= span < count`. The entire knot vector must be nondecreasing.
+/// Repeated knots outside the active interval are allowed. Zero denominators
+/// in the Cox–de Boor recurrence contribute zero terms.
+///
+/// Invalid dimensions, an out-of-range span, a decrease, a zero-length
+/// active span, an undecided knot order and a failed exact division have
+/// distinct statuses. `min_precision` governs sign refinement. The recurrence
+/// also allocates polynomial coefficients whose sizes depend on the data.
 pub fn bspline_span_basis_power_basis(
     knots: &[Real],
     degree: usize,

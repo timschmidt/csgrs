@@ -1,4 +1,8 @@
+//! Rational surface acceptance fixtures using a joint algebraic UV fiber and
+//! independent scalar, polynomial and spatial expectations.
+
 #[path = "archive_graph.rs"]
+/// Resolve references before corrupting a selected fiber in a serialized fixture.
 mod archive_graph;
 use hyperbrep::*;
 use hypercurve::{
@@ -8,12 +12,16 @@ use std::cmp::Ordering;
 
 #[allow(dead_code)]
 #[path = "../../../hypercurve/tests/support/rational_point_forms.rs"]
+/// Build the same selected planar source used at the curve boundary.
 mod point_recipe;
 
+/// Return an exact fixture ratio with nonzero denominator.
 fn q(a: i32, b: i32) -> Real {
     (Real::from(a) / Real::from(b)).unwrap()
 }
 
+/// Represent (u²,16v³,u²+16v³) over unit weight or 1+uv using a
+/// Bézier net or a NURBS net with an interior knot at u = 1/2.
 fn tensor(nurbs: bool, weighted: bool) -> Surface {
     // Homogeneous map (u²,16v³,u²+16v³,1+uv), or weight one.
     // A nonuniform quadratic B-spline reproduces u² via its blossom t1*t2.
@@ -90,6 +98,8 @@ fn tensor(nurbs: bool, weighted: bool) -> Surface {
     }
 }
 
+/// Select the weighted image's X coordinate independently as a root of its
+/// cubic in (1/10,3/25), then realize it on a plane for spatial comparison.
 fn independent_x() -> GeometricPoint3 {
     // X = 1/(8(1+uv)), (uv)^3=1/1024, so
     // 2 - 48X + 384X² - 1025X³ = 0, X in (1/10,3/25).
@@ -114,6 +124,7 @@ fn independent_x() -> GeometricPoint3 {
         .unwrap()
 }
 
+/// Round-trip a model through native JSON validation and require byte-identical reserialization.
 fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     record_archive(&json);
@@ -125,6 +136,8 @@ fn replay(model: &Model) -> Model {
     restored
 }
 
+/// Check independent coordinates and the relation Z = X + Y across both
+/// tensor families, then compare vertices after affine transport and repeated model replay.
 pub fn joint_tensor_images_compose_transform_and_replay() {
     let uv = point_recipe::joint_uv();
     let expected_x = independent_x();
@@ -271,6 +284,7 @@ pub fn joint_tensor_images_compose_transform_and_replay() {
     }
 }
 
+/// Check selected Y coordinates on extrusions of three profiles and X,Y at an interior tensor knot.
 pub fn selected_rational_extrusions_and_knot_boundaries() {
     let uv = point_recipe::joint_uv();
     let controls = vec![
@@ -334,6 +348,8 @@ pub fn selected_rational_extrusions_and_knot_boundaries() {
     replay(&builder.finish().unwrap());
 }
 
+/// Check certified queries under both policies, zero-budget replay followed by retry,
+/// and typed rejection of a corrupt weight, excessive degree and invalid selector.
 pub fn rational_surface_policy_and_admission() {
     let uv = point_recipe::joint_uv();
     let surface = tensor(false, true);
@@ -415,11 +431,13 @@ pub fn rational_surface_policy_and_admission() {
     replay(&model);
 }
 
+/// On non-WASM hosts, write numbered JSON witnesses when the artifact directory is configured.
 fn record_archive(text: &str) {
     let _ = text;
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(folder) = std::env::var("HYPERBREP_RATIONAL_SURFACE_ARTIFACT_DIR") {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        /// Allocate distinct archive names among concurrent tests in this process.
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let folder = std::path::PathBuf::from(folder);
         std::fs::create_dir_all(&folder).unwrap();
@@ -434,6 +452,7 @@ fn record_archive(text: &str) {
     }
 }
 
+/// Verify weighted and unit-weight values on the second span and the exact final endpoint.
 pub fn nurbs_second_span_and_final_endpoint() {
     original_nonunit_knot_coordinates();
     let uv = point_recipe::joint_uv();
@@ -525,6 +544,7 @@ pub fn nurbs_second_span_and_final_endpoint() {
     replay(&builder.finish().unwrap());
 }
 
+/// Translate the u knots and the selected UV by two and recover the original tensor image.
 fn original_nonunit_knot_coordinates() {
     let uv = point_recipe::joint_uv();
     let shifted =

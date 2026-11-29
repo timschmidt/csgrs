@@ -3,6 +3,7 @@
 
 #[path = "support/recursive_quadratic.rs"]
 #[allow(dead_code)]
+/// Shared constructors, exact sign context and algebraic source fixtures.
 mod support;
 
 use hyperreal::{Real, RealSign};
@@ -11,6 +12,7 @@ use hypersolve::classification::Classification;
 use hypersolve::recursive_quadratic_field::*;
 use support::*;
 
+/// Allocate a field retaining the positive cube root of two and unit squared speeds.
 fn cubic_field() -> RecursiveQuadraticField {
     RecursiveQuadraticField::base(
         vec![cube_root_two()],
@@ -20,10 +22,12 @@ fn cubic_field() -> RecursiveQuadraticField {
     .unwrap()
 }
 
+/// Build a polynomial in the fixture's selected cubic axis, in ascending powers.
 fn in_cubic(field: &RecursiveQuadraticField, coefficients: &[Real]) -> RecursiveQuadraticValue {
     axis_value(field, coefficients, &[real(0)], &[real(0)], &[real(0)]).unwrap()
 }
 
+/// Check both retained-field identity and equality of the selected values by a strict sign.
 fn assert_same(actual: &RecursiveQuadraticValue, expected: &RecursiveQuadraticValue) {
     assert!(actual.field().same_field(&expected.field()));
     assert_eq!(
@@ -36,6 +40,39 @@ fn assert_same(actual: &RecursiveQuadraticValue, expected: &RecursiveQuadraticVa
     );
 }
 
+/// A zero equation still needs a common field for its result, even when every
+/// coordinate has the same scalar value and no monomial needs multiplication.
+#[test]
+fn zero_equations_require_one_retained_coordinate_field() {
+    let field = cubic_field();
+    let local = field.constant(real(1)).unwrap();
+    let foreign = cubic_field().constant(real(1)).unwrap();
+    for grid in [vec![], vec![vec![], vec![real(0)]]] {
+        let equation = BivariatePolynomial::new(grid);
+        let zero = evaluate_bivariate_homogeneous_polynomial(&equation, &local, &local, &local, 0)
+            .unwrap();
+        assert_same(&zero, &field.constant(real(0)).unwrap());
+        for (x, y, w) in [
+            (&foreign, &local, &local),
+            (&local, &foreign, &local),
+            (&local, &local, &foreign),
+        ] {
+            assert!(evaluate_bivariate_homogeneous_polynomial(&equation, x, y, w, 0).is_none());
+            assert!(
+                compose_bivariate_homogeneous_polynomial(
+                    &equation,
+                    std::slice::from_ref(x),
+                    std::slice::from_ref(y),
+                    std::slice::from_ref(w),
+                    0,
+                )
+                .is_none()
+            );
+        }
+    }
+}
+
+/// Compare all circle-contact coefficients with the expansion using a³ = 2, then reverse the chart.
 #[test]
 fn recursive_field_circle_substitution_keeps_cubic_center_relation() {
     let field = cubic_field();
@@ -96,6 +133,7 @@ fn recursive_field_circle_substitution_keeps_cubic_center_relation() {
     }
 }
 
+/// Check every coefficient through degree 37 by the binomial theorem in the selected cubic field.
 #[test]
 fn recursive_field_substitution_has_no_fixed_polynomial_degree_limit() {
     let field = cubic_field();
@@ -128,6 +166,8 @@ fn recursive_field_substitution_has_no_fixed_polynomial_degree_limit() {
     }
 }
 
+/// Retain the denominator factor from a shared degree and reject empty axes, foreign fields
+/// and insufficient or overflowing power-table lengths.
 #[test]
 fn recursive_field_substitution_preserves_homogeneous_factors_and_refuses_invalid_inputs() {
     let field = cubic_field();
@@ -191,6 +231,7 @@ fn recursive_field_substitution_preserves_homogeneous_factors_and_refuses_invali
     );
 }
 
+/// Isolate the positive circle contact in (2,3) and check its endpoints against the original equation.
 #[test]
 fn composed_circle_contact_is_consumed_by_retained_field_root_isolation() {
     use hypersolve::ordered_field_roots::{
@@ -260,6 +301,7 @@ fn composed_circle_contact_is_consumed_by_retained_field_root_isolation() {
     );
 }
 
+/// With b² = a + 1, the chart (b+t,a,1) turns x² − y − 1 into 2bt + t².
 #[test]
 fn substitution_retains_nested_radical_relations() {
     let base = cubic_field();

@@ -1,6 +1,8 @@
 //! Follow typed v15 graph references when inspecting or tampering with a fixture.
 use serde_json::Value;
 
+/// Follow planar-point and chord references to their definitions. The parameter
+/// table length bounds the walk. Missing definitions and cycles panic in the harness.
 fn follow(raw: &Value, mut path: String) -> String {
     for _ in 0..=raw["selection"]["parameters"]
         .as_array()
@@ -17,6 +19,8 @@ fn follow(raw: &Value, mut path: String) -> String {
     }
     panic!("cyclic fixture reference");
 }
+/// Resolve a fixture JSON pointer across references. On arrays the named
+/// endpoints `start` and `end` select entries zero and one.
 fn path(raw: &Value, requested: &str) -> String {
     let mut path = String::new();
     for token in requested.split('/').skip(1) {
@@ -36,9 +40,11 @@ fn path(raw: &Value, requested: &str) -> String {
     follow(raw, path)
 }
 #[allow(dead_code)]
+/// Borrow a referenced fixture value, requiring the resolved pointer to exist.
 pub fn at<'a>(raw: &'a Value, requested: &str) -> &'a Value {
     raw.pointer(&path(raw, requested)).unwrap()
 }
+/// Borrow the resolved definition mutably so a corruption test edits the actual payload.
 pub fn at_mut<'a>(raw: &'a mut Value, requested: &str) -> &'a mut Value {
     let path = path(raw, requested);
     raw.pointer_mut(&path).unwrap()

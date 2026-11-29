@@ -1116,6 +1116,8 @@ impl<'a> PointSignScope<'a> {
     }
 }
 
+/// Substitute both coordinates of the similarity into the polynomial so the
+/// transformed query can be evaluated on the original joint point.
 fn pullback(polynomial: &BivariatePolynomial, transform: &Similarity2) -> BivariatePolynomial {
     let (a, b, c, d, x, y) = transform.affine_components();
     bivariate_compose(
@@ -1255,6 +1257,9 @@ impl PointSignScope<'_> {
     }
 }
 
+/// Convert a recursive-field quotient to a parameter using the denominator
+/// sign established by the caller. A negative sign requires negating both
+/// components before positive-denominator admission.
 fn recursive_rational_form_parameter(
     source: &CurvePoint2,
     numerator: &BivariatePolynomial,
@@ -1285,6 +1290,12 @@ fn recursive_rational_form_parameter(
         .map(CurveParameter2::from_recursive_projective))
 }
 
+/// Evaluate both polynomials on one retained point at a common homogeneous
+/// degree. Its positive coordinate weight makes the common scaling positive.
+/// The returned numerator and denominator are raw values. Callers publishing
+/// a finite quotient must establish the sign of the evaluated denominator.
+/// Missing recursive evidence or unavailable evaluation can return decided
+/// absence. An undecided source or coordinate-weight sign retains its reason.
 pub(super) fn recursive_rational_value(
     source: &CurvePoint2,
     numerator: &BivariatePolynomial,

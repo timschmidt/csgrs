@@ -14,11 +14,15 @@ use hypersolve::curve_substitution::{
 /// carry no independently serialized proof or selected coordinate roots.
 #[derive(Debug)]
 pub(in crate::geometry) struct RationalSurfacePoint {
+    /// Homogeneous X, Y and Z numerators in the original (u,v) coordinates.
     coordinates: [BivariatePolynomial; 3],
+    /// Common weight checked at the selected UV before the image is retained.
     weight: BivariatePolynomial,
 }
 
 impl RationalSurfacePoint {
+    /// Form both quotient-rule partials at the original joint UV. Each component
+    /// has denominator W². At a knot the polynomials differentiate the selected span.
     pub(in crate::geometry) fn partials(
         &self,
         uv: &hypercurve::CurvePoint2,
@@ -48,6 +52,10 @@ impl RationalSurfacePoint {
         })
     }
 
+    /// Prepare the homogeneous maps for a rational Bézier tensor, a selected
+    /// NURBS span pair, or an extrusion of a line or rational profile. The
+    /// caller checks the surface domain. Knot selections and the original
+    /// weight must be decidable at this UV before a finite image can be retained.
     pub(in crate::geometry) fn new(
         surface: &Surface,
         uv: &hypercurve::CurvePoint2,
@@ -115,6 +123,8 @@ impl RationalSurfacePoint {
         })
     }
 
+    /// Form a Cartesian component at the original UV by dividing the selected
+    /// numerator by W. The spatial axis index must be in `0..3`.
     pub(in crate::geometry) fn coordinate(
         &self,
         uv: &hypercurve::CurvePoint2,
@@ -123,6 +133,8 @@ impl RationalSurfacePoint {
         Ok(uv.rational_form(self.coordinates[axis].clone(), self.weight.clone())?)
     }
 
+    /// Combine all three homogeneous numerators before dividing by the common
+    /// weight, retaining the joint UV when evaluating the dot product.
     pub(in crate::geometry) fn linear_form(
         &self,
         uv: &hypercurve::CurvePoint2,
@@ -138,6 +150,8 @@ impl RationalSurfacePoint {
     }
 }
 
+/// Convert the validated rectangular Bézier net to power-basis X, Y, Z and W
+/// maps. Every coefficient grid uses the u exponent first and the v exponent second.
 pub(in crate::geometry) fn tensor_coefficients(
     surface: &RationalBezierSurface,
 ) -> [BivariatePolynomial; 4] {
@@ -156,6 +170,7 @@ pub(in crate::geometry) fn tensor_coefficients(
     })
 }
 
+/// Clone the requested homogeneous component in X, Y, Z, W order for indices in `0..4`.
 fn homogeneous_component(point: &HomogeneousPoint3, component: usize) -> Real {
     match component {
         0 => point.x.clone(),
@@ -165,6 +180,8 @@ fn homogeneous_component(point: &HomogeneousPoint3, component: usize) -> Real {
     }
 }
 
+/// Expand each row in u, then expand equal u powers in v. The control net
+/// supplied by the surface constructor is rectangular and nonempty.
 fn tensor_bernstein(grid: &[Vec<Real>]) -> BivariatePolynomial {
     let rows = grid
         .iter()
@@ -181,6 +198,9 @@ fn tensor_bernstein(grid: &[Vec<Real>]) -> BivariatePolynomial {
     )
 }
 
+/// Select the positive-length knot span containing u (axis zero) or v (axis one).
+/// Internal knots belong to the span on their right. The final clamped endpoint
+/// belongs to the last span. A failed comparison propagates to the caller.
 fn selected_span(
     uv: &hypercurve::CurvePoint2,
     axis: usize,
@@ -212,11 +232,16 @@ fn selected_span(
     Err(GeometryError::SurfaceParameterOutsideDomain)
 }
 
+/// Expand the selected span in original knot coordinates using a sign-refinement
+/// floor of −512. Preserve the solver's span-substitution status on failure.
 fn span_basis(knots: &[Real], degree: usize, span: usize) -> GeometryResult<Vec<Vec<Real>>> {
     bspline_span_basis_power_basis(knots, degree, span, -512)
         .map_err(GeometryError::SplineBasisSubstitution)
 }
 
+/// Expand a line, rational Bézier or selected NURBS profile in u for extrusion.
+/// Return the four homogeneous power series. Other profile families report
+/// unsupported selected evaluation.
 fn profile_coefficients(
     curve: &Curve3,
     uv: &hypercurve::CurvePoint2,

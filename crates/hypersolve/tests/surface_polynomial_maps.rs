@@ -1,3 +1,6 @@
+//! Exact coefficient identities for the basis conversions and substitutions
+//! used to evaluate polynomial and rational surfaces.
+
 use hyperreal::Real;
 use hypersolve::bivariate_arithmetic::{bivariate_compose, polynomial_add, polynomial_scale};
 use hypersolve::curve_substitution::{
@@ -5,10 +8,12 @@ use hypersolve::curve_substitution::{
 };
 use hypersolve::{BivariatePolynomial, BsplineKnotSpanSubstitutionStatus};
 
+/// Construct an exact fixture ratio with a nonzero integer denominator.
 fn q(a: i32, b: i32) -> Real {
     (Real::from(a) / Real::from(b)).unwrap()
 }
 
+/// Degree-80 Bernstein nets recover t⁸⁰, t and a symbolic constant coefficient by coefficient.
 #[test]
 fn bernstein_coefficients_preserve_exact_large_degree_identities() {
     let mut monomial = vec![Real::zero(); 81];
@@ -27,6 +32,8 @@ fn bernstein_coefficients_preserve_exact_large_degree_identities() {
     assert!(bernstein_scalar_power_basis(&[]).is_empty());
 }
 
+/// Both spans reproduce one, the knot coordinate and its square on the original knot domain.
+/// Out-of-range, decreasing and repeated active knots have distinct failure statuses.
 #[test]
 fn nonuniform_bspline_spans_reproduce_partition_linear_and_quadratic_fields() {
     let knots = vec![
@@ -86,6 +93,7 @@ fn nonuniform_bspline_spans_reproduce_partition_linear_and_quadratic_fields() {
     );
 }
 
+/// A translated similarity pulls squared distance back to 25 times the original squared radius.
 #[test]
 fn mixed_polynomial_pullback_preserves_joint_relation() {
     // (3u-4v+2-2)^2 + (4u+3v-1+1)^2 = 25(u²+v²).
@@ -97,20 +105,18 @@ fn mixed_polynomial_pullback_preserves_joint_relation() {
     let x = BivariatePolynomial::new(vec![vec![2.into(), (-4).into()], vec![3.into()]]);
     let y = BivariatePolynomial::new(vec![vec![(-1).into(), 3.into()], vec![4.into()]]);
     let mapped = bivariate_compose(&p, &x, &y);
+    let mut terms = Vec::new();
     for (i, row) in mapped.coefficients.iter().enumerate() {
         for (j, c) in row.iter().enumerate() {
-            assert_eq!(
-                c,
-                &Real::from(if (i, j) == (2, 0) || (i, j) == (0, 2) {
-                    25
-                } else {
-                    0
-                })
-            );
+            if c != &Real::zero() {
+                terms.push((i, j, c.clone()));
+            }
         }
     }
+    assert_eq!(terms, [(0, 2, Real::from(25)), (2, 0, Real::from(25))]);
 }
 
+/// At (2,3,5), the homogeneous polynomial W² + 3XY + 2Y² is 61 and needs degree two.
 #[test]
 fn homogeneous_field_evaluation_preserves_degree_and_shared_denominator() {
     use hypersolve::DenseTensorPolynomial;
@@ -132,4 +138,11 @@ fn homogeneous_field_evaluation_preserves_degree_and_shared_denominator() {
         Some(Real::from(61))
     );
     assert!(evaluate_bivariate_homogeneous_polynomial(&p, &x, &y, &w, 1).is_none());
+    // Homogeneous evaluation at infinity keeps the leading terms 3XY + 2Y².
+    let at_infinity = field.constant(Real::zero()).unwrap();
+    let leading = evaluate_bivariate_homogeneous_polynomial(&p, &x, &y, &at_infinity, 2).unwrap();
+    assert_eq!(
+        leading.exact_real_value_with_retained_witnesses(),
+        Some(36.into())
+    );
 }

@@ -2,12 +2,19 @@
 
 use super::*;
 
-/// Evaluates `w^degree * P(x/w, y/w)` using only field operations.
+/// Evaluate the homogeneous form of `P` in one retained coordinate field.
 ///
-/// The caller chooses a common homogenizing degree for multiple polynomials.
-/// `None` means that degree is too small, fields cannot compose, or checked
-/// arithmetic/storage is unavailable. This operation asserts no sign of `w`
-/// and constructs no independently selected coordinate roots.
+/// A coefficient at `(i,j)` contributes `c * x^i * y^j * w^(degree-i-j)`.
+/// This polynomial is defined even at `w = 0`. Interpreting it as
+/// `w^degree * P(x/w, y/w)` requires the caller to establish a nonzero `w`.
+/// Evaluate several equations at a common degree to retain the same scale.
+///
+/// All three coordinates must belong to one retained field, including for a
+/// zero polynomial. Embed independently constructed fields before evaluation.
+/// Returns `None` for incompatible fields, insufficient degree for a term
+/// not known to vanish, or failure of checked arithmetic or storage. The
+/// three tables of powers each have `degree + 1` entries. Their length alone
+/// does not bound the cost of arithmetic inside the field.
 pub fn evaluate_bivariate_homogeneous_polynomial(
     polynomial: &BivariatePolynomial,
     x: &RecursiveQuadraticValue,
@@ -15,10 +22,14 @@ pub fn evaluate_bivariate_homogeneous_polynomial(
     w: &RecursiveQuadraticValue,
     degree: usize,
 ) -> Option<RecursiveQuadraticValue> {
+    let field = w.field();
+    if !field.same_field(&x.field()) || !field.same_field(&y.field()) {
+        return None;
+    }
     let powers = |value: &RecursiveQuadraticValue| {
         let mut powers = Vec::new();
         powers.try_reserve_exact(degree.checked_add(1)?).ok()?;
-        powers.push(value.field().constant(Real::one())?);
+        powers.push(field.constant(Real::one())?);
         for i in 0..degree {
             powers.push(powers[i].multiply(value)?);
         }
@@ -27,7 +38,7 @@ pub fn evaluate_bivariate_homogeneous_polynomial(
     let xs = powers(x)?;
     let ys = powers(y)?;
     let ws = powers(w)?;
-    let mut result = w.field().constant(Real::zero())?;
+    let mut result = field.constant(Real::zero())?;
     for (i, row) in polynomial.coefficients.iter().enumerate() {
         for (j, coefficient) in row.iter().enumerate() {
             if coefficient.definitely_zero() {
@@ -55,9 +66,11 @@ pub fn evaluate_bivariate_homogeneous_polynomial(
 ///
 /// All three coordinate polynomials must be nonempty and use one field.
 /// `None` reports incompatible fields, insufficient degree, or unavailable
-/// checked arithmetic/storage. This is polynomial construction only: it does
-/// not prove `W` nonzero, cancel homogeneous factors, extend a source domain,
-/// or select a real branch of the equation. Those guards remain with callers.
+/// checked arithmetic/storage. The result retains homogeneous factors.
+/// Callers interpreting it on a rational chart must preserve the original
+/// denominator guards, parameter domain and branch selection. Each power
+/// table holds `degree + 1` polynomials whose lengths can grow with both
+/// the coordinate degrees and the chosen homogenizing degree.
 pub fn compose_bivariate_homogeneous_polynomial(
     polynomial: &BivariatePolynomial,
     x: &[RecursiveQuadraticValue],

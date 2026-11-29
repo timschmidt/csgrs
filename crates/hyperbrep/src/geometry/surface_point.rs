@@ -58,10 +58,12 @@ impl Surface {
 
     /// Exact first partials in the authored UV chart, retaining joint selected
     /// values. Planes, rational tensors and admitted profile extrusions accept
-    /// selected parameters. Every represented analytic family remains supported.
-    /// NURBS use the native right-owned knot span (the final closed endpoint
-    /// uses the last span); this is not a claim of two-sided differentiability
-    /// at a nonsmooth knot. Selected angular fields remain typed blockers.
+    /// selected parameters. An extrusion evaluates its profile derivative at u
+    /// and returns the extrusion direction for the v partial. Every represented
+    /// analytic family remains supported. At a nonsmooth NURBS knot the result
+    /// is the derivative of the span to the right, except at the final closed
+    /// endpoint where the last span supplies the left derivative. Selected
+    /// angular fields remain typed blockers.
     pub fn partials_at(
         &self,
         parameter: &hypercurve::CurvePoint2,
@@ -96,6 +98,9 @@ impl Surface {
         })
     }
 
+    /// Test each constrained axis through an affine form of the same UV selection.
+    /// Closed ranges include their endpoints and lower bounds include equality.
+    /// A proved exclusion is a domain error. An undecided comparison propagates.
     fn validate_selected_uv(&self, parameter: &hypercurve::CurvePoint2) -> GeometryResult<()> {
         for (domain, axis) in [(&self.data.domain.u, 0), (&self.data.domain.v, 1)] {
             if matches!(
@@ -123,10 +128,12 @@ impl Surface {
 }
 
 #[cfg(test)]
+/// Exact spatial expectations for directly represented UV coordinates.
 mod tests {
     use super::*;
 
     #[test]
+    /// Evaluate one authored coordinate pair on each analytic, swept and rational tensor family.
     fn represented_uvs_preserve_every_surface_family() {
         let half = (Real::one() / Real::from(2)).unwrap();
         let profile = Curve3::line(

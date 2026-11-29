@@ -30489,6 +30489,30 @@ CARGO_TARGET_DIR=/tmp/csgrs-coverage-all cargo +nightly doc --locked --offline \
   --workspace --lib --no-deps --document-private-items --all-features
 ```
 
+### Reproducing an integration-test inventory
+
+On this nightly, plain `cargo rustdoc --test` omitted the package library
+needed by the recursive polynomial substitution fixture. Use the library
+artifact from Cargo's check of the same target and features. In Bash, the
+following writes the item counts to the Cargo documentation directory and
+the expanded harness to the chosen build directory (`CARGO_TARGET_DIR`).
+
+```bash
+args=(--locked --offline -p hypersolve --features dispatch-trace --test recursive_polynomial_substitution)
+library=$(cargo +nightly check "${args[@]}" --message-format=json |
+  jq -sr '[.[] | select(.reason == "compiler-artifact" and .target.name == "hypersolve" and
+    (.target.kind | index("lib"))) | .filenames[] | select(endswith(".rmeta"))] | select(length == 1) | .[0]')
+cargo +nightly rustdoc "${args[@]}" -- --extern "hypersolve=$library" --cfg test \
+  --document-private-items --document-hidden-items -Dwarnings -Z unstable-options \
+  --show-coverage --output-format json
+cargo +nightly rustc "${args[@]}" -- -Zunpretty=expanded > "${CARGO_TARGET_DIR:?}/substitution.expanded.rs"
+```
+
+The compiler inventory includes the root target and its support modules.
+Inspect the expanded test functions separately. For this fixture the
+compiler counts four items in the target file, while the harness contains
+six `#[test]` functions.
+
 ## Hypercurve polynomial parallel verification and replay (29 November 2026)
 
 On top of `5b6fb790d`, Hypercurve owns the same-parameter approximation
@@ -30769,7 +30793,71 @@ SVG-enabled Hypercurve WASM check and workspace formatting passed. The scoped fi
 inventory read all 4,533 tracked paths, including 2,963 Rust paths.
 The owner's waiver applies to the full workflow matrix.
 
+## Homogeneous field evaluation and rational surface queries (2026-11-29)
+
+On `8a979a588`, evaluating an empty polynomial on coordinates from
+independently constructed fields published a zero in the weight's field.
+The existing foreign-field test used a nonzero polynomial. It reached a
+field multiplication that a zero polynomial skips. Under P6 and P20,
+the solver now checks that all three coordinates share a retained field
+before it constructs any powers. Independent presentations can participate
+after an explicit embedding. The regression moves the foreign coordinate
+through all three positions, covers empty and explicitly zero grids, and
+checks exact zero in a valid shared field. It failed on the starting revision.
+
+| Files reviewed in full | Scope |
+| --- | --- |
+| `crates/hypersolve/src/recursive_quadratic_field/polynomial.rs` | Point evaluation and chart substitution, homogeneous degree and scaling, original guards, result field and power-table growth. |
+| `crates/hypersolve/src/curve_substitution/basis.rs` | Scalar Bernstein conversion through and above degree 32, B-spline span basis in the original knot coordinate, repeated gaps and typed status. |
+| `crates/hypersolve/tests/recursive_polynomial_substitution.rs` | Coefficient oracles from cubic and nested radical relations, reversal, field identity and downstream root isolation. |
+| `crates/hypersolve/tests/surface_polynomial_maps.rs` | Degree-80 Bernstein identities, nonuniform spans, similarity pullback and homogeneous evaluation. The pullback oracle now requires both quadratic monomials to exist. Evaluation at W = 0 checks the leading homogeneous part directly. |
+| `crates/hypercurve/tests/rational_point_forms.rs`, `crates/hypercurve/tests/support/rational_point_forms.rs` | Joint and independent source selections, original denominator poles, transformed charts, strict order, policy transitions, budget refusal and retry. |
+| `crates/hyperbrep/src/geometry/surface_point.rs`, `crates/hyperbrep/src/geometry/surface_point/rational.rs` | Represented and selected UV dispatch, domain checks, tensor and extrusion coefficients, original weights, affine queries and quotient-rule partials. On validated clamped NURBS axes an interior knot uses its right span and the closed upper endpoint uses the last span. |
+| `crates/hyperbrep/tests/rational_surface_evaluation.rs`, `crates/hyperbrep/tests/support/rational_surface_evaluation.rs` | Independent weighted coordinate root, tensor and extrusion images, shears, original knot coordinates, selector corruption, resource refusal and repeated archive replay. |
+| `crates/hyperbrep/tests/support/archive_graph.rs` | Resolution of planar and chord references before inspecting or mutating a fixture, endpoint aliases, bounded traversal and fixture failure behavior. |
+
+Partial review covered `same_field` in
+`crates/hypersolve/src/recursive_quadratic_field.rs` and the similarity
+pullback, raw homogeneous quotient and parameter admission in
+`crates/hypercurve/src/bezier_offset/rational_form.rs`. The point's
+coordinate weight and the queried rational function's denominator have
+separate sign obligations. The Hypercurve callers use a common positive
+scale for sign queries, or check the query denominator before division or
+publication.
+
+Nightly private Rustdoc counted every indexed library item in the two
+Hypersolve modules (3/3 each), the Hyperbrep surface-point module (4/4)
+and its rational implementation (14/14). The all-feature host inventory
+counted 35,168 documented items out of 56,379 across the 25 primary
+libraries. Standalone private and hidden-item inventories covered the
+four integration targets, including their shared helpers. Inspection of
+the expanded harnesses confirmed descriptions on all 20 test functions.
+The Cargo example in the integration-test inventory section reproduced
+the standalone counts and the regression's expanded body.
+
+The Hypersolve substitution, surface and recursive-field targets passed
+52 tests with defaults. The all-feature substitution, surface and selected
+polynomial discovery, field and replay targets passed 46. Downstream tests
+checked rational point queries, tensor images, original knot spans, closed
+endpoints, model replay and nonsmooth knot partials. The runtime change
+uses the existing optional return type. It adds no decision on the
+mathematical equality of independent field presentations.
+
+The represented-UV unit test and the public surface point example passed.
+Private Rustdoc built with warnings denied for Hypersolve with defaults
+disabled and with all features, Hypercurve with SVG and dispatch tracing,
+and all-feature Hyperbrep. Rendered pages exposed the field requirement,
+original weight guard, span convention, domain failure and one-sided
+partials. Targeted Clippy passed with warnings denied in all three crates.
+Workspace formatting, whitespace and the 4,533-path inventory passed.
+The full workflow matrix remains under the owner's session-specific waiver.
+
 ## Next work
+
+The current all-feature host inventory locates all 56 remaining
+compiler-counted Hyperreal library documentation gaps in
+`crates/hyperreal/src/real/arithmetic/elementary_functions.rs`. Earlier
+logarithm and quantile records cover only portions of that file.
 
 Continue with owning-crate implementations and remaining build/support files.
 Consult existing whole-file records before selecting the next batch, and maintain

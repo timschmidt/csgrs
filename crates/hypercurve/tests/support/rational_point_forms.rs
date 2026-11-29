@@ -1,11 +1,16 @@
+//! Exact rational queries on authored points, selected fibers and intersections
+//! with independently selected coordinates.
+
 use hypercurve::*;
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 use std::cmp::Ordering;
 
+/// Construct an exact fixture ratio with a nonzero integer denominator.
 fn q(a: i32, b: i32) -> Real {
     (Real::from(a) / Real::from(b)).unwrap()
 }
 
+/// Map a ragged integer grid to coefficients of uⁱvʲ in ascending powers.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -14,8 +19,8 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     )
 }
 
+/// Select u = √2/4 and its positive fiber v = 2^(1/6)/4 through 16v³ = u.
 pub fn joint_uv() -> CurvePoint2 {
-    // u = sqrt(2)/4, v = 2^(1/6)/4. Both share 16v³ = u.
     CurvePointDefinition2::PolynomialFiber {
         equation: polynomial(&[&[0, 0, 0, 16], &[-1]]),
         parameter: BezierParameter2::Algebraic(
@@ -38,6 +43,8 @@ pub fn joint_uv() -> CurvePoint2 {
     .unwrap()
 }
 
+/// Check both denominator signs, exact order at a small rational separation, enclosing
+/// bounds and rejection of the original zero denominator even when the numerator vanishes.
 pub fn joint_identities_and_original_poles() {
     let point = joint_uv();
     assert!(point.coordinates().is_none());
@@ -105,6 +112,8 @@ pub fn joint_identities_and_original_poles() {
     );
 }
 
+/// Recover the squared-distance identity after a translated similarity and a fresh
+/// point-definition reconstruction, and compare independent selections of the same fiber.
 pub fn rational_queries_preserve_similarity_and_cold_sources() {
     let point = joint_uv();
     let original = point
@@ -147,6 +156,7 @@ pub fn rational_queries_preserve_similarity_and_cold_sources() {
     assert_eq!(independent.compare(&original).unwrap(), Ordering::Equal);
 }
 
+/// At t³ = 1/2 on (t,t²), check the curve relation, an authored value of one and the original pole.
 pub fn rational_curve_source_and_authored_values() {
     let selected = BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(vec![
@@ -206,6 +216,7 @@ pub fn rational_curve_source_and_authored_values() {
     residual.bounds().unwrap();
 }
 
+/// Extract v as a parameter, place it on a new chart and recover 16v³ before and after reconstruction.
 pub fn scalar_chart_images_keep_their_joint_source() {
     let point = joint_uv();
     let beta = point
@@ -235,6 +246,7 @@ pub fn scalar_chart_images_keep_their_joint_source() {
     );
 }
 
+/// Certify u + v under both policies, refuse a zero-promotion budget, and recover the bounds on retry.
 pub fn rational_queries_recover_after_budget_refusal() {
     let point = joint_uv();
     let query = || {
@@ -272,6 +284,8 @@ pub fn rational_queries_recover_after_budget_refusal() {
     assert_eq!(form.compare_to_real(&q(1, 2)).unwrap(), Ordering::Greater);
 }
 
+/// Intersect supporting lines carrying x³ = 1/2 and y⁵ = 1/2 and verify the two
+/// relations through a sum and a denominator guard, including after reconstruction.
 pub fn independent_support_fields_keep_rational_identities() {
     let root = |degree: usize| -> CurveParameter2 {
         let mut coefficients = vec![Real::zero(); degree + 1];
