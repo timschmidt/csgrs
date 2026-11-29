@@ -241,11 +241,11 @@ at the next release. Heap, stack and shipped binary sizes were unmeasured.
 - **Reconsider:** when another non-monotone primitive (capsule, rounded box)
   shows the same dependency loss in the atlas.
 
-### Interned rationals keep only process-lifetime results (27 November 2026)
+### Cache retention from protected rationals (27 November 2026)
 
-- **Capability:** none new. It removes the process-lifetime retention found
-  by the hyperphysics resource atlas, where spring residue was about equal to
-  the peak heap.
+- The Hyperphysics spring atlas previously retained about its peak heap after
+  releasing the caller's values. The revised policy restricts cache links
+  from protected owners, including successors of interned rationals.
 - **Retention rule.** A protected owner can install a strong link to an
   already protected value or to a fresh result with at most 64 bits in each
   magnitude. The result acquires protection before publication. Small
@@ -278,7 +278,9 @@ at the next release. Heap, stack and shipped binary sizes were unmeasured.
     product and square-reduction hits in the Jacobian trace.
 - **Code size:** one fact bit, which narrows the dyadic shift cache from 23
   to 22 bits; one predicate on the five cold retention paths; two retention
-  tests.
+  tests in the original change. A subsequent lifetime regression follows 58
+  small successors, checks that the first 65-bit product expires, and releases
+  the local root. [Rational cache audit](rustdoc-audit.md#hyperreal-rational-ingress-square-sizing-and-protected-caches-29-november-2026)
 - **Reconsider:** if pooled values become per-thread or reclaimable, or if
   cached results gain a weak-only mode.
 

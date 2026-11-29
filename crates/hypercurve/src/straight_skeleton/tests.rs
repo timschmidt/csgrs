@@ -4,10 +4,61 @@ use crate::{
     RationalQuadraticBezier2, Segment2,
 };
 
+/// A straight seam moves along the common normal only when both unit-speed
+/// supports coincide. Strict comparison can also leave their separation open.
+#[test]
+fn parallel_line_trajectory_preserves_undecided_separation() {
+    let line = |constant| ShapePreservingSupport2::Line {
+        normal_x: Real::one(),
+        normal_y: Real::zero(),
+        constant,
+    };
+    let first = line(Real::zero());
+    for (offset, reason) in [
+        (Real::zero(), None),
+        (Real::one(), Some(crate::UncertaintyReason::Unsupported)),
+        (
+            crate::test_support::terminally_unresolved_zero(),
+            Some(crate::UncertaintyReason::RealSign),
+        ),
+    ] {
+        let trajectory = shape_preserving_vertex_trajectory(
+            0,
+            1,
+            0,
+            Point2::new(r(0), r(2)),
+            &r(0),
+            &first,
+            &line(offset),
+            RealSign::Positive,
+            &CurveContext::STRICT,
+        )
+        .unwrap();
+        match (trajectory, reason) {
+            (Classification::Decided(path), None) => {
+                assert_eq!(path.kind(), StraightSkeletonTrajectoryKind2::Linear);
+                assert_eq!(
+                    path.affine_time()
+                        .unwrap()
+                        .evaluate(&Point2::new(r(3), r(2))),
+                    r(3)
+                );
+            }
+            (Classification::Uncertain(actual), Some(expected)) => assert_eq!(actual, expected),
+            (actual, expected) => {
+                panic!("unexpected trajectory {actual:?} for reason {expected:?}")
+            }
+        }
+    }
+}
+
+/// Lift a signed fixture coordinate or time into an exact scalar.
 fn r(value: i32) -> Real {
     Real::from(value)
 }
 
+/// Join consecutive integer vertices by exact line segments and close the ring back to its
+/// first vertex.
 fn contour(points: &[(i32, i32)]) -> Contour2 {
     let points = points
         .iter()
@@ -27,6 +78,8 @@ fn contour(points: &[(i32, i32)]) -> Contour2 {
     Contour2::try_new(segments).unwrap()
 }
 
+/// Assign each source edge its initial moving support and each junction a time-zero node. Seed
+/// the live cycle with those source indices and no branch selections.
 fn initial_shape_preserving_state(
     contour: &Contour2,
     orientation: RealSign,
@@ -65,6 +118,8 @@ fn initial_shape_preserving_state(
     (records, nodes, active)
 }
 
+/// Exercise family admission through closed paths, checking the completed graph for supported
+/// reductions and the recorded curve index and family for blockers.
 #[test]
 fn curve_path_dispatch_preserves_native_families_and_evidence_capabilities() {
     for family in [CurveFamily2::Line, CurveFamily2::CircularArc] {
@@ -298,6 +353,8 @@ fn curve_path_dispatch_preserves_native_families_and_evidence_capabilities() {
     );
 }
 
+/// At both ends of a chord, the initial point must satisfy its parabolic bisector and have
+/// affine wavefront time zero.
 #[test]
 fn mixed_line_arc_vertices_have_exact_parabolic_trajectories() {
     let left = Point2::new(r(-1), r(0));
@@ -344,6 +401,8 @@ fn mixed_line_arc_vertices_have_exact_parabolic_trajectories() {
     }
 }
 
+/// Trace both ends of a unit semicircle's chord to the shared event at (0, −1/2), time 1/2, in
+/// both contour orientations.
 #[test]
 fn circular_segment_materializes_exact_parabolic_terminal_branches() {
     for clockwise in [false, true] {
@@ -421,6 +480,8 @@ fn circular_segment_materializes_exact_parabolic_terminal_branches() {
     }
 }
 
+/// Check the sector's common collapse point and time against its straight bisector and both
+/// timed parabolic branches.
 #[test]
 fn circular_sector_materializes_exact_three_support_vanish_event() {
     for clockwise in [false, true] {
@@ -494,6 +555,8 @@ fn circular_sector_materializes_exact_three_support_vanish_event() {
     }
 }
 
+/// Exercise both ways an arc's endpoints meet, including the splice and global-contact evidence
+/// on the bubble fixture.
 #[test]
 fn local_arc_queue_distinguishes_vanish_and_bubble_candidates() {
     let origin = Point2::new(r(0), r(0));
@@ -608,6 +671,8 @@ fn local_arc_queue_distinguishes_vanish_and_bubble_candidates() {
     );
 }
 
+/// Require the local event queue to discard a cone intersection outside the moving arc's
+/// selected sheet.
 #[test]
 fn local_arc_queue_rejects_an_extraneous_cone_sheet_root() {
     let left = Point2::new(r(-1), r(0));
@@ -633,6 +698,8 @@ fn local_arc_queue_rejects_an_extraneous_cone_sheet_root() {
     assert!(events.is_empty());
 }
 
+/// Track the reflex line–arc join through its splice at time 1/2 and verify its generated
+/// support in the completed topology.
 #[test]
 fn reflex_line_arc_fixture_has_an_exact_first_splice() {
     let p = Point2::new(r(3), r(0));
@@ -752,6 +819,8 @@ fn reflex_line_arc_fixture_has_an_exact_first_splice() {
     assert!(evidence.skeleton().is_some());
 }
 
+/// Inspect both orientations of a splice. Verify its zero radius at birth, subsequent expansion
+/// and replacement of the old pair in the active cycle.
 #[test]
 fn splice_topology_inserts_an_exact_expanding_semicircle_support() {
     for orientation in [RealSign::Positive, RealSign::Negative] {
@@ -918,6 +987,8 @@ fn splice_topology_inserts_an_exact_expanding_semicircle_support() {
     }
 }
 
+/// Use a previously generated support as input to the time-seven splice and check its retained
+/// incidence in the new graph.
 #[test]
 fn generated_support_can_schedule_and_materialize_a_later_splice() {
     let prior_provenance = StraightSkeletonSupportProvenance2::SpliceArc {
@@ -1025,6 +1096,8 @@ fn generated_support_can_schedule_and_materialize_a_later_splice() {
     ));
 }
 
+/// Require a splice and an independent collapse at one space-time point to retain both
+/// transitions in the same node.
 #[test]
 fn coincident_independent_splice_and_edge_collapse_share_one_graph_node() {
     let fifth = r(5);
@@ -1179,6 +1252,8 @@ fn coincident_independent_splice_and_edge_collapse_share_one_graph_node() {
     assert_eq!(arcs.len(), 3);
 }
 
+/// Apply two splices at different positions in one time group and check their shared support
+/// survives in the cycle.
 #[test]
 fn distinct_same_time_splices_can_share_a_surviving_support() {
     let mut records = vec![
@@ -1300,6 +1375,8 @@ fn distinct_same_time_splices_can_share_a_surviving_support() {
     );
 }
 
+/// Carry generated support identity into global contact and split topology when the scheduler
+/// divides a live cycle.
 #[test]
 fn generated_support_global_topology_retains_exact_provenance() {
     let geometries = [
@@ -1411,6 +1488,8 @@ fn generated_support_global_topology_retains_exact_provenance() {
     );
 }
 
+/// Follow a splice-generated support through the subsequent collapse at (2, 4), time four, and
+/// check the new pair's starting node.
 #[test]
 fn generated_splice_support_survives_and_materializes_a_later_edge_collapse() {
     let geometries = [
@@ -1544,6 +1623,8 @@ fn generated_splice_support_survives_and_materializes_a_later_edge_collapse() {
     ));
 }
 
+/// Check the moving square's finite endpoints before all four supports vanish together at time
+/// one.
 #[test]
 fn recorded_support_scheduler_groups_the_exact_next_event() {
     let geometries = [
@@ -1662,6 +1743,8 @@ fn recorded_support_scheduler_groups_the_exact_next_event() {
     assert_eq!(arcs.len(), 4);
 }
 
+/// Require two successive event times on a four-edge mixed contour and check the resulting six
+/// nodes and five arcs.
 #[test]
 fn convex_mixed_wavefront_processes_successive_native_vanish_events() {
     for clockwise in [false, true] {
@@ -1716,6 +1799,8 @@ fn convex_mixed_wavefront_processes_successive_native_vanish_events() {
     }
 }
 
+/// A unit circle assembled from smooth arcs in either orientation expires at time one with an
+/// empty graph.
 #[test]
 fn cocircular_smooth_contour_has_exact_empty_shape_preserving_skeleton() {
     for clockwise in [false, true] {
@@ -1883,6 +1968,8 @@ fn circle_support_pairs_classify_exact_conic_families() {
     assert_eq!(unequal.kind(), StraightSkeletonTrajectoryKind2::Hyperbolic);
 }
 
+/// Check the three-support solver against exact contact times and points for mixed triples and
+/// triples of circles.
 #[test]
 fn exact_three_support_solver_handles_two_and_three_circle_events() {
     let policy = CurveContext::STRICT;
@@ -1944,6 +2031,8 @@ fn exact_three_support_solver_handles_two_and_three_circle_events() {
     );
 }
 
+/// Check exact terminal contacts for line–circle and circle–circle pairs, including the
+/// time-one contact at the origin.
 #[test]
 fn exact_curved_pair_solver_handles_line_and_circle_tangencies() {
     let policy = CurveContext::STRICT;
@@ -2008,6 +2097,8 @@ fn exact_curved_pair_solver_handles_line_and_circle_tangencies() {
     }
 }
 
+/// Evaluate selected intersections of moving support pairs against rational coordinates and the
+/// exact roots of 15 and 7.
 #[test]
 fn tracked_support_pairs_evaluate_exact_points_during_local_evolution() {
     let policy = CurveContext::STRICT;
@@ -2077,6 +2168,8 @@ fn tracked_support_pairs_evaluate_exact_points_during_local_evolution() {
     assert_eq!(circle_circle_point.y(), &r(7).sqrt().unwrap());
 }
 
+/// Test membership on the moving arc between tracked endpoints, including a point on the circle
+/// outside that sweep.
 #[test]
 fn active_circular_edge_validation_uses_its_finite_evolved_sweep() {
     let origin = Point2::new(r(0), r(0));
@@ -2147,6 +2240,7 @@ fn active_circular_edge_validation_uses_its_finite_evolved_sweep() {
     );
 }
 
+/// Pin the square's equal-time collapse to its center and inspect the resulting graph.
 #[test]
 fn square_collapses_to_one_exact_center_event() {
     let evidence = contour(&[(0, 0), (2, 0), (2, 2), (0, 2)])
@@ -2163,6 +2257,7 @@ fn square_collapses_to_one_exact_center_event() {
     assert_eq!(center.time(), &r(1));
 }
 
+/// The four-by-two rectangle leaves a ridge between its two time-one terminal nodes.
 #[test]
 fn rectangle_retains_the_terminal_ridge() {
     let evidence = contour(&[(0, 0), (4, 0), (4, 2), (0, 2)])
@@ -2180,6 +2275,7 @@ fn rectangle_retains_the_terminal_ridge() {
     assert_eq!(skeleton.maximum_time(), &r(1));
 }
 
+/// Reverse the two-unit square and check that the final node still lies at (1, 1).
 #[test]
 fn clockwise_square_has_the_same_exact_collapse() {
     let evidence = contour(&[(0, 0), (0, 2), (2, 2), (2, 0)])
@@ -2192,6 +2288,8 @@ fn clockwise_square_has_the_same_exact_collapse() {
     );
 }
 
+/// Subdivide a square side in both orientations. The graph has five nodes while its evidence
+/// counts all five authored edges.
 #[test]
 fn codirected_collinear_source_edges_are_normalized_exactly() {
     for points in [
@@ -2207,6 +2305,7 @@ fn codirected_collinear_source_edges_are_normalized_exactly() {
     }
 }
 
+/// Check the L's vertex event at (1/2, 1/2), time 1/2, where two terminal ridges meet.
 #[test]
 fn non_general_position_l_shape_materializes_terminal_vertex_event() {
     let evidence = contour(&[(0, 0), (3, 0), (3, 1), (1, 1), (1, 3), (0, 3)])
@@ -2234,6 +2333,8 @@ fn non_general_position_l_shape_materializes_terminal_vertex_event() {
     );
 }
 
+/// Locate the moving reflex junction on source edge zero at (87/4, 7/4), time 7/4, then check
+/// its source indices and graph connectivity references.
 #[test]
 fn general_position_concave_polygon_materializes_exact_split_topology() {
     let source = contour(&[
@@ -2289,6 +2390,8 @@ fn general_position_concave_polygon_materializes_exact_split_topology() {
     }));
 }
 
+/// Follow a mixed contour's split candidate onto its finite moving edge and check its
+/// materialization in the skeleton.
 #[test]
 fn mixed_arc_polygon_split_is_validated_on_the_finite_evolved_edge() {
     let points = [
@@ -2425,6 +2528,8 @@ fn mixed_arc_polygon_split_is_validated_on_the_finite_evolved_edge() {
     assert!(evidence.skeleton().is_some());
 }
 
+/// Exercise a notch whose moving circular boundary touches a nonadjacent line interior and
+/// require the scheduler to materialize the squeeze.
 #[test]
 fn nonadjacent_line_and_arc_interiors_schedule_an_exact_squeeze() {
     let lower_left = Point2::new(r(0), r(0));
@@ -2532,6 +2637,7 @@ fn nonadjacent_line_and_arc_interiors_schedule_an_exact_squeeze() {
     );
 }
 
+/// Reverse the concave split fixture and require a completed graph with one split event.
 #[test]
 fn clockwise_general_position_concave_polygon_completes() {
     let evidence = contour(&[
@@ -2551,6 +2657,8 @@ fn clockwise_general_position_concave_polygon_completes() {
     assert!(evidence.skeleton().is_some());
 }
 
+/// Check completion on polygons with simultaneous contacts and require every arc to reference
+/// two distinct graph nodes.
 #[test]
 fn non_general_position_line_fixtures_complete_exactly() {
     let fixtures: &[(&str, &[(i32, i32)])] = &[
@@ -2630,6 +2738,8 @@ fn non_general_position_line_fixtures_complete_exactly() {
     }
 }
 
+/// Pin the bridge's time-one terminal ridge and the two vertex transitions across the completed
+/// time groups.
 #[test]
 fn nonterminal_bridge_collapse_splits_into_two_live_cycles() {
     let evidence = contour(&[
@@ -2659,6 +2769,8 @@ fn nonterminal_bridge_collapse_splits_into_two_live_cycles() {
     }));
 }
 
+/// Reverse the bridge fixture and require both vertex transitions to survive orientation
+/// reversal.
 #[test]
 fn clockwise_nonterminal_bridge_collapse_completes() {
     let evidence = contour(&[
@@ -2681,6 +2793,7 @@ fn clockwise_nonterminal_bridge_collapse_completes() {
     assert_eq!(evidence.vertex_event_count(), 2);
 }
 
+/// Require eight incident source edges at the shared vertex event at (6, 7), time one.
 #[test]
 fn same_point_nonterminal_multi_vertex_event_splits_four_live_cycles() {
     let evidence = contour(&[

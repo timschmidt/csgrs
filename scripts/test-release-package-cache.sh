@@ -7,9 +7,17 @@ source "${root}/scripts/release-package-cache.sh"
 cargo_command=(cargo)
 if [[ -n "${1:-}" ]]; then cargo_command+=("$1"); fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/csgrs-package-cache-test.XXXXXX")"
-mkdir -p "${CARGO_TARGET_DIR:-${root}/target}"
-build="$(mktemp -d "${CARGO_TARGET_DIR:-${root}/target}/package-cache-test.XXXXXX")"
+base="$(release_target_directory "${root}/target")"
+mkdir -p "${base}"
+build="$(mktemp -d "${base}/package-cache-test.XXXXXX")"
 trap 'rm -rf "${work}" "${build}"' EXIT
+(
+  cd "${work}"
+  relative_target="$(CARGO_TARGET_DIR='build output' release_target_directory "${root}/target")"
+  mkdir -p consumer
+  cd consumer
+  [[ "${relative_target}" == "${PWD%/consumer}/build output" ]]
+)
 mkdir -p "${work}/child/src" "${work}/parent/src" "${work}/baseline-home"
 cat > "${work}/Cargo.toml" <<'TOML'
 [workspace]
@@ -40,6 +48,9 @@ fixture_crates=(csgrs-release-cache-child-fixture csgrs-release-cache-parent-fix
   CARGO_HOME="${work}/baseline-home" "${cargo_command[@]}" generate-lockfile --offline
   CARGO_HOME="${work}/baseline-home" CARGO_TARGET_DIR="${build}" "${cargo_command[@]}" "${package_args[@]}"
 )
+
+# The archive must be in the directory that the stale-build control clears.
+test -f "${build}/package/csgrs-release-cache-child-fixture-0.1.0.crate"
 
 # This new symbol independently witnesses consumption of the new archive.
 echo 'pub fn original() -> u32 { 41 } pub fn newly_added() -> u32 { 43 }' > "${work}/child/src/lib.rs"

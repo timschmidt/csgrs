@@ -31775,6 +31775,45 @@ and warnings-denied Clippy and private Rustdoc passed. The Hypercurve
 degree-257 dispatch fixture checks the two policy runs against 2,569 rational
 temporaries and 751 GCDs. Forty-one incoming whole-file reviews remain.
 
+## Parallel wavefront supports and release build directories (29 November 2026)
+
+At `abc8278ab`, the strict line-trajectory classifier returned `Unsupported`
+for two equal unit normals when their offset difference was an unresolved
+zero. The regression checks the exact coincident seam, a proved unit
+separation, and the unresolved separation. The line builders share the
+three-coefficient coincidence predicate. The trajectory asks for coefficient
+signs in order and stops once a nonzero coefficient proves separation.
+This repairs the P3/P6 diagnostic for parallel moving lines.
+
+Reviewed the contour and path admission descriptions, graph event counters
+and line/circle trajectory construction. Added fixture-specific Rustdoc to
+the helpers and tests in `straight_skeleton/tests.rs`. In the all-feature
+test configuration, private Rustdoc counted 412/412 items in the parent,
+73/73 in the line builder and 4/4 in the test source. The expanded harness
+contains the 38 authored tests in that source. Rustdoc skips their bodies
+in its inventory and the compiler generates hidden descriptors. All 41
+filtered unit checks and eight public radical and traversal tests passed.
+Warnings-denied Clippy and private HTML documentation passed for the
+all-feature library. The parent file's whole-file semantic review stays open.
+
+Reviewed `docs/RELEASE.md`, `docs/RELEASE_NOTES.md` and
+`docs/research/feature-tradeoffs.md` in full. Checked local links, the 21
+planned versions and their dependency order. Corrected release claims about
+general polygon completion, successive-operation costs and total retained
+cache memory. The spring timings and allocation figures remain historical.
+
+P37 release validation previously accepted a relative Cargo target even
+though its cache fixture cleared a different tree from the archives Cargo
+used. A direct assertion on the child archive failed before the fix. The
+fixture now exercises relative-path resolution across working directories,
+checks the actual archive and passes both stale/fresh-cache controls with
+a target containing a space. The C consumer linked and ran with spaces in
+both its header and library paths, reporting 32 triangles, closed edge pairing
+and exact bounds. ShellCheck, Rust formatting and the release artifact
+selection fixture passed. Go was unavailable on this host. The complete
+package and hosted release matrix was outside the session's focused checks.
+Thirty-eight incoming whole-file reviews remain.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

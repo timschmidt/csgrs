@@ -568,14 +568,18 @@ pub(super) fn terminal_support_set(
 
 /// Test three signed line-equation residuals together. One nonzero coefficient
 /// disproves coincidence even if another sign is unresolved.
-fn coincident_line_coefficients(signs: [Option<RealSign>; 3]) -> Option<bool> {
-    if signs.iter().flatten().any(|sign| *sign != RealSign::Zero) {
-        Some(false)
-    } else if signs.contains(&None) {
-        None
-    } else {
-        Some(true)
+pub(super) fn coincident_line_coefficients(
+    signs: impl IntoIterator<Item = Option<RealSign>>,
+) -> Option<bool> {
+    let mut coincident = Some(true);
+    for sign in signs {
+        match sign {
+            Some(RealSign::Positive | RealSign::Negative) => return Some(false),
+            Some(RealSign::Zero) => {}
+            None => coincident = None,
+        }
     }
+    coincident
 }
 
 /// Compare unit normals and translated offsets. Opposite normals give the same line when c₁ + c₂ +

@@ -142,9 +142,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "1f1a82a0507523fd3bd0891279e523758cfbd7d5c1b8682cc6f0a83dd3101c9d",
-      "review_base_revision": "408a76709",
-      "reviewed_sha256": "2fd2a0353fee00e221da75beb8517ca0525b183bd14e7f744f4e77625a64b358",
-      "generated_scope": "All 72 private-library items documented. Reviewed the revised edge, split and vertex collision consumers and the parallel-trajectory, stationary and nonfuture collision witnesses in addition to the earlier terminal pairing fixtures."
+      "review_base_revision": "abc8278ab",
+      "reviewed_sha256": "8891039e479085dcd7d0100d9853ef2b88542285d6ef37593fed82a7a5f647d1",
+      "generated_scope": "All 72 private-library items documented. Reviewed the revised edge, split and vertex collision consumers and the parallel-trajectory, stationary and nonfuture collision witnesses in addition to the earlier terminal pairing fixtures. Rechecked the shared parallel-line coefficient test, including lazy sign queries for vertex trajectories. The all-feature test configuration counted 73/73."
     },
     {
       "path": "crates/hypercurve/tests/straight_skeleton_radicals.rs",
@@ -852,20 +852,29 @@
     {
       "path": "docs/RELEASE.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "4728b810bfdfe0a416cc506c2c6c302b8c185d18d2f3d96deffac5fb50911f98"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "4728b810bfdfe0a416cc506c2c6c302b8c185d18d2f3d96deffac5fb50911f98",
+      "generated_scope": "Reviewed the complete procedure against all 21 local manifest versions, dependency order, archive examples, release workflow and package/consumer scripts. Corrected corpus scope and documented the resolved build destination. Registry versions are historical. Hosted publication and the full release matrix were not repeated.",
+      "review_base_revision": "abc8278ab",
+      "reviewed_sha256": "b8a62c41aeeb3d1756d5d5a13e43263837b6e12d77ff1b4a900bbb482867ee86"
     },
     {
       "path": "docs/RELEASE_NOTES.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "0ca712b8e5bca4972f73d18480c9ed04e993e1f419841c9f9f60e436b0e1e5e6"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "0ca712b8e5bca4972f73d18480c9ed04e993e1f419841c9f9f60e436b0e1e5e6",
+      "generated_scope": "Reviewed the draft against the release procedure, phase-14 record, atlas observations, feature ledger and skeleton regressions. Scoped polygon completion, protected-cache retention, resource failures and documentation build claims to their evidence. Historical timings were not rerun.",
+      "review_base_revision": "abc8278ab",
+      "reviewed_sha256": "3ca48880235f95fa60a6db1b3eccc7882f0adb04b60fd5bbe2ea50a6c0f69b11"
     },
     {
       "path": "docs/research/feature-tradeoffs.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "c8f8f2fe197d8a882c252b870139b70e03f09c916a0c288eb2814c5cc0bbc958"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "c8f8f2fe197d8a882c252b870139b70e03f09c916a0c288eb2814c5cc0bbc958",
+      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical.",
+      "review_base_revision": "abc8278ab",
+      "reviewed_sha256": "dc3d0cc5968f4367165a27cc83b8ceb4f58d9b43316416eaf2174aae977e9548"
     },
     {
       "path": "examples/perf_atlas.rs",

@@ -51,7 +51,7 @@ declare -A quickstart_features=(
   [hypercurve]="interval-ranges"
 )
 
-target="${CARGO_TARGET_DIR:-${root}/target}/release-check"
+target="$(release_target_directory "${root}/target")/release-check"
 # Unpacked packages and the consumer live outside the repository, so Cargo
 # cannot attach them to its workspace; build outputs stay under target/.
 work="$(mktemp -d "${TMPDIR:-/tmp}/csgrs-release-check.XXXXXX")"
@@ -249,8 +249,8 @@ go_module="${work}/go"
 mkdir -p "${go_module}"
 cp bindings/go/*.go "${go_module}/"
 printf 'module csgrs\n\ngo 1.22\n' > "${go_module}/go.mod"
-run go_bindings env -C "${go_module}" CGO_CFLAGS="-I${ffi}/include" \
-  CGO_LDFLAGS="-L${target}/ffi/debug -lcsgrs_ffi" LD_LIBRARY_PATH="${target}/ffi/debug" \
+run go_bindings env -C "${go_module}" C_INCLUDE_PATH="${ffi}/include${C_INCLUDE_PATH:+:${C_INCLUDE_PATH}}" \
+  LIBRARY_PATH="${target}/ffi/debug${LIBRARY_PATH:+:${LIBRARY_PATH}}" CGO_LDFLAGS="-lcsgrs_ffi" LD_LIBRARY_PATH="${target}/ffi/debug" \
   go test ./...
 # The TypeScript compiler the bindings are checked with locally.
 tsc=(tsc)

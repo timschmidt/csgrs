@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # Shared cache boundaries for package verification and its acceptance test.
 
+# Resolve the build destination before Cargo runs in an extracted package or consumer.
+release_target_directory() {
+  local directory="${CARGO_TARGET_DIR:-$1}"
+  if [[ "${directory}" != /* ]]; then directory="${PWD}/${directory}"; fi
+  printf '%s\n' "${directory}"
+}
+
 clear_release_package_builds() {
   local release_target="$1"
   shift

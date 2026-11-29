@@ -6,7 +6,7 @@ shipped-user-path rules in [`admission.md`](admission.md#the-shipped-user-path).
 
 ## Current release
 
-| Crate | Version | On crates.io | Notes |
+| Crate | Planned version | Registry version recorded during release preparation | Notes |
 | --- | --- | --- | --- |
 | `hyperreal` | 0.14.0 | 0.13.0 | breaking |
 | `hyperinterval` | 0.1.0 | not verified | first coordinated interval release |
@@ -58,11 +58,10 @@ The user-facing summary of this release, its accepted trade-offs and the
 limitations found by the resource atlases are in
 [`RELEASE_NOTES.md`](RELEASE_NOTES.md).
 
-Every repository example completes under `STRICT`, and every result in the
-[successive-operations corpus](successive-operations.md) stays exact,
-certified and closed, with bounded coordinate size and a per-step cost that
-grows more slowly than the result. These limits remain, each tracked where it
-will be fixed:
+The successive-operations corpus feeds each result into another operation
+under `STRICT` and records outcomes, mesh sizes and coordinate growth. Box
+chains also check volume against an independent exact oracle. The recorded
+costs apply to the named fixtures and revisions. [Successive operations](successive-operations.md)
 
 - **Decidable domain.** `STRICT` decides exact zeros over rationals,
   `sin`/`cos` of rational multiples of pi, and sqrt(2), sqrt(3), sqrt(6),
@@ -133,6 +132,11 @@ Run these after the last change, in addition to the
    The check requests each Rust executable by name and runs the path Cargo
    reports for that consumer. A missing required Rust, C or C++ program fails
    the check. Executables left by older releases are ignored.
+
+   Set `CARGO_TARGET_DIR` to choose where to keep reusable release builds.
+   Relative paths resolve from the repository root, including when Cargo builds
+   an extracted FFI package or the external consumer. The temporary unpacked
+   sources and per-example builds are removed when the script exits.
 
    Before unpacking, it also builds each crate's documentation from the
    workspace with its docs.rs feature settings, per-crate `rustdoc-args` and

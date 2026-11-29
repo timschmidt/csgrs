@@ -30,12 +30,13 @@ use crate::{
     CurveGeometry2, CurvePath2, CurveResult, Point2, Segment2,
 };
 
-/// Native straight-skeleton support advertised for one exact curve family.
+/// How the skeleton dispatcher admits an input family. Each contour still
+/// requires topology validation and decidable event ordering.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StraightSkeletonCurveFamilySupport2 {
     /// Exact shape-preserving wavefront support is implemented.
     NativeExact,
-    /// Exact support is available when zero-error line-image fitting certifies it.
+    /// The curve must trace a certified line segment continuously in one direction.
     CertifiedLineImage,
     /// Exact support is available for certified line images or circular conics.
     CertifiedLineOrCircularArc,
@@ -961,12 +962,14 @@ impl StraightSkeletonResult2 {
         self.simultaneous_event_count
     }
 
-    /// Return the number of processed reflex split events.
+    /// Count source and generated-support split transitions in the completed graph,
+    /// including transitions in event clusters. A blocked build reports zero.
     pub const fn split_event_count(&self) -> usize {
         self.split_event_count
     }
 
-    /// Return the number of processed non-general-position vertex events.
+    /// Count vertex-event transitions in the completed graph, including those
+    /// in event clusters. A blocked build reports zero.
     pub const fn vertex_event_count(&self) -> usize {
         self.vertex_event_count
     }
@@ -1335,6 +1338,11 @@ impl Contour2 {
     /// centers give the perpendicular bisector of the centers. The returned
     /// supports describe initial motion. The event scheduler determines when
     /// each vertex stops following its path.
+    ///
+    /// A junction on coincident codirected lines moves along their common
+    /// inward normal. Distinct parallel moving lines have no such junction.
+    /// If the policy cannot establish coincidence or separation, the
+    /// comparison yields a scalar-sign blocker.
     pub fn straight_skeleton_vertex_trajectories(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonVertexTrajectory2>> {
@@ -2068,10 +2076,12 @@ impl Contour2 {
 
     /// Construct the exact interior straight skeleton of a supported contour.
     ///
-    /// This is an actual inward wavefront algorithm, not a centroid-ray
-    /// approximation. Generic concave input uses exact reflex split events;
-    /// unresolved algebraic orderings and non-general-position event clusters
-    /// remain explicit blockers.
+    /// For a simple line contour, the inward wavefront schedules edge collapses
+    /// and contacts between reflex vertices and nonincident edges. It processes
+    /// supported simultaneous contacts together. Circular arcs use a separate
+    /// shape-preserving construction. Either builder can stop with a topology
+    /// or predicate blocker inside [`StraightSkeletonResult2`]. Inspect
+    /// [`StraightSkeletonResult2::skeleton`] for the completed graph.
     pub fn straight_skeleton(&self) -> crate::ExactCurveResult<StraightSkeletonResult2> {
         self.straight_skeleton_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -8160,13 +8170,25 @@ fn shape_preserving_vertex_trajectory(
                     let normal_difference_x = first_x - second_x;
                     let normal_difference_y = first_y - second_y;
                     let constant_difference = first_constant - second_constant;
-                    if real_sign(&normal_difference_x, policy) != Some(RealSign::Zero)
-                        || real_sign(&normal_difference_y, policy) != Some(RealSign::Zero)
-                        || real_sign(&constant_difference, policy) != Some(RealSign::Zero)
-                    {
-                        return Ok(Classification::Uncertain(
-                            crate::UncertaintyReason::Unsupported,
-                        ));
+                    let differences = [
+                        &normal_difference_x,
+                        &normal_difference_y,
+                        &constant_difference,
+                    ];
+                    match coincident_line_coefficients(
+                        differences.into_iter().map(|d| real_sign(d, policy)),
+                    ) {
+                        Some(true) => {}
+                        Some(false) => {
+                            return Ok(Classification::Uncertain(
+                                crate::UncertaintyReason::Unsupported,
+                            ));
+                        }
+                        None => {
+                            return Ok(Classification::Uncertain(
+                                crate::UncertaintyReason::RealSign,
+                            ));
+                        }
                     }
                     let tangent_x = -first_y.clone();
                     let tangent_y = first_x.clone();
