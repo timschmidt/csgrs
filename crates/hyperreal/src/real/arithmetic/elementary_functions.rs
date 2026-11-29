@@ -187,7 +187,7 @@ impl Real {
             Sign::Plus => {}
         }
         match &self.class {
-            One if self.rational.extract_square_will_succeed() => {
+            One if self.rational.is_small_for_square_extraction() => {
                 // Extract rational square factors before creating sqrt nodes.
                 let (square, rest) = self.rational.extract_square_reduced_retained();
                 if rest.is_one() {
@@ -223,7 +223,7 @@ impl Real {
                     });
                 }
             }
-            Pi if self.rational.extract_square_will_succeed() => {
+            Pi if self.rational.is_small_for_square_extraction() => {
                 // If only the rational scale is a square, keep sqrt(pi) as a
                 // computable sqrt rather than inventing a symbolic sqrt-pi class
                 // that has not shown benchmark wins.
@@ -238,7 +238,7 @@ impl Real {
                     });
                 }
             }
-            Exp(exp) if self.rational.extract_square_will_succeed() => {
+            Exp(exp) if self.rational.is_small_for_square_extraction() => {
                 // sqrt(e^x) = e^(x/2) when the rational scale is also a square.
                 // Square-free residual scales fall through to the factored
                 // const-product sqrt path below.
@@ -281,7 +281,7 @@ impl Real {
             {
                 let norm = &rational * &rational
                     - &radical_scale * &radical_scale * radicand;
-                if norm.sign() != Sign::Minus && norm.extract_square_will_succeed() {
+                if norm.sign() != Sign::Minus && norm.is_small_for_square_extraction() {
                     let norm_root = if norm.sign() == Sign::NoSign {
                         Some(Rational::zero())
                     } else {
@@ -2535,7 +2535,7 @@ impl Real {
             return None;
         }
         let norm_squared = Self::one() + &argument * &argument;
-        if !norm_squared.rational.extract_square_will_succeed() {
+        if !norm_squared.rational.is_small_for_square_extraction() {
             return None;
         }
         // Eligibility needs an exact square test, not prime factorization.

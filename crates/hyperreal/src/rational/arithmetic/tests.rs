@@ -2167,9 +2167,8 @@ mod tests {
     ///
     /// Repeats a fixed ten-digit block, parses through Rational's product-tree
     /// eligible input path and compares with BigUint::parse_bytes wrapped as an
-    /// integer Rational. Checks value, not an event count. This digit-only fixture
-    /// does not cover signed/scientific/separator grammar, malformed input or the
-    /// parser's separately documented separator-bearing tree limitations.
+    /// integer Rational. The separate public rational oracle checks malformed
+    /// separators on both sides of the product-tree crossover.
     #[test]
     fn divide_conquer_decimal_parser_matches_backend_reference() {
         let digits = "1234567890".repeat(1024);
@@ -8340,6 +8339,18 @@ mod tests {
         let zero = Rational::zero();
         let err = zero.inverse().unwrap_err();
         assert_eq!(err, Problem::DivideByZero);
+    }
+
+    /// Check the divisor domain before reducing marked storage. A lazy zero has
+    /// no quotient as divisor, while lazy nonzero parts reduce on the success path.
+    #[test]
+    fn checked_division_accepts_marked_fractions_and_rejects_marked_zero() {
+        let zero = Rational::from_parts_raw_unreduced(NoSign, BigUint::ZERO, BigUint::from(9_u8));
+        let half = Rational::from_parts_raw_unreduced(Minus, BigUint::from(3_u8), BigUint::from(6_u8));
+        assert_eq!(zero.checked_div(&zero), Err(Problem::DivideByZero));
+        assert_eq!(half.checked_div(&zero), Err(Problem::DivideByZero));
+        assert_eq!(zero.checked_div(&half), Ok(Rational::zero()));
+        assert_eq!(Rational::new(5).checked_div(&half), Ok(Rational::new(-10)));
     }
 
     /// Check owned-left arithmetic with borrowed right operands on small integers.

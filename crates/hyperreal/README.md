@@ -117,12 +117,12 @@ the test suite, and compared byte-for-byte with this README block.
 | Task | API |
 | --- | --- |
 | Constants and integers | `Rational::zero`, `one`, `new`, `from_bigint` |
-| Fractions | `fraction`, `from_bigint_fraction`, `inverse` |
+| Fractions | `fraction`, `from_bigint_fraction`, `inverse`, `checked_div` |
 | Parse exact text | `str::parse::<Rational>` for integers, decimals, and fractions |
 | Import a finite float exactly | `Rational::try_from(f32)`, `Rational::try_from(f64)` |
 | Inspect a value | `numerator`, `denominator`, `sign`, `is_zero`, `is_one`, `is_integer`, `is_dyadic`, `same_denominator` |
 | Integer/fraction parts | `trunc`, `fract`, `to_big_integer` |
-| Powers and roots | `powi`, `extract_square_reduced`, `perfect_nth_root`, `is_perfect_power` |
+| Powers and roots | `powi`, `is_small_for_square_extraction`, `extract_square_reduced`, `perfect_nth_root`, `is_perfect_power` |
 | Iterator products | owned or borrowed `Iterator::product::<Rational>()` |
 
 `Rational` implements the usual owned and borrowed arithmetic operators.

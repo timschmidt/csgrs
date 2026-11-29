@@ -1092,6 +1092,14 @@ Exact IEEE-754 imports and finite outward binary64 enclosures of rationals.
 
 <!-- END float_convert -->
 
+## Rational square-extraction size check
+
+In the historical `extract_square_will_succeed` rows, Hyperreal checked
+operand widths while GMP computed two roots with remainders. The reported
+24.36× ratio compares those different operations. The replacement row,
+`is_small_for_square_extraction`, checks the strict 5,000-bit threshold on
+both magnitudes in both implementations.
+
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report
 

@@ -1,15 +1,19 @@
+//! Compare exact rational operations with independent integer and ratio expectations.
 use hyperreal::{Problem, Rational};
 use num::{BigInt, BigRational, BigUint, Zero};
 use proptest::prelude::*;
 
+/// Construct the Hyperreal operand from a signed numerator and positive denominator.
 fn hyper(numerator: i64, denominator: u64) -> Rational {
     Rational::fraction(numerator, denominator).expect("generated denominator is nonzero")
 }
 
+/// Reduce the same integer parts with num-rational for an independent expectation.
 fn oracle(numerator: i64, denominator: u64) -> BigRational {
     BigRational::new(BigInt::from(numerator), BigInt::from(denominator))
 }
 
+/// Transfer the reference fraction through checked arbitrary-width rational construction.
 fn from_oracle(value: &BigRational) -> Rational {
     Rational::from_bigint_fraction(
         value.numer().clone(),
@@ -21,6 +25,7 @@ fn from_oracle(value: &BigRational) -> Rational {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2_048))]
 
+    /// Compare binary32 imports by their exact reduced parts and classify nonfinite encodings.
     #[test]
     fn binary32_import_matches_independent_exact_rational(bits in any::<u32>()) {
         let value = f32::from_bits(bits);
@@ -36,6 +41,7 @@ proptest! {
         }
     }
 
+    /// Compare binary64 imports by their exact reduced parts and classify nonfinite encodings.
     #[test]
     fn binary64_import_matches_independent_exact_rational(bits in any::<u64>()) {
         let value = f64::from_bits(bits);
@@ -51,6 +57,7 @@ proptest! {
         }
     }
 
+    /// Check signed 128-bit fraction reduction against the canonical reference parts.
     #[test]
     fn two_limb_reduction_matches_independent_gcd(
         numerator in any::<u128>(),
@@ -66,6 +73,7 @@ proptest! {
         prop_assert_eq!(BigInt::from(actual.denominator().clone()), expected.denom().clone());
     }
 
+    /// Compare exact field operations, ordering, truncation and signed residuals with BigRational.
     #[test]
     fn construction_and_arithmetic_match_big_rational(
         an in -1_000_000_i64..=1_000_000,
@@ -85,7 +93,11 @@ proptest! {
         prop_assert_eq!(a.partial_cmp(&b), ao.partial_cmp(&bo));
 
         if !bo.is_zero() {
-            prop_assert_eq!(&a / &b, from_oracle(&(&ao / &bo)));
+            let expected = from_oracle(&(&ao / &bo));
+            prop_assert_eq!(a.checked_div(&b), Ok(expected.clone()));
+            prop_assert_eq!(&a / &b, expected);
+        } else {
+            prop_assert_eq!(a.checked_div(&b), Err(Problem::DivideByZero));
         }
 
         let truncated = BigRational::from_integer(ao.to_integer());
@@ -93,6 +105,7 @@ proptest! {
         prop_assert_eq!(a.fract(), from_oracle(&(ao - truncated)));
     }
 
+    /// Check positive and negative integer powers and the zero-base domain error.
     #[test]
     fn integer_powers_match_big_rational(
         numerator in -10_000_i64..=10_000,
@@ -103,7 +116,7 @@ proptest! {
         let reference = oracle(numerator, denominator);
 
         if numerator == 0 && exponent < 0 {
-            prop_assert!(value.powi(BigInt::from(exponent)).is_err());
+            prop_assert_eq!(value.powi(BigInt::from(exponent)), Err(Problem::DivideByZero));
         } else {
             let expected = reference.pow(exponent);
             prop_assert_eq!(
@@ -114,12 +127,14 @@ proptest! {
     }
 }
 
+/// At zero fractional digits, the alternate formatter retains the radix point.
 #[test]
 fn alternate_decimal_format_honors_zero_precision() {
     let value = hyper(1, 3);
     assert_eq!(format!("{value:#.0}"), "0.");
 }
 
+/// Check the stored value and zero classification after truncating either sign toward zero.
 #[test]
 fn truncating_proper_fractions_returns_canonical_zero() {
     for numerator in [-1, 1] {
@@ -129,6 +144,7 @@ fn truncating_proper_fractions_returns_canonical_zero() {
     }
 }
 
+/// Check integer ingress, unit recognition, truncation after signed shifts, square-extraction sizing and zero powers.
 #[test]
 fn remaining_public_rational_helpers_cover_boundaries() {
     let negative = Rational::from_bigint(BigInt::from(-7));
@@ -141,13 +157,113 @@ fn remaining_public_rational_helpers_cover_boundaries() {
     assert_eq!(seven_fifths.shifted_big_integer(-1), BigInt::from(0));
     assert_eq!(hyper(-11, 3).shifted_big_integer(-1), BigInt::from(-1));
 
-    assert!(Rational::new(144).extract_square_will_succeed());
+    assert!(Rational::new(144).is_small_for_square_extraction());
     let oversized = Rational::from_bigint(BigInt::from(1_u8) << 5_000_usize);
-    assert!(!oversized.extract_square_will_succeed());
+    assert!(!oversized.is_small_for_square_extraction());
 
     assert_eq!(
         Rational::zero().powi(BigInt::from(-1)),
         Err(Problem::DivideByZero),
     );
     assert_eq!(Rational::zero().powi(BigInt::from(0)), Ok(Rational::one()),);
+}
+
+/// The exact text grammar must consume only decimal digits in unsigned components.
+/// Backend syntax extensions previously changed positional scale or the error category.
+#[test]
+fn malformed_magnitude_never_changes_the_decimal_scale() {
+    for (text, expected) in [
+        ("1.2_5", Problem::BadDecimal),
+        ("++1", Problem::BadInteger),
+        ("-+1", Problem::BadInteger),
+        ("1_0", Problem::BadInteger),
+        ("1/+2", Problem::BadFraction),
+        ("1_2/3", Problem::BadFraction),
+        ("0/0_", Problem::BadFraction),
+        (".+5", Problem::BadDecimal),
+        ("1.+5", Problem::BadDecimal),
+        ("1.2_5e2", Problem::BadDecimal),
+    ] {
+        assert_eq!(text.parse::<Rational>().unwrap_err(), expected, "{text}");
+        assert_eq!(
+            text.parse::<hyperreal::Real>().unwrap_err(),
+            expected,
+            "{text}"
+        );
+    }
+}
+
+/// Check a misplaced separator and its exact digit-only control on both sides of
+/// the radix conversion crossover and at the product-tree split.
+#[test]
+fn decimal_tree_splits_never_count_a_separator_as_a_digit() {
+    for length in [8192, 4095, 4096, 8191, 8193, 10240] {
+        let digits = format!("1{}", "0".repeat(length - 1));
+        let expected = BigUint::from(10_u8).pow((length - 1) as u32);
+        let parsed = digits.parse::<Rational>().unwrap();
+        assert_eq!(parsed.numerator(), &expected);
+        assert_eq!(parsed.denominator(), &BigUint::from(1_u8));
+        for position in [length - 1, length / 2] {
+            let mut malformed = digits.clone();
+            malformed.replace_range(position..=position, "_");
+            assert!(
+                matches!(malformed.parse::<Rational>(), Err(Problem::BadInteger)),
+                "accepted a separator at byte {position} of {length}"
+            );
+        }
+    }
+}
+
+/// Pin the strict bit threshold for each magnitude and distinguish the sizing
+/// hint from exact root existence and completeness of partial extraction.
+#[test]
+fn square_extraction_hint_checks_both_stored_widths() {
+    for (shift, small) in [(4998, true), (4999, false), (6000, false)] {
+        let power = BigUint::from(1_u8) << shift as usize;
+        let integer = Rational::from_bigint(BigInt::from(power.clone()));
+        let reciprocal = Rational::from_bigint_fraction(BigInt::from(1), power).unwrap();
+        for value in [integer, reciprocal] {
+            assert_eq!(value.is_small_for_square_extraction(), small);
+            #[allow(
+                deprecated,
+                reason = "verify the compatibility spelling for the migration release"
+            )]
+            let legacy = value.extract_square_will_succeed();
+            assert_eq!(legacy, small);
+            assert_eq!(value.perfect_nth_root(2).is_some(), shift % 2 == 0);
+        }
+    }
+    // Admission also includes inputs with no nontrivial square to extract.
+    assert!(Rational::new(23).is_small_for_square_extraction());
+    assert_eq!(
+        Rational::new(23).extract_square_reduced(),
+        (Rational::one(), Rational::new(23))
+    );
+
+    // Keep the harder repeated-prime fixture and permit stronger future extraction.
+    let radicand = Rational::new(19 * 19 * 23);
+    assert!(radicand.is_small_for_square_extraction());
+    assert!(radicand.perfect_nth_root(2).is_none());
+    let (factor, residual) = radicand.clone().extract_square_reduced();
+    assert!(factor.is_positive());
+    assert_eq!(&factor * &factor * residual, radicand);
+}
+
+/// A zero divisor wins even for a zero dividend. A successful wide quotient
+/// can be multiplied by the divisor to recover the original rational exactly.
+#[test]
+fn checked_rational_division_preserves_domain_and_exact_quotient() {
+    let zero = Rational::zero();
+    for numerator in [zero.clone(), Rational::new(-1)] {
+        assert_eq!(numerator.checked_div(&zero), Err(Problem::DivideByZero));
+    }
+    let a = (BigInt::from(1) << 300_usize) + 1_u8;
+    let b = (BigInt::from(1) << 259_usize) - 1_u8;
+    let dividend = BigRational::new(-&a * &b, 5.into());
+    let divisor = BigRational::new(b, 17.into());
+    let exact = BigRational::new(-a * 17, 5.into());
+    let (dividend, divisor) = (from_oracle(&dividend), from_oracle(&divisor));
+    let quotient = dividend.checked_div(&divisor).unwrap();
+    assert_eq!(quotient, from_oracle(&exact));
+    assert_eq!(&quotient * &divisor, dividend);
 }

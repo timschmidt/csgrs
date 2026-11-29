@@ -1,5 +1,18 @@
 # Migrations
 
+## Hyperreal numeric text and square-extraction sizing (2026-11-29)
+
+Use ASCII digits in each unsigned component of a rational or real literal.
+Earlier arbitrary-width conversion paths sometimes accepted an extra plus or
+underscore. For example, `1.2_5` could silently produce 41/40. It now gives
+`Problem::BadDecimal`. Write `1.25` for 5/4. A single leading sign and the
+optional sign of a scientific exponent still have their usual meanings.
+
+Use `Rational::is_small_for_square_extraction` to query the symbolic
+simplifier’s size hint. Use `perfect_nth_root(2)` to test for and obtain an
+exact rational square root. The previous name `extract_square_will_succeed`
+remains available as a deprecated forwarding method during the 0.14 release.
+
 ## Hyperevolution hill-climb history (2026-11-29)
 
 Zero `tabu_memory` now retains only the current genome. Earlier versions

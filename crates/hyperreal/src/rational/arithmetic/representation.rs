@@ -338,11 +338,11 @@ const RETAINED_DYADIC_SHIFT_OFFSET: u32 = 8;
 const RETAINED_RELATIVE_F64_FILTER_VIEW: u32 = 1 << 31;
 /// Protect strong cache links from an interned pool or a promoted small result.
 /// The flag can be set before insertion succeeds; it does not prove actual lifetime.
-const RETAINED_INTERNED: u32 = 1 << 30;
+const RETAINED_CACHE_PROTECTED: u32 = 1 << 30;
 /// Bits 8 through 29 encode denominator exponent plus one; zero means absent.
 /// The two top flags and the low flag bits are excluded.
 const RETAINED_DYADIC_SHIFT_MASK: u32 =
-    (RETAINED_INTERNED - 1) & !((1 << RETAINED_DYADIC_SHIFT_OFFSET) - 1);
+    (RETAINED_CACHE_PROTECTED - 1) & !((1 << RETAINED_DYADIC_SHIFT_OFFSET) - 1);
 /// Largest directly retained exponent: 2^22 - 2. Larger dyadic denominators
 /// remain admissible but require exponent recovery instead of this packed field.
 const RETAINED_DYADIC_SHIFT_MAX: u64 =
@@ -504,14 +504,14 @@ static FIVE: LazyLock<BigUint> = LazyLock::new(|| BigUint::from(5_u8));
 static TEN: LazyLock<BigUint> = LazyLock::new(|| BigUint::from(10_u8));
 /// Shared canonical zero (NoSign, 0/1), retained for the process lifetime.
 static RATIONAL_ZERO: LazyLock<Rational> = LazyLock::new(|| {
-    Rational::interned(NoSign, BigUint::ZERO, BigUint::one())
+    Rational::with_protected_cache(NoSign, BigUint::ZERO, BigUint::one())
 });
 /// Shared canonical positive unit (Plus, 1/1), retained for the process lifetime.
 static RATIONAL_ONE: LazyLock<Rational> =
-    LazyLock::new(|| Rational::interned(Plus, BigUint::one(), BigUint::one()));
+    LazyLock::new(|| Rational::with_protected_cache(Plus, BigUint::one(), BigUint::one()));
 /// Shared canonical negative unit, protected by the process-lifetime retention policy.
 static RATIONAL_MINUS_ONE: LazyLock<Rational> =
-    LazyLock::new(|| Rational::interned(Minus, BigUint::one(), BigUint::one()));
+    LazyLock::new(|| Rational::with_protected_cache(Minus, BigUint::one(), BigUint::one()));
 
 /// Lazy process-lifetime intern slots for positive integers 2 through 64.
 /// Index is magnitude minus two; cached results must pass may_retain.
@@ -596,11 +596,11 @@ impl Rational {
     /// a future caller accepting one would need a different ownership protocol.
     #[inline]
     pub(super) fn may_retain(owner: &Self, result: &Self) -> bool {
-        if !owner.retained_fact(RETAINED_INTERNED) || result.retained_fact(RETAINED_INTERNED) {
+        if !owner.retained_fact(RETAINED_CACHE_PROTECTED) || result.retained_fact(RETAINED_CACHE_PROTECTED) {
             return true;
         }
         if result.numerator.bits() <= 64 && result.denominator.bits() <= 64 {
-            result.retain_fact(RETAINED_INTERNED);
+            result.retain_fact(RETAINED_CACHE_PROTECTED);
             return true;
         }
         false

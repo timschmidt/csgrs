@@ -52,13 +52,13 @@ Rustdoc; their coverage is tracked in the [audit ledger](../../../../docs/resear
 ```rust
 use hyperreal::{Problem, Rational};
 
-/// Construct exact tenths and use a checked reciprocal before multiplication.
+/// Construct exact tenths and divide the sum by a nonzero integer.
 fn main() -> Result<(), Problem> {
     let tenth = Rational::fraction(1, 10)?;
     let sum = &tenth + "0.2".parse::<Rational>()?;
     assert_eq!(sum, Rational::fraction(3, 10)?);
     assert_ne!(Rational::try_from(0.1_f64)?, tenth);
-    let quotient = sum * Rational::new(3).inverse()?;
+    let quotient = sum.checked_div(&Rational::new(3))?;
     assert_eq!(quotient, tenth);
     Ok(())
 }
@@ -73,17 +73,18 @@ Both signed zeros become canonical rational zero. NaNs and infinities return
 `Problem::NotANumber` and `Problem::Infinity` respectively.
 
 `fraction` rejects a zero denominator, including 0/0, and `inverse` rejects zero
-with `Problem::DivideByZero`. The `/` operator instead panics on a zero divisor,
-including 0/0. Integer export rejects fractions before checking the target range;
+with `Problem::DivideByZero`. Use `checked_div` when the divisor can be zero
+to receive the same typed error. The `/` operator requires a nonzero divisor
+and panics on zero, including 0/0. Integer export rejects fractions before checking the target range;
 it does not truncate. Root and other specialized helpers have their own domains
 and decline/error contracts, documented with their implementations.
 
 Display is presentation, not general exact replay: an improper fraction can
 print as `1 2/3`, which the parser rejects. Alternate decimal formatting truncates
-at its digit limit. Backend-accepted separator syntax also has known parser
-defects: `1.2_5` currently parses as 41/40, not 1.25. See the
-[parser implementation documentation](arithmetic/format_parse.rs) for the grammar
-and other limitations. These defects are not additional exact syntax guarantees.
+at its digit limit. Parsing accepts ASCII digits, one optional leading sign,
+and an optional exponent sign in scientific notation. A separator in a numeric
+component gives a typed syntax error at every input width. See the
+[parser documentation](arithmetic/format_parse.rs).
 
 Shared reductions, dyadic paths and retained products can avoid repeated work,
 but arbitrary-width arithmetic and retained result graphs have no general local

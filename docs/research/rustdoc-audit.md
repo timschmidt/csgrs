@@ -31710,6 +31710,71 @@ Focused Clippy, workspace formatting and all-feature private Rustdoc passed.
 These counts cover the named files and configurations. Forty-six incoming
 whole-file reviews remain in the integration register.
 
+## Hyperreal rational ingress, square sizing and protected caches (29 November 2026)
+
+Reconciled the rational-storage, constructor, operator and root/power whole-file
+reviews against the integrated sources at `2609a423d`. Each pre-merge file
+was byte-identical to the blob at its recorded review commit. Read every
+subsequent change to those files, including the strong-link publication sites,
+packed exponent layout, sign/zero handling and new APIs. P1, P3–P6, P10 and P37
+govern the exact text, arithmetic and resource claims.
+
+| Current file | Earlier whole-file review | Current all-feature Rustdoc, including private and hidden items |
+| --- | --- | --- |
+| `crates/hyperreal/src/rational/arithmetic/representation.rs` | `5b1b902b1` | 95/95 counted items. Reviewed the protection bit and the Serde expansion. Generated local visitor internals still carry the gap recorded in the storage review. |
+| `crates/hyperreal/src/rational/arithmetic/construction.rs` | `6c6e6793b` | 43/43. Verified protected pool initialization, reciprocal links and packed exponent recovery. |
+| `crates/hyperreal/src/rational/arithmetic/ops.rs` | `cff494b15` | 37/37. Checked arithmetic cache publication and zero-divisor admission for `checked_div`. |
+| `crates/hyperreal/src/rational/arithmetic/squares_powers.rs` | `d25750b1f` | 28/28. Verified both square-factor admissions and the public size-hint migration. |
+| `crates/hyperreal/src/rational/arithmetic/format_parse.rs` | `3c7af3b0b` | 10/10. Checked the shared magnitude parser and the stricter public grammar at native-word and arbitrary-width boundaries. |
+
+The parser returned 41/40 for `1.2_5` and accepted a trailing underscore on
+an 8,192-byte integer. Both regressions failed on the original implementation.
+The shared magnitude fallback now validates all digits before delegating or
+computing positional scale. Short invalid literals check the specific error
+through `Rational` and `Real`. Integer controls use exact powers of ten at
+4,095, 4,096, 8,191, 8,192, 8,193 and 10,240 bytes, paired with malformed
+suffixes and midpoint separators. Ordinary numeric literals keep their existing
+word, backend and product-tree dispatch.
+
+The public `checked_div` uses the established nonzero division kernel. Tests
+cover 0/0, negative and wide quotients, marked unreduced zero/nonzero inputs,
+exact recomposition, and independent BigRational expectations. The existing
+division operator retains its nonzero precondition. The extracted example in
+`crates/hyperreal/src/rational/README.md` ran in an external consumer against
+the local crate with default features disabled.
+
+The public `is_small_for_square_extraction` tests stored widths only. The
+former name forwards for the 0.14 deprecation period. The public fixture checks
+both magnitudes and both spellings at 4,999, 5,000 and 6,001 bits, distinguishes
+exact roots from sizing and verifies the defining factorization of 19² × 23. The
+GMP benchmark now checks magnitude widths on the same input. An in-benchmark
+control admits a nonsquare and declines a wide perfect square. Both timed
+entry points ran in test mode. The historical ratio used different operations
+and remains identified as such in `crates/hyperreal/benchmarks.md`.
+
+The private constructor and flag now describe cache protection, including
+fresh results that acquire protection before a slot installation succeeds.
+Allocated denominators at exponents 2²²−2 and 2²²−1 return the correct shift
+twice, preserve neighboring flags, and yield exact reciprocals. A chain of
+successive products doubles either the numerator or the denominator of 97/89.
+With its local protected root alive, the 58 small values stay reachable and
+the first 65-bit result expires. Releasing the root releases the last small
+descendant. Reviewed the complete `crates/hyperreal/CHANGELOG.md` and corrected
+its claims about total memory, transitive chains and warm dispatch against
+this witness and the recorded spring and Bézier measurements. Historical
+performance measurements were not repeated.
+
+The public file `crates/hyperreal/tests/rational_oracle.rs` was reviewed in
+full. Its inventory counted four documented items, and the expanded harness
+contained all twelve test entries, including five property tests configured
+for 2,048 cases each. All twelve passed in minimal and all-feature builds.
+The rational library suites passed 189 tests with no default features and
+214 with all features. Twenty rational doctests, focused Real parsing and
+square-root tests, the Hypersolve wide-rational degree-eight root fixture,
+and warnings-denied Clippy and private Rustdoc passed. The Hypercurve
+degree-257 dispatch fixture checks the two policy runs against 2,569 rational
+temporaries and 751 GCDs. Forty-one incoming whole-file reviews remain.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

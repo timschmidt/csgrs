@@ -97,10 +97,9 @@ impl fmt::Display for Rational {
 
 /// Shared exact decimal parsing helpers and the scientific-expansion guard.
 ///
-/// Checked word parsing precedes arbitrary-width construction. Scientific input
-/// validates ASCII digits explicitly; general magnitude fallback delegates leaf
-/// grammar to num-bigint. Decimal scale counts are byte counts, which is exact
-/// for digit-only input but exposes the documented separator limitations.
+/// Word parsing validates digits as it accumulates. Before arbitrary-width
+/// conversion the parser checks the full unsigned digit sequence, so every
+/// byte used to compute a positional scale represents one decimal digit.
 impl Rational {
     // GMP reports a commonly large SET_STR crossover. Local paired benchmarks
     // put this backend's crossover between 5,120 digits (product tree slower)
@@ -415,16 +414,15 @@ impl Rational {
     /// with an unrepresentable tree exponent; allocation failure is not uniformly
     /// converted to an Option or typed resource error. No total-work cap applies.
     ///
-    /// The backend also accepts a leading plus and some underscore separators.
-    /// Those extensions are not validated uniformly here: recursive scale lengths
-    /// count bytes, including separators, and leaf boundaries affect acceptance.
-    /// For example, a trailing underscore on an 8,192-byte input can change its
-    /// value relative to the backend parser. This is an implementation limitation,
-    /// not an exact grammar guarantee for separator-bearing input.
+    /// Reject empty or non-ASCII-digit magnitudes before delegating to a backend
+    /// or splitting the input. Signs and radix punctuation belong to the caller.
     fn parse_decimal_magnitude(digits: &[u8]) -> Option<BigUint> {
         if let Some(value) = Self::parse_decimal_word(digits) {
             crate::trace_dispatch!("rational_algorithm", "radix-to-binary", "word-sized");
             return Some(BigUint::from(value));
+        }
+        if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+            return None;
         }
         if digits.len() < Self::RADIX_INPUT_DIVIDE_CONQUER_THRESHOLD {
             crate::trace_dispatch!(
@@ -456,9 +454,8 @@ impl Rational {
     /// already contain entries from earlier recursion. It has no eviction, total
     /// work or byte budget. Recursion depth is logarithmic in input length, but
     /// power construction, multiplication and retained limbs still grow with it.
-    /// Backend separator/plus acceptance in leaves does not justify byte-count
-    /// scales for those inputs and can cause incorrect values or split-dependent
-    /// rejection. The outer magnitude helper creates a fresh cache for each call.
+    /// The outer magnitude helper validates the digits and starts a fresh
+    /// power cache. Recursive splits preserve that digit-only precondition.
     fn parse_decimal_magnitude_tree(
         digits: &[u8],
         powers: &mut std::collections::BTreeMap<usize, BigUint>,
@@ -487,7 +484,7 @@ impl Rational {
 
 /// Parse exact signed integers, fractions, decimals and scientific literals.
 ///
-/// The intended decimal grammar uses ASCII digits and an optional leading sign.
+/// The decimal grammar uses ASCII digits and an optional leading sign.
 /// Fractions are `numerator/denominator`; decimals permit `.5` and `5.`; scientific
 /// forms add `e` or `E` and an optionally signed integer exponent. No floating-point
 /// conversion occurs. Whitespace and Display's `whole remainder/denominator` mixed
@@ -500,13 +497,6 @@ impl Rational {
 /// yield `Exhausted`; the parser as a whole has no total-work, memory or
 /// cancellation budget, and ordinary integer/decimal/fraction input has no
 /// matching source-length guard.
-///
-/// Known fallback limitations: num-bigint accepts extra plus signs and underscores
-/// that the word/scientific grammar rejects. Examples include `++1` becoming one
-/// and `1/+2` becoming one half. Fractional scale counts raw bytes, so `1.2_5`
-/// currently becomes `41/40`, not the separator-free decimal `1.25`; large
-/// product-tree inputs have analogous byte-count and split-boundary defects.
-/// These are implementation gaps, not additional exact syntax contracts.
 ///
 /// ```
 /// use hyperreal::{Problem, Rational};
@@ -526,8 +516,8 @@ impl std::str::FromStr for Rational {
     /// Fallback fractions reduce common factors; fallback decimals parse the whole
     /// and fractional pieces separately, reduce the fraction and add signed parts.
     /// A zero fractional piece returns the whole before constructing its scale.
-    /// Scientific dispatch validates both components through the dedicated helper;
-    /// other fallback branches inherit the backend syntax limitations above.
+    /// Each unsigned component must contain ASCII digits before positional
+    /// scaling, regardless of which magnitude conversion handles it.
     fn from_str(s: &str) -> Result<Self, Problem> {
         let mut sign: Sign = Plus;
         let s = match s.as_bytes().first() {

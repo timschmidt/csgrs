@@ -88,6 +88,12 @@ fn gmp_rational(numerator: i64, denominator: u64) -> GmpRational {
     GmpRational::from((numerator, denominator))
 }
 
+/// Apply Hyperreal’s strict 5,000-bit extraction hint to the two GMP magnitudes.
+#[inline]
+fn gmp_small_for_square_extraction(value: &GmpRational) -> bool {
+    value.numer().significant_bits() < 5_000 && value.denom().significant_bits() < 5_000
+}
+
 /// Round a rational down/up to 53-bit MPFR, then convert each endpoint to f64.
 ///
 /// The final conversions use nearest rounding, so the pair is an enclosure only
@@ -658,20 +664,21 @@ fn bench_rational_api(c: &mut Criterion) {
                 .root_rem(rug::Integer::new(), 2),
         )
     );
+    // The size hint admits the nonsquare 355/113 but declines a large exact square.
+    // These controls keep a root test from passing as the benchmark reference.
+    assert!(gmp_small_for_square_extraction(&gmp_lhs));
+    assert!(lhs.is_small_for_square_extraction());
+    let wide_square = Integer::from(1) << 5_000_u32;
+    assert!(!gmp_small_for_square_extraction(&GmpRational::from(
+        wide_square
+    )));
+    assert!(
+        !Rational::from_bigint(BigInt::from(1) << 5_000_usize).is_small_for_square_extraction()
+    );
     pair!(
-        "extract_square_will_succeed",
-        exact_square.extract_square_will_succeed(),
-        {
-            let (_, numerator_remainder) = gmp_exact_square
-                .numer()
-                .clone()
-                .root_rem(rug::Integer::new(), 2);
-            let (_, denominator_remainder) = gmp_exact_square
-                .denom()
-                .clone()
-                .root_rem(rug::Integer::new(), 2);
-            numerator_remainder == 0 && denominator_remainder == 0
-        }
+        "is_small_for_square_extraction",
+        black_box(&lhs).is_small_for_square_extraction(),
+        gmp_small_for_square_extraction(black_box(&gmp_lhs))
     );
     pair!(
         "same_denominator",

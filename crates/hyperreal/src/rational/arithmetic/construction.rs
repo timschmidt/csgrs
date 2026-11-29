@@ -33,14 +33,14 @@ impl Rational {
     /// must supply reduced parts, a positive denominator and a consistent sign;
     /// this allocator does not validate, reduce or install the value in a pool.
     /// Strong cache insertions subsequently use [`Rational::may_retain`].
-    fn interned(sign: Sign, numerator: BigUint, denominator: BigUint) -> Self {
+    fn with_protected_cache(sign: Sign, numerator: BigUint, denominator: BigUint) -> Self {
         Self(Arc::new(RationalData {
             sign,
             numerator,
             denominator,
             product_cache: OnceLock::new(),
             linear_cache: CompactOnceBox::new(),
-            retained_facts: std::sync::atomic::AtomicU32::new(RETAINED_INTERNED),
+            retained_facts: std::sync::atomic::AtomicU32::new(RETAINED_CACHE_PROTECTED),
         }))
     }
 
@@ -324,7 +324,7 @@ impl Rational {
             NoSign => return Some(Self::zero()),
         };
         let value = values.get(index)?.get_or_init(|| {
-            Self::interned(
+            Self::with_protected_cache(
                 sign,
                 BigUint::from((index + 2) as u8),
                 BigUint::one(),
@@ -360,7 +360,7 @@ impl Rational {
             NoSign => return Some(Self::zero()),
         };
         let value = values.get(index)?.get_or_init(|| {
-            Self::interned(
+            Self::with_protected_cache(
                 sign,
                 BigUint::from(magnitude),
                 BigUint::from(denominator),
@@ -399,7 +399,7 @@ impl Rational {
             NoSign => return Some(Self::zero()),
         };
         let value = values[index].get_or_init(|| {
-            Self::interned(
+            Self::with_protected_cache(
                 sign,
                 BigUint::from(magnitude),
                 BigUint::from(denominator),
@@ -1106,9 +1106,9 @@ impl Rational {
 
     /// Pack exponent plus one into the reserved field, or return zero if too large.
     ///
-    /// Exponents through 2^23-2 fit; zero in the field means no stored exponent,
-    /// not exponent zero or a non-dyadic certificate. This helper adds no known/value
-    /// bits and does not check an operand. The bound proves its u32 conversion fits.
+    /// The maximum is [`RETAINED_DYADIC_SHIFT_MAX`]. The 22-bit field stores
+    /// one for exponent zero and zero for an absent exponent. Classification and
+    /// cache-protection flags live outside this field.
     #[inline]
     fn encoded_dyadic_denominator_shift(shift: u64) -> u32 {
         if shift <= RETAINED_DYADIC_SHIFT_MAX {

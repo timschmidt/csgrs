@@ -9,6 +9,17 @@
   an observed root cancellation. Numeric sign refinement now discards a
   sampled integer when it observes cancellation before publishing the sign.
 
+### Rational division
+
+- `Rational::checked_div` returns the exact quotient for nonzero divisors and
+  `Problem::DivideByZero` for zero divisors, including 0/0.
+
+### Exact numeric text
+
+- Integer, fractional and decimal input rejects separators and extra signs
+  consistently in word, arbitrary-width and product-tree conversion. This
+  fixes incorrect exact values such as 41/40 for malformed `1.2_5`.
+
 ### Comparison fixes
 
 - Native ordering now checks both operands' root cancellation flags around
@@ -20,6 +31,10 @@
   cannot fit. Exact structural comparisons at that tolerance remain available.
 
 ### Deprecated
+
+- Use `Rational::is_small_for_square_extraction` in place of
+  `extract_square_will_succeed`. The predicate checks the stored widths of
+  both magnitudes. Exact square-root recognition uses `perfect_nth_root(2)`.
 
 - `Real::best_sign` collapses an unresolved sign to `Sign::NoSign`.
   Use `Real::certified_sign_until` to preserve both uncertainty and proof route.
@@ -46,9 +61,10 @@
 - `RealOrderingCertificate` has a new `StructuralFacts` variant, so exhaustive
   matches must handle it. The implicit discriminants of
   `DifferenceStructuralFacts` and `BoundedRefinement` increased by one.
-- `Rational::powi` returns `Problem::Exhausted` when the exponent's magnitude
-  exceeds 255 and the result would exceed about 2^16 bits of numerator plus
-  denominator; 0.13.0 rejected only exponents of 1000 or more bits.
+- For a nonzero nonunit base and exponent magnitude above 255,
+  `Rational::powi` returns `Problem::Exhausted` when the magnitude times
+  the sum of the input numerator and denominator widths exceeds 65,536 bits.
+  Version 0.13.0 rejected only exponents of 1000 or more bits.
   `Real::powi` keeps such powers exact as lazy values rather than eager
   rationals. Zero raised to a negative power now returns
   `Problem::DivideByZero` from `Rational::powi` instead of zero.
@@ -204,19 +220,21 @@
   export the numerator's old binary32 or binary64 value. Regression coverage
   includes scaled and negative logs, all division ownership routes, and replay.
 
-- Interned small rationals (word-sized arithmetic results, unit values and
-  the small integer, dyadic and fraction pools) now cache only results that
-  live as long as they do. They live for the whole process, and each cached
-  result held cached successors of its own. So one interned early state
-  could pin a whole computation's history: a 1024-step exact spring
-  integration left 3.8 MB live after every value was dropped, and that grew
-  faster than linearly with the step count.
-  - An interned value now keeps a result only if the result is interned or
-    fits in a machine word.
-  - A kept word-sized result becomes process-lifetime itself, so the same
-    rule applies to it and no chain can start.
-  - The probe now leaves at most 2.4 KB, bounded, and runs about 25% faster.
-  - Warm evaluation keeps its cache hits and dispatch counts.
+- Small rational pools keep their entries alive for the process lifetime.
+  Their caches previously could pin wide descendants of an early simulation
+  state. A 1024-step exact spring integration left 3.8 MB live after callers
+  released their values.
+  - A protected owner can retain an already protected result, or promote a
+    fresh result whose numerator and denominator each fit in 64 bits.
+    Protection propagates through retained results. Small successors can
+    still form chains, and promotion can precede a failed slot insertion.
+  - The spring probe recorded 2.4 KB and then 1.9 KB of additional retained
+    storage across its first two runs, with no further growth observed, and
+    ran about 25% faster. The probe measures that workload. The retention
+    rule imposes no total byte or depth cap.
+  - The Jacobian and polynomial-import dispatch traces held. The warm
+    degree-257 Bézier probe used two more temporaries after the policy
+    declined multiword links on an interned parameter.
 - The final extended relation attempt can prove common-factor cancellations
   after expansion declines, including the zeros that blocked the binary64
   four-angle cube rotation union. Every factor's inverse obligations remain

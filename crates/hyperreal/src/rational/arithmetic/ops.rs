@@ -6,6 +6,26 @@ use core::ops::*;
 /// cache installers trust caller-proved relations. None of these paths supplies
 /// a universal work, retained-memory or cancellation bound.
 impl Rational {
+    /// Divide two exact rationals, returning [`Problem::DivideByZero`] for any
+    /// zero divisor, including `0/0`. For a nonzero divisor this uses the same
+    /// reduction and cancellation paths as the division operator. Arbitrary-width
+    /// products and reduction have no local work or memory budget.
+    ///
+    /// ```
+    /// use hyperreal::{Problem, Rational};
+    /// let value = Rational::fraction(3, 5)?;
+    /// assert_eq!(value.checked_div(&Rational::new(-2)), Rational::fraction(-3, 10));
+    /// assert_eq!(value.checked_div(&Rational::zero()), Err(Problem::DivideByZero));
+    /// # Ok::<(), Problem>(())
+    /// ```
+    #[inline]
+    pub fn checked_div(&self, divisor: &Self) -> Result<Self, Problem> {
+        if divisor.numerator.is_zero() {
+            return Err(Problem::DivideByZero);
+        }
+        Ok(self / divisor)
+    }
+
     /// Evaluate `(self * right - subtract_left * subtract_right) / divisor` exactly.
     ///
     /// Canonicalizes all five operands in argument order before requiring integer
@@ -1922,8 +1942,8 @@ impl<T: AsRef<Rational>> Div<T> for &Rational {
     ///
     /// Unlike multiplication this operator installs no binary result relation.
     /// It can still canonicalize/cache operand evidence. Wide arithmetic has no
-    /// total work, allocation or cancellation budget; use a checked integer
-    /// shortcut only when its narrower integer contract is appropriate.
+    /// total work, allocation or cancellation budget. Use [`Rational::checked_div`]
+    /// when the divisor can be zero and the caller needs a typed result.
     fn div(self, other: T) -> Self::Output {
         let other = other.as_ref();
         assert_ne!(other.numerator, BigUint::ZERO);

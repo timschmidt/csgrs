@@ -288,7 +288,7 @@ fn assert_protected_graph(root: &Rational) -> usize {
         if !seen.insert(Arc::as_ptr(&value.0)) {
             continue;
         }
-        assert!(value.retained_fact(RETAINED_INTERNED));
+        assert!(value.retained_fact(RETAINED_CACHE_PROTECTED));
         assert!(value.numerator.bits() <= 64);
         assert!(value.denominator.bits() <= 64);
         if let Some(product) = value.product_cache.get() {
@@ -325,7 +325,8 @@ fn assert_protected_graph(root: &Rational) -> usize {
 #[test]
 fn protected_publication_preserves_transitive_word_limits() {
     for operation in 0..6 {
-        let owner = Rational::interned(Plus, BigUint::from(97_u8), BigUint::from(89_u8));
+        let owner =
+            Rational::with_protected_cache(Plus, BigUint::from(97_u8), BigUint::from(89_u8));
         let other = Rational::fraction(1_000_000_007, 1_000_000_009).unwrap();
         let a = exact_reference(&owner);
         let b = exact_reference(&other);
@@ -353,7 +354,7 @@ fn protected_publication_preserves_transitive_word_limits() {
         };
         for (result, expected) in outputs {
             assert_eq!(exact_reference(&result), expected);
-            assert!(result.retained_fact(RETAINED_INTERNED));
+            assert!(result.retained_fact(RETAINED_CACHE_PROTECTED));
             let large = wide(1, 1);
             let factor = num::BigRational::from_integer(BigInt::one() << 80_usize);
             let descendants = [&result * &large, &result + &large, &result - &large];
@@ -386,7 +387,7 @@ fn protected_publication_preserves_transitive_word_limits() {
 /// local root. This finite schedule does not exhaust interleavings.
 #[test]
 fn concurrent_protected_publication_does_not_pin_wide_descendants() {
-    let owner = Rational::interned(Plus, BigUint::from(97_u8), BigUint::from(89_u8));
+    let owner = Rational::with_protected_cache(Plus, BigUint::from(97_u8), BigUint::from(89_u8));
     let _ = &owner + Rational::new(101);
     let barrier = Arc::new(Barrier::new(5));
     let workers = (0..4)
@@ -404,7 +405,7 @@ fn concurrent_protected_publication_does_not_pin_wide_descendants() {
                         [(&owner * &other, &a * &b), (&owner + &other, &a + &b)]
                     {
                         assert_eq!(exact_reference(&result), expected);
-                        let protected = result.retained_fact(RETAINED_INTERNED);
+                        let protected = result.retained_fact(RETAINED_CACHE_PROTECTED);
                         if !protected {
                             assert!(other.is_one());
                             assert_eq!(expected, &a + num::BigRational::one());
@@ -434,4 +435,88 @@ fn concurrent_protected_publication_does_not_pin_wide_descendants() {
     let weak = Arc::downgrade(&owner.0);
     drop(owner);
     assert!(weak.upgrade().is_none());
+}
+
+/// At the upper end of the packed exponent field, learning the exact dyadic
+/// shift must preserve the adjacent cache-protection and relative-filter flags.
+/// Beyond it, a second query must still recover the full mathematical exponent.
+#[test]
+fn dyadic_exponent_boundary_preserves_cache_flags_and_exact_reciprocal() {
+    let largest_encoded = (1_u64 << 22) - 2;
+    for shift in [largest_encoded, largest_encoded + 1] {
+        let denominator = BigUint::one() << shift as usize;
+        let value = Rational::from_parts_raw(Plus, BigUint::one(), denominator.clone());
+        for _ in 0..2 {
+            assert_eq!(value.dyadic_denominator_shift_if_reduced(), Some(shift));
+            let bits = value
+                .retained_facts
+                .load(std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(
+                bits & (RETAINED_CACHE_PROTECTED | RETAINED_RELATIVE_F64_FILTER_VIEW),
+                0
+            );
+            let packed = (bits & RETAINED_DYADIC_SHIFT_MASK) >> RETAINED_DYADIC_SHIFT_OFFSET;
+            assert_eq!(
+                u64::from(packed),
+                if shift == largest_encoded {
+                    shift + 1
+                } else {
+                    0
+                }
+            );
+            assert_eq!(
+                bits & (RETAINED_DYADIC_KNOWN | RETAINED_DYADIC_VALUE),
+                RETAINED_DYADIC_KNOWN | RETAINED_DYADIC_VALUE
+            );
+        }
+        let reciprocal = value.inverse().unwrap();
+        assert_eq!(reciprocal.numerator(), &denominator);
+        assert_eq!(reciprocal.denominator(), &BigUint::one());
+    }
+    let small = Rational::with_protected_cache(Plus, BigUint::from(3_u8), BigUint::from(8_u8));
+    // The exactly representable value also satisfies the relative-filter contract.
+    small.retain_fact(RETAINED_RELATIVE_F64_FILTER_VIEW);
+    for _ in 0..2 {
+        assert_eq!(small.dyadic_denominator_shift(), Some(3));
+        assert!(small.retained_fact(RETAINED_CACHE_PROTECTED));
+        assert!(small.retained_fact(RETAINED_RELATIVE_F64_FILTER_VIEW));
+    }
+}
+
+/// A protected cache can retain many successive word-sized values. Grow each
+/// magnitude separately to 64 bits and verify that the 65-bit successor expires
+/// while the entire accepted chain is still reachable from its first owner.
+#[test]
+fn protected_small_product_chains_stop_at_the_first_wide_component() {
+    for (numerator, denominator) in [(2_u8, 1_u8), (1, 2)] {
+        let factor = Rational::with_protected_cache(Plus, numerator.into(), denominator.into());
+        let root = Rational::with_protected_cache(Plus, 97_u8.into(), 89_u8.into());
+        let mut current = root.clone();
+        for shift in 1..=58 {
+            let next = &current * &factor;
+            let mut expected_num = BigUint::from(97_u8);
+            let mut expected_den = BigUint::from(89_u8);
+            if numerator == 2 {
+                expected_num <<= shift as usize;
+            } else {
+                expected_den <<= shift as usize;
+            }
+            assert_eq!(next.numerator(), &expected_num);
+            assert_eq!(next.denominator(), &expected_den);
+            if shift == 58 {
+                let wide = Arc::downgrade(&next.0);
+                drop(next);
+                assert!(wide.upgrade().is_none());
+            } else {
+                assert!(next.retained_fact(RETAINED_CACHE_PROTECTED));
+                current = next;
+            }
+        }
+        let last_accepted = Arc::downgrade(&current.0);
+        drop(current);
+        assert!(last_accepted.upgrade().is_some());
+        assert_eq!(assert_protected_graph(&root), 58);
+        drop(root);
+        assert!(last_accepted.upgrade().is_none());
+    }
 }

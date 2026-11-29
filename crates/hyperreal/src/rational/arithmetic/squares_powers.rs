@@ -425,9 +425,20 @@ impl Rational {
     /// False does not imply extraction fails: the kernel handles exactly 5,000
     /// bits and has an unrestricted power-of-two shortcut. `Real` uses this
     /// hint to choose whether to attempt its symbolic square-root path.
-    pub fn extract_square_will_succeed(&self) -> bool {
+    pub fn is_small_for_square_extraction(&self) -> bool {
         self.numerator.bits() < Self::EXTRACT_SQUARE_MAX_LEN
             && self.denominator.bits() < Self::EXTRACT_SQUARE_MAX_LEN
+    }
+
+    /// Compatibility spelling for [`Self::is_small_for_square_extraction`].
+    /// This tests stored operand widths. Use [`Self::perfect_nth_root`] with
+    /// degree two when the question is whether an exact rational square root exists.
+    #[deprecated(
+        since = "0.14.0",
+        note = "use is_small_for_square_extraction for the size hint or perfect_nth_root(2) for an exact root"
+    )]
+    pub fn extract_square_will_succeed(&self) -> bool {
+        self.is_small_for_square_extraction()
     }
 
     /// Return an exact rational real `n`th root, if one exists and `n > 0`.

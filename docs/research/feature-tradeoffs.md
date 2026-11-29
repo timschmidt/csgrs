@@ -246,9 +246,11 @@ at the next release. Heap, stack and shipped binary sizes were unmeasured.
 - **Capability:** none new. It removes the process-lifetime retention found
   by the hyperphysics resource atlas, where spring residue was about equal to
   the peak heap.
-- **Rule:** an interned value keeps a result only if the result is interned
-  or word-sized. A kept word-sized result becomes process-lifetime and obeys
-  the same rule, so each slot pins at most one small value.
+- **Retention rule.** A protected owner can install a strong link to an
+  already protected value or to a fresh result with at most 64 bits in each
+  magnitude. The result acquires protection before publication. Small
+  successors can form chains. The rule limits each new target’s magnitudes
+  and supplies no upper bound on total retained bytes or graph depth.
 - **Memory:** a 1024-step exact spring integration that starts from interned
   states leaves 2.4 KB and then 1.9 KB on two runs, and nothing more after
   that. It used to leave 3.8 MB per run; the pinned amount grew about n^1.75

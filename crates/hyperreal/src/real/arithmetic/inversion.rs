@@ -164,7 +164,7 @@ impl Real {
     ///
     /// The caller owns convert's mathematical domain and meaning; this helper performs no
     /// new domain validation. Try exact rational recognition first, then a retained pure
-    /// quadratic surd. Reconstruct that surd only when extract_square_will_succeed admits
+    /// quadratic surd. Reconstruct that surd only when is_small_for_square_extraction admits
     /// the radicand, avoiding recursive rediscovery through the generic sqrt path. Its
     /// expect relies on the recognizer's nonnegative-radicand invariant.
     ///
@@ -188,7 +188,7 @@ impl Real {
             // Reconstruct only while `Real::sqrt` can take its bounded rational
             // special-form path. An oversized residual would otherwise enter
             // the generic path unchanged and rediscover this same surd forever.
-            if radicand.extract_square_will_succeed() {
+            if radicand.is_small_for_square_extraction() {
                 let radical = Self::new(radicand)
                     .sqrt()
                     .expect("a retained quadratic-surd radicand is nonnegative");

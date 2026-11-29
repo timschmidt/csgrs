@@ -127,9 +127,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "7d5d55fad2b48c0ff7114f39e1fb65b4befe946e16774e74d3f612157d22245e",
-      "review_base_revision": "f5db19d80",
-      "reviewed_sha256": "25e9b6ec49e1646b0f378bbfd70183e124401f4f4a815a66bc1d1e7904ec64ad",
-      "generated_scope": "Reviewed the entire range harness. Nightly counted 7/7 documented items with test configuration. All 13 native tests ran, including fresh-process mathematical replay, both dispatch policies, denominator exclusions, exact split domains and resource failure."
+      "review_base_revision": "2609a423d",
+      "reviewed_sha256": "9e89e9172a8a20b4bae66880f3f81a17e13aa11d384ff655809a703dc868a1b4",
+      "generated_scope": "Reviewed the entire range harness. Nightly counted 7/7 documented items with test configuration. All 13 native tests ran, including fresh-process mathematical replay, both dispatch policies, denominator exclusions, exact split domains and resource failure. Follow-up corrected the explanation of the two declined wide links on the protected parameter."
     },
     {
       "path": "crates/hypercurve/src/straight_skeleton.rs",
@@ -467,8 +467,11 @@
     {
       "path": "crates/hyperreal/CHANGELOG.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "5d5848e14b306ecf9b23600cbdc2f889455dbad8c4ed948656e631fa11560412"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "5d5848e14b306ecf9b23600cbdc2f889455dbad8c4ed948656e631fa11560412",
+      "generated_scope": "Read the release notes, checked the public migration and recovered the source and historical measurement behind the spring-retention account. Distinguished per-target magnitude limits from total graph size, and the measured spring runs from a general storage bound.",
+      "review_base_revision": "2609a423d",
+      "reviewed_sha256": "57f2c54e9a69367d7bf70f022e48f5c1e2850d822117c7c412766c26bcda2302"
     },
     {
       "path": "crates/hyperreal/examples/perf_atlas.rs",
@@ -491,36 +494,48 @@
     {
       "path": "crates/hyperreal/src/rational/arithmetic/construction.rs",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "f01c6f6fde3371458013e51efad74d5f5152e6857783102de29a656f9091067c"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "f01c6f6fde3371458013e51efad74d5f5152e6857783102de29a656f9091067c",
+      "generated_scope": "Reconciled the complete review at 6c6e6793b against every later change. Checked all protected pool constructors, reciprocal publication and the packed exponent boundary with allocated denominators. Private/hidden Rustdoc 43/43.",
+      "review_base_revision": "2609a423d",
+      "reviewed_sha256": "6996dea956adcf037e1f54d6b4aa7bd4c3aa1572834fe1330bc148d6dac46de4"
     },
     {
       "path": "crates/hyperreal/src/rational/arithmetic/ops.rs",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "603120c575eab00bab448f93802bb1d462b1f21b6b853e8f5b92d2759d776277"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "603120c575eab00bab448f93802bb1d462b1f21b6b853e8f5b92d2759d776277",
+      "generated_scope": "Reconciled the complete review at cff494b15 against every later change. Reviewed product, unary and directed-sum publication and typed checked division through the established nonzero kernel. Verified zero, marked ratios, exact BigRational results and reuse. Private/hidden Rustdoc 37/37.",
+      "review_base_revision": "2609a423d",
+      "reviewed_sha256": "1a2ea2c5473c87c6031f1532d5e7a78dde6345985e312127ba2c61cddb7b4cb2"
     },
     {
       "path": "crates/hyperreal/src/rational/arithmetic/representation.rs",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "0e39aa9d8741b97f01b6309697e20cf6205fb7ebb6d7c011fa32b35f2d2f3e1a"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "0e39aa9d8741b97f01b6309697e20cf6205fb7ebb6d7c011fa32b35f2d2f3e1a",
+      "generated_scope": "Reconciled the complete review at 5b1b902b1 against every later change. Checked the protection flag, packed-field boundaries, all strong-link admissions, promotion and retention lifetime. Inspected rendered private anchors and the RationalWire serde expansion. Private/hidden inventory 95/95 counted items. Generated serde visitor internals remain a documentation gap.",
+      "review_base_revision": "2609a423d",
+      "reviewed_sha256": "596a71cfc1286bfd6322cb26d2953ec736abbdbe714471ab8e70731ec6a7b010"
     },
     {
       "path": "crates/hyperreal/src/rational/arithmetic/retention_tests.rs",
       "overlaps_rustdoc_branch": true,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "12c1e78d7e06d99e685a998e95e0b52e1aba89576d0cfe52eefe7e2cf55d7de8",
-      "review_base_revision": "14c553546",
-      "reviewed_sha256": "10e34c4e9b1cc175bcd4045610b523420aaf1244fc91638a6498f23866dea7fd",
+      "review_base_revision": "2609a423d",
+      "reviewed_sha256": "9bdc33b0e5cb353d488d911bcb1a213f4b99df7d066dc987ae422b85dd4cf4e5",
       "review_evidence_directory": "/tmp/csgrs-protected-retention-audit",
-      "generated_scope": "Test harness compiled; no exhaustive generated-harness Rustdoc claim."
+      "generated_scope": "Test harness compiled; no exhaustive generated-harness Rustdoc claim. Added exact packed-exponent boundary and 58-value protected-chain witnesses. Inspected reachability while the root was live and expiration after release for growing numerators and denominators."
     },
     {
       "path": "crates/hyperreal/src/rational/arithmetic/squares_powers.rs",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "4b32f4ad9ca15a19d1d4241cf114e57a7a1425108e389d74e2a5c2d2de749858"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "4b32f4ad9ca15a19d1d4241cf114e57a7a1425108e389d74e2a5c2d2de749858",
+      "generated_scope": "Reconciled the complete review at d25750b1f against every later change. Reviewed both-factor retention and the stored-width hint. Checked the public migration, both magnitude boundaries, partial square extraction, wide exact roots and rendered compatibility method. Private/hidden Rustdoc 28/28.",
+      "review_base_revision": "2609a423d",
+      "reviewed_sha256": "eadcf1d9a843e847e8f64cd424b65341768d3b8f8dca964f2534a323d49b4956"
     },
     {
       "path": "crates/hypersdf/CHANGELOG.md",

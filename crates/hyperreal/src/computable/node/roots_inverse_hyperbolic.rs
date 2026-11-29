@@ -149,7 +149,7 @@ impl Computable {
         }
         if let Some(rational) = self.exact_rational()
             && rational.sign() != Sign::Minus
-            && rational.extract_square_will_succeed()
+            && rational.is_small_for_square_extraction()
         {
             // Perfect rational squares stay exact. For scaled sqrt(2)/sqrt(3)
             // residuals, keep the irrational part shared and the exact scale

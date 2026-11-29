@@ -1382,7 +1382,7 @@ mod tests {
         let radicand = Rational::from_bigint(
             (num::BigInt::from(1_u8) << 5_001_usize) + num::BigInt::from(3_u8),
         );
-        assert!(!radicand.extract_square_will_succeed());
+        assert!(!radicand.is_small_for_square_extraction());
 
         let root = Real::new(radicand.clone()).sqrt().unwrap();
 
