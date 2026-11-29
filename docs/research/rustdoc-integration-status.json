@@ -621,14 +621,20 @@
     {
       "path": "crates/hypersolve/src/expression_program.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "8277743b038930c5385e38b935b529b5ec3c19ffe769be4a9277dbbb09c7969c"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "8277743b038930c5385e38b935b529b5ec3c19ffe769be4a9277dbbb09c7969c",
+      "review_base_revision": "00387b5eb",
+      "reviewed_sha256": "92b7286e38fa79d86546b50b2bdb7279d513e60be178baeb22d756139dbbf6cc",
+      "generated_scope": "Private graph storage, traversal and scalar dispatch, shape diagnostics, public operation variants and feature reexports reviewed. All-feature nightly counted 90 of 90 documented items. Checked rendered private methods, fields and serde implementation."
     },
     {
       "path": "crates/hypersolve/src/expression_program/taylor.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "d3c34e7bbd56c2fabb611b69cddf4bf5e86f9d094b1d87b8919412265b666081"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "d3c34e7bbd56c2fabb611b69cddf4bf5e86f9d094b1d87b8919412265b666081",
+      "review_base_revision": "00387b5eb",
+      "reviewed_sha256": "e17f204b7b15ea535f62a915a59731713205c7cb9baf698fb25ee89b0ee19880",
+      "generated_scope": "Reviewed sparse input validation, duplicate requests, factorial normalization, derivative task scheduling, workspace charges and diagnostic positions. All-feature nightly counted 44 of 44 documented items. Checked private derivative and public generated trait implementations."
     },
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model.rs",
@@ -687,8 +693,11 @@
     {
       "path": "crates/hypersolve/tests/program_taylor_model.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "59bb54160436646aa4736f1e723106d0ae9fcdecfac7e196111a52e07fc859fd"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "59bb54160436646aa4736f1e723106d0ae9fcdecfac7e196111a52e07fc859fd",
+      "review_base_revision": "00387b5eb",
+      "reviewed_sha256": "529af17d8d10da387142f7ad7dab61dc6aaaf0dcd476957215d9230e2c6b3e53",
+      "generated_scope": "All nine expanded tests executed, including fresh-process replay. All four compiler-counted items in this file are documented. Exact sparse coefficient count, invalid centers, out-of-domain reuse and the square-root regularity diagnostic checked."
     },
     {
       "path": "crates/hypersolve/tests/program_taylor_ode.rs",

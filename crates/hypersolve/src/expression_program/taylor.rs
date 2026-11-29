@@ -28,30 +28,68 @@ pub struct CoefficientRequest {
 #[derive(Clone, Debug)]
 pub enum TaylorError {
     /// A requested output row does not exist.
-    InvalidOutput { request: usize, output: usize },
+    InvalidOutput {
+        /// Zero-based position in the caller’s request list.
+        request: usize,
+        /// Requested row in the original source output list.
+        output: usize,
+    },
     /// Sparse powers contain a zero exponent or non-increasing identifiers.
-    InvalidPowers { request: usize, power: usize },
+    InvalidPowers {
+        /// Zero-based position in the caller’s request list.
+        request: usize,
+        /// Position of the first zero exponent or out-of-order symbol in that request.
+        power: usize,
+    },
     /// Center dimension differs from the source binding dimension.
-    CenterCount { expected: usize, actual: usize },
+    CenterCount {
+        /// Number of bound source variables.
+        expected: usize,
+        /// Number of center coordinates supplied.
+        actual: usize,
+    },
     /// A center coordinate is empty or not an exact singleton.
-    NonPointCenter { slot: usize },
+    NonPointCenter {
+        /// Zero-based position in the source binding table.
+        slot: usize,
+    },
     /// A center coordinate lies outside the nonempty model domain.
-    CenterOutsideDomain { slot: usize },
+    CenterOutsideDomain {
+        /// Zero-based position in the source binding table.
+        slot: usize,
+    },
     /// Reuse was requested outside the certified model domain.
-    OutsideDomain { slot: usize },
+    OutsideDomain {
+        /// Coordinate whose proposed interval exceeds the certified domain.
+        slot: usize,
+    },
     /// A required derivative or composed monomial degree cannot be represented by usize.
     DegreeOverflow,
     /// A native monomial image did not cover its whole operand domain.
-    MonomialDomain { variable: SymbolId, exponent: usize },
+    MonomialDomain {
+        /// Bound symbol of the centered factor.
+        variable: SymbolId,
+        /// Unsigned power applied to its shift interval.
+        exponent: usize,
+    },
     /// [`TaylorRemainder::MeanValue`] is defined only for order-one models.
-    RemainderOrder { order: usize },
+    RemainderOrder {
+        /// Polynomial degree supplied with the mean-value remainder request.
+        order: usize,
+    },
     /// Two independently valid enclosures unexpectedly have empty intersection.
-    InconsistentEnclosure { output: usize },
+    InconsistentEnclosure {
+        /// Row for which the two computed enclosures are disjoint.
+        output: usize,
+    },
     /// ODE outputs, state lanes and bindings disagree (`lane` is out of range,
     /// or the output count differs from the state dimension).
     OdeShape {
+        /// Number of scalar derivatives returned by the source.
         outputs: usize,
+        /// Number of initial state coordinates.
         state: usize,
+        /// First out-of-range state index, or `None` for a dimension mismatch.
         lane: Option<usize>,
     },
     /// Native interval resource, domain or representation failure.
@@ -88,8 +126,11 @@ impl From<ExpressionError> for TaylorError {
 /// nodes and serialized flags are not proof of their association.
 #[derive(Clone, Debug)]
 pub struct CoefficientProgram {
+    /// Validated graph whose binding and output order define every request.
     source: ExpressionProgram,
+    /// Validated requests in output order, including duplicates.
     requests: Arc<[CoefficientRequest]>,
+    /// Executable graph with the source output prefix and one row per request.
     program: ExpressionProgram,
 }
 impl CoefficientProgram {
@@ -105,7 +146,8 @@ impl CoefficientProgram {
     pub fn program(&self) -> &ExpressionProgram {
         &self.program
     }
-    /// Output position of one requested coefficient.
+    /// Map a request index to the executable output row after the source prefix.
+    /// Returns `None` when the index is outside the request list.
     pub fn coefficient_output(&self, request: usize) -> Option<usize> {
         (request < self.requests.len()).then(|| self.source.definition().outputs.len() + request)
     }
@@ -271,6 +313,11 @@ impl ExpressionProgram {
         })
     }
 }
+/// Append the derivative of one graph root with respect to a bound symbol.
+/// Visit operands left first using an explicit postorder stack. Memo entries
+/// hold node indices and can also refer to earlier generated derivatives.
+/// `retained` counts the caller’s request and normalization records when
+/// checking temporary stack and memo growth against the shared entry limit.
 fn derive(
     builder: &mut Builder<'_>,
     root: usize,

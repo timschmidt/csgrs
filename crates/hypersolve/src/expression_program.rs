@@ -49,25 +49,25 @@ pub enum BinaryOperation {
 pub enum UnaryOperation {
     /// Negation.
     Neg,
-    /// Integer power; even exponent zero retains evaluation of its operand.
+    /// Integer power. Nonpositive exponents require a nonzero base.
     PowI(i64),
-    /// Principal square root.
+    /// Nonnegative square root on nonnegative real operands.
     Sqrt,
-    /// Sine.
+    /// Sine of a real angle in radians.
     Sin,
-    /// Cosine.
+    /// Cosine of a real angle in radians.
     Cos,
-    /// Natural logarithm.
+    /// Natural logarithm of a positive operand.
     Ln,
-    /// Base-ten logarithm.
+    /// Base-ten logarithm of a positive operand.
     Log10,
-    /// Principal inverse sine.
+    /// Principal inverse sine on the closed unit interval `[-1, 1]`.
     Asin,
-    /// Principal inverse cosine.
+    /// Principal inverse cosine on `[-1, 1]`, with values from zero to π.
     Acos,
-    /// Principal inverse hyperbolic cosine.
+    /// Nonnegative inverse hyperbolic cosine on `[1, ∞)`.
     Acosh,
-    /// Inverse hyperbolic tangent.
+    /// Real inverse hyperbolic tangent on `(-1, 1)`.
     Atanh,
 }
 
@@ -128,7 +128,9 @@ pub struct ExpressionDefinition {
 /// already done is not refunded. There is no global cache to poison on retry.
 #[derive(Clone, Debug)]
 pub struct ExpressionBudget {
+    /// Largest admitted sum of structural entries in a checked stage.
     max_entries: usize,
+    /// Structural work still available to this call and its consumers.
     remaining_work: usize,
     /// Optional shared cooperative cancellation request.
     pub cancellation: Option<CancellationToken>,
@@ -174,6 +176,7 @@ impl ExpressionBudget {
         self.entries(counts)
     }
 
+    /// Reject an overflowing sum or one above the inclusive per-stage limit.
     fn entries(&self, counts: &[usize]) -> Result<(), ExpressionError> {
         let total = counts
             .iter()
@@ -193,17 +196,42 @@ pub enum ExpressionError {
     /// A source variable has no binding slot.
     UnboundVariable(SymbolId),
     /// An operand is not an earlier node (including cycles and forward edges).
-    InvalidReference { node: usize, input: usize },
+    InvalidReference {
+        /// Index of the node being validated.
+        node: usize,
+        /// Operand index that does not precede that node.
+        input: usize,
+    },
     /// An output index is outside the node table.
-    InvalidOutput { output: usize, node: usize },
+    InvalidOutput {
+        /// Position in the ordered output list.
+        output: usize,
+        /// Referenced index outside the node table.
+        node: usize,
+    },
     /// Evaluation arguments do not match the explicit binding table.
-    BindingCount { expected: usize, actual: usize },
+    BindingCount {
+        /// Number of binding slots required by the program.
+        expected: usize,
+        /// Number of arguments or bindings supplied.
+        actual: usize,
+    },
     /// Requested matrix rows differ from the source output count.
     #[cfg(feature = "interval-lattice")]
-    JacobianRows { expected: usize, actual: usize },
+    JacobianRows {
+        /// Requested matrix row count.
+        expected: usize,
+        /// Number of source outputs.
+        actual: usize,
+    },
     /// Requested matrix columns differ from the selected variable count.
     #[cfg(feature = "interval-lattice")]
-    JacobianColumns { expected: usize, actual: usize },
+    JacobianColumns {
+        /// Requested matrix column count.
+        expected: usize,
+        /// Number of selected variables.
+        actual: usize,
+    },
     /// Native matrix construction failure, preserving the lattice diagnostic.
     #[cfg(feature = "interval-lattice")]
     Lattice(hyperlattice::IntervalLatticeError),
@@ -214,15 +242,26 @@ pub enum ExpressionError {
     /// Cooperative cancellation was observed.
     Cancelled,
     /// Scalar failure, retaining its source node and original diagnostic.
-    Scalar { node: usize, source: Problem },
+    Scalar {
+        /// Index of the failing operation in the validated graph.
+        node: usize,
+        /// Underlying exact scalar diagnostic.
+        source: Problem,
+    },
     /// The operand enclosure does not certify the operation's whole domain.
     /// Dependency overestimation can cause this even for valid exact inputs.
     #[cfg(feature = "interval-program")]
-    DomainNotCertified { node: usize },
+    DomainNotCertified {
+        /// Operation whose operands failed the whole-domain check.
+        node: usize,
+    },
     /// A state-dependent primitive enclosure touches a differentiability boundary.
     /// This is a failed sufficient proof, not a claim of nondifferentiability.
     #[cfg(feature = "interval-program")]
-    RegularityNotCertified { node: usize },
+    RegularityNotCertified {
+        /// Operation whose active operand failed the regularity check.
+        node: usize,
+    },
     /// Native failure while retaining an argument for a domain certificate.
     #[cfg(feature = "interval-program")]
     ArgumentEnclosure {
@@ -234,7 +273,9 @@ pub enum ExpressionError {
     /// Interval failure, preserving the node and native resource/domain cause.
     #[cfg(feature = "interval-program")]
     Enclosure {
+        /// Index of the node where interval evaluation failed.
         node: usize,
+        /// Original interval diagnostic, including arithmetic resource limits.
         source: hyperinterval::IntervalError,
     },
 }
@@ -266,7 +307,9 @@ impl std::error::Error for ExpressionError {
 /// mutable evaluation context or serialized validity flag is trusted.
 #[derive(Clone, Debug)]
 pub struct ExpressionProgram {
+    /// Immutable replay data shared by clones and derived programs.
     definition: Arc<ExpressionDefinition>,
+    /// Per-node argument index for variables, with `None` for every other node.
     slots: Arc<[Option<usize>]>,
 }
 
@@ -458,9 +501,10 @@ impl ExpressionProgram {
         Ok(outputs)
     }
 
-    // Count only demanded graph edges. Moving an operand at its final use
-    // avoids retaining an unnecessary scalar clone across an operation, which
-    // can change Hyperreal's unique-ownership dispatch even on a plain tree.
+    /// Count each requested root occurrence and each child edge of a reachable
+    /// parent. A shared parent evaluates once even if several roots demand it.
+    /// These counts permit moving a scalar on its final use, preserving
+    /// Hyperreal’s unique-ownership dispatch on unshared operands.
     fn operand_uses(&self, budget: &mut ExpressionBudget) -> Result<Vec<usize>, ExpressionError> {
         let source = &self.definition;
         budget.charge(source.nodes.len())?;
@@ -491,6 +535,7 @@ impl ExpressionProgram {
     }
 }
 
+/// Consume one counted use of a ready scalar. Move it out of the cache on its last use.
 fn consume_operand(cache: &mut [Option<Real>], uses: &mut [usize], index: usize) -> Real {
     uses[index] -= 1;
     if uses[index] == 0 {
@@ -504,6 +549,7 @@ fn consume_operand(cache: &mut [Option<Real>], uses: &mut [usize], index: usize)
 }
 
 impl ExpressionNode {
+    /// Return child indices in operand order, leaving unused positions empty.
     fn inputs(&self) -> [Option<usize>; 2] {
         match self {
             Self::Constant(_) | Self::Variable(_) => [None, None],
@@ -513,6 +559,7 @@ impl ExpressionNode {
     }
 }
 
+/// Borrow the tree operands in the order required by postorder import.
 fn expression_inputs(expression: &Expr) -> (Option<&Expr>, Option<&Expr>) {
     match expression {
         Expr::Constant(_) | Expr::Symbol(_) => (None, None),
@@ -531,6 +578,8 @@ fn expression_inputs(expression: &Expr) -> (Option<&Expr>, Option<&Expr>) {
     }
 }
 
+/// Pop already imported operands from the result stack and preserve the source operation.
+/// The right child of a binary expression is on top after left-first traversal.
 fn import_node(expression: &Expr, results: &mut Vec<usize>) -> ExpressionNode {
     match expression {
         Expr::Constant(value) => return ExpressionNode::Constant(value.clone()),
@@ -573,6 +622,7 @@ fn import_node(expression: &Expr, results: &mut Vec<usize>) -> ExpressionNode {
 }
 
 impl BinaryOperation {
+    /// Evaluate in source operand order and propagate the scalar division diagnostic.
     fn eval(self, left: Real, right: Real) -> Result<Real, Problem> {
         match self {
             Self::Add => Ok(left + right),
@@ -584,6 +634,7 @@ impl BinaryOperation {
 }
 
 impl UnaryOperation {
+    /// Apply the original Hyperreal operation with its real-domain checks.
     fn eval(self, value: Real) -> Result<Real, Problem> {
         match self {
             Self::Neg => Ok(-value),

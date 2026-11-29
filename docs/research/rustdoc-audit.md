@@ -31573,6 +31573,37 @@ all three files byte for byte with the preceding default run. The paths
 were isolated and the checkout had no target directory after execution.
 The example’s private Rustdoc and Clippy passed with warnings denied.
 
+## Hypersolve expression graphs and Taylor coefficient requests (29 November 2026)
+
+Reviewed the complete current files below against `00387b5eb`. Hypersolve owns
+graph validation, exact scalar evaluation and sparse derivative requests.
+P6 applies to invalid bindings, powers, domains and resource failures. P37
+applies to the distinction between generated formulas and whole-domain
+regularity evidence.
+
+| File under `crates/hypersolve/` | Compiler-counted documented items | Authored scope |
+| --- | ---: | --- |
+| `src/expression_program.rs` | 90/90 | Ordered import and validation, operand use counts and moves, scalar domains, output selection, failure fields and feature reexports |
+| `src/expression_program/taylor.rs` | 44/44 | Canonical sparse powers, original output prefix, shared partials and normalization, budget checks, ODE and Taylor diagnostics |
+| `tests/program_coefficients.rs` | 2/2 | Five expanded tests including binomial expectations, repeated requests, source guards, retry and invalid sparse inputs |
+| `tests/program_taylor_model.rs` | 4/4 | Nine expanded tests covering nonrational coefficients, omitted tails, boundary regularity, empty domains, replay and resource limits |
+
+The previous descending-power fixture started with an unbound variable, so
+the validator could return before inspecting the second symbol. Both symbols
+are now bound and the test requires the precise request and power indices for
+zero, repeated and descending powers. The mixed quadratic fixture requires
+all six centered coefficients before comparing their values. Other assertions
+pin the source node for square-root regularity and the failing center or
+reuse coordinate.
+
+All-feature private Rustdoc and focused Clippy passed with warnings denied.
+Inspected the private derivative, graph fields, shape errors, generated
+serialization and ordering implementations in HTML. Nightly counted private
+and hidden items, and expanded both native test harnesses. The graph,
+coefficient, Jacobian, matrix and Taylor-model suites passed 44 tests.
+The downstream Hyperdynamics field Taylor suite passed five more. Workspace
+formatting passed. Fifty-one incoming whole-file reviews remain.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

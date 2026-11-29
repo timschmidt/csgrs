@@ -1,12 +1,15 @@
+//! Source-preserving coefficient generation, factorial normalization, sharing and resource failures.
 #![cfg(feature = "taylor-model")]
 use hyperreal::Real;
 use hypersolve::{
     Expr, SymbolId,
     expression_program::{CoefficientRequest, ExpressionBudget, ExpressionProgram},
 };
+/// Provide fresh graph limits for a single independent coefficient construction or evaluation.
 fn budget() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 10_000_000)
 }
+/// Check the source prefix and five normalized partials of x²y with reversed binding order.
 #[test]
 fn requested_mixed_coefficients_are_normalized_and_bind_original_source() {
     let (x, y) = (SymbolId(3), SymbolId(9));
@@ -47,8 +50,10 @@ fn requested_mixed_coefficients_are_normalized_and_bind_original_source() {
     assert_eq!(values, [12, 12, 3, 4, 1, 0].map(Real::from));
 }
 
+/// Compare every requested normalized partial of small monomials to binomial coefficients at integer points.
 #[test]
 fn polynomial_coefficients_match_independent_binomial_controls() {
+    /// Compute the integer binomial coefficient, including zero for k greater than n.
     fn choose(n: usize, k: usize) -> i64 {
         if k > n {
             return 0;
@@ -114,6 +119,7 @@ fn polynomial_coefficients_match_independent_binomial_controls() {
     }
 }
 
+/// Share repeated derivative requests and distinguish orders 25 and 26 at zero using exact normalization.
 #[test]
 fn high_factorials_repeated_requests_and_demanded_graphs() {
     let x = SymbolId(0);
@@ -163,6 +169,7 @@ fn high_factorials_repeated_requests_and_demanded_graphs() {
     assert_eq!(high.coefficient_output(2), None);
 }
 
+/// Keep the invalid square root and zero-to-zero power observable when the requested derivative vanishes.
 #[test]
 fn zero_derivatives_preserve_original_domain_guards() {
     use hypersolve::{
@@ -235,6 +242,7 @@ fn zero_derivatives_preserve_original_domain_guards() {
     );
 }
 
+/// Identify malformed sparse requests and check work, size, cancellation and retry at their public boundary.
 #[test]
 fn invalid_requests_limits_cancellation_and_retry_are_explicit() {
     use hypersolve::{
@@ -254,14 +262,29 @@ fn invalid_requests_limits_cancellation_and_retry_are_explicit() {
             }],
             &mut budget()
         ),
-        Err(TaylorError::InvalidOutput { .. })
+        Err(TaylorError::InvalidOutput {
+            request: 0,
+            output: 1
+        })
     ));
-    for powers in [vec![(x, 0)], vec![(x, 1), (x, 1)], vec![(y, 1), (x, 1)]] {
-        assert!(
-            source
-                .coefficients(&[CoefficientRequest { output: 0, powers }], &mut budget())
-                .is_err()
-        );
+    let two_bindings =
+        ExpressionProgram::compile(&[Expr::anonymous_symbol(x)], &[x, y], &mut budget()).unwrap();
+    let valid = CoefficientRequest {
+        output: 0,
+        powers: vec![],
+    };
+    for (powers, position) in [
+        (vec![(x, 0)], 0),
+        (vec![(x, 1), (x, 1)], 1),
+        (vec![(y, 1), (x, 1)], 1),
+    ] {
+        assert!(matches!(
+            two_bindings.coefficients(
+                &[valid.clone(), CoefficientRequest { output: 0, powers }],
+                &mut budget()
+            ),
+            Err(TaylorError::InvalidPowers { request: 1, power }) if power == position
+        ));
     }
     assert!(matches!(
         source.coefficients(
@@ -271,7 +294,7 @@ fn invalid_requests_limits_cancellation_and_retry_are_explicit() {
             }],
             &mut budget()
         ),
-        Err(TaylorError::Expression(ExpressionError::UnboundVariable(_)))
+        Err(TaylorError::Expression(ExpressionError::UnboundVariable(id))) if id == y
     ));
     let requests = [CoefficientRequest {
         output: 0,

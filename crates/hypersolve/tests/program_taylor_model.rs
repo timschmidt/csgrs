@@ -1,20 +1,23 @@
+//! Centered Taylor coefficients, interval remainders, domain guards and native replay.
 #![cfg(feature = "taylor-model")]
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::{Rational, Real};
 use hypersolve::{
     Expr, SymbolId,
-    expression_program::{ExpressionBudget, ExpressionProgram, TaylorRequest},
+    expression_program::{ExpressionBudget, ExpressionProgram, TaylorError, TaylorRequest},
 };
+/// Give each independent construction a fresh entry and structural-work allowance.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 10_000_000)
 }
+/// Bound the bit length and dyadic arithmetic work for one test attempt.
 fn scalar() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
 
+/// Check symbolic sine and cosine coefficients at one half and reject an outside center or overflowing order.
 #[test]
 fn nonrational_coefficients_remain_exact_and_invalid_centers_do_not_extrapolate() {
-    use hypersolve::expression_program::TaylorError;
     let x = SymbolId(7);
     let v = Expr::anonymous_symbol(x);
     let source = ExpressionProgram::compile(&[v.sin()], &[x], &mut graph()).unwrap();
@@ -45,9 +48,11 @@ fn nonrational_coefficients_remain_exact_and_invalid_centers_do_not_extrapolate(
         Err(TaylorError::DegreeOverflow)
     ));
 }
+/// Build the closed interval with integer endpoints scaled by the same power of two.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Center x(1−x) at one half and recover its exact range from the quadratic and zero remainder.
 #[test]
 fn centered_quadratic_has_exact_coefficients_zero_remainder_and_sharper_range() {
     let x = SymbolId(7);
@@ -90,6 +95,7 @@ fn centered_quadratic_has_exact_coefficients_zero_remainder_and_sharper_range() 
     );
 }
 
+/// Compare every coefficient of x²+2xy at (1,2) in a permuted binding layout and reuse the model at that point.
 #[test]
 fn mixed_sparse_terms_ignore_unused_bindings_and_reuse_on_points() {
     let (x, y, unused) = (SymbolId(3), SymbolId(9), SymbolId(1));
@@ -129,6 +135,7 @@ fn mixed_sparse_terms_ignore_unused_bindings_and_reuse_on_points() {
         (vec![(x, 1), (y, 1)], 2),
         (vec![(y, 2)], 0),
     ];
+    assert_eq!(model.terms().len(), expected.len());
     for (term, (powers, value)) in model.terms().iter().zip(expected) {
         assert_eq!(
             model.coefficient_requests()[term.request_index()].powers,
@@ -147,17 +154,17 @@ fn mixed_sparse_terms_ignore_unused_bindings_and_reuse_on_points() {
             .unwrap(),
         vec![d(5, 5, 0)]
     );
-    assert!(
-        model
-            .enclose_on(
-                &[d(-8, 9, 0), d(2, 2, 0), d(1, 1, 0)],
-                &mut graph(),
-                &mut scalar()
-            )
-            .is_err()
-    );
+    assert!(matches!(
+        model.enclose_on(
+            &[d(-8, 9, 0), d(2, 2, 0), d(1, 1, 0)],
+            &mut graph(),
+            &mut scalar()
+        ),
+        Err(TaylorError::OutsideDomain { slot: 0 })
+    ));
 }
 
+/// Bound the fourth normalized derivative of the geometric series and its whole omitted tail on [0,¼].
 #[test]
 fn rational_function_retains_the_entire_nonzero_tail() {
     let x = SymbolId(0);
@@ -217,6 +224,7 @@ fn rational_function_retains_the_entire_nonzero_tail() {
     );
 }
 
+/// Check the sine remainder against the cubic bound and require interior regularity for a square root.
 #[test]
 fn sine_remainder_and_source_regularity_have_independent_controls() {
     let x = SymbolId(0);
@@ -252,7 +260,7 @@ fn sine_remainder_and_source_regularity_have_independent_controls() {
         root.eval_dyadic(&[d(0, 1, 0)], -64, &mut graph(), &mut scalar())
             .is_ok()
     );
-    assert!(
+    assert!(matches!(
         root.taylor_model(
             TaylorRequest {
                 center: vec![d(1, 1, -1)],
@@ -262,14 +270,17 @@ fn sine_remainder_and_source_regularity_have_independent_controls() {
             },
             &mut graph(),
             &mut scalar()
-        )
-        .is_err()
-    );
+        ),
+        Err(TaylorError::Expression(
+            hypersolve::expression_program::ExpressionError::RegularityNotCertified { node }
+        )) if node == root.definition().outputs[0]
+    ));
 }
 
+/// Distinguish a zero-dimensional domain, a zero-output graph and an empty coordinate while validating center shape.
 #[test]
 fn empty_unit_constant_and_invalid_inputs_keep_distinct_meanings() {
-    use hypersolve::expression_program::{ExpressionDefinition, TaylorError};
+    use hypersolve::expression_program::ExpressionDefinition;
     let constant = ExpressionProgram::compile(&[Expr::int(5)], &[], &mut graph()).unwrap();
     let model = constant
         .taylor_model(
@@ -342,7 +353,7 @@ fn empty_unit_constant_and_invalid_inputs_keep_distinct_meanings() {
             &mut graph(),
             &mut scalar()
         ),
-        Err(TaylorError::NonPointCenter { .. })
+        Err(TaylorError::NonPointCenter { slot: 0 })
     ));
     assert!(matches!(
         source.taylor_model(
@@ -353,16 +364,17 @@ fn empty_unit_constant_and_invalid_inputs_keep_distinct_meanings() {
             &mut graph(),
             &mut scalar()
         ),
-        Err(TaylorError::CenterCount { .. })
+        Err(TaylorError::CenterCount {
+            expected: 1,
+            actual: 0
+        })
     ));
 }
 
+/// Compare graph and scalar completion thresholds and verify that cancellation permits an independent retry.
 #[test]
 fn final_work_scalar_limits_cancellation_and_retry_withhold_incomplete_models() {
-    use hypersolve::{
-        expression_program::{ExpressionError, TaylorError},
-        work_budget::CancellationToken,
-    };
+    use hypersolve::{expression_program::ExpressionError, work_budget::CancellationToken};
     let x = SymbolId(0);
     let source =
         ExpressionProgram::compile(&[Expr::anonymous_symbol(x).powi(2)], &[x], &mut graph())
@@ -415,6 +427,7 @@ fn final_work_scalar_limits_cancellation_and_retry_withhold_incomplete_models() 
     assert_eq!(format!("{full:?}"), format!("{retry:?}"));
 }
 
+/// Reduce a correlated square identity to zero and pass its range to a singular reciprocal.
 #[test]
 fn correlated_polynomial_identity_and_empty_subdomain_are_preserved() {
     let (x, y) = (SymbolId(0), SymbolId(1));
@@ -464,8 +477,10 @@ fn correlated_polynomial_identity_and_empty_subdomain_are_preserved() {
 }
 
 #[cfg(feature = "serde")]
+/// Replay identical validated source and request data in two children and compare the models and remaining budgets.
 #[test]
 fn fresh_process_replay_rebuilds_source_coefficients_and_remainder() {
+    /// Carries the serialized source and request into a replay child.
     const KEY: &str = "HYPERSOLVE_TAYLOR_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         let (source, request): (
