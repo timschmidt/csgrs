@@ -1,7 +1,7 @@
 //! Shared fixtures for the recursive quadratic field suites.
 //!
-//! Every expected value in these suites is an independently constructed
-//! exact `Real` closed form, compared through Hyperlimit's STRICT predicates.
+//! Closed-form value oracles use independently constructed exact scalars and
+//! STRICT comparisons. Other fixtures inspect retained identities, policy receipts and errors.
 //! The selected roots are authored isolators whose validity is certified by
 //! STRICT validation before use, never assumed.
 
@@ -25,17 +25,27 @@ use hypersolve::{
 /// Error type of the test evaluation context.
 #[derive(Debug)]
 pub enum TestError {
-    Field(FieldInvariantError),
-    Problem(Problem),
+    /// A solver invariant failed on the retained field.
+    Field(
+        /// Original field diagnostic.
+        FieldInvariantError,
+    ),
+    /// Hyperreal rejected a scalar operation.
+    Problem(
+        /// Original arithmetic category.
+        Problem,
+    ),
 }
 
 impl From<FieldInvariantError> for TestError {
+    /// Retain the field error for inspection by the test.
     fn from(error: FieldInvariantError) -> Self {
         Self::Field(error)
     }
 }
 
 impl From<Problem> for TestError {
+    /// Retain the scalar error for inspection by the test.
     fn from(error: Problem) -> Self {
         Self::Problem(error)
     }
@@ -53,9 +63,13 @@ pub enum RootAuthority {
 /// Pass bookkeeping shared by a context and its strict counterpart.
 #[derive(Debug, Default)]
 pub struct PassState {
+    /// Active nested passes suppressing the approximate terminal.
     strict_depth: Cell<usize>,
+    /// Active bounded exact passes.
     bounded_depth: Cell<usize>,
+    /// Number of terminal interpretations consumed through this context.
     approximations: Cell<usize>,
+    /// Number of requests received by the univariate root authority.
     root_queries: Cell<usize>,
 }
 
@@ -65,12 +79,16 @@ pub struct PassState {
 /// that reaches such a decision fails loudly.
 #[derive(Debug)]
 pub struct TestContext {
+    /// Whether this context selects the approximate policy outside strict passes.
     approximate: bool,
+    /// Configured behavior for univariate sign queries.
     authority: RootAuthority,
+    /// Counters and pass depths shared with the strict counterpart.
     state: Rc<PassState>,
 }
 
 impl TestContext {
+    /// Construct a strict test context with exact root queries and fresh counters.
     pub fn strict() -> Self {
         Self {
             approximate: false,
@@ -79,6 +97,7 @@ impl TestContext {
         }
     }
 
+    /// Permit terminal decisions in a fresh context with exact root queries.
     pub fn approximate() -> Self {
         Self {
             approximate: true,
@@ -87,19 +106,23 @@ impl TestContext {
         }
     }
 
+    /// Select how the root authority answers while retaining the same pass counters.
     pub fn with_authority(mut self, authority: RootAuthority) -> Self {
         self.authority = authority;
         self
     }
 
+    /// Read the shared count of consumed approximate terminals.
     pub fn approximations(&self) -> usize {
         self.state.approximations.get()
     }
 
+    /// Read the shared count of root sign requests, including undecided ones.
     pub fn root_queries(&self) -> usize {
         self.state.root_queries.get()
     }
 
+    /// Select the actual Hyperlimit policy for this nesting depth.
     fn policy(&self) -> PredicatePolicy {
         if self.permits_approximate_512() {
             PredicatePolicy::APPROXIMATE_512
@@ -109,9 +132,14 @@ impl TestContext {
     }
 }
 
-struct DepthGuard<'a>(&'a Cell<usize>);
+/// Balance one pass-depth counter through normal return or unwinding.
+struct DepthGuard<'a>(
+    /// Counter incremented on entry and decremented on drop.
+    &'a Cell<usize>,
+);
 
 impl<'a> DepthGuard<'a> {
+    /// Increment the supplied pass depth and arrange to restore it at scope exit.
     fn enter(depth: &'a Cell<usize>) -> Self {
         depth.set(depth.get() + 1);
         Self(depth)
@@ -119,20 +147,24 @@ impl<'a> DepthGuard<'a> {
 }
 
 impl Drop for DepthGuard<'_> {
+    /// Restore the pass depth for enclosing queries.
     fn drop(&mut self) {
         self.0.set(self.0.get() - 1);
     }
 }
 
 impl ApproximationPolicy for TestContext {
+    /// Report the policy chosen when this context was constructed.
     fn selects_approximate_512(&self) -> bool {
         self.approximate
     }
 
+    /// Allow the selected terminal only outside all strict passes.
     fn permits_approximate_512(&self) -> bool {
         self.approximate && self.state.strict_depth.get() == 0
     }
 
+    /// Record terminal consumption and fail the fixture if the active pass forbids it.
     fn observe_approximate_512(&self) {
         assert!(
             self.permits_approximate_512(),
@@ -144,6 +176,7 @@ impl ApproximationPolicy for TestContext {
     }
 }
 
+/// Translate the three decided predicate signs to scalar signs.
 fn hyperlimit_sign(sign: Sign) -> RealSign {
     match sign {
         Sign::Negative => RealSign::Negative,
@@ -153,8 +186,10 @@ fn hyperlimit_sign(sign: Sign) -> RealSign {
 }
 
 impl SelectedAlgebraContext for TestContext {
+    /// Keep native field-invariant and scalar causes distinct in test results.
     type Error = TestError;
 
+    /// Query Hyperlimit under the active policy, counting a consumed terminal and preserving an unknown result.
     fn real_sign(&self, value: &Real) -> Option<RealSign> {
         match hyperlimit::classify_real_sign(value, self.policy()) {
             PredicateOutcome::Decided {
@@ -169,6 +204,7 @@ impl SelectedAlgebraContext for TestContext {
         }
     }
 
+    /// Create a strict view with the same root authority and shared counters.
     fn strict_counterpart(&self) -> Self {
         Self {
             approximate: false,
@@ -177,21 +213,25 @@ impl SelectedAlgebraContext for TestContext {
         }
     }
 
+    /// Disable terminal decisions for the synchronous callback.
     fn strict_predicate_pass<T>(&self, evaluate: impl FnOnce() -> T) -> T {
         let _strict = DepthGuard::enter(&self.state.strict_depth);
         evaluate()
     }
 
+    /// Suppress terminals and mark the callback as bounded until its guards drop.
     fn bounded_exact_predicate_pass<T>(&self, evaluate: impl FnOnce() -> T) -> T {
         let _strict = DepthGuard::enter(&self.state.strict_depth);
         let _bounded = DepthGuard::enter(&self.state.bounded_depth);
         evaluate()
     }
 
+    /// Test whether a bounded pass is active on the shared state.
     fn has_bounded_exact_predicate_budget(&self) -> bool {
         self.state.bounded_depth.get() > 0
     }
 
+    /// Count the query and return either the configured blocker, an exact witness sign, or the isolator-based sign.
     fn univariate_sign_at_root(
         &self,
         coefficients: &[Real],
@@ -221,18 +261,22 @@ impl SelectedAlgebraContext for TestContext {
     }
 }
 
+/// Lift a fixture integer exactly.
 pub fn real(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Form an exact rational scalar with a nonzero denominator.
 pub fn fraction(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Take the principal square root of a known nonnegative fixture value.
 pub fn sqrt(value: Real) -> Real {
     value.sqrt().expect("nonnegative radicand")
 }
 
+/// Compute the principal square root of a nonnegative fixture integer.
 pub fn root_of(value: i64) -> Real {
     sqrt(real(value))
 }
@@ -369,7 +413,7 @@ pub fn sqrt_two_root() -> AlgebraicRootRepresentation {
 }
 
 /// `2^(1/3)` as the unique root of `x^3 - 2` in `[1, 2]`. No compact
-/// low-degree witness exists, so dense interval refinement is required.
+/// witness is supplied on the isolator. Operations can use its defining relation and bounds.
 pub fn cube_root_two() -> AlgebraicRootRepresentation {
     selected_root(
         vec![real(-2), real(0), real(0), real(1)],
@@ -389,6 +433,7 @@ pub fn cube_root_three() -> AlgebraicRootRepresentation {
     )
 }
 
+/// Construct the cube root of two from exp and log independently of the selected-root fixture.
 pub fn cube_root_two_real() -> Real {
     // 2^(1/3) = exp(ln(2) / 3), independent of every isolator.
     ((real(2).ln().expect("positive") / real(3)).expect("nonzero"))
@@ -424,6 +469,7 @@ pub fn denested_zero() -> Real {
     value
 }
 
+/// Build one constant coefficient with singleton extent along every axis.
 pub fn constant_tensor(rank: usize, value: Real) -> DenseTensorPolynomial {
     DenseTensorPolynomial::try_new(vec![1; rank], vec![value]).expect("constant tensor")
 }
@@ -433,10 +479,12 @@ pub fn axis_tensor(coefficients: &[Real]) -> DenseTensorPolynomial {
     DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients).expect("axis tensor")
 }
 
+/// Recover the shared base of a recursive field tower.
 pub fn base_arc(field: &RecursiveQuadraticField) -> Arc<RecursiveQuadraticBaseField> {
     field.base_and_extension_path().0
 }
 
+/// Clone the handle to the outer extension. A base-only fixture fails.
 pub fn extension_arc(field: &RecursiveQuadraticField) -> Arc<RecursiveQuadraticExtension> {
     match field {
         RecursiveQuadraticField::Extension(extension) => extension.clone(),
@@ -469,6 +517,7 @@ pub fn base_value(field: &RecursiveQuadraticField, parts: [Real; 4]) -> Recursiv
     .expect("rank-zero value")
 }
 
+/// Lift four integer coefficients into the rank-zero two-radical basis.
 pub fn int_value(field: &RecursiveQuadraticField, parts: [i64; 4]) -> RecursiveQuadraticValue {
     base_value(field, parts.map(real))
 }
@@ -514,16 +563,21 @@ pub fn axis_value(
 
 /// The standard tower `Q(sqrt2, sqrt3)(sqrt(1 + sqrt2))(sqrt(sqrt(1 + sqrt2)))`.
 pub struct Tower {
+    /// Common field containing the original two radicals.
     pub base: RecursiveQuadraticField,
+    /// First extension, adjoining the positive root of one plus the first base radical.
     pub first: RecursiveQuadraticField,
+    /// Second extension, adjoining the positive root of the first extension generator.
     pub second: RecursiveQuadraticField,
 }
 
 impl Tower {
+    /// Build the standard two-extension tower above the √2 and √3 base.
     pub fn new() -> Self {
         Self::over(quadratic_base(2, 3))
     }
 
+    /// Build the two positive-root extensions over the supplied compatible rank-zero base.
     pub fn over(base: RecursiveQuadraticField) -> Self {
         let first = base
             .extension(int_value(&base, [1, 1, 0, 0]))

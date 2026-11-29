@@ -1259,6 +1259,45 @@ fn projective_scalars_reject_mismatched_fields_and_nonpositive_denominators() {
     assert!(mismatched.order_to_real(&real(1), &policy).is_err());
 }
 
+/// All projective queries must reject a public pair outside the positive-denominator chart.
+#[test]
+fn projective_order_cannot_certify_a_zero_or_negative_denominator() {
+    let field = quadratic_base(2, 3);
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        for denominator in [0, -1] {
+            let scalar = RecursiveQuadraticProjectiveScalar {
+                numerator: field.constant(real(1)).unwrap(),
+                denominator: field.constant(real(denominator)).unwrap(),
+            };
+            assert!(matches!(
+                scalar.order_to_real(&real(0), &policy),
+                Err(TestError::Field(_))
+            ));
+            assert_eq!(policy.approximations(), 0);
+        }
+    }
+}
+
+/// A raw pair cannot publish a quotient witness or interval across unrelated fields
+/// or from a denominator outside its chart.
+#[test]
+fn projective_witness_and_enclosure_check_the_public_pair() {
+    let field = quadratic_base(2, 3);
+    let other = quadratic_base(3, 5);
+    for denominator in [
+        field.constant(real(-1)),
+        field.constant(real(0)),
+        other.constant(real(2)),
+    ] {
+        let scalar = RecursiveQuadraticProjectiveScalar {
+            numerator: field.constant(real(1)).unwrap(),
+            denominator: denominator.unwrap(),
+        };
+        assert!(scalar.interval(8).is_none());
+        assert!(scalar.exact_real_value().is_none());
+    }
+}
+
 #[test]
 fn projective_scalars_over_selected_axes_publish_through_projection() {
     let policy = TestContext::strict();

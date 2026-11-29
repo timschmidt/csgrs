@@ -72,10 +72,12 @@ fn mixed_value(base: &RecursiveQuadraticField) -> RecursiveQuadraticValue {
     .unwrap()
 }
 
+/// Independent value of the mixed expression at the selected positive roots.
 fn mixed_closed_form() -> Real {
     real(2) + root_of(3) + root_of(6)
 }
 
+/// Copy two already ordered endpoints into a closed interval for the root query.
 fn enclosure(lower: &Real, upper: &Real) -> RealInterval {
     RealInterval {
         lower: lower.clone(),
@@ -317,6 +319,7 @@ fn foreign_embeddings_adjoin_irrational_speed_roots_and_reuse_prior_ones() {
     assert!(reused.same_field(&existing));
 }
 
+/// Retrieve the selected real cube root of two from a fixture that retains that axis.
 fn cube(field: &RecursiveQuadraticField) -> RecursiveQuadraticValue {
     field.retained_root_value(&cube_root_two()).unwrap()
 }
@@ -481,6 +484,7 @@ fn base_preserving_rebases_carry_values_into_a_larger_tuple() {
     );
 }
 
+/// Use the fixture field as the coefficient domain for strict ordered-field queries.
 fn ordered_context(
     field: &RecursiveQuadraticField,
 ) -> RecursiveQuadraticOrderedFieldContext<TestContext> {
@@ -726,14 +730,25 @@ fn joins_with_undecidable_radicand_equality_stay_undecided() {
 }
 
 #[test]
+/// An unresolved denominator stays unresolved even when the comparison itself could use a terminal.
 fn projective_scalars_with_undecidable_denominators_stay_undecided() {
-    let policy = TestContext::strict();
     let field = quadratic_base(2, 3);
     let scalar = RecursiveQuadraticProjectiveScalar {
         numerator: field.constant(real(1)).unwrap(),
         denominator: base_value(&field, [undecidable_zero(), real(0), real(0), real(0)]),
     };
-    assert!(scalar.represented_value(&policy).unwrap().is_uncertain());
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        assert!(scalar.represented_value(&policy).unwrap().is_uncertain());
+        assert!(
+            scalar
+                .order_to_real(&real(0), &policy)
+                .unwrap()
+                .is_uncertain()
+        );
+        assert_eq!(policy.approximations(), 0);
+    }
+    assert!(scalar.interval(4).is_none());
+    assert!(scalar.exact_real_value().is_none());
 }
 
 #[test]

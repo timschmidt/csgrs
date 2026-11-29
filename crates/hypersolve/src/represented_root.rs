@@ -2023,11 +2023,17 @@ pub fn scalar_in_open_interval(lower: &Real, upper: &Real) -> Real {
     Real::average_pair(lower, upper)
 }
 
-/// An internal invariant of a selected-algebra construction failed.
+/// A selected-field operation could not maintain a requirement of its retained
+/// representation, such as a common field or a positive projective denominator.
+/// The message describes the operation and carries no work-budget receipt.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FieldInvariantError(pub String);
+pub struct FieldInvariantError(
+    /// The selected-algebra diagnostic supplied at the point of failure.
+    pub String,
+);
 
 impl std::fmt::Display for FieldInvariantError {
+    /// Forward the diagnostic text unchanged, including any formatter error.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.0)
     }

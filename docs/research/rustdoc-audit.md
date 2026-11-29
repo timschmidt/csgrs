@@ -30709,6 +30709,66 @@ The selected-field conversion from `hypersolve::FieldInvariantError`
 still turns its payload into `CurveError::Topology(String)`. That conversion
 and its fallback consumers remain a separate error-chain review.
 
+## Selected-field quotients and interval certificates (2026-11-29)
+
+On `374801bfd`, a directly assembled recursive projective scalar could
+order a quotient with a zero denominator. A negative denominator could
+reverse an ordering, and independent retained fields could supply apparent
+quotient enclosures. Hypercurve could admit the latter pair as a parameter
+even with caller-supplied bounds. A solver publication error lost its native
+cause at the curve boundary. Independently, the singleton Bernstein control
+interval `[1, -1]` certified a positive sign. Each failure now has an
+executable regression at its owning layer or first affected consumer.
+
+| Whole-file review | Contract and verification |
+| --- | --- |
+| `crates/hypersolve/src/recursive_quadratic_field/projective_scalar.rs` | Shared-field identity, strict denominator sign, optional modular normalization, quotient enclosures, selected image publication and cross-multiplied ordering. Reviewed the exact-witness and projection paths. The raw pair remains public at its existing module path. |
+| `crates/hypersolve/src/real_interval.rs` | Ordered exact endpoints, product hulls, signed reciprocal bounds, interval Horner evaluation, outward square-root bounds and subdivision of rational Bernstein control intervals. The raw Bernstein input now checks endpoint order before issuing a sign certificate. |
+| `crates/hypersolve/tests/real_interval_enclosures.rs` | Rational and symbolic endpoints, zero crossings, dyadic enclosures, large coefficients, subdivision limits and malformed control bounds. Bounds are checked against exact values. |
+| `crates/hypersolve/tests/support/recursive_quadratic.rs` | Strict and approximate test contexts, cache and budget instrumentation, selected root construction, tower arithmetic, closed-form oracles and undecided-sign fixtures. |
+
+The partial reviews covered the projective tests in
+`crates/hypersolve/tests/recursive_quadratic_fields.rs` and
+`crates/hypersolve/tests/recursive_quadratic_field_embeddings.rs`, the
+error conversion in `crates/hypersolve/src/represented_root.rs` and
+`crates/hypercurve/src/error.rs`, parameter admission in
+`crates/hypercurve/src/bezier_offset/recursive_field.rs`, the affected
+tests in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`, and
+the native and contextual modeling error paths in `src/errors.rs` and
+`tests/scalar_certificate_failures.rs`. The P6/P30 source-chain test
+downcasts the same solver diagnostic through the curve, exact-operation
+and marching-squares wrappers. The projective regressions under both
+policies include positive controls, nonpositive denominators, undecided
+signs and unrelated fields.
+
+The nightly private host library inventory with all features reports
+12/12 items documented in the projective module and 23/23 in the
+interval module. The totals are 4,491/6,486 in Hypersolve, 4,523/12,134 in
+Hypercurve and 35,151/56,379 across the 25 primary workspace libraries.
+Standalone fixture Rustdoc reports 17/17 items in the interval target,
+65/65 in shared quadratic test support and 10/10 in the embeddings target.
+The expanded test harnesses retain the regression descriptions.
+Semantic review of the remaining fixtures and configurations is still open.
+
+The four all-feature Hypersolve integration targets passed 107 tests.
+Eleven projective and Bernstein cases also passed with default features
+disabled. Hypercurve passed 13 publication, parameter, rebasing and finite
+projection cases. Its selected-query restriction test exported a trimmed
+rational Bézier, reloaded it in a fresh process, reversed and split it,
+then checked endpoint incidence after a second export and import.
+Hyperbrep passed three wire tests. The three modeling integration targets
+passed 35 tests with SVG I/O enabled.
+
+Warning-denied private Rustdoc passed for Hypersolve and Hypercurve with
+default features disabled and for both crates plus csgrs with all features.
+Inspection of six rendered pages confirmed the quotient admission contract,
+ordered interval precondition, Bernstein failure domain, field diagnostic,
+curve error source and contextual modeling error mapping. Targeted Clippy
+passed with warnings denied in Hypersolve, Hypercurve and csgrs. The
+SVG-enabled Hypercurve WASM check and workspace formatting passed. The scoped file
+inventory read all 4,533 tracked paths, including 2,963 Rust paths.
+The owner's waiver applies to the full workflow matrix.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

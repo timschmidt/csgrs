@@ -12,28 +12,34 @@ use hypersolve::real_interval::{
 use hypersolve::{BivariatePolynomial, RealInterval};
 use num::bigint::{BigInt, BigUint};
 
+/// Lift an integer into the exact scalar used by interval operations.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct a rational scalar with the supplied nonzero denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Build an independent rational expectation from a signed numerator and positive denominator.
 fn h(numerator: i64, denominator: u64) -> Rational {
     Rational::fraction(numerator, denominator).unwrap()
 }
 
+/// Extract the rational value of a bound in a fixture that requires rational output.
 fn rational(value: &Real) -> Rational {
     value
         .exact_rational()
         .expect("oracle values stay exact rationals")
 }
 
+/// Pair the two ordered fixture endpoints without invoking a hull computation.
 fn interval(lower: Real, upper: Real) -> RealInterval {
     RealInterval { lower, upper }
 }
 
+/// Ask the strict predicate for a sign, keeping an undecided result as None.
 fn strict_sign(value: &Real) -> Option<hypersolve::PredicateSign> {
     hypersolve::classify_real_sign_predicate(value, hypersolve::PredicatePolicy::STRICT).value()
 }
@@ -49,6 +55,7 @@ fn at_most(left: &Real, right: &Real) -> bool {
     )
 }
 
+/// Require both inequalities placing the given exact value inside the enclosure.
 fn assert_contains(enclosure: &RealInterval, value: &Real) {
     assert!(
         at_most(&enclosure.lower, value),
@@ -60,6 +67,7 @@ fn assert_contains(enclosure: &RealInterval, value: &Real) {
     );
 }
 
+/// Check both returned endpoints against the independently computed rational bounds.
 fn assert_exact(enclosure: &RealInterval, lower: &Rational, upper: &Rational) {
     assert_eq!(&rational(&enclosure.lower), lower);
     assert_eq!(&rational(&enclosure.upper), upper);
@@ -84,6 +92,7 @@ fn undecided_zero() -> Real {
     zero
 }
 
+/// Cover positive, negative, zero-touching, zero-crossing, and singleton rational intervals.
 fn intervals() -> Vec<RealInterval> {
     vec![
         interval(r(1), r(2)),
@@ -97,10 +106,12 @@ fn intervals() -> Vec<RealInterval> {
     ]
 }
 
+/// Test whether zero lies strictly between the two rational endpoints.
 fn spans_zero(interval: &RealInterval) -> bool {
     rational(&interval.lower) < Rational::zero() && Rational::zero() < rational(&interval.upper)
 }
 
+/// Compute the minimum and maximum of the nonempty rational oracle values.
 fn hull(values: &[Rational]) -> (Rational, Rational) {
     let mut lower = values[0].clone();
     let mut upper = values[0].clone();
@@ -116,6 +127,7 @@ fn hull(values: &[Rational]) -> (Rational, Rational) {
 }
 
 #[test]
+/// Check strict signs for separated intervals and inconclusive signs at zero or undecided bounds.
 fn certified_signs_require_the_whole_interval_to_exclude_zero() {
     assert_eq!(
         interval(r(1), r(2)).strict_nonzero_sign(),
@@ -145,6 +157,7 @@ fn certified_signs_require_the_whole_interval_to_exclude_zero() {
 }
 
 #[test]
+/// Compare rational endpoint arithmetic with corner extrema and check selected rational and radical values for containment.
 fn sums_differences_and_products_enclose_every_pointwise_result() {
     let intervals = intervals();
     for first in &intervals {
@@ -214,6 +227,7 @@ fn sums_differences_and_products_enclose_every_pointwise_result() {
 }
 
 #[test]
+/// Compare squared hulls with exact rational extrema and exercise the conservative bound for undecided magnitudes.
 fn squares_avoid_dependent_cross_products() {
     for (lower, upper, square_lower, square_upper) in [
         (h(1, 1), h(2, 1), h(1, 1), h(4, 1)),
@@ -241,6 +255,7 @@ fn squares_avoid_dependent_cross_products() {
 }
 
 #[test]
+/// Verify rational corner quotients on both sides of zero and withhold division across a possible zero.
 fn quotients_require_a_denominator_that_excludes_zero() {
     let numerators = [
         interval(r(1), r(2)),
@@ -282,6 +297,7 @@ fn quotients_require_a_denominator_that_excludes_zero() {
 }
 
 #[test]
+/// Check Horner enclosures against independent univariate and bivariate formulas on a rational grid.
 fn polynomial_enclosures_contain_every_sampled_value() {
     // p(x) = 1 - 3x + x^2.
     let coefficients = [r(1), r(-3), r(1)];
@@ -332,6 +348,7 @@ fn on_grid(value: &Rational, precision: i32) -> bool {
 }
 
 #[test]
+/// Prove the dyadic bounds outward by squaring and check clipping, precision, and wholly negative inputs.
 fn square_root_enclosures_round_outward() {
     let exact = interval(r(4), r(9)).nonnegative_square_root(None).unwrap();
     assert_exact(&exact, &h(2, 1), &h(3, 1));
@@ -436,6 +453,7 @@ fn square_root_enclosures_round_outward() {
 }
 
 #[test]
+/// Check extrema of unordered rational samples and rejection of empty or undecidably ordered inputs.
 fn value_hulls_need_certified_orders() {
     let hull = RealInterval::from_values([r(3), r(-1), q(5, 2), q(-1, 2)]).unwrap();
     assert_exact(&hull, &h(-1, 1), &h(3, 1));
@@ -448,6 +466,7 @@ fn value_hulls_need_certified_orders() {
     assert!(RealInterval::from_values([hidden.clone(), r(2) * &hidden]).is_none());
 }
 
+/// Copy ordered pairs of rational Bézier controls into the input array format.
 fn controls(values: &[(Rational, Rational)]) -> Vec<[Rational; 2]> {
     values
         .iter()
@@ -455,7 +474,20 @@ fn controls(values: &[(Rational, Rational)]) -> Vec<[Rational; 2]> {
         .collect()
 }
 
+/// A reversed control enclosure invalidates the input even if one side certifies a uniform sign.
 #[test]
+fn reversed_bernstein_control_bounds_cannot_certify_a_sign() {
+    for bounds in [
+        vec![[h(1, 1), h(-1, 1)]],
+        vec![[h(1, 1), h(2, 1)], [h(3, 2), h(4, 3)], [h(2, 1), h(2, 1)]],
+        vec![[h(-1, 1), h(-2, 1)], [h(-3, 1), h(-3, 1)]],
+    ] {
+        assert_eq!(rational_interval_bernstein_strict_sign(bounds), None);
+    }
+}
+
+#[test]
+/// Compare control-hull and subdivision signs with positive, negative, crossing, and tangent polynomials.
 fn bernstein_interval_signs_are_certified_or_withheld() {
     let point = |value: Rational| (value.clone(), value);
     // Positive and negative controls certify immediately.
@@ -516,6 +548,7 @@ fn bernstein_interval_signs_are_certified_or_withheld() {
 }
 
 #[test]
+/// Use a large rational denominator and a separate interval width to test both subdivision signs and contact with zero.
 fn bernstein_interval_subdivision_preserves_independent_wide_bound_scales() {
     let scale = Rational::from_bigint_fraction(
         BigInt::from(1),
@@ -563,6 +596,7 @@ fn bernstein_interval_subdivision_preserves_independent_wide_bound_scales() {
 }
 
 #[test]
+/// Enumerate all pairs of optional scalar signs, including zero and undecided.
 fn opposite_signs_are_only_certified_strict_pairs() {
     let signs = [
         None,

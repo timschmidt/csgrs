@@ -400,6 +400,10 @@ const fn exact_curve_error_kind(
             cause: CurveError::Triangulation(source),
             ..
         } => triangulation_error_kind(source),
+        ExactCurveError::Invalid {
+            cause: CurveError::FieldInvariant(_),
+            ..
+        } => ValidationErrorKind::Geometry,
         ExactCurveError::Invalid { .. } => invalid,
     }
 }
@@ -424,7 +428,9 @@ const fn curve_error_kind(source: &CurveError) -> ValidationErrorKind {
         },
         CurveError::Scalar(problem) => scalar_error_kind(*problem),
         CurveError::Triangulation(source) => triangulation_error_kind(source),
-        CurveError::Topology(_) | CurveError::Real(_) => ValidationErrorKind::Geometry,
+        CurveError::Topology(_) | CurveError::Real(_) | CurveError::FieldInvariant(_) => {
+            ValidationErrorKind::Geometry
+        },
         _ => ValidationErrorKind::InvalidInput,
     }
 }

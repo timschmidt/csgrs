@@ -1,5 +1,29 @@
 # Migrations
 
+## Recursive projective scalar admission (2026-11-29)
+
+The public components of `RecursiveQuadraticProjectiveScalar` must belong
+to one retained field, and the denominator must be strictly positive on
+its selected sheet. Call `validate` when assembling a pair. A positive
+denominator alone cannot establish field compatibility. Embed independent
+presentations in a common field before assembling the quotient.
+
+`order_to_real` checks denominator positivity before cross multiplication.
+A nonpositive denominator produces a field invariant error. An unresolved
+strict sign leaves the comparison undecided, including under the approximate
+policy. Scalar and interval extraction return `None` when their field or
+denominator requirements cannot be established. Hypercurve enforces the same
+admission check when callers already have parameter bounds.
+
+Handle the new `CurveError::FieldInvariant` variant in exhaustive matches.
+Its source is the original `hypersolve::FieldInvariantError`. The modeling
+category is `Geometry`, including when an exact curve operation supplies
+additional context. Callers with a string-only topology diagnostic may
+continue to use `CurveError::Topology`.
+
+`rational_interval_bernstein_strict_sign` now withholds a sign for a raw
+control pair whose lower bound exceeds its upper bound.
+
 ## Hypercurve scalar error sources (2026-11-29)
 
 `CurveError::from(hyperreal::Problem)` now produces

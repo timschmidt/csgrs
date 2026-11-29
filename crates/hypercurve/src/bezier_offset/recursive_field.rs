@@ -3341,17 +3341,7 @@ impl BezierRecursiveProjectiveParameter2 {
         certified_bounds: Option<(Real, Real)>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        match scalar.denominator.sign(&policy.strict_counterpart())? {
-            Classification::Decided(RealSign::Positive) => {}
-            Classification::Decided(RealSign::Zero | RealSign::Negative) => {
-                return Err(CurveError::Topology(
-                    "a recursive projective parameter lost its positive denominator".into(),
-                ));
-            }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        }
+        decided!(scalar.validate(policy)?, Ok);
         if let Some((lower, upper)) = certified_bounds {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(

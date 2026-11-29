@@ -488,6 +488,11 @@ pub enum CurveError {
         /// Native predicate, input, capability or ear-clipping failure.
         hypertri::Error,
     ),
+    /// The selected-algebra solver could not maintain a required field invariant.
+    FieldInvariant(
+        /// Original diagnostic describing the failed retained-field operation.
+        hypersolve::FieldInvariantError,
+    ),
 }
 
 impl fmt::Display for CurveError {
@@ -611,6 +616,7 @@ impl fmt::Display for CurveError {
             }
             Self::NonFiniteProjectionPoint => write!(f, "finite projection point is not finite"),
             Self::Topology(message) => write!(f, "topology operation failed: {message}"),
+            Self::FieldInvariant(source) => write!(f, "topology operation failed: {source}"),
             Self::ZeroRationalPointDenominator => {
                 write!(f, "rational point query has a zero denominator")
             }
@@ -624,10 +630,11 @@ impl fmt::Display for CurveError {
 }
 
 impl std::error::Error for CurveError {
-    /// Expose the original diagnostic for a failed scalar operation or finite ring triangulation.
+    /// Expose the original diagnostic from scalar arithmetic, selected-field arithmetic, or triangulation.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Scalar(source) => Some(source),
+            Self::FieldInvariant(source) => Some(source),
             #[cfg(feature = "triangulation")]
             Self::Triangulation(source) => Some(source),
             _ => None,
@@ -643,9 +650,9 @@ impl From<hyperreal::Problem> for CurveError {
 }
 
 impl From<hypersolve::FieldInvariantError> for CurveError {
-    /// Retain the selected-field invariant message as a topology diagnostic.
+    /// Retain the solver's diagnostic as a downcastable cause.
     fn from(error: hypersolve::FieldInvariantError) -> Self {
-        Self::Topology(error.0)
+        Self::FieldInvariant(error)
     }
 }
 

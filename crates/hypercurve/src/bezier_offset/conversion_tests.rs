@@ -57603,6 +57603,51 @@ fn recursive_formula_roots_compare_in_equivalent_rebuilt_fields() {
 }
 
 #[test]
+/// Keep the solver's positive-denominator invariant accessible through the curve error chain.
+fn recursive_scalar_publication_preserves_the_field_invariant_source() {
+    let field = selected_source_field(vec![selected_square_root_source(r!(1 / 2))]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for denominator in [0, -1] {
+            let scalar = RecursiveQuadraticProjectiveScalar {
+                numerator: field.constant(Real::one()).unwrap(),
+                denominator: field.constant(denominator.into()).unwrap(),
+            };
+            let error = scalar.represented_value(&policy).unwrap_err();
+            let cause = std::error::Error::source(&error)
+                .and_then(|cause| cause.downcast_ref::<hypersolve::FieldInvariantError>());
+            assert_eq!(
+                cause.map(|e| e.0.as_str()),
+                Some("a recursive projective scalar lost its positive denominator")
+            );
+        }
+    }
+}
+
+/// Bounds on a quotient cannot witness that its numerator and denominator share one field.
+#[test]
+fn recursive_parameter_bounds_cannot_admit_foreign_denominators() {
+    let first = selected_source_field(vec![selected_square_root_source(r!(1 / 2))]);
+    let foreign = selected_source_field(vec![selected_square_root_source(r!(3 / 4))]);
+    for bounds in [None, Some((Real::zero(), Real::one()))] {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let result = BezierRecursiveProjectiveParameter2::new_with_certified_bounds(
+                RecursiveQuadraticProjectiveScalar {
+                    numerator: first.constant(Real::one()).unwrap(),
+                    denominator: foreign.constant(Real::one()).unwrap(),
+                },
+                bounds.clone(),
+                &policy,
+            );
+            assert!(matches!(
+                result,
+                Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+            ));
+        }
+    }
+}
+
+/// Reject nonpositive denominators on admission, and decline signing over an unrelated source.
+#[test]
 fn recursive_formula_rebasing_keeps_foreign_sources_and_denominators_typed() {
     let source = selected_square_root_source(r!(1 / 2));
     let foreign_source = selected_square_root_source(r!(3 / 4));
@@ -57618,7 +57663,7 @@ fn recursive_formula_rebasing_keeps_foreign_sources_and_denominators_typed() {
                     Some((Real::zero(), Real::one())),
                     &policy,
                 ),
-                Err(CurveError::Topology(_))
+                Err(CurveError::FieldInvariant(_))
             ));
         }
         let Classification::Decided(formula) =

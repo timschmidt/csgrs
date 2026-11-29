@@ -44,7 +44,10 @@ pub(crate) fn strict_compare_reals(left: &Real, right: &Real) -> Option<Ordering
     })
 }
 
-/// A closed interval `[lower, upper]` with exact endpoints.
+/// A closed interval `[lower, upper]` with exact endpoints. Callers constructing
+/// or modifying the public bounds must establish `lower <= upper`. Arithmetic
+/// uses that ordering. [`Self::from_values`] computes an ordered hull when all
+/// required comparisons can be proved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RealInterval {
     /// Lower endpoint.
@@ -66,6 +69,7 @@ impl RealInterval {
         }
     }
 
+    /// Use the scalar's immediate sign first, then ask the strict comparison predicate.
     fn compare_to_zero(value: &Real) -> Option<Ordering> {
         value
             .immediate_sign()
@@ -93,7 +97,9 @@ impl RealInterval {
         }
     }
 
-    /// Returns a certified product enclosure, or `None` when an endpoint order is undecided.
+    /// Enclose all products. When both inputs straddle zero, sums of same-sign
+    /// corner products give conservative bounds. If the remaining corner
+    /// comparisons needed for an enclosure are undecided, return `None`.
     pub fn multiply(&self, other: &Self) -> Option<Self> {
         let first_lower = Self::compare_to_zero(&self.lower);
         let first_upper = Self::compare_to_zero(&self.upper);
@@ -213,6 +219,21 @@ impl RealInterval {
         if !denominator_is_positive && !denominator_is_negative {
             return None;
         }
+        self.divide_by_separated(other)
+    }
+
+    /// Enclose division on the positive-denominator chart. A lower endpoint
+    /// with unknown, negative, or zero sign cannot certify this chart.
+    pub(crate) fn divide_by_positive(&self, other: &Self) -> Option<Self> {
+        if Self::compare_to_zero(&other.lower) != Some(Ordering::Greater) {
+            return None;
+        }
+        self.divide_by_separated(other)
+    }
+
+    /// Form reciprocal bounds after the caller has proved the entire
+    /// denominator interval lies on one side of zero.
+    fn divide_by_separated(&self, other: &Self) -> Option<Self> {
         // Reciprocal is strictly decreasing on either side of zero.  Once the
         // denominator interval is certified not to cross zero, its endpoint
         // order therefore supplies the reciprocal bounds directly; asking the
@@ -256,8 +277,10 @@ impl RealInterval {
         Some(value)
     }
 
-    /// Encloses the nonnegative square root, optionally replacing symbolic
-    /// root endpoints by certified dyadic rationals at `precision`.
+    /// Enclose square roots of the input's nonnegative part. A negative lower
+    /// bound is clipped to zero. A wholly negative interval or an undecided
+    /// required endpoint sign yields `None`. With a precision, the result uses
+    /// outward dyadic bounds when they can be certified.
     ///
     /// Interval arithmetic needs only outward bounds.  Retaining an exact
     /// `sqrt(Real)` endpoint causes every later product and comparison to
@@ -311,7 +334,8 @@ impl RealInterval {
         Some(Self { lower, upper })
     }
 
-    /// Returns the certified hull of exact values.
+    /// Return the minimum and maximum of a nonempty array. An empty array or
+    /// an undecided comparison with a current extremum gives `None`.
     pub fn from_values<const N: usize>(values: [Real; N]) -> Option<Self> {
         let mut values = values.into_iter();
         let first = values.next()?;
@@ -331,12 +355,18 @@ impl RealInterval {
 
 /// Certifies one strict sign of a polynomial whose Bernstein controls are
 /// rational intervals `[lower, upper]`, by bounded de Casteljau subdivision.
-/// Returns `None` when subdivision cannot certify a single sign.
+/// Returns `None` for an empty control net, reversed bounds, or failure to
+/// certify a single sign. Subdivision stops at an unresolved node at depth
+/// ten or after at least 256 visited nodes. These cutoffs apply to subdivision,
+/// with no bound here on integer coefficient size.
 pub fn rational_interval_bernstein_strict_sign(
     controls: Vec<[HyperRational; 2]>,
 ) -> Option<RealSign> {
     use crate::root_isolation::midpoint_subdivide_integer_bernstein;
 
+    if controls.iter().any(|[lower, upper]| lower > upper) {
+        return None;
+    }
     // Preserve the cheap convex-hull certificate before clearing denominators.
     if strict_bernstein_bound(controls.iter().map(|control| control[0].sign()), Sign::Plus) {
         return Some(RealSign::Positive);
@@ -401,6 +431,8 @@ pub fn rational_interval_bernstein_strict_sign(
     certified_sign
 }
 
+/// Test for strict endpoint signs and compatible weak interior signs. Bernstein
+/// convex combinations then have the required strict sign on the closed unit interval.
 fn strict_bernstein_bound(
     mut signs: impl DoubleEndedIterator<Item = Sign>,
     required: Sign,
@@ -452,10 +484,12 @@ fn rational_dyadic_square_root_bound(
 }
 
 #[cfg(test)]
+/// Independent square-root oracles for outward rounding on a dyadic grid.
 mod square_root_tests {
     use super::*;
 
     #[test]
+    /// Verify exact squares, adjacent bounds on √2, negative input, and enclosure of an interval.
     fn rational_square_root_bounds_are_outward_dyadic_and_exact_on_squares() {
         let quarter_nine = HyperRational::new(9) / HyperRational::new(4);
         for lower in [true, false] {

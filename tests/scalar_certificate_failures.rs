@@ -5,6 +5,39 @@
 use csgrs::errors::{ValidationError, ValidationErrorKind};
 use hyperreal::Problem;
 
+/// The solver's field invariant survives both public curve wrappers and retains its modeling category.
+#[test]
+fn selected_field_invariant_survives_curve_and_modeling_context() {
+    use hypercurve::{CurveError, CurveFamily2, CurveOperation2, ExactCurveError};
+    use hypersolve::FieldInvariantError;
+    use std::error::Error;
+
+    let diagnostic = FieldInvariantError(
+        "a recursive projective scalar lost its positive denominator".into(),
+    );
+    let curve = CurveError::from(diagnostic.clone());
+    let exact = ExactCurveError::Invalid {
+        operation: CurveOperation2::Evaluation,
+        family: Some(CurveFamily2::RationalBezier),
+        cause: curve.clone(),
+    };
+    for wrapper in [
+        ValidationError::from(curve),
+        ValidationError::from(exact.clone()),
+        ValidationError::from(hypercurve::MarchingSquaresError::Region(exact)),
+    ] {
+        let mut source = wrapper.source().expect("native diagnostic");
+        while let Some(inner) = source.source() {
+            source = inner;
+        }
+        assert_eq!(
+            source.downcast_ref::<FieldInvariantError>(),
+            Some(&diagnostic)
+        );
+        assert_eq!(wrapper.kind(), ValidationErrorKind::Geometry);
+    }
+}
+
 /// The modeling boundary exposes the failed scalar through each public conversion.
 /// Operation and curve family stay available on a contextual failure.
 #[test]
