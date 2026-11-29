@@ -33,11 +33,12 @@ pub struct QrEvolutionOptions {
     pub taylor_order: Option<usize>,
     /// Existing native search controls within each selected frame.
     pub native: EvolutionOptions,
-    /// Which windows pay for a proposed frame and a second complete branch.
+    /// Which windows factor the proposed basis and integrate a second branch.
     #[cfg_attr(feature = "serde", serde(default = "every_window"))]
     pub proposals: QrProposalPolicy,
 }
 impl Default for QrEvolutionOptions {
+    /// Use 1/16 windows, at most 256 windows, third-order Taylor refinement and default backoff.
     fn default() -> Self {
         Self {
             window: DyadicInterval::point(1.into(), -4).expect("finite duration"),
@@ -49,8 +50,9 @@ impl Default for QrEvolutionOptions {
     }
 }
 
-/// Schedule of frame proposals. Every branch is certified, so a schedule
-/// changes cost and widths, never soundness. The default is
+/// Schedule for factoring and comparing frames. All windows retain their
+/// predictor data. The schedule can change cost, widths and which attempted
+/// stages reach a resource or domain failure. The default is
 /// `Backoff { maximum_interval: 16 }`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -67,14 +69,14 @@ pub enum QrProposalPolicy {
     },
 }
 impl Default for QrProposalPolicy {
-    // Long runs of retained wins make per-window comparison mostly wasted work.
+    /// Back off for up to sixteen windows after consecutive incoming-chart wins.
     fn default() -> Self {
         Self::Backoff {
             maximum_interval: 16,
         }
     }
 }
-// Options serialized before the schedule existed compared every window.
+/// Preserve per-window comparison when reading options written before schedules existed.
 #[cfg(feature = "serde")]
 fn every_window() -> QrProposalPolicy {
     QrProposalPolicy::EveryWindow
@@ -91,24 +93,44 @@ pub enum QrEvolutionFailure {
         limit: usize,
     },
     /// Original time, native existence search, resource or cancellation failure.
-    Native(EvolutionFailure),
+    Native(
+        /// Native evolution diagnostic, with its original cause.
+        EvolutionFailure,
+    ),
     /// Original QR rank, undecided predicate, reconstruction or resource failure.
-    Qr(QrFieldError),
+    Qr(
+        /// Failure to certify the proposed frame.
+        QrFieldError,
+    ),
     /// Original direct chart transport failure.
-    Transport(CoordinateTransportError),
+    Transport(
+        /// Failure to relate the incoming and proposed charts or transport the box.
+        CoordinateTransportError,
+    ),
     /// Original trajectory coefficient or analytic-domain construction failure.
-    Taylor(FlowTaylorError),
+    Taylor(
+        /// Failure while preparing the requested Taylor coefficients.
+        FlowTaylorError,
+    ),
     /// Original trajectory evolution failure; no lower-order fallback.
-    Flow(FlowTaylorEvolutionFailure),
+    Flow(
+        /// Failure reported by Taylor evolution within a window.
+        FlowTaylorEvolutionFailure,
+    ),
     /// Original source-coordinate materialization failure.
-    Coordinate(CoordinateFieldError),
+    Coordinate(
+        /// Failure to project into the original source coordinates.
+        CoordinateFieldError,
+    ),
 }
 impl fmt::Display for QrEvolutionFailure {
+    /// Format the failed QR evolution stage and its typed diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "QR evolution: {self:?}")
     }
 }
 impl std::error::Error for QrEvolutionFailure {
+    /// Expose the originating subsystem error when a nested stage failed.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Native(e) => Some(e),
@@ -122,26 +144,31 @@ impl std::error::Error for QrEvolutionFailure {
     }
 }
 impl From<EvolutionFailure> for QrEvolutionFailure {
+    /// Keep a native integration diagnostic intact.
     fn from(e: EvolutionFailure) -> Self {
         Self::Native(e)
     }
 }
 impl From<FieldError> for QrEvolutionFailure {
+    /// Route a field evaluation failure through the native error chain.
     fn from(e: FieldError) -> Self {
         Self::Native(e.into())
     }
 }
 impl From<ExpressionError> for QrEvolutionFailure {
+    /// Retain graph capacity, work and cancellation failures through native field errors.
     fn from(e: ExpressionError) -> Self {
         Self::Native(e.into())
     }
 }
 impl From<IntervalError> for QrEvolutionFailure {
+    /// Preserve the failed interval operation through native integration.
     fn from(e: IntervalError) -> Self {
         Self::Native(e.into())
     }
 }
 impl From<IntervalLatticeError> for QrEvolutionFailure {
+    /// Preserve the failed box or matrix operation through native integration.
     fn from(e: IntervalLatticeError) -> Self {
         Self::Native(e.into())
     }
@@ -150,14 +177,17 @@ impl From<IntervalLatticeError> for QrEvolutionFailure {
 /// Whole-request outcome; no partial prefix is returned as a completed horizon.
 #[derive(Clone, Debug)]
 pub enum QrEvolutionStatus {
-    /// Both frame branches, exact selection, native steps and source projections completed.
+    /// Every window finished its scheduled branch or comparison and source projections.
     Completed,
     /// Zero-duration identity; no ODE existence claim.
     Identity,
     /// Validated empty initial product.
     Empty,
     /// Only the explicitly exposed completed-window prefix is certified.
-    Stopped(QrEvolutionFailure),
+    Stopped(
+        /// Reason the requested horizon stopped before successful publication.
+        QrEvolutionFailure,
+    ),
 }
 
 /// Replayable frame proposal, not an ODE or variational-flow certificate.
@@ -168,13 +198,21 @@ pub enum QrEvolutionStatus {
 /// The subsequent QR algorithm independently verifies the exact proposed B.
 #[derive(Clone, Debug)]
 pub struct QrFrameSelection<const N: usize> {
+    /// Incoming source-bound chart whose Jacobian drives the proposal.
     chart: CoordinateField<N>,
+    /// Singleton start time for the midpoint Jacobian query.
     time: DyadicInterval,
+    /// Positive singleton window length used in the Euler predictor.
     duration: DyadicInterval,
+    /// Native incoming state enclosure in chart coordinates.
     initial: BoxN<DyadicInterval, N>,
+    /// Singleton midpoint of each incoming state coordinate.
     midpoint: BoxN<DyadicInterval, N>,
+    /// Local interval Jacobian at the recorded time and midpoint.
     jacobian: IntervalMatrix<DyadicInterval, N, N>,
+    /// Exact proposed columns in source coordinates, stored by row.
     basis: Vec<Vec<Real>>,
+    /// Proposed source origin obtained by transporting the chart midpoint.
     origin: Vec<Real>,
 }
 impl<const N: usize> QrFrameSelection<N> {
@@ -213,35 +251,62 @@ impl<const N: usize> QrFrameSelection<N> {
 }
 
 /// One staged window attempt, retaining every successfully constructed relation.
-/// A missing later stage records an interrupted attempt, never successful geometry.
+/// Deferred windows omit the QR stages by schedule. On failure, any earlier proof stages remain inspectable.
 #[derive(Clone, Debug)]
 pub struct QrEvolutionWindow<const N: usize> {
+    /// Retained predictor data for this attempted window.
     selection: QrFrameSelection<N>,
+    /// Factorization and verified chart if QR construction succeeded.
     frame: Option<QrCoordinateField<N>>,
+    /// Verified coordinate change from incoming to proposed frame.
     transition: Option<CoordinateFieldTransition<N>>,
+    /// Image enclosure of the incoming state in the proposed frame.
     transport: Option<CoordinateTransport<N>>,
+    /// Proposed branch and the proof stages reached there.
     proposed: Option<QrEvolutionBranch<N>>,
+    /// Incoming-chart branch and the proof stages reached there.
     retained: Option<QrEvolutionBranch<N>>,
-    comparison: Option<QrFrameComparison<N>>,
-    deferred: bool,
+    /// Scheduled action and its receipt once the required branch work completes.
+    decision: WindowDecision<N>,
+}
+
+/// Publication state of the local frame choice. Branches can contain partial projections.
+#[derive(Clone, Debug)]
+enum WindowDecision<const N: usize> {
+    /// Compare both charts. The receipt is installed after both source endpoints and widths exist.
+    Compare(
+        /// Receipt once both complete sources have been compared.
+        Option<QrFrameComparison<N>>,
+    ),
+    /// Keep the incoming chart. Completion includes projection of every native segment.
+    Retain {
+        /// True after source materialization and its final budget check succeed.
+        complete: bool,
+    },
 }
 /// A fully verified frame choice; ties choose the recentered proposed frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QrFrameChoice {
     /// Consume the independently certified QR chart.
     Proposed,
-    /// Continue in the incoming chart because its certified source diameter is smaller.
+    /// Continue in the incoming chart after a smaller certified diameter or a completed deferred window.
     Retained,
 }
 /// Exact comparison of the two completed source-coordinate endpoint enclosures.
 /// This is a local maximum-coordinate-diameter criterion, not a global optimum.
 #[derive(Clone, Debug)]
 pub struct QrFrameComparison<const N: usize> {
+    /// Source endpoint widths along each axis of the proposed branch.
     proposed_widths: [DyadicInterval; N],
+    /// Source endpoint widths along each axis of the incoming branch.
     retained_widths: [DyadicInterval; N],
+    /// Maximum proposed axis width, initialized to zero for the unit product.
     proposed_diameter: DyadicInterval,
+    /// Maximum incoming axis width, initialized to zero for the unit product.
     retained_diameter: DyadicInterval,
+    /// Exact order of proposed diameter relative to incoming diameter.
     ordering: Ordering,
+    /// Winning chart under the proposed-on-tie rule.
     choice: QrFrameChoice,
 }
 impl<const N: usize> QrFrameComparison<N> {
@@ -273,12 +338,17 @@ impl<const N: usize> QrFrameComparison<N> {
 /// One source-bound native branch and all of its materialized original-coordinate output.
 #[derive(Clone, Debug)]
 pub struct QrEvolutionBranch<const N: usize> {
+    /// Chart shared by the native request and its proof.
     chart: CoordinateField<N>,
+    /// Source-bound Taylor coefficients once preparation succeeds.
     program: Option<FlowTaylorProgram<N>>,
+    /// Native run, including its original status on failure.
     evolution: Option<QrWindowEvolution<N>>,
+    /// Materialized source tubes and endpoints in native segment order.
     source_segments: Vec<(BoxN<DyadicInterval, N>, BoxN<DyadicInterval, N>)>,
 }
 impl<const N: usize> QrEvolutionBranch<N> {
+    /// Start a branch with its chart before coefficient preparation or native evolution.
     fn new(chart: CoordinateField<N>) -> Self {
         Self {
             chart,
@@ -309,7 +379,7 @@ impl<const N: usize> QrEvolutionBranch<N> {
     }
 }
 impl<const N: usize> QrEvolutionWindow<N> {
-    /// Exact inputs and proposal construction data.
+    /// Exact inputs and Euler-basis proposal, including on windows that defer factorization.
     pub fn selection(&self) -> &QrFrameSelection<N> {
         &self.selection
     }
@@ -336,22 +406,21 @@ impl<const N: usize> QrEvolutionWindow<N> {
     /// Exact selection receipt, only after both branches complete. A deferred
     /// window has none.
     pub fn comparison(&self) -> Option<&QrFrameComparison<N>> {
-        self.comparison.as_ref()
+        match &self.decision {
+            WindowDecision::Compare(comparison) => comparison.as_ref(),
+            WindowDecision::Retain { .. } => None,
+        }
     }
-    /// True when the proposal schedule ran only the incoming chart.
+    /// True when only the incoming branch was scheduled, including interrupted attempts.
     pub fn deferred(&self) -> bool {
-        self.deferred
+        matches!(self.decision, WindowDecision::Retain { .. })
     }
     /// Completed choice: the comparison's, or `Retained` for a deferred window
     /// whose incoming-chart branch completed.
     pub fn choice(&self) -> Option<QrFrameChoice> {
-        if self.deferred {
-            self.retained
-                .as_ref()
-                .and_then(QrEvolutionBranch::source_end_enclosure)
-                .map(|_| QrFrameChoice::Retained)
-        } else {
-            self.comparison.as_ref().map(QrFrameComparison::choice)
+        match &self.decision {
+            WindowDecision::Compare(receipt) => receipt.as_ref().map(QrFrameComparison::choice),
+            WindowDecision::Retain { complete } => complete.then_some(QrFrameChoice::Retained),
         }
     }
     /// Chosen complete branch. No branch is silently chosen after another fails.
@@ -361,7 +430,7 @@ impl<const N: usize> QrEvolutionWindow<N> {
             QrFrameChoice::Retained => self.retained.as_ref(),
         }
     }
-    /// Native proof from the chosen branch, after complete comparison.
+    /// Borrow the native proof once the scheduled comparison or retained branch has completed.
     pub fn evolution(&self) -> Option<&QrWindowEvolution<N>> {
         self.chosen()?.evolution()
     }
@@ -384,9 +453,15 @@ impl<const N: usize> QrEvolutionWindow<N> {
 #[derive(Clone, Debug)]
 pub enum QrWindowEvolution<const N: usize> {
     /// Picard existence/contraction proofs with displacement-based candidate search.
-    Picard(EvolutionReport<N>),
+    Picard(
+        /// Native Picard attempts, certified segments and run status.
+        EvolutionReport<N>,
+    ),
     /// Certified trajectory Taylor composition over original Picard proofs.
-    Taylor(FlowTaylorEvolution<N>),
+    Taylor(
+        /// Taylor segments with their Picard proofs and remainder evidence.
+        FlowTaylorEvolution<N>,
+    ),
 }
 impl<const N: usize> QrWindowEvolution<N> {
     /// Original native request in the selected chart.
@@ -410,6 +485,7 @@ impl<const N: usize> QrWindowEvolution<N> {
             Self::Taylor(r) => r.end_enclosure(),
         }
     }
+    /// Count native steps and attempts, including nested Taylor searches, with checked arithmetic.
     fn record_count(&self, budget: &mut EnclosureBudget) -> Result<usize, ExpressionError> {
         match self {
             Self::Picard(r) => r
@@ -442,18 +518,28 @@ impl<const N: usize> QrWindowEvolution<N> {
 /// flags/enclosures are not proof. New native boxes are outer projections of exact
 /// chart images; dependency loss and interval wrapping remain explicit. No exact
 /// reachable-set equality, optimal frame, width improvement or speedup is promised.
-/// Shared budgets cover nested native work and aggregate retained record counts;
+/// The aggregate entry check reserves the same per-window allowance for compared
+/// and deferred frames, plus native proof records and projected coordinate lanes.
+/// Shared budgets cover nested native work and these retained record counts;
 /// exact scalar refinement/payload, retained transformed graphs, vector capacity,
 /// heap bytes and within-scalar cancellation retain their existing exclusions.
 #[derive(Clone, Debug)]
 pub struct QrEvolution<const N: usize> {
+    /// Original chart before automatic changes of frame.
     chart: CoordinateField<N>,
+    /// Original time interval and native initial box.
     request: EvolutionRequest<N>,
+    /// Window, schedule and native proof settings used for replay.
     options: QrEvolutionOptions,
+    /// Structural and arithmetic enclosure policy captured at entry.
     policy: EnclosurePolicy,
+    /// Staged attempts in order of publication.
     windows: Vec<QrEvolutionWindow<N>>,
+    /// Length of the prefix admitted after aggregate record and work checks.
     completed: usize,
+    /// Source image of the initial box after request validation and projection.
     initial_projection: Option<BoxN<DyadicInterval, N>>,
+    /// Outcome for the whole requested horizon.
     status: QrEvolutionStatus,
 }
 impl<const N: usize> QrEvolution<N> {
@@ -515,6 +601,7 @@ impl<const N: usize> QrEvolution<N> {
         }
     }
 
+    /// Validate the original request, then publish successive complete windows under the shared budget.
     fn run(
         &mut self,
         budget: &mut EnclosureBudget,
@@ -597,8 +684,11 @@ impl<const N: usize> QrEvolution<N> {
                 transport: None,
                 proposed: None,
                 retained: None,
-                comparison: None,
-                deferred,
+                decision: if deferred {
+                    WindowDecision::Retain { complete: false }
+                } else {
+                    WindowDecision::Compare(None)
+                },
             });
             let window = self.windows.last_mut().expect("published proposal");
             window.run(
@@ -631,6 +721,7 @@ impl<const N: usize> QrEvolution<N> {
             }
         }
     }
+    /// Check aggregate retained window slots, native records and materialized source lanes.
     fn check_records(
         &self,
         extra: usize,
@@ -682,10 +773,10 @@ impl<const N: usize> QrEvolution<N> {
 impl<const N: usize> CoordinateField<N> {
     /// Integrate finite windows in automatically proposed, independently certified QR frames.
     ///
-    /// Each window recomputes a Jacobian-midpoint Euler basis and exact recentering,
-    /// certifies QR, directly transports the current native endpoint, and invokes
-    /// existing native integration, with trajectory Taylor refinement when selected.
-    /// Both the incoming and proposed charts must complete; their maximum source
+    /// Every window records a Jacobian-midpoint Euler basis and exact recentering.
+    /// Comparison windows also certify QR and transport the current endpoint to
+    /// the proposed chart before native integration. Taylor refinement is optional.
+    /// For a comparison both native charts must complete; their maximum source
     /// endpoint diameters are compared exactly, with ties choosing the proposal.
     /// [`QrProposalPolicy::Backoff`] instead runs only the incoming chart in
     /// windows that follow retained wins, skipping their QR and second branch.
@@ -717,6 +808,7 @@ impl<const N: usize> CoordinateField<N> {
     }
 }
 impl<const N: usize> QrEvolutionWindow<N> {
+    /// Run the scheduled branch or comparison, retaining evidence as each stage succeeds.
     fn run(
         &mut self,
         end: DyadicInterval,
@@ -725,19 +817,21 @@ impl<const N: usize> QrEvolutionWindow<N> {
         budget: &mut EnclosureBudget,
     ) -> Result<(), QrEvolutionFailure> {
         let s = &self.selection;
-        if self.deferred {
+        if let WindowDecision::Retain { complete } = &mut self.decision {
             let request = EvolutionRequest {
                 start: s.time.checked_pow(1, &mut budget.arithmetic)?,
                 end,
                 initial: copy_state(&s.initial, budget)?,
             };
             self.retained = Some(QrEvolutionBranch::new(s.chart.clone()));
-            return self.retained.as_mut().expect("retained branch").run(
+            self.retained.as_mut().expect("retained branch").run(
                 request,
                 options,
                 taylor_order,
                 budget,
-            );
+            )?;
+            *complete = true;
+            return Ok(());
         }
         budget.graph.charge(
             N.checked_mul(N)
@@ -838,18 +932,19 @@ impl<const N: usize> QrEvolutionWindow<N> {
             QrFrameChoice::Proposed
         };
         budget.graph.charge(1)?;
-        self.comparison = Some(QrFrameComparison {
+        self.decision = WindowDecision::Compare(Some(QrFrameComparison {
             proposed_widths,
             retained_widths,
             proposed_diameter,
             retained_diameter,
             ordering,
             choice,
-        });
+        }));
         Ok(())
     }
 }
 impl<const N: usize> QrEvolutionBranch<N> {
+    /// Integrate the native request and project every certified tube and endpoint to source coordinates.
     fn run(
         &mut self,
         request: EvolutionRequest<N>,
@@ -936,6 +1031,7 @@ impl<const N: usize> QrEvolutionBranch<N> {
     }
 }
 
+/// Convert a nonempty dyadic interval midpoint to its exact rational scalar.
 fn midpoint_real(
     value: &DyadicInterval,
     budget: &mut EnclosureBudget,
@@ -947,6 +1043,7 @@ fn midpoint_real(
         .expect("nonempty midpoint");
     Ok(Real::from(lower))
 }
+/// Build the midpoint Euler predictor and recentered origin using the shared work budgets.
 fn select_frame<const N: usize>(
     chart: CoordinateField<N>,
     time: DyadicInterval,

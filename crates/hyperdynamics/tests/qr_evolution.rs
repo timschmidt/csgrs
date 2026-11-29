@@ -1,4 +1,5 @@
 #![cfg(feature = "qr-evolution")]
+//! Automatic frame choices, exact source projections and publication under shared budgets.
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     coordinates::{
@@ -19,21 +20,29 @@ use hypersolve::{
         CoordinateChange, ExpressionBudget, ExpressionProgram, QrCoordinateError,
     },
 };
+/// Rational series bounds used to qualify rotating point and line enclosures.
 #[path = "support/flow_oracles.rs"]
 mod flow_oracles;
 use flow_oracles::alternating_trig;
+/// Time binding kept distinct from both spatial variables.
 const T: SymbolId = SymbolId(9);
+/// First state component in the source field.
 const X: SymbolId = SymbolId(0);
+/// Second state component in planar fixtures.
 const Y: SymbolId = SymbolId(1);
+/// Construct a closed dyadic interval from integer endpoints sharing a power-of-two scale.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Start a fresh enclosure budget with the default policy for an independent attempt.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Allow wide rational conversions and width comparisons for independent reference checks.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Compile outputs with reversed state bindings and time last, then bind state variables by identity.
 fn field<const N: usize>(outputs: &[Expr], state: &[SymbolId]) -> ExpressionField<N> {
     let mut bindings = state.to_vec();
     bindings.reverse();
@@ -54,6 +63,7 @@ fn field<const N: usize>(outputs: &[Expr], state: &[SymbolId]) -> ExpressionFiel
     )
     .unwrap()
 }
+/// Attach the exact identity basis, its inverse and the zero origin to a field.
 fn identity<const N: usize>(f: &ExpressionField<N>) -> CoordinateField<N> {
     let a: Vec<Vec<Real>> = (0..N)
         .map(|i| (0..N).map(|j| u8::from(i == j).into()).collect())
@@ -69,6 +79,7 @@ fn identity<const N: usize>(f: &ExpressionField<N>) -> CoordinateField<N> {
     )
     .unwrap()
 }
+/// Start at time zero with the given box and singleton end time, unless testing invalid input.
 fn request<const N: usize>(
     initial: [DyadicInterval; N],
     end: DyadicInterval,
@@ -79,6 +90,7 @@ fn request<const N: usize>(
         initial: BoxN::new(initial).unwrap(),
     }
 }
+/// Use up to eight windows, Taylor order three and a native step cap of 1/16.
 fn options(window: DyadicInterval) -> QrEvolutionOptions {
     QrEvolutionOptions {
         window,
@@ -91,6 +103,7 @@ fn options(window: DyadicInterval) -> QrEvolutionOptions {
         ..Default::default()
     }
 }
+/// Check horizon completion, exact width selection and continuity of chart and state between windows.
 fn completed<const N: usize>(r: &QrEvolution<N>) {
     assert!(matches!(r.status(), Status::Completed), "{:?}", r.status());
     assert_eq!(r.reached_time(), &r.request().end);
@@ -160,6 +173,7 @@ fn completed<const N: usize>(r: &QrEvolution<N>) {
         assert_eq!(a.origin, b.origin);
     }
 }
+/// Integrate constant velocity through a shortened last window and continue from the native endpoint.
 #[test]
 fn constant_flow_recenters_and_caps_final_window_then_consumes_output() {
     let f = field::<1>(&[Expr::int(2)], &[X]);
@@ -200,6 +214,7 @@ fn constant_flow_recenters_and_caps_final_window_then_consumes_output() {
         Some(&[d(2, 4, 0)])
     );
 }
+/// Translate a sheared line segment and check both its source bounds and the native transport input.
 #[test]
 fn correlated_authored_chart_keeps_original_image_and_transport_proof() {
     let f = field::<2>(&[Expr::int(2), Expr::int(1)], &[X, Y]);
@@ -237,6 +252,7 @@ fn correlated_authored_chart_keeps_original_image_and_transport_proof() {
         r.windows()[0].transport().unwrap().enclosure()
     );
 }
+/// Enclose a rotating unit point at two horizons and recover the exact first Euler basis.
 #[test]
 fn rotation_frames_follow_exact_basis_relations_and_independent_trigonometric_bounds() {
     let f = field::<2>(
@@ -311,6 +327,7 @@ fn rotation_frames_follow_exact_basis_relations_and_independent_trigonometric_bo
         );
     }
 }
+/// Separate failure to factor a singular proposal from failure to evaluate the source Jacobian.
 #[test]
 fn singular_frame_and_original_domain_failure_are_not_identity_fallbacks() {
     let f = field::<1>(&[-Expr::anonymous_symbol(X)], &[X]);
@@ -342,6 +359,7 @@ fn singular_frame_and_original_domain_failure_are_not_identity_fallbacks() {
     assert!(r.windows().is_empty());
     assert!(r.source_end_enclosure().is_none());
 }
+/// Exercise positive-duration empty and unit products, zero time, reversed time and two independent step limits.
 #[test]
 fn empty_unit_identity_invalid_inputs_and_limits_stay_distinct() {
     let f = field::<1>(&[Expr::int(2)], &[X]);
@@ -409,6 +427,7 @@ fn empty_unit_identity_invalid_inputs_and_limits_stay_distinct() {
     assert!(r.source_end_enclosure().is_none());
 }
 
+/// Compare Picard, order-zero and order-three Taylor branches on a known translation.
 #[test]
 fn native_and_taylor_choices_keep_the_same_exact_constant_flow() {
     let f = field::<1>(&[Expr::int(2)], &[X]);
@@ -427,6 +446,7 @@ fn native_and_taylor_choices_keep_the_same_exact_constant_flow() {
         }
     }
 }
+/// Measure the graph and scalar cutoffs and verify cancellation and retry from the same source.
 #[test]
 fn small_budgets_final_publication_cancellation_and_retry_preserve_typed_failures() {
     use hyperdynamics::field::FieldError;
@@ -504,10 +524,12 @@ fn small_budgets_final_publication_cancellation_and_retry_preserve_typed_failure
         result.source_end_enclosure()
     );
 }
+/// Rebuild a translated interval twice in fresh processes and compare serialized bases, origins and segment projections.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_replays_original_chart_request_options_and_all_source_outputs() {
     use hyperdynamics::field::coordinates::CoordinateFieldDefinition;
+    /// Environment entry carrying the original chart, request and controls to the replay child.
     const KEY: &str = "HYPERDYNAMICS_QR_EVOLUTION_REPLAY";
     if let Ok(data) = std::env::var(KEY) {
         let (definition, input, o): (
@@ -584,6 +606,7 @@ fn fresh_process_replays_original_chart_request_options_and_all_source_outputs()
         previous = Some(row);
     }
 }
+/// Read completed proof records under dispatch tracing and require zero scalar or predicate dispatch.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn evidence_getters_do_not_repeat_decisions_or_scalar_work() {
@@ -653,6 +676,7 @@ fn evidence_getters_do_not_repeat_decisions_or_scalar_work() {
     assert!(trace.dispatch.is_empty());
     assert_eq!(trace.rational, Default::default());
 }
+/// Enclose the rotating interval’s two extremities using rational trigonometric bounds.
 #[test]
 fn uncertain_rotating_line_contains_the_entire_independent_analytic_image() {
     let f = field::<2>(
@@ -693,6 +717,7 @@ fn uncertain_rotating_line_contains_the_entire_independent_analytic_image() {
         assert!(q.width().unwrap() < Rational::from(10));
     }
 }
+/// Reject invalid durations, native step caps, start time and overflowing Taylor order on empty input.
 #[test]
 fn all_invalid_controls_are_checked_before_empty_identity_shortcuts() {
     let chart = identity(&field::<1>(&[Expr::int(2)], &[X]));
@@ -738,6 +763,7 @@ fn all_invalid_controls_are_checked_before_empty_identity_shortcuts() {
         ))
     ));
 }
+/// Check that two proposed equilibrium windows take one Taylor step each while the fixed chart takes four.
 #[test]
 fn selected_frame_certifies_longer_steps_with_exact_equilibrium_output() {
     use hyperdynamics::field::coordinates::qr_evolution::{QrFrameChoice, QrWindowEvolution};
@@ -791,11 +817,12 @@ fn selected_frame_certifies_longer_steps_with_exact_equilibrium_output() {
     assert_eq!(first_retained.segments().len(), 2);
 }
 
+/// Locate the native test binary or the configured fresh-process guest driver.
 #[cfg(feature = "serde")]
 #[path = "support/replay.rs"]
 mod replay;
 
-// One character per completed window: P or R when compared, '.' when deferred.
+/// Encode each complete window by its compared choice or a dot for deferred factorization.
 fn schedule<const N: usize>(r: &QrEvolution<N>) -> String {
     use hyperdynamics::field::coordinates::qr_evolution::QrFrameChoice;
     r.completed_windows()
@@ -808,6 +835,7 @@ fn schedule<const N: usize>(r: &QrEvolution<N>) -> String {
         .collect()
 }
 
+/// Exercise exponential spacing, cap, reset and zero backoff on rotation and a sheared pendulum.
 #[test]
 fn backoff_defers_proposals_after_retained_wins_and_resets_after_proposed_wins() {
     use hyperdynamics::field::coordinates::qr_evolution::{QrFrameChoice, QrProposalPolicy};
@@ -893,6 +921,7 @@ fn backoff_defers_proposals_after_retained_wins_and_resets_after_proposed_wins()
     assert_eq!(run(backoff(16)), "R.PR.R..R....R..");
 }
 
+/// Decode legacy options lacking the schedule and exercise the original comparison default.
 #[cfg(feature = "serde")]
 #[test]
 fn options_without_a_proposal_schedule_compare_every_window() {
@@ -901,4 +930,111 @@ fn options_without_a_proposal_schedule_compare_every_window() {
     value.as_object_mut().unwrap().remove("proposals").unwrap();
     let old: QrEvolutionOptions = serde_json::from_value(value).unwrap();
     assert_eq!(old.proposals, QrProposalPolicy::EveryWindow);
+}
+
+/// Exhaust the shared budget between two source projections of a deferred rotation window.
+#[test]
+fn incomplete_deferred_projection_has_no_chosen_endpoint() {
+    let [x, y] = [X, Y].map(Expr::anonymous_symbol);
+    let chart = identity(&field::<2>(&[-y, x], &[X, Y]));
+    let input = request([d(63, 65, -6), d(-1, 1, -6)], d(1, 1, -2));
+    let o = options(d(1, 1, -3));
+    let run = |b: &mut EnclosureBudget| chart.integrate_qr(input.clone(), o.clone(), b);
+    let mut full = budget();
+    let complete = run(&mut full);
+    completed(&complete);
+    let second = &complete.windows()[1];
+    assert!(second.deferred());
+    assert_eq!(second.source_segments().len(), 2);
+
+    // Find the first graph allowance that retains one source segment in window two.
+    // Measuring the boundary keeps the witness independent of fixed kernel work counts.
+    let limited = |work| {
+        run(&mut EnclosureBudget::new(EnclosurePolicy {
+            graph_work: work,
+            ..Default::default()
+        }))
+    };
+    let (mut lo, mut hi) = (0, full.policy().graph_work - full.remaining_graph_work());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let result = limited(mid);
+        if result
+            .windows()
+            .get(1)
+            .and_then(|w| w.retained())
+            .is_some_and(|b| !b.source_segments().is_empty())
+        {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let stopped = limited(lo);
+    let Status::Stopped(failure) = stopped.status() else {
+        panic!("partial source projection must stop the horizon")
+    };
+    let first: &(dyn std::error::Error + 'static) = failure;
+    assert!(
+        std::iter::successors(Some(first), |e| e.source()).any(|e| matches!(
+            e.downcast_ref::<hypersolve::expression_program::ExpressionError>(),
+            Some(hypersolve::expression_program::ExpressionError::WorkExhausted)
+        ))
+    );
+
+    assert_eq!(stopped.completed_windows().len(), 1);
+    let window = &stopped.windows()[1];
+    let branch = window.retained().unwrap();
+    assert!(branch.evolution().unwrap().end_enclosure().is_some());
+    assert_eq!(branch.source_segments(), &second.source_segments()[..1]);
+    assert_eq!(window.choice(), None);
+    assert!(window.chosen().is_none());
+    assert!(window.source_segments().is_empty());
+    assert!(window.source_end_enclosure().is_none());
+    assert!(stopped.source_end_enclosure().is_none());
+    assert_eq!(
+        stopped.prefix_source_end_enclosure(),
+        complete.windows()[0].source_end_enclosure()
+    );
+    #[cfg(feature = "flow-sensitivity")]
+    {
+        let prefix = std::sync::Arc::new(stopped)
+            .sensitivity(Default::default(), &mut budget())
+            .unwrap();
+        assert!(prefix.end_matrix().is_none());
+        assert_eq!(
+            prefix.steps().len(),
+            complete.windows()[0].source_segments().len()
+        );
+        assert!(prefix.prefix_end_matrix().is_some());
+    }
+    let retry = run(&mut budget());
+    completed(&retry);
+    assert_eq!(
+        retry.windows()[1].source_segments(),
+        second.source_segments()
+    );
+}
+
+#[path = "../benches/support/iterations.rs"]
+mod iterations;
+
+/// Only a positive representable override can become the denominator of a timing row.
+#[test]
+fn manual_timing_requires_a_positive_iteration_count() {
+    use iterations::manual_iterations;
+    use std::ffi::OsStr;
+    assert_eq!(manual_iterations(None), Ok(None));
+    for bad in ["0", "", "-1", "1.5", "18446744073709551616"] {
+        assert!(manual_iterations(Some(OsStr::new(bad))).is_err());
+    }
+    for valid in [1, usize::MAX] {
+        assert_eq!(
+            manual_iterations(Some(OsStr::new(&valid.to_string())))
+                .unwrap()
+                .unwrap()
+                .get(),
+            valid
+        );
+    }
 }

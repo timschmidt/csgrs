@@ -1,4 +1,5 @@
 #![cfg(feature = "taylor-flow")]
+//! Closure and resource witnesses for Taylor endpoints with shared affine uncertainty.
 
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition, picard::PicardProposal,
@@ -11,24 +12,29 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// Run the packaged two-step shear example as part of the integration suite.
 #[cfg(feature = "flow-noise")]
 #[path = "../examples/flow_noise.rs"]
 mod shipped_example;
 
+/// Independent rational brackets for oscillator trajectories.
 #[cfg(feature = "flow-noise")]
 #[path = "support/flow_oracles.rs"]
 mod flow_oracles;
 
+/// Require the example’s forward and reverse shear to recover the original square.
 #[test]
 #[cfg(feature = "flow-noise")]
 fn shipped_example_retains_uncertainty_through_both_steps() {
     shipped_example::run().unwrap();
 }
 
+/// Construct closed dyadic bounds by scaling two integer mantissas.
 fn interval(lower: i64, upper: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(lower.into(), upper.into(), exponent).unwrap()
 }
 
+/// Compile the field with x velocity equal to a signed multiple of y and stationary y.
 fn shear(sign: i64, budget: &mut EnclosureBudget) -> ExpressionField<2> {
     let time = SymbolId(10);
     let x = SymbolId(20);
@@ -50,6 +56,7 @@ fn shear(sign: i64, budget: &mut EnclosureBudget) -> ExpressionField<2> {
     .unwrap()
 }
 
+/// Recover the widened endpoint obtained by reboxing between two cancelling shear steps.
 #[test]
 fn cartesian_endpoints_lose_reversible_shear_correlation() {
     let mut budget = EnclosureBudget::new(EnclosurePolicy::default());
@@ -79,6 +86,7 @@ fn cartesian_endpoints_lose_reversible_shear_correlation() {
     println!("exact identity endpoint: {initial:?}; Cartesian endpoint: {state:?}");
 }
 
+/// Track predecessor identity and prove exact square recovery after each of three shear pairs.
 #[test]
 #[cfg(feature = "flow-noise")]
 fn retained_columns_recover_exact_identity_over_repeated_shear_pairs() {
@@ -131,6 +139,7 @@ fn retained_columns_recover_exact_identity_over_repeated_shear_pairs() {
     }
 }
 
+/// Check affine-state reuse, residual accounting, failure, destruction and replay.
 #[cfg(feature = "flow-noise")]
 mod closure {
     use super::*;
@@ -143,10 +152,12 @@ mod closure {
     use hypersolve::expression_program::ExpressionError;
     use std::sync::Arc;
 
+    /// Start a new attempt under default enclosure controls.
     fn budget() -> EnclosureBudget {
         EnclosureBudget::new(EnclosurePolicy::default())
     }
 
+    /// Retain shared √2 shear coefficients through reversal and recover zero residual and original bounds.
     #[test]
     fn algebraic_shear_coefficients_cancel_without_scalar_demotion() {
         let time = SymbolId(10);
@@ -206,6 +217,7 @@ mod closure {
         );
     }
 
+    /// Verify that discarded columns reenter the next step as residual inputs at zero noise capacity.
     #[test]
     fn zero_capacity_charges_all_columns_to_the_residual() {
         let mut budget = budget();
@@ -262,6 +274,7 @@ mod closure {
         );
     }
 
+    /// Check both Riccati extrema and reject continuation from a tube that omits part of the affine input.
     #[test]
     fn nonlinear_residual_is_fresh_and_riccati_endpoint_encloses_exact_solutions() {
         use hyperinterval::DyadicBudget;
@@ -397,6 +410,7 @@ mod closure {
         }
     }
 
+    /// Reject invalid time on empty input and reuse two successfully propagated empty states.
     #[test]
     fn invalid_time_precedes_empty_and_empty_steps_remain_valid_inputs() {
         let mut budget = budget();
@@ -452,6 +466,7 @@ mod closure {
         }
     }
 
+    /// Propagate the zero-dimensional unit and check its empty coordinate vector.
     #[test]
     fn zero_dimensional_unit_does_not_become_empty() {
         let mut budget = budget();
@@ -494,6 +509,7 @@ mod closure {
         assert_eq!(end.center(), Some(&[]));
     }
 
+    /// Preserve the original affine state after graph exhaustion and cancellation, then retry.
     #[test]
     fn resource_failure_and_cancellation_publish_no_state_and_retry_succeeds() {
         let mut ordinary = budget();
@@ -550,6 +566,7 @@ mod closure {
         );
     }
 
+    /// Exhaust graph or scalar work one unit before completion and check the retained proof and retry.
     #[test]
     fn final_materialization_exhaustion_keeps_proofs_but_exposes_no_endpoint() {
         let mut ordinary = budget();
@@ -620,6 +637,7 @@ mod closure {
         );
     }
 
+    /// Drop a 512-step history in two halves on 64 KiB native thread stacks.
     #[test]
     fn unique_history_drops_iteratively_with_a_retained_intermediate_state() {
         let mut budget = budget();
@@ -677,6 +695,7 @@ mod closure {
             .unwrap();
     }
 
+    /// Enclose both cos(t) and −sin(t) at successive eighth-step endpoints.
     #[test]
     fn oscillator_endpoints_enclose_independent_alternating_series() {
         use hyperinterval::DyadicBudget;
@@ -748,6 +767,7 @@ mod closure {
         }
     }
 
+    /// Reject the original field pole at t=1/8 within the proposed quarter-step.
     #[test]
     fn original_time_pole_rejects_before_affine_endpoint_publication() {
         let time = SymbolId(10);
@@ -807,6 +827,7 @@ mod closure {
         assert!(report.end_state().is_none());
     }
 
+    /// Initial time, box and ordered source definitions and requests for a fresh affine replay.
     #[cfg(feature = "serde")]
     type Replay = (
         DyadicInterval,
@@ -814,6 +835,7 @@ mod closure {
         Vec<(FieldDefinition, FlowNoiseRequest<2>)>,
     );
 
+    /// Rebuild each shear from its source and encode the final time and recovered square.
     #[cfg(feature = "serde")]
     fn replay(data: Replay) -> Vec<u8> {
         let (time, initial, steps) = data;
@@ -832,10 +854,12 @@ mod closure {
         serde_json::to_vec(&(state.time(), state.enclosure())).unwrap()
     }
 
+    /// Compare the child’s serialized time and box against the parent’s independently rebuilt shear chain.
     #[test]
     #[cfg(feature = "serde")]
     fn fresh_process_replays_original_inputs() {
         use hyperdynamics::field::EnclosedVectorField;
+        /// Directory carrying input and output bytes across the native or WASI process boundary.
         const ENV: &str = "CSGRS_FLOW_NOISE_REPLAY_DIR";
         if let Some(path) = std::env::var_os(ENV) {
             let path = std::path::PathBuf::from(path);
@@ -893,6 +917,7 @@ mod closure {
     }
 }
 
+/// Qualify continuous tubes and endpoint widths at two exponential decay rates.
 #[cfg(all(feature = "flow-noise", feature = "taylor-evolution"))]
 mod two_rate {
     use super::*;
@@ -907,10 +932,12 @@ mod two_rate {
     use hyperreal::Rational as Q;
     use std::sync::Arc;
 
+    /// Allow exact rational conversion, dyadic hulls and width comparisons for the decay oracle.
     fn arithmetic() -> DyadicBudget {
         DyadicBudget::new(16384, 1_000_000_000)
     }
 
+    /// Enclose a positive initial interval times exp(−rate·time/64) by reciprocating rational series bounds.
     fn bounds(time: i64, rate: i64, radius: i64) -> (Q, Q) {
         let (lo, hi) = crate::exponential_oracle::exp_bounds(Q::from(time * rate) / Q::from(64));
         // Reciprocation reverses the positive exp bounds. Scaling by the
@@ -921,6 +948,7 @@ mod two_rate {
         )
     }
 
+    /// Require the closed dyadic interval to contain both independent rational extrema.
     fn contains(value: &DyadicInterval, lo: &Q, hi: &Q) {
         let range = value.to_rational(&mut arithmetic()).unwrap();
         assert!(
@@ -933,6 +961,7 @@ mod two_rate {
         );
     }
 
+    /// Reapply sixteen native step proposals and check both analytic decays, predecessor links and width bounds.
     #[test]
     fn full_two_rate_noise_chains_enclose_continuous_point_and_box_flows() {
         let (time, x, y) = (SymbolId(0), SymbolId(1), SymbolId(2));
@@ -1071,6 +1100,7 @@ mod two_rate {
         }
     }
 
+    /// Check the automatically selected sixteen segments against monotonic decay bounds for point and box inputs.
     #[test]
     #[cfg(feature = "flow-noise-evolution")]
     fn automatic_two_rate_noise_horizon_preserves_full_tubes_and_residuals() {
@@ -1188,10 +1218,12 @@ mod two_rate {
     }
 }
 
+/// Positive exponential series used to bound both decaying components independently.
 #[cfg(all(feature = "flow-noise", feature = "taylor-evolution"))]
 #[path = "support/exponential_oracle.rs"]
 mod exponential_oracle;
 
+/// Launch the replay in a native test process or through the WASI coordinator.
 #[cfg(all(feature = "serde", feature = "flow-noise"))]
 #[path = "support/replay.rs"]
 mod replay;

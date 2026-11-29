@@ -306,10 +306,13 @@ the incoming chart wins, the next 1, 2, 4, … windows (at most
 `maximum_interval`) run only that chart, without a QR frame or second branch,
 and a proposed win restores comparison in every window. The measured cost and
 width changes are recorded in the [feature tradeoff ledger](../../docs/research/feature-tradeoffs.md#qr-frame-proposal-backoff-25-november-2026).
-Deferred windows report `deferred()` and `Retained` from `choice()`. The
+Deferred windows still record the midpoint Jacobian and Euler basis.
+Their `choice()` becomes `Some(Retained)` after the incoming branch has
+projected every segment. An interrupted projection leaves its source prefix
+available through `retained()` and the window choice pending. The
 default is `Backoff { maximum_interval: 16 }`; `EveryWindow` compares every
-window. Only whole-request success
-exposes `source_end_enclosure`; stopped windows and certified prefixes are separate.
+window. A stopped horizon exposes its completed prefix through
+`QrEvolution::prefix_source_end_enclosure`.
 Replay the original chart, request, options and policy. Frame changes can increase
 cost or enclosure width, and a singular Euler-basis proposal stops explicitly.
 Exact scalar payload/refinement, nested proof graphs and total heap remain outside

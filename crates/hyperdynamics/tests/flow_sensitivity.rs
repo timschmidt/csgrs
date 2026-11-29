@@ -18,26 +18,34 @@ use hypersolve::{
     work_budget::CancellationToken,
 };
 
+/// Time binding shared by fixture expressions and replayed source definitions.
 const T: SymbolId = SymbolId(100);
 
+/// Construct a closed interval with integer endpoints.
 fn d(a: i64, b: i64) -> DyadicInterval {
     scaled(a, b, 0)
 }
+/// Scale both integer bounds by the same power of two.
 fn scaled(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Start an independent proof with the crate’s default enclosure policy.
 fn b() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Supply the dyadic budget for converting and comparing reference bounds.
 fn scalar() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct the symbolic state coordinate with the given binding ID.
 fn s(i: u32) -> Expr {
     Expr::anonymous_symbol(SymbolId(i))
 }
+/// Refer to the time parameter in a nonautonomous field.
 fn t() -> Expr {
     Expr::anonymous_symbol(T)
 }
+/// Compile component expressions against ascending state bindings followed by time.
 fn definition<const N: usize>(outputs: &[Expr]) -> FieldDefinition {
     let state: Vec<_> = (0..N as u32).map(SymbolId).collect();
     let mut variables = state.clone();
@@ -54,9 +62,11 @@ fn definition<const N: usize>(outputs: &[Expr]) -> FieldDefinition {
         state,
     }
 }
+/// Validate a fresh field definition before constructing trajectory evidence.
 fn field<const N: usize>(outputs: &[Expr]) -> ExpressionField<N> {
     ExpressionField::from_definition(definition::<N>(outputs), &mut b()).unwrap()
 }
+/// Integrate the given initial product from zero to the supplied end time.
 fn request<const N: usize>(
     end: DyadicInterval,
     initial: [DyadicInterval; N],
@@ -67,12 +77,14 @@ fn request<const N: usize>(
         initial: BoxN::new(initial).unwrap(),
     }
 }
+/// Cap each native step by an exact power-of-two duration.
 fn step(e: i32) -> EvolutionOptions {
     EvolutionOptions {
         maximum_step: Some(scaled(1, 1, e)),
         ..Default::default()
     }
 }
+/// Retain the native report, including any certified prefix if integration stops.
 fn evolve<const N: usize>(
     f: &ExpressionField<N>,
     request: EvolutionRequest<N>,
@@ -80,47 +92,65 @@ fn evolve<const N: usize>(
 ) -> Arc<EvolutionReport<N>> {
     Arc::new(f.integrate(request, options, &mut b()))
 }
+/// Read the exact rational endpoint of a singleton dyadic time.
 fn rational_point(d: &DyadicInterval) -> Rational {
     let r = d.to_rational(&mut scalar()).unwrap();
     assert!(r.is_singleton());
     r.lower().unwrap().clone()
 }
+/// Round a rational outward to a closed dyadic interval at binary exponent −80.
 fn enclosure(r: &Rational) -> DyadicInterval {
     DyadicInterval::from_rational(r, -80, &mut scalar()).unwrap()
 }
+/// Take the hull of outward-rounded lower and upper reference bounds.
 fn between(lo: &Rational, hi: &Rational) -> DyadicInterval {
     enclosure(lo).hull(&enclosure(hi), &mut scalar()).unwrap()
 }
+/// Require set containment of the entire reference interval.
 fn included(value: &DyadicInterval, container: &DyadicInterval) {
     assert!(
         value.subset_of(container, &mut scalar()).unwrap(),
         "{value:?} not in {container:?}"
     );
 }
-fn excluded(value: &Rational, container: &DyadicInterval) {
-    assert!(
-        !enclosure(value)
-            .subset_of(container, &mut scalar())
-            .unwrap(),
-        "{value:?} unexpectedly in {container:?}"
-    );
+/// Test whether the computed enclosure excludes the whole rational reference bracket.
+fn excludes(lo: &Rational, hi: &Rational, container: &DyadicInterval) -> bool {
+    hyperinterval::RationalInterval::new(lo.clone(), hi.clone())
+        .unwrap()
+        .disjoint(&container.to_rational(&mut scalar()).unwrap())
 }
+
+/// A narrow enclosure may contain a rational or lie strictly inside its reference bracket.
+#[test]
+fn exclusion_requires_disjoint_closed_intervals() {
+    let third = Rational::from(1) / Rational::from(3);
+    let narrow = DyadicInterval::from_rational(&third, -100, &mut scalar()).unwrap();
+    assert!(!excludes(&third, &third, &narrow));
+    assert!(!excludes(&Rational::zero(), &Rational::one(), &narrow));
+    assert!(!excludes(&Rational::zero(), &Rational::one(), &d(1, 2)));
+    assert!(excludes(&Rational::zero(), &third, &d(1, 2)));
+}
+/// Borrow the rows of a derivative matrix after asserting a nonempty result.
 fn entries<const N: usize>(m: &IntervalMatrix<DyadicInterval, N, N>) -> &[[DyadicInterval; N]; N] {
     m.rows().expect("nonempty derivative enclosure")
 }
+/// Compute upper minus lower in exact rational arithmetic.
 fn width(x: &DyadicInterval) -> Rational {
     let r = x.to_rational(&mut scalar()).unwrap();
     r.upper().unwrap() - r.lower().unwrap()
 }
+/// Require a derivative entry’s rational width to be strictly below the fixture threshold.
 fn small(x: &DyadicInterval, bound: Rational) {
     let w = width(x);
     assert!(w < bound, "{x:?} has width {w:?}");
 }
+/// Compute initial-state derivative evidence with a fresh budget and default series length.
 fn sensitivity<const N: usize>(source: &Arc<EvolutionReport<N>>) -> FlowSensitivity<N> {
     source
         .sensitivity(SensitivityOptions::default(), &mut b())
         .unwrap()
 }
+/// Require the underlying native trajectory to have completed its horizon.
 fn completed<const N: usize>(r: &EvolutionReport<N>) {
     assert!(
         matches!(r.status(), EvolutionStatus::Completed),
@@ -128,6 +158,7 @@ fn completed<const N: usize>(r: &EvolutionReport<N>) {
         r.status()
     );
 }
+/// Read the exact start and end times of each certified native segment in traversal order.
 fn segment_times<const N: usize>(r: &EvolutionReport<N>) -> Vec<(Rational, Rational)> {
     r.segments()
         .map(|s| {
@@ -139,10 +170,10 @@ fn segment_times<const N: usize>(r: &EvolutionReport<N>) -> Vec<(Rational, Ratio
         .collect()
 }
 
-// exp(t) on [0, 1]: the degree-24 Taylor sum and a geometric tail bound, since
-// successive tail ratios are at most t/26. The bracket is far narrower than any
-// certified enclosure, so containing it implies containing exp(t).
+/// Bracket exp(t) for 0 ≤ t ≤ 1. After degree 24 the first omitted term is
+/// bounded together with its successors by a geometric series of ratio t/26.
 fn exp_bounds(t: &Rational) -> (Rational, Rational) {
+    assert!(t >= &Rational::zero() && t <= &Rational::one());
     let mut term = Rational::from(1);
     let mut sum = term.clone();
     for k in 1..=24 {
@@ -154,25 +185,15 @@ fn exp_bounds(t: &Rational) -> (Rational, Rational) {
     (sum, hi)
 }
 
-// cos(t) and sin(t) on [0, 1], bracketed by consecutive partial sums of their
-// alternating series, whose terms decrease there.
+#[path = "support/flow_oracles.rs"]
+mod flow_oracles;
+
+/// Use consecutive rational partial sums for both entries of the rotation reference.
 fn cos_sin_bounds(t: &Rational) -> [(Rational, Rational); 2] {
-    let bracket = |first: Rational, power: u32| {
-        let mut term = first;
-        let mut sum = term.clone();
-        let mut k = power;
-        let mut last = sum.clone();
-        for _ in 0..12 {
-            term = -(&term * t * t) / Rational::from(((k + 1) * (k + 2)) as i64);
-            k += 2;
-            last = sum.clone();
-            sum = &sum + &term;
-        }
-        if last < sum { (last, sum) } else { (sum, last) }
-    };
-    [bracket(Rational::from(1), 0), bracket(t.clone(), 1)]
+    [false, true].map(|sine| flow_oracles::alternating_trig(t, sine))
 }
 
+/// Verify the nilpotent shear’s exact endpoint matrix and the off-diagonal tube over every step.
 #[test]
 fn uncertain_shear_composes_the_exact_derivative_and_tube() {
     let f = field::<2>(&[s(1), Expr::int(0)]);
@@ -200,6 +221,7 @@ fn uncertain_shear_composes_the_exact_derivative_and_tube() {
     }
 }
 
+/// Check exponential, rational Riccati and signed trigonometric derivative entries at native segment ends.
 #[test]
 fn exponential_riccati_and_oscillator_contain_independent_derivatives() {
     // x' = x: S(t) = exp(t), for every initial state.
@@ -267,6 +289,7 @@ fn exponential_riccati_and_oscillator_contain_independent_derivatives() {
     }
 }
 
+/// Separate the time-ordered off-diagonal entry from exponentiation of the integrated Jacobian.
 #[test]
 fn noncommuting_time_dependent_field_excludes_the_commuting_shortcut() {
     // x' = x + t y, y' = 0. A(t) = [[1, t], [0, 0]] and A(s)A(t) != A(t)A(s).
@@ -293,12 +316,12 @@ fn noncommuting_time_dependent_field_excludes_the_commuting_shortcut() {
             Rational::from(1) / Rational::from(1_000_000_000_000_i64),
         );
     }
-    // Both commuting-shortcut bounds lie outside the certified entry.
-    for e in [lo, hi] {
-        excluded(&(&z * (e - &one) / Rational::from(2)), &m[0][1]);
-    }
+    // The complete commuting-shortcut bracket must miss the certified entry.
+    let shortcut = |e: Rational| &z * (e - &one) / Rational::from(2);
+    assert!(excludes(&shortcut(lo), &shortcut(hi), &m[0][1]));
 }
 
+/// Require containment of the analytic exponential across term counts and under coarse dyadic rounding.
 #[test]
 fn truncated_series_and_coarse_grids_still_enclose() {
     let f = field::<1>(&[s(0)]);
@@ -343,6 +366,7 @@ fn truncated_series_and_coarse_grids_still_enclose() {
     }
 }
 
+/// Separate derivatives of certified prefixes, empty sets, zero duration and the zero-dimensional unit.
 #[test]
 fn prefixes_empty_identity_and_invalid_requests_keep_their_status() {
     // x' = x² from x0 = 1 blows up at t = 1; three steps certify only a prefix.
@@ -460,6 +484,7 @@ fn prefixes_empty_identity_and_invalid_requests_keep_their_status() {
     assert_eq!(result.end_matrix(), Some(&IntervalMatrix::new([]).unwrap()));
 }
 
+/// Exercise exact graph and scalar work thresholds and verify retry preserves the derivative evidence.
 #[test]
 fn exhaustion_and_cancellation_publish_nothing_and_allow_retry() {
     let f = field::<2>(&[s(1), -s(0)]);
@@ -551,6 +576,7 @@ fn exhaustion_and_cancellation_publish_nothing_and_allow_retry() {
     assert_eq!(format!("{:?}", sensitivity(&source).steps()), reference);
 }
 
+/// Trace the sensitivity pass alone and check its dispatch and rational counters remain zero.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn sensitivity_dispatches_no_scalar_kernels() {
@@ -573,9 +599,11 @@ fn sensitivity_dispatches_no_scalar_kernels() {
     );
 }
 
+/// Rebuild the native derivative in a child process and reject corrupt controls, state IDs and output references.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_replay_reproduces_sensitivity_and_rejects_corrupted_controls() {
+    /// Original source definition and integration, budget and sensitivity controls supplied to the child.
     type Replay = (
         FieldDefinition,
         EvolutionRequest<2>,
@@ -583,6 +611,7 @@ fn fresh_process_replay_reproduces_sensitivity_and_rejects_corrupted_controls() 
         EnclosurePolicy,
         SensitivityOptions,
     );
+    /// Rebuild the derivative and render its source status, endpoint and step evidence for the replay comparison.
     fn signature(f: &ExpressionField<2>, (_, request, options, policy, terms): Replay) -> String {
         let source = Arc::new(f.integrate(request, options, &mut EnclosureBudget::new(policy)));
         let result = source
@@ -595,6 +624,7 @@ fn fresh_process_replay_reproduces_sensitivity_and_rejects_corrupted_controls() 
             result.steps()
         )
     }
+    /// Environment entry carrying serialized replay inputs into a fresh process.
     const KEY: &str = "HYPERDYNAMICS_SENSITIVITY_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         let replay: Replay = serde_json::from_str(&encoded).unwrap();
@@ -652,12 +682,12 @@ fn fresh_process_replay_reproduces_sensitivity_and_rejects_corrupted_controls() 
     assert_ne!(signature(&f, changed), expected);
 }
 
+/// Select the native or WASI child executable for independent replay.
 #[cfg(feature = "serde")]
 #[path = "support/replay.rs"]
 mod replay;
 
-// Rotation x' = -y, y' = x has the exact derivative [[cos t, -sin t], [sin t, cos t]]
-// in source coordinates, whatever chart, frame or proof method produced it.
+/// Generate the planar field whose fundamental matrix rotates counterclockwise at unit rate.
 #[cfg(any(
     feature = "taylor-evolution",
     feature = "coordinates",
@@ -666,6 +696,7 @@ mod replay;
 fn rotation() -> [Expr; 2] {
     [-s(1), s(0)]
 }
+/// Check all four signed trigonometric brackets and the requested entry width.
 #[cfg(any(
     feature = "taylor-evolution",
     feature = "coordinates",
@@ -682,6 +713,7 @@ fn contains_rotation(m: &IntervalMatrix<DyadicInterval, 2, 2>, t: &Rational, bou
         small(x, bound.clone());
     }
 }
+/// Return the exact half-unit horizon used by the analytic derivative references.
 #[cfg(any(
     feature = "taylor-evolution",
     feature = "coordinates",
@@ -690,7 +722,7 @@ fn contains_rotation(m: &IntervalMatrix<DyadicInterval, 2, 2>, t: &Rational, bou
 fn half() -> Rational {
     Rational::from(1) / Rational::from(2)
 }
-// Riccati x' = x², x(0) = 1/2: ∂x(t)/∂x0 = 1/(1 - t/2)², which is 16/9 at t = 1/2.
+/// Check the initial-state derivative 16/9 for initial value 1/2 at time 1/2.
 #[cfg(any(feature = "taylor-evolution", feature = "flow-noise-evolution"))]
 fn riccati_end(m: &IntervalMatrix<DyadicInterval, 1, 1>, bound: Rational) {
     included(
@@ -700,6 +732,7 @@ fn riccati_end(m: &IntervalMatrix<DyadicInterval, 1, 1>, bound: Rational) {
     small(&entries(m)[0][0], bound);
 }
 
+/// Derive rotation and Riccati sensitivities from retained Taylor segments and exercise stopped runs.
 #[cfg(feature = "taylor-evolution")]
 #[test]
 fn taylor_and_adaptive_sources_reuse_their_picard_proofs() {
@@ -794,7 +827,7 @@ fn taylor_and_adaptive_sources_reuse_their_picard_proofs() {
     }
 }
 
-// x = c + A y with c = (1/4, -1/8) and the exact inverse B = A⁻¹.
+/// Validate the supplied rational basis and inverse with source origin (1/4, −1/8).
 #[cfg(feature = "coordinates")]
 fn charted(
     f: &ExpressionField<2>,
@@ -820,17 +853,18 @@ fn charted(
     )
     .unwrap()
 }
-// A = [[1, 1], [0, 2]].
+/// Use the upper triangular chart with columns (1,0) and (1,2).
 #[cfg(feature = "coordinates")]
 fn sheared(f: &ExpressionField<2>) -> hyperdynamics::field::coordinates::CoordinateField<2> {
     charted(f, [[1, 1], [0, 2]], [[(1, 1), (-1, 2)], [(0, 1), (1, 2)]])
 }
-// A = [[1, 0], [1, 1]].
+/// Use the lower triangular chart with columns (1,1) and (0,1).
 #[cfg(feature = "qr-evolution")]
 fn lower(f: &ExpressionField<2>) -> hyperdynamics::field::coordinates::CoordinateField<2> {
     charted(f, [[1, 0], [1, 1]], [[(1, 1), (0, 1)], [(-1, 1), (1, 1)]])
 }
 
+/// Check the source rotation matrix, exclude the chart-only derivative and retain native prefix outcomes.
 #[cfg(feature = "coordinates")]
 #[test]
 fn fixed_chart_conjugates_chart_derivatives_into_source_coordinates() {
@@ -850,8 +884,12 @@ fn fixed_chart_conjugates_chart_derivatives_into_source_coordinates() {
     contains_rotation(end, &half(), Rational::from(1) / Rational::from(1_000_000));
     // The chart-coordinate derivative B·R·A has (1, 0) entry sin(t)/2. Its
     // exclusion shows the published matrix is conjugated, and in this order.
-    let [_, (sl, _)] = cos_sin_bounds(&half());
-    excluded(&(&sl / Rational::from(2)), &entries(end)[1][0]);
+    let [_, (sl, sh)] = cos_sin_bounds(&half());
+    assert!(excludes(
+        &(&sl / Rational::from(2)),
+        &(&sh / Rational::from(2)),
+        &entries(end)[1][0]
+    ));
     // Every tube contains its segment's start and end derivatives.
     let mut previous = IntervalMatrix::new([[d(1, 1), d(0, 0)], [d(0, 0), d(1, 1)]]).unwrap();
     for step in result.steps() {
@@ -912,6 +950,7 @@ fn fixed_chart_conjugates_chart_derivatives_into_source_coordinates() {
     );
 }
 
+/// Compare charts at each 1/8 window using native steps of at most 1/16.
 #[cfg(feature = "qr-evolution")]
 fn qr_options(
     taylor_order: Option<usize>,
@@ -928,6 +967,7 @@ fn qr_options(
     }
 }
 
+/// Check ordered frame transitions against analytic matrices and verify prefix, empty and stopped sensitivities.
 #[cfg(feature = "qr-evolution")]
 #[test]
 fn qr_frames_compose_exact_transitions_with_chart_derivatives() {
@@ -935,7 +975,9 @@ fn qr_frames_compose_exact_transitions_with_chart_derivatives() {
     use hyperdynamics::field::coordinates::qr_evolution::{
         QrEvolutionFailure, QrEvolutionStatus, QrFrameChoice, QrWindowEvolution,
     };
+    /// Fixture constructor for a source-bound planar coordinate chart.
     type Chart = fn(&ExpressionField<2>) -> hyperdynamics::field::coordinates::CoordinateField<2>;
+    /// Map an exact elapsed time to independent enclosures of all four derivative entries.
     type Reference = fn(&Rational) -> [[DyadicInterval; 2]; 2];
     let initial = [scaled(-1, 1, -4), scaled(-1, 1, -4)];
     let tight = || Rational::from(1) / Rational::from(100_000);
@@ -993,6 +1035,7 @@ fn qr_frames_compose_exact_transitions_with_chart_derivatives() {
         }
         (source, result, choices)
     };
+    /// Round rational matrix entries outward for exact-reference containment tests.
     fn points(m: [[Rational; 2]; 2]) -> [[DyadicInterval; 2]; 2] {
         m.map(|row| row.map(|x| enclosure(&x)))
     }
@@ -1024,7 +1067,7 @@ fn qr_frames_compose_exact_transitions_with_chart_derivatives() {
         ]
     };
     let rotation_field = rotation();
-    // Field, chart, Taylor order, window limit, reference and expected choices.
+    /// Field, chart, integration strategy, window cap, reference and expected frame choices.
     type Case<'a> = (
         &'a [Expr],
         Chart,
@@ -1114,11 +1157,12 @@ fn qr_frames_compose_exact_transitions_with_chart_derivatives() {
     // The chart-coordinate derivative B·R·A has (1, 0) entry sin(t)/2. Its
     // exclusion shows the published matrix is conjugated, and in this order.
     let (_, result, _) = derive(&rotation_field, sheared, Some(3), 8, initial.clone(), None);
-    let [_, (sl, _)] = cos_sin_bounds(&half());
-    excluded(
+    let [_, (sl, sh)] = cos_sin_bounds(&half());
+    assert!(excludes(
         &(&sl / Rational::from(2)),
+        &(&sh / Rational::from(2)),
         &entries(result.end_matrix().unwrap())[1][0],
-    );
+    ));
     // The pendulum mixes choices; its flow preserves area, so det = 1.
     let (_, result, choices) = derive(
         &[s(1), -s(0).sin()],
@@ -1191,6 +1235,7 @@ fn qr_frames_compose_exact_transitions_with_chart_derivatives() {
     assert!(result.end_matrix().unwrap().is_empty());
 }
 
+/// Measure both work budgets, exhaust each individually and retry the same QR source.
 #[cfg(feature = "qr-evolution")]
 #[test]
 fn qr_sensitivity_exhaustion_is_exact_and_retry_is_unchanged() {
@@ -1264,12 +1309,14 @@ fn qr_sensitivity_exhaustion_is_exact_and_retry_is_unchanged() {
     assert_eq!(exact(policy), reference);
 }
 
+/// Rebuild chart, windows and derivatives in a child and reject an incorrect inverse basis.
 #[cfg(all(feature = "serde", feature = "qr-evolution"))]
 #[test]
 fn fresh_process_replay_reproduces_qr_sensitivity() {
     use hyperdynamics::field::coordinates::{
         CoordinateField, CoordinateFieldDefinition, qr_evolution::QrEvolutionOptions,
     };
+    /// Original source definition and integration, budget and sensitivity controls supplied to the child.
     type Replay = (
         CoordinateFieldDefinition,
         EvolutionRequest<2>,
@@ -1277,6 +1324,7 @@ fn fresh_process_replay_reproduces_qr_sensitivity() {
         EnclosurePolicy,
         SensitivityOptions,
     );
+    /// Rebuild the derivative and render its source status, endpoint and step evidence for the replay comparison.
     fn signature((definition, request, options, policy, terms): Replay) -> String {
         let chart =
             CoordinateField::<2>::from_definition(definition, &mut EnclosureBudget::new(policy))
@@ -1293,6 +1341,7 @@ fn fresh_process_replay_reproduces_qr_sensitivity() {
             result.steps()
         )
     }
+    /// Environment entry carrying serialized replay inputs into a fresh process.
     const KEY: &str = "HYPERDYNAMICS_QR_SENSITIVITY_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         let replay: Replay = serde_json::from_str(&encoded).unwrap();
@@ -1345,6 +1394,7 @@ fn fresh_process_replay_reproduces_qr_sensitivity() {
     assert_ne!(signature(changed), expected);
 }
 
+/// Check rotation and Riccati derivatives, compare Van der Pol widths and inspect stopped noise prefixes.
 #[cfg(feature = "flow-noise-evolution")]
 #[test]
 fn affine_noise_segments_reuse_their_picard_proofs() {
@@ -1355,6 +1405,7 @@ fn affine_noise_segments_reuse_their_picard_proofs() {
             FlowNoiseEvolutionStatus,
         },
     };
+    /// Construct the affine initial state and retain the complete noise evolution report for differentiation.
     fn noise<const N: usize>(
         f: &ExpressionField<N>,
         order: usize,

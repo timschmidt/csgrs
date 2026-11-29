@@ -1,5 +1,11 @@
 //! Complete fixed-chart and automatic QR flows, including preparation and source projections.
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+//! Set `QR_EVOLUTION_ITERATIONS` to a positive count for four warmups per method
+//! followed by checked, timed runs. Leave it unset for Criterion sampling.
+use criterion::{Criterion, black_box};
+use std::num::NonZeroUsize;
+
+#[path = "support/iterations.rs"]
+mod iterations;
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     coordinates::{
@@ -17,27 +23,42 @@ use hypersolve::{
     expression_program::{CoordinateChange, ExpressionBudget, ExpressionProgram},
 };
 #[path = "../tests/support/flow_oracles.rs"]
+/// Independent exact series brackets for the rotating line.
 mod flow_oracles;
+/// Source binding for the first state coordinate.
 const X: SymbolId = SymbolId(0);
+/// Source binding for the second state coordinate.
 const Y: SymbolId = SymbolId(1);
+/// Time binding, placed between state coordinates in the compiled program.
 const T: SymbolId = SymbolId(2);
+/// Construct a dyadic interval for a fixture state, horizon or step cap.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Give each integration its own default enclosure budget.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Use a separate wide budget to check endpoint widths in exact rational arithmetic.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// One chart and request shared between methods, with analytic source bounds.
 struct Fixture {
+    /// Criterion group and timing-row label.
     name: &'static str,
+    /// Certified starting coordinate system for both methods.
     chart: CoordinateField<2>,
+    /// Initial native box and integration horizon.
     request: EvolutionRequest<2>,
+    /// Frame-window and native-step controls for the QR branch.
     options: QrEvolutionOptions,
+    /// Rational brackets containing both analytic source-coordinate extrema.
     expected: [(Rational, Rational); 2],
+    /// Strict rational upper bound on each measured endpoint width.
     width_limit: Rational,
 }
+/// Build an identity chart with two 3/4 windows and native steps capped at 1/16.
 fn fixture(
     name: &'static str,
     outputs: Vec<Expr>,
@@ -97,6 +118,7 @@ fn fixture(
         width_limit,
     }
 }
+/// Generate a translated interval, rotating uncertain line and tilted linear equilibrium.
 fn fixtures() -> Vec<Fixture> {
     let p = |a: i64, b: i64| (Rational::from(a), Rational::from(b));
     let t = Rational::from(3) / Rational::from(2);
@@ -146,11 +168,16 @@ fn fixtures() -> Vec<Fixture> {
     result.push(tilted);
     result
 }
+/// Retain the fixed-chart proof and its source projections through the measured operation.
 struct FixedRun {
+    /// Complete unchanging-chart Taylor evolution.
     native: FlowTaylorEvolution<2>,
+    /// Initial box projected into source coordinates.
     initial: BoxN<DyadicInterval, 2>,
+    /// Source-coordinate tube and endpoint for every certified native segment.
     source: Vec<(BoxN<DyadicInterval, 2>, BoxN<DyadicInterval, 2>)>,
 }
+/// Prepare third-order Taylor coefficients, integrate in the initial chart and project each segment.
 fn fixed(f: &Fixture) -> FixedRun {
     let mut b = budget();
     let initial = f
@@ -179,6 +206,7 @@ fn fixed(f: &Fixture) -> FixedRun {
         source,
     }
 }
+/// Integrate under the configured QR schedule and require whole-horizon completion.
 fn selected(f: &Fixture) -> QrEvolution<2> {
     let r = f
         .chart
@@ -190,6 +218,7 @@ fn selected(f: &Fixture) -> QrEvolution<2> {
     );
     r
 }
+/// Require both analytic extrema in each endpoint lane and enforce the fixture width ceiling.
 fn check(f: &Fixture, end: &BoxN<DyadicInterval, 2>) -> Vec<Rational> {
     end.lanes()
         .unwrap()
@@ -205,7 +234,8 @@ fn check(f: &Fixture, end: &BoxN<DyadicInterval, 2>) -> Vec<Rational> {
         })
         .collect()
 }
-fn run(c: &mut Criterion) {
+/// Verify both methods before timing, then check and drop each complete timed result.
+fn run(c: &mut Criterion, iterations: Option<NonZeroUsize>) {
     for f in fixtures() {
         let a = fixed(&f);
         let b = selected(&f);
@@ -225,8 +255,7 @@ fn run(c: &mut Criterion) {
                 .map(Rational::to_f64_enclosure)
                 .collect::<Vec<_>>()
         );
-        if let Ok(iterations) = std::env::var("QR_EVOLUTION_ITERATIONS") {
-            let iterations: usize = iterations.parse().unwrap();
+        if let Some(iterations) = iterations {
             for mode in ["fixed", "qr"] {
                 for _ in 0..4 {
                     if mode == "fixed" {
@@ -236,7 +265,7 @@ fn run(c: &mut Criterion) {
                     }
                 }
                 let start = std::time::Instant::now();
-                for _ in 0..iterations {
+                for _ in 0..iterations.get() {
                     if mode == "fixed" {
                         let r = fixed(&f);
                         check(&f, &r.source.last().unwrap().1);
@@ -250,7 +279,7 @@ fn run(c: &mut Criterion) {
                 println!(
                     "TIME {} {mode} iterations={iterations} ns_per_operation={}",
                     f.name,
-                    start.elapsed().as_nanos() / iterations as u128
+                    start.elapsed().as_nanos() / iterations.get() as u128
                 );
             }
         } else {
@@ -273,5 +302,19 @@ fn run(c: &mut Criterion) {
         }
     }
 }
-criterion_group!(benches, run);
-criterion_main!(benches);
+/// Run the three fixture pairs using the selected timing mode and Criterion command line.
+pub fn benches() {
+    let iterations =
+        iterations::manual_iterations(std::env::var_os("QR_EVOLUTION_ITERATIONS").as_deref())
+            .unwrap_or_else(|message| {
+                eprintln!("{message}");
+                std::process::exit(2);
+            });
+    run(&mut Criterion::default().configure_from_args(), iterations);
+}
+
+/// Emit Criterion’s final summary after the fixture group completes.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

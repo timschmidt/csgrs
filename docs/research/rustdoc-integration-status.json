@@ -187,9 +187,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "bcbf244d124ab609af1bc6f626708c442acec3df9220cb1f492ade518da2cfe7",
-      "generated_scope": "Read the complete README. Ran its extracted quick start as an external field-feature consumer, checked advertised example targets against locked metadata and verified the replay, adaptive stage reuse, QR deferral and sensitivity fixtures. The performance figures are historical measurements.",
-      "review_base_revision": "0e18be24a",
-      "reviewed_sha256": "8189bbb705eaece027e6dfa055763ec392bbcb46a12280704de2feb879670f8c"
+      "generated_scope": "Read the complete README. Ran its extracted quick start as an external field-feature consumer, checked advertised example targets against locked metadata and verified the replay, adaptive stage reuse, QR deferral and sensitivity fixtures. The performance figures are historical measurements. Checked the revised QR window publication paragraph against the interrupted-projection regression.",
+      "review_base_revision": "3598a9cc1",
+      "reviewed_sha256": "43ab3c5c592cd533a9b036e76cce0203812b004fc0936d9d99853a94e993b0e5"
     },
     {
       "path": "crates/hyperdynamics/benches/flow_noise_evolution.rs",
@@ -236,8 +236,11 @@
     {
       "path": "crates/hyperdynamics/src/field/coordinates/qr_evolution.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "25db74d83266bbf571c5fb032bfafb2eda6e4b4e0c4798537270ca40a67d7573"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "25db74d83266bbf571c5fb032bfafb2eda6e4b4e0c4798537270ca40a67d7573",
+      "review_base_revision": "3598a9cc1",
+      "reviewed_sha256": "0fc0e667530bd9f67ce0dcd079f83e4eb81ad756cf17ef99f3d53eac950add5c",
+      "generated_scope": "Reviewed predictor construction, QR and native branch staging, window and aggregate publication, budget limits, legacy schedule decoding and all accessors. Verified a stopped deferred projection exposes its first source segment only on the retained branch. Private and hidden Rustdoc inventories cover all authored items in minimal QR and all-feature builds."
     },
     {
       "path": "crates/hyperdynamics/src/field/taylor_flow.rs",
@@ -305,20 +308,29 @@
     {
       "path": "crates/hyperdynamics/tests/flow_noise_witness.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "eb552168f08062c8fefae70fe409487817ba3d1f0db7daa2f50b3521bfb23183"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "eb552168f08062c8fefae70fe409487817ba3d1f0db7daa2f50b3521bfb23183",
+      "review_base_revision": "3598a9cc1",
+      "reviewed_sha256": "88d5ef5294397fc2c581f6af969a3eee2568575391bcaacdfe0a3ce2f2fd6ae3",
+      "generated_scope": "Reviewed both stepwise and automatic two-rate trajectories, independent whole-tube bounds, shared columns, residuals, retry, history destruction, and file-based source replay. Checked the native and guest harnesses, including a native small-stack thread test and native-parent/WASI-child replay."
     },
     {
       "path": "crates/hyperdynamics/tests/flow_sensitivity.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "27300f72ea147834f4e30ea9209fb048d35871611fdb1420791822efbe597e6a"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "27300f72ea147834f4e30ea9209fb048d35871611fdb1420791822efbe597e6a",
+      "review_base_revision": "3598a9cc1",
+      "reviewed_sha256": "bc0818b084a25e871f25b65d95e27ba1fd6fedbabab97a845c3814a843bac0d6",
+      "generated_scope": "Reviewed all source-specific derivative assertions, analytic series brackets, conjugations, budget boundaries and fresh replays. Exclusion tests now compare the complete closed rational reference interval with the exact dyadic output. Verified all-feature and minimal sensitivity harnesses."
     },
     {
       "path": "crates/hyperdynamics/tests/qr_evolution.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "a46513edb9b8ce901760159387bab10d5a24ba3523c60463bc142586e5913127"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "a46513edb9b8ce901760159387bab10d5a24ba3523c60463bc142586e5913127",
+      "review_base_revision": "3598a9cc1",
+      "reviewed_sha256": "beae9a6096362afb40c65aa6b614209c8e39c5914c9426b25358673be0ba229e",
+      "generated_scope": "Reviewed the analytic, transport, replay, budget and schedule witnesses. Verified complete and interrupted deferred windows, downstream prefix differentiation, successful retry and manual benchmark iteration validation. Checked expanded registrations and native and WASI results."
     },
     {
       "path": "crates/hyperevolution/Cargo.toml",

@@ -32103,6 +32103,60 @@ all-feature all-target Clippy passed. The filtered debug resource sweep recorded
 1 through 2^-256. This run covers the near-plane operation only. Thirty
 incoming whole-file reviews remain.
 
+## Hyperdynamics QR publication and flow witnesses
+
+Reviewed the complete automatic QR implementation in
+`crates/hyperdynamics/src/field/coordinates/qr_evolution.rs` and the integration
+suites `crates/hyperdynamics/tests/qr_evolution.rs`,
+`crates/hyperdynamics/tests/flow_sensitivity.rs` and
+`crates/hyperdynamics/tests/flow_noise_witness.rs` against base `3598a9cc1`.
+Reviewed the rational reference helpers in
+`crates/hyperdynamics/tests/support/flow_oracles.rs` and
+`crates/hyperdynamics/tests/support/exponential_oracle.rs`, the child-executable
+selection in `crates/hyperdynamics/tests/support/replay.rs`, and the included
+example `crates/hyperdynamics/examples/flow_noise.rs`.
+
+A deferred rotation window with two native segments reported a chosen endpoint
+after graph work ran out projecting its second segment (P5, P6, P9). On the
+base revision, one source projection made `choice()` return `Some(Retained)`.
+The window now records completion when the retained branch finishes. The test
+finds the failure boundary independently of kernel step counts, checks the
+typed exhaustion and verifies the first projection remains available on the
+branch. Sensitivity consumes only the preceding complete window. A fresh budget
+reproduces both source segments. The README now distinguishes computing the
+Euler predictor, factoring it, and publishing a completed branch.
+
+The sensitivity oracle previously accepted exclusion of 1/3 from a dyadic
+interval containing it. It compared containment of a bracket rounded at
+exponent −80 against an enclosure calculated at −100. All three exclusion
+sites now check exact closed-interval disjointness of the entire analytic
+reference bracket, including both sine bounds for the chart derivative.
+Regression cases cover containment, overlap, endpoint contact and separation.
+The QR and sensitivity suites share the same consecutive rational sine and
+cosine sums.
+
+Reviewed `crates/hyperdynamics/benches/qr_evolution.rs` and
+`crates/hyperdynamics/benches/support/iterations.rs`. The original zero-count
+timing request ran the constant fixture and warmups, then divided by zero.
+The executable now rejects invalid overrides before constructing any fixture.
+An integration test covers absence, zero, malformed input, overflow, one and
+the largest supported count. At the executable boundary, zero and malformed
+input exited with status 2 before emitting any completion row. A count of one
+produced six checked timing rows. All six Criterion smoke cases completed.
+
+Native validation passed 47 all-feature tests across the three audited suites
+and 18 more in native evolution and adaptive Taylor. Minimal QR, sensitivity
+and flow-noise configurations passed 13, 7 and 13 tests respectively. WASI
+Preview 1 executed 42 tests directly. Four native-parent replay cases verified
+results from five fresh WASI children. History destruction on 64 KiB thread
+stacks ran natively. The focused warning-denied Clippy and formatting checks
+passed. Warnings-denied private HTML built for both QR configurations.
+Nightly private/hidden inventories had docs on all 149 authored named QR items
+with all features and 148 with QR alone. Other named entries were derived trait
+methods. Verified the 47 expanded test functions had Rustdoc and were
+registered, and inspected the private test-helper and benchmark inventories.
+Twenty-six incoming whole-file reviews remain.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
