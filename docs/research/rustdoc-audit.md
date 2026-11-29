@@ -31559,6 +31559,20 @@ Minkowski, export and README rendering examples. The atlas emitted the
 expected empty report. The runner removed the example scratch directory. The staged inventory contained 4,559 paths, 2,976 Rust
 files and 76 Cargo manifests. Fifty-four incoming whole-file reviews remain.
 
+The cleanup check exposed an output-path exception in
+`examples/assembly_manual.rs`. It wrote three files beneath the source
+manifest even when its process ran in scratch. The example now accepts
+`ASSEMBLY_MANUAL_OUTPUT_DIR` and preserves its usual destination for
+direct runs. The smoke runner places both the assembly and README output
+overrides beneath its own scratch directory and checks for the manual
+and both drawings. The regression passes inherited destinations pointing
+outside scratch and requires an empty-output assembly process to fail.
+
+Ran the actual assembly example through the corrected runner and compared
+all three files byte for byte with the preceding default run. The paths
+were isolated and the checkout had no target directory after execution.
+The example’s private Rustdoc and Clippy passed with warnings denied.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

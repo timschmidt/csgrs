@@ -40,6 +40,14 @@ name = "perf_atlas"
 path = "tools/atlas.rs"
 
 [[example]]
+name = "assembly_manual"
+path = "tools/outputs.rs"
+
+[[example]]
+name = "readme_renders"
+path = "tools/renders.rs"
+
+[[example]]
 name = "library"
 path = "tools/library.rs"
 crate-type = ["rlib"]
@@ -47,12 +55,26 @@ crate-type = ["rlib"]
             (root / "examples/source.rs").write_text(
                 'fn main() { assert!(cfg!(feature = "fixture")); std::fs::write("generated", "ok").unwrap(); }')
             (root / "tools/library.rs").write_text("pub fn example() {}")
+            manual = root / "tools/outputs.rs"
+            manual.write_text('''fn main() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ASSEMBLY_MANUAL_OUTPUT_DIR").unwrap());
+    assert!(dir.starts_with(std::env::current_dir().unwrap()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in ["0-assembled.svg", "0-exploded.svg", "manual.md"] {
+        std::fs::write(dir.join(file), "fixture").unwrap();
+    }
+}''')
+            (root / "tools/renders.rs").write_text('''fn main() {
+    let dir = std::path::PathBuf::from(std::env::var_os("README_RENDER_OUTPUT_DIR").unwrap());
+    assert!(dir.starts_with(std::env::current_dir().unwrap()));
+}''')
             atlas = root / "tools/atlas.rs"
             atlas.write_text('''fn main() {
     let path = std::env::args().skip_while(|v| v != "--out").nth(1).unwrap();
     std::fs::write(path, r#"{"format":"perf-atlas/1","crate":"csgrs","operations":[]}"#).unwrap();
 }''')
-            env = dict(os.environ, CARGO_TARGET_DIR="relative build", CARGO_NET_OFFLINE="true")
+            env = dict(os.environ, CARGO_TARGET_DIR="relative build", CARGO_NET_OFFLINE="true",
+                       ASSEMBLY_MANUAL_OUTPUT_DIR=str(root), README_RENDER_OUTPUT_DIR=str(root))
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             subprocess.run(["cargo", "generate-lockfile"], cwd=root, env=env, check=True)
             def run():
@@ -64,10 +86,12 @@ crate-type = ["rlib"]
             self.assertIn("perf_atlas: pass", result.stdout)
             self.assertNotIn("library: pass", result.stdout)
             self.assertFalse((root / "generated").exists())
+            manual.write_text("fn main() {}")
             atlas.write_text("fn main() {}")
             result = run()
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("perf_atlas: fail", result.stdout)
+            self.assertIn("assembly_manual: fail", result.stdout)
 
 
 if __name__ == "__main__":

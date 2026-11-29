@@ -1,6 +1,7 @@
 """Build and run the root csgrs example binaries in disposable scratch space."""
 from collections import deque
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -42,13 +43,21 @@ def run_example(name, executable, scratch, log):
     report = scratch / "perf_atlas.json"
     if name == "perf_atlas":
         args += ["--quick", "--filter", "no operation has this name", "--out", report]
+    manual = scratch / "assembly_manual"
+    env = os.environ | {"ASSEMBLY_MANUAL_OUTPUT_DIR": str(manual),
+                        "README_RENDER_OUTPUT_DIR": str(scratch / "docs")}
     try:
-        result = subprocess.run(args, cwd=scratch, stdout=log, stderr=subprocess.STDOUT)
+        result = subprocess.run(args, cwd=scratch, env=env, stdout=log, stderr=subprocess.STDOUT)
     except OSError as error:
         print(error, file=log)
         return False
     if result.returncode:
         return False
+    if name == "assembly_manual":
+        for filename in ("0-assembled.svg", "0-exploded.svg", "manual.md"):
+            if not (manual / filename).is_file():
+                print(f"assembly manual did not write {filename} in scratch", file=log)
+                return False
     if name == "perf_atlas":
         try:
             doc = json.loads(report.read_bytes())

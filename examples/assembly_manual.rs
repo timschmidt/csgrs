@@ -7,9 +7,9 @@
 //! cargo run --example assembly_manual
 //! ```
 //!
-//! Output is written under `target/assembly_manual`, which Cargo already ignores.
-//! This path is fixed beneath the manifest directory, independently of Cargo's
-//! target-directory override. Existing SVG/Markdown files are overwritten. The
+//! By default, the output goes in `target/assembly_manual` beneath the manifest
+//! directory. Set `ASSEMBLY_MANUAL_OUTPUT_DIR` to choose another destination.
+//! Existing SVG and Markdown files at that destination are overwritten. The
 //! block, insert and screw are cuboid stand-ins; no hole is cut and no STL file
 //! is exported despite fabrication filenames appearing in the manual.
 
@@ -74,8 +74,12 @@ fn main() {
     assert!(same(&width.length, &Real::from(30)));
     annotate(&mut assembled_drawing.assembled, &width, "block").expect("dimension annotation");
 
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/assembly_manual");
-    fs::create_dir_all(&directory).expect("create target/assembly_manual");
+    let directory = std::env::var_os("ASSEMBLY_MANUAL_OUTPUT_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/assembly_manual")
+        });
+    fs::create_dir_all(&directory).expect("create assembly manual output directory");
     let assembled_name = "0-assembled.svg";
     let exploded_name = "0-exploded.svg";
     let assembled_svg =
