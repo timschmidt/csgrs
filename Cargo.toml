@@ -37,6 +37,7 @@ features = [
   "offset",
   "truetype-text",
   "hershey-text",
+  "bevymesh",
   "wasm",
 ]
 

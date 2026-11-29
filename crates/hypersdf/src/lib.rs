@@ -36,7 +36,6 @@ pub use dual_contour::{
     SdfDualContouringReport, SdfDualContouringSource, SdfDualEdgeCrossingKind,
     SdfDualEdgeCrossingRecord, SdfDualEdgeRootEvidence, SdfDualGridEdgeAxis,
     SdfDualGridSampleRecord, SdfDualNormalEvidence, SdfDualQefTerm, SdfDualVertexPlacementStatus,
-    SdfGridSampleSign,
 };
 pub use evaluation::SdfEvaluationError;
 pub use expr::{SdfCoordinate, SdfExpr};
@@ -63,8 +62,8 @@ pub use mesh::{
 pub use metaball::{Metaball, MetaballField};
 pub use primitive::SdfPrimitive;
 pub use sampling::{
-    SdfGridSamplingError, SdfGridSamplingReport, SdfPreviewGrid, SdfPreviewSample,
-    SdfSampleTopologyStatus, SdfSamplingPrecision, SdfSamplingReport,
+    SdfGridSampleSign, SdfGridSamplingError, SdfGridSamplingReport, SdfPreviewGrid,
+    SdfPreviewSample, SdfSampleTopologyStatus, SdfSamplingPrecision, SdfSamplingReport,
 };
 pub use sdf::Sdf;
 pub use shader::{SdfShaderExportReport, SdfShaderLanguage};

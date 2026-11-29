@@ -7,18 +7,16 @@
 //! evidence until they replay against retained exact objects. Primitive samples can guide an
 //! adapter, but topology is accepted only by exact or proof-bearing replay.
 
-use core::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use hyperlattice::Vector3;
-use hyperlimit::{Point3, PredicateOutcome};
+use hyperlimit::Point3;
 use hyperreal::Real;
 
 use crate::expr::SdfExpr;
 use crate::gradient::{SdfGradientReport, gradient_expr_point, normal_from_gradient_report};
-use crate::policy::compare_reals_for_construction;
 use crate::primitive::SdfPrimitive;
-use crate::sampling::{SdfGridSamplingReport, SdfPreviewSample};
+use crate::sampling::{SdfGridSampleSign, SdfGridSamplingReport, SdfPreviewSample};
 use crate::status::{SdfEvidenceStatus, SdfGradientStatus, SdfMetricStatus, SdfNormalStatus};
 use crate::transform::SdfTransform;
 
@@ -29,65 +27,6 @@ pub enum SdfDualContouringSource {
     ExactSdfReplay,
     /// Endpoint signs came only from primitive sampled grid values.
     SignedGridSamples,
-}
-
-/// Certified or reported sign of one signed-grid sample.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SdfGridSampleSign {
-    /// The retained or sampled scalar is strictly negative.
-    Negative,
-    /// The retained or sampled scalar is exactly zero.
-    Zero,
-    /// The retained or sampled scalar is strictly positive.
-    Positive,
-    /// The sign was not available or could not be certified.
-    Unknown,
-}
-
-impl SdfGridSampleSign {
-    /// Returns whether the sign is known.
-    pub const fn is_known(self) -> bool {
-        !matches!(self, Self::Unknown)
-    }
-
-    /// Returns whether the sample lies on the reported zero level set.
-    pub const fn is_zero(self) -> bool {
-        matches!(self, Self::Zero)
-    }
-
-    fn from_exact(value: Option<&Real>) -> Self {
-        let Some(value) = value else {
-            return Self::Unknown;
-        };
-        match compare_reals_for_construction(value, &Real::zero()) {
-            PredicateOutcome::Decided {
-                value: Ordering::Less,
-                ..
-            } => Self::Negative,
-            PredicateOutcome::Decided {
-                value: Ordering::Equal,
-                ..
-            } => Self::Zero,
-            PredicateOutcome::Decided {
-                value: Ordering::Greater,
-                ..
-            } => Self::Positive,
-            PredicateOutcome::Unknown { .. } => Self::Unknown,
-        }
-    }
-
-    fn from_primitive(value: Option<f64>) -> Self {
-        let Some(value) = value.filter(|value| value.is_finite()) else {
-            return Self::Unknown;
-        };
-        if value < 0.0 {
-            Self::Negative
-        } else if value > 0.0 {
-            Self::Positive
-        } else {
-            Self::Zero
-        }
-    }
 }
 
 /// Positive axis direction of a regular-grid edge.

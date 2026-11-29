@@ -1,5 +1,18 @@
 # Migrations
 
+## HyperSDF point evidence and grid reports (2026-11-29)
+
+Point, gradient and normal reports now include the strict decisions used
+to construct scalar operands. A report can therefore have stage `Refined`
+even if its final sign is rational. A decisive CSG location remains
+available when another operand prevents construction of the combined scalar.
+
+Preview sign counts now put a missing or strictly undecided scalar sign in
+`unknown_sign_count`. Lossy sample values remain available independently.
+Grid construction can return `TooManySamples` or `TooManyCells` when
+reservation of the output buffer fails. `SdfVoxelBatch::is_complete`
+requires every in-range address exactly once, in any order.
+
 ## HyperSDF projection replay report binding (2026-11-29)
 
 Exhaustive matches on `SdfProjectionReplayStatus` need an

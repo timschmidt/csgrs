@@ -13,8 +13,8 @@ use hyperlattice::Vector3;
 use hyperlimit::{Escalation, Point3, PredicateOutcome, RefinementNeed};
 use hyperreal::Real;
 
-use crate::evaluation::evaluate_expr;
 use crate::expr::{SdfCoordinate, SdfExpr};
+use crate::policy::ConstructionEvidence;
 use crate::policy::{
     compare_reals_for_construction as compare_reals, compare_reals_for_final_decision,
     in_valid_domain,
@@ -203,13 +203,18 @@ pub(crate) fn normal_from_gradient_report(report: SdfGradientReport) -> SdfNorma
 
 /// Apply the available symbolic differentiation rules at the exact query point.
 pub(crate) fn gradient_expr_point(expr: &SdfExpr, point: &Point3) -> PredicateOutcome<Vector3> {
-    match expr {
+    let mut evidence = ConstructionEvidence::new();
+    let outcome = match expr {
         SdfExpr::Constant(_) => decided(zero_vector()),
         SdfExpr::Coordinate(axis) => decided(axis_gradient(*axis)),
         SdfExpr::Linear { coefficients, .. } => decided(coefficients.clone()),
         SdfExpr::Primitive(primitive) => gradient_primitive_point(primitive, point),
-        SdfExpr::Union(left, right) => gradient_minmax_point(left, right, point, true),
-        SdfExpr::Intersection(left, right) => gradient_minmax_point(left, right, point, false),
+        SdfExpr::Union(left, right) => {
+            gradient_minmax_point(&mut evidence, left, right, point, true)
+        }
+        SdfExpr::Intersection(left, right) => {
+            gradient_minmax_point(&mut evidence, left, right, point, false)
+        }
         SdfExpr::Add(left, right) => combine_gradient_pair(
             gradient_expr_point(left, point),
             gradient_expr_point(right, point),
@@ -220,8 +225,8 @@ pub(crate) fn gradient_expr_point(expr: &SdfExpr, point: &Point3) -> PredicateOu
             gradient_expr_point(right, point),
             sub_vectors,
         ),
-        SdfExpr::Mul(left, right) => gradient_mul_point(left, right, point),
-        SdfExpr::Abs(inner) => gradient_abs_point(inner, point),
+        SdfExpr::Mul(left, right) => gradient_mul_point(&mut evidence, left, right, point),
+        SdfExpr::Abs(inner) => gradient_abs_point(&mut evidence, inner, point),
         SdfExpr::Sqrt(_) | SdfExpr::Sin(_) | SdfExpr::Cos(_) | SdfExpr::Tan(_) => unsupported(),
         SdfExpr::Complement(inner) => map_gradient(gradient_expr_point(inner, point), neg_vector),
         SdfExpr::Offset { child, .. } => gradient_expr_point(child, point),
@@ -231,7 +236,8 @@ pub(crate) fn gradient_expr_point(expr: &SdfExpr, point: &Point3) -> PredicateOu
             }
             crate::transform::SdfTransform::Affine { .. } => unsupported(),
         },
-    }
+    };
+    evidence.qualify(outcome)
 }
 
 /// Differentiate an admitted native field. For a slab, a strict residual sign
@@ -298,16 +304,17 @@ fn gradient_primitive_point(primitive: &SdfPrimitive, point: &Point3) -> Predica
 /// Differentiate the strictly selected branch of a field minimum or maximum.
 /// A tie or unresolved comparison yields no gradient.
 fn gradient_minmax_point(
+    evidence: &mut ConstructionEvidence,
     left: &SdfExpr,
     right: &SdfExpr,
     point: &Point3,
     choose_min: bool,
 ) -> PredicateOutcome<Vector3> {
-    let left_value = match evaluate_expr(left, point) {
+    let left_value = match evidence.evaluate_expr(left, point) {
         Ok(value) => value,
         Err(error) => return error.unknown_outcome(),
     };
-    let right_value = match evaluate_expr(right, point) {
+    let right_value = match evidence.evaluate_expr(right, point) {
         Ok(value) => value,
         Err(error) => return error.unknown_outcome(),
     };
@@ -343,15 +350,16 @@ fn gradient_minmax_point(
 
 /// Use the product rule with evaluated child scalars and both symbolic gradients.
 fn gradient_mul_point(
+    evidence: &mut ConstructionEvidence,
     left: &SdfExpr,
     right: &SdfExpr,
     point: &Point3,
 ) -> PredicateOutcome<Vector3> {
-    let left_value = match evaluate_expr(left, point) {
+    let left_value = match evidence.evaluate_expr(left, point) {
         Ok(value) => value,
         Err(error) => return error.unknown_outcome(),
     };
-    let right_value = match evaluate_expr(right, point) {
+    let right_value = match evidence.evaluate_expr(right, point) {
         Ok(value) => value,
         Err(error) => return error.unknown_outcome(),
     };
@@ -367,8 +375,12 @@ fn gradient_mul_point(
 }
 
 /// Select the signed child derivative away from the zero level.
-fn gradient_abs_point(inner: &SdfExpr, point: &Point3) -> PredicateOutcome<Vector3> {
-    let value = match evaluate_expr(inner, point) {
+fn gradient_abs_point(
+    evidence: &mut ConstructionEvidence,
+    inner: &SdfExpr,
+    point: &Point3,
+) -> PredicateOutcome<Vector3> {
+    let value = match evidence.evaluate_expr(inner, point) {
         Ok(value) => value,
         Err(error) => return error.unknown_outcome(),
     };

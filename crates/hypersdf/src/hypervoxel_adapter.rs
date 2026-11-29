@@ -66,6 +66,7 @@ pub fn continuous_field_batch_from_sdf(
     Ok(ContinuousFieldVoxelBatch { frame, cells })
 }
 
+/// Check source extents, units and exact coordinate equality against the target frame.
 fn validate_frame(batch: &SdfVoxelBatch, frame: &GridFrame) -> HypervoxelResult<()> {
     if batch
         .grid
@@ -119,6 +120,7 @@ fn validate_frame(batch: &SdfVoxelBatch, frame: &GridFrame) -> HypervoxelResult<
     Ok(())
 }
 
+/// Assign material to filled and boundary cells, preserving empty and unknown occupancy.
 fn voxel_cell_from_sdf(occupancy: SdfVoxelOccupancy, material: MaterialRegionId) -> VoxelCell {
     match occupancy {
         SdfVoxelOccupancy::Empty => VoxelCell::empty(),

@@ -36,9 +36,13 @@ pub enum SdfUnresolvedCell {
 /// An immutable visited cell and its original enclosure, including internal nodes.
 #[derive(Clone, Debug)]
 pub struct SdfSubdivisionCell {
+    /// Original source-bound scalar range on this node’s closed domain.
     enclosure: SdfCellEnclosure,
+    /// Number of bisections between the root and this node.
     depth: u32,
+    /// Split axis and the two child indices, set after both children succeed.
     split: Option<(usize, [usize; 2])>,
+    /// Stopping reason for an unresolved terminal cell.
     unresolved: Option<SdfUnresolvedCell>,
 }
 impl SdfSubdivisionCell {
@@ -68,7 +72,9 @@ impl SdfSubdivisionCell {
 /// Resource/domain failure returns an error, never a provisional instance.
 #[derive(Clone, Debug)]
 pub struct SdfSubdivision {
+    /// Resolution and capacity used for this traversal.
     options: SdfSubdivisionOptions,
+    /// Tree records in publication order, beginning at the root.
     cells: Vec<SdfSubdivisionCell>,
 }
 impl SdfSubdivision {
@@ -206,6 +212,7 @@ impl SdfProgram {
         Ok(result)
     }
 
+    /// Check graph capacity for the definition, evaluator workspace, retained tree and pending visits.
     fn subdivision_entries(
         &self,
         cells: usize,
@@ -225,6 +232,7 @@ impl SdfProgram {
         ])
     }
 }
+/// Create a visited node before deciding whether to split it or record a stopping reason.
 fn record(enclosure: SdfCellEnclosure, depth: u32) -> SdfSubdivisionCell {
     SdfSubdivisionCell {
         enclosure,
@@ -233,6 +241,7 @@ fn record(enclosure: SdfCellEnclosure, depth: u32) -> SdfSubdivisionCell {
         unresolved: None,
     }
 }
+/// Reject the next complete tree update if its required record count exceeds the limit.
 fn capacity(limit: usize, required: usize) -> Result<(), SdfProgramError> {
     if required > limit {
         Err(SdfProgramError::SubdivisionCapacity { limit, required })

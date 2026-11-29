@@ -84,6 +84,13 @@ python3 "${root}/scripts/test-release-docs.py" "${toolchain}"
 python3 "${root}/scripts/release-docs.py" --toolchain="${toolchain}" \
   --target-dir "${target}" "${overlay[@]}" "${crates[@]}"
 
+# Inspect the current module index. A reused target directory may contain an
+# orphaned function page from an earlier build with different features.
+if ! grep -Fq 'href="fn.to_bevy_mesh.html"' "${target}/doc/csgrs/solid/index.html"; then
+  echo "release documentation is missing csgrs::solid::to_bevy_mesh" >&2
+  exit 1
+fi
+
 # Unpack exactly what would be uploaded.
 declare -A version
 for crate in "${crates[@]}"; do

@@ -128,3 +128,45 @@ fn interval_reports_preserve_comparison_counts() {
         );
     }
 }
+
+/// Retaining a strict minimum and its sign requires the same integer
+/// comparisons before and after it is consumed by an offset.
+#[test]
+fn point_evidence_does_not_repeat_scalar_comparisons() {
+    use hyperreal::dispatch_trace as trace;
+    let origin = p(0, 0, 0);
+    let minimum = SdfExpr::constant(r(3)).union(SdfExpr::constant(r(2)));
+    for (expr, comparisons) in [(minimum.clone(), 3), (minimum.offset(r(2)), 2)] {
+        let field = Sdf::new(expr);
+        trace::reset();
+        let report = trace::with_recording(|| field.classify_point(&origin));
+        assert!(report.evidence.is_certified());
+        let snap = trace::take_trace();
+        assert_eq!(
+            snap.operation_count("hyperlimit", "compare_reals"),
+            comparisons
+        );
+        assert_eq!(
+            snap.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            comparisons
+        );
+    }
+}
+
+/// Three pitch signs precede two cell enclosures, each with one axis order and
+/// two endpoint signs. Row assembly and completeness need no scalar comparisons.
+#[test]
+fn voxel_rows_preserve_cell_query_comparison_counts() {
+    use hyperreal::dispatch_trace as trace;
+    let field = Sdf::new(SdfExpr::x());
+    let grid = hypersdf::SdfVoxelCellGrid::new(p(0, 0, 0), p(1, 1, 1), [2, 1, 1]);
+    trace::reset();
+    let batch = trace::with_recording(|| field.classify_voxel_grid(grid).unwrap());
+    assert!(batch.is_complete());
+    let snap = trace::take_trace();
+    assert_eq!(snap.operation_count("hyperlimit", "compare_reals"), 9);
+    assert_eq!(
+        snap.path_count("hyperlimit", "compare_reals", "exact-rational"),
+        9
+    );
+}

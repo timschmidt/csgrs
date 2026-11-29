@@ -23,23 +23,26 @@ use crate::gradient_contour::{SdfGradientContourReport, gradient_contour_report_
 use crate::interval::{IntervalUse, SdfIntervalReport, interval_expr_cell};
 use crate::lipschitz::{SdfLipschitzReport, lipschitz_expr_cell};
 use crate::mesh::SdfMeshPreviewReport;
-use crate::policy::{FINAL_PREDICATE_POLICY, compare_reals_for_final_decision as compare_reals};
+use crate::policy::{
+    ConstructionEvidence, ConstructionResult, FINAL_PREDICATE_POLICY,
+    compare_reals_for_final_decision as compare_reals,
+};
 use crate::primitive::SdfPrimitive;
 use crate::primitive::{
     classify_scalar_value, farthest_squared_distance3_to_aabb, radius_squared_domain,
 };
 use crate::sampling::{
     SdfGridSamplingError, SdfGridSamplingReport, SdfPreviewGrid, SdfSamplingPrecision,
-    SdfSamplingReport, choose_max, choose_min, sample_expr_grid_preview,
-    sample_expr_points_preview,
+    SdfSamplingReport, sample_expr_grid_preview, sample_expr_points_preview,
 };
 use crate::shader::{SdfShaderExportReport, export_expr_glsl_preview};
 use crate::solver::{SdfProjectionProposal, SdfProjectionReplayReport};
 use crate::status::{
     SdfCellClassificationReport, SdfCellLocation, SdfEvidenceStatus, SdfMetricStatus,
-    SdfPointClassificationReport, SdfPointLocation, merge_certainty, merge_stage,
+    SdfPointClassificationReport, SdfPointLocation, merge_certainty, merge_outcome_provenance,
+    merge_stage,
 };
-use crate::voxel::{SdfVoxelBatch, SdfVoxelCellGrid, SdfVoxelGridError, voxel_cell_bounds};
+use crate::voxel::{SdfVoxelBatch, SdfVoxelCellGrid, SdfVoxelGridError};
 
 /// Retained exact-aware signed-distance or implicit field.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,13 +85,26 @@ impl Sdf {
         &self,
         point: &Point3,
     ) -> Result<hyperreal::Real, crate::SdfEvaluationError> {
-        crate::evaluation::evaluate_expr(&self.expr, point)
+        ConstructionEvidence::new().evaluate_expr(&self.expr, point)
     }
 
-    /// Classify a point and return a report rather than a bare boolean.
+    /// Classify the point and retain its scalar when strict evaluation succeeds.
+    /// A decided report includes the prerequisites of its sign and any scalar
+    /// it publishes. A decisive CSG operand can establish location on its own.
     #[inline]
     pub fn classify_point(&self, point: &Point3) -> SdfPointClassificationReport {
-        let (outcome, scalar_value) = classify_expr_point_with_scalar(&self.expr, point);
+        let (location, scalar) = classify_expr_point_with_scalar(&self.expr, point);
+        let (outcome, scalar_value) = match scalar {
+            PredicateOutcome::Decided {
+                value,
+                certainty,
+                stage,
+            } => (
+                merge_outcome_provenance(location, certainty, stage),
+                Some(value),
+            ),
+            PredicateOutcome::Unknown { .. } => (location, None),
+        };
         SdfPointClassificationReport {
             point: point.clone(),
             location: outcome.value().unwrap_or(SdfPointLocation::Unknown),
@@ -345,13 +361,7 @@ impl Sdf {
         &self,
         grid: SdfVoxelCellGrid,
     ) -> Result<SdfVoxelBatch, SdfVoxelGridError> {
-        grid.cell_count()?;
-        grid.validate_positive_step()?;
-        let classifications = voxel_cell_bounds(&grid)
-            .iter()
-            .map(|(min, max)| self.classify_cell(min, max))
-            .collect();
-        Ok(SdfVoxelBatch::from_classifications(grid, classifications))
+        SdfVoxelBatch::classify(grid, |min, max| self.classify_cell(min, max))
     }
 }
 
@@ -360,7 +370,10 @@ impl Sdf {
 fn classify_expr_point_with_scalar(
     expr: &SdfExpr,
     point: &Point3,
-) -> (PredicateOutcome<SdfPointLocation>, Option<hyperreal::Real>) {
+) -> (
+    PredicateOutcome<SdfPointLocation>,
+    PredicateOutcome<hyperreal::Real>,
+) {
     match expr {
         SdfExpr::Constant(_)
         | SdfExpr::Coordinate(_)
@@ -375,38 +388,61 @@ fn classify_expr_point_with_scalar(
         | SdfExpr::Tan(_)
         | SdfExpr::Offset { .. }
         | SdfExpr::Primitive(_) => {
-            let scalar = crate::evaluation::evaluate_expr(expr, point);
-            (classify_scalar_value(scalar.as_ref()), scalar.ok())
+            let mut evidence = ConstructionEvidence::new();
+            let scalar = evidence.evaluate_expr(expr, point);
+            (
+                evidence.qualify(classify_scalar_value(scalar.as_ref())),
+                match scalar {
+                    Ok(value) => evidence.finish(Ok(value)),
+                    Err(error) => error.unknown_outcome(),
+                },
+            )
         }
         SdfExpr::Union(left, right) => {
             let (left_outcome, left_scalar) = classify_expr_point_with_scalar(left, point);
             let (right_outcome, right_scalar) = classify_expr_point_with_scalar(right, point);
-            let scalar = match (left_scalar, right_scalar) {
-                (Some(left), Some(right)) => choose_min(left, right),
-                _ => None,
-            };
-            (combine_point_union(left_outcome, right_outcome), scalar)
+            (
+                combine_point_union(left_outcome, right_outcome),
+                select_point_scalar(left_scalar, right_scalar, ConstructionEvidence::min_real),
+            )
         }
         SdfExpr::Intersection(left, right) => {
             let (left_outcome, left_scalar) = classify_expr_point_with_scalar(left, point);
             let (right_outcome, right_scalar) = classify_expr_point_with_scalar(right, point);
-            let scalar = match (left_scalar, right_scalar) {
-                (Some(left), Some(right)) => choose_max(left, right),
-                _ => None,
-            };
             (
                 combine_point_intersection(left_outcome, right_outcome),
-                scalar,
+                select_point_scalar(left_scalar, right_scalar, ConstructionEvidence::max_real),
             )
         }
         SdfExpr::Complement(inner) => {
             let (outcome, scalar) = classify_expr_point_with_scalar(inner, point);
-            (map_point_complement(outcome), scalar.map(|value| -&value))
+            let mut evidence = ConstructionEvidence::new();
+            let negated = evidence.consume(scalar).map(|value| -&value);
+            (map_point_complement(outcome), evidence.finish(negated))
         }
         SdfExpr::Transform { child, transform } => {
             classify_expr_point_with_scalar(child, &transform.inverse_point(point))
         }
     }
+}
+
+/// A CSG scalar needs both child values and a strict order, even when its
+/// location follows from a single child. Keep that receipt with the scalar.
+fn select_point_scalar(
+    left: PredicateOutcome<hyperreal::Real>,
+    right: PredicateOutcome<hyperreal::Real>,
+    select: impl FnOnce(
+        &mut ConstructionEvidence,
+        hyperreal::Real,
+        hyperreal::Real,
+    ) -> ConstructionResult<hyperreal::Real>,
+) -> PredicateOutcome<hyperreal::Real> {
+    let mut evidence = ConstructionEvidence::new();
+    let result = evidence.consume(left).and_then(|left| {
+        let right = evidence.consume(right)?;
+        select(&mut evidence, left, right)
+    });
+    evidence.finish(result)
 }
 
 /// Dispatch a closed cell to its primitive predicate, interval bound or CSG rule.

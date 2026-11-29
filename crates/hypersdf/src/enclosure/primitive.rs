@@ -2,13 +2,13 @@
 use super::{B, Builder, ExpressionError, SdfCoordinate, SdfProgramError, U};
 use crate::{
     SdfPrimitive,
-    evaluation::require_domain,
+    policy::ConstructionEvidence,
     primitive::{radius_squared_domain, torus_domain},
 };
 use hyperlimit::Point3;
 use hyperreal::Real;
 
-// Additional graph records plus one traversal result. Unsupported families emit none.
+/// Additional graph records plus one traversal result. Unsupported families emit none.
 pub(super) fn entries(primitive: &SdfPrimitive) -> usize {
     match primitive {
         SdfPrimitive::Plane { .. } => 11,
@@ -18,6 +18,8 @@ pub(super) fn entries(primitive: &SdfPrimitive) -> usize {
     }
 }
 impl Builder<'_> {
+    /// Emit the native polynomial for an admitted plane, sphere or axial torus.
+    /// Parameter decisions, graph errors and budget exhaustion propagate to the caller.
     pub(super) fn primitive(
         &mut self,
         primitive: &SdfPrimitive,
@@ -34,7 +36,7 @@ impl Builder<'_> {
                 radius_squared,
             } => {
                 self.budget.charge(1)?;
-                require_domain(
+                ConstructionEvidence::new().scalar_domain(
                     radius_squared_domain(radius_squared),
                     "sphere radius squared",
                 )?;
@@ -51,7 +53,7 @@ impl Builder<'_> {
                 minor_radius_squared,
             } => {
                 self.budget.charge(1)?;
-                require_domain(
+                ConstructionEvidence::new().scalar_domain(
                     torus_domain(major_radius_squared, minor_radius_squared),
                     "torus squared radii",
                 )?;
@@ -76,6 +78,7 @@ impl Builder<'_> {
             _ => Err(SdfProgramError::Unsupported("primitive")),
         }
     }
+    /// Emit three squared displacements, each as a single power of its coordinate difference.
     fn centered_squares(
         &mut self,
         center: &Point3,

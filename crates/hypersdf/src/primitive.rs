@@ -12,7 +12,7 @@ use hyperlimit::{
 use hyperreal::Real;
 use std::cmp::Ordering;
 
-use crate::evaluation::{SdfEvaluationError, decide, require_domain};
+use crate::evaluation::SdfEvaluationError;
 use crate::expr::SdfCoordinate;
 use crate::policy::{
     CONSTRUCTION_PREDICATE_POLICY, ConstructionEvidence, FINAL_PREDICATE_POLICY,
@@ -231,52 +231,63 @@ impl SdfPrimitive {
     /// Construct a scalar value, preserving invalid domains and undecided branches.
     /// All construction predicates use the strict policy.
     pub fn try_scalar_value(&self, point: &Point3) -> Result<Real, SdfEvaluationError> {
+        self.evaluate_scalar(point, &mut ConstructionEvidence::new())
+    }
+
+    /// Evaluate the native field, retaining the strict comparisons that admit
+    /// its dimensions, order its bounds and select its active formula.
+    pub(crate) fn evaluate_scalar(
+        &self,
+        point: &Point3,
+        evidence: &mut ConstructionEvidence,
+    ) -> Result<Real, SdfEvaluationError> {
         match self {
             Self::Plane { plane } => Ok(plane_value(plane, point)),
             Self::Sphere {
                 center,
                 radius_squared,
             } => {
-                require_domain(
+                evidence.scalar_domain(
                     radius_squared_domain(radius_squared),
                     "sphere radius squared",
                 )?;
                 Ok(&squared_distance3(center, point) - radius_squared)
             }
             Self::Aabb { min, max } => {
-                let (lo, hi) = ordered_core(min, max)?;
-                aabb_value(&lo, &hi, point)
+                let (lo, hi) = ordered_core(evidence, min, max)?;
+                aabb_value(evidence, &lo, &hi, point)
             }
             Self::RoundedAabb {
                 min,
                 max,
                 radius_squared,
-            } => rounded_aabb_value(min, max, radius_squared, point),
+            } => rounded_aabb_value(evidence, min, max, radius_squared, point),
             Self::Cylinder {
                 axis,
                 center,
                 radius_squared,
                 half_height,
-            } => cylinder_value(*axis, center, radius_squared, half_height, point),
+            } => cylinder_value(evidence, *axis, center, radius_squared, half_height, point),
             Self::Capsule {
                 axis,
                 center,
                 radius_squared,
                 half_length,
-            } => capsule_value(*axis, center, radius_squared, half_length, point),
+            } => capsule_value(evidence, *axis, center, radius_squared, half_length, point),
             Self::Torus {
                 axis,
                 center,
                 major_radius_squared,
                 minor_radius_squared,
             } => torus_value(
+                evidence,
                 *axis,
                 center,
                 major_radius_squared,
                 minor_radius_squared,
                 point,
             ),
-            Self::Slab { plane, half_width } => slab_value(plane, half_width, point),
+            Self::Slab { plane, half_width } => slab_value(evidence, plane, half_width, point),
         }
     }
 
@@ -303,13 +314,15 @@ impl SdfPrimitive {
                 point,
                 FINAL_PREDICATE_POLICY,
             )),
-            Self::RoundedAabb { .. } => {
-                classify_scalar_value(self.try_scalar_value(point).as_ref())
+            Self::RoundedAabb { .. }
+            | Self::Cylinder { .. }
+            | Self::Capsule { .. }
+            | Self::Torus { .. }
+            | Self::Slab { .. } => {
+                let mut evidence = ConstructionEvidence::new();
+                let scalar = self.evaluate_scalar(point, &mut evidence);
+                evidence.qualify(classify_scalar_value(scalar.as_ref()))
             }
-            Self::Cylinder { .. } => classify_scalar_value(self.try_scalar_value(point).as_ref()),
-            Self::Capsule { .. } => classify_scalar_value(self.try_scalar_value(point).as_ref()),
-            Self::Torus { .. } => classify_scalar_value(self.try_scalar_value(point).as_ref()),
-            Self::Slab { .. } => classify_scalar_value(self.try_scalar_value(point).as_ref()),
         }
     }
 }
@@ -494,8 +507,12 @@ pub(crate) fn plane_value(plane: &Plane3, point: &Point3) -> Real {
 
 /// Resolve the authored box for scalar evaluation, preserving the failed axis
 /// comparison’s refinement request if the corners cannot be ordered.
-fn ordered_core(a: &Point3, b: &Point3) -> Result<(Point3, Point3), SdfEvaluationError> {
-    ConstructionEvidence::new()
+fn ordered_core(
+    evidence: &mut ConstructionEvidence,
+    a: &Point3,
+    b: &Point3,
+) -> Result<(Point3, Point3), SdfEvaluationError> {
+    evidence
         .ordered_box_corners(a, b)
         .map_err(|(needed, stage)| SdfEvaluationError::Undecided {
             operation: "AABB corner order",
@@ -505,7 +522,12 @@ fn ordered_core(a: &Point3, b: &Point3) -> Result<(Point3, Point3), SdfEvaluatio
 }
 
 /// Maximum of the six signed face residuals for a componentwise ordered box.
-fn aabb_value(min: &Point3, max: &Point3, point: &Point3) -> Result<Real, SdfEvaluationError> {
+fn aabb_value(
+    evidence: &mut ConstructionEvidence,
+    min: &Point3,
+    max: &Point3,
+    point: &Point3,
+) -> Result<Real, SdfEvaluationError> {
     let candidates = [
         &min.x - &point.x,
         &point.x - &max.x,
@@ -516,7 +538,9 @@ fn aabb_value(min: &Point3, max: &Point3, point: &Point3) -> Result<Real, SdfEva
     ];
     let mut value = candidates[0].clone();
     for candidate in candidates.iter().skip(1) {
-        if decide(compare_reals(&value, candidate), "AABB maximum")? == Ordering::Less {
+        if evidence.scalar_decision(compare_reals(&value, candidate), "AABB maximum")?
+            == Ordering::Less
+        {
             value = candidate.clone();
         }
     }
@@ -526,38 +550,40 @@ fn aabb_value(min: &Point3, max: &Point3, point: &Point3) -> Result<Real, SdfEva
 /// Classify against the ordered core, then use the support residual inside or squared
 /// distance outside, subtracting the squared radius in either branch.
 fn rounded_aabb_value(
+    evidence: &mut ConstructionEvidence,
     min: &Point3,
     max: &Point3,
     radius_squared: &Real,
     point: &Point3,
 ) -> Result<Real, SdfEvaluationError> {
-    require_domain(
+    evidence.scalar_domain(
         rounded_aabb_domain(radius_squared),
         "rounded AABB radius squared",
     )?;
-    let (min, max) = ordered_core(min, max)?;
-    match decide(
+    let (min, max) = ordered_core(evidence, min, max)?;
+    match evidence.scalar_decision(
         classify_point_aabb3(&min, &max, point, CONSTRUCTION_PREDICATE_POLICY),
         "rounded AABB point location",
     )? {
         Aabb3PointLocation::Inside | Aabb3PointLocation::Boundary => {
-            aabb_value(&min, &max, point).map(|value| &value - radius_squared)
+            aabb_value(evidence, &min, &max, point).map(|value| &value - radius_squared)
         }
         Aabb3PointLocation::Outside => {
-            Ok(&squared_distance_to_aabb(point, &min, &max)? - radius_squared)
+            Ok(&squared_distance_to_aabb(evidence, point, &min, &max)? - radius_squared)
         }
     }
 }
 
 /// Compute the absolute plane value minus a certified nonnegative half-width.
 fn slab_value(
+    evidence: &mut ConstructionEvidence,
     plane: &Plane3,
     half_width: &Real,
     point: &Point3,
 ) -> Result<Real, SdfEvaluationError> {
-    require_domain(half_width_domain(half_width), "slab half width")?;
+    evidence.scalar_domain(half_width_domain(half_width), "slab half width")?;
     let value = plane_value(plane, point);
-    match decide(compare_reals(&value, &Real::zero()), "slab absolute value")? {
+    match evidence.scalar_decision(compare_reals(&value, &Real::zero()), "slab absolute value")? {
         Ordering::Less => Ok(-&value - half_width),
         _ => Ok(&value - half_width),
     }
@@ -566,26 +592,27 @@ fn slab_value(
 /// Return the larger of the radial squared-distance residual and axial cap residual after
 /// dimension validation.
 fn cylinder_value(
+    evidence: &mut ConstructionEvidence,
     axis: SdfCoordinate,
     center: &Point3,
     radius_squared: &Real,
     half_height: &Real,
     point: &Point3,
 ) -> Result<Real, SdfEvaluationError> {
-    require_domain(
+    evidence.scalar_domain(
         cylinder_domain(radius_squared, half_height),
         "cylinder parameters",
     )?;
     let radial = &radial_squared(axis, center, point) - radius_squared;
     let axis_delta = axis_value(axis, point) - axis_value(axis, center);
-    let axial = match decide(
+    let axial = match evidence.scalar_decision(
         compare_reals(&axis_delta, &Real::zero()),
         "cylinder absolute value",
     )? {
         Ordering::Less => -&axis_delta - half_height,
         _ => &axis_delta - half_height,
     };
-    match decide(compare_reals(&radial, &axial), "cylinder maximum")? {
+    match evidence.scalar_decision(compare_reals(&radial, &axial), "cylinder maximum")? {
         Ordering::Less => Ok(axial),
         _ => Ok(radial),
     }
@@ -593,23 +620,26 @@ fn cylinder_value(
 
 /// Subtract the squared radius from the squared distance to the capped axial segment.
 fn capsule_value(
+    evidence: &mut ConstructionEvidence,
     axis: SdfCoordinate,
     center: &Point3,
     radius_squared: &Real,
     half_length: &Real,
     point: &Point3,
 ) -> Result<Real, SdfEvaluationError> {
-    require_domain(
+    evidence.scalar_domain(
         capsule_domain(radius_squared, half_length),
         "capsule parameters",
     )?;
     let radial = radial_squared(axis, center, point);
     let axis_delta = axis_value(axis, point) - axis_value(axis, center);
     let zero = Real::zero();
-    let outside_axis = match decide(compare_reals(&axis_delta, &zero), "capsule absolute value")? {
+    let outside_axis = match evidence
+        .scalar_decision(compare_reals(&axis_delta, &zero), "capsule absolute value")?
+    {
         Ordering::Less => {
             let positive_delta = -&axis_delta;
-            match decide(
+            match evidence.scalar_decision(
                 compare_reals(&positive_delta, half_length),
                 "capsule axial extent",
             )? {
@@ -617,7 +647,7 @@ fn capsule_value(
                 _ => zero,
             }
         }
-        _ => match decide(
+        _ => match evidence.scalar_decision(
             compare_reals(&axis_delta, half_length),
             "capsule axial extent",
         )? {
@@ -630,13 +660,14 @@ fn capsule_value(
 
 /// Evaluate the square-root-free torus polynomial after admitting its two squared radii.
 fn torus_value(
+    evidence: &mut ConstructionEvidence,
     axis: SdfCoordinate,
     center: &Point3,
     major_radius_squared: &Real,
     minor_radius_squared: &Real,
     point: &Point3,
 ) -> Result<Real, SdfEvaluationError> {
-    require_domain(
+    evidence.scalar_domain(
         torus_domain(major_radius_squared, minor_radius_squared),
         "torus squared radii",
     )?;
@@ -716,24 +747,30 @@ pub(crate) fn farthest_squared_distance3_to_aabb(
 
 /// Project onto an ordered core box and compute squared distance to the nearest point.
 fn squared_distance_to_aabb(
+    evidence: &mut ConstructionEvidence,
     point: &Point3,
     min: &Point3,
     max: &Point3,
 ) -> Result<Real, SdfEvaluationError> {
     let closest = Point3::new(
-        clamp_to_interval(&point.x, &min.x, &max.x)?,
-        clamp_to_interval(&point.y, &min.y, &max.y)?,
-        clamp_to_interval(&point.z, &min.z, &max.z)?,
+        clamp_to_interval(evidence, &point.x, &min.x, &max.x)?,
+        clamp_to_interval(evidence, &point.y, &min.y, &max.y)?,
+        clamp_to_interval(evidence, &point.z, &min.z, &max.z)?,
     );
     Ok(squared_distance3(point, &closest))
 }
 
 /// Clamp to an already ordered closed interval. An unresolved branch retains its evaluation
 /// diagnostic.
-fn clamp_to_interval(value: &Real, min: &Real, max: &Real) -> Result<Real, SdfEvaluationError> {
-    match decide(compare_reals(value, min), "AABB lower clamp")? {
+fn clamp_to_interval(
+    evidence: &mut ConstructionEvidence,
+    value: &Real,
+    min: &Real,
+    max: &Real,
+) -> Result<Real, SdfEvaluationError> {
+    match evidence.scalar_decision(compare_reals(value, min), "AABB lower clamp")? {
         Ordering::Less => Ok(min.clone()),
-        _ => match decide(compare_reals(value, max), "AABB upper clamp")? {
+        _ => match evidence.scalar_decision(compare_reals(value, max), "AABB upper clamp")? {
             Ordering::Greater => Ok(max.clone()),
             _ => Ok(value.clone()),
         },

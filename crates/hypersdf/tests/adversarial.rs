@@ -973,3 +973,65 @@ fn sphere_cell_report_preserves_approximate_axis_selection() {
     );
     assert!(!report.evidence.is_certified());
 }
+
+/// Certified sign buckets require a strict ordering even when the terminal
+/// policy can return an approximate equality.
+#[test]
+fn preview_sign_counts_require_a_certificate() {
+    let zero = test_uncertainty::terminal_zero(r(0));
+    let point = p(0, 0, 0);
+    for precision in [SdfSamplingPrecision::F32, SdfSamplingPrecision::F64] {
+        for (value, known, unknown) in [(zero.clone(), 0, 1), (r(0), 1, 0)] {
+            let report =
+                Sdf::new(SdfExpr::constant(value)).sample_points_preview([&point], precision);
+            assert_eq!(
+                (report.zero_count, report.unknown_sign_count),
+                (known, unknown)
+            );
+            assert!(report.is_self_consistent());
+        }
+    }
+}
+
+/// Malformed public counters can overflow even for an empty list of samples.
+#[test]
+fn preview_sign_counts_reject_overflow() {
+    let mut report = Sdf::new(SdfExpr::x()).sample_points_preview([], SdfSamplingPrecision::F64);
+    report.negative_count = usize::MAX;
+    report.zero_count = 1;
+    assert!(!report.is_self_consistent());
+}
+
+/// On a 64-bit host the number of points fits usize but the buffer size cannot.
+#[test]
+fn preview_grid_rejects_unrepresentable_point_buffer() {
+    let grid = SdfPreviewGrid::new(p(0, 0, 0), p(1, 1, 1), [u32::MAX, u32::MAX, 1]);
+    assert_eq!(
+        grid.points(),
+        Err(hypersdf::SdfGridSamplingError::TooManySamples)
+    );
+}
+
+/// A grid whose count fits host indexing can still exceed the voxel-row layout.
+#[test]
+fn voxel_grid_rejects_unrepresentable_row_buffer() {
+    let grid = SdfVoxelCellGrid::new(p(0, 0, 0), p(1, 1, 1), [u32::MAX, u32::MAX, 1]);
+    assert_eq!(
+        Sdf::new(SdfExpr::x()).classify_voxel_grid(grid),
+        Err(hypersdf::SdfVoxelGridError::TooManyCells)
+    );
+}
+
+/// Completeness is coverage of the Cartesian grid, independent of row order.
+#[test]
+fn voxel_completeness_requires_each_index_once() {
+    let grid = SdfVoxelCellGrid::new(p(0, 0, 0), p(1, 1, 1), [2, 1, 2]);
+    let mut batch = Sdf::new(SdfExpr::x()).classify_voxel_grid(grid).unwrap();
+    batch.cells.reverse();
+    assert!(batch.is_complete());
+    let mut duplicate = batch.clone();
+    duplicate.cells[0].index = duplicate.cells[1].index;
+    assert!(!duplicate.is_complete());
+    batch.cells[0].index[1] = 1;
+    assert!(!batch.is_complete());
+}

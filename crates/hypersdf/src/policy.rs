@@ -8,7 +8,7 @@
 
 use core::cmp::Ordering;
 
-use crate::status::{merge_certainty, merge_stage};
+use crate::status::{merge_certainty, merge_outcome_provenance, merge_stage};
 use hyperlimit::{
     Certainty, Escalation, Point3, PredicateOutcome, PredicatePolicy, RefinementNeed,
 };
@@ -82,6 +82,12 @@ impl ConstructionEvidence {
             Ok(value) => PredicateOutcome::decided(value, self.certainty, self.stage),
             Err((needed, stage)) => PredicateOutcome::unknown(needed, stage),
         }
+    }
+
+    /// Attach successful construction prerequisites to a later query outcome.
+    /// An unresolved final decision keeps its own stopping reason and stage.
+    pub(crate) fn qualify<T>(&self, outcome: PredicateOutcome<T>) -> PredicateOutcome<T> {
+        merge_outcome_provenance(outcome, self.certainty, self.stage)
     }
 
     /// Enforce the primitive's strict domain before constructing its range. Preserve

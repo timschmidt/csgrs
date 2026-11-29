@@ -352,7 +352,7 @@ pub struct SdfPointClassificationReport {
     pub scalar_value: Option<hyperreal::Real>,
     /// Metric claim for `scalar_value` and the underlying field.
     pub metric_status: SdfMetricStatus,
-    /// Exact/certified evidence status.
+    /// Decision evidence for location, including prerequisites of a published scalar.
     pub evidence: SdfEvidenceStatus,
 }
 

@@ -88,7 +88,9 @@ impl From<TaylorError> for SdfProgramError {
 /// generated nodes or flags as proof of their association with that SDF.
 #[derive(Clone, Debug)]
 pub struct SdfProgram {
+    /// Original field shared by every enclosure produced by this compiled program.
     source: Arc<Sdf>,
+    /// Validated three-input graph whose single output evaluates the retained field.
     program: ExpressionProgram,
 }
 impl SdfProgram {
@@ -170,9 +172,13 @@ impl SdfProgram {
 /// Source-bound whole-cell range; no sampling, metric promotion or mesh claim.
 #[derive(Clone, Debug)]
 pub struct SdfCellEnclosure {
+    /// Retains the association between the enclosure and the compiled source.
     source: SdfProgram,
+    /// Closed Cartesian domain used for this proof.
     cell: [DyadicInterval; 3],
+    /// Enclosing scalar range on the whole domain.
     image: DyadicInterval,
+    /// Taylor coefficients and remainder when a centered model produced the range.
     model: Option<TaylorModel>,
 }
 impl SdfCellEnclosure {
@@ -210,18 +216,28 @@ impl SdfCellEnclosure {
     }
 }
 
+/// Pending visit or postorder operation on the iterative compilation stack.
 enum Task<'a> {
+    /// Compile a borrowed subtree with the current three coordinate bindings.
     Visit(&'a SdfExpr, [usize; 3]),
+    /// Apply a native unary operation to the last completed child.
     Unary(U),
+    /// Combine the two completed child outputs in source order.
     Binary(B),
+    /// Subtract the authored field offset from the completed child.
     Offset(&'a Real),
+    /// Lower tangent to sine and cosine of the same input followed by division.
     Tan,
 }
+/// Construct an ordered native graph under the caller’s expression budget.
 struct Builder<'a> {
+    /// Shared entry, work and cancellation checks for the compilation attempt.
     budget: &'a mut ExpressionBudget,
+    /// Emitted nodes in dependency order. Each node index is its stable graph handle.
     nodes: Vec<Node>,
 }
 impl Builder<'_> {
+    /// Check live entry and work limits before appending one node and returning its handle.
     fn emit(&mut self, node: Node) -> Result<usize, ExpressionError> {
         self.budget.check_entries(&[3, self.nodes.len(), 2])?;
         self.budget.charge(1)?;
@@ -229,7 +245,7 @@ impl Builder<'_> {
         self.nodes.push(node);
         Ok(id)
     }
-    // Same emitted nodes, charges and order as the original Linear arm.
+    /// Emit the ordered affine expression ((ax + by) + cz) + offset.
     #[inline]
     fn linear(
         &mut self,
@@ -247,9 +263,11 @@ impl Builder<'_> {
         let offset = self.constant(offset)?;
         self.binary(B::Add, xyz, offset)
     }
+    /// Retain the exact scalar in a constant node.
     fn constant(&mut self, x: &Real) -> Result<usize, ExpressionError> {
         self.emit(Node::Constant(x.clone()))
     }
+    /// Emit the operation with the original left and right graph inputs.
     fn binary(
         &mut self,
         operation: B,
@@ -262,10 +280,12 @@ impl Builder<'_> {
             right,
         })
     }
+    /// Emit the selected unary operation on an existing graph input.
     fn unary(&mut self, operation: U, input: usize) -> Result<usize, ExpressionError> {
         self.emit(Node::Unary { operation, input })
     }
 }
+/// Traverse a borrowed source iteratively and validate the resulting single-output graph.
 fn compile(
     expr: &SdfExpr,
     budget: &mut ExpressionBudget,

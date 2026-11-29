@@ -91,7 +91,9 @@ impl From<HypervoxelError> for SdfVoxelEnclosureError {
 /// An exact address associated with a retained whole-cell range proof.
 #[derive(Clone, Debug)]
 pub struct SdfVoxelEnclosureCell {
+    /// Exact finest-depth cell in the enclosing batch’s frame.
     address: VoxelAddress,
+    /// Certified range on a dyadic box containing the addressed cell.
     enclosure: SdfCellEnclosure,
 }
 impl SdfVoxelEnclosureCell {
@@ -109,13 +111,17 @@ impl SdfVoxelEnclosureCell {
 /// Complete frame coverage retaining every native source-bound range.
 ///
 /// Records are immutable and ordered by z, then y, then x (x varies fastest).
-/// A zero-containing range is Unknown, not a certified boundary crossing.
+/// A range containing zero and other values is unresolved. A singleton zero
+/// certifies a zero field throughout the cell.
 /// Failed attempts never publish a partial instance. Cloning this report is
 /// outside the construction budgets, as is scalar destruction.
 #[derive(Clone, Debug)]
 pub struct SdfVoxelEnclosureBatch {
+    /// Exact common frame used for addresses and coordinate enclosures.
     frame: GridFrame,
+    /// Precision and capacity in force for the completed traversal.
     options: SdfVoxelEnclosureOptions,
+    /// One proof per finest-depth cell in x-fast order.
     cells: Vec<SdfVoxelEnclosureCell>,
 }
 impl SdfVoxelEnclosureBatch {

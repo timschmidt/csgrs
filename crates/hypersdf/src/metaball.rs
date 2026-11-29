@@ -11,7 +11,9 @@ use crate::{SdfEvaluationError, SdfMetricStatus};
 /// An inverse-square source with influence `radius² / |point - center|²`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Metaball {
+    /// Position of the pole in the unnormalized influence.
     pub center: Point3,
+    /// Positive length whose square scales the influence.
     pub radius: Real,
 }
 
@@ -34,10 +36,12 @@ impl Metaball {
         }
     }
 
+    /// Exact squared Euclidean distance used to detect the pole before division.
     fn distance_squared(&self, point: &Point3) -> Real {
         point.to_vector().squared_distance(&self.center.to_vector())
     }
 
+    /// Divide the squared radius by a previously checked nonzero squared distance.
     fn influence_at_distance(&self, distance: Real) -> Result<Real, SdfEvaluationError> {
         ((&self.radius * &self.radius) / distance)
             .map_err(|source| scalar_error("metaball influence", source))
@@ -58,7 +62,9 @@ impl Metaball {
 /// count per sample, but scalar expression size, work and memory are not bounded.
 #[derive(Debug)]
 pub struct MetaballField<'a> {
+    /// Borrowed sources with strictly positive validated radii.
     balls: &'a [Metaball],
+    /// Strictly positive threshold at which the normalized level field vanishes.
     iso_value: Real,
 }
 
@@ -176,6 +182,7 @@ impl<'a> MetaballField<'a> {
     }
 }
 
+/// Validate a radius or iso threshold, preserving a strict comparison failure.
 fn require_positive(value: &Real, operation: &'static str) -> Result<(), SdfEvaluationError> {
     if decide(
         compare_reals_for_construction(value, &Real::zero()),
@@ -188,6 +195,7 @@ fn require_positive(value: &Real, operation: &'static str) -> Result<(), SdfEval
     }
 }
 
+/// Distinguish a proved pole from positive separation before evaluating influence.
 fn distance_sign(distance: &Real) -> Result<Ordering, SdfEvaluationError> {
     let sign = decide(
         compare_reals_for_construction(distance, &Real::zero()),
@@ -202,6 +210,7 @@ fn distance_sign(distance: &Real) -> Result<Ordering, SdfEvaluationError> {
     }
 }
 
+/// Attach field-operation context to the underlying arithmetic failure.
 const fn scalar_error(operation: &'static str, source: Problem) -> SdfEvaluationError {
     SdfEvaluationError::Scalar { operation, source }
 }

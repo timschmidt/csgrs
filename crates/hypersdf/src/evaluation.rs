@@ -4,7 +4,10 @@ use core::{cmp::Ordering, fmt};
 use hyperlimit::{Escalation, Point3, PredicateOutcome, RefinementNeed};
 use hyperreal::{Problem, Real};
 
-use crate::{SdfCoordinate, SdfExpr, policy::compare_reals_for_construction};
+use crate::{
+    SdfCoordinate, SdfExpr,
+    policy::{ConstructionEvidence, compare_reals_for_construction},
+};
 
 /// Why a retained scalar value could not be constructed.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,113 +80,125 @@ pub(crate) fn decide<T>(
     outcome: PredicateOutcome<T>,
     operation: &'static str,
 ) -> Result<T, SdfEvaluationError> {
-    match outcome {
-        PredicateOutcome::Decided { value, .. } => Ok(value),
-        PredicateOutcome::Unknown { needed, stage } => Err(SdfEvaluationError::Undecided {
-            operation,
-            needed,
-            stage,
-        }),
-    }
+    ConstructionEvidence::new().scalar_decision(outcome, operation)
 }
 
-/// Require a true dimension predicate and distinguish rejection from missing refinement.
-pub(crate) fn require_domain(
-    outcome: PredicateOutcome<bool>,
-    operation: &'static str,
-) -> Result<(), SdfEvaluationError> {
-    if decide(outcome, operation)? {
-        Ok(())
-    } else {
-        Err(SdfEvaluationError::InvalidDomain { operation })
+impl ConstructionEvidence {
+    /// Retain a successful scalar prerequisite or identify the operation whose
+    /// construction stopped at an undecided predicate.
+    pub(crate) fn scalar_decision<T>(
+        &mut self,
+        outcome: PredicateOutcome<T>,
+        operation: &'static str,
+    ) -> Result<T, SdfEvaluationError> {
+        self.consume(outcome)
+            .map_err(|(needed, stage)| SdfEvaluationError::Undecided {
+                operation,
+                needed,
+                stage,
+            })
     }
-}
 
-/// Choose the smaller scalar under strict policy, keeping the left operand at equality.
-pub(crate) fn choose_min(left: Real, right: Real) -> Result<Real, SdfEvaluationError> {
-    match decide(compare_reals_for_construction(&left, &right), "SDF minimum")? {
-        Ordering::Greater => Ok(right),
-        _ => Ok(left),
+    /// Keep a valid parameter decision and distinguish a proved invalid dimension
+    /// from an unresolved domain.
+    pub(crate) fn scalar_domain(
+        &mut self,
+        outcome: PredicateOutcome<bool>,
+        operation: &'static str,
+    ) -> Result<(), SdfEvaluationError> {
+        if self.scalar_decision(outcome, operation)? {
+            Ok(())
+        } else {
+            Err(SdfEvaluationError::InvalidDomain { operation })
+        }
     }
-}
 
-/// Choose the larger scalar under strict policy, keeping the left operand at equality.
-pub(crate) fn choose_max(left: Real, right: Real) -> Result<Real, SdfEvaluationError> {
-    match decide(compare_reals_for_construction(&left, &right), "SDF maximum")? {
-        Ordering::Less => Ok(right),
-        _ => Ok(left),
-    }
-}
-
-/// Evaluate the retained scalar recursively. Strict choices and failed scalar operations
-/// preserve their causes in the resulting evaluation error.
-pub(crate) fn evaluate_expr(expr: &SdfExpr, point: &Point3) -> Result<Real, SdfEvaluationError> {
-    match expr {
-        SdfExpr::Constant(value) => Ok(value.clone()),
-        SdfExpr::Coordinate(axis) => Ok(match axis {
-            SdfCoordinate::X => point.x.clone(),
-            SdfCoordinate::Y => point.y.clone(),
-            SdfCoordinate::Z => point.z.clone(),
-        }),
-        SdfExpr::Linear {
-            coefficients,
-            offset,
-        } => {
-            let x = &coefficients.0[0] * &point.x;
-            let y = &coefficients.0[1] * &point.y;
-            let z = &coefficients.0[2] * &point.z;
-            Ok(&(&(&x + &y) + &z) + offset)
-        }
-        SdfExpr::Primitive(primitive) => primitive.try_scalar_value(point),
-        SdfExpr::Union(left, right) => {
-            choose_min(evaluate_expr(left, point)?, evaluate_expr(right, point)?)
-        }
-        SdfExpr::Intersection(left, right) => {
-            choose_max(evaluate_expr(left, point)?, evaluate_expr(right, point)?)
-        }
-        SdfExpr::Add(left, right) => {
-            Ok(&evaluate_expr(left, point)? + &evaluate_expr(right, point)?)
-        }
-        SdfExpr::Sub(left, right) => {
-            Ok(&evaluate_expr(left, point)? - &evaluate_expr(right, point)?)
-        }
-        SdfExpr::Mul(left, right) => {
-            Ok(&evaluate_expr(left, point)? * &evaluate_expr(right, point)?)
-        }
-        SdfExpr::Abs(inner) => {
-            let value = evaluate_expr(inner, point)?;
-            match decide(
-                compare_reals_for_construction(&value, &Real::zero()),
-                "SDF absolute value",
-            )? {
-                Ordering::Less => Ok(-&value),
-                _ => Ok(value),
+    /// Evaluate the retained scalar recursively. Strict choices and failed scalar operations
+    /// preserve their causes in the resulting evaluation error.
+    pub(crate) fn evaluate_expr(
+        &mut self,
+        expr: &SdfExpr,
+        point: &Point3,
+    ) -> Result<Real, SdfEvaluationError> {
+        match expr {
+            SdfExpr::Constant(value) => Ok(value.clone()),
+            SdfExpr::Coordinate(axis) => Ok(match axis {
+                SdfCoordinate::X => point.x.clone(),
+                SdfCoordinate::Y => point.y.clone(),
+                SdfCoordinate::Z => point.z.clone(),
+            }),
+            SdfExpr::Linear {
+                coefficients,
+                offset,
+            } => {
+                let x = &coefficients.0[0] * &point.x;
+                let y = &coefficients.0[1] * &point.y;
+                let z = &coefficients.0[2] * &point.z;
+                Ok(&(&(&x + &y) + &z) + offset)
             }
-        }
-        SdfExpr::Sqrt(inner) => {
-            evaluate_expr(inner, point)?
-                .sqrt()
-                .map_err(|source| SdfEvaluationError::Scalar {
+            SdfExpr::Primitive(primitive) => primitive.evaluate_scalar(point, self),
+            SdfExpr::Union(left, right) => {
+                let left = self.evaluate_expr(left, point)?;
+                let right = self.evaluate_expr(right, point)?;
+                self.min_real(left, right).map_err(|(needed, stage)| {
+                    SdfEvaluationError::Undecided {
+                        operation: "SDF minimum",
+                        needed,
+                        stage,
+                    }
+                })
+            }
+            SdfExpr::Intersection(left, right) => {
+                let left = self.evaluate_expr(left, point)?;
+                let right = self.evaluate_expr(right, point)?;
+                self.max_real(left, right).map_err(|(needed, stage)| {
+                    SdfEvaluationError::Undecided {
+                        operation: "SDF maximum",
+                        needed,
+                        stage,
+                    }
+                })
+            }
+            SdfExpr::Add(left, right) => {
+                Ok(&self.evaluate_expr(left, point)? + &self.evaluate_expr(right, point)?)
+            }
+            SdfExpr::Sub(left, right) => {
+                Ok(&self.evaluate_expr(left, point)? - &self.evaluate_expr(right, point)?)
+            }
+            SdfExpr::Mul(left, right) => {
+                Ok(&self.evaluate_expr(left, point)? * &self.evaluate_expr(right, point)?)
+            }
+            SdfExpr::Abs(inner) => {
+                let value = self.evaluate_expr(inner, point)?;
+                match self.scalar_decision(
+                    compare_reals_for_construction(&value, &Real::zero()),
+                    "SDF absolute value",
+                )? {
+                    Ordering::Less => Ok(-&value),
+                    _ => Ok(value),
+                }
+            }
+            SdfExpr::Sqrt(inner) => self.evaluate_expr(inner, point)?.sqrt().map_err(|source| {
+                SdfEvaluationError::Scalar {
                     operation: "SDF square root",
                     source,
-                })
-        }
-        SdfExpr::Sin(inner) => Ok(evaluate_expr(inner, point)?.sin()),
-        SdfExpr::Cos(inner) => Ok(evaluate_expr(inner, point)?.cos()),
-        SdfExpr::Tan(inner) => {
-            evaluate_expr(inner, point)?
-                .tan()
-                .map_err(|source| SdfEvaluationError::Scalar {
+                }
+            }),
+            SdfExpr::Sin(inner) => Ok(self.evaluate_expr(inner, point)?.sin()),
+            SdfExpr::Cos(inner) => Ok(self.evaluate_expr(inner, point)?.cos()),
+            SdfExpr::Tan(inner) => self.evaluate_expr(inner, point)?.tan().map_err(|source| {
+                SdfEvaluationError::Scalar {
                     operation: "SDF tangent",
                     source,
-                })
-        }
-        SdfExpr::Complement(inner) => evaluate_expr(inner, point).map(|value| -&value),
-        SdfExpr::Offset { child, amount } => {
-            evaluate_expr(child, point).map(|value| &value - amount)
-        }
-        SdfExpr::Transform { child, transform } => {
-            evaluate_expr(child, &transform.inverse_point(point))
+                }
+            }),
+            SdfExpr::Complement(inner) => self.evaluate_expr(inner, point).map(|value| -&value),
+            SdfExpr::Offset { child, amount } => self
+                .evaluate_expr(child, point)
+                .map(|value| &value - amount),
+            SdfExpr::Transform { child, transform } => {
+                self.evaluate_expr(child, &transform.inverse_point(point))
+            }
         }
     }
 }

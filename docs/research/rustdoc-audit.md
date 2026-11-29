@@ -31156,6 +31156,43 @@ documentation builds, all-feature all-target Clippy, both downstream
 csgrs SDF targets (19 tests), the separate fuzz manifest check, workspace
 formatting and staged whitespace passed under the session waiver.
 
+## HyperSDF point evidence, grid coverage and release feature audit (29 November 2026)
+
+At `9c268c6df`, the field min(π, e) − e returned a certified zero at
+the final rational sign stage. Selecting e required strict refinement.
+The new point tests preserve that step through a public classification,
+rounded-box primitive query, active gradient and normal. Scalar and sign
+outcomes travel independently through CSG so a decisive sibling still
+classifies a point when the combined scalar is unavailable. This closes the
+successful scalar-comparison obligation recorded in the interval review
+for the implemented point and differential routes. The value-only API
+continues to return a scalar or its typed evaluation error.
+
+| Reviewed files | Evidence and limits |
+| --- | --- |
+| `crates/hypersdf/src/evaluation.rs`, `crates/hypersdf/src/policy.rs`, `crates/hypersdf/src/primitive.rs`, `crates/hypersdf/src/sdf.rs`, `crates/hypersdf/src/gradient.rs` | Reviewed strict domain/branch decisions, CSG, and consumers of successful and failed scalar construction. Comparisons execute in authored order. Point reports combine the weakest certainty and furthest successful stage for the values they publish. |
+| `crates/hypersdf/src/sampling.rs`, `crates/hypersdf/src/voxel.rs`, `crates/hypersdf/src/hypervoxel_adapter.rs` | Reviewed complete files. Preview sign buckets require a strict proof. A grid that cannot reserve its output buffer returns a typed error. Voxel classification consumes bounds and reports one at a time. Complete batches contain each address exactly once, independent of row order. |
+| `crates/hypersdf/src/metaball.rs`, `crates/hypersdf/src/enclosure/primitive.rs`, `crates/hypersdf/src/enclosure.rs`, `crates/hypersdf/src/enclosure/subdivision.rs`, `crates/hypersdf/src/hypervoxel_adapter/enclosure.rs` | Reviewed scalar admission, graph compilation and evidence stored with whole-cell, subdivision and voxel ranges. Documented the retained fields, native operations and budget boundaries. |
+| `crates/hypersdf/tests/point_evidence.rs`, `crates/hypersdf/tests/dispatch_trace.rs`, `crates/hypersdf/tests/adversarial.rs` | Four new point cases, five new sampling/voxel cases and two comparison-count cases. Eight regression tests failed on the archived base. The comparison counts match the archived implementation for a minimum (three), an offset of that minimum (two), and a two-cell voxel traversal (nine). |
+| `Cargo.toml`, `scripts/release-check.sh` | The original release configuration generated a csgrs module index without the public Bevy mesh export. Added the feature to release docs and checked the entry in the rendered module index before and after the change. |
+
+Read the 15 pending Cargo manifests in the integration ledger, including
+the root and Hypervoxel workspaces. Locked Cargo metadata confirmed the
+target source paths, required feature names and development dependency
+for each performance atlas. The per-file records identify distinct
+bench, example, publication and feature contracts. This leaves 74 incoming
+files awaiting full current-file review.
+
+Warnings-denied private Rustdoc passed for default and all HyperSDF
+features. Nightly counted **933 of 997** documented library items in the
+all-feature build. The outstanding compiler counts were 26 in dual
+contouring, 27 in gradient contouring and 11 in preview meshing. The
+expanded point harness contained four registered regression cases. The
+default and all-feature suites passed 152 and 219 tests. All-target
+all-feature Clippy, the separate fuzz manifest, workspace formatting and
+whitespace checks passed. These counts cover the stated targets and
+configurations only.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

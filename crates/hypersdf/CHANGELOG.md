@@ -4,6 +4,14 @@
 
 Initial release.
 
+- Point, gradient and normal reports retain the strict comparisons used to
+  construct their scalar operands. CSG location and scalar availability are
+  tracked independently.
+- Preview sign counts use strict predicates. Inconsistent counters that overflow
+  are rejected. Preview and voxel grids report an unrepresentable output buffer.
+- Voxel classification consumes one cell at a time. Batch completeness checks
+  every index and accepts complete batches in any row order.
+
 - Projection replay checks that a supplied point classification applies to
   the candidate and claimed metric. The report includes replay evidence.
   Self-consistency checks also verify the stored squared displacement.

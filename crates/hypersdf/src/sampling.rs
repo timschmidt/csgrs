@@ -1,20 +1,78 @@
 //! Report-bearing preview sampling adapters.
 //!
-//! Primitive-float samples are display and adapter data, not exact topology.
-//! This module makes that boundary explicit: values are lowered through
-//! `Real::to_f32_lossy`/`Real::to_f64_lossy`, reports count failed lowerings,
-//! records exact sign buckets before lowering, and keeps topology status
-//! preview-only. Approximate values can be useful views, but they do not certify
-//! combinatorial decisions.
+//! Each query attempts strict scalar construction and sign classification before
+//! projecting to a primitive float. An unresolved sign and an unavailable float
+//! are counted independently. The projected grid is for display and adapters.
 
 use core::cmp::Ordering;
-
 use hyperlimit::{Point3, PredicateOutcome};
 use hyperreal::Real;
 
 use crate::expr::SdfExpr;
-use crate::policy::compare_reals_for_final_decision;
+use crate::policy::compare_reals_for_construction;
 use crate::status::SdfMetricStatus;
+
+/// Certified or reported sign of one signed-grid sample.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SdfGridSampleSign {
+    /// The retained or sampled scalar is strictly negative.
+    Negative,
+    /// The retained or sampled scalar is exactly zero.
+    Zero,
+    /// The retained or sampled scalar is strictly positive.
+    Positive,
+    /// The sign was not available or could not be certified.
+    Unknown,
+}
+
+impl SdfGridSampleSign {
+    /// Returns whether the sign is known.
+    pub const fn is_known(self) -> bool {
+        !matches!(self, Self::Unknown)
+    }
+
+    /// Returns whether the sample lies on the reported zero level set.
+    pub const fn is_zero(self) -> bool {
+        matches!(self, Self::Zero)
+    }
+
+    /// Classify a retained scalar with strict comparison. A missing or undecided
+    /// value contributes an unknown sign to both grid replay and sampling counts.
+    pub(crate) fn from_exact(value: Option<&Real>) -> Self {
+        let Some(value) = value else {
+            return Self::Unknown;
+        };
+        match compare_reals_for_construction(value, &Real::zero()) {
+            PredicateOutcome::Decided {
+                value: Ordering::Less,
+                ..
+            } => Self::Negative,
+            PredicateOutcome::Decided {
+                value: Ordering::Equal,
+                ..
+            } => Self::Zero,
+            PredicateOutcome::Decided {
+                value: Ordering::Greater,
+                ..
+            } => Self::Positive,
+            PredicateOutcome::Unknown { .. } => Self::Unknown,
+        }
+    }
+
+    /// Read the sign of a finite preview value at its stored precision.
+    pub(crate) fn from_primitive(value: Option<f64>) -> Self {
+        let Some(value) = value.filter(|value| value.is_finite()) else {
+            return Self::Unknown;
+        };
+        if value < 0.0 {
+            Self::Negative
+        } else if value > 0.0 {
+            Self::Positive
+        } else {
+            Self::Zero
+        }
+    }
+}
 
 /// Primitive scalar precision requested from a preview sampler.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -59,7 +117,7 @@ pub struct SdfSamplingReport {
     pub topology_status: SdfSampleTopologyStatus,
     /// Number of query points.
     pub sample_count: usize,
-    /// Number of samples that could not be lowered to a finite primitive float.
+    /// Number of missing sample values after scalar construction and float conversion.
     pub non_finite_count: usize,
     /// Number of retained scalar values certified negative before lowering.
     pub negative_count: usize,
@@ -67,7 +125,7 @@ pub struct SdfSamplingReport {
     pub zero_count: usize,
     /// Number of retained scalar values certified positive before lowering.
     pub positive_count: usize,
-    /// Number of retained scalar signs that could not be certified.
+    /// Number of query points with missing scalar values or unresolved strict signs.
     pub unknown_sign_count: usize,
     /// Lowered sample records.
     pub samples: Vec<SdfPreviewSample>,
@@ -86,8 +144,15 @@ impl SdfSamplingReport {
                     .iter()
                     .filter(|sample| sample.value.is_none())
                     .count()
-            && self.negative_count + self.zero_count + self.positive_count + self.unknown_sign_count
-                == self.sample_count
+            && [
+                self.negative_count,
+                self.zero_count,
+                self.positive_count,
+                self.unknown_sign_count,
+            ]
+            .into_iter()
+            .try_fold(0_usize, usize::checked_add)
+                == Some(self.sample_count)
             && matches!(self.topology_status, SdfSampleTopologyStatus::PreviewOnly)
     }
 }
@@ -130,7 +195,10 @@ impl SdfPreviewGrid {
 
     /// Return all exact grid points in z-major, then y, then x-fast order.
     pub fn points(&self) -> Result<Vec<Point3>, SdfGridSamplingError> {
-        let mut points = Vec::with_capacity(self.point_count()?);
+        let mut points = Vec::new();
+        points
+            .try_reserve_exact(self.point_count()?)
+            .map_err(|_| SdfGridSamplingError::TooManySamples)?;
         let xs = axis_coordinates(&self.origin.x, &self.step.x, self.dimensions[0]);
         let ys = axis_coordinates(&self.origin.y, &self.step.y, self.dimensions[1]);
         let zs = axis_coordinates(&self.origin.z, &self.step.z, self.dimensions[2]);
@@ -145,6 +213,7 @@ impl SdfPreviewGrid {
     }
 }
 
+/// Generate one axis in index order, retaining exact origin and step arithmetic.
 fn axis_coordinates(origin: &Real, step: &Real, count: u32) -> Vec<Real> {
     (0..count)
         .map(|index| origin + &(step * &Real::from(index)))
@@ -156,7 +225,7 @@ fn axis_coordinates(origin: &Real, step: &Real, count: u32) -> Vec<Real> {
 pub enum SdfGridSamplingError {
     /// At least one grid dimension is zero.
     EmptyDimension,
-    /// The requested grid point count overflows host memory indexing.
+    /// The point count overflows host indexing or its point buffer cannot be reserved.
     TooManySamples,
 }
 
@@ -177,6 +246,7 @@ impl SdfGridSamplingReport {
     }
 }
 
+/// Sample in caller order, counting certified signs before lossy scalar conversion.
 pub(crate) fn sample_expr_points_preview<'a, I>(
     expr: &SdfExpr,
     points: I,
@@ -218,38 +288,32 @@ where
     }
 }
 
+/// Disjoint sign counts across query points, independent of float conversion.
 #[derive(Default)]
 struct SdfSampleSignCounts {
+    /// Strictly negative retained values.
     negative: usize,
+    /// Retained values proved equal to zero.
     zero: usize,
+    /// Strictly positive retained values.
     positive: usize,
+    /// Missing values and unresolved comparisons.
     unknown: usize,
 }
 
 impl SdfSampleSignCounts {
+    /// Accumulate the same strict sign used by exact dual-contour endpoint replay.
     fn add(&mut self, value: Option<&Real>) {
-        let Some(value) = value else {
-            self.unknown += 1;
-            return;
-        };
-        match compare_reals_for_final_decision(value, &Real::zero()) {
-            PredicateOutcome::Decided {
-                value: Ordering::Less,
-                ..
-            } => self.negative += 1,
-            PredicateOutcome::Decided {
-                value: Ordering::Equal,
-                ..
-            } => self.zero += 1,
-            PredicateOutcome::Decided {
-                value: Ordering::Greater,
-                ..
-            } => self.positive += 1,
-            PredicateOutcome::Unknown { .. } => self.unknown += 1,
+        match SdfGridSampleSign::from_exact(value) {
+            SdfGridSampleSign::Negative => self.negative += 1,
+            SdfGridSampleSign::Zero => self.zero += 1,
+            SdfGridSampleSign::Positive => self.positive += 1,
+            SdfGridSampleSign::Unknown => self.unknown += 1,
         }
     }
 }
 
+/// Sample the generated grid in x-fast order and retain its exact frame.
 pub(crate) fn sample_expr_grid_preview(
     expr: &SdfExpr,
     grid: SdfPreviewGrid,
@@ -261,14 +325,9 @@ pub(crate) fn sample_expr_grid_preview(
     Ok(SdfGridSamplingReport { grid, samples })
 }
 
+/// Return the strictly constructed scalar when available for sampling or endpoint replay.
 pub(crate) fn scalar_expr_point(expr: &SdfExpr, point: &Point3) -> Option<Real> {
-    crate::evaluation::evaluate_expr(expr, point).ok()
-}
-
-pub(crate) fn choose_min(left: Real, right: Real) -> Option<Real> {
-    crate::evaluation::choose_min(left, right).ok()
-}
-
-pub(crate) fn choose_max(left: Real, right: Real) -> Option<Real> {
-    crate::evaluation::choose_max(left, right).ok()
+    crate::policy::ConstructionEvidence::new()
+        .evaluate_expr(expr, point)
+        .ok()
 }
