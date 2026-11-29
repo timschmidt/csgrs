@@ -58,6 +58,24 @@ Rust item inventory, rendered-document checks and line-by-line semantic review.
 The [primary workspace inventory](#compiler-documentation-inventory-for-the-primary-workspace-29-november-2026)
 records the current host library counts for default and all-feature builds.
 
+### Checking private field documentation
+
+Generate a nightly JSON inventory for each selected package and feature set.
+For example, with a task-specific Cargo target directory:
+
+```sh
+cargo +nightly rustdoc --frozen -p hypercurve --lib --all-features -- \
+    -Zunstable-options --document-private-items --document-hidden-items --output-format json
+python3 scripts/check_rustdoc_fields.py "$CARGO_TARGET_DIR/doc/hypercurve.json"
+```
+
+The checker reports undocumented local struct, union and enum fields, including
+numbered tuple payloads. Repeat `--source PATH` to limit a batch to exact compiler
+span paths. The checker requires a private-items inventory and fails if a requested
+source is absent. Test the checker with `python3 scripts/test-rustdoc-fields.py`.
+Review macro expansions and configurations omitted by the supplied inventory
+separately.
+
 ## Main integration and expanded repair scope (28 November 2026)
 
 The owner has now authorized merging main and repairing implementation defects,
@@ -32206,6 +32224,82 @@ runs were smoke tests. The file inventory read 4,568 tracked paths, including
 Rustdoc checks passed. The nightly private/hidden inventory found docs on
 all 13 authored named items of the extracted module. The two additional
 named items were derived `Clone` and `Debug` methods.
+
+## Hypercurve event-node identity and Cartesian point evidence
+
+On `478274e77` two collapse reports at (1, 0) and time 1 produced two
+nodes when one report expressed the unit as sin²(e) + cos²(e). Each node
+held only one source edge. The owning graph builder now searches within the
+relevant group or graph under its caller's policy. A proved difference in
+time or position suffices for separation. If identity is undecided, the
+builder returns the corresponding ordering or wavefront blocker before
+inserting the candidate. An established match combines the transition
+evidence at the existing index (P6, P8, P19).
+
+Reviewed `crates/hypercurve/src/straight_skeleton/event_nodes.rs` and
+`crates/hypercurve/src/straight_skeleton/event_nodes/tests.rs`. The fixtures
+cover both insertion paths, repeated source edges, tiny positive differences,
+uncertain time and position, and an inconclusive comparison followed by a
+proved match. Across terminal cycles, a vertex retains its earlier incident
+edges, collapsed edges and other transition classes. Updated the graph
+consumers in `crates/hypercurve/src/straight_skeleton/line_builders.rs` and
+the split, splice, squeeze and bubble paths in
+`crates/hypercurve/src/straight_skeleton.rs`. Review of the whole parent
+module remains open.
+
+The public rectangle regression in
+`crates/hypercurve/tests/straight_skeleton_radicals.rs` also exposed a
+consumption failure. A 4 by 2 rectangle with one independently expressed
+unit coordinate produced a completed graph, but querying its ridge endpoint
+against (2, 1) returned a classification blocker. Symbolic moving-line
+normals now share the primitive line-offset kernel's certified axis and
+diagonal reductions. Both contour traversals must produce a single ridge
+from (2, 1) to (4, 1) at time 1 and retain the two collapsed source edges.
+
+Reviewed all of `crates/hypercurve/src/point.rs`,
+`crates/hypercurve/src/point/equality_tests.rs` and
+`crates/hypercurve/src/offset.rs`. Documented the shared coordinate
+allocation, process-local identity, inexpensive equality proofs, fused
+arithmetic, miter validation, signed radial scale and supporting-line
+intersection. The point fixture now consumes the trigonometric zero through
+the public geometric coincidence query as well as the cheaper equality test.
+The primitive offset methods still construct normals or radial scales at
+distance zero; preservation of existing offset provenance and validation of
+unchecked inputs belong in a separate zero-distance admission.
+
+On WASI Preview 1 the original Hypercurve unit-test build failed inside
+`wait-timeout`. Cargo's target-specific feature graph traced that dependency
+through Proptest's process timeout. `crates/hypercurve/Cargo.toml` now selects
+the in-process runner on wasm32 WASI and retains native runner defaults.
+The workspace lockfile did not change.
+
+A nightly field inventory also found nine undocumented numbered payloads in
+the two skeleton modules previously counted with compiler summary coverage.
+The two line-event payloads and seven trajectory, graph and scheduler
+payloads now explain their support, incidence or time evidence.
+`scripts/check_rustdoc_fields.py` failed on all nine before these edits and
+then passed all 195 emitted local fields in the point, primitive offset,
+skeleton parent, line-builder, event-node and three-carrier modules.
+`scripts/test-rustdoc-fields.py` covers a documented variant with an
+undocumented payload, dependency fields, missing source paths and rejection
+of a public-only report. Across the all-feature Hypercurve library, the
+same check still reports 2,744 gaps among 3,391 emitted fields. The largest
+single source is `crates/hypercurve/src/bezier_offset.rs` with 899 gaps.
+Counts describe the current configuration. Whole-file semantic review
+of 25 incoming files remains outstanding.
+
+Native default and all-feature checks each passed 48 skeleton unit tests.
+The point test filter passed 18 and 21 tests respectively. Nine public
+regressions checked the graph and its geometry. WASI Preview 1 ran all 48
+skeleton units, 17 point-filter tests, the nine public regressions and an
+in-process Proptest with 32 cases. The shared-point thread test ran natively.
+Seven benchmark cases completed one iteration. These are correctness smoke
+runs, without a timing comparison. Reviewed the complete native offset harness
+in `crates/hypercurve/tests/hypercurve_offset.rs`. Both tests passed, including
+the added center and traversal checks on concentric arcs. Focused formatting,
+warnings-denied Clippy and private Rustdoc passed. The rendered public enum
+included its generated-bisector payload description. The staged scope inventory
+read 4,572 tracked paths, including 2,984 Rust source files.
 
 ## Next work
 

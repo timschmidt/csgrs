@@ -72,9 +72,15 @@ pub(super) enum GeneralLineEvent2 {
         candidate: EdgeEventCandidate2,
     },
     /// A reflex vertex reaches the interior of a moving edge.
-    Split(SplitCandidate2),
+    Split(
+        /// Live cycle, reflex vertex, target edge and predicted contact.
+        SplitCandidate2,
+    ),
     /// Two nonadjacent reflex trajectories meet.
-    Vertex(VertexCandidate2),
+    Vertex(
+        /// Cycle and both vertex indices at their predicted collision.
+        VertexCandidate2,
+    ),
 }
 
 impl GeneralLineEvent2 {
@@ -651,7 +657,7 @@ pub(super) fn apply_independent_simultaneous_events(
     policy: &CurveContext,
 ) -> CurveResult<Result<(), StraightSkeletonBlocker2>> {
     let mut splits = Vec::new();
-    let mut vertices = Vec::new();
+    let mut vertices = Vec::<StableVertexCluster2>::new();
     let mut edges = Vec::new();
     for event in events {
         match event {
@@ -693,13 +699,18 @@ pub(super) fn apply_independent_simultaneous_events(
                         cycle.source_edges[candidate.second_vertex],
                     ),
                 ];
-                if let Some(cluster) =
-                    vertices
-                        .iter_mut()
-                        .find(|cluster: &&mut StableVertexCluster2| {
-                            cluster.point == candidate.point && cluster.time == candidate.time
-                        })
-                {
+                let locations = vertices
+                    .iter()
+                    .enumerate()
+                    .map(|(index, cluster)| (index, &cluster.point, &cluster.time));
+                let existing =
+                    match find_event_location(locations, &candidate.point, &candidate.time, policy)
+                    {
+                        Ok(index) => index,
+                        Err(blocker) => return Ok(Err(blocker)),
+                    };
+                if let Some(index) = existing {
+                    let cluster = &mut vertices[index];
                     cluster.source_pairs.extend(pairs);
                     cluster.source_pairs.sort_unstable();
                     cluster.source_pairs.dedup();
@@ -720,13 +731,14 @@ pub(super) fn apply_independent_simultaneous_events(
         .chain(vertices.iter().map(|vertex| &vertex.point))
         .collect::<Vec<_>>();
     for (index, point) in topological_points.iter().enumerate() {
-        if topological_points
+        let others = topological_points[index + 1..]
             .iter()
-            .skip(index + 1)
-            .any(|other| *other == *point)
-            || edges.iter().any(|edge| &edge.point == *point)
-        {
-            return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
+            .copied()
+            .chain(edges.iter().map(|edge| &edge.point));
+        match contains_event_point(others, point, policy) {
+            Ok(false) => {}
+            Ok(true) => return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents)),
+            Err(blocker) => return Ok(Err(blocker)),
         }
     }
 
@@ -772,8 +784,13 @@ pub(super) fn apply_independent_simultaneous_events(
                     match active_vertex_point(supports, cycle, active_index, &stable.time, policy)?
                     {
                         Ok(point) => point,
-                        Err(_) => continue,
+                        Err(StraightSkeletonBlocker2::ParallelWavefrontSupports { .. }) => continue,
+                        Err(blocker) => return Ok(Err(blocker)),
                     };
+                let left_matches = crate::segment::points_equal(&left, &stable.point, policy);
+                if left_matches == Some(false) {
+                    continue;
+                }
                 let right = match active_vertex_point(
                     supports,
                     cycle,
@@ -782,18 +799,25 @@ pub(super) fn apply_independent_simultaneous_events(
                     policy,
                 )? {
                     Ok(point) => point,
-                    Err(_) => continue,
+                    Err(StraightSkeletonBlocker2::ParallelWavefrontSupports { .. }) => continue,
+                    Err(blocker) => return Ok(Err(blocker)),
                 };
-                if left == stable.point && right == stable.point {
-                    matches.push(GeneralLineEvent2::Edge {
-                        cycle: cycle_index,
-                        candidate: EdgeEventCandidate2 {
-                            active_index,
-                            time: stable.time.clone(),
-                            point: stable.point.clone(),
-                        },
-                    });
+                match (
+                    left_matches,
+                    crate::segment::points_equal(&right, &stable.point, policy),
+                ) {
+                    (_, Some(false)) => continue,
+                    (Some(true), Some(true)) => {}
+                    _ => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
                 }
+                matches.push(GeneralLineEvent2::Edge {
+                    cycle: cycle_index,
+                    candidate: EdgeEventCandidate2 {
+                        active_index,
+                        time: stable.time.clone(),
+                        point: stable.point.clone(),
+                    },
+                });
             }
         }
         if matches.len() != 1 {
@@ -1344,18 +1368,6 @@ fn collapse_run_start(collapsed: &BTreeSet<usize>, len: usize, index: usize) -> 
     start
 }
 
-/// Record that `collapsed` also collapsed at an existing edge-event node.
-fn merge_collapsed_edge(nodes: &mut [StraightSkeletonNode2], node: usize, collapsed: usize) {
-    if let StraightSkeletonNodeKind2::EdgeEvent {
-        collapsed_source_edges,
-    } = &mut nodes[node].kind
-        && !collapsed_source_edges.contains(&collapsed)
-    {
-        collapsed_source_edges.push(collapsed);
-        collapsed_source_edges.sort_unstable();
-    }
-}
-
 /// Apply edge-only groups in descending cycle index order. Adjacent collapses share a node.
 /// Surviving vertices inherit the old or bridged start nodes; two endpoints of a terminal segment
 /// are joined by a ridge.
@@ -1395,13 +1407,17 @@ pub(super) fn apply_general_edge_events(
                 merge_collapsed_edge(nodes, node, collapsed);
                 node
             } else {
-                let node = event_node(
+                let node = match event_node(
                     nodes,
                     &mut event_nodes,
                     candidate.point.clone(),
                     time.clone(),
                     collapsed,
-                );
+                    policy,
+                ) {
+                    Ok(node) => node,
+                    Err(blocker) => return Ok(Err(blocker)),
+                };
                 run_node.insert(run, node);
                 node
             };
@@ -1550,7 +1566,19 @@ pub(super) fn finish_terminal_parallel_cycle(
                     Some(true) => {
                         let start_node = cycle.vertex_start_nodes[vertex];
                         if nodes[start_node].time != *time {
-                            return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
+                            match compare_reals(&nodes[start_node].time, time, policy) {
+                                Some(Ordering::Equal) => {}
+                                Some(_) => {
+                                    return Ok(Err(
+                                        StraightSkeletonBlocker2::DegenerateSimultaneousEvents,
+                                    ));
+                                }
+                                None => {
+                                    return Ok(Err(
+                                        StraightSkeletonBlocker2::UncertainEventOrdering,
+                                    ));
+                                }
+                            }
                         }
                         *boundary_node = Some(start_node);
                     }
@@ -1572,13 +1600,15 @@ pub(super) fn finish_terminal_parallel_cycle(
         return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
     }
 
-    let mut point_nodes = Vec::<(Point2, usize)>::new();
+    let mut point_nodes = Vec::new();
     for (vertex, point) in finite_vertices {
-        let event_node = if let Some((_, node)) = point_nodes
-            .iter()
-            .find(|(candidate, _)| candidate == &point)
+        let known = match find_event_node(nodes, point_nodes.iter().copied(), &point, time, policy)
         {
-            *node
+            Ok(found) => found,
+            Err(blocker) => return Ok(Err(blocker)),
+        };
+        let event_node = if let Some(node) = known {
+            node
         } else {
             let mut incident_source_edges = Vec::new();
             for source_edge in cycle.source_edges.iter().copied() {
@@ -1596,38 +1626,12 @@ pub(super) fn finish_terminal_parallel_cycle(
             }
             incident_source_edges.sort_unstable();
             incident_source_edges.dedup();
-            let existing = nodes
-                .iter()
-                .position(|node| node.point == point && node.time == *time);
-            let node = if let Some(existing) = existing {
-                let collapsed_source_edges = match &nodes[existing].kind {
-                    StraightSkeletonNodeKind2::EdgeEvent {
-                        collapsed_source_edges,
-                    } => collapsed_source_edges.clone(),
-                    StraightSkeletonNodeKind2::VertexEvent {
-                        collapsed_source_edges,
-                        ..
-                    } => collapsed_source_edges.clone(),
-                    _ => Vec::new(),
-                };
-                nodes[existing].kind = StraightSkeletonNodeKind2::VertexEvent {
-                    incident_source_edges,
-                    collapsed_source_edges,
-                };
-                existing
-            } else {
-                let node = nodes.len();
-                nodes.push(StraightSkeletonNode2 {
-                    point: point.clone(),
-                    time: time.clone(),
-                    kind: StraightSkeletonNodeKind2::VertexEvent {
-                        incident_source_edges,
-                        collapsed_source_edges: Vec::new(),
-                    },
-                });
-                node
+            let node = match terminal_vertex_node(nodes, point, time, incident_source_edges, policy)
+            {
+                Ok(node) => node,
+                Err(blocker) => return Ok(Err(blocker)),
             };
-            point_nodes.push((point, node));
+            point_nodes.push(node);
             node
         };
         boundary_nodes[vertex] = Some(event_node);
@@ -1840,13 +1844,24 @@ pub(super) fn build_convex_straight_skeleton(
                 merge_collapsed_edge(&mut nodes, node, collapsed);
                 node
             } else {
-                let node = event_node(
+                let node = match event_node(
                     &mut nodes,
                     &mut event_nodes,
                     candidate.point.clone(),
                     minimum_time.clone(),
                     collapsed,
-                );
+                    policy,
+                ) {
+                    Ok(node) => node,
+                    Err(blocker) => {
+                        return Ok(Err((
+                            StraightSkeletonStage2::EventScheduling,
+                            blocker,
+                            event_count,
+                            simultaneous_event_count,
+                        )));
+                    }
+                };
                 run_node.insert(run_start, node);
                 node
             };
@@ -1930,17 +1945,24 @@ pub(super) fn build_convex_straight_skeleton(
                 }
             };
             let point = trajectory.point_at(&current_time);
-            let Some(node) = event_nodes
-                .iter()
-                .copied()
-                .find(|node| nodes[*node].point == point)
-            else {
-                return Ok(Err((
-                    StraightSkeletonStage2::EventScheduling,
-                    StraightSkeletonBlocker2::UncertainWavefrontRelation,
-                    event_count,
-                    simultaneous_event_count,
-                )));
+            let node = match find_event_node(
+                &nodes,
+                event_nodes.iter().copied(),
+                &point,
+                &current_time,
+                policy,
+            )
+            .and_then(|node| node.ok_or(StraightSkeletonBlocker2::InvalidSplitTopology))
+            {
+                Ok(node) => node,
+                Err(blocker) => {
+                    return Ok(Err((
+                        StraightSkeletonStage2::EventScheduling,
+                        blocker,
+                        event_count,
+                        simultaneous_event_count,
+                    )));
+                }
             };
             next_pair_start.insert(pair, node);
         }

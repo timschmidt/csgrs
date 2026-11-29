@@ -1,21 +1,27 @@
+//! Exact displacement, orientation, and collapse of native line and circle parallels.
+
 mod support;
 use hypercurve::{
     CircularArc2, Classification, LineSeg2, Point2, PredicatePolicy, Real, Segment2,
     UncertaintyReason,
 };
 
+/// Lift an integer coordinate or distance without rounding.
 fn s(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a rational fixture value with nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (s(numerator) / s(denominator)).unwrap()
 }
 
+/// Build a Cartesian fixture point at an integer lattice position.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(s(x), s(y))
 }
 
+/// Require a line with both endpoints in the expected traversal order.
 fn assert_line(segment: &Segment2, start: Point2, end: Point2) {
     let Segment2::Line(line) = segment else {
         panic!("expected a line segment");
@@ -24,6 +30,7 @@ fn assert_line(segment: &Segment2, start: Point2, end: Point2) {
     assert_eq!(line.end(), &end);
 }
 
+/// Check the 3–4–5 unit normal and concentric offsets of both semicircle orientations.
 #[test]
 fn native_line_and_arc_parallel_primitives_are_exact() {
     let policy = PredicatePolicy::STRICT;
@@ -50,6 +57,8 @@ fn native_line_and_arc_parallel_primitives_are_exact() {
     assert_eq!(inward.start(), &Point2::new(q(1, 2), s(0)));
     assert_eq!(inward.end(), &Point2::new(q(3, 2), s(0)));
     assert_eq!(inward.radius_squared(), q(1, 4));
+    assert_eq!(inward.center(), counter_clockwise.center());
+    assert!(!inward.is_clockwise());
 
     let clockwise = CircularArc2::from_bulge(p(0, 0), p(2, 0), s(-1)).unwrap();
     let Classification::Decided(outward) =
@@ -60,8 +69,11 @@ fn native_line_and_arc_parallel_primitives_are_exact() {
     assert_eq!(outward.start(), &p(-1, 0));
     assert_eq!(outward.end(), &p(3, 0));
     assert_eq!(outward.radius_squared(), s(4));
+    assert_eq!(outward.center(), clockwise.center());
+    assert!(outward.is_clockwise());
 }
 
+/// Collapsing and crossing the radius both exceed the admitted primitive arc domain.
 #[test]
 fn primitive_arc_reports_radius_collapse_boundary() {
     let arc = CircularArc2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap();

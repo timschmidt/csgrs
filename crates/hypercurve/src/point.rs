@@ -13,13 +13,19 @@ use std::{fmt, sync::Arc};
 /// and use [`coincides_with`](crate::CurvePoint2::coincides_with) for a fallible
 /// geometric comparison.
 #[derive(Clone)]
-pub struct Point2(Arc<Point2Data>);
+pub struct Point2(
+    /// Immutable coordinate allocation shared by clones and retained curve endpoints.
+    Arc<Point2Data>,
+);
 
+/// Cartesian data kept alive by every handle to this point.
 struct Point2Data {
+    /// Horizontal followed by vertical coordinate in the same frame.
     coordinates: [Real; 2],
 }
 
 impl fmt::Debug for Point2 {
+    /// Display both exact coordinates under their Cartesian axis names.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Point2")
@@ -30,7 +36,9 @@ impl fmt::Debug for Point2 {
 }
 
 impl PartialEq for Point2 {
+    /// Accept shared storage or coordinatewise scalar proofs in both axes.
     fn eq(&self, other: &Self) -> bool {
+        /// Consult immediate equality and then the known zero status of the difference.
         fn coordinate_eq(left: &Real, right: &Real) -> bool {
             left.immediate_equality(right)
                 .unwrap_or_else(|| (left - right).zero_status() == ZeroKnowledge::Zero)
@@ -52,6 +60,7 @@ impl Point2 {
         }))
     }
 
+    /// Whether both handles retain the same live allocation.
     #[inline]
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
@@ -78,6 +87,8 @@ impl Point2 {
         &self.0.coordinates[1]
     }
 
+    /// Address of the live coordinate allocation. Clones share this process-local key,
+    /// and the allocator may reuse it after the final handle is dropped.
     pub(crate) fn identity(&self) -> u64 {
         Arc::as_ptr(&self.0) as usize as u64
     }
@@ -87,7 +98,8 @@ impl Point2 {
         (self.x() - other.x(), self.y() - other.y())
     }
 
-    /// Returns squared Euclidean distance to another point.
+    /// Return the sum of squared coordinate differences. Exact-rational deltas
+    /// use the rational product sum directly; other deltas retain their scalar expressions.
     pub fn distance_squared(&self, other: &Self) -> Real {
         let (dx, dy) = self.delta_from(other);
         if dx.exact_rational_ref().is_some() && dy.exact_rational_ref().is_some() {
@@ -99,18 +111,19 @@ impl Point2 {
         Real::signed_product_sum([true; 2], [[&dx, &dx], [&dy, &dy]])
     }
 
+    /// Oriented determinant of the two position vectors relative to the origin.
     pub(crate) fn cross_product(&self, other: &Self) -> Real {
         Real::diff_of_products(self.x(), other.y(), self.y(), other.x())
     }
 
-    /// Linearly interpolates between two points.
+    /// Evaluate `(1 − t) self + t other`. Parameters outside the unit interval extrapolate.
     pub fn lerp(&self, other: &Self, t: Real) -> Self {
         let one_minus_t = Real::one() - &t;
         self.lerp_with_weights(other, &one_minus_t, &t)
     }
 
     /// Interpolates with caller-provided affine weights that are shared by one
-    /// de Casteljau level or triangle.
+    /// de Casteljau level or triangle. The caller supplies complementary weights.
     pub(crate) fn lerp_with_weights(&self, other: &Self, one_minus_t: &Real, t: &Real) -> Self {
         Self::new(
             (self.x() * one_minus_t) + (other.x() * t),
@@ -133,11 +146,13 @@ impl Point2 {
     }
 }
 
+/// Storage, ownership and arithmetic contracts for Cartesian point handles.
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::mem::size_of;
 
+    /// Cloning retains both coordinates and their allocation identity.
     #[test]
     fn clones_share_exact_coordinate_storage_and_identity() {
         let point = Point2::from_values(3_i8, -5_i8);
@@ -149,18 +164,22 @@ mod tests {
         assert_eq!(point.y(), clone.y());
     }
 
+    /// A shared point can move between threads and be borrowed concurrently.
     #[test]
     fn point_handle_remains_send_and_sync() {
+        /// Compile only for a type satisfying both thread-safety bounds.
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<Point2>();
     }
 
+    /// The handle fits in one word and its payload contains exactly two scalars.
     #[test]
     fn point_storage_preserves_one_word_handle_layout() {
         assert_eq!(size_of::<Point2>(), size_of::<usize>());
         assert_eq!(size_of::<Point2Data>(), 2 * size_of::<Real>());
     }
 
+    /// A clone keeps its allocation alive after the original handle is dropped.
     #[test]
     fn cloned_point_outlives_its_original_owner() {
         let clone = {
@@ -170,6 +189,7 @@ mod tests {
         assert_eq!(clone, Point2::from_values(7_i8, -9_i8));
     }
 
+    /// Compare the fused squared distance with the expanded rational and radical expressions.
     #[test]
     fn distance_squared_fuses_exact_deltas_and_preserves_symbolic_expression() {
         let exact_start = Point2::new(r!(-7 / 3), r!(5 / 2));
@@ -190,6 +210,7 @@ mod tests {
         );
     }
 
+    /// Compare exact rational and radical determinants with the expanded products.
     #[test]
     fn cross_product_fuses_exact_coordinates_and_preserves_symbolic_expression() {
         let exact_left = Point2::from_values(-7, 5);

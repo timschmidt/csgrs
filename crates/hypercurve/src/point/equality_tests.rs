@@ -1,3 +1,5 @@
+//! Positive Cartesian equality proofs across scales, caches and threads.
+
 use super::Point2;
 use hyperreal::{Real, ZeroKnowledge};
 use std::sync::{
@@ -5,6 +7,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// Return a rational, named-symbolic or compound-symbolic translation for the fixture.
 fn origin(kind: usize) -> [Real; 2] {
     match kind {
         0 => [Real::zero(), Real::zero()],
@@ -17,6 +20,7 @@ fn origin(kind: usize) -> [Real; 2] {
     }
 }
 
+/// Translate a pair of integer offsets and apply the same nonzero scale to both axes.
 fn translated(origin: &[Real; 2], scale: &Real, x: i32, y: i32) -> Point2 {
     Point2::new(
         (&origin[0] + Real::from(x)) * scale,
@@ -24,12 +28,14 @@ fn translated(origin: &[Real; 2], scale: &Real, x: i32, y: i32) -> Point2 {
     )
 }
 
+/// Warm certified interval caches for both coordinates at the given binary precision.
 fn prepare(point: &Point2, precision: i32) {
     for coordinate in [point.x(), point.y()] {
         assert!(coordinate.certified_rational_interval(precision).is_some());
     }
 }
 
+/// Use injectivity of a common translation and nonzero scale as an integer equality oracle.
 #[test]
 fn point_equality_matches_integer_oracle_before_and_after_preparation() {
     for kind in 0..3 {
@@ -63,6 +69,7 @@ fn point_equality_matches_integer_oracle_before_and_after_preparation() {
     }
 }
 
+/// Tiny positive displacements stay separate even with overlapping coordinate enclosures.
 #[test]
 fn overlapping_cached_enclosures_do_not_merge_tiny_separations() {
     let epsilon: Real = "1e-40".parse().unwrap();
@@ -92,6 +99,7 @@ fn overlapping_cached_enclosures_do_not_merge_tiny_separations() {
     }
 }
 
+/// The inexpensive equality check stays inconclusive for a trigonometric zero after cache warming.
 #[test]
 fn unresolved_equality_remains_inconclusive_with_warm_enclosures() {
     let sine = Real::e().sin();
@@ -100,6 +108,8 @@ fn unresolved_equality_remains_inconclusive_with_warm_enclosures() {
     assert_eq!(unresolved_zero.zero_status(), ZeroKnowledge::Unknown);
     let left = pt!(0, 0);
     let right = Point2::new(unresolved_zero, Real::zero());
+    let exact = crate::CurvePoint2::from(left.clone());
+    assert!(exact.coincides_with(&right.clone().into()).unwrap());
     for precision in [-8, -128, -16, -96] {
         assert_ne!(left, right);
         prepare(&right, precision);
@@ -107,6 +117,7 @@ fn unresolved_equality_remains_inconclusive_with_warm_enclosures() {
     }
 }
 
+/// An active abort signal stops refinement while shared identity and exact separation remain stable.
 #[test]
 fn aborted_cached_operands_keep_exact_equality_behavior() {
     let mut coordinate = origin(2)[0].clone();
@@ -124,6 +135,7 @@ fn aborted_cached_operands_keep_exact_equality_behavior() {
     assert_ne!(left, right);
 }
 
+/// Concurrent refinements preserve the same equal and distinct integer-offset decisions.
 #[test]
 fn shared_point_comparisons_are_stable_across_threads() {
     let origin = origin(2);

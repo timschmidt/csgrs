@@ -435,3 +435,77 @@ fn fully_simultaneous_collapses_stay_trees() {
         assert_tree(ring);
     }
 }
+
+/// A translated four-by-two rectangle collapses at time one onto the segment
+/// from (2, 1) to (4, 1). One corner represents its unit translation independently.
+#[test]
+fn equivalent_rectangle_coordinates_keep_one_terminal_ridge() {
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    let one = &sine * &sine + &cosine * &cosine;
+    assert_ne!(one, Real::one());
+    let corners = [
+        Point2::new(one, Real::zero()),
+        Point2::from_values(5, 0),
+        Point2::from_values(5, 2),
+        Point2::from_values(1, 2),
+    ];
+    for corners in [
+        corners.clone(),
+        [
+            corners[3].clone(),
+            corners[2].clone(),
+            corners[1].clone(),
+            corners[0].clone(),
+        ],
+    ] {
+        let contour = Contour2::try_new(
+            (0..4)
+                .map(|i| {
+                    Segment2::Line(
+                        LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 4].clone())
+                            .unwrap(),
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+        let graph = skeleton(&contour);
+        assert_eq!(graph.nodes().len(), 6);
+        assert_eq!(graph.arcs().len(), 5);
+        let ridges: Vec<_> = graph
+            .arcs()
+            .iter()
+            .filter(|arc| {
+                matches!(
+                    arc.kind(),
+                    hypercurve::StraightSkeletonArcKind2::TerminalRidge
+                )
+            })
+            .collect();
+        assert_eq!(ridges.len(), 1);
+        let ridge = ridges[0];
+        let ends = [ridge.start_node(), ridge.end_node()].map(|index| &graph.nodes()[index]);
+        for (x, source_edge) in [(2, 3), (4, 1)] {
+            let expected = hypercurve::CurvePoint2::from(Point2::from_values(x, 1));
+            let node = ends
+                .iter()
+                .find(|node| {
+                    expected
+                        .coincides_with(&node.point().clone().into())
+                        .unwrap()
+                })
+                .unwrap();
+            assert_eq!(
+                (node.time() - Real::one()).exact_rational_normal_form(),
+                Some(hyperreal::Rational::zero())
+            );
+            assert_eq!(
+                node.kind(),
+                &StraightSkeletonNodeKind2::EdgeEvent {
+                    collapsed_source_edges: vec![source_edge]
+                }
+            );
+        }
+    }
+}

@@ -15,6 +15,9 @@
 //! Aurenhammer. Adjacent supports are eliminated into exact implicit linear,
 //! elliptic, hyperbolic, or parabolic vertex paths before event scheduling.
 
+mod event_nodes;
+use event_nodes::*;
+
 mod line_builders;
 use line_builders::*;
 
@@ -171,7 +174,10 @@ pub enum StraightSkeletonTrajectoryGeometry2 {
         constant: Real,
     },
     /// Nonlinear conic section.
-    Conic(StraightSkeletonImplicitConic2),
+    Conic(
+        /// Coefficients of the spatial locus before selecting the finite trajectory.
+        StraightSkeletonImplicitConic2,
+    ),
 }
 
 /// Exact source evidence and geometry for one initial wavefront vertex path.
@@ -639,7 +645,7 @@ fn collapsed_support_node_kind(
 }
 
 /// Flatten nested event groups at one node. Merge collapse lists and retain a single copy
-/// of each other distinct transition.
+/// of each other distinct transition. Vertex contacts accumulate incident and collapsed edges.
 fn append_cluster_node_kind(
     events: &mut Vec<StraightSkeletonNodeKind2>,
     kind: StraightSkeletonNodeKind2,
@@ -657,6 +663,25 @@ fn append_cluster_node_kind(
     {
         collapsed.extend(collapsed_support_provenance(&events[index]).unwrap());
         events[index] = collapsed_support_node_kind(collapsed);
+        return;
+    }
+    if let StraightSkeletonNodeKind2::VertexEvent {
+        incident_source_edges,
+        collapsed_source_edges,
+    } = &kind
+        && let Some(StraightSkeletonNodeKind2::VertexEvent {
+            incident_source_edges: incident,
+            collapsed_source_edges: collapsed,
+        }) = events
+            .iter_mut()
+            .find(|event| matches!(event, StraightSkeletonNodeKind2::VertexEvent { .. }))
+    {
+        incident.extend(incident_source_edges);
+        incident.sort_unstable();
+        incident.dedup();
+        collapsed.extend(collapsed_source_edges);
+        collapsed.sort_unstable();
+        collapsed.dedup();
         return;
     }
     if !events.contains(&kind) {
@@ -762,26 +787,6 @@ fn replace_source_collapse_with_bubble(
     true
 }
 
-/// Reuse a node if point and time equality are established by their representations and
-/// merge its transition evidence. Otherwise append the event and return its graph index.
-fn recorded_shape_preserving_event_node(
-    nodes: &mut Vec<StraightSkeletonNode2>,
-    point: Point2,
-    time: Real,
-    kind: StraightSkeletonNodeKind2,
-) -> Result<usize, StraightSkeletonBlocker2> {
-    if let Some(index) = nodes
-        .iter()
-        .position(|node| node.point == point && node.time == time)
-    {
-        merge_straight_skeleton_node_kind(&mut nodes[index].kind, kind)?;
-        return Ok(index);
-    }
-    let index = nodes.len();
-    nodes.push(StraightSkeletonNode2 { point, time, kind });
-    Ok(index)
-}
-
 /// Provenance payload for a bisector incident to event-generated support.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StraightSkeletonGeneratedBisector2 {
@@ -814,7 +819,10 @@ pub enum StraightSkeletonArcKind2 {
         right_source_edge: usize,
     },
     /// Trace of a vertex incident to at least one event-generated support.
-    GeneratedVertexBisector(Box<StraightSkeletonGeneratedBisector2>),
+    GeneratedVertexBisector(
+        /// Provenance of both supports incident to the moving junction.
+        Box<StraightSkeletonGeneratedBisector2>,
+    ),
     /// Segment joining simultaneous terminal contacts along a collapsed wavefront.
     TerminalRidge,
 }
@@ -853,7 +861,10 @@ pub enum StraightSkeletonArcGeometry2 {
     /// A closed line segment whose endpoints are the referenced graph nodes.
     LineSegment,
     /// A finite conic branch selected by its endpoint nodes and time coordinate.
-    ConicBranch(Box<StraightSkeletonConicBranch2>),
+    ConicBranch(
+        /// Implicit support and optional affine time for the branch between the two graph nodes.
+        Box<StraightSkeletonConicBranch2>,
+    ),
 }
 
 /// Indexed exact straight-skeleton graph arc.
@@ -1010,6 +1021,30 @@ struct MovingSupport2 {
     constant: Real,
 }
 
+/// Construct the inward unit normal and its time-zero support constant. For
+/// symbolic deltas, reuse the line-offset kernel's certified axis and diagonal
+/// reductions before introducing a square root. Original endpoints stay on the source.
+fn moving_line_equation(
+    line: &crate::LineSeg2,
+    orientation: RealSign,
+) -> CurveResult<(Real, Real, Real)> {
+    let (dx, dy) = line.delta();
+    let (raw_x, raw_y) = match orientation {
+        RealSign::Positive => (-dy, dx),
+        RealSign::Negative => (dy, -dx),
+        RealSign::Zero => unreachable!("a line wavefront has nonzero orientation"),
+    };
+    let (normal_x, normal_y) =
+        if raw_x.exact_rational_ref().is_some() && raw_y.exact_rational_ref().is_some() {
+            let length = (&raw_x * &raw_x + &raw_y * &raw_y).sqrt()?;
+            ((raw_x / &length)?, (raw_y / length)?)
+        } else {
+            crate::offset::unit_direction_for_delta(&raw_x, &raw_y)?
+        };
+    let constant = &normal_x * line.start().x() + &normal_y * line.start().y();
+    Ok((normal_x, normal_y, constant))
+}
+
 /// Normalize each edge of a nondegenerate oriented ring and anchor its inward
 /// normal at the source start. Exact square-root and division failures propagate.
 fn moving_line_supports(
@@ -1018,16 +1053,7 @@ fn moving_line_supports(
 ) -> CurveResult<Vec<MovingSupport2>> {
     let mut supports = Vec::with_capacity(lines.len());
     for (source_edge, line) in lines.iter().enumerate() {
-        let (dx, dy) = line.delta();
-        let length = (&dx * &dx + &dy * &dy).sqrt()?;
-        let (raw_normal_x, raw_normal_y) = match orientation {
-            RealSign::Positive => (-dy, dx),
-            RealSign::Negative => (dy, -dx),
-            RealSign::Zero => unreachable!("a line wavefront has nonzero orientation"),
-        };
-        let normal_x = (raw_normal_x / &length)?;
-        let normal_y = (raw_normal_y / length)?;
-        let constant = &normal_x * line.start().x() + &normal_y * line.start().y();
+        let (normal_x, normal_y, constant) = moving_line_equation(line, orientation)?;
         supports.push(MovingSupport2 {
             source_edge,
             normal_x,
@@ -1181,11 +1207,20 @@ struct RecordedSpliceEvent2 {
 #[derive(Clone, Debug)]
 enum RecordedTopologyEvent2 {
     /// A reflex junction hits a nonincident edge.
-    Split(RecordedSplitEvent2),
+    Split(
+        /// Incident support pair, target support and selected contact.
+        RecordedSplitEvent2,
+    ),
     /// Two nonadjacent finite edges touch in their interiors.
-    Squeeze(RecordedSqueezeEvent2),
+    Squeeze(
+        /// Both support indices and their finite-edge tangency.
+        RecordedSqueezeEvent2,
+    ),
     /// An adjacent support pair gives rise to a new circular support.
-    Splice(RecordedSpliceEvent2),
+    Splice(
+        /// Incident supports and the space-time origin of the generated circle.
+        RecordedSpliceEvent2,
+    ),
 }
 
 impl RecordedTopologyEvent2 {
@@ -2668,20 +2703,28 @@ impl Contour2 {
         Ok(Some(match result {
             Ok((mut skeleton, mut event_count, mut simultaneous_event_count)) => {
                 if let Some(reduction) = bubble_reduction {
-                    let matching_nodes = skeleton
-                        .nodes
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, node)| {
-                            (node.point == reduction.point
-                                && node.time == reduction.time
-                                && node_kind_contains_source_collapse(
-                                    &node.kind,
-                                    reduction.source_edge,
-                                ))
-                            .then_some(index)
-                        })
-                        .collect::<Vec<_>>();
+                    let mut matching_nodes = Vec::new();
+                    for (index, node) in skeleton.nodes.iter().enumerate().filter(|(_, node)| {
+                        node_kind_contains_source_collapse(&node.kind, reduction.source_edge)
+                    }) {
+                        match same_event_location(
+                            &node.point,
+                            &node.time,
+                            &reduction.point,
+                            &reduction.time,
+                            policy,
+                        ) {
+                            Ok(true) => matching_nodes.push(index),
+                            Ok(false) => {}
+                            Err(blocker) => {
+                                return Ok(Some(blocked_shape_preserving_evidence(
+                                    self.segments().len(),
+                                    StraightSkeletonStage2::WavefrontPreparation,
+                                    blocker,
+                                )));
+                            }
+                        }
+                    }
                     let [bubble_node] = matching_nodes.as_slice() else {
                         return Ok(Some(blocked_shape_preserving_evidence(
                             self.segments().len(),
@@ -3533,10 +3576,19 @@ fn certified_single_bubble_reduction(
                 match compare_reals(&time, &bubble.time, policy) {
                     Some(Ordering::Less) => return Ok(Ok(None)),
                     Some(Ordering::Equal) => {
-                        if point == bubble.point {
-                            continue;
+                        match crate::segment::points_equal(&point, &bubble.point, policy) {
+                            Some(true) => continue,
+                            Some(false) => {
+                                return Ok(Err(
+                                    StraightSkeletonBlocker2::DegenerateSimultaneousEvents,
+                                ));
+                            }
+                            None => {
+                                return Ok(Err(
+                                    StraightSkeletonBlocker2::UncertainWavefrontRelation,
+                                ));
+                            }
                         }
-                        return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
                     }
                     Some(Ordering::Greater) => {}
                     None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
@@ -3793,13 +3845,24 @@ fn build_convex_shape_preserving_straight_skeleton(
             let collapsed = active[index];
             let next = active[(index + 1) % active.len()];
             removed.insert(collapsed);
-            let node = event_node(
+            let node = match event_node(
                 &mut nodes,
                 &mut event_nodes,
                 candidate.point.clone(),
                 minimum_time.clone(),
                 collapsed,
-            );
+                policy,
+            ) {
+                Ok(node) => node,
+                Err(blocker) => {
+                    return Ok(Err((
+                        StraightSkeletonStage2::EventScheduling,
+                        blocker,
+                        event_count,
+                        simultaneous_event_count,
+                    )));
+                }
+            };
             event_node_by_support.insert(collapsed, node);
             for pair in [(previous, collapsed), (collapsed, next)] {
                 let Some(start_node) = old_pair_start.get(&pair).copied() else {
@@ -4152,6 +4215,7 @@ fn materialize_recorded_splice_topology_transition_with_kind(
         event.point.clone(),
         event.time.clone(),
         kind,
+        policy,
     ) {
         Ok(node) => node,
         Err(blocker) => return Ok(Err(blocker)),
@@ -4445,6 +4509,7 @@ fn materialize_recorded_shape_preserving_split_transition(
         event.point.clone(),
         event.time.clone(),
         kind,
+        policy,
     ) {
         Ok(node) => node,
         Err(blocker) => return Ok(Err(blocker)),
@@ -4645,6 +4710,7 @@ fn materialize_recorded_shape_preserving_squeeze_transition(
             first: support_records[event.first_support].provenance.clone(),
             second: support_records[event.second_support].provenance.clone(),
         },
+        policy,
     ) {
         Ok(node) => node,
         Err(blocker) => return Ok(Err(blocker)),
@@ -4974,6 +5040,7 @@ fn recorded_support_event_node(
     time: Real,
     collapsed_support: usize,
     support_records: &[ShapePreservingSupportRecord2],
+    policy: &CurveContext,
 ) -> Result<usize, StraightSkeletonBlocker2> {
     let provenance = support_records[collapsed_support].provenance.clone();
     let kind = match provenance {
@@ -4986,7 +5053,7 @@ fn recorded_support_event_node(
             collapsed_supports: vec![provenance],
         },
     };
-    let index = recorded_shape_preserving_event_node(nodes, point, time, kind)?;
+    let index = recorded_shape_preserving_event_node(nodes, point, time, kind, policy)?;
     if !event_nodes.contains(&index) {
         event_nodes.push(index);
     }
@@ -5157,6 +5224,7 @@ fn trim_shape_preserving_coincident_line_overlaps(
                 time.clone(),
                 *support,
                 support_records,
+                policy,
             ) {
                 Ok(node) => node,
                 Err(blocker) => return Ok(Err(blocker)),
@@ -5275,6 +5343,7 @@ fn apply_shape_preserving_edge_collapses(
             candidate.time.clone(),
             collapsed,
             support_records,
+            policy,
         ) {
             Ok(node) => node,
             Err(blocker) => return Ok(Err(blocker)),
@@ -5603,26 +5672,31 @@ fn apply_independent_shape_preserving_events(
         .map(RecordedTopologyEvent2::support_set)
         .collect::<Vec<_>>();
     for first in 0..topology.len() {
-        for second in (first + 1)..topology.len() {
-            if topology[first].point() == topology[second].point()
-                && !topology_supports[first].is_disjoint(&topology_supports[second])
-            {
-                return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
-            }
-        }
-        for edge in &stable_edges {
-            let edge_supports = [
-                edge.previous_support,
-                edge.collapsed_support,
-                edge.next_support,
-            ];
-            if topology[first].point() == &edge.point
-                && edge_supports
-                    .iter()
-                    .any(|support| topology_supports[first].contains(support))
-            {
-                return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
-            }
+        let shared_topology = topology[first + 1..]
+            .iter()
+            .zip(&topology_supports[first + 1..])
+            .filter(|(_, supports)| !topology_supports[first].is_disjoint(supports))
+            .map(|(event, _)| event.point());
+        let shared_edges = stable_edges
+            .iter()
+            .filter(|edge| {
+                [
+                    edge.previous_support,
+                    edge.collapsed_support,
+                    edge.next_support,
+                ]
+                .iter()
+                .any(|support| topology_supports[first].contains(support))
+            })
+            .map(|edge| &edge.point);
+        match contains_event_point(
+            shared_topology.chain(shared_edges),
+            topology[first].point(),
+            policy,
+        ) {
+            Ok(false) => {}
+            Ok(true) => return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents)),
+            Err(blocker) => return Ok(Err(blocker)),
         }
     }
 
@@ -5996,6 +6070,7 @@ fn complete_shape_preserving_edge_cycles(
                         terminal.0.clone(),
                         first,
                         support_records,
+                        policy,
                     ) {
                         Ok(node) => node,
                         Err(blocker) => return Ok(Err(blocker)),
@@ -6007,6 +6082,7 @@ fn complete_shape_preserving_edge_cycles(
                         terminal.0.clone(),
                         second,
                         support_records,
+                        policy,
                     ) {
                         return Ok(Err(blocker));
                     }
@@ -7395,13 +7471,19 @@ fn next_shape_preserving_cycle_split_before_or_at(
                                 earliest.push(candidate);
                             }
                             Some(Ordering::Equal) => {
-                                if !earliest.iter().any(|existing| {
-                                    existing.left_support == candidate.left_support
-                                        && existing.right_support == candidate.right_support
-                                        && existing.hit_support == candidate.hit_support
-                                        && existing.point == candidate.point
-                                }) {
-                                    earliest.push(candidate);
+                                let same_supports = earliest
+                                    .iter()
+                                    .filter(|existing| {
+                                        existing.left_support == candidate.left_support
+                                            && existing.right_support == candidate.right_support
+                                            && existing.hit_support == candidate.hit_support
+                                    })
+                                    .map(|existing| &existing.point);
+                                match contains_event_point(same_supports, &candidate.point, policy)
+                                {
+                                    Ok(false) => earliest.push(candidate),
+                                    Ok(true) => {}
+                                    Err(blocker) => return Ok(Err(blocker)),
                                 }
                             }
                             Some(Ordering::Greater) => {}
@@ -7495,12 +7577,17 @@ fn next_shape_preserving_cycle_splice_before_or_at(
                         earliest.push(candidate);
                     }
                     Some(Ordering::Equal) => {
-                        if !earliest.iter().any(|existing| {
-                            existing.left_support == candidate.left_support
-                                && existing.right_support == candidate.right_support
-                                && existing.point == candidate.point
-                        }) {
-                            earliest.push(candidate);
+                        let same_supports = earliest
+                            .iter()
+                            .filter(|existing| {
+                                existing.left_support == candidate.left_support
+                                    && existing.right_support == candidate.right_support
+                            })
+                            .map(|existing| &existing.point);
+                        match contains_event_point(same_supports, &candidate.point, policy) {
+                            Ok(false) => earliest.push(candidate),
+                            Ok(true) => {}
+                            Err(blocker) => return Ok(Err(blocker)),
                         }
                     }
                     Some(Ordering::Greater) => {}
@@ -7586,12 +7673,22 @@ fn next_shape_preserving_cycle_squeeze_before_or_at(
                                     earliest.push(candidate);
                                 }
                                 Some(Ordering::Equal) => {
-                                    if !earliest.iter().any(|existing| {
-                                        existing.first_support == candidate.first_support
-                                            && existing.second_support == candidate.second_support
-                                            && existing.point == candidate.point
-                                    }) {
-                                        earliest.push(candidate);
+                                    let same_supports = earliest
+                                        .iter()
+                                        .filter(|existing| {
+                                            existing.first_support == candidate.first_support
+                                                && existing.second_support
+                                                    == candidate.second_support
+                                        })
+                                        .map(|existing| &existing.point);
+                                    match contains_event_point(
+                                        same_supports,
+                                        &candidate.point,
+                                        policy,
+                                    ) {
+                                        Ok(false) => earliest.push(candidate),
+                                        Ok(true) => {}
+                                        Err(blocker) => return Ok(Err(blocker)),
                                     }
                                 }
                                 Some(Ordering::Greater) => {}
@@ -7680,16 +7777,7 @@ fn shape_preserving_support(
 ) -> CurveResult<ShapePreservingSupport2> {
     match segment {
         Segment2::Line(line) => {
-            let (dx, dy) = line.delta();
-            let length = (&dx * &dx + &dy * &dy).sqrt()?;
-            let (raw_normal_x, raw_normal_y) = match orientation {
-                RealSign::Positive => (-dy, dx),
-                RealSign::Negative => (dy, -dx),
-                RealSign::Zero => unreachable!(),
-            };
-            let normal_x = (raw_normal_x / &length)?;
-            let normal_y = (raw_normal_y / length)?;
-            let constant = &normal_x * line.start().x() + &normal_y * line.start().y();
+            let (normal_x, normal_y, constant) = moving_line_equation(line, orientation)?;
             Ok(ShapePreservingSupport2::Line {
                 normal_x,
                 normal_y,
@@ -8013,7 +8101,10 @@ fn circle_cone_time_section(
 /// Solution set of one affine coordinate equation for a collision time.
 enum CollisionCoordinate {
     /// Unique solution before filtering against the current wavefront time.
-    Time(Real),
+    Time(
+        /// Absolute time satisfying the coordinate equation.
+        Real,
+    ),
     /// Both coefficients vanish and every time satisfies the equation.
     Coincident,
     /// Zero relative velocity with proved nonzero initial separation.
@@ -8039,42 +8130,6 @@ fn solve_collision_coordinate(
         },
         None => Ok(CollisionCoordinate::Uncertain),
     }
-}
-
-/// Find an equal space-time point among this group’s event nodes and add the collapsed
-/// source index once. Create a new edge-event node when no match is established.
-fn event_node(
-    nodes: &mut Vec<StraightSkeletonNode2>,
-    event_nodes: &mut Vec<usize>,
-    point: Point2,
-    time: Real,
-    collapsed_source_edge: usize,
-) -> usize {
-    if let Some(index) = event_nodes
-        .iter()
-        .copied()
-        .find(|index| nodes[*index].point == point && nodes[*index].time == time)
-    {
-        if let StraightSkeletonNodeKind2::EdgeEvent {
-            collapsed_source_edges,
-        } = &mut nodes[index].kind
-            && !collapsed_source_edges.contains(&collapsed_source_edge)
-        {
-            collapsed_source_edges.push(collapsed_source_edge);
-            collapsed_source_edges.sort_unstable();
-        }
-        return index;
-    }
-    let index = nodes.len();
-    nodes.push(StraightSkeletonNode2 {
-        point,
-        time,
-        kind: StraightSkeletonNodeKind2::EdgeEvent {
-            collapsed_source_edges: vec![collapsed_source_edge],
-        },
-    });
-    event_nodes.push(index);
-    index
 }
 
 /// Record a linear arc between different nodes unless the unordered node pair already

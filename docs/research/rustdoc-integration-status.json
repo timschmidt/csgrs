@@ -142,25 +142,25 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "full-current-file-review-pending",
       "merged_sha256": "fb2fbc86bb501b45005963151bbceda43267df04f0fa9772e9731be2dfeb004a",
-      "generated_scope": "The three-carrier space-time solver is reviewed in straight_skeleton/support_events.rs. Checked its scheduling callers and the circle lifetime and branch filters. The remainder of the parent still needs whole-file review, including graph-node identity across different coordinate representations."
+      "generated_scope": "The three-carrier space-time solver and event-node identity are reviewed in straight_skeleton/support_events.rs and straight_skeleton/event_nodes.rs. Reviewed graph reuse, terminal source incidence, simultaneous-event grouping, bubble lookup, moving line equations, and public regression consumers. Other sections of the parent still require whole-file review."
     },
     {
       "path": "crates/hypercurve/src/straight_skeleton/line_builders.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "1f1a82a0507523fd3bd0891279e523758cfbd7d5c1b8682cc6f0a83dd3101c9d",
-      "review_base_revision": "abc8278ab",
-      "reviewed_sha256": "8891039e479085dcd7d0100d9853ef2b88542285d6ef37593fed82a7a5f647d1",
-      "generated_scope": "All 72 private-library items documented. Reviewed the revised edge, split and vertex collision consumers and the parallel-trajectory, stationary and nonfuture collision witnesses in addition to the earlier terminal pairing fixtures. Rechecked the shared parallel-line coefficient test, including lazy sign queries for vertex trajectories. The all-feature test configuration counted 73/73."
+      "review_base_revision": "478274e77",
+      "reviewed_sha256": "d6340303a847466d33fc383fc5ad37cb2ec49493c1743c3778533ecee6d5072c",
+      "generated_scope": "All 72 private-library items documented. Reviewed the revised edge, split and vertex collision consumers and the parallel-trajectory, stationary and nonfuture collision witnesses in addition to the earlier terminal pairing fixtures. Rechecked the shared parallel-line coefficient test, including lazy sign queries for vertex trajectories. The all-feature test configuration counted 73/73. Reviewed subsequent changes to terminal nodes, independent contact grouping, edge relocation and inherited vertex lookup under the caller policy. Private-items JSON exposed two additional tuple payloads that the earlier item count missed. Both now describe the indexed event data."
     },
     {
       "path": "crates/hypercurve/tests/straight_skeleton_radicals.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "265dff40bd0143a94bd365e6178cc66e5832fc5fc5bc987afb55c11e38f5b1bb",
-      "review_base_revision": "408a76709",
-      "reviewed_sha256": "79f6e5c9bf9f18a340b8bcbbfba55326b0af455df5c0fe032e936673baa60651",
-      "generated_scope": "All authored fixtures, including the new spline and weighted cubic traversal cases, the square helper and the nested graph component lookup reviewed. Standalone private inventory 7/7. Expanded harness contains eight tests."
+      "review_base_revision": "478274e77",
+      "reviewed_sha256": "580118731ddc8dfce28a8e0f1bdaa8e14e80e7e7f7a89440b9154553e626d38c",
+      "generated_scope": "All authored fixtures, including the new spline and weighted cubic traversal cases, the square helper and the nested graph component lookup reviewed. Standalone private inventory 7/7. Expanded harness contains eight tests. The ninth test checks both traversals of a translated rectangle with independently represented unit coordinates. It requires certified completion, exact ridge endpoint queries, terminal times and source indices."
     },
     {
       "path": "crates/hyperdrc/Cargo.toml",

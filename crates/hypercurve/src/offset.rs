@@ -20,9 +20,14 @@ pub enum OffsetCornerStyle2 {
     Bevel,
     /// Meet exact tangent supports when the dimensionless miter ratio does not
     /// exceed `limit`; otherwise fall back deterministically to [`Self::Bevel`].
-    Miter { limit: Real },
+    Miter {
+        /// Largest permitted ratio of miter length to offset distance, including equality.
+        limit: Real,
+    },
 }
 
+/// Admit all round and bevel joins and nonnegative miter limits. A negative
+/// limit is invalid and an unresolved sign preserves predicate uncertainty.
 pub(crate) fn validate_offset_corner_style(
     style: &OffsetCornerStyle2,
     policy: &CurveContext,
@@ -53,10 +58,9 @@ impl LineSeg2 {
     /// Returns the constant-distance segment on this segment's left side.
     ///
     /// The offset direction is the normalized left normal `(-dy, dx) / length`.
-    /// This is the primitive line-profile case used by profile offset
-    /// algorithms; higher-level curve-string offsetting must still add joins,
-    /// trim self-intersections, and rebuild topology. See profile-offset construction, for the line/arc
-    /// primitive plus trim-and-join framing used by many CAD offset pipelines.
+    /// A negative distance translates right. The result retains directed offset
+    /// provenance for subsequent parallel operations. Normalization and segment
+    /// construction can fail. Region operations handle joins and trimming.
     pub fn offset_left(&self, distance: Real) -> CurveResult<Self> {
         let (dx, dy) = self.delta();
         let (unit_x, unit_y) = unit_direction_for_delta(&dx, &dy)?;
@@ -74,6 +78,8 @@ impl LineSeg2 {
 }
 
 impl CircularArc2 {
+    /// Ratio of the signed target radius to the source radius. Rotation direction
+    /// determines the sign of the distance term; the caller classifies the ratio.
     pub(crate) fn left_offset_radius_scale(&self, distance: &Real) -> CurveResult<Real> {
         let radius = self.radius_squared().sqrt()?;
         if self.is_clockwise() {
@@ -141,10 +147,9 @@ impl CircularArc2 {
 impl Segment2 {
     /// Returns this segment's left-side primitive offset.
     ///
-    /// Lines always produce a translated line. Arcs produce a concentric arc
-    /// when the requested distance leaves a positive radius; radius collapse or
-    /// reversal is reported as uncertainty instead of fabricating degenerate
-    /// topology.
+    /// A line uses the directed normal translation. An arc uses a concentric
+    /// circle when its radius scale is positive. Collapse or reversal returns
+    /// an unsupported blocker, and an undecided scale sign blocks the predicate.
     pub fn offset_left(&self, distance: Real) -> crate::ExactCurveResult<Self> {
         self.offset_left_with_policy(distance, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -173,6 +178,7 @@ impl Segment2 {
     }
 }
 
+/// Map the displacement from the fixed center to `scale` times that displacement.
 pub(crate) fn scale_from_center(point: &Point2, center: &Point2, scale: &Real) -> Point2 {
     let radius = point.delta_from(center);
     Point2::new(
@@ -181,7 +187,10 @@ pub(crate) fn scale_from_center(point: &Point2, center: &Point2, scale: &Real) -
     )
 }
 
-fn unit_direction_for_delta(dx: &Real, dy: &Real) -> CurveResult<(Real, Real)> {
+/// Normalize a nonzero Cartesian displacement. Strict sign proofs can select an
+/// axis or diagonal direction before the general squared-length construction.
+/// Failure to prove a specialization falls through to exact square root and division.
+pub(crate) fn unit_direction_for_delta(dx: &Real, dy: &Real) -> CurveResult<(Real, Real)> {
     let policy = CurveContext::STRICT;
     let dx_sign = real_sign(dx, &policy);
     let dy_sign = real_sign(dy, &policy);
@@ -220,6 +229,9 @@ fn unit_direction_for_delta(dx: &Real, dy: &Real) -> CurveResult<(Real, Real)> {
     Ok(((dx / &length)?, (dy / &length)?))
 }
 
+/// Intersect the infinite supporting lines. A zero determinant gives no unique
+/// point, including coincident supports. An unresolved determinant preserves
+/// uncertainty; the resulting parameters need not be inside either segment.
 pub(crate) fn line_support_intersection(
     previous: &LineSeg2,
     next: &LineSeg2,
@@ -241,6 +253,7 @@ pub(crate) fn line_support_intersection(
     }
 }
 
+/// Signed determinant of two planar displacements.
 fn cross(ax: &Real, ay: &Real, bx: &Real, by: &Real) -> Real {
     (ax * by) - (ay * bx)
 }
