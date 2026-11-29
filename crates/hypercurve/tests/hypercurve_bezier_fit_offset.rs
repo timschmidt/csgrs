@@ -1184,6 +1184,40 @@ fn rational_parallel_subcurve_preserves_parameter_map_and_chain_derivative() {
     }
 }
 
+/// Proved exterior parameters and reversed bounds are invalid subdivision
+/// inputs. Preserve the endpoint boundary outcome for a zero-width split.
+#[test]
+fn parallel_subdivision_reports_proved_invalid_parameters() {
+    use hypercurve::{CurveFamily2, CurveOperation2, ExactCurveError};
+    let curve = QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0))
+        .parallel_left(r(1))
+        .unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for outside in [q(-1, 4), q(5, 4)] {
+            assert_eq!(
+                crate::support::under_value(&policy, || curve.split_at_exact(&outside))
+                    .unwrap_err(),
+                ExactCurveError::Invalid {
+                    operation: CurveOperation2::Subdivision,
+                    family: Some(CurveFamily2::AnalyticParallel),
+                    cause: CurveError::InvalidBezierParameter
+                }
+            );
+        }
+        for (start, end) in [(q(-1, 4), r(1)), (r(0), q(5, 4)), (q(3, 4), q(1, 4))] {
+            assert_eq!(
+                crate::support::under_value(&policy, || curve.subcurve_between_exact(&start, &end))
+                    .unwrap_err(),
+                ExactCurveError::Invalid {
+                    operation: CurveOperation2::Subdivision,
+                    family: Some(CurveFamily2::AnalyticParallel),
+                    cause: CurveError::InvalidCurveRange
+                }
+            );
+        }
+    }
+}
+
 #[test]
 fn exact_parallel_conservative_bounds_cover_both_offset_sides() {
     let source =
@@ -1405,6 +1439,98 @@ fn verifier_rejects_candidate_outside_requested_parallel_tube() {
     ));
 }
 
+/// The tolerance needs a positive sign proof. Preserve an unresolved sign in STRICT and
+/// the specific invalid-option error for proved nonpositive bounds or a zero depth.
+#[test]
+fn verification_options_distinguish_undecided_and_invalid_bounds() {
+    use hypercurve::{CurveOperation2, ExactCurveError, UncertaintyReason};
+    let unresolved = support::terminally_unresolved_zero();
+    let error = support::under_value(&PredicatePolicy::STRICT, || {
+        BezierParallelVerificationOptions::try_new(unresolved.clone(), 1)
+    })
+    .unwrap_err();
+    assert_eq!(error.operation(), CurveOperation2::Construction);
+    assert!(
+        matches!(&error, ExactCurveError::Blocked(blocker)
+        if blocker.reason() == UncertaintyReason::RealSign),
+        "{error:?}"
+    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (bound, depth) in [(r(0), 1), (r(-1), 1), (unresolved.clone(), 0)] {
+            assert_eq!(
+                support::under_value(&policy, || BezierParallelVerificationOptions::try_new(
+                    bound, depth
+                ))
+                .unwrap_err(),
+                ExactCurveError::Invalid {
+                    operation: CurveOperation2::Construction,
+                    family: None,
+                    cause: CurveError::InvalidBezierOffsetOptions,
+                }
+            );
+        }
+    }
+}
+
+/// At zero offset the source needs no normal, even at a reversal or on an
+/// entirely stationary span. A different candidate still needs an error proof.
+#[test]
+fn zero_offset_verifies_stationary_polynomials_without_a_normal() {
+    let turning = QuadraticBezier2::new(p(0, 0), p(1, 0), p(0, 0));
+    let constant = CubicBezier2::new(p(2, 3), p(2, 3), p(2, 3), p(2, 3));
+    let translated = QuadraticBezier2::new(p(0, 1), p(1, 1), p(0, 1));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        crate::support::under_value(&policy, || {
+            let options = BezierParallelVerificationOptions::try_new(q(1, 2), 2)?;
+            let parallel = turning.parallel_left(r(0)).unwrap();
+            let certificate =
+                parallel.verify_polynomial_candidate(turning.clone().into(), &options)?;
+            assert_eq!(certificate.leaf_count(), 1);
+            assert_eq!(certificate.maximum_depth(), 0);
+            let at_limit = QuadraticBezier2::new(
+                Point2::new(r(0), q(1, 2)),
+                Point2::new(r(1), q(1, 2)),
+                Point2::new(r(0), q(1, 2)),
+            );
+            assert_eq!(
+                parallel
+                    .verify_polynomial_candidate(at_limit.into(), &options)?
+                    .leaf_count(),
+                1
+            );
+            assert!(matches!(
+                parallel.verify_polynomial_candidate(translated.clone().into(), &options),
+                Err(hypercurve::ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == hypercurve::UncertaintyReason::Unsupported
+            ));
+            // Equal curves of different degrees must admit the same certificate.
+            let point = QuadraticBezier2::new(p(2, 3), p(2, 3), p(2, 3));
+            let certificate = constant
+                .parallel_left(r(0))
+                .unwrap()
+                .verify_polynomial_candidate(point.into(), &options)?;
+            assert_eq!(certificate.leaf_count(), 1);
+            for (path, original) in [
+                (
+                    turning.approximate_parallel_blend2d_certified(r(0), &options)?,
+                    turning.clone().into(),
+                ),
+                (
+                    constant.approximate_parallel_blend2d_certified(r(0), &options)?,
+                    constant.clone().into(),
+                ),
+            ] {
+                assert_eq!(path.spans().len(), 1);
+                let span = &path.spans()[0];
+                assert_eq!((span.source_start(), span.source_end()), (&r(0), &r(1)));
+                assert_eq!(span.approximation().curve(), &original);
+            }
+            Ok::<_, hypercurve::ExactCurveError>(())
+        })
+        .unwrap();
+    }
+}
+
 #[test]
 fn verifier_refuses_source_with_undefined_normal() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 0), p(0, 0));
@@ -1426,6 +1552,44 @@ fn verifier_refuses_source_with_undefined_normal() {
         .unwrap(),
         Classification::Uncertain(hypercurve::UncertaintyReason::Boundary)
     ));
+}
+
+/// An already exhausted work scope takes precedence over fitting another
+/// polynomial candidate. Dropping the scope leaves both source curves usable.
+#[test]
+fn adaptive_polynomial_offsets_propagate_shared_work_exhaustion() {
+    use hypercurve::{
+        ExactCurveError, UncertaintyReason, WorkBudget, WorkKind, evaluate_with_budget,
+    };
+    let quadratic = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0));
+    let cubic = CubicBezier2::new(p(0, 0), p(1, 0), p(2, 0), p(3, 0));
+    let options = BezierParallelVerificationOptions::try_new(q(1, 10), 1).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let denied = evaluate_with_budget(policy, WorkBudget::ZERO, || {
+            hypersolve::work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+            for result in [
+                quadratic.approximate_parallel_blend2d_certified(r(1), &options),
+                cubic.approximate_parallel_blend2d_certified(r(1), &options),
+                cubic.approximate_parallel_blend2d_certified(r(0), &options),
+            ] {
+                let Err(ExactCurveError::Blocked(blocker)) = result else {
+                    panic!("expected an exhausted offset, got {result:?}");
+                };
+                assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
+            }
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert!(
+            crate::support::under_value(&policy, || quadratic
+                .approximate_parallel_blend2d_certified(r(1), &options))
+            .is_ok()
+        );
+        assert!(
+            crate::support::under_value(&policy, || cubic
+                .approximate_parallel_blend2d_certified(r(1), &options))
+            .is_ok()
+        );
+    }
 }
 
 #[test]

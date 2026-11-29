@@ -70,6 +70,13 @@ jobs:
       - name: Run strict Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
+      - name: Check private Rustdoc links
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --locked --no-deps --no-default-features --document-private-items
+          cargo doc --locked --no-deps --all-features --document-private-items
+
       - name: Run bounded test suite
         # Exact algebraic tests can each retain large certified elimination
         # structures. Explicitly ignored manual certification stress cases

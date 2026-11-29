@@ -2,7 +2,7 @@
 //!
 //! Higher-order booleans need an arrangement graph before they can emit
 //! concrete regions. This module is a deliberately small, testable traversal
-//! substrate for the fragments produced by [`BezierSplitMaterialization2`]: it
+//! substrate for the fragments produced by [`crate::bezier_split::BezierSplitMaterialization2`]: it
 //! connects materialized Bezier/conic fragments by exact endpoint equality,
 //! follows branch-free chains, and can optionally resolve simple branch
 //! vertices by exact tangent angle order. A retained traversal variant also
@@ -139,7 +139,7 @@ impl BezierArrangementGraph2 {
     /// (or when a represented coordinate has an exact point witness matching
     /// a native point). At a branch vertex it compares outgoing tangents with
     /// either the native exact cross/dot predicate or
-    /// [`crate::compare_algebraic_tangent_turn_from_base`].
+    /// the sign of the cross and dot products of algebraic tangents.
     ///
     /// The method deliberately does not materialize concrete Bezier regions
     /// from algebraic fragments. It only proves traversal order over retained

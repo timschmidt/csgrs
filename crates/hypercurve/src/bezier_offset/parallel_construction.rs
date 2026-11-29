@@ -9,9 +9,13 @@ use crate::curve::{
 /// Exact rational parallel certified from a homogeneous Pythagorean hodograph.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedPythagoreanHodographOffset2 {
+    /// Homogeneous Bézier net materialized for the signed offset on the unit source chart.
     pub(in crate::bezier_offset) curve: RationalBezier2,
+    /// Root-free polynomial square root of H·H, oriented positively on the original unit chart.
     pub(in crate::bezier_offset) speed_polynomial: Arc<BezierParameterPolynomial>,
+    /// Degree of the original Bernstein net before materializing the parallel.
     pub(in crate::bezier_offset) source_degree: usize,
+    /// Signed displacement along the unit left normal of the source.
     pub(in crate::bezier_offset) distance: Real,
 }
 
@@ -22,20 +26,28 @@ pub struct CertifiedPythagoreanHodographOffset2 {
 /// and may retrace or extend beyond that finite witness segment.
 #[derive(Debug)]
 pub(crate) struct BezierParallelRationalComponent2 {
+    /// Parameterized rational support to be consumed on the selected regular range.
     pub(in crate::bezier_offset) curve: RationalBezier2,
+    /// Optional segment supplying the infinite supporting line for incidence predicates.
     pub(in crate::bezier_offset) support_line: Option<LineSeg2>,
+    /// Selected source domain for this orientation of the normal.
     pub(in crate::bezier_offset) regular_range: CurveParameterRange2,
 }
 
 impl BezierParallelRationalComponent2 {
+    /// Borrow the rational support. The caller must apply the selected range when clipping
+    /// contacts.
     pub(crate) const fn curve(&self) -> &RationalBezier2 {
         &self.curve
     }
 
+    /// Borrow the optional line witness without restricting the rational image to its finite
+    /// endpoints.
     pub(crate) const fn support_line(&self) -> Option<&LineSeg2> {
         self.support_line.as_ref()
     }
 
+    /// Borrow the range on which this component and its normal sheet were selected.
     pub(crate) const fn regular_range(&self) -> &CurveParameterRange2 {
         &self.regular_range
     }
@@ -143,10 +155,18 @@ impl CertifiedPythagoreanHodographOffset2 {
 /// Exact singularity evidence for a retained Bezier parallel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierParallelSingularityAnalysis2 {
+    /// Closed finite source range on which poles were excluded and roots classified.
     pub(in crate::bezier_offset) range: CurveParameterRange2,
+    /// Isolated roots of the source tangent numerator’s squared norm on the range.
     pub(in crate::bezier_offset) source_singularities: Vec<BezierParameter2>,
+    /// Roots on the selected normal sheet where a regular source gives a stationary parallel.
     pub(in crate::bezier_offset) parallel_cusps: Vec<BezierParameter2>,
+    /// Degree of H·H after polynomial normalization. For rational sources the physical squared
+    /// speed also has a denominator W⁴.
     pub(in crate::bezier_offset) source_speed_squared_degree: usize,
+    /// Degree of the nonzero squared cusp equation, including degree zero. Absent for zero
+    /// distance and for a certified cusp-free opposite sheet when the squared equation vanishes
+    /// identically.
     pub(in crate::bezier_offset) parallel_cusp_polynomial_degree: Option<usize>,
 }
 
@@ -239,12 +259,13 @@ impl BezierParallelSingularityAnalysis2 {
         self.parallel_cusps.is_empty()
     }
 
-    /// Returns the degree of the exact source speed-squared polynomial.
+    /// Returns the degree of the squared tangent numerator, H·H.
     pub const fn source_speed_squared_degree(&self) -> usize {
         self.source_speed_squared_degree
     }
 
-    /// Returns the degree of the squared parallel-cusp polynomial when nonconstant.
+    /// Returns the degree of the nonzero squared cusp equation when retained.
+    /// A nonzero constant equation has degree zero.
     pub const fn parallel_cusp_polynomial_degree(&self) -> Option<usize> {
         self.parallel_cusp_polynomial_degree
     }
@@ -260,8 +281,8 @@ impl BezierParallelSingularityAnalysis2 {
 /// degree-six polynomial introduced by squaring.  The linear/quadratic formula
 /// is itself the exact construction certificate; it does not ask a generic
 /// scalar equality predicate to rediscover cancellation in nested radicals.
-/// If its degree, discriminant sign, or exact range membership is unresolved,
-/// the caller retains the complete algebraic isolator.
+/// An unresolved coefficient or discriminant sign declines this shortcut.
+/// The caller admits candidate parameters to its selected range.
 pub(super) fn exact_quadratic_parallel_cusp_candidates(
     speed_squared: &[Real],
     signed_curvature_term: &[Real],
@@ -489,7 +510,8 @@ impl QuadraticBezier2 {
         self.blend2d_offset_left_candidate_with_policy(-distance, policy)
     }
 
-    /// Adaptively constructs and certifies a connected Blend2D quadratic parallel path.
+    /// Construct and verify Blend2D quadratic spans on the source interval.
+    /// A certified zero distance returns the original quadratic in one span.
     pub fn approximate_parallel_blend2d_certified(
         &self,
         distance: Real,
@@ -523,6 +545,18 @@ impl QuadraticBezier2 {
         options: &BezierParallelVerificationOptions,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CertifiedBezierParallelPath2>> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
+        if crate::classify::is_zero(&distance, &CurveContext::STRICT) == Some(true) {
+            return Ok(CertifiedBezierParallelPath2::from_unchanged_source(
+                self.clone().into(),
+                distance,
+                options,
+            ));
+        }
         let analysis = decided!(
             self.parallel_left(distance.clone())?
                 .singularity_analysis_with_policy(&CurveParameterRange2::unit(), policy)?,
@@ -599,7 +633,9 @@ impl CubicBezier2 {
         })
     }
 
-    /// Adaptively reduces, offsets, and certifies this cubic through Blend2D quadratics.
+    /// Fit and verify an endpoint-tangent cubic first, then try Blend2D
+    /// quadratic candidates on the original cubic’s halves if needed.
+    /// A certified zero distance returns the source cubic in one span.
     pub fn approximate_parallel_blend2d_certified(
         &self,
         distance: Real,
@@ -633,6 +669,18 @@ impl CubicBezier2 {
         options: &BezierParallelVerificationOptions,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CertifiedBezierParallelPath2>> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted,
+            ));
+        }
+        if crate::classify::is_zero(&distance, &CurveContext::STRICT) == Some(true) {
+            return Ok(CertifiedBezierParallelPath2::from_unchanged_source(
+                self.clone().into(),
+                distance,
+                options,
+            ));
+        }
         let analysis = decided!(
             self.parallel_left(distance.clone())?
                 .singularity_analysis_with_policy(&CurveParameterRange2::unit(), policy)?,
@@ -921,6 +969,8 @@ impl CurvePath2 {
     }
 }
 
+/// Attach the exact-image receipt for a complete authored segment, with zero displacement error
+/// and no verifier leaves.
 fn exact_parallel_fidelity(curve: Curve2, source: &Arc<ParallelFidelitySource2>) -> Curve2 {
     curve.with_parallel_fidelity(ParallelFidelityReceipt2 {
         source: Arc::clone(source),
@@ -933,6 +983,9 @@ fn exact_parallel_fidelity(curve: Curve2, source: &Arc<ParallelFidelitySource2>)
     })
 }
 
+/// Append an exact PH component only after ruling out source singularities and parallel cusps
+/// on the unit interval. Return a boundary, unsupported or undecided classification when that
+/// proof fails.
 pub(super) fn append_exact_rational_parallel(
     parallel: BezierParallel2,
     policy: &CurveContext,
@@ -961,6 +1014,9 @@ pub(super) fn append_exact_rational_parallel(
     }
 }
 
+/// Try exact PH materialization on a regular cusp-free chart first. Otherwise call the fitter
+/// and attach its source intervals, bounds and leaf counts. Return true for an exact component
+/// and false for verified fitted spans.
 pub(super) fn append_polynomial_parallel<F>(
     parallel: BezierParallel2,
     approximate: F,
@@ -1013,6 +1069,8 @@ where
     Ok(Classification::Decided(false))
 }
 
+/// Require definite endpoint equality under STRICT for each adjacent pair. Empty and singleton
+/// slices have no junctions to test.
 pub(super) fn parallel_curves_are_connected(curves: &[Curve2]) -> bool {
     curves.windows(2).all(|pair| {
         pair[0]
@@ -1022,10 +1080,14 @@ pub(super) fn parallel_curves_are_connected(curves: &[Curve2]) -> bool {
     })
 }
 
+/// Attribute a per-element construction error to the offset operation and the original curve
+/// family.
 pub(super) fn parallel_path_error(source: &Curve2, cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(CurveOperation2::Offset, source.family(), cause)
 }
 
+/// Convert each coordinate of the Bernstein controls to ascending monomial coefficients,
+/// preserving the common parameter. Propagate conversion errors.
 pub(super) fn polynomial_control_power_basis(
     controls: &[&Point2],
 ) -> CurveResult<(Vec<Real>, Vec<Real>)> {
@@ -1035,26 +1097,31 @@ pub(super) fn polynomial_control_power_basis(
     ))
 }
 
+/// Admit an interior split. A proved exterior parameter is invalid, either endpoint
+/// is a boundary, and an unresolved comparison leaves the split undecided.
 pub(super) fn strict_interior_unit_parameter(
     parameter: &Real,
     policy: &CurveContext,
-) -> Classification<()> {
-    if in_closed_unit_interval(parameter, policy) != Some(true) {
-        return Classification::Uncertain(UncertaintyReason::Ordering);
+) -> CurveResult<Classification<()>> {
+    match in_closed_unit_interval(parameter, policy) {
+        Some(true) => {}
+        Some(false) => return Err(CurveError::InvalidBezierParameter),
+        None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
     }
-    match (
-        compare_reals(parameter, &Real::zero(), policy),
-        compare_reals(parameter, &Real::one(), policy),
-    ) {
-        (Some(std::cmp::Ordering::Greater), Some(std::cmp::Ordering::Less)) => {
-            Classification::Decided(())
-        }
-        (Some(std::cmp::Ordering::Equal), _) | (_, Some(std::cmp::Ordering::Equal)) => {
-            Classification::Uncertain(UncertaintyReason::Boundary)
-        }
-        (Some(_), Some(_)) => Classification::Uncertain(UncertaintyReason::Ordering),
-        _ => Classification::Uncertain(UncertaintyReason::Ordering),
-    }
+    Ok(
+        match (
+            compare_reals(parameter, &Real::zero(), policy),
+            compare_reals(parameter, &Real::one(), policy),
+        ) {
+            (Some(std::cmp::Ordering::Greater), Some(std::cmp::Ordering::Less)) => {
+                Classification::Decided(())
+            }
+            (Some(std::cmp::Ordering::Equal), _) | (_, Some(std::cmp::Ordering::Equal)) => {
+                Classification::Uncertain(UncertaintyReason::Boundary)
+            }
+            _ => Classification::Uncertain(UncertaintyReason::Ordering),
+        },
+    )
 }
 
 /// The first nonzero Taylor coefficient determines the exact local sign.
@@ -1103,6 +1170,8 @@ pub(super) fn parallel_derivative_scale_from_curvature_sign(
     }
 }
 
+/// Form Hₓ² + Hᵧ² from the polynomial tangent numerator. For rational sources this is squared
+/// speed multiplied by W⁴.
 pub(super) fn parallel_speed_squared_polynomial(
     differential: &BezierParallelDifferential2,
 ) -> Vec<Real> {
@@ -1112,6 +1181,8 @@ pub(super) fn parallel_speed_squared_polynomial(
     )
 }
 
+/// Form d W² (H′ₓ Hᵧ − H′ᵧ Hₓ), taking W = 1 for polynomial sources. Its sign selects the
+/// normal sheet of the squared cusp equation.
 pub(super) fn parallel_signed_curvature_polynomial(
     differential: &BezierParallelDifferential2,
     weight: Option<&[Real]>,
@@ -1128,6 +1199,8 @@ pub(super) fn parallel_signed_curvature_polynomial(
     polynomial_scale(&curvature_cross, distance)
 }
 
+/// Differentiate (X/W,Y/W) and return the two numerators over W². A zero of W still requires
+/// separate domain admission.
 pub(super) fn rational_parametric_tangent_numerator(
     curve: &RationalParametricCurve2,
 ) -> [Vec<Real>; 2] {
@@ -1144,6 +1217,9 @@ pub(super) fn rational_parametric_tangent_numerator(
     ]
 }
 
+/// Remove a nonconstant exact polynomial GCD only when division succeeds in both coordinates.
+/// Preserve the original pair otherwise. Callers retain responsibility for the original
+/// denominator guards.
 pub(super) fn reduce_exact_rational_parameter_map(
     numerator: Vec<Real>,
     denominator: Vec<Real>,
@@ -1161,6 +1237,9 @@ pub(super) fn reduce_exact_rational_parameter_map(
     (numerator, denominator)
 }
 
+/// For an algebraic source parameter, select unit-range roots of yD − N in that fiber. The
+/// outer None declines scalar parameters. A decided inner None excludes any unit-range image. A
+/// degenerate fiber or ambiguous multiplicity gives uncertainty.
 pub(super) fn selected_rational_parameter_image(
     numerator: &[Real],
     denominator: &[Real],
@@ -1204,14 +1283,22 @@ pub(super) fn selected_rational_parameter_image(
     ))
 }
 
+/// Private accumulation for a single adaptive polynomial construction. A failed child can leave
+/// tentative spans here. The public path is assembled only after every child succeeds.
 #[derive(Default)]
 pub(super) struct ParallelPathConstructionTrace {
+    /// Verified candidates in increasing original source-parameter order.
     pub(in crate::bezier_offset) spans: Vec<CertifiedBezierParallelSpan2>,
+    /// Deepest visited generation cell, independently of verifier depth.
     pub(in crate::bezier_offset) maximum_depth: usize,
+    /// Sum of the successful per-candidate leaf counts in spans.
     pub(in crate::bezier_offset) verification_leaf_count: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Verify the Blend2D candidate on this source cell. If the fit cannot be certified, bisect the
+/// source and its original parameter interval, visiting the left child first. A depth cutoff
+/// leaves the path unpublished.
 pub(super) fn construct_quadratic_parallel_spans(
     source: QuadraticBezier2,
     source_start: Real,
@@ -1242,6 +1329,11 @@ pub(super) fn construct_quadratic_parallel_spans(
             });
             return Ok(Classification::Decided(()));
         }
+    }
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
     }
     if depth >= options.max_depth {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
@@ -1275,6 +1367,9 @@ pub(super) fn construct_quadratic_parallel_spans(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Try a verified endpoint-tangent cubic before reducing to two quadratic candidates. Pass each
+/// original cubic half to the verifier so reduction error remains part of the measured
+/// displacement.
 pub(super) fn construct_cubic_parallel_spans(
     source: CubicBezier2,
     source_start: Real,
@@ -1312,6 +1407,11 @@ pub(super) fn construct_cubic_parallel_spans(
             return Ok(Classification::Decided(()));
         }
     }
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     if depth >= options.max_depth {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     }
@@ -1347,6 +1447,8 @@ pub(super) fn construct_cubic_parallel_spans(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Fit the reduced quadratic on this half but certify the candidate against the original
+/// cubic’s parallel. Fall back to another cubic construction step if depth permits.
 pub(super) fn construct_cubic_reduced_half(
     source: CubicBezier2,
     reduced: QuadraticBezier2,
@@ -1385,6 +1487,11 @@ pub(super) fn construct_cubic_reduced_half(
             });
             return Ok(Classification::Decided(()));
         }
+    }
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
     }
     if depth >= options.max_depth {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
@@ -1485,6 +1592,8 @@ pub(super) fn certify_ph_speed_on_range(
     Ok(Classification::Decided(Some(Arc::new(speed_polynomial))))
 }
 
+/// Normalize ascending coefficients under the supplied policy. Represent the invalid zero
+/// polynomial by a decided None and propagate undecided normalization and other errors.
 pub(super) fn polynomial_from_coefficients(
     coefficients: Vec<Real>,
     policy: &CurveContext,

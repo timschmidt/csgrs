@@ -30489,6 +30489,91 @@ CARGO_TARGET_DIR=/tmp/csgrs-coverage-all cargo +nightly doc --locked --offline \
   --workspace --lib --no-deps --document-private-items --all-features
 ```
 
+## Hypercurve polynomial parallel verification and replay (29 November 2026)
+
+On top of `5b6fb790d`, Hypercurve owns the same-parameter approximation
+certificate and propagation of its evidence. The native graph reader consumes
+the certificate by rechecking its construction. The affected contracts cover
+source identity, invalid and undecided outcomes, policy certainty, finite
+composition, bounded retry and documentation scope (P6, P8–P9, P18–P20, P37).
+The public API signatures are unchanged.
+
+| Whole file reviewed | Scope of review |
+| --- | --- |
+| `crates/hypercurve/src/bezier_offset/approximation.rs` | Candidate controls, radial and same-parameter bounds, dyadic verifier, derivative control elevation, accepted leaves and depth cutoffs. |
+| `crates/hypercurve/src/bezier_offset/parallel_construction.rs` | Polynomial and rational builders, cusp and PH evidence, path assembly, normal orientation, failure propagation and component fidelity. |
+| `crates/hypercurve/src/bezier_offset/dense_sign.rs` | Selected-algebra trait implementation, policy delegation, finite one-root sign authority and the decided-query trace hook. |
+| `crates/hypercurve/src/bezier_offset/budget_tests.rs` | Promotion denial, selected degree drop and retry. The projected square fixture now independently checks the unique real solution of `4t³ = 1`. |
+| `crates/hypercurve/src/svg/exact/graph/fidelity.rs` | Wire tags, shared immutable construction references, graph depth, parent edits, strict proof replay, historical qualification and reader limits. |
+| `crates/hypercurve/src/svg/exact/graph/fidelity/tests.rs` | Controlled wire values, malformed inputs, separate reader depth limits, weaker qualification, cancellation and retry. |
+
+Partial review of `crates/hypercurve/src/bezier_offset.rs` covers
+`BezierParallelSource2` through the `BezierParallel2` declaration, including
+the intervening shared source data and power basis. In
+`crates/hypercurve/src/bezier_offset/parallel.rs` this batch covers the
+subdivision and polynomial-verification entry points and their affected
+callers. The selected-circle carriers and the rest of these large modules
+remain open. The integration test file has additional fixtures outside this
+batch.
+
+Five defects were reproduced before repair. Permanent tests exercise their
+public or native-replay entry points.
+
+| Before repair | Maintained witness and expected result |
+| --- | --- |
+| Unit-weight embedding of a zero-distance parallel dropped its quadratic source’s retained line. | `zero_distance_parallel_keeps_directed_line_support_in_rational_form` preserves algebraic endpoints and parent support direction in both traversals. |
+| Zero-distance verification demanded a normal at a stationary source. | `zero_offset_verifies_stationary_polynomials_without_a_normal` certifies a reversal, a constant and a candidate exactly on the error limit. A displaced candidate outside the limit fails. Both adaptive builders preserve the original span and degree. |
+| A proved exterior split parameter or invalid trim range returned undecided ordering. | `parallel_subdivision_reports_proved_invalid_parameters` checks the precise cause and subdivision context for both sides of the interval and for reversed endpoints. Existing fixtures cover endpoint splits and equal bounds. |
+| A denied promotion or refinement could be lost during polynomial candidate fallback. | `adaptive_polynomial_offsets_propagate_shared_work_exhaustion` checks the operation-local blocker after a denied refinement and succeeds on a new attempt with the same curves. |
+| An undecided tolerance sign was reported as invalid input. | `verification_options_distinguish_undecided_and_invalid_bounds` distinguishes a STRICT sign blocker, nonpositive bounds and zero depth. `fidelity_replay_preserves_an_undecided_error_bound` serializes and rechecks the bound through the native graph reader. |
+
+Private Rustdoc exposed broken or redundant links in the Bézier, topology,
+projection and transform documentation. The Hypercurve workflow now builds
+private Rustdoc with warnings denied for both the minimal and all-feature crate.
+
+The all-feature host library inventory now counts 4,435 / 12,117 documented
+items in Hypercurve and 35,049 / 56,352 across the 25 primary libraries.
+Within Hypercurve, approximation moved from 46 / 98 to 103 / 103 and parallel
+construction from 42 / 77 to 77 / 77. Native fidelity graph replay is 17 / 17.
+Test-only code and the meaning of trait implementations require separate review.
+
+A separate nightly Rustdoc coverage run on the integration-test crate, using
+its checked dependency metadata, private and hidden items, and `--cfg test`,
+counted 0 / 9 directly in `crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs`.
+The release test harness ran 52 tests from this file. Even the documented new
+`#[test]` functions were absent from the compiler count. Test harness discovery
+and authored test declarations must both be included in subsequent audits.
+
+The all-manifest metadata inventory was repeated with the original tracked
+manifests. Four Alumina manifests resolved through temporary sibling links
+to Alumina Interface (`466acbe0d`) and Firmware (`7c23c4edd`). Cargo also
+identified the OpenSCAD worker binary at `scripts/openscad-corpus/src/main.rs`
+with temporary sibling checkouts of openscad-rs (`c0d92e6ea4`) and SynapsCAD
+(`a63c4c9`). The historical SynapsCAD performance-corpus revision
+`1f1ec3e66d` was unavailable in the fetched refs. This check used
+`cargo metadata --offline --locked --no-deps --format-version 1` to enumerate
+targets. It did not build the worker or reproduce that historical workload.
+Cargo identified 1,379 targets across all 75 tracked package manifests.
+
+Focused checks after the repairs passed:
+
+- All 52 release tests in `hypercurve_bezier_fit_offset` and all nine in
+  `parallel_fidelity`, with all Hypercurve features and two test threads.
+  Coverage includes region reoffset, reconstruction, cancellation, strict
+  re-verification and fresh-process replay through further edits.
+- Ten all-feature library tests covering directed-line reversal, selected-root
+  budget accounting and graph replay. Four targeted integration regressions
+  also passed with default features disabled.
+- Six csgrs adapter failure tests and fourteen curve constructor tests.
+- Private Rustdoc with warnings denied in both feature configurations.
+  Inspected rendered source, verifier, admission, replay and trait method
+  descriptions. All-feature Clippy passed for the library and offset
+  integration target. The WASM library check passed with SVG enabled.
+- Workspace format check, Git whitespace check, and
+  `zizmor --pedantic --strict-collection .` passed. Full repository workflows
+  were waived for this session. No performance or universal closure claim
+  follows from these fixtures.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

@@ -1,7 +1,7 @@
 //! Polynomial Bezier curve primitives.
 //!
 //! The types in this module are exact object carriers: control points are stored
-//! as [`Real`](hyperreal::Real), evaluation is algebraic, and topology-sensitive
+//! as [`Real`], evaluation is algebraic, and topology-sensitive
 //! predicates are intentionally added separately. This follows the exactness model's exact
 //! geometric computation split between exact representations, certified
 //! predicates, and explicit approximate output adapters.
@@ -842,6 +842,49 @@ fn quadratic_interpolation_parameter_blocker(
 #[cfg(test)]
 mod reversal_tests {
     use super::*;
+
+    /// A zero-distance parallel must hand its next rational consumer the
+    /// original directed line support, even for a trimmed algebraic fragment.
+    #[test]
+    fn zero_distance_parallel_keeps_directed_line_support_in_rational_form() {
+        let diagonal = LineSeg2::try_new(
+            Point2::new(0.into(), 0.into()),
+            Point2::new(6.into(), 6.into()),
+        )
+        .unwrap();
+        let a = Real::from(2).sqrt().unwrap();
+        let b = Real::from(3).sqrt().unwrap();
+        let start = Point2::new(a.clone(), a);
+        let end = Point2::new(b.clone(), b);
+        let fragment = diagonal.fragment_between_after_distinct_endpoints(
+            start.clone(),
+            end.clone(),
+            diagonal.fragment_support(),
+        );
+        let parallel = QuadraticBezier2::from_line_segment(fragment)
+            .parallel_left(Real::zero())
+            .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (curve, first, last, delta) in [
+                (parallel.clone(), &start, &end, 6),
+                (parallel.reversed(), &end, &start, -6),
+            ] {
+                let Classification::Decided(Some(rational)) =
+                    curve.exact_rational_parallel_component(&policy).unwrap()
+                else {
+                    panic!("expected the exact zero-distance component")
+                };
+                let line = rational
+                    .retained_exact_line_image()
+                    .expect("lost source line");
+                assert!(line.has_retained_support());
+                assert_eq!((line.start(), line.end()), (first, last));
+                assert_eq!(line.directed_support_delta(), (delta.into(), delta.into()));
+                assert_eq!(rational.degree(), 2);
+                assert_eq!(rational.weights(), &[Real::one(), Real::one(), Real::one()]);
+            }
+        }
+    }
 
     #[test]
     fn transforming_a_straight_fragment_keeps_its_exact_line_support() {

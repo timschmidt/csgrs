@@ -1,7 +1,7 @@
 //! Algebraic Bezier point and tangent images.
 //!
 //! This module is the first materialization bridge between
-//! [`BezierAlgebraicParameter2`](crate::BezierAlgebraicParameter2) and concrete
+//! [`BezierAlgebraicParameter2`] and concrete
 //! curve geometry.  It does not approximate an isolated split parameter.
 //! Instead it converts the parameter into a
 //! [`hypersolve::AlgebraicRootRepresentation`] and evaluates Bezier coordinate

@@ -1441,18 +1441,22 @@ impl RationalBezier2 {
         )
     }
 
+    /// Embed the quadratic’s Bernstein controls at unit weight, retaining
+    /// any certified finite line and its directed parent support.
+    pub(crate) fn try_from_quadratic(curve: &crate::QuadraticBezier2) -> CurveResult<Self> {
+        let controls = curve.control_points().into_iter().cloned().collect();
+        let weights = vec![Real::one(); 3];
+        match curve.retained_exact_line_image() {
+            Some(line) => Self::try_new_with_exact_line_image(controls, weights, line.clone()),
+            None => Self::try_new(controls, weights),
+        }
+    }
+
+    /// Preserve the parameter and degree of each native Bézier family in
+    /// homogeneous coordinates. Polynomial controls acquire unit weights.
     pub(crate) fn try_from_subcurve(curve: &BezierSubcurve2) -> CurveResult<Self> {
         match curve {
-            BezierSubcurve2::Quadratic(curve) => {
-                let control_points = curve.control_points().into_iter().cloned().collect();
-                let weights = vec![Real::one(); 3];
-                match curve.retained_exact_line_image() {
-                    Some(line) => {
-                        Self::try_new_with_exact_line_image(control_points, weights, line.clone())
-                    }
-                    None => Self::try_new(control_points, weights),
-                }
-            }
+            BezierSubcurve2::Quadratic(curve) => Self::try_from_quadratic(curve),
             BezierSubcurve2::Cubic(curve) => Self::try_new(
                 curve.control_points().into_iter().cloned().collect(),
                 vec![Real::one(); 4],

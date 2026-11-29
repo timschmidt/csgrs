@@ -1,10 +1,14 @@
+//! Regression witnesses for promotion accounting in selected trivariate elimination.
+
 use super::*;
 use crate::{WorkBudget, WorkKind, evaluate_with_budget};
 
+/// An exact rational fixture coefficient. All denominators used here are nonzero.
 fn fraction(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Select the unique real root of a fixture polynomial in its rational isolating interval.
 fn parameter(coefficients: Vec<Real>, lower: Real, upper: Real) -> BezierParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -15,6 +19,8 @@ fn parameter(coefficients: Vec<Real>, lower: Real, upper: Real) -> BezierParamet
     )
 }
 
+/// At the chosen pair the cubic coefficient vanishes and leaves a double contact at
+/// the first parameter. Exercise the promotion charge and exact retry under both policies.
 #[test]
 fn selected_pair_subresultant_budget_preserves_even_contact_after_selected_degree_drop() {
     let third = fraction(1, 3);
@@ -87,6 +93,8 @@ fn selected_pair_subresultant_budget_preserves_even_contact_after_selected_degre
     }
 }
 
+/// Project the square of the real cube root of one half. A denied norm promotion must
+/// stop projection, and a fresh scope must recover the unique root of `4t³ − 1`.
 #[test]
 fn selected_trivariate_projection_propagates_norm_budget_without_tensor_fallback() {
     let first = parameter(
@@ -121,6 +129,12 @@ fn selected_trivariate_projection_propagates_norm_budget_without_tensor_fallback
             panic!("the retained cubic source must yield its exact square");
         };
         assert_eq!(parameters.len(), 1);
+        let defining = [Real::from(-1), Real::zero(), Real::zero(), Real::from(4)];
+        assert_eq!(
+            signed_coefficients_at_parameter(&defining, &parameters[0], &CurveContext::STRICT)
+                .unwrap(),
+            Classification::Decided(RealSign::Zero)
+        );
         let denied = evaluate_with_budget(
             policy.predicate_policy(),
             WorkBudget {

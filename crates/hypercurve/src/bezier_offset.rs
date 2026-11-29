@@ -234,15 +234,25 @@ use hypersolve::{
 ///
 /// This structural view is the carrier's lossless serialization and
 /// diagnostic boundary: together with the signed distance it reconstructs the
-/// complete procedural curve without exposing or materializing lazy caches.
+/// procedural map. A fragment retains its selected parameter range and
+/// traversal separately.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BezierParallelSource2 {
     /// Polynomial quadratic Bezier source.
-    Quadratic(QuadraticBezier2),
+    Quadratic(
+        /// Retained source control net in its authored parameter.
+        QuadraticBezier2,
+    ),
     /// Polynomial cubic Bezier source.
-    Cubic(CubicBezier2),
+    Cubic(
+        /// Retained source control net in its authored parameter.
+        CubicBezier2,
+    ),
     /// Arbitrary-degree rational Bezier source.
-    Rational(RationalBezier2),
+    Rational(
+        /// Retained source control net in its authored parameter.
+        RationalBezier2,
+    ),
 }
 
 impl BezierParallelSource2 {
@@ -278,6 +288,9 @@ impl BezierParallelSource2 {
         }
     }
 
+    /// Recognize reversed control order within the same source family. Rational sources
+    /// compare the homogeneous triples in reverse order, so equivalent projective rescalings
+    /// can miss this shortcut.
     fn is_reversal_of(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Quadratic(first), Self::Quadratic(second)) => first
@@ -296,6 +309,9 @@ impl BezierParallelSource2 {
         }
     }
 
+    /// Reverse the control net for parameter 1 − t, carrying a quadratic line’s directed
+    /// support through reversal. The parallel caller negates its signed distance to follow
+    /// the same displaced image.
     fn reversed(&self) -> Self {
         match self {
             Self::Quadratic(source) => Self::Quadratic(
@@ -313,6 +329,9 @@ impl BezierParallelSource2 {
         }
     }
 
+    /// Split the source at the parameter admitted by the parallel caller. Each child has a
+    /// fresh unit parameter. Polynomial de Casteljau subdivision is direct. Rational
+    /// subdivision propagates its classified result or construction error.
     fn split_at_exact(
         &self,
         parameter: &Real,
@@ -343,6 +362,9 @@ impl BezierParallelSource2 {
         }
     }
 
+    /// Pull the source back to the affine chart from start to end. The parallel caller admits
+    /// an increasing unit subinterval before delegating. Preserve the rational restriction’s
+    /// failure or uncertainty.
     fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -364,6 +386,8 @@ impl BezierParallelSource2 {
         }
     }
 
+    /// Enclose the authored unit span. A rational source may lack a certified finite box. The
+    /// parallel caller expands a decided box by the absolute displacement.
     fn certified_bounds(&self) -> Classification<Aabb2> {
         match self {
             Self::Quadratic(source) => source.certified_bounds(),
@@ -372,12 +396,12 @@ impl BezierParallelSource2 {
         }
     }
 
+    /// Embed a polynomial source with unit weights at the same Bernstein degree and
+    /// parameter. Preserve a quadratic’s directed line support when present. A rational
+    /// source shares its existing representation.
     pub(crate) fn to_rational_bezier(&self) -> CurveResult<RationalBezier2> {
         match self {
-            Self::Quadratic(source) => RationalBezier2::try_new(
-                source.control_points().into_iter().cloned().collect(),
-                vec![Real::one(); 3],
-            ),
+            Self::Quadratic(source) => RationalBezier2::try_from_quadratic(source),
             Self::Cubic(source) => RationalBezier2::try_new(
                 source.control_points().into_iter().cloned().collect(),
                 vec![Real::one(); 4],
@@ -386,6 +410,9 @@ impl BezierParallelSource2 {
         }
     }
 
+    /// Transport source controls through the similarity. A quadratic also transports its
+    /// retained line evidence. The parallel caller handles the scale and orientation of the
+    /// normal displacement.
     fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         let transformed = match self {
             Self::Quadratic(source) => {
@@ -408,27 +435,52 @@ impl BezierParallelSource2 {
     }
 }
 
+/// Immutable source and distance-independent evidence shared across offsets of this
+/// parameterization.
 #[derive(Debug)]
 struct BezierParallelSourceData2 {
+    /// Authored control net and any geometric evidence retained by its native family.
     source: BezierParallelSource2,
+    /// Ascending coordinate coefficients for a polynomial source. A certified affine
+    /// quadratic uses its degree-one form. Rational sources supply their own homogeneous
+    /// basis.
     polynomial_power_basis: OnceLock<(Vec<Real>, Vec<Real>)>,
+    /// Tangent numerator and its parameter derivative, computed on first demand.
     differential: OnceLock<BezierParallelDifferential2>,
+    /// Successful exact common-factor analysis of the tangent coordinates. A stored None
+    /// means the computed GCD had degree at most zero. Failed normalization leaves the slot
+    /// available for retry.
     primitive_tangent: OnceLock<Option<BezierParallelPrimitiveTangent2>>,
+    /// Decision from the polynomial-square and root-exclusion tests on the whole unit
+    /// interval. Only a decided result is stored. Local regular charts can have different
+    /// speed sheets.
     unit_ph_speed: OnceLock<Option<Arc<BezierParameterPolynomial>>>,
 }
 
+/// One signed offset of a shared source, with distance-specific rational materialization
+/// evidence.
 #[derive(Debug)]
 struct BezierParallelData2 {
+    /// Source and hodograph evidence reused by other signed offsets.
     source: Arc<BezierParallelSourceData2>,
+    /// Signed Euclidean displacement along the unit left normal on regular source parameters.
     distance: Real,
+    /// Cached result of the strict whole-unit Pythagorean-hodograph construction. A stored
+    /// None declines this construction, while an unresolved attempt leaves the slot empty.
     certified_ph_offset: OnceLock<Option<Arc<CertifiedPythagoreanHodographOffset2>>>,
 }
 
+/// Power-basis differential data. For homogeneous coordinates (X,Y,W), the source derivative
+/// is H/W² on W ≠ 0. A polynomial source takes W = 1.
 #[derive(Debug)]
 struct BezierParallelDifferential2 {
+    /// Ascending coefficients of Hₓ = X′W − XW′.
     tangent_x: Vec<Real>,
+    /// Ascending coefficients of Hᵧ = Y′W − YW′.
     tangent_y: Vec<Real>,
+    /// Parameter derivative of the horizontal tangent numerator.
     tangent_derivative_x: Vec<Real>,
+    /// Parameter derivative of the vertical tangent numerator.
     tangent_derivative_y: Vec<Real>,
 }
 
@@ -437,14 +489,23 @@ struct BezierParallelDifferential2 {
 /// retained point witnesses, and all offsets of this source.
 #[derive(Debug)]
 struct BezierParallelPrimitiveTangent2 {
+    /// Nonconstant common factor removed from both tangent coordinates. Its sign at a regular
+    /// interior parameter selects the oriented field.
     factor: Vec<Real>,
+    /// Exact polynomial quotient of the source tangent numerator by the common factor.
     field: Arc<BezierAnalyticParallelTangentField2>,
+    /// Negated quotient cached for intervals on which the common factor is negative.
     reversed_field: OnceLock<Arc<BezierAnalyticParallelTangentField2>>,
 }
 
+/// Borrowed homogeneous source coefficients for predicate and evaluation kernels.
 struct BezierParallelPowerBasisRef<'a> {
+    /// Horizontal coordinate numerator in increasing powers of the source parameter.
     x_numerator: &'a [Real],
+    /// Vertical coordinate numerator in increasing powers of the source parameter.
     y_numerator: &'a [Real],
+    /// Denominator of a rational source, including its original zero guards. None denotes a
+    /// polynomial source with denominator one.
     weight: Option<&'a [Real]>,
 }
 
@@ -457,9 +518,12 @@ struct BezierParallelPowerBasisRef<'a> {
 /// object without confusing exact scalar coordinates with exact curve image.
 /// Polynomial sources retain their native compact representation; rational
 /// sources use homogeneous coordinates. The tangent numerator and its
-/// derivative are built lazily and shared by every clone.
+/// derivative are built lazily and shared by every clone. A zero displacement
+/// evaluates the source directly, including at a stationary parameter. Rational
+/// source evaluation still requires a finite point.
 #[derive(Clone)]
 pub struct BezierParallel2 {
+    /// Shared definition and construction evidence for this signed offset.
     data: Arc<BezierParallelData2>,
 }
 

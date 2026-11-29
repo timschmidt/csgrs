@@ -246,7 +246,6 @@ impl QuadraticBezier2 {
 
     /// Classifies represented supporting-line roots as crossings or tangencies.
     ///
-    /// This is the contact-detail companion to [`Self::relation_to_line`].
     /// It preserves bracket-only roots as isolating spans and labels only
     /// roots whose exact parameter is represented by the current scalar API.
     pub(crate) fn relation_to_line_with_contacts(

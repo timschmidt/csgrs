@@ -1,6 +1,8 @@
 //! Polynomial approximations of exact analytic parallels: Blend2D and
 //! Levien-style candidates, the conservative same-parameter verifier, and
-//! the certificates it publishes.
+//! the certificates it publishes. A verified distance bound concerns the
+//! correspondence at matching parameters. Filled-region topology has its own
+//! admission checks. Provisional callers must retain their certainty receipt.
 
 use super::*;
 
@@ -12,9 +14,15 @@ use super::*;
 /// before promoting this candidate to a certified approximation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blend2dQuadraticOffsetCandidate2 {
+    /// Polynomial with displaced endpoints and a middle control on the sum of the two endpoint
+    /// normals. Zero displacement returns the original quadratic.
     pub(super) curve: QuadraticBezier2,
+    /// Upper bound on the excess radial displacement beyond the requested absolute distance.
     pub(super) radial_error_bound: Real,
+    /// Endpoint tangent dot product divided by the two lengths for a nonzero offset. The
+    /// identity construction stores one without evaluating either tangent.
     pub(super) tangent_cosine: Real,
+    /// Signed distance in the source’s left-normal convention.
     pub(super) distance: Real,
 }
 
@@ -29,7 +37,9 @@ impl Blend2dQuadraticOffsetCandidate2 {
         &self.radial_error_bound
     }
 
-    /// Returns the exact cosine between the endpoint tangent directions.
+    /// Returns the endpoint tangent cosine used by the offset construction.
+    /// At zero distance the identity construction stores one, including when
+    /// an endpoint tangent vanishes.
     pub const fn tangent_cosine(&self) -> &Real {
         &self.tangent_cosine
     }
@@ -43,8 +53,12 @@ impl Blend2dQuadraticOffsetCandidate2 {
 /// Deterministic two-quadratic reduction of one cubic Bezier span.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blend2dCubicQuadraticReduction2 {
+    /// Quadratic on a local unit interval corresponding to the first half of the cubic.
     pub(super) first: QuadraticBezier2,
+    /// Quadratic on a local unit interval corresponding to the second half of the cubic.
     pub(super) second: QuadraticBezier2,
+    /// Norm of the cubic’s third control difference divided by 54, bounding the positional
+    /// error on either half.
     pub(super) same_parameter_error_bound: Real,
 }
 
@@ -57,8 +71,12 @@ pub struct Blend2dCubicQuadraticReduction2 {
 /// verifier; this construction is an optimization, not a certificate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LevienCubicOffsetCandidate2 {
+    /// Cubic joining both exact parallel endpoints with controls on the endpoint tangent lines.
     pub(super) curve: CubicBezier2,
+    /// True when the independent-tangent solve found two positive arms. False selects the
+    /// Hermite fallback, which makes no midpoint claim.
     pub(super) matched_midpoint: bool,
+    /// Signed left-normal distance of the parallel used to construct the candidate.
     pub(super) distance: Real,
 }
 
@@ -79,42 +97,65 @@ impl LevienCubicOffsetCandidate2 {
     }
 }
 
-/// Polynomial Bezier candidate accepted by the parallel verifier.
+/// Polynomial Bézier submitted for verification against a source parallel.
+/// A successful check returns a [certificate](CertifiedBezierParallelApproximation2).
 #[derive(Clone, Debug, PartialEq)]
 pub enum BezierParallelApproximationCurve2 {
     /// Quadratic candidate.
-    Quadratic(QuadraticBezier2),
+    Quadratic(
+        /// Polynomial control net in its local unit parameter.
+        QuadraticBezier2,
+    ),
     /// Cubic candidate.
-    Cubic(CubicBezier2),
+    Cubic(
+        /// Polynomial control net in its local unit parameter.
+        CubicBezier2,
+    ),
 }
 
 /// Options for conservative same-parameter parallel verification.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierParallelVerificationOptions {
+    /// Positive upper limit on Euclidean distance between source parallel and candidate at
+    /// matching parameters.
     pub(super) max_error: Real,
+    /// Maximum subdivision depth, counted from zero at the original span. Candidate
+    /// construction and verification each use this limit.
     pub(super) max_depth: usize,
 }
 
 impl BezierParallelVerificationOptions {
-    /// Constructs verification options after certifying a positive tolerance and recursion budget.
+    /// Require a positive Euclidean tolerance and a nonzero subdivision depth.
+    /// A nonpositive tolerance or zero depth is invalid. An unresolved sign
+    /// blocks construction. Depth limits each subdivision tree independently.
     pub fn try_new(max_error: Real, max_depth: usize) -> crate::ExactCurveResult<Self> {
         Self::try_new_with_policy(max_error, max_depth, &crate::policy::principal_context())
-            .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(
-                    crate::CurveOperation2::Construction,
-                    cause,
-                )
-            })
     }
 
-    /// [`Self::try_new`] under an explicit predicate policy.
+    /// Admit the bound with the caller’s predicate policy, including STRICT during replay.
     pub(crate) fn try_new_with_policy(
         max_error: Real,
         max_depth: usize,
         policy: &CurveContext,
-    ) -> CurveResult<Self> {
-        if max_depth == 0 || real_sign(&max_error, policy) != Some(RealSign::Positive) {
-            return Err(CurveError::InvalidBezierOffsetOptions);
+    ) -> crate::ExactCurveResult<Self> {
+        let operation = CurveOperation2::Construction;
+        let invalid = || {
+            ExactCurveError::invalid_unattributed(operation, CurveError::InvalidBezierOffsetOptions)
+        };
+        if max_depth == 0 {
+            return Err(invalid());
+        }
+        match real_sign(&max_error, policy) {
+            Some(RealSign::Positive) => {}
+            Some(RealSign::Negative | RealSign::Zero) => return Err(invalid()),
+            None => {
+                let reason = if hypersolve::work_budget::exhaustion().is_some() {
+                    UncertaintyReason::BudgetExhausted
+                } else {
+                    UncertaintyReason::RealSign
+                };
+                return Err(ExactCurveError::blocked_unattributed(operation, reason));
+            }
         }
         Ok(Self {
             max_error,
@@ -136,18 +177,27 @@ impl BezierParallelVerificationOptions {
 /// Certificate proving a polynomial candidate remains within an exact analytic parallel tube.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierParallelApproximation2 {
+    /// Candidate whose local unit parameter was used for the error proof.
     pub(super) curve: BezierParallelApproximationCurve2,
+    /// Requested tolerance met on every accepted leaf. It can exceed the actual error.
     pub(super) error_bound: Real,
+    /// Number of intervals covering the candidate in the successful proof, including a single
+    /// unsplit interval.
     pub(super) leaf_count: usize,
+    /// Largest number of successive dyadic bisections in the verification tree.
     pub(super) maximum_depth: usize,
+    /// Signed left-normal displacement against which this candidate was checked.
     pub(super) distance: Real,
 }
 
 /// One source-parameter span and its certified polynomial parallel approximation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierParallelSpan2 {
+    /// Beginning of the inclusive interval in the original source parameter.
     pub(super) source_start: Real,
+    /// End of the inclusive interval in the original source parameter.
     pub(super) source_end: Real,
+    /// Verification result in the local unit chart of this source interval.
     pub(super) approximation: CertifiedBezierParallelApproximation2,
 }
 
@@ -171,27 +221,40 @@ impl CertifiedBezierParallelSpan2 {
 /// Connected sequence of certified polynomial approximations to one exact parallel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierParallelPath2 {
+    /// Ordered polynomial pieces with their respective intervals in the original chart.
     pub(super) spans: Vec<CertifiedBezierParallelSpan2>,
+    /// Requested bound shared by all span certificates.
     pub(super) error_bound: Real,
+    /// Deepest subdivision used to choose a candidate, independently of the depth needed to
+    /// verify it.
     pub(super) construction_maximum_depth: usize,
+    /// Sum of accepted verification leaves over the returned spans.
     pub(super) verification_leaf_count: usize,
 }
 
 /// Certified primitive-parallel image of an ordered top-level curve path.
 ///
 /// Lines, circular arcs, and Pythagorean-hodograph Beziers remain exact. Other
-/// regular polynomial Beziers are replaced by independently verified quadratic
-/// spans. Construction succeeds only when all produced primitive endpoints are
+/// regular polynomial Beziers can yield verified quadratic or cubic spans.
+/// Construction succeeds only when all produced primitive endpoints are
 /// exactly connected; authored corners therefore remain a higher-level join
 /// decision instead of being silently bridged.
 #[derive(Clone, Debug)]
 pub struct CertifiedCurvePathParallel2 {
+    /// Connected exact primitives and fitted polynomials in traversal order, with applicable
+    /// per-curve fidelity receipts.
     pub(super) path: CurvePath2,
+    /// Per-span upper bound recorded for the path. A proved identity offset records zero.
     pub(super) max_parallel_error: Real,
+    /// Number of input path elements, including elements replaced by multiple output spans.
     pub(super) source_curve_count: usize,
+    /// Length of the connected output curve sequence.
     pub(super) output_curve_count: usize,
+    /// Input elements handled by identity, exact primitive offset or exact PH construction.
     pub(super) exact_source_curve_count: usize,
+    /// Input polynomial curves replaced by independently verified candidate spans.
     pub(super) approximated_source_curve_count: usize,
+    /// Total accepted leaves for fitted pieces. Exact native pieces add zero.
     pub(super) verification_leaf_count: usize,
 }
 
@@ -201,7 +264,8 @@ impl CertifiedCurvePathParallel2 {
         &self.path
     }
 
-    /// Returns the per-span parallel Hausdorff bound.
+    /// Returns the per-span parallel Hausdorff bound. For nonzero distance
+    /// this is the requested tolerance, including when every span stayed exact.
     pub const fn max_parallel_error(&self) -> &Real {
         &self.max_parallel_error
     }
@@ -238,6 +302,35 @@ impl CertifiedCurvePathParallel2 {
 }
 
 impl CertifiedBezierParallelPath2 {
+    /// Certify the identity map over the entire source interval in one leaf.
+    /// The caller has proved that the signed displacement is zero.
+    pub(super) fn from_unchanged_source(
+        curve: BezierParallelApproximationCurve2,
+        distance: Real,
+        options: &BezierParallelVerificationOptions,
+    ) -> Classification<Self> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
+        let approximation = CertifiedBezierParallelApproximation2 {
+            curve,
+            error_bound: options.max_error.clone(),
+            leaf_count: 1,
+            maximum_depth: 0,
+            distance,
+        };
+        Classification::Decided(Self {
+            spans: vec![CertifiedBezierParallelSpan2 {
+                source_start: Real::zero(),
+                source_end: Real::one(),
+                approximation,
+            }],
+            error_bound: options.max_error.clone(),
+            construction_maximum_depth: 0,
+            verification_leaf_count: 1,
+        })
+    }
+
     /// Returns the ordered certified source spans.
     pub fn spans(&self) -> &[CertifiedBezierParallelSpan2] {
         &self.spans
@@ -307,24 +400,38 @@ impl Blend2dCubicQuadraticReduction2 {
 }
 
 impl From<QuadraticBezier2> for BezierParallelApproximationCurve2 {
+    /// Wrap the degree-2 polynomial without changing its controls or parameter.
     fn from(value: QuadraticBezier2) -> Self {
         Self::Quadratic(value)
     }
 }
 
 impl From<CubicBezier2> for BezierParallelApproximationCurve2 {
+    /// Wrap the degree-3 polynomial without changing its controls or parameter.
     fn from(value: CubicBezier2) -> Self {
         Self::Cubic(value)
     }
 }
 
+/// Source or candidate polynomial in the local unit chart of a verifier cell. Splitting both
+/// nodes at the same parameter transports the correspondence.
 #[derive(Clone)]
 pub(super) enum PolynomialBezierNode2 {
-    Quadratic(QuadraticBezier2),
-    Cubic(CubicBezier2),
+    /// Three controls with a linear first derivative.
+    Quadratic(
+        /// Polynomial control net in its local unit parameter.
+        QuadraticBezier2,
+    ),
+    /// Four controls with a quadratic first derivative.
+    Cubic(
+        /// Polynomial control net in its local unit parameter.
+        CubicBezier2,
+    ),
 }
 
 impl PolynomialBezierNode2 {
+    /// Clone the candidate into the initial verification cell while retaining it for
+    /// publication on success.
     pub(super) fn from_candidate(candidate: &BezierParallelApproximationCurve2) -> Self {
         match candidate {
             BezierParallelApproximationCurve2::Quadratic(curve) => Self::Quadratic(curve.clone()),
@@ -332,6 +439,7 @@ impl PolynomialBezierNode2 {
         }
     }
 
+    /// Evaluate the polynomial at the exact dyadic midpoint of the local chart.
     pub(super) fn point_at_half(&self) -> Point2 {
         let half = (Real::one() / Real::from(2_i8)).expect("division by two is exact");
         match self {
@@ -340,6 +448,8 @@ impl PolynomialBezierNode2 {
         }
     }
 
+    /// Return the two exact de Casteljau halves in increasing parameter order. Each child uses
+    /// a new unit chart.
     pub(super) fn split_half(&self) -> (Self, Self) {
         let half = (Real::one() / Real::from(2_i8)).expect("division by two is exact");
         match self {
@@ -354,6 +464,8 @@ impl PolynomialBezierNode2 {
         }
     }
 
+    /// Form the Bernstein controls of the first derivative with respect to the local parameter
+    /// by scaling adjacent control differences by the degree.
     pub(super) fn derivative_controls(&self) -> Vec<(Real, Real)> {
         let controls: Vec<&Point2> = match self {
             Self::Quadratic(curve) => curve.control_points().into_iter().collect(),
@@ -369,6 +481,8 @@ impl PolynomialBezierNode2 {
             .collect()
     }
 
+    /// Differentiate the first derivative’s control net in the same local chart to bound
+    /// acceleration.
     pub(super) fn second_derivative_controls(&self) -> Vec<(Real, Real)> {
         let derivative = self.derivative_controls();
         let degree = derivative.len().saturating_sub(1);
@@ -387,6 +501,8 @@ impl PolynomialBezierNode2 {
             .collect()
     }
 
+    /// Evaluate the retained parallel at the local midpoint. Propagate undefined normals,
+    /// predicate uncertainty and construction errors.
     pub(super) fn exact_parallel_midpoint(
         &self,
         distance: &Real,
@@ -401,17 +517,26 @@ impl PolynomialBezierNode2 {
     }
 }
 
+/// Accumulates verification work across a single depth-first candidate proof.
 #[derive(Default)]
 pub(super) struct ParallelVerificationTrace {
+    /// Accepted cells so far. Only a completely verified tree publishes the count.
     pub(super) leaf_count: usize,
+    /// Deepest cell visited, with zero denoting the whole unit interval.
     pub(super) maximum_depth: usize,
+    /// Set when the depth limit prevents a needed split. Callers use it to distinguish this
+    /// case from earlier predicate failures.
     pub(super) depth_limit_reached: bool,
 }
 
+/// Bound the error at matching parameters by the midpoint error plus half a uniform derivative-
+/// error bound on this unit chart. A certified zero offset omits the normal term. For a
+/// displaced source the normal derivative needs a positive speed bound. Subdivide inconclusive
+/// cells up to the depth limit, propagating exhausted budgets and unresolved comparisons.
 pub(super) fn verify_parallel_node(
     source: PolynomialBezierNode2,
     candidate: PolynomialBezierNode2,
-    distance: &Real,
+    distance: Option<&Real>,
     options: &BezierParallelVerificationOptions,
     policy: &CurveContext,
     depth: usize,
@@ -423,43 +548,65 @@ pub(super) fn verify_parallel_node(
         ));
     }
     trace.maximum_depth = trace.maximum_depth.max(depth);
-    let exact_midpoint = decided!(source.exact_parallel_midpoint(distance, policy)?, Ok);
+    let exact_midpoint = match distance {
+        Some(distance) => decided!(source.exact_parallel_midpoint(distance, policy)?, Ok),
+        None => source.point_at_half(),
+    };
     let candidate_midpoint = candidate.point_at_half();
     let midpoint_error = exact_midpoint
         .distance_squared(&candidate_midpoint)
         .sqrt()?;
     let source_derivatives = source.derivative_controls();
-    let source_accelerations = source.second_derivative_controls();
-    let candidate_derivatives = candidate.derivative_controls();
-    let minimum_source_speed = match derivative_hull_minimum_speed(&source_derivatives, policy)? {
-        Classification::Decided(Some(speed)) => speed,
-        Classification::Decided(None) => {
-            if depth >= options.max_depth {
-                trace.depth_limit_reached = true;
-                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-            }
-            return subdivide_parallel_verification(
-                source, candidate, distance, options, policy, depth, trace,
-            );
-        }
-        Classification::Uncertain(reason) => {
-            if depth >= options.max_depth {
-                trace.depth_limit_reached = true;
-                return Ok(Classification::Uncertain(reason));
-            }
-            return subdivide_parallel_verification(
-                source, candidate, distance, options, policy, depth, trace,
-            );
-        }
+    let difference_bound = |candidate_derivatives: &[(Real, Real)]| {
+        vector_control_norm_sum(&derivative_control_differences(
+            &source_derivatives,
+            candidate_derivatives,
+        )?)
     };
-    let source_acceleration_upper = vector_control_norm_sum(&source_accelerations)?;
-    let derivative_difference_upper = vector_control_norm_sum(&derivative_control_differences(
-        &source_derivatives,
-        &candidate_derivatives,
-    )?)?;
-    let normal_derivative_upper = (source_acceleration_upper / minimum_source_speed)?;
-    let error_derivative_upper =
-        derivative_difference_upper + distance.abs() * normal_derivative_upper;
+    let error_derivative_upper = if let Some(distance) = distance {
+        let source_accelerations = source.second_derivative_controls();
+        let candidate_derivatives = candidate.derivative_controls();
+        let minimum_source_speed = match derivative_hull_minimum_speed(&source_derivatives, policy)?
+        {
+            Classification::Decided(Some(speed)) => speed,
+            Classification::Decided(None) => {
+                if depth >= options.max_depth {
+                    trace.depth_limit_reached = true;
+                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                }
+                return subdivide_parallel_verification(
+                    source,
+                    candidate,
+                    Some(distance),
+                    options,
+                    policy,
+                    depth,
+                    trace,
+                );
+            }
+            Classification::Uncertain(reason) => {
+                if depth >= options.max_depth {
+                    trace.depth_limit_reached = true;
+                    return Ok(Classification::Uncertain(reason));
+                }
+                return subdivide_parallel_verification(
+                    source,
+                    candidate,
+                    Some(distance),
+                    options,
+                    policy,
+                    depth,
+                    trace,
+                );
+            }
+        };
+        let source_acceleration_upper = vector_control_norm_sum(&source_accelerations)?;
+        let difference = difference_bound(&candidate_derivatives)?;
+        let normal_derivative_upper = (source_acceleration_upper / minimum_source_speed)?;
+        difference + distance.abs() * normal_derivative_upper
+    } else {
+        difference_bound(&candidate.derivative_controls())?
+    };
     let leaf_error_upper = midpoint_error + (error_derivative_upper / Real::from(2_i8))?;
     match compare_reals(&leaf_error_upper, &options.max_error, policy) {
         Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {
@@ -479,10 +626,12 @@ pub(super) fn verify_parallel_node(
     }
 }
 
+/// Bisect source and candidate synchronously. Complete the left proof before the right and
+/// share the same depth and leaf accounting.
 pub(super) fn subdivide_parallel_verification(
     source: PolynomialBezierNode2,
     candidate: PolynomialBezierNode2,
-    distance: &Real,
+    distance: Option<&Real>,
     options: &BezierParallelVerificationOptions,
     policy: &CurveContext,
     depth: usize,
@@ -513,6 +662,8 @@ pub(super) fn subdivide_parallel_verification(
     )
 }
 
+/// Sum Euclidean lengths of vector controls. Nonnegative Bernstein weights give a conservative
+/// norm bound over the unit interval. An empty sum is zero.
 pub(super) fn vector_control_norm_sum(controls: &[(Real, Real)]) -> CurveResult<Real> {
     let mut sum = Real::zero();
     for (x, y) in controls {
@@ -521,6 +672,8 @@ pub(super) fn vector_control_norm_sum(controls: &[(Real, Real)]) -> CurveResult<
     Ok(sum)
 }
 
+/// Degree-elevate the two nonempty derivative nets to a common degree, then subtract matching
+/// Bernstein coefficients in the source-minus-candidate order.
 pub(super) fn derivative_control_differences(
     first: &[(Real, Real)],
     second: &[(Real, Real)],
@@ -535,6 +688,9 @@ pub(super) fn derivative_control_differences(
         .collect())
 }
 
+/// Elevate a nonempty vector control net one degree at a time, preserving endpoints and its
+/// parameterized polynomial. A target at or below the stored degree returns a copy. An empty
+/// net stays empty.
 pub(super) fn elevate_vector_bernstein(
     controls: &[(Real, Real)],
     target_degree: usize,
@@ -562,6 +718,9 @@ pub(super) fn elevate_vector_bernstein(
     Ok(elevated)
 }
 
+/// Compute the distance from the origin to the axis-aligned control box as a lower bound on
+/// speed. An empty net or a box containing the origin supplies no positive bound. Ordering and
+/// sign tests can remain unresolved.
 pub(super) fn derivative_hull_minimum_speed(
     controls: &[(Real, Real)],
     policy: &CurveContext,
@@ -596,6 +755,8 @@ pub(super) fn derivative_hull_minimum_speed(
     }
 }
 
+/// Find the least and greatest control coordinate under the supplied policy. An empty iterator
+/// is an internal topology error. A missing comparison yields ordering uncertainty.
 pub(super) fn coordinate_extrema<'a>(
     mut values: impl Iterator<Item = &'a Real>,
     policy: &CurveContext,
@@ -620,6 +781,8 @@ pub(super) fn coordinate_extrema<'a>(
     Ok(Classification::Decided((minimum, maximum)))
 }
 
+/// Distance from zero to an ordered closed scalar interval. Return zero when its endpoints
+/// straddle zero and propagate an undecided endpoint sign.
 pub(super) fn interval_minimum_absolute(
     minimum: &Real,
     maximum: &Real,

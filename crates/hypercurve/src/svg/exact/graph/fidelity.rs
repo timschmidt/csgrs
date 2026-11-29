@@ -10,19 +10,28 @@ use crate::{
 };
 use std::sync::{Arc, OnceLock};
 
+/// Graph tag for an ordered source path, its signed distance, verifier depth, and historical qualification.
 pub(super) const CONSTRUCTION: u8 = 33;
+/// Graph tag for a candidate and its claimed relation to one source span. Reading it rechecks the claim.
 pub(super) const ROOT: u8 = 34;
+/// Graph tag for restricting a checked parent curve to the stored parameter endpoints.
 pub(super) const RESTRICTION: u8 = 35;
+/// Graph tag for reversing the traversal of a checked parent curve.
 pub(super) const REVERSAL: u8 = 36;
+/// Graph tag for six affine coefficients that must reconstruct a valid similarity on replay.
 pub(super) const SIMILARITY: u8 = 37;
+/// Graph tag for an indexed fragment of the parent’s native Bézier decomposition.
 pub(super) const NATIVE_SPAN: u8 = 38;
+/// Graph tag for an affine edit whose replay must yield a single native curve.
 pub(super) const AFFINE: u8 = 39;
 
 impl GraphWriter {
+    /// Write the parent definitions and edit lineage for a curve carrying a fidelity receipt.
     pub(super) fn fidelity_curve(&mut self, curve: &Curve2) -> SvgResult<u32> {
         self.fidelity_scope(|writer| writer.fidelity_curve_inner(curve))
     }
 
+    /// Bound nested construction and edit writes, restoring the active depth on success or error.
     fn fidelity_scope<T>(
         &mut self,
         operation: impl FnOnce(&mut Self) -> SvgResult<T>,
@@ -38,6 +47,7 @@ impl GraphWriter {
         result
     }
 
+    /// Share a receipt’s root across descendants. Write the construction and candidate before referencing them.
     fn fidelity_curve_inner(&mut self, curve: &Curve2) -> SvgResult<u32> {
         let (receipt, step) = curve.parallel_fidelity_replay().expect("fidelity lineage");
         let key = Arc::as_ptr(receipt);
@@ -72,6 +82,7 @@ impl GraphWriter {
         self.fidelity_step(root, step)
     }
 
+    /// Write a shared construction once. Recompute its graph depth from the referenced source curves.
     fn fidelity_construction(
         &mut self,
         construction: &ParallelFidelityConstruction2,
@@ -111,6 +122,7 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// A root with no edits already identifies the curve. Enter the depth guard for each retained edit.
     fn fidelity_step(
         &mut self,
         root: u32,
@@ -122,6 +134,7 @@ impl GraphWriter {
         self.fidelity_scope(|writer| writer.fidelity_step_inner(root, step))
     }
 
+    /// Write parent edits first and reuse previously written steps by allocation identity.
     fn fidelity_step_inner(
         &mut self,
         root: u32,
@@ -167,6 +180,7 @@ impl GraphWriter {
     }
 }
 
+/// Admit one more graph level only if its depth is representable and within the inclusive limit.
 fn next_depth(depth: usize, limit: usize) -> SvgResult<usize> {
     depth
         .checked_add(1)
@@ -176,6 +190,8 @@ fn next_depth(depth: usize, limit: usize) -> SvgResult<usize> {
         })
 }
 
+/// Rebuild constructions and edits in reference order under STRICT. Reject missing parents, invalid edits,
+/// graph depth overflow, and exhausted work. A fidelity root requires a fresh geometric proof.
 pub(super) fn read_definition(
     tag: u8,
     reader: &mut ExactReader<'_>,
@@ -307,6 +323,9 @@ pub(super) fn read_definition(
     Ok((Definition::Curve(curve), depth))
 }
 
+/// Recheck the polynomial candidate against the restricted analytic parallel within the reader’s
+/// verification depth, or reproduce the exact single-span construction. Publish a receipt only
+/// after the claimed metric, source range, and candidate pass their checks.
 fn read_root(
     reader: &mut ExactReader<'_>,
     definitions: &[Definition],
@@ -378,12 +397,7 @@ fn read_root(
             max_verification_depth,
             strict,
         )
-        .map_err(|cause| {
-            SvgError::Exact(ExactCurveError::invalid_unattributed(
-                CurveOperation2::Construction,
-                cause,
-            ))
-        })?;
+        .map_err(SvgError::Exact)?;
         let (proof, reached) = parallel
             .verify_polynomial_candidate_with_depth_diagnostic(candidate, &options, strict)
             .map_err(|cause| {
@@ -408,12 +422,7 @@ fn read_root(
             CurvePath2::try_new_raw(vec![source.clone()], strict).map_err(SvgError::Exact)?;
         let options =
             BezierParallelVerificationOptions::try_new_with_policy(Real::one(), 1, strict)
-                .map_err(|cause| {
-                    SvgError::Exact(ExactCurveError::invalid_unattributed(
-                        CurveOperation2::Construction,
-                        cause,
-                    ))
-                })?;
+                .map_err(SvgError::Exact)?;
         let expected = ExactCurveError::decided(
             CurveOperation2::Offset,
             path.approximate_parallel_blend2d_certified_with_policy(
@@ -456,4 +465,5 @@ fn read_root(
 }
 
 #[cfg(test)]
+/// Malformed fidelity records, replay depth, and proof validation fixtures.
 mod tests;

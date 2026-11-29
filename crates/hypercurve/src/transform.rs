@@ -2,7 +2,7 @@
 //!
 //! Similarities preserve lines and circles. This module accepts finite `f64`
 //! affine entries at the API boundary, certifies that the linear part is a
-//! nonsingular similarity, promotes coefficients to [`Real`](hyperreal::Real),
+//! nonsingular similarity, promotes coefficients to [`Real`],
 //! and applies the transform to native line/circular-arc objects without
 //! flattening. Keeping exact curve objects authoritative follows exact-computation discipline. The line/circle
 //! preservation property is the standard Euclidean similarity model described

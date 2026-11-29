@@ -3,7 +3,7 @@
 //! These fact packages are not topology certificates. They are conservative
 //! summaries that let higher curve algorithms choose cheaper exact kernels,
 //! broad-phase layouts, or retained predicate batches without probing each
-//! [`Real`](hyperreal::Real) repeatedly. This follows the exact-geometric-
+//! [`Real`] repeatedly. This follows the exact-geometric-
 //! computation model: carry object-level numerical structure forward and select
 //! arithmetic packages from that structure, while certified predicates still
 //! decide topology.

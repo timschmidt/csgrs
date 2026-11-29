@@ -1,5 +1,8 @@
+//! Exercise graph replay from serialized construction data with independent reader limits.
+
 use super::*;
 
+/// Fit a bent quadratic and retain its first span with a same-parameter error certificate.
 fn fixture() -> Curve2 {
     let source = crate::QuadraticBezier2::new(
         crate::Point2::from_values(0, 0),
@@ -17,6 +20,7 @@ fn fixture() -> Curve2 {
         .clone()
 }
 
+/// Encode one fidelity root, overriding individual wire values to exercise admission and proof replay.
 fn recipe(
     source_index: Option<usize>,
     start: Option<Real>,
@@ -70,11 +74,13 @@ fn recipe(
     bytes
 }
 
+/// Use separate definition and verifier depth limits with a one-mebibyte reader budget.
 fn read(bytes: &[u8], depth: usize, verification: usize) -> SvgResult<Vec<Definition>> {
     super::super::read_definitions(&mut ExactReader::new(bytes, 1_048_576), depth, verification)
 }
 
 #[test]
+/// Reject a missing source, exterior trim, negative bound, and unknown tag through their respective error paths.
 fn fidelity_replay_rejects_invalid_sources_ranges_and_error_bounds() {
     assert!(matches!(
         read(&recipe(Some(3), None, None, None, None), 256, 64),
@@ -100,7 +106,21 @@ fn fidelity_replay_rejects_invalid_sources_ranges_and_error_bounds() {
     ));
 }
 
+/// Decoding a pointwise certificate must preserve an undecided tolerance sign as a construction blocker.
 #[test]
+fn fidelity_replay_preserves_an_undecided_error_bound() {
+    let bound = crate::test_support::terminally_unresolved_zero();
+    let bytes = recipe(None, None, Some(bound), None, None);
+    assert!(matches!(
+        read(&bytes, 256, 64),
+        Err(SvgError::Exact(ExactCurveError::Blocked(blocker)))
+            if blocker.operation() == CurveOperation2::Construction
+                && blocker.reason() == crate::UncertaintyReason::RealSign
+    ));
+}
+
+#[test]
+/// The reader limits proof work even when the writer requests a much larger depth. Retry the same bytes.
 fn fidelity_verification_depth_is_an_actual_replay_limit_and_retry_succeeds() {
     let bytes = recipe(None, None, None, None, Some(u32::MAX as usize));
     assert!(matches!(
@@ -123,6 +143,7 @@ fn fidelity_verification_depth_is_an_actual_replay_limit_and_retry_succeeds() {
 }
 
 #[test]
+/// Enforce graph depth before replay and preserve historical approximate qualification after a strict proof.
 fn fidelity_dependency_depth_and_weaker_qualification_are_preserved() {
     let bytes = recipe(None, None, None, Some(true), None);
     assert!(matches!(
@@ -144,6 +165,7 @@ fn fidelity_dependency_depth_and_weaker_qualification_are_preserved() {
 }
 
 #[test]
+/// A pre-cancelled work scope rejects replay. A fresh unbounded attempt on the same bytes succeeds.
 fn fidelity_replay_observes_cancellation_and_does_not_poison_retry() {
     use hypersolve::work_budget::{
         CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,

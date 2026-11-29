@@ -973,7 +973,8 @@ impl BezierParallel2 {
     ///
     /// The two returned carriers use local `[0, 1]` parameters and retain the
     /// same signed left distance. Endpoint splits are rejected as boundaries
-    /// because a zero-width source span has no defined unit normal.
+    /// because they would create a zero-width span. A parameter proved outside
+    /// the unit interval is invalid. An unresolved comparison blocks the split.
     pub fn split_at_exact(&self, parameter: &Real) -> crate::ExactCurveResult<(Self, Self)> {
         self.split_at_exact_with_policy(parameter, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -998,7 +999,7 @@ impl BezierParallel2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<(Self, Self)>> {
-        match strict_interior_unit_parameter(parameter, policy) {
+        match strict_interior_unit_parameter(parameter, policy)? {
             Classification::Decided(()) => {}
             Classification::Uncertain(reason) => {
                 return Ok(Classification::Uncertain(reason));
@@ -1018,7 +1019,9 @@ impl BezierParallel2 {
     /// Restricts this exact parallel to an ordered, nonempty represented range.
     ///
     /// The returned carrier is reparameterized to `[0, 1]` and retains the
-    /// source orientation and signed left distance.
+    /// source orientation and signed left distance. A proved exterior endpoint or
+    /// reversed range is invalid. Equal endpoints block on the boundary, and an
+    /// unresolved endpoint comparison blocks on ordering.
     pub fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -1048,17 +1051,20 @@ impl BezierParallel2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        if in_closed_unit_interval(start, policy) != Some(true)
-            || in_closed_unit_interval(end, policy) != Some(true)
-        {
-            return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+        for parameter in [start, end] {
+            match in_closed_unit_interval(parameter, policy) {
+                Some(true) => {}
+                Some(false) => return Err(CurveError::InvalidCurveRange),
+                None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+            }
         }
         match compare_reals(start, end, policy) {
             Some(std::cmp::Ordering::Less) => {}
             Some(std::cmp::Ordering::Equal) => {
                 return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
             }
-            Some(std::cmp::Ordering::Greater) | None => {
+            Some(std::cmp::Ordering::Greater) => return Err(CurveError::InvalidCurveRange),
+            None => {
                 return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
             }
         }
@@ -7437,6 +7443,9 @@ impl BezierParallel2 {
     /// Source and candidate derivative control hulls bound speed, while
     /// `|n'| <= |P''| / |P'|` bounds variation of the exact unit normal. No
     /// sampled normal ray or floating conversion participates in acceptance.
+    /// At a certified zero distance a polynomial source is verified directly,
+    /// including constant spans and stationary points. This verifier accepts
+    /// quadratic and cubic polynomial sources and candidates.
     pub fn verify_polynomial_candidate(
         &self,
         candidate: BezierParallelApproximationCurve2,
@@ -7474,6 +7483,8 @@ impl BezierParallel2 {
             .map(|(result, _)| result)
     }
 
+    /// Return the tube verification outcome and whether the verifier reached a cell that
+    /// needed further subdivision at the depth limit. A failed admission has no such cell.
     pub(crate) fn verify_polynomial_candidate_with_depth_diagnostic(
         &self,
         candidate: BezierParallelApproximationCurve2,
@@ -7486,6 +7497,8 @@ impl BezierParallel2 {
         Ok((result, reached))
     }
 
+    /// Admit the source and accumulate dyadic verification evidence. Publish the requested
+    /// tube bound only after every cell succeeds. Record depth cutoffs for adaptive callers.
     fn verify_polynomial_candidate_impl(
         &self,
         candidate: BezierParallelApproximationCurve2,
@@ -7493,13 +7506,20 @@ impl BezierParallel2 {
         policy: &CurveContext,
         depth_limit_reached: &mut bool,
     ) -> CurveResult<Classification<CertifiedBezierParallelApproximation2>> {
-        let analysis = decided!(
-            self.singularity_analysis_with_policy(&CurveParameterRange2::unit(), policy)?,
-            Ok
-        );
-        if !analysis.source_is_regular() {
-            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-        }
+        let normal_distance = if !matches!(self.source(), BezierParallelSource2::Rational(_))
+            && crate::classify::is_zero(self.distance(), &CurveContext::STRICT) == Some(true)
+        {
+            None
+        } else {
+            let analysis = decided!(
+                self.singularity_analysis_with_policy(&CurveParameterRange2::unit(), policy)?,
+                Ok
+            );
+            if !analysis.source_is_regular() {
+                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+            }
+            Some(self.distance())
+        };
         let source = match self.source() {
             BezierParallelSource2::Quadratic(source) => {
                 PolynomialBezierNode2::Quadratic(source.clone())
@@ -7514,7 +7534,7 @@ impl BezierParallel2 {
         let result = verify_parallel_node(
             source,
             candidate_node,
-            self.distance(),
+            normal_distance,
             options,
             policy,
             0,

@@ -2,7 +2,7 @@
 //!
 //! This module is the first consumer of [`BezierParameter2`]. It materializes
 //! polynomial and rational Bezier subcurves when both range boundaries are
-//! represented [`Real`](hyperreal::Real) values. For algebraic boundaries it
+//! represented [`Real`] values. For algebraic boundaries it
 //! now consumes the boundary into exact endpoint point/tangent images when
 //! that construction is certified, otherwise it carries the interval forward
 //! as an unresolved fragment. That is intentional: the exactness model's exact

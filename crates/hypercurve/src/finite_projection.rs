@@ -3,7 +3,7 @@
 //! Projection is an IO/rendering boundary, not a topology kernel. The methods
 //! in this module preserve line segments exactly, approximate curved carriers
 //! by a chord-error budget, and return primitive `f64` coordinates only after
-//! the source [`Real`](hyperreal::Real) coordinates can be exported finitely.
+//! the source [`Real`] coordinates can be exported finitely.
 //! This follows exact-computation discipline:
 //! exact objects own CAD/topology; finite samples are boundary products.
 //! Boundary and containment decisions should continue to use the exact
