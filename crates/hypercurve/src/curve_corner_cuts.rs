@@ -937,7 +937,7 @@ pub(super) fn arc_chamfer_cuts(
     policy: &CurveContext,
 ) -> ExactCurveResult<CornerCuts2> {
     let support = arc.support();
-    validate_exact_corner_arc_support(support, operation, family, policy)?;
+    support.validate_circle_support(operation, family, policy)?;
     let corner = match &arc {
         ExactCornerArc2::Native(_) => CurvePoint2::from(
             if previous {
@@ -1250,68 +1250,13 @@ pub(crate) fn arc_fillet_cut_from_incident_point(
     }
 }
 
-pub(super) fn validate_exact_corner_arc_support(
-    arc: &CircularArc2,
-    operation: CurveOperation2,
-    family: CurveFamily2,
-    policy: &CurveContext,
-) -> ExactCurveResult<()> {
-    match crate::classify::real_sign(arc.radius_squared_ref(), policy) {
-        Some(RealSign::Positive) => {}
-        Some(RealSign::Zero) => {
-            return Err(ExactCurveError::invalid(
-                operation,
-                family,
-                CurveError::ZeroRadiusArc,
-            ));
-        }
-        Some(RealSign::Negative) => {
-            return Err(ExactCurveError::invalid(
-                operation,
-                family,
-                CurveError::RadiusMismatch,
-            ));
-        }
-        None => {
-            return Err(ExactCurveError::blocked(
-                operation,
-                family,
-                crate::UncertaintyReason::RealSign,
-            ));
-        }
-    }
-    if !arc.endpoints_on_stored_circle_are_certified() {
-        for endpoint in [arc.start(), arc.end()] {
-            let radius_delta = endpoint.distance_squared(arc.center()) - arc.radius_squared_ref();
-            match crate::classify::is_zero(&radius_delta, policy) {
-                Some(true) => {}
-                Some(false) => {
-                    return Err(ExactCurveError::invalid(
-                        operation,
-                        family,
-                        CurveError::RadiusMismatch,
-                    ));
-                }
-                None => {
-                    return Err(ExactCurveError::blocked(
-                        operation,
-                        family,
-                        crate::UncertaintyReason::RealSign,
-                    ));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn exact_corner_arc_radius(
     arc: &CircularArc2,
     operation: CurveOperation2,
     family: CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Real> {
-    validate_exact_corner_arc_support(arc, operation, family, policy)?;
+    arc.validate_circle_support(operation, family, policy)?;
     arc.radius_squared()
         .sqrt()
         .map_err(|cause| ExactCurveError::invalid(operation, family, cause.into()))

@@ -86,3 +86,24 @@ fn primitive_arc_reports_radius_collapse_boundary() {
         );
     }
 }
+
+/// Restrict a semicircle, offset by zero, and restrict again in its angular chart.
+/// The original quarter-turn endpoint and the new 45-degree cut are known independently.
+#[test]
+fn zero_parallel_preserves_a_restricted_semicircles_next_cut() {
+    let root = CircularArc2::try_from_center(p(1, 0), p(-1, 0), p(0, 0), false).unwrap();
+    let (quarter, _) = root.split_at_sweep_fraction(&q(1, 2)).unwrap();
+    let Segment2::Arc(identity) = Segment2::Arc(quarter).offset_left(s(0)).unwrap() else {
+        panic!("expected the quarter circle");
+    };
+    let (first, second) = identity.split_at_sweep_fraction(&q(1, 2)).unwrap();
+    let coordinate = q(1, 2).sqrt().unwrap();
+    let midpoint = Point2::new(coordinate.clone(), coordinate);
+    assert_eq!(first.start(), &p(1, 0));
+    assert_eq!(first.end(), &midpoint);
+    assert_eq!(second.start(), &midpoint);
+    assert_eq!(second.end(), &p(0, 1));
+    assert_eq!(second.center(), root.center());
+    assert_eq!(second.radius_squared(), s(1));
+    assert!(!second.is_clockwise());
+}

@@ -16,22 +16,31 @@ use crate::{
 /// Exact rational quadratic span from one circular-arc decomposition.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircularArcBezierSpan2 {
+    /// Rational chart with the supporting circle retained as conic provenance.
     curve: RationalQuadraticBezier2,
+    /// Included lower bound in the whole arc’s piecewise-rational parameterization.
     parameter_start: Real,
+    /// Included upper bound, shared with the next chart when one follows.
     parameter_end: Real,
 }
 
 /// Exact piecewise-rational representation of one circular arc.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircularArcBezierDecomposition2 {
+    /// Ordered charts with adjacent closed parameter intervals covering the unit interval.
     spans: Vec<CircularArcBezierSpan2>,
 }
 
+/// Extent of the directed circular sweep used to choose its rational charts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ArcSweepKind {
+    /// Sweep shorter than half a turn.
     Minor,
+    /// Antipodal endpoints define a half turn.
     Semicircle,
+    /// Sweep longer than half a turn and shorter than a full turn.
     Major,
+    /// Coincident endpoints select a complete traversal.
     FullCircle,
 }
 
@@ -43,7 +52,9 @@ impl CircularArc2 {
     /// with two exact quarter turns; their last span covers the remainder.
     /// This avoids introducing a square root merely to partition the circle.
     /// The returned parameter intervals partition `[0, 1]`; each interval uses
-    /// the native rational Bezier parameter locally.
+    /// the native rational Bezier parameter locally. A stored radius inconsistent
+    /// with either endpoint gives [`CurveError::RadiusMismatch`]. Unresolved radial
+    /// incidence or sweep classification can block decomposition.
     #[inline(always)]
     pub fn rational_bezier_decomposition(
         &self,
@@ -69,6 +80,8 @@ impl CircularArc2 {
         })
     }
 
+    /// Borrow the directed arc’s cached rational decomposition or its policy-specific
+    /// blocker.
     #[inline]
     pub(crate) fn rational_bezier_decomposition_raw(
         &self,
@@ -106,6 +119,8 @@ impl CircularArcBezierDecomposition2 {
         })
     }
 
+    /// Evaluate the current chart under the supplied policy without opening a new
+    /// operation.
     pub(crate) fn point_at_raw(
         &self,
         parameter: &Real,
@@ -127,6 +142,7 @@ impl CircularArcBezierSpan2 {
     }
 }
 
+/// Clone the ordered spans from the arc’s policy-aware decomposition.
 pub(crate) fn decompose_circular_arc(
     arc: &CircularArc2,
     policy: &CurveContext,
@@ -135,6 +151,8 @@ pub(crate) fn decompose_circular_arc(
         .map(|classification| classification.map(Clone::clone))
 }
 
+/// Validate the circle and split the sweep into minor arcs. Give each chart an equal
+/// global parameter interval and the same supporting conic.
 fn compute_circular_arc_decomposition(
     arc: &CircularArc2,
     policy: &CurveContext,
@@ -182,6 +200,8 @@ fn compute_circular_arc_decomposition(
     }))
 }
 
+/// Find the containing closed chart interval and evaluate its local rational parameter.
+/// Reuse endpoint coordinates at seams and propagate undecided ordering.
 pub(crate) fn evaluate_decomposition(
     decomposition: &CircularArcBezierDecomposition2,
     parameter: &Real,
@@ -226,6 +246,8 @@ pub(crate) fn evaluate_decomposition(
     ))
 }
 
+/// Require a nonzero radius and both endpoint incidences before attaching
+/// the stored circle as provenance to any rational quadratic span.
 fn validate_radius(
     arc: &CircularArc2,
     policy: &CurveContext,
@@ -240,12 +262,7 @@ fn validate_radius(
         }
         None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
     }
-    if arc.endpoints_on_stored_circle_are_certified() {
-        return Ok(Classification::Decided(()));
-    }
-    let mismatch =
-        arc.start().distance_squared(arc.center()) - arc.end().distance_squared(arc.center());
-    match crate::classify::is_zero(&mismatch, policy) {
+    match arc.endpoints_match_stored_circle(policy) {
         Some(true) => Ok(Classification::Decided(())),
         Some(false) => Err(arc_error(
             CurveOperation2::BezierDecomposition,
@@ -255,6 +272,8 @@ fn validate_radius(
     }
 }
 
+/// Resolve the sweep with strict predicates, attributing uncertainty to circular-arc
+/// decomposition.
 pub(crate) fn classify_sweep(arc: &CircularArc2) -> ExactCurveResult<ArcSweepKind> {
     match classify_sweep_with_policy(arc, &CurveContext::STRICT)? {
         Classification::Decided(kind) => Ok(kind),
@@ -266,6 +285,8 @@ pub(crate) fn classify_sweep(arc: &CircularArc2) -> ExactCurveResult<ArcSweepKin
     }
 }
 
+/// Reuse the directed sweep classification allowed by this policy or evaluate the
+/// endpoint radii.
 pub(crate) fn classify_sweep_with_policy(
     arc: &CircularArc2,
     policy: &CurveContext,
@@ -276,6 +297,8 @@ pub(crate) fn classify_sweep_with_policy(
     .map(|classification| classification.map(|kind| *kind))
 }
 
+/// Detect a full turn from coincident endpoints. Otherwise the oriented cross product
+/// selects the side of a half turn, with the dot product resolving antipodal radii.
 fn classify_sweep_uncached(
     arc: &CircularArc2,
     policy: &CurveContext,
@@ -318,6 +341,8 @@ fn classify_sweep_uncached(
     }
 }
 
+/// Rotate the start radius a quarter turn in traversal order. This is the angular
+/// midpoint of a semicircle.
 fn perpendicular_midpoint(arc: &CircularArc2) -> Point2 {
     let radius = arc.start().delta_from(arc.center());
     let (x, y) = if arc.is_clockwise() {
@@ -328,6 +353,8 @@ fn perpendicular_midpoint(arc: &CircularArc2) -> Point2 {
     Point2::new(arc.center().x() + x, arc.center().y() + y)
 }
 
+/// Return the start, three successive quarter-turn points and the stored end for a full-
+/// circle traversal.
 fn full_circle_quarter_points(arc: &CircularArc2) -> Vec<Point2> {
     let radius = arc.start().delta_from(arc.center());
     let first_quarter = if arc.is_clockwise() {
@@ -366,6 +393,9 @@ pub(crate) fn circular_conic_provenance(
     (circle.implicit_coefficients(), circle)
 }
 
+/// Recover a directed arc from an admissible rational chart. A retained circle needs a
+/// pole-free domain and a quadratic chart or certified injectivity. Otherwise try exact
+/// quadratic reduction.
 pub(crate) fn rational_bezier_circular_arc(
     curve: &RationalBezier2,
     policy: &CurveContext,
@@ -451,6 +481,8 @@ pub(crate) fn rational_bezier_circular_arc(
     homogeneous_quadratic_circular_arc(curve, controls, policy)
 }
 
+/// Run circle recognition on the general homogeneous representation of a rational
+/// quadratic.
 pub(crate) fn rational_quadratic_circular_arc(
     curve: &RationalQuadraticBezier2,
     policy: &CurveContext,
@@ -458,6 +490,8 @@ pub(crate) fn rational_quadratic_circular_arc(
     rational_bezier_circular_arc(&RationalBezier2::from(curve.clone()), policy)
 }
 
+/// Check the pole-free chart, reuse its retained circle or recognize circular implicit
+/// coefficients, and determine traversal from the first endpoint tangent.
 fn homogeneous_quadratic_circular_arc(
     curve: &RationalBezier2,
     [first, control, last]: [[Real; 3]; 3],
@@ -584,6 +618,9 @@ fn homogeneous_quadratic_circular_arc(
     )))
 }
 
+/// Build the tangent-half-angle rational quadratic between two ordered points on the
+/// supplied circle. The caller supplies a minor sweep with nonzero half-angle
+/// denominator.
 pub(crate) fn rational_minor_arc_span(
     implicit_quadratic_conic: &Arc<[Real; 6]>,
     circular_conic: &Arc<RationalQuadraticCircle2>,
@@ -614,10 +651,13 @@ pub(crate) fn rational_minor_arc_span(
     )
 }
 
+/// Attribute a scalar or curve construction failure to this circular-arc operation.
 fn arc_error(operation: CurveOperation2, cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(operation, CurveFamily2::CircularArc, cause)
 }
 
+/// Regression coverage for exact recognition, traversal and reuse of circle
+/// certificates.
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -625,14 +665,18 @@ mod tests {
     use super::{CircularArc2, rational_quadratic_circular_arc};
     use crate::{Classification, CurveContext, Point2, RationalQuadraticBezier2, Real};
 
+    /// Lift signed integer coordinates to an exact planar fixture.
     fn point(x: i8, y: i8) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Construct an exact rational fixture with a nonzero denominator.
     fn fraction(n: i8, d: i8) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
 
+    /// Check that a retained circle does not erase retracing in a higher-degree
+    /// parameterization.
     #[test]
     fn circular_support_does_not_promote_a_retraced_chart_to_one_arc() {
         use crate::{BezierSubcurve2, RationalBezier2};
@@ -743,6 +787,8 @@ mod tests {
         }
     }
 
+    /// Check recognition after degree elevation and the outcome when no directed tangent
+    /// survives.
     #[test]
     fn circular_support_preserves_elevated_arcs_and_rejects_collapsed_charts() {
         use crate::RationalBezier2;
@@ -786,6 +832,7 @@ mod tests {
         }
     }
 
+    /// Verify that cloning an arc reuses its retained sweep and chart evaluations.
     #[test]
     fn arc_clones_share_sweep_and_decomposition_caches() {
         let arc =
@@ -802,6 +849,8 @@ mod tests {
         assert!(!clone.retained_facts.bezier_decomposition.is_empty());
     }
 
+    /// Require the rational charts of one decomposition to retain the same circle and
+    /// implicit coefficients.
     #[test]
     fn one_arc_decomposition_shares_exact_conic_provenance() {
         let arc =
@@ -825,6 +874,8 @@ mod tests {
         }
     }
 
+    /// Recover the supporting center of an independently constructed quarter arc with
+    /// algebraic data.
     #[test]
     fn independent_algebraic_quarter_circle_recovers_minimal_center() {
         let half_sqrt_two = (Real::from(2_i8).sqrt().unwrap() / Real::from(2_i8)).unwrap();
@@ -846,6 +897,7 @@ mod tests {
         assert!(!arc.is_clockwise());
     }
 
+    /// Confirm that mixed homogeneous weights can describe a regular major arc.
     #[test]
     fn mixed_weight_major_circle_is_recognized_without_a_projective_pole() {
         let half_sqrt_two = (Real::from(2_i8).sqrt().unwrap() / Real::from(2_i8)).unwrap();
@@ -877,6 +929,8 @@ mod tests {
         }
     }
 
+    /// Reject a single-arc interpretation when the quadratic denominator vanishes on the
+    /// chart.
     #[test]
     fn mixed_weight_conic_with_a_projective_pole_is_not_a_regular_arc() {
         for middle_weight in [-Real::one(), -Real::from(2_i8)] {

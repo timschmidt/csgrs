@@ -60,8 +60,26 @@ impl LineSeg2 {
     /// The offset direction is the normalized left normal `(-dy, dx) / length`.
     /// A negative distance translates right. The result retains directed offset
     /// provenance for subsequent parallel operations. Normalization and segment
-    /// construction can fail. Region operations handle joins and trimming.
+    /// construction can fail. A proved zero distance preserves the source
+    /// endpoints and trim support once endpoint distinctness is known.
+    /// Region operations handle joins and trimming.
     pub fn offset_left(&self, distance: Real) -> CurveResult<Self> {
+        if is_zero(&distance, &CurveContext::STRICT) == Some(true) {
+            if !self.endpoints_decided_distinct() {
+                match crate::segment::points_equal(self.start(), self.end(), &CurveContext::STRICT)
+                {
+                    Some(true) => return Err(CurveError::ZeroLengthLine),
+                    Some(false) => {}
+                    None => {
+                        // Normalization can still establish a nonzero displacement
+                        // when the squared-distance predicate is inconclusive.
+                        let (dx, dy) = self.delta();
+                        unit_direction_for_delta(&dx, &dy)?;
+                    }
+                }
+            }
+            return Ok(self.zero_offset_after_distinct_endpoints());
+        }
         let (dx, dy) = self.delta();
         let (unit_x, unit_y) = unit_direction_for_delta(&dx, &dy)?;
         let normal_x = -unit_y;
@@ -98,7 +116,8 @@ impl CircularArc2 {
     /// and radius sign reversal are returned as explicit uncertainty because
     /// the primitive arc no longer has a valid circular-arc image at that
     /// distance. This concentric-arc primitive is one step in a complete profile
-    /// offset pipeline.
+    /// offset pipeline. At proved zero distance, a validated supporting circle
+    /// retains the original sweep, parameter witnesses and endpoint handles.
     pub fn offset_left(&self, distance: Real) -> crate::ExactCurveResult<Self> {
         self.offset_left_with_policy(distance, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -123,6 +142,14 @@ impl CircularArc2 {
         distance: Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
+        if is_zero(&distance, &CurveContext::STRICT) == Some(true) {
+            return crate::ExactCurveError::classify_result(self.validate_circle_support(
+                crate::CurveOperation2::Offset,
+                crate::CurveFamily2::CircularArc,
+                policy,
+            ))
+            .map(|support| support.map(|()| self.clone()));
+        }
         let radius_scale = self.left_offset_radius_scale(&distance)?;
 
         match real_sign(&radius_scale, policy) {

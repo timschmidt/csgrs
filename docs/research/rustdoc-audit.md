@@ -32301,6 +32301,62 @@ warnings-denied Clippy and private Rustdoc passed. The rendered public enum
 included its generated-bisector payload description. The staged scope inventory
 read 4,572 tracked paths, including 2,984 Rust source files.
 
+## Native zero-distance offsets and circular support validation
+
+On `914f62bf7`, a zero left offset rebuilt the endpoints of a trimmed line
+and discarded its inherited supporting chord. The circular primitive rebuilt
+the arc and lost its angular lineage and shared evaluations. Both failures
+reproduced through `Segment2::offset_left`. P17 and P19 require the original
+directed interval and incidence evidence to survive this identity operation.
+
+A proved zero distance now retains the line's endpoints, trim orientation
+and previous offset history. A first parallel records zero against its
+oriented source so later comparisons can still prove coincidence or
+separation. Unchecked lines must establish distinct endpoints. A zero-offset
+arc shares the original geometry and retained evidence after checking its
+circle. An unresolved strict radial equation yields explicit uncertainty.
+The public regression restricts a semicircle, offsets the quarter arc by
+zero, restricts it again and checks the resulting endpoints against the
+exact 45-degree coordinates.
+
+A separate regression exposed conflicting circle data in Bézier decomposition.
+The points `(1, 0)` and `(0, 1)` agree on their squared distance from the
+origin, but neither belongs to the supplied circle of squared radius four.
+The decomposition had accepted agreement between the endpoints as evidence
+for that stored circle. Decomposition, corner edits and zero offsets now
+share the endpoint checks against the stored radius. The invalid fixture
+requires a typed radius mismatch under both predicate policies.
+
+Reviewed the line and arc data, parallel construction, angular and rational
+parameterizations, restriction caches, sweep tests, homogeneous circle
+recognition, and the supporting test cases in
+`crates/hypercurve/src/segment.rs`, `crates/hypercurve/src/arc_bezier.rs`,
+`crates/hypercurve/src/offset.rs` and
+`crates/hypercurve/tests/hypercurve_offset.rs`. The review of
+`crates/hypercurve/src/curve_corner_cuts.rs` covered its shared circle
+validation and two callers. Repository-wide review remains open.
+
+Native default and all-feature Rustdoc each counted 172/172 documented items in
+`segment.rs`, 36/36 in `arc_bezier.rs` and 21/21 in `offset.rs`.
+The separate private-field check found documentation on all 46 fields in
+those three files, including tuple variant payloads. Across the all-feature
+Hypercurve library, 2,699 of 3,391 emitted fields still lack documentation.
+The corner-cut module accounts for 10 of those fields and has documentation
+on 2/50 counted items. The file inventory read 4,572 tracked paths, including
+2,984 Rust source files. The integration ledger still lists 25 files pending
+whole-file review.
+
+The final native segment module passed 11 tests under both default and all
+features. Seven all-feature arc decomposition unit tests passed. Public
+checks passed 12 arc decomposition tests, three offset tests, 40 curve-string
+tests, 11 circle replay tests and the region offset's symbolic-zero
+certainty test. The replay suite includes a fresh-process fillet restriction.
+During offset development all 34 stationary fillet tests passed, including
+both stationary-fillet-to-region-offset compositions. WASI Preview 1 ran
+18 segment and decomposition unit tests and all 15 public arc and offset
+tests. Hypercurve formatting, warnings-denied all-feature library Clippy
+and private Rustdoc passed under the session's focused-check waiver.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

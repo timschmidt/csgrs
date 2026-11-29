@@ -18,35 +18,49 @@ use std::cmp::Ordering;
 /// A finite line segment.
 #[derive(Clone, Debug)]
 pub struct LineSeg2 {
+    /// First included point in traversal order.
     start: Point2,
+    /// Last included point in traversal order.
     end: Point2,
+    /// A construction or scalar proof established positive length. An unset flag leaves the question open.
     endpoints_decided_distinct: bool,
+    /// Original supporting endpoints, initialized on the first request for fragment support.
     support: OnceLock<Arc<LineSupport2>>,
+    /// The segment inherited a supporting line through restriction or proof transport.
     has_retained_support: bool,
-    // Shared supports retain source orientation; this bit recovers the
-    // fragment's directed tangent without subtracting its wide endpoints.
+    /// The fragment runs against the orientation of its retained support.
     support_direction_reversed: bool,
+    /// Directed source and cumulative left displacement used to compare parallel supports.
     offset_provenance: Option<Arc<LineOffsetProvenance2>>,
 }
 
 impl PartialEq for LineSeg2 {
+    /// Compare ordered endpoints and the contents of the support slot.
     fn eq(&self, other: &Self) -> bool {
         self.start == other.start && self.end == other.end && self.support == other.support
     }
 }
 
+/// Two defining points retained independently of the current trim interval.
 #[derive(Debug, PartialEq)]
 pub(crate) struct LineSupport2 {
+    /// Origin of the directed source chord.
     start: Point2,
+    /// Second source point defining the positive chord direction.
     end: Point2,
 }
 
+/// A signed parallel construction relative to one oriented supporting line.
 #[derive(Debug, PartialEq)]
 struct LineOffsetProvenance2 {
+    /// Oriented source chord that fixes the positive left normal.
     source: Arc<LineSupport2>,
+    /// Signed perpendicular displacement from the source support, including successive offsets.
     left_distance: Real,
 }
 
+/// Create a support slot for a new segment, optionally seeded with the supplied source
+/// chord.
 fn line_support_cell(support: Option<Arc<LineSupport2>>) -> OnceLock<Arc<LineSupport2>> {
     let cell = OnceLock::new();
     if let Some(support) = support {
@@ -55,22 +69,32 @@ fn line_support_cell(support: Option<Arc<LineSupport2>>) -> OnceLock<Arc<LineSup
     cell
 }
 
+/// Relation between infinite line supports derived from their directed offset histories.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RetainedLineRelation2 {
+    /// The displacements describe the same infinite line.
     Coincident,
+    /// The signed displacements select different parallel lines.
     ParallelDistinct,
+    /// The displacement order could not be decided.
     Uncertain,
 }
 
+/// Location of a circle point relative to the selected angular interval.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ArcSweepPointLocation2 {
+    /// The point is at either included end of the sweep.
     Endpoint,
+    /// The point lies inside the directed sweep.
     Interior,
+    /// The point lies beyond the selected sweep.
     Outside,
 }
 
 impl LineSeg2 {
-    /// Constructs a line segment and rejects equal endpoints when provable.
+    /// Constructs a directed chord. Equal endpoint representations or a known zero
+    /// squared length give [`CurveError::ZeroLengthLine`]. If the immediate length
+    /// test is inconclusive, the segment carries no proof of distinctness.
     pub fn try_new(start: Point2, end: Point2) -> CurveResult<Self> {
         if start == end {
             return Err(CurveError::ZeroLengthLine);
@@ -119,6 +143,8 @@ impl LineSeg2 {
         self.end.delta_from(&self.start)
     }
 
+    /// Return the displacement of the stored support in its original orientation, falling
+    /// back to the segment endpoints.
     pub(crate) fn support_delta(&self) -> (Real, Real) {
         self.support.get().map_or_else(
             || self.delta(),
@@ -164,10 +190,13 @@ impl LineSeg2 {
         })
     }
 
+    /// Whether a restriction or its image inherits a supporting line independently of its
+    /// own endpoints.
     pub(crate) const fn has_retained_support(&self) -> bool {
         self.has_retained_support
     }
 
+    /// Whether construction has established that the directed interval has nonzero length.
     pub(crate) const fn endpoints_decided_distinct(&self) -> bool {
         self.endpoints_decided_distinct
     }
@@ -205,12 +234,16 @@ impl LineSeg2 {
             || (first_start == second_end && first_end == second_start)
     }
 
+    /// Anchor point for predicates on the inherited supporting line, or the authored
+    /// start.
     pub(crate) fn support_start(&self) -> &Point2 {
         self.support
             .get()
             .map_or(&self.start, |support| &support.start)
     }
 
+    /// Restrict the supplied support using the caller’s proof that the distinct endpoints
+    /// lie on it in the current traversal order.
     pub(crate) fn fragment_between_after_distinct_endpoints(
         &self,
         start: Point2,
@@ -254,6 +287,8 @@ impl LineSeg2 {
         })
     }
 
+    /// Share the supporting chord across restrictions, initializing it from the current
+    /// endpoints on first use.
     pub(crate) fn fragment_support(&self) -> Arc<LineSupport2> {
         self.support
             .get_or_init(|| {
@@ -265,6 +300,8 @@ impl LineSeg2 {
             .clone()
     }
 
+    /// Try to prove strict separation by projecting two trims of the same retained support
+    /// onto a nonconstant coordinate. A false result means separation was not established.
     pub(crate) fn retained_support_intervals_decided_disjoint(
         &self,
         other: &Self,
@@ -294,6 +331,21 @@ impl LineSeg2 {
         )
     }
 
+    /// Keep the original endpoints, traversal and trim support. A first offset
+    /// also establishes the zero baseline for comparing later parallel supports.
+    pub(crate) fn zero_offset_after_distinct_endpoints(&self) -> Self {
+        let provenance = self
+            .offset_provenance
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.parallel_provenance(Real::zero())));
+        Self {
+            endpoints_decided_distinct: true,
+            offset_provenance: Some(provenance),
+            ..self.clone()
+        }
+    }
+
+    /// Attach the directed parallel construction to its translated finite endpoints.
     pub(crate) fn offset_between(
         &self,
         start: Point2,
@@ -301,7 +353,13 @@ impl LineSeg2 {
         distance: Real,
     ) -> CurveResult<Self> {
         let mut offset = Self::try_new(start, end)?;
-        let provenance = match self.offset_provenance.as_ref() {
+        offset.offset_provenance = Some(Arc::new(self.parallel_provenance(distance)));
+        Ok(offset)
+    }
+
+    /// Express the new distance in the orientation of the first parallel construction.
+    fn parallel_provenance(&self, distance: Real) -> LineOffsetProvenance2 {
+        match self.offset_provenance.as_ref() {
             None => {
                 let source = self.fragment_support();
                 // A retained support may oppose this fragment's traversal.
@@ -324,11 +382,11 @@ impl LineSeg2 {
                 source: provenance.source.clone(),
                 left_distance: &provenance.left_distance + &distance,
             },
-        };
-        offset.offset_provenance = Some(Arc::new(provenance));
-        Ok(offset)
+        }
     }
 
+    /// Compare accumulated displacements on a common source, correcting for opposite
+    /// source orientations. Unrelated sources supply no witness.
     pub(crate) fn retained_offset_relation(
         &self,
         other: &Self,
@@ -354,6 +412,8 @@ impl LineSeg2 {
         )
     }
 
+    /// Apply a line-preserving point map to the endpoints and inherited support. A
+    /// provably collapsed chord fails.
     pub(crate) fn map_points<F>(&self, mut map: F) -> CurveResult<Self>
     where
         F: FnMut(&Point2) -> Point2,
@@ -363,6 +423,9 @@ impl LineSeg2 {
         self.map_points_between(start, end, map)
     }
 
+    /// Rebuild between already mapped endpoints, mapping the inherited support with the
+    /// same transformation. Discard signed displacement because a general affine map
+    /// changes Euclidean distances.
     pub(crate) fn map_points_between<F>(
         &self,
         start: Point2,
@@ -451,6 +514,8 @@ impl LineSeg2 {
         }
     }
 
+    /// Reverse owned test geometry in place when possible and transport any directed
+    /// offset relation.
     #[cfg(test)]
     pub(crate) fn into_reversed(mut self) -> Self {
         if self.offset_provenance.is_some() {
@@ -515,6 +580,8 @@ impl LineSeg2 {
         self.contains_point_with_classified_side(point, side, policy)
     }
 
+    /// Given the point’s side of the support, test its affine parameter against the closed
+    /// unit interval only when collinear.
     pub(crate) fn contains_point_with_classified_side(
         &self,
         point: &Point2,
@@ -548,34 +615,51 @@ impl LineSeg2 {
 /// A finite circular arc segment.
 #[derive(Clone, Debug)]
 pub struct CircularArc2 {
-    // Geometry and lazy facts share one allocation. Arc clones already share
-    // the immutable geometry, while native segment vectors no longer inherit
-    // the full inline arc payload for every line element.
+    /// Geometry, construction witnesses and lazy evaluations shared by clones of this directed arc.
     pub(crate) retained_facts: Arc<CircularArcRetainedFacts2>,
 }
 
+/// Immutable directed arc geometry and the evidence derived from that geometry.
 #[derive(Debug)]
 pub(crate) struct CircularArcRetainedFacts2 {
+    /// First radial point in traversal order.
     start: Point2,
+    /// Final radial point in traversal order.
     end: Point2,
+    /// Origin for radius and sweep computations.
     center: Point2,
+    /// Stored squared radius of the supporting circle.
     radius_squared: Real,
+    /// Both endpoint radii have been certified equal to the stored radius.
     endpoints_on_stored_circle: bool,
+    /// Increasing traversal fraction turns clockwise around the center when set.
     clockwise: bool,
+    /// Original signed CAD bulge when retained by construction.
     source_bulge: Option<Real>,
+    /// Proved rational quadratic circle support carrying reusable contact witnesses.
     circular_conic: Option<Arc<crate::rational_bezier::RationalQuadraticCircle2>>,
+    /// Lazily computed structural facts shared across clones.
     structural_facts: OnceLock<Box<crate::CircularArc2Facts>>,
+    /// Policy-aware classification of the directed sweep, including the full-circle case.
     pub(crate) sweep_kind: crate::policy::PolicyEvaluationCache<crate::arc_bezier::ArcSweepKind>,
+    /// Policy-aware cache of exact rational quadratic charts for the arc.
     pub(crate) bezier_decomposition:
         crate::policy::PolicyEvaluationCache<crate::CircularArcBezierDecomposition2>,
+    /// Point selected at the half parameter of the retained sweep lineage or rational decomposition.
     representative_point: crate::policy::PolicyEvaluationCache<Point2>,
+    /// Angular extent in traversal order, measured in radians.
     directed_sweep_angle: crate::policy::PolicyEvaluationCache<Real>,
+    /// Map from a restriction’s local sweep fractions to its root arc.
     parameter_lineage: OnceLock<Box<CircularArcParameterLineage2>>,
+    /// Known sweep fractions and their incident points, reused during evaluation.
     parameter_witnesses: OnceLock<Box<Mutex<Vec<CircularArcParameterWitness2>>>>,
+    /// Recent restrictions keyed by the parent range and both selected endpoints.
     fragments: OnceLock<Box<Mutex<Vec<CircularArcFragmentWitness2>>>>,
 }
 
 impl CircularArcRetainedFacts2 {
+    /// Initialize shared arc geometry with the supplied endpoint-incidence status and
+    /// empty evaluation caches.
     fn new(
         start: Point2,
         end: Point2,
@@ -606,30 +690,44 @@ impl CircularArcRetainedFacts2 {
     }
 }
 
+/// Exact sweep fraction map for evaluating nested restrictions on their root.
 #[derive(Clone, Debug)]
 struct CircularArcParameterLineage2 {
+    /// Radial point at fraction zero of the original sweep.
     root_start: Point2,
+    /// Angular extent of the root before restrictions.
     root_sweep_angle: Real,
+    /// Interval in root sweep fractions occupied by this fragment.
     root_range: ParamRange,
 }
 
+/// A point and the angular parameter obtained from its incidence.
 #[derive(Clone, Debug)]
 struct CircularArcParameterWitness2 {
+    /// Fraction of this arc’s directed angular sweep.
     parameter: Real,
+    /// Incident point from which the fraction was obtained.
     point: Point2,
 }
 
+/// A previous restriction reusable with matching parent interval and endpoint selections.
 #[derive(Clone, Debug)]
 struct CircularArcFragmentWitness2 {
+    /// Sweep interval in the immediate parent’s parameterization.
     source_range: ParamRange,
+    /// First selected endpoint of the cached restriction.
     start: Point2,
+    /// Last selected endpoint of the cached restriction.
     end: Point2,
+    /// Restricted arc with its own retained lineage and sweep evidence.
     fragment: CircularArc2,
 }
 
+/// Maximum number of recent restrictions cached per arc. The oldest is evicted first.
 const MAX_RETAINED_ARC_FRAGMENTS: usize = 8;
 
 impl PartialEq for CircularArc2 {
+    /// Compare stored endpoints, center, squared radius, orientation and source bulge.
     fn eq(&self, other: &Self) -> bool {
         self.start() == other.start()
             && self.end() == other.end()
@@ -641,10 +739,12 @@ impl PartialEq for CircularArc2 {
 }
 
 impl CircularArc2 {
+    /// Borrow the geometry and evidence for this particular directed arc.
     fn data(&self) -> &CircularArcRetainedFacts2 {
         &self.retained_facts
     }
 
+    /// Borrow the proved rational quadratic supporting circle, if the arc retained one.
     pub(crate) fn retained_circular_conic(
         &self,
     ) -> Option<&Arc<crate::rational_bezier::RationalQuadraticCircle2>> {
@@ -667,6 +767,8 @@ impl CircularArc2 {
         self
     }
 
+    /// Allocate shared storage from the supplied geometry, orientation and incidence
+    /// status. The caller owns validation.
     fn from_geometry(
         start: Point2,
         end: Point2,
@@ -689,7 +791,10 @@ impl CircularArc2 {
         }
     }
 
-    /// Constructs a circular arc from endpoints, center, and orientation.
+    /// Construct a directed arc with the start radius as its supporting radius.
+    /// A known zero start radius or a known mismatch with the end radius is an
+    /// error. An undecided radial equality leaves endpoint incidence unverified.
+    /// Coincident endpoints on a nonzero circle select a full turn.
     pub fn try_from_center(
         start: Point2,
         end: Point2,
@@ -720,6 +825,7 @@ impl CircularArc2 {
         ))
     }
 
+    /// Store an explicit squared radius without checking positivity or endpoint incidence.
     pub(crate) fn new_unchecked_with_radius(
         start: Point2,
         end: Point2,
@@ -731,6 +837,8 @@ impl CircularArc2 {
         Self::from_geometry(start, end, center, radius_squared, false, clockwise, bulge)
     }
 
+    /// Store the caller’s proof that both endpoints lie on the specified circle. Sweep
+    /// classification remains lazy.
     pub(crate) fn new_with_certified_radius(
         start: Point2,
         end: Point2,
@@ -742,6 +850,8 @@ impl CircularArc2 {
         Self::from_geometry(start, end, center, radius_squared, true, clockwise, bulge)
     }
 
+    /// Seed both endpoint incidence and the caller’s certified sweep classification on a
+    /// newly allocated arc.
     pub(crate) fn new_with_certified_radius_and_sweep(
         start: Point2,
         end: Point2,
@@ -756,6 +866,8 @@ impl CircularArc2 {
         arc
     }
 
+    /// Apply the center constructor’s radius checks and retain the optional source bulge
+    /// supplied by the caller.
     pub(crate) fn try_from_center_with_bulge(
         start: Point2,
         end: Point2,
@@ -770,7 +882,10 @@ impl CircularArc2 {
         Ok(arc)
     }
 
-    /// Constructs a circular arc from CAD bulge geometry.
+    /// Construct a directed arc from CAD bulge geometry. A positive bulge selects
+    /// counterclockwise traversal. A negative bulge selects clockwise traversal.
+    /// A known zero chord, zero or undecided bulge sign, or failed center
+    /// construction returns a typed error.
     ///
     /// The formula keeps the center computation in rational operations:
     /// `center = midpoint + left_perp(chord) * ((1 - b^2) / (4b))`.
@@ -825,6 +940,68 @@ impl CircularArc2 {
         &self.data().radius_squared
     }
 
+    /// Check positivity of the stored squared radius and both endpoint incidences.
+    /// Reuse construction proofs when available and attribute failure to the caller.
+    pub(crate) fn validate_circle_support(
+        &self,
+        operation: crate::CurveOperation2,
+        family: crate::CurveFamily2,
+        policy: &CurveContext,
+    ) -> crate::ExactCurveResult<()> {
+        match crate::classify::real_sign(self.radius_squared_ref(), policy) {
+            Some(RealSign::Positive) => {}
+            Some(RealSign::Zero) => {
+                return Err(crate::ExactCurveError::invalid(
+                    operation,
+                    family,
+                    CurveError::ZeroRadiusArc,
+                ));
+            }
+            Some(RealSign::Negative) => {
+                return Err(crate::ExactCurveError::invalid(
+                    operation,
+                    family,
+                    CurveError::RadiusMismatch,
+                ));
+            }
+            None => {
+                return Err(crate::ExactCurveError::blocked(
+                    operation,
+                    family,
+                    crate::UncertaintyReason::RealSign,
+                ));
+            }
+        }
+        match self.endpoints_match_stored_circle(policy) {
+            Some(true) => Ok(()),
+            Some(false) => Err(crate::ExactCurveError::invalid(
+                operation,
+                family,
+                CurveError::RadiusMismatch,
+            )),
+            None => Err(crate::ExactCurveError::blocked(
+                operation,
+                family,
+                crate::UncertaintyReason::RealSign,
+            )),
+        }
+    }
+
+    /// Check both radial equations against the stored circle, reusing an existing
+    /// incidence certificate. An unresolved comparison leaves incidence open.
+    pub(crate) fn endpoints_match_stored_circle(&self, policy: &CurveContext) -> Option<bool> {
+        if !self.endpoints_on_stored_circle_are_certified() {
+            for endpoint in [self.start(), self.end()] {
+                let delta = endpoint.distance_squared(self.center()) - self.radius_squared_ref();
+                if !is_zero(&delta, policy)? {
+                    return Some(false);
+                }
+            }
+        }
+        Some(true)
+    }
+
+    /// Whether construction already proved incidence of both endpoints on the stored circle.
     pub(crate) fn endpoints_on_stored_circle_are_certified(&self) -> bool {
         self.data().endpoints_on_stored_circle
     }
@@ -885,6 +1062,8 @@ impl CircularArc2 {
         self.contains_non_endpoint_sweep_point(point, policy)
     }
 
+    /// Use the directed radial half-planes after classifying the sweep. A failed sweep
+    /// classification leaves membership uncertain.
     fn contains_non_endpoint_sweep_point(
         &self,
         point: &Point2,
@@ -903,6 +1082,8 @@ impl CircularArc2 {
         })
     }
 
+    /// Distinguish endpoints before testing the open angular interval. Radial distance is
+    /// a separate incidence condition.
     pub(crate) fn strict_sweep_point_location(
         &self,
         point: &Point2,
@@ -1096,6 +1277,8 @@ impl CircularArc2 {
         .map(|classification| classification.map(Clone::clone))
     }
 
+    /// Evaluate the middle sweep fraction for a retained restriction, otherwise the half
+    /// parameter of the rational decomposition.
     fn compute_representative_point(
         &self,
         policy: &CurveContext,
@@ -1537,6 +1720,8 @@ impl CircularArc2 {
         })
     }
 
+    /// Clone the cached traversal angle for a caller participating in the current policy
+    /// evaluation.
     pub(crate) fn directed_sweep_angle_raw(
         &self,
         policy: &CurveContext,
@@ -1545,6 +1730,7 @@ impl CircularArc2 {
             .map(|classification| classification.map(Clone::clone))
     }
 
+    /// Borrow the angle from the policy-aware cache, computing it on demand.
     #[inline]
     fn retained_directed_sweep_angle(
         &self,
@@ -1557,6 +1743,8 @@ impl CircularArc2 {
         )
     }
 
+    /// Look up an incident point previously associated with the same angular parameter
+    /// representation.
     fn retained_parameter_witness(&self, parameter: &Real) -> Option<Point2> {
         let witnesses = self.retained_facts.parameter_witnesses.get()?;
         witnesses
@@ -1567,6 +1755,8 @@ impl CircularArc2 {
             .map(|witness| witness.point.clone())
     }
 
+    /// Remember the first incident point for a sweep fraction so evaluation can reuse its
+    /// exact coordinates.
     fn retain_parameter_witness(&self, parameter: &Real, point: &Point2) {
         let witnesses = self
             .retained_facts
@@ -1587,6 +1777,8 @@ impl CircularArc2 {
         });
     }
 
+    /// Return a full turn for a full circle, otherwise determine the traversal angle
+    /// between the endpoint radii.
     fn compute_directed_sweep_angle(
         &self,
         policy: &CurveContext,
@@ -1607,6 +1799,9 @@ impl CircularArc2 {
         directed_radial_angle(self, self.end(), policy)
     }
 
+    /// Restrict to supplied incident endpoints on a parent sweep interval, composing its
+    /// parameter range with the root lineage. Seed certified sweep facts only when the
+    /// source angle was certified.
     pub(crate) fn fragment_between_sweep_range(
         &self,
         start: Point2,
@@ -1681,6 +1876,7 @@ impl CircularArc2 {
         Ok(Classification::Decided(fragment))
     }
 
+    /// Look up a previous restriction by parent sweep interval and both selected points.
     fn retained_fragment(
         &self,
         source_range: &ParamRange,
@@ -1700,6 +1896,8 @@ impl CircularArc2 {
             .map(|witness| witness.fragment.clone())
     }
 
+    /// Cache a restriction for reuse, evicting the oldest entry when the per-arc limit is
+    /// reached.
     fn retain_fragment(
         &self,
         source_range: &ParamRange,
@@ -1723,6 +1921,9 @@ impl CircularArc2 {
         });
     }
 
+    /// For a known incident point, divide its traversal angle by the total sweep and
+    /// remember the parameter-point pair. The shared endpoint of a full circle maps to
+    /// zero.
     pub(crate) fn sweep_fraction_for_incident_point(
         &self,
         point: &Point2,
@@ -1779,9 +1980,15 @@ impl CircularArc2 {
 #[allow(clippy::large_enum_variant)]
 pub enum Segment2 {
     /// Straight line segment.
-    Line(LineSeg2),
+    Line(
+        /// Directed chord, including any retained support and offset history.
+        LineSeg2,
+    ),
     /// Circular arc segment.
-    Arc(CircularArc2),
+    Arc(
+        /// Selected circular sweep and its construction witnesses.
+        CircularArc2,
+    ),
 }
 
 impl Segment2 {
@@ -1927,12 +2134,23 @@ impl Segment2 {
     }
 }
 
+/// Parameter recovery before clipping a collinear point to the finite segment.
 #[allow(clippy::large_enum_variant)]
 enum ParameterOnLine {
-    Decided(Real),
-    Uncertain(crate::UncertaintyReason),
+    /// Projection onto an axis supplied a parameter.
+    Decided(
+        /// Affine parameter on the infinite line, before finite interval clipping.
+        Real,
+    ),
+    /// The axis choice or division could not be justified.
+    Uncertain(
+        /// Cause passed to the consuming incidence predicate.
+        crate::UncertaintyReason,
+    ),
 }
 
+/// Project a known collinear point onto a usable coordinate to recover its affine
+/// parameter. Coordinate choice or division can remain unresolved.
 fn parameter_on_line(line: &LineSeg2, point: &Point2, policy: &CurveContext) -> ParameterOnLine {
     let (dx, dy) = line.delta();
     let delta = point.delta_from(line.start());
@@ -1957,6 +2175,8 @@ fn parameter_on_line(line: &LineSeg2, point: &Point2, policy: &CurveContext) -> 
     }
 }
 
+/// Choose clockwise traversal for a negative bulge. A zero or undecided sign gives an
+/// ambiguous bulge error.
 fn clockwise_from_bulge(bulge: &Real) -> CurveResult<bool> {
     if let Some(sign) = bulge.structural_facts().sign {
         return match sign {
@@ -1976,6 +2196,8 @@ fn clockwise_from_bulge(bulge: &Real) -> CurveResult<bool> {
     }
 }
 
+/// Borrow the two selected axis coordinates in nondecreasing order when the policy can
+/// compare them.
 fn ordered_line_endpoints<'a>(
     line: &'a LineSeg2,
     use_x: bool,
@@ -2001,6 +2223,8 @@ pub(crate) fn points_equal(left: &Point2, right: &Point2, policy: &CurveContext)
     crate::classify::is_zero(&left.distance_squared(right), policy)
 }
 
+/// Compute the angle from the start radius in traversal order using the signs of the cross
+/// and dot products. Two zero products give an invalid parameter.
 fn directed_radial_angle(
     arc: &CircularArc2,
     point: &Point2,
@@ -2042,6 +2266,8 @@ fn directed_radial_angle(
     Ok(Classification::Decided(angle))
 }
 
+/// Classify a nonnegative angular extent relative to half and full turns. An extent above
+/// one turn or an undecided comparison gives no classification.
 fn sweep_kind_from_directed_angle(
     angle: &Real,
     policy: &CurveContext,
@@ -2058,14 +2284,183 @@ fn sweep_kind_from_directed_angle(
     })
 }
 
+/// Regression coverage for directed supports, selected angular intervals and their retained proofs.
 #[cfg(test)]
 mod policy_cache_tests {
     use super::*;
 
+    /// Lift two small integers into an exact Cartesian fixture point.
     fn point(x: i8, y: i8) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// A zero parallel keeps both the trim interval's support and its directed offset relation.
+    #[test]
+    fn zero_offset_preserves_directed_line_fragment() {
+        let source = LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap();
+        let fragment = source.fragment_between_after_distinct_endpoints(
+            point(1, 0),
+            point(3, 0),
+            source.fragment_support(),
+        );
+        for line in [fragment.clone(), fragment.reversed()] {
+            let Segment2::Line(identity) = Segment2::Line(line.clone()).offset_left(r!(0)).unwrap()
+            else {
+                panic!("expected the line fragment");
+            };
+            assert!(identity.has_retained_support());
+            assert!(identity.shares_support_line(&source));
+            assert!(identity.start().shares_storage(line.start()));
+            assert!(identity.end().shares_storage(line.end()));
+            let parallel = line.offset_left(r!(1)).unwrap();
+            assert_eq!(
+                identity.retained_offset_relation(&parallel, &CurveContext::STRICT),
+                Some(RetainedLineRelation2::ParallelDistinct)
+            );
+            let repeated = parallel.offset_left(r!(0)).unwrap();
+            assert!(repeated.start().shares_storage(parallel.start()));
+            assert_eq!(
+                repeated.retained_offset_relation(
+                    &identity.offset_left(r!(1)).unwrap(),
+                    &CurveContext::STRICT
+                ),
+                Some(RetainedLineRelation2::Coincident)
+            );
+        }
+    }
+
+    /// The identity preserves circle and sweep witnesses through either traversal.
+    #[test]
+    fn zero_offset_retains_directed_arc_facts() {
+        let arc =
+            CircularArc2::try_from_center(point(1, 0), point(0, 1), point(0, 0), false).unwrap();
+        for source in [arc.clone(), arc.reversed()] {
+            let Segment2::Arc(identity) = Segment2::Arc(source.clone()).offset_left(r!(0)).unwrap()
+            else {
+                panic!("expected a circular arc");
+            };
+            assert!(Arc::ptr_eq(
+                &source.retained_facts,
+                &identity.retained_facts
+            ));
+            let outward = if source.is_clockwise() { r!(1) } else { r!(-1) };
+            assert_eq!(
+                identity.offset_left(outward).unwrap().radius_squared(),
+                r!(4)
+            );
+        }
+    }
+
+    /// A zero displacement still rejects unchecked data with invalid geometry.
+    #[test]
+    fn zero_offset_keeps_invalid_inputs_fallible() {
+        let line = LineSeg2::new_unchecked(point(0, 0), point(0, 0));
+        assert!(matches!(
+            line.offset_left(r!(0)),
+            Err(CurveError::ZeroLengthLine)
+        ));
+        for (end, radius_squared, error) in [
+            (point(0, 2), r!(1), CurveError::RadiusMismatch),
+            (point(0, 1), r!(4), CurveError::RadiusMismatch),
+            (point(0, 1), r!(0), CurveError::ZeroRadiusArc),
+            (point(0, 1), r!(-1), CurveError::RadiusMismatch),
+        ] {
+            let arc = CircularArc2::new_unchecked_with_radius(
+                point(1, 0),
+                end,
+                point(0, 0),
+                radius_squared,
+                false,
+                None,
+            );
+            assert_eq!(
+                arc.offset_left_with_policy(r!(0), &CurveContext::STRICT),
+                Err(error)
+            );
+        }
+    }
+
+    /// A strictly unresolved radial equation must not produce a newly certified circle.
+    #[test]
+    fn zero_offset_keeps_unresolved_circle_incidence_explicit() {
+        let arc = CircularArc2::new_unchecked_with_radius(
+            point(1, 0),
+            point(0, 1),
+            point(0, 0),
+            r!(1) + crate::test_support::terminally_unresolved_zero(),
+            false,
+            None,
+        );
+        assert_eq!(
+            arc.offset_left_with_policy(r!(0), &CurveContext::STRICT)
+                .unwrap(),
+            Classification::Uncertain(crate::UncertaintyReason::RealSign)
+        );
+        assert!(matches!(
+            arc.rational_bezier_decomposition_raw(&CurveContext::STRICT),
+            Ok(Classification::Uncertain(
+                crate::UncertaintyReason::RealSign
+            ))
+        ));
+    }
+
+    /// Both endpoints lie on the unit circle. Giving their carrier squared radius
+    /// four must fail before publishing rational spans with contradictory support.
+    #[test]
+    fn rational_decomposition_rejects_an_inconsistent_stored_circle() {
+        let arc = CircularArc2::new_unchecked_with_radius(
+            point(1, 0),
+            point(0, 1),
+            point(0, 0),
+            r!(4),
+            false,
+            None,
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            assert!(matches!(
+                arc.rational_bezier_decomposition_raw(&policy),
+                Err(crate::ExactCurveError::Invalid {
+                    operation: crate::CurveOperation2::BezierDecomposition,
+                    cause: CurveError::RadiusMismatch,
+                    ..
+                })
+            ));
+        }
+    }
+
+    /// A proved trigonometric identity preserves admissible unchecked geometry.
+    /// A nonzero rational distance still changes its exact image under either policy.
+    #[test]
+    fn zero_offset_accepts_proved_distance_and_revalidates_unchecked_geometry() {
+        let sine = Real::e().sin();
+        let cosine = Real::e().cos();
+        let zero = &sine * &sine + &cosine * &cosine - r!(1);
+        let line = LineSeg2::new_unchecked(point(0, 0), point(4, 0));
+        let identity = line.offset_left(zero.clone()).unwrap();
+        assert!(identity.start().shares_storage(line.start()));
+        assert!(identity.endpoints_decided_distinct());
+        let arc = CircularArc2::new_unchecked_with_radius(
+            point(1, 0),
+            point(0, 1),
+            point(0, 0),
+            r!(1),
+            false,
+            None,
+        );
+        let delta = r!(1 / 1000000);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let identity =
+                crate::test_support::decided_ok(arc.offset_left_with_policy(zero.clone(), &policy));
+            assert!(Arc::ptr_eq(&identity.retained_facts, &arc.retained_facts));
+            let inward = crate::test_support::decided_ok(
+                identity.offset_left_with_policy(delta.clone(), &policy),
+            );
+            assert_eq!(inward.start(), &Point2::new(r!(1) - &delta, r!(0)));
+        }
+    }
+
+    /// Check the signed parallel of a reversed trim against its known horizontal normal
+    /// and successive offset distances.
     #[test]
     fn reversed_retained_line_first_offset_keeps_oriented_source() {
         let policy = CurveContext::STRICT;
@@ -2137,6 +2532,8 @@ mod policy_cache_tests {
         }
     }
 
+    /// Verify that rebuilding equal endpoints carries coincident and distinct offset
+    /// witnesses through another displacement.
     #[test]
     fn equal_line_endpoint_representations_preserve_offset_provenance() {
         let policy = CurveContext::STRICT;
@@ -2183,6 +2580,8 @@ mod policy_cache_tests {
         }
     }
 
+    /// Compare supporting lines after independent affine images and reversal, including a
+    /// case without a proof of equality.
     #[test]
     fn support_line_identity_survives_independent_maps_and_reversal() {
         let source = LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap();
@@ -2225,6 +2624,8 @@ mod policy_cache_tests {
         assert!(!image.shares_support_line(&uncertain));
     }
 
+    /// Exercise minor and major sweeps where one radial side decides containment while the
+    /// other remains unresolved.
     #[test]
     fn sweep_membership_uses_a_decisive_half_plane() {
         let sine = Real::e().sin();
@@ -2276,6 +2677,8 @@ mod policy_cache_tests {
         }
     }
 
+    /// Check that subdividing a sweep with terminal approximation leaves the certified
+    /// sweep and angle cache slots empty.
     #[test]
     fn approximate_sweep_fragment_does_not_gain_certified_cache_facts() {
         let sine = Real::e().sin();
