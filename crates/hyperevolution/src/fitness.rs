@@ -31,11 +31,11 @@ pub enum FitnessValue {
     Lexicographic(Vec<Real>),
     /// Pareto objective vector.
     Pareto(Vec<Real>),
-    /// Certified interval enclosure for one objective.
+    /// Claimed bounds on one objective. Comparison checks their order before ranking.
     Interval(Box<FitnessInterval>),
 }
 
-/// Exact interval enclosure for one objective.
+/// Exact scalar endpoints supplied as a fitness enclosure. Construction accepts either order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FitnessInterval {
     /// Lower enclosure endpoint.
@@ -103,7 +103,9 @@ pub enum ParetoRelation {
 }
 
 impl FitnessValue {
-    /// Compares scalar or lexicographic values exactly.
+    /// Rank like-shaped scalar, lexicographic or interval values in the chosen direction.
+    /// Overlap, invalid intervals, unequal vector lengths, mixed families and undecided
+    /// predicates can all yield `Unknown`.
     pub fn compare_total(&self, other: &Self, direction: FitnessDirection) -> FitnessComparison {
         match (self, other) {
             (Self::Scalar(left), Self::Scalar(right)) => compare_real(left, right, direction),
@@ -160,7 +162,7 @@ impl FitnessValue {
 }
 
 impl FitnessInterval {
-    /// Creates an exact interval enclosure.
+    /// Store the supplied endpoints. Call `has_valid_bounds` to check their order.
     pub fn new(lower: Real, upper: Real) -> Self {
         Self { lower, upper }
     }
@@ -227,6 +229,7 @@ impl FitnessInterval {
     }
 }
 
+/// Map strict scalar ordering into the selected optimization direction, preserving undecided fitness.
 fn compare_real(left: &Real, right: &Real, direction: FitnessDirection) -> FitnessComparison {
     match crate::predicate::compare(left, right) {
         Some(Ordering::Less) => match direction {

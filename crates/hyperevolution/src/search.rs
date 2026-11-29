@@ -56,23 +56,37 @@ pub enum SelectionPolicy {
     /// Deterministic best-by-exact-fitness selection.
     ExactBest,
     /// Tournament proposal policy.
-    Tournament { size: usize },
+    Tournament {
+        /// Requested number of entries in a proposed tournament.
+        size: usize,
+    },
 }
 
 /// Mutation policy carrier.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MutationPolicy {
     /// Add an exact delta to one gene.
-    ExactDelta { gene: usize, delta: Box<Real> },
+    ExactDelta {
+        /// Zero-based coordinate to mutate.
+        gene: usize,
+        /// Signed exact increment to add to the selected gene.
+        delta: Box<Real>,
+    },
     /// External stochastic proposal.
-    StochasticProposal { name: String },
+    StochasticProposal {
+        /// Caller-supplied identifier for the external proposal rule.
+        name: String,
+    },
 }
 
 /// Crossover policy carrier.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CrossoverPolicy {
     /// One-point crossover proposal.
-    OnePoint { index: usize },
+    OnePoint {
+        /// First coordinate of the suffix exchanged between equal-length parents.
+        index: usize,
+    },
     /// No crossover.
     None,
 }
@@ -144,7 +158,7 @@ pub enum VariationError {
 pub enum DiversityRelation {
     /// Genomes are exactly equal term-for-term.
     Identical,
-    /// Genomes differ in at least one exact gene.
+    /// Matching lengths with at least one pair of structurally unequal scalar representations.
     Distinct,
     /// Genomes have different arity, so equality is not a same-shape diversity metric.
     ShapeMismatch {
@@ -164,7 +178,7 @@ pub struct DiversityReport {
     pub pair_count: usize,
     /// Pairs that are exactly identical.
     pub identical_pairs: usize,
-    /// Pairs that are exactly distinct with matching arity.
+    /// Equal-length pairs where structural comparison failed to establish identity.
     pub distinct_pairs: usize,
     /// Pairs with incompatible genome lengths.
     pub shape_mismatch_pairs: usize,
@@ -209,13 +223,14 @@ pub enum AnnealingAcceptance {
 pub struct HillClimbPolicy {
     /// Exact step size.
     pub step: Real,
-    /// Maximum proposal count.
+    /// Maximum number of neighborhood scans. Each can evaluate several proposals.
     pub max_steps: usize,
     /// Improvement scan strategy.
     pub strategy: HillClimbStrategy,
     /// Whether exact ties may be accepted as plateau moves.
     pub accept_equal_plateau: bool,
-    /// Number of recent genomes excluded from revisiting.
+    /// Number of previous genomes excluded in addition to the current genome.
+    /// Zero permits revisiting any earlier, structurally different genome.
     pub tabu_memory: usize,
 }
 
@@ -231,9 +246,9 @@ pub enum HillClimbStrategy {
 /// Reason a hill-climb run stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HillClimbStopReason {
-    /// No exact accepted neighbor improved the current candidate.
+    /// No eligible neighbor was selected under the replay, comparison, plateau and history rules.
     LocalOptimum,
-    /// The configured proposal limit was reached.
+    /// The configured number of neighborhood scans was used.
     BudgetExhausted,
     /// The initial candidate did not replay as accepted.
     InitialReplayRejected,
@@ -252,7 +267,7 @@ pub struct HillClimbReport {
     pub final_fitness: FitnessReport,
     /// Stopping reason.
     pub reason: HillClimbStopReason,
-    /// Number of neighbor evaluations performed.
+    /// Number of evaluator calls, including the initial candidate.
     pub evaluations: usize,
     /// Number of accepted moves.
     pub accepted_steps: usize,
@@ -260,9 +275,11 @@ pub struct HillClimbReport {
     pub accepted_reports: Vec<FitnessReport>,
 }
 
-/// Non-dominated archive.
+/// Insertion-ordered archive of reports with accepted replay. Pareto pruning runs
+/// only through `insert_non_dominated`; equal and incomparable reports can coexist.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Archive {
+    /// Accepted reports in insertion order after any explicit Pareto pruning.
     reports: Vec<FitnessReport>,
 }
 
@@ -304,7 +321,8 @@ impl HillClimbPolicy {
 /// returns [`ReplayStatus::Accepted`] and the exact fitness comparison reports
 /// an improvement, or an exact tie when plateau moves are enabled. Unknown,
 /// overlapping interval, rejected, or lossy-surrogate-only evidence never
-/// becomes an implicit improvement.
+/// becomes an implicit improvement. The evaluator must return a report for the
+/// supplied candidate and provide its replay evidence. The search trusts that binding.
 pub fn hill_climb_exact<F>(
     initial: Candidate,
     policy: &HillClimbPolicy,
@@ -404,7 +422,7 @@ where
         accepted_steps += 1;
         accepted_reports.push(current_report.clone());
         recent.push(current.genome.clone());
-        if policy.tabu_memory > 0 && recent.len() > policy.tabu_memory + 1 {
+        if recent.len() > policy.tabu_memory.saturating_add(1) {
             recent.remove(0);
         }
     }
@@ -548,10 +566,9 @@ pub fn crossover_one_point(
 
 /// Reports exact structural genome diversity for a population.
 ///
-/// This deliberately does not infer diversity from approximate coordinate
-/// distance. Exact equality and arity mismatches are enough for a first
-/// diversity invariant; richer certified distance enclosures should be added as
-/// separate report-bearing metrics.
+/// Inspect each unordered pair once using genome length and Hyperreal’s structural
+/// equality. Different expressions for the same real value can count as distinct.
+/// Candidate IDs, proposal seeds and distances do not enter the comparison.
 pub fn exact_structural_diversity(candidates: &[Candidate]) -> DiversityReport {
     let mut report = DiversityReport {
         candidate_count: candidates.len(),
@@ -622,6 +639,7 @@ impl FitnessReport {
     }
 }
 
+/// Yield minus then plus for each successive gene, cloning only the neighbors requested by the scan.
 fn first_step_neighbors<'a>(
     candidate: &'a Candidate,
     step: &'a Real,
@@ -651,6 +669,7 @@ fn first_step_neighbors<'a>(
         })
 }
 
+/// Materialize two single-coordinate moves per gene for best improvement, preserving scan order and seed.
 fn one_step_neighbors(candidate: &Candidate, step: &Real) -> Vec<Candidate> {
     let mut neighbors = Vec::with_capacity(candidate.genome.genes.len() * 2);
     for (gene_index, _) in candidate.genome.genes.iter().enumerate() {
@@ -672,6 +691,7 @@ fn one_step_neighbors(candidate: &Candidate, step: &Real) -> Vec<Candidate> {
     neighbors
 }
 
+/// Require accepted replay and a favorable comparison, including a decided tie only when plateaus are enabled.
 fn is_acceptable_neighbor(
     current: &FitnessReport,
     neighbor: &FitnessReport,
@@ -688,6 +708,7 @@ fn is_acceptable_neighbor(
     }
 }
 
+/// Identify families admitted to the hill-climb comparison. Individual comparisons can remain unknown.
 fn fitness_supports_total_order(value: &FitnessValue) -> bool {
     matches!(
         value,
@@ -695,10 +716,12 @@ fn fitness_supports_total_order(value: &FitnessValue) -> bool {
     )
 }
 
+/// Check structural genome equality against the retained history before invoking the evaluator.
 fn recent_contains(recent: &[Genome], genome: &Genome) -> bool {
     recent.iter().any(|existing| existing == genome)
 }
 
+/// Compare length first, then structural gene equality in order. Scalar refinement is outside this metric.
 fn compare_genome_structure(left: &Genome, right: &Genome) -> DiversityRelation {
     if left.genes.len() != right.genes.len() {
         return DiversityRelation::ShapeMismatch {
@@ -713,6 +736,8 @@ fn compare_genome_structure(left: &Genome, right: &Genome) -> DiversityRelation 
     }
 }
 
+/// Check aligned candidate IDs and keep the first accepted maximum or minimum under the chosen direction.
+/// Repeated indices count as inspections. A required undecided comparison fails the selection.
 fn select_best_from_indices<I>(
     candidates: &[Candidate],
     reports: &[FitnessReport],

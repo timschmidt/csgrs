@@ -15,7 +15,8 @@
 //! evaluations as `nodes` and accepted steps as `depth`; the GA gives the
 //! archive size as `nodes` and the deepest gene expression as `depth`;
 //! archives give their size; GP results give the tree's node count and
-//! depth. `bits` is always the largest stored rational in the result.
+//! depth. Scalar readers measure the largest counted payload among their selected
+//! values. A truncated graph omits the shape.
 //!
 //! Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hyperevolution --all-features --example perf_atlas -- --out atlas.json [--quick] [--resources]`.
@@ -169,7 +170,7 @@ struct Climb {
     policy: HillClimbPolicy,
 }
 
-/// Start `distance` steps from the target in every gene.
+/// Place gene `i` exactly `distance + i % 3` positive steps below its target.
 fn climb(kind: &str, dimension: usize, max_steps: usize, distance: i64) -> Climb {
     let step = if kind.contains("rational step") {
         frac(1, 3)
@@ -513,7 +514,7 @@ fn main() {
         "search",
         "hill climb by dimension",
         "dimension (genes)",
-        "Exact hill climb on a sphere objective, 16 steps from the optimum per gene, with a budget of 32 accepted steps: every step evaluates 2 neighbours per gene.",
+        "Start 16 to 18 steps below each gene target and allow 32 neighborhood scans. First improvement stops at the first eligible improvement. Best improvement scans the entire neighborhood.",
     );
     for kind in CLIMB_KINDS {
         atlas.sweep(
@@ -527,8 +528,8 @@ fn main() {
     atlas.operation(
         "search",
         "hill climb by generations",
-        "accepted step budget",
-        "Exact hill climb in 4 dimensions toward an optimum 2^12 steps away, for a budget of n accepted steps.",
+        "neighborhood scan limit",
+        "Start the four genes 4096, 4097, 4098 and 4096 steps below their targets. Allow up to n neighborhood scans.",
     );
     for kind in CLIMB_KINDS {
         atlas.sweep(
@@ -858,4 +859,23 @@ fn main() {
 
 fn run_climb_shaped(c: &Climb) -> Shaped<Checked<HillClimbReport>> {
     Shaped::new(run_climb(c), climb_shape)
+}
+
+#[cfg(test)]
+/// Check the starting distances and evaluator counts used in the hill-climb report.
+mod tests {
+    use super::*;
+
+    /// First improvement visits the minus and plus moves of gene zero. Best improvement
+    /// evaluates both moves for all four genes. Both counts include the initial report.
+    #[test]
+    fn dimension_fixture_preserves_distances_and_scan_cost() {
+        for (kind, evaluations) in [(CLIMB_KINDS[0], 3), (CLIMB_KINDS[1], 9)] {
+            let input = climb(kind, 4, 1, 16);
+            assert_eq!(input.target, [16, 17, 18, 16].map(Real::from));
+            let report = run_climb(&input).unwrap();
+            assert_eq!(report.accepted_steps, 1);
+            assert_eq!(report.evaluations, evaluations);
+        }
+    }
 }

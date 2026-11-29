@@ -96,7 +96,8 @@ impl GpValidationReport {
 }
 
 impl GpRealExpr {
-    /// Validates arity and bloat limits before evaluation.
+    /// Traverse the entire tree, then compare its size against the limits. These thresholds
+    /// qualify the returned report and do not cap traversal work or recursion depth.
     pub fn validate(&self, limits: GpValidationLimits) -> GpValidationReport {
         let mut issues = Vec::new();
         let (depth, nodes) = self.collect_validation_metrics(limits.input_arity, &mut issues);
@@ -125,11 +126,13 @@ impl GpRealExpr {
         }
     }
 
-    /// Evaluates a validated GP expression over exact inputs.
+    /// Evaluate recursively using exact inputs indexed from zero. Callers that require
+    /// size or arity checks must call `validate` separately.
     pub fn eval(&self, inputs: &[Real]) -> Result<Real, GpValidationIssue> {
         self.eval_with(&|index| inputs.get(index).cloned())
     }
 
+    /// Recursively evaluate both operands in order, reporting a missing input or failed scalar division.
     fn eval_with(&self, input: &impl Fn(usize) -> Option<Real>) -> Result<Real, GpValidationIssue> {
         match self {
             Self::Constant(value) => Ok((**value).clone()),
@@ -169,6 +172,7 @@ impl GpRealExpr {
         }
     }
 
+    /// Visit the full tree to count nodes and depth and record arity and recognized zero-denominator issues.
     fn collect_validation_metrics(
         &self,
         arity: usize,
@@ -213,6 +217,7 @@ impl GpRealExpr {
         }
     }
 
+    /// Fold an input-free subtree using exact scalar arithmetic. Inputs and failed divisions yield None.
     fn constant_value(&self) -> Option<Real> {
         match self {
             Self::Constant(value) => Some((**value).clone()),

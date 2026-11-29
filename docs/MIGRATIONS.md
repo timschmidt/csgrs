@@ -1,5 +1,13 @@
 # Migrations
 
+## Hyperevolution hill-climb history (2026-11-29)
+
+Zero `tabu_memory` now retains only the current genome. Earlier versions
+also excluded every previously visited genome at zero. Searches that
+accept plateaus can therefore revisit an earlier state and reach their
+step limit. For the previous full-history behavior use `usize::MAX`.
+A positive limit retains that many prior genomes in addition to the current one.
+
 ## Validated dynamics certificate inputs (2026-11-29)
 
 Supply integer dyadic mantissas (JSON integers or signed decimal strings)

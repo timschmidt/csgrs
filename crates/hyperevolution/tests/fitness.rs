@@ -174,6 +174,41 @@ fn exact_hill_climb_reaches_integer_quadratic_local_optimum() {
     );
 }
 
+/// On a two-state plateau, zero history permits returning to the prior state.
+/// A maximal history excludes that state without overflowing its capacity.
+#[test]
+fn plateau_revisits_follow_the_requested_tabu_memory() {
+    for strategy in [
+        HillClimbPolicy::first_improvement,
+        HillClimbPolicy::best_improvement,
+    ] {
+        for (memory, steps, reason) in [
+            (0, 3, HillClimbStopReason::BudgetExhausted),
+            (1, 1, HillClimbStopReason::LocalOptimum),
+            (usize::MAX, 1, HillClimbStopReason::LocalOptimum),
+        ] {
+            let mut policy = strategy(Real::one(), 3);
+            policy.accept_equal_plateau = true;
+            policy.tabu_memory = memory;
+            let report = hill_climb_exact(
+                candidate("origin", vec![Real::zero()]),
+                &policy,
+                FitnessDirection::Minimize,
+                |neighbor| {
+                    let x = &neighbor.genome.genes[0];
+                    let replay = if x == &Real::zero() || x == &Real::one() {
+                        ReplayStatus::Accepted
+                    } else {
+                        ReplayStatus::Rejected
+                    };
+                    FitnessReport::scalar(neighbor.id.clone(), Real::zero(), replay)
+                },
+            );
+            assert_eq!((report.accepted_steps, report.reason), (steps, reason));
+        }
+    }
+}
+
 #[test]
 fn exact_hill_climb_rejects_uncertified_neighbors() {
     let policy = HillClimbPolicy::first_improvement(Real::from(1), 4);

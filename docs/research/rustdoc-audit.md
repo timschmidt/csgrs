@@ -31456,6 +31456,85 @@ archived campaign had sixteen cases per adapter. No external benchmark
 was rerun and this check supplies no new performance comparison.
 Fifty-five incoming whole-file reviews remained after this batch.
 
+## Hyperdynamics comparison adapter and Hyperevolution history (2026-11-29)
+
+Reviewed `scripts/validated-dynamics/src/main.rs` in full, from fixed-field
+compilation to native evolution, publication budgets, evidence lifetime,
+certificate encoding and timed mode selection. The Rust 1.95.0 private
+documentation build and all-target Clippy passed. Native nightly Rustdoc
+counts 23/23 documented items for the standalone binary. Ran its pinned
+release preflight once. All twenty actual certificates passed the independent
+oracle and all nineteen rejection mutations were rejected. This preflight
+collected zero timing samples. The previous sixteen-case CAPD transcript
+remains the extent of this batch’s CAPD replay.
+
+Reviewed the private scalar policy in `crates/hyperevolution/src/predicate.rs`,
+the expression evaluator and validation traversal in `gp.rs`, the scalar and
+interval comparison paths in `fitness.rs`, and the public policy fields and
+search helpers in `search.rs`. Strict decisions can remain unknown. Structural
+genome inequality alone cannot establish different fitness or scalar values.
+The GP limits are checked after traversal. The hill-climb evaluator supplies
+the candidate binding and replay evidence.
+
+The missing search witness was a finite two-genome plateau under both scan
+strategies. On `113553676`, a zero history stopped after one move despite
+allowing three scans and equal-fitness moves. Eviction now retains only
+the current genome at zero. Saturating capacity arithmetic permits a full
+history up to `usize::MAX`. The regression in
+`crates/hyperevolution/tests/fitness.rs` checks the exact move count and stop
+reason at zero, one and the largest limit under both strategies. The
+all-feature crate suite, all-target Clippy and private documentation passed.
+The measured library count went from 253/275 to 275/275. In the
+Hyperevolution atlas, a four-gene one-scan fixture confirms the staggered
+starting distances and three versus nine evaluator calls for first versus
+best improvement. The previous report claimed two evaluations per gene
+for every strategy. The example test and private-doc build passed.
+
+### Native library coverage at integration
+
+Counted private and hidden items with nightly `8006091eb` and all features
+unified in the root workspace. Reproduce with the all-feature JSON command
+in the earlier workspace inventory. Each row sums the compiler’s
+`with_docs` and `total` fields over that package’s source paths. Examples,
+tests, other targets, generated items omitted by the compiler and
+whole-file semantic reviews have separate obligations.
+
+| Root workspace package | Documented | Counted |
+| --- | ---: | ---: |
+| `csgrs` | 1,923 | 1,923 |
+| `csgrs-ffi` | 444 | 444 |
+| `hyperbrep` | 1,828 | 4,452 |
+| `hyperbrep-io` | 369 | 806 |
+| `hypercircuit` | 5,373 | 8,016 |
+| `hypercurve` | 4,917 | 12,139 |
+| `hyperdrc` | 2,135 | 4,004 |
+| `hyperdynamics` | 758 | 1,057 |
+| `hyperevolution` | 275 | 275 |
+| `hypergraphics` | 170 | 262 |
+| `hyperinterval` | 639 | 905 |
+| `hyperlattice` | 1,032 | 1,032 |
+| `hyperlattice-interval` | 217 | 217 |
+| `hyperlimit` | 1,423 | 1,423 |
+| `hypermesh` | 583 | 1,539 |
+| `hyperpack` | 840 | 1,067 |
+| `hyperparts` | 814 | 889 |
+| `hyperpath` | 2,248 | 3,257 |
+| `hyperphysics` | 725 | 810 |
+| `hyperreal` | 3,091 | 3,091 |
+| `hypersdf` | 1,000 | 1,000 |
+| `hypersolve` | 4,564 | 6,486 |
+| `hyperspatial` | 237 | 375 |
+| `hypertri` | 338 | 758 |
+| `perf-atlas` | 170 | 170 |
+| **Total** | **36,113** | **56,397** |
+
+The separate Hypervoxel library has 1,109/1,332 under its own locked
+all-feature manifest. Its nested workspace emitted Cargo manifest warnings
+for unused inherited settings and redundant homepage metadata. The
+Rustdoc measurement completed. Its sibling libraries are outside this
+row. All 18 scalar-consuming atlas examples also built explicit native
+private documentation individually with warnings denied.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

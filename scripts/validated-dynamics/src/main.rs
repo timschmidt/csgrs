@@ -1,4 +1,10 @@
-//! External comparison adapter. No numerical approximation enters the IVP.
+//! Hyperdynamics producer for the twenty-case comparison of finite initial-value problems.
+//!
+//! Each run prints JSON-lines certificate summaries for exact dyadic point and box inputs.
+//! Optional timing records cover integration, materialization and destruction of native
+//! evidence. The independent Python oracle checks enclosure and width after the run.
+//! Invalid arguments, unsupported fixtures, exhausted budgets and incomplete evolution
+//! terminate the process. Earlier rows may already have reached standard output.
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::{EvolutionOptions, EvolutionRequest},
@@ -22,13 +28,20 @@ use hypersolve::{
 use serde_json::{Value, json};
 use std::{hint::black_box, sync::Arc, time::Instant};
 
+/// Construct the closed interval with the given integer mantissas and common binary exponent.
+/// Reversed bounds violate the fixture invariant and panic.
 fn d(lo: i64, hi: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(lo.into(), hi.into(), exponent).unwrap()
 }
+/// Encode a nonempty interval as decimal mantissa strings and an integer binary exponent.
+/// Panics for an empty interval, which has no endpoints to publish.
 fn exact(value: &DyadicInterval) -> Value {
     let (lo, hi, exponent) = value.bounds().expect("nonempty output");
     json!([lo.to_string(), hi.to_string(), exponent])
 }
+/// Compile a named one-, two- or three-state field with time as the first input and
+/// prepare its order-three Taylor program. The dimension must match the selected fixture.
+/// A compile, field-admission or preparation error fails this comparison process.
 fn prepare<const N: usize>(case: &str) -> FlowTaylorProgram<N> {
     let t = SymbolId(0);
     let x = SymbolId(1);
@@ -84,19 +97,39 @@ fn horizon(case: &str) -> (i32, i32) {
         _ => (-2, -4),
     }
 }
+/// Native trajectory retained through extraction of the terminal state and continuous tube.
 enum Report<const N: usize> {
-    Cartesian(FlowTaylorEvolution<N>),
-    Noise(FlowNoiseEvolution<N>),
+    /// Cartesian evolution with accepted segment tubes and search evidence.
+    Cartesian(
+        /// Report returned by the prepared Taylor program.
+        FlowTaylorEvolution<N>,
+    ),
+    /// Long-horizon evolution retaining correlated noise between accepted segments.
+    Noise(
+        /// Native noise states and the flow evidence used to enclose each segment.
+        FlowNoiseEvolution<N>,
+    ),
 }
+/// Materialized comparison outputs and the native evidence held until the call is dropped.
 struct Outcome<const N: usize> {
+    /// Accepted search and integration evidence for this trajectory.
     report: Report<N>,
+    /// Initial coordinate intervals, including independent box uncertainty where requested.
     initial: [DyadicInterval; N],
+    /// Per-coordinate enclosure at the specified terminal time.
     end: [DyadicInterval; N],
+    /// Hull of the initial box and each accepted segment’s continuous enclosure.
     tube: [DyadicInterval; N],
+    /// Initial time followed by the end of each accepted segment, in traversal order.
     times: Vec<DyadicInterval>,
+    /// Graph budget consumed during integration with the fresh enclosure budget.
     graph_work: usize,
+    /// Scalar budget consumed during integration. Tube publication has a separate dyadic budget.
     scalar_work: u64,
 }
+/// Integrate the selected point or box to its exact horizon, retaining every accepted
+/// segment. Check completion and positive capped durations before returning the tube.
+/// A missing receipt, exhausted integration or exhausted publication budget panics.
 fn complete<const N: usize>(
     program: &FlowTaylorProgram<N>,
     case: &str,
@@ -195,6 +228,8 @@ fn complete<const N: usize>(
         scalar_work: budget.policy().scalar_work - budget.remaining_scalar_work(),
     }
 }
+/// Publish dyadic bounds, segment times, method and integration work for the independent
+/// comparison oracle. The JSON summary contains no replayable native trajectory.
 fn record<const N: usize>(case: &str, uncertain: bool, out: &Outcome<N>) -> Value {
     let (method, pieces) = match &out.report {
         Report::Cartesian(report) => ("cartesian", report.segments().len()),
@@ -213,6 +248,9 @@ fn record<const N: usize>(case: &str, uncertain: bool, out: &Outcome<N>) -> Valu
         "scalar_work": out.scalar_work,
     })
 }
+/// Emit one certificate and measure reused and fresh preparation separately. Each mode
+/// warms up eight times and compares new certificate records after its timed samples.
+/// The measured loops include output destruction and exclude JSON serialization.
 fn benchmark<const N: usize>(case: &str, uncertain: bool, iterations: usize, samples: usize) {
     let prepared = prepare::<N>(case);
     let expected = record(case, uncertain, &complete(&prepared, case, uncertain));
@@ -258,6 +296,9 @@ fn benchmark<const N: usize>(case: &str, uncertain: bool, iterations: usize, sam
         );
     }
 }
+/// Run the ten fields on point and box inputs. With no arguments, emit certificates
+/// and perform warm-ups and consistency checks without timing samples. Otherwise
+/// accept an iteration count from 1 to 100,000 and a sample count from 0 to 100.
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     assert!(
