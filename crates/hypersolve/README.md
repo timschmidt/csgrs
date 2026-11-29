@@ -54,6 +54,90 @@ cargo run -p hypersolve --example krawczyk_certificate
 Hypersolve has no default features. `dispatch-trace` is for exact-dispatch
 instrumentation and does not change the mathematical API.
 
+## Quick start
+
+This checked example evaluates and certifies the candidate \(x=2\) for
+\(x^2-4=0\).
+
+<!-- quickstart:start -->
+```rust
+use hyperreal::Real;
+use hypersolve::{Constraint, Expr, Problem, certify_candidate, context_from_problem};
+
+fn main() {
+    let mut problem = Problem::default();
+    let x = problem.add_variable("x", Real::from(2));
+    let x_expr = Expr::symbol(problem.variables[x.0 as usize].symbol, "x");
+    problem.add_constraint(Constraint::equality(
+        "x squared is four",
+        x_expr.clone() * x_expr - Expr::real(Real::from(4)),
+    ));
+
+    let analysis = problem.analyze();
+    let candidate = context_from_problem(&problem);
+    let certification = certify_candidate(&analysis, &candidate);
+
+    assert_eq!(certification.certified_satisfied_rows, 1);
+    assert!(!certification.has_certified_violation());
+}
+```
+<!-- quickstart:end -->
+
+Run it with:
+
+```sh
+cargo run -p hypersolve --example basic
+```
+
+## Solver model
+
+```text
+Expr + Variable + Constraint
+             │
+          Problem
+             │ analyze
+       ProblemAnalysis
+        ┌────┴───────────────┐
+ exact/direct routes    numerical proposal
+        │                        │
+        └──────── candidate ─────┘
+                     │
+       domain preflight + exact replay
+                     │
+       certified / violated / unknown
+```
+
+Structural analysis is intentionally reusable. It records dependencies,
+degrees, constant/affine/polynomial rows, sparse Jacobian structure, and solver
+blocks before an algorithm is selected.
+
+## API guide
+
+### Expressions, models, and evaluation
+
+- `Expr::{real, symbol, structural_facts, dependencies, simplify, derivative,
+  eval_real}` builds and inspects symbolic residuals. Standard arithmetic and
+  supported elementary functions compose expressions.
+- `Variable::new` and `Variable::with_bounds` create variables directly.
+  `Problem::{add_variable, add_constraint, analyze}` is the usual model path.
+- `Constraint::equality` creates a zero-residual equation;
+  `ConstraintKind` identifies other row semantics.
+- `context_from_problem`, `EvaluationContext::bind`, and
+  `evaluate_residuals` create and evaluate exact candidates.
+- `jacobian::symbolic_jacobian` and `symbolic_jacobian_with_analysis`
+  differentiate symbolic rows and return dense binary64 proposals.
+  For either `g >= 0` or `g > 0`, the weighted proposal residual is
+  `w * max(-g, 0)`. At `g(x) = x = -3` with weight 2, both symbolic APIs
+  and a unit forward difference give −2. At a known zero, the symbolic
+  APIs choose a zero row. Certify strict feasibility separately because
+  the numerical hinge also vanishes on the excluded boundary.
+- Finite differences require a nonzero binary64 step and a finite estimate
+  for every weighted row and difference quotient. A missing residual
+  estimate stops the dense solver with `EvaluationFailed`. Its report
+  retains the exact residuals evaluated at that iteration.
+
+### Expression programs and work budgets
+
 The experimental `expression-program` feature adds owned flat expression
 graphs with ordered bindings and validated replay. It retains the existing
 `Expr` grammar and exact scalar definitions. Enable `serde` to serialize its
@@ -165,84 +249,101 @@ that the observation exceeded a limit of at least 4,294,967,295 bits. See the
 [module contract](src/work_budget.rs) for the current coverage, cache behavior,
 and thread-local scope rules.
 
-## Quick start
+### Taylor model transformations
 
-This checked example evaluates and certifies the candidate \(x=2\) for
-\(x^2-4=0\).
+Enable `taylor-affine` for `TaylorAffineModel`, which retains exact affine output maps over a shared `TaylorModel`.
+It combines equal polynomial monomials before enclosure and composes subsequent
+maps against the original residual coordinates. A shear followed by its inverse
+therefore does not adopt an intermediate output box. Rectangular/singular maps,
+nonrational exact coefficients, empty/unit dimensions and subdomain reuse are
+supported. Replay the original source/request and the composed `TaylorAffineMap`;
+serialized derived coefficients or flags are not proof. This is an image of a
+function, not an ODE coordinate-change certificate or nonlinear model arithmetic.
+The graph/native budgets apply with the existing scalar/payload exclusions;
+entry checks are stage-local, not a total live-memory bound.
 
-<!-- quickstart:start -->
-```rust
-use hyperreal::Real;
-use hypersolve::{Constraint, Expr, Problem, certify_candidate, context_from_problem};
+`taylor-noise` adds `TaylorNoiseModel` over an existing `TaylorAffineModel`.
+It retains at most a requested number of shared monomial columns, ranked by
+certified coefficient-times-monomial widths. Every omitted contribution enters
+its affine output omission residual; equal bounds do not merge identities.
+Original Taylor residual coordinates keep their exact affine weights separately,
+so duplication and cancellation of a known shared residual remain available.
+`enclose` combines exact coefficients for an affine observation before projecting
+retained noise. Independence is an outer-enclosure device, not a claim about the
+original functions. The exact source and all discarded term indices remain
+available. Reducing capacity can widen answers; no box replaces the source.
+Replay the original Taylor definition/request, affine map and capacity. Graph
+and native budgets cover selection and queries, with the existing exact-scalar
+and heap-byte exclusions. See the Hyperdynamics `taylor_noise` example for a
+field-image consumer; no ODE noise-propagation guarantee is implied.
 
-fn main() {
-    let mut problem = Problem::default();
-    let x = problem.add_variable("x", Real::from(2));
-    let x_expr = Expr::symbol(problem.variables[x.0 as usize].symbol, "x");
-    problem.add_constraint(Constraint::equality(
-        "x squared is four",
-        x_expr.clone() * x_expr - Expr::real(Real::from(4)),
-    ));
+Enable `taylor-polynomial` for `TaylorPolynomialModel` output maps over an
+existing shared Taylor model. Validated `ExpressionProgram` maps may use constants,
+inputs, negation, addition, subtraction and multiplication. Products retain exact
+coefficients and account for every truncated monomial and residual cross-product;
+generated models accept further maps without new differentiation. Subdomain
+queries return `TaylorRange`, the existing Cartesian image carrier, preserving
+empty/unit products. Replay the original source/request and each map definition.
+Division and transcendental maps go through `apply` under `taylor-composition`,
+and `taylor-combination` below combines independently centered models. Use `taylor-affine` when composing linear maps
+against the original residual coordinates is the intended operation.
 
-    let analysis = problem.analyze();
-    let candidate = context_from_problem(&problem);
-    let certification = certify_candidate(&analysis, &candidate);
+Enable `taylor-composition` to compose certified Taylor maps through
+`Arc<TaylorModel>::compose` or `TaylorPolynomialModel::compose`. The inner image
+must fit every outer input domain, including unused inputs. The inner parameter
+center/domain/order stay fixed; existing polynomial propagation accounts for all
+truncated terms and residual cross-products, then adds the outer model's entire
+remainder. Both original certificates remain shared, and generated output accepts
+further polynomial or certified-model maps. Result coefficients describe a
+polynomial plus residual, not necessarily the derivatives of the exact composite
+at the inner center. `model_map` exposes the retained outer certificate;
+`polynomial_map` supplies node indices for product evidence. Replay each original
+definition/request and the ordered map sequence. Existing stage resource limits
+and scalar/whole-heap exclusions apply; this does not merge independently based
+parameter models or automatically select centers, orders or subdivisions.
 
-    assert_eq!(certification.certified_satisfied_rows, 1);
-    assert!(!certification.has_certified_violation());
-}
-```
-<!-- quickstart:end -->
+`Arc<TaylorModel>::apply` and `TaylorPolynomialModel::apply` build the outer
+model themselves: a certified Taylor model of an exact outer program over the
+current certified range, centered at its exact dyadic midpoint, at a requested
+order, then composed as above. Division, roots and the other source primitives
+thus become model maps, for example `1/u` or, after a join, `u/v`. Regularity
+failures, such as a reciprocal over a range containing zero, are returned.
+`(1+x)/(1+x)` from two differently centered models encloses to width 1.2e-9 on
+[-1/16, 1/16] at outer order 7 and 2.4e-3 on [-1/4, 1/4] at order 6, against
+0.25 and 1.07 for the quotient of their ranges.
 
-Run it with:
+Enable `taylor-combination` to combine independently built models over shared
+parameters. `Arc<TaylorModel>::join` and `TaylorPolynomialModel::join` append
+another certified model's rows, a `TaylorOperand` holding either an original
+model or a generated one with its whole history, after the receiving rows.
+Parameters match by symbol: every operand parameter must be a receiving
+parameter, and the receiving domain must lie inside the operand's domain. The
+operand's exact polynomial is re-expanded about the receiving center by the same
+truncation/cross-remainder engine, and its complete remainder is added; no
+derivative is regenerated. Later maps add, subtract or multiply rows from both
+sources while keeping their shared dependence on the parameters. For example,
+`sin(x)` about 0 minus a separately built `x - x^3/6` about 1/16 encloses to width
+5.1e-7 on [-1/8, 1/8], where the difference of the two independent ranges has
+width 0.75. `joined` exposes each retained operand and `polynomial_map` its
+re-expansion graph. Replay both original definitions/requests and the ordered
+stages. Receiving center, domain and order stay authoritative; this does not
+choose a common center, subdivide domains or divide models.
 
-```sh
-cargo run -p hypersolve --example basic
-```
+### Exact coordinate programs
 
-## Solver model
+The opt-in `coordinate-program` feature certifies finite exact state charts
+`x = c + A*y`. `ExpressionProgram::change_coordinates` validates a supplied
+inverse B with STRICT proofs of B*A=I, then retains `B*f(c+A*y)` as a shared DAG.
+`CoordinateProgram` keeps the original definition, chart, source-node mapping and
+inverse outcomes. Nonselected inputs remain unchanged; source guards survive
+zero coefficients. Invalid shapes, wrong inverses, undecided identities and
+resource failures are distinct. Replay the original definition and chart to
+regenerate the evidence. Graph limits do not bound exact scalar/predicate payload
+work, total heap bytes or cancellation inside one scalar/predicate stage.
 
-```text
-Expr + Variable + Constraint
-             │
-          Problem
-             │ analyze
-       ProblemAnalysis
-        ┌────┴───────────────┐
- exact/direct routes    numerical proposal
-        │                        │
-        └──────── candidate ─────┘
-                     │
-       domain preflight + exact replay
-                     │
-       certified / violated / unknown
-```
+The opt-in `coordinate-transition` feature composes two validated charts of the same source into an exact affine map, retaining both inverse proofs. Interval evaluation can then project that map without first projecting through source coordinates.
 
-Structural analysis is intentionally reusable. It records dependencies,
-degrees, constant/affine/polynomial rows, sparse Jacobian structure, and solver
-blocks before an algorithm is selected.
-
-## API guide
-
-### Expressions, models, and evaluation
-
-- `Expr::{real, symbol, structural_facts, dependencies, simplify, derivative,
-  eval_real}` builds and inspects symbolic residuals. Standard arithmetic and
-  supported elementary functions compose expressions.
-- `Variable::new` and `Variable::with_bounds` create variables directly.
-  `Problem::{add_variable, add_constraint, analyze}` is the usual model path.
-- `Constraint::equality` creates a zero-residual equation;
-  `ConstraintKind` identifies other row semantics.
-- `context_from_problem`, `EvaluationContext::bind`, and
-  `evaluate_residuals` create and evaluate exact candidates.
-- `jacobian::symbolic_jacobian` and `symbolic_jacobian_with_analysis`
-  differentiate symbolic rows and return dense binary64 proposals.
-  For an inequality `g >= 0`, use a `LessOrEqual` row with expression `-g`
-  and the original weight. On the violated branch, a `GreaterOrEqual` row
-  currently gives the derivative of `w*g` although its residual is `-w*g`.
-  For `x = -3` and weight 2, both symbolic APIs return +2 for `x >= 0`.
-  The equivalent `-x <= 0` row and `finite_difference_jacobian` with a unit
-  step at that point both give −2.
+The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a square basis. It retains positive residual-norm decisions, the source-bound orthogonality proof and all reconstruction residual decisions; dependent and undecided columns remain distinct failures.
 
 ### Structural and direct exact solving
 
@@ -382,7 +483,10 @@ blocks before an algorithm is selected.
   Simple horizontal components on either closed rectangle boundary remain in
   the original equation and graph. Their contacts are projection events and
   their incidence uses the same closed-fiber counts and separator proofs.
-  Vertical components and repeated generic fibers remain typed blockers. Source/projection degree, fiber depth and
+  Vertical components retain the entire closed second-coordinate interval at
+  their selected first coordinate. Repeated factors carry a checked factorization
+  and their defining exponents while the graph uses the reduced support.
+  Source/projection degree, fiber depth and
   connection refinement controls are distinct from the shared work budget;
   none establishes a total scalar-work or heap bound. This constructor does
   not itself certify filled regions or general surface intersections; consumers
@@ -399,104 +503,10 @@ blocks before an algorithm is selected.
   determinant output, and projective output storage. An unsupported trailing
   coefficient remains retained and participates in the configured degree
   rather than being discarded as an approximate zero.
-- Direct tensor norms reuse already-certified retained degrees instead of
-  rebuilding nominal zero padding. Sampled norms skip only represented
-  rational zero arithmetic, and the quadratic closed form compacts only that
-  same structural padding; opaque or unsupported coefficients still
-  participate without an added sign decision.
-- Dense tensor quotient-ring reduction certifies and inverts its shared
-  modulus once, reuses one fiber buffer, and bypasses only entirely represented
-  rational-zero fibers. Already-reduced tensors take a validated clone path;
-  authored modulus shape and every opaque coefficient remain unchanged.
-- Algebraic tensor images move validated dense storage through rational
-  canonicalization, final square-free intake, and tagged bivariate conversion
-  without cloning the complete tensor. The existing exact-rational normal form
-  and all opaque coefficient decisions remain authoritative.
-- Square-free intake inspects borrowed rational coefficients before deciding
-  whether it needs an owned generic GCD. Modular coprimality can return the
-  original polynomial, and the primitive-integer GCD path avoids its source
-  clone; nonrational exact coefficients retain the generic path. Sturm setup
-  likewise relies on its primitive normalizer's single trim rather than
-  trimming each input twice.
-- Polynomial long division reuses its certified canonical degrees: it borrows
-  already-trimmed GCD/Sturm divisors, removes each algebraically canceled
-  leading slot directly, and writes each quotient degree once. Arbitrary public
-  divisors still pass through policy trimming, and exact nonrational fields use
-  the same field operations and predicate authority as before.
-- Local algebraic fields reuse the defining coefficients inside their owned,
-  refinable root representation instead of cloning a second modulus. Public
-  exact univariate division can trim borrowed divisor storage; internal
-  local-field and GCD schedules retain owned divisors where matched benchmarks
-  require them.
-- Local quotient arithmetic updates rational product accumulators in place,
-  moves certified leading cancellations, and seeds Horner evaluation from the
-  actual leading coefficient. Denominator clearing consumes its optional
-  denominators instead of cloning a parallel copy.
-- Local sign and zero queries reuse the reduced numerator invariant established
-  by every local-field element constructor and operation. Debug builds assert
-  the canonical degree/trailing-coefficient boundary; release builds avoid a
-  repeated clone, trim, and quotient reduction before consulting the sign
-  cache.
-- Local synthetic and exact division build quotient coefficients in descending
-  discovery order, allocating an owning zero only for a genuinely skipped
-  degree. Polynomial-image norms use direct 1-by-1 and 2-by-2 determinants;
-  larger matrices retain the division-free Berkowitz construction.
-- Local image convolution materializes only output degrees that receive a
-  product. Quotient-multiplication matrices move completed row-major entries
-  and eliminated high coefficients, while Berkowitz dot products move their
-  first term before retaining the original ordered accumulation.
-- Local-fiber exports consume their completed quotient-ring coefficients.
-  Second-parameter output moves numerator vectors directly; first-parameter
-  output moves each scalar into retained-power rows and pads only genuinely
-  ragged entries. Any local denominator still rejects the export unchanged.
-- Identically-zero image saturation computes the common image-coefficient
-  factor once, then intersects every residual source multiplicity with that
-  same factor. Fresh coefficient polynomials move into the GCD fold; local
-  reduction, denominator clearing, and explicit removed-component evidence
-  remain unchanged.
-- Selected-fiber ordered-field Bernstein isolation seeds Horner values and
-  controls from actual coefficients, creates the highest affine-composition
-  term directly, and builds represented-root synthetic quotients in descending
-  order. Endpoint ownership, variation counts, depth limits, and the complete
-  repeated-root fallback are unchanged. Retained-field rational export also
-  borrows its projective leading scalar while making a denominator monic.
-- Rational-fiber reduction borrows its already reduced pivot and residual
-  coefficients, materializes a shared zero only for a genuinely ragged power,
-  and reuses the pivot's nonzero proof. The pivot residual is the exact
-  cross-multiplied identity used to define the ratio; all other residuals keep
-  their full quotient-ring zero proofs and public status boundaries.
-- Polynomial-image projection constructs authored scalar image coefficients
-  directly as denominator-free local-field constants. A validated retained
-  modulus always has positive degree, so this removes an unreachable quotient
-  reduction/error layer without changing degree budgets, unsupported storage,
-  determinant arithmetic, or final retained/global relations.
-- Batched open-interval fiber counts evaluate the lower Sturm boundary first
-  and stop immediately when it is a root or an error. This matches the
-  single-interval report order and avoids irrelevant upper-boundary work and
-  retained-root refinement; ordinary boundary caching remains unchanged.
-- Selected-fiber Sturm fallback moves its source polynomial into the sequence
-  that already retains it, cloning that row back only for a rational-root
-  restart. Incomplete reports preserve the Sturm length, subdivision count,
-  retained-root refinements, certainty, and underlying error accumulated
-  before termination.
-- Plain algebraic-fiber projection shares the local field's exact evidence
-  admission without cloning the complete refinable root or creating an unused
-  sign cache. Retaining the second parameter also borrows the bivariate
-  polynomial's authored coefficient grid directly; retaining the first still
-  constructs the required transpose. The explicit degree budget bounds the
-  retained defining-polynomial degree that determines matrix size.
-- Selected-tensor tagged projection constructs `(z-source[0])^2` directly,
-  moves its final flat tensor into primitive bivariate fibers, and reuses an
-  exactly shared conjugate constraint. When exact square-free reduction lowers
-  the first carrier's degree, that already-proved carrier also bounds the final
-  quotient norm; repeated multiplicity cannot inflate the enumerator or its
-  determinant dimension.
-- Correlated tensor-image orchestration counts exact affine/duplicate-axis
-  collapses as completed eliminations, reuses square-free constraints shared
-  by non-affine conjugates, and skips quotient reductions whose stored power
-  bounds are already below the divisor degree. Rational-class coefficients
-  bypass symbolic normal-form traversal while opaque exact fields retain the
-  unchanged proof path.
+- Selected-fiber and tensor-image operations preserve the defining field and
+  source relations through projection. Consult the performance record for the
+  determinant, reduction and storage strategies and their measured domains.
+  [Retained measurements](PERFORMANCE.md#retained-measurements)
 - Bézier, rational Bézier, B-spline span, and NURBS span substitution functions
   convert retained curve data into polynomial systems with explicit status.
 
@@ -533,11 +543,13 @@ comparison.
 
 - `solve_damped_least_squares` runs the configured dense proposal engine and
   returns `SolveReport`.
-- `SolverConfig` selects limits, tolerances, Jacobian policy, and
-  `ProposalEngineKind`; `SolverState` carries candidate values.
+- `SolverConfig` selects the iteration limit, tolerances, damping, proposal
+  engine and optional dragged parameters. The solver tries the symbolic
+  Jacobian first and falls back to forward differences on evaluation failure.
+  `SolverState` supplies the initial problem and configuration.
 - Dense linear, Levenberg–Marquardt, Powell hybrid/dogleg, BFGS, and SQP routes
-  are proposal generators. Their precision and preprocessing are retained in
-  `ProposalEngineReport`.
+  are proposal generators. The solve report records engine precision in
+  `proposal_engine` and exact seed and substitution counts in `preprocessing`.
 - `audit_active_set`, `propose_active_set_update`,
   `regenerate_active_set_affine_candidate`,
   `regenerate_active_set_quadratic_candidates`, and
@@ -581,21 +593,36 @@ their use case.
 
 ## Feature flags
 
-| Feature | Default | Purpose |
+All features are opt-in. The middle column lists the other Hypersolve features
+enabled directly by each flag.
+
+| Feature | Enables in Hypersolve | Purpose |
 | --- | --- | --- |
-| `dispatch-trace` | no | Hyperreal/Hyperlattice/Hyperlimit exact-dispatch instrumentation |
-| `expression-program` | no | Experimental owned flat expression definitions and exact scalar evaluation |
-| `interval-program` | no | Experimental dyadic expression images with complete-domain checks |
-| `interval-lattice` | no | Fixed-size Jacobian matrix projections retaining source/domain evidence |
-| `serde` | no | Symbol and expression-definition serialization using validated Hyperreal scalar replay |
+| `expression-program` | — | Owned expression graphs with ordered bindings and validated exact replay |
+| `interval-program` | `expression-program` | Dyadic enclosures with source-domain checks and separate graph and native work limits |
+| `interval-lattice` | `interval-program` | Fixed-size Jacobian matrix projections retaining source and domain evidence |
+| `float-proposal-program` | `expression-program` | Finite binary64 point estimates from a prepared expression graph |
+| `coordinate-program` | `expression-program` | Exact coordinate charts with checked inverse identities |
+| `coordinate-transition` | `coordinate-program` | Exact affine maps between validated charts of the same source |
+| `qr-coordinates` | `coordinate-program` | Unpivoted exact QR frames with positive-norm and reconstruction checks |
+| `taylor-model` | `interval-program` | Exact Taylor coefficients and certified remainder bounds |
+| `taylor-affine` | `taylor-model` | Affine output maps that preserve shared polynomial and residual coordinates |
+| `taylor-noise` | `taylor-affine` | Capacity-limited selection of shared monomial columns with bounds on omitted terms |
+| `taylor-polynomial` | `taylor-affine` | Polynomial output maps with bounds on truncated terms and residual products |
+| `taylor-composition` | `taylor-polynomial` | Composition with an outer Taylor model after checking its input domain |
+| `taylor-combination` | `taylor-composition` | Arithmetic on independently built models over shared parameters |
+| `serde` | — | Serialization of supported definitions and validated exact scalar replay |
+| `dispatch-trace` | — | Hyperreal, Hyperlattice and Hyperlimit dispatch instrumentation |
 
 ## Validation and performance
+
+Run these commands from the Hypersolve crate directory.
 
 ```sh
 cargo fmt --all -- --check
 cargo test --locked --all-targets --all-features
 cargo clippy --locked --all-targets --all-features -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features --document-private-items
 cargo check --locked --manifest-path fuzz/Cargo.toml --bins
 scripts/representation_coverage.sh
 scripts/coverage.sh
@@ -617,7 +644,7 @@ APIs; the CGAL/Gmpq harness remains the exact quadratic comparison.
 The benchmark protocol and retained/rejected optimization record are in
 [PERFORMANCE.md](PERFORMANCE.md). The automatically refreshed
 [benchmarks.md](benchmarks.md) catalogues every timing and diagnostic suite,
-all stored Criterion rows, and comparative ratios; the custom algebraic-fiber
+stored Criterion rows with reported estimates, and comparative ratios; the custom algebraic-fiber
 timings are retained in
 [algebraic_fiber_benchmarks.md](algebraic_fiber_benchmarks.md), and the external
 exact CGAL/Gmpq comparison writes
@@ -697,97 +724,3 @@ tests, and strict Clippy.
 Extensions follow the stack-wide [admission protocol](../../docs/admission.md).
 It defines the exactness, certainty, boundary, cache, validation, and evidence
 requirements shared by the Hyper crates.
-
-Enable `taylor-affine` for `TaylorAffineModel`, which retains exact affine output maps over a shared `TaylorModel`.
-It combines equal polynomial monomials before enclosure and composes subsequent
-maps against the original residual coordinates. A shear followed by its inverse
-therefore does not adopt an intermediate output box. Rectangular/singular maps,
-nonrational exact coefficients, empty/unit dimensions and subdomain reuse are
-supported. Replay the original source/request and the composed `TaylorAffineMap`;
-serialized derived coefficients or flags are not proof. This is an image of a
-function, not an ODE coordinate-change certificate or nonlinear model arithmetic.
-The graph/native budgets apply with the existing scalar/payload exclusions;
-entry checks are stage-local, not a total live-memory bound.
-
-`taylor-noise` adds `TaylorNoiseModel` over an existing `TaylorAffineModel`.
-It retains at most a requested number of shared monomial columns, ranked by
-certified coefficient-times-monomial widths. Every omitted contribution enters
-its affine output omission residual; equal bounds do not merge identities.
-Original Taylor residual coordinates keep their exact affine weights separately,
-so duplication and cancellation of a known shared residual remain available.
-`enclose` combines exact coefficients for an affine observation before projecting
-retained noise. Independence is an outer-enclosure device, not a claim about the
-original functions. The exact source and all discarded term indices remain
-available. Reducing capacity can widen answers; no box replaces the source.
-Replay the original Taylor definition/request, affine map and capacity. Graph
-and native budgets cover selection and queries, with the existing exact-scalar
-and heap-byte exclusions. See the Hyperdynamics `taylor_noise` example for a
-field-image consumer; no ODE noise-propagation guarantee is implied.
-
-Enable `taylor-polynomial` for `TaylorPolynomialModel` output maps over an
-existing shared Taylor model. Validated `ExpressionProgram` maps may use constants,
-inputs, negation, addition, subtraction and multiplication. Products retain exact
-coefficients and account for every truncated monomial and residual cross-product;
-generated models accept further maps without new differentiation. Subdomain
-queries return `TaylorRange`, the existing Cartesian image carrier, preserving
-empty/unit products. Replay the original source/request and each map definition.
-Division and transcendental maps go through `apply` under `taylor-composition`,
-and `taylor-combination` below combines independently centered models. Use `taylor-affine` when composing linear maps
-against the original residual coordinates is the intended operation.
-
-Enable `taylor-composition` to compose certified Taylor maps through
-`Arc<TaylorModel>::compose` or `TaylorPolynomialModel::compose`. The inner image
-must fit every outer input domain, including unused inputs. The inner parameter
-center/domain/order stay fixed; existing polynomial propagation accounts for all
-truncated terms and residual cross-products, then adds the outer model's entire
-remainder. Both original certificates remain shared, and generated output accepts
-further polynomial or certified-model maps. Result coefficients describe a
-polynomial plus residual, not necessarily the derivatives of the exact composite
-at the inner center. `model_map` exposes the retained outer certificate;
-`polynomial_map` supplies node indices for product evidence. Replay each original
-definition/request and the ordered map sequence. Existing stage resource limits
-and scalar/whole-heap exclusions apply; this does not merge independently based
-parameter models or automatically select centers, orders or subdivisions.
-
-`Arc<TaylorModel>::apply` and `TaylorPolynomialModel::apply` build the outer
-model themselves: a certified Taylor model of an exact outer program over the
-current certified range, centered at its exact dyadic midpoint, at a requested
-order, then composed as above. Division, roots and the other source primitives
-thus become model maps, for example `1/u` or, after a join, `u/v`. Regularity
-failures, such as a reciprocal over a range containing zero, are returned.
-`(1+x)/(1+x)` from two differently centered models encloses to width 1.2e-9 on
-[-1/16, 1/16] at outer order 7 and 2.4e-3 on [-1/4, 1/4] at order 6, against
-0.25 and 1.07 for the quotient of their ranges.
-
-Enable `taylor-combination` to combine independently built models over shared
-parameters. `Arc<TaylorModel>::join` and `TaylorPolynomialModel::join` append
-another certified model's rows, a `TaylorOperand` holding either an original
-model or a generated one with its whole history, after the receiving rows.
-Parameters match by symbol: every operand parameter must be a receiving
-parameter, and the receiving domain must lie inside the operand's domain. The
-operand's exact polynomial is re-expanded about the receiving center by the same
-truncation/cross-remainder engine, and its complete remainder is added; no
-derivative is regenerated. Later maps add, subtract or multiply rows from both
-sources while keeping their shared dependence on the parameters. For example,
-`sin(x)` about 0 minus a separately built `x - x^3/6` about 1/16 encloses to width
-5.1e-7 on [-1/8, 1/8], where the difference of the two independent ranges has
-width 0.75. `joined` exposes each retained operand and `polynomial_map` its
-re-expansion graph. Replay both original definitions/requests and the ordered
-stages. Receiving center, domain and order stay authoritative; this does not
-choose a common center, subdivide domains or divide models.
-
-### Exact coordinate programs
-
-The opt-in `coordinate-program` feature certifies finite exact state charts
-`x = c + A*y`. `ExpressionProgram::change_coordinates` validates a supplied
-inverse B with STRICT proofs of B*A=I, then retains `B*f(c+A*y)` as a shared DAG.
-`CoordinateProgram` keeps the original definition, chart, source-node mapping and
-inverse outcomes. Nonselected inputs remain unchanged; source guards survive
-zero coefficients. Invalid shapes, wrong inverses, undecided identities and
-resource failures are distinct. Replay the original definition and chart to
-regenerate the evidence. Graph limits do not bound exact scalar/predicate payload
-work, total heap bytes or cancellation inside one scalar/predicate stage.
-
-The opt-in `coordinate-transition` feature composes two validated charts of the same source into an exact affine map, retaining both inverse proofs. Interval evaluation can then project that map without first projecting through source coordinates.
-
-The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a square basis. It retains positive residual-norm decisions, the source-bound orthogonality proof and all reconstruction residual decisions; dependent and undecided columns remain distinct failures.

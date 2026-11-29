@@ -1,15 +1,20 @@
+//! Dense Jacobian proposals for the active weighted residuals of a problem.
+
 use hyperreal::{Real, RealSign};
 
 use crate::analysis::ProblemAnalysis;
-use crate::eval::{EvalError, EvaluationContext};
+use crate::eval::{EvalError, EvaluationContext, evaluate_residuals, weighted_dense_residuals};
 use crate::model::{ConstraintKind, Problem};
 
+/// Exact displacement applied to each free coordinate for a forward difference.
 #[derive(Clone, Debug)]
 pub struct FiniteDifferenceConfig {
+    /// Signed displacement with a finite nonzero binary64 projection.
     pub step: Real,
 }
 
 impl Default for FiniteDifferenceConfig {
+    /// Use the exact dyadic value represented by the binary64 literal `1.0e-6`.
     fn default() -> Self {
         Self {
             step: Real::try_from(1.0e-6).expect("finite dyadic finite-difference step"),
@@ -21,23 +26,22 @@ impl Default for FiniteDifferenceConfig {
 ///
 /// Fixed columns remain zero. An unused, unbound variable retains its model
 /// value for perturbation; a used unbound symbol fails during baseline replay.
-/// The returned primitive-float estimates are not derivative certificates.
+/// Each active constraint contributes one weighted row in declaration order.
+/// An unusable step, missing row estimate or nonfinite quotient fails the proposal.
+/// Entries are binary64 estimates.
 pub fn finite_difference_jacobian(
     problem: &Problem,
     context: &EvaluationContext,
     config: FiniteDifferenceConfig,
 ) -> Result<Vec<Vec<f64>>, EvalError> {
-    let step_estimate =
-        config
-            .step
-            .to_f64_lossy()
-            .ok_or(EvalError::DenseSolverEstimateUnavailable(
-                "finite-difference step is not f64-estimable",
-            ))?;
-    let baseline = crate::eval::evaluate_residuals(problem, context)?
-        .into_iter()
-        .filter_map(|row| row.weighted_dense_solver_estimate)
-        .collect::<Vec<_>>();
+    let step_estimate = config
+        .step
+        .to_f64_lossy()
+        .filter(|step| *step != 0.0)
+        .ok_or(EvalError::DenseSolverEstimateUnavailable(
+            "finite-difference step needs a finite nonzero f64 estimate",
+        ))?;
+    let baseline = weighted_dense_residuals(&evaluate_residuals(problem, context)?)?;
     let mut jacobian = vec![vec![0.0; problem.variables.len()]; baseline.len()];
 
     for (column, variable) in problem.variables.iter().enumerate() {
@@ -51,18 +55,31 @@ pub fn finite_difference_jacobian(
             .unwrap_or(&variable.value);
         let shifted = center + &config.step;
         perturbed.bind(variable.symbol, shifted);
-        let next = crate::eval::evaluate_residuals(problem, &perturbed)?
-            .into_iter()
-            .filter_map(|row| row.weighted_dense_solver_estimate)
-            .collect::<Vec<_>>();
+        let next = weighted_dense_residuals(&evaluate_residuals(problem, &perturbed)?)?;
         for (row, (next, base)) in next.iter().zip(&baseline).enumerate() {
-            jacobian[row][column] = (next - base) / step_estimate;
+            let delta = next - base;
+            let slope = if delta.is_finite() {
+                delta / step_estimate
+            } else {
+                // Opposite-sign endpoints can overflow before division by a large step.
+                next / step_estimate - base / step_estimate
+            };
+            if !slope.is_finite() {
+                return Err(EvalError::DenseSolverEstimateUnavailable(
+                    "finite-difference quotient exceeds the finite f64 range",
+                ));
+            }
+            jacobian[row][column] = slope;
         }
     }
 
     Ok(jacobian)
 }
 
+/// Differentiate active weighted rows in declaration order at the supplied bindings.
+/// Inequality hinges use a zero row on a structurally satisfied branch or at zero.
+/// An unknown sign uses the violated-branch derivative as a proposal. Expression
+/// replay and projection errors propagate to the caller.
 pub fn symbolic_jacobian(
     problem: &Problem,
     context: &EvaluationContext,
@@ -89,6 +106,8 @@ pub fn symbolic_jacobian_with_analysis(
     )
 }
 
+/// Assemble dense rows, skipping differentiation only for proven independent columns
+/// or inactive hinge branches. Model-inactive constraints occupy no rows.
 fn symbolic_jacobian_with_sparsity(
     problem: &Problem,
     context: &EvaluationContext,
@@ -142,8 +161,10 @@ fn symbolic_jacobian_with_sparsity(
                     ))?;
             // Negation at the proposal boundary is exact. Preserve the canonical
             // zero of a zero derivative, and reverse signed underflow otherwise.
-            let reverse = constraint.kind == ConstraintKind::GreaterOrEqual
-                && (estimate != 0.0 || !weighted.definitely_zero());
+            let reverse = matches!(
+                constraint.kind,
+                ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan
+            ) && (estimate != 0.0 || !weighted.definitely_zero());
             row.push(if reverse { -estimate } else { estimate });
         }
         rows.push(row);

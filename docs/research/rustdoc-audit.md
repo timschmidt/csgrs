@@ -31948,6 +31948,64 @@ all 64 fixed pairs. This was a smoke run. Timings from the earlier atlas
 do not measure the changed decision and evidence workloads. Thirty-five
 incoming whole-file reviews remain.
 
+## Hypersolve proposal rows, feature guide and workspace locks (29 November 2026)
+
+Reviewed the entire `crates/hypersolve/README.md`, including its example
+sources, local links, feature declarations, topology limits and validation
+commands. The feature table omitted ten of fifteen opt-in flags. The new
+`crates/hypersolve/tests/readme.rs` manifest comparison checks the complete
+set, each direct local prerequisite and the empty default. The guide now
+describes the closed vertical intervals and checked repeated-factor
+decomposition already exercised by the bivariate topology suites. Their
+boundary, multiplicity and vertical targets passed 25 tests, including a
+fresh-process vertical source replay. The basic, Krawczyk, owned-program
+and enclosed-program examples ran successfully.
+
+Hypersolve owns the numerical proposal boundary for exact active residuals
+(P1, P6, P35). Reviewed `crates/hypersolve/src/eval.rs`,
+`crates/hypersolve/src/jacobian.rs`, their solver consumer and both the
+internal and public Jacobian witnesses. At the parent revision a baseline
+containing residuals zero and 2^1024 produced `Converged`. Overflow only
+after perturbation instead moved the next row's derivative into the first
+row. Zero and underflowed steps could return a matrix containing NaN.
+The new tests require a typed projection failure, retention of both exact
+residuals, and no linear step on the rejected baseline. They distinguish a
+nonfinite slope from a finite slope whose endpoint subtraction overflows.
+The original signed-step and dispatch-count witnesses remain in place.
+
+The guide still prescribed a workaround for the closed greater-than hinge.
+The open greater-than hinge did reverse its residual but omitted the reversal
+from both symbolic Jacobians. The signed-row test now includes both kinds,
+negative and zero weights, the boundary, the smallest subnormal and signed
+underflow. Strict feasibility on the excluded boundary has its own candidate
+certification test. All six internal Jacobian witnesses and 229 public tests
+across six affected integration targets passed with all features and with
+defaults disabled. Fourteen focused tests also ran on WASI. Warnings-denied
+private documentation built in both native configurations. The final
+private/hidden inventory counted 22/22 items in residual evaluation and
+7/7 in Jacobian construction. The expanded harnesses contained all six
+Jacobian unit witnesses and three tests apiece in the README and symbolic
+inequality targets. An initial direct Rustdoc invocation for the inequality
+target lacked its self-crate import. Replaying Cargo's test compiler inputs
+built its private documentation. Formatting and warnings-denied focused
+Clippy passed.
+
+Checked the two incoming version-4 lockfiles against Cargo's complete
+all-feature resolve graphs. Verified package identities, all dependency
+edges, local versions including workspace inheritance, and each registry
+checksum against both its cache index record and the SHA-256 of its archive.
+The final root workspace had 577 packages and 1,664 dependency edges,
+including 551 registry packages. The independent Hypervoxel workspace had
+659 packages and 2,126 edges, including 642 registry packages. The new
+TOML parser use adds one development edge to an already locked package.
+The integration records retain the reviewed file digests.
+
+Thirty-two incoming whole-file reviews remain. The dense solver also needs
+a separate review of its parameter and coordinate projection fallbacks,
+norm arithmetic, bound-selection certainty and the inverse-Hessian update
+used by its BFGS route. The row-alignment witnesses cover the constraint
+vector consumed at each iteration.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

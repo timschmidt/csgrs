@@ -1,7 +1,11 @@
+//! Check dense proposals against known slopes, exact bindings and projection failures.
+
 use super::{FiniteDifferenceConfig, finite_difference_jacobian};
+use crate::eval::EvalError;
 use crate::{Constraint, EvaluationContext, Expr, Problem, SymbolId, context_from_problem};
 use hyperreal::Real;
 
+/// Check signed displacements of a quadratic against its exact forward difference.
 #[test]
 fn finite_differences_follow_rebound_context_coordinates() {
     let mut problem = Problem::default();
@@ -51,6 +55,7 @@ fn finite_differences_follow_rebound_context_coordinates() {
     assert_eq!(problem.variables[0].value, Real::one());
 }
 
+/// A rebound coordinate drives the weighted row while fixed and unused columns stay zero.
 #[test]
 fn context_perturbation_preserves_fixed_unused_and_inactive_roles() {
     let mut problem = Problem::default();
@@ -89,6 +94,7 @@ fn context_perturbation_preserves_fixed_unused_and_inactive_roles() {
     assert!(!context.bindings().contains_key(&SymbolId(2)));
 }
 
+/// An absent symbol in an active expression fails during baseline replay.
 #[test]
 fn missing_used_binding_still_fails_before_perturbation() {
     let mut problem = Problem::default();
@@ -108,4 +114,94 @@ fn missing_used_binding_still_fails_before_perturbation() {
             crate::symbolic::ExprEvalError::UnboundSymbol(_)
         ))
     ));
+}
+
+/// The proposal boundary must retain every active row or report its unavailable projection.
+#[test]
+fn an_unprojectable_row_cannot_disappear_from_the_proposal() {
+    let huge = Real::from(2).powi_i64(1024).unwrap();
+    let mut problem = Problem::default();
+    problem.add_variable("x", Real::zero());
+    problem.add_constraint(Constraint::equality("fits", Expr::int(0)));
+    problem.add_constraint(Constraint::equality("too large", Expr::real(huge.clone())));
+    let context = context_from_problem(&problem);
+    assert!(matches!(
+        finite_difference_jacobian(
+            &problem,
+            &context,
+            FiniteDifferenceConfig { step: Real::one() }
+        ),
+        Err(EvalError::DenseSolverEstimateUnavailable(_))
+    ));
+    let report = crate::solve_damped_least_squares(crate::SolverState {
+        problem,
+        config: Default::default(),
+    });
+    assert_eq!(report.reason, crate::ConvergenceReason::EvaluationFailed);
+    assert_eq!(report.residuals.len(), 2);
+    assert_eq!(report.residuals[1].value, huge);
+    assert_eq!(
+        report.residuals[0].weighted_dense_solver_estimate,
+        Some(0.0)
+    );
+    assert_eq!(report.residuals[1].weighted_dense_solver_estimate, None);
+    assert!(report.linear_reports.is_empty());
+}
+
+/// A perturbed residual can overflow the adapter even when its baseline is representable.
+#[test]
+fn perturbed_row_projection_failure_does_not_shift_the_next_row() {
+    let mut problem = Problem::default();
+    problem.add_variable("x", Real::zero());
+    let x = Expr::symbol(SymbolId(0), "x");
+    let huge = Real::from(2).powi_i64(1024).unwrap();
+    problem.add_constraint(Constraint::equality(
+        "overflows at one",
+        Expr::real(huge) * x.clone(),
+    ));
+    problem.add_constraint(Constraint::equality("still finite", x));
+    let jacobian = finite_difference_jacobian(
+        &problem,
+        &context_from_problem(&problem),
+        FiniteDifferenceConfig { step: Real::one() },
+    );
+    assert!(
+        matches!(jacobian, Err(EvalError::DenseSolverEstimateUnavailable(_))),
+        "unexpected result {jacobian:?}"
+    );
+}
+
+/// A step needs a finite nonzero projection, and the projected difference quotient must be finite.
+#[test]
+fn zero_underflow_and_overflow_are_finite_difference_failures() {
+    let mut problem = Problem::default();
+    problem.add_variable("x", Real::zero());
+    let x = Expr::symbol(SymbolId(0), "x");
+    problem.add_constraint(Constraint::equality("x", x.clone()));
+    let ctx = context_from_problem(&problem);
+    for step in [Real::zero(), Real::from(2).powi_i64(-1100).unwrap()] {
+        assert!(matches!(
+            finite_difference_jacobian(&problem, &ctx, FiniteDifferenceConfig { step }),
+            Err(EvalError::DenseSolverEstimateUnavailable(_))
+        ));
+    }
+    // Each endpoint fits binary64, but the slope does not.
+    let h = Real::from(2).powi_i64(1023).unwrap();
+    problem.constraints[0].residual =
+        Expr::real(h.clone()) * (Expr::int(2) * x.clone() - Expr::int(1));
+    assert!(matches!(
+        finite_difference_jacobian(&problem, &ctx, FiniteDifferenceConfig { step: Real::one() }),
+        Err(EvalError::DenseSolverEstimateUnavailable(_))
+    ));
+    // Scaling the same endpoint difference by two gives the representable slope 2^1023.
+    problem.constraints[0].residual = Expr::real(h) * (x - Expr::int(1));
+    let slopes = finite_difference_jacobian(
+        &problem,
+        &ctx,
+        FiniteDifferenceConfig {
+            step: Real::from(2),
+        },
+    )
+    .unwrap();
+    assert_eq!(slopes, vec![vec![2.0_f64.powi(1023)]]);
 }

@@ -17,8 +17,11 @@
     {
       "path": "Cargo.lock",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "356e485d4f508601cf8191c4a439a5ca9990e59c072f9d9016782842ec26ed51"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "356e485d4f508601cf8191c4a439a5ca9990e59c072f9d9016782842ec26ed51",
+      "review_base_revision": "6f4057d93",
+      "reviewed_sha256": "53c4056c2fee039bafdc9f9de62e0fa15d84b273cb42789b6ce07e24b5232c97",
+      "generated_scope": "Verified every version-4 package record, source and dependency against the frozen all-feature workspace resolve graph. All 551 registry entries matched their versioned index checksums and cached archive bytes. All 26 path versions matched their manifests. The Hypersolve README test adds one direct edge to an existing TOML parser."
     },
     {
       "path": "Cargo.toml",
@@ -596,15 +599,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "ce9f112fbaa73e129eef9e12c66a7268f58419f74ac17822b8f14d301c689912",
-      "review_base_revision": "47206476c",
-      "reviewed_sha256": "f686228fda632c6db5a06a4984fc784a79815420e9c8fdfad5f79d5b99a92d12",
-      "generated_scope": "Reviewed layered expression/Taylor and serde features, target-specific WASI dev dependencies, package include list and example/benchmark gates. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Verified the benchmark-report development feature in locked Cargo metadata and compiled the benchmark consumers."
+      "review_base_revision": "6f4057d93",
+      "reviewed_sha256": "ef0ecb2d139809fff138a55307001d286b1456ce354925c8651b21e75fc18a97",
+      "generated_scope": "Reviewed layered expression/Taylor and serde features, target-specific WASI dev dependencies, package include list and example/benchmark gates. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Verified the benchmark-report development feature in locked Cargo metadata and compiled the benchmark consumers. The README regression uses an existing workspace-resolved TOML parser as a dev dependency and compares the published table with the actual feature declarations."
     },
     {
       "path": "crates/hypersolve/README.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "4d65bfdb92b9ad298859bcd389ece1e47299f103c97e24c410919c50a1dab138"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "4d65bfdb92b9ad298859bcd389ece1e47299f103c97e24c410919c50a1dab138",
+      "review_base_revision": "6f4057d93",
+      "reviewed_sha256": "756e352ab4b5c1d09d8f6a40b708c9a69785ec53b9baf072f6c34a0bc0c214ba",
+      "generated_scope": "Read the full guide. Checked local link targets, example entry points, feature declarations and direct prerequisites, proposal and certificate boundaries, bivariate vertical and repeated components, representation inventory and validation scripts. Moved program-family guidance into the API guide and linked the retained optimization record. Corrected the symbolic hinge orientation, dense residual projection failures, engine configuration and topology claims. Prior benchmark measurements are historical evidence."
     },
     {
       "path": "crates/hypersolve/benches/support/benchmark_report.rs",
@@ -789,8 +795,11 @@
     {
       "path": "crates/hypervoxel/Cargo.lock",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "d7a787ff9413df4a4d9e7db19974584e72336cdea594672f9e2cdeb6f3a6692f"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "d7a787ff9413df4a4d9e7db19974584e72336cdea594672f9e2cdeb6f3a6692f",
+      "review_base_revision": "6f4057d93",
+      "reviewed_sha256": "d7a787ff9413df4a4d9e7db19974584e72336cdea594672f9e2cdeb6f3a6692f",
+      "generated_scope": "Verified every version-4 package record, source and dependency against the standalone frozen all-feature Cargo graph. All 642 registry entries matched their versioned index checksums and cached archive bytes. All 17 path versions matched their manifests."
     },
     {
       "path": "crates/hypervoxel/Cargo.toml",

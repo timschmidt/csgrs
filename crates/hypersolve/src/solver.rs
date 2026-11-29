@@ -12,7 +12,7 @@ use crate::direct::{
     equality_substitution_classes, find_equality_substitutions, solve_direct_affine_equalities,
     solve_direct_univariate_quadratic_equalities,
 };
-use crate::eval::context_from_problem;
+use crate::eval::{context_from_problem, weighted_dense_residuals};
 use crate::jacobian::{
     FiniteDifferenceConfig, finite_difference_jacobian, symbolic_jacobian_with_analysis,
 };
@@ -20,11 +20,16 @@ use crate::linalg::{DenseLinearBackend, LinearBackend, LinearSolveError};
 use crate::model::{Problem, Variable, VariableId};
 use crate::symbolic::SymbolId;
 
+/// Iteration limits, numerical stopping thresholds and proposal-engine selection.
 #[derive(Clone, Debug)]
 pub struct SolverConfig {
+    /// Maximum number of dense proposal iterations after preprocessing.
     pub max_iterations: usize,
+    /// Stop when the Euclidean norm of the projected weighted residuals is at most this threshold.
     pub residual_tolerance: Real,
+    /// Stop before applying a proposed step whose projected norm is at most this threshold.
     pub step_tolerance: Real,
+    /// Damping parameter passed to the selected numerical backend.
     pub damping: Real,
     /// Numerical engine used only to propose candidate coordinates.
     ///
@@ -46,7 +51,7 @@ pub struct SolverConfig {
     /// These rows model the SolveSpace-style "prefer this edited parameter
     /// target" behavior as lossy proposal-only soft rows. They never become
     /// exact proof obligations; final acceptance still requires exact residual
-    /// replay. for the proof boundary.
+    /// replay.
     pub dragged_parameters: Vec<DraggedParameterWeight>,
 }
 
@@ -80,12 +85,19 @@ pub struct DraggedParameterWeight {
     pub weight: Real,
 }
 
+/// Owned starting problem and numerical proposal configuration.
 #[derive(Clone, Debug)]
 pub struct SolverState {
+    /// Variable values provide the initial point for iteration.
     pub problem: Problem,
+    /// Engine, stopping conditions and optional drag targets.
     pub config: SolverConfig,
 }
 
+/// Run the configured numerical engine from the supplied state. The convergence
+/// reason describes the proposal loop. Exact feasibility requires candidate replay.
+/// If an active weighted residual cannot be projected, the report retains the
+/// evaluated exact rows and stops before testing convergence or solving a step.
 pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
     let backend = DenseLinearBackend;
     let mut last_residuals = Vec::new();
@@ -140,10 +152,16 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
                 preprocessing,
             };
         };
-        let mut numeric = residuals
-            .iter()
-            .filter_map(|row| row.weighted_dense_solver_estimate)
-            .collect::<Vec<_>>();
+        let Ok(mut numeric) = weighted_dense_residuals(&residuals) else {
+            return SolveReport {
+                reason: ConvergenceReason::EvaluationFailed,
+                iterations: iteration,
+                proposal_engine,
+                residuals,
+                linear_reports,
+                preprocessing,
+            };
+        };
         let dragged_rows = dragged_parameter_dense_rows(&state.problem, &state.config);
         numeric.extend(dragged_rows.residuals.iter().copied());
         let norm = numeric

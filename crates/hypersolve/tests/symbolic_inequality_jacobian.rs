@@ -6,6 +6,7 @@ use hypersolve::{
     SymbolId, context_from_problem, solve_damped_least_squares,
 };
 
+/// Compare both symbolic APIs with exact signed slopes for every constraint kind and weight sign.
 #[test]
 fn signed_rows_follow_the_weighted_hinge_and_active_constraint_order() {
     for x in -2..=2 {
@@ -23,6 +24,7 @@ fn signed_rows_follow_the_weighted_hinge_and_active_constraint_order() {
         for kind in [
             ConstraintKind::Equality,
             ConstraintKind::GreaterOrEqual,
+            ConstraintKind::GreaterThan,
             ConstraintKind::LessOrEqual,
             ConstraintKind::Soft,
         ] {
@@ -33,7 +35,9 @@ fn signed_rows_follow_the_weighted_hinge_and_active_constraint_order() {
                 problem.add_constraint(row);
                 // The documented inactive branch at zero contributes a zero row.
                 let slope = match kind {
-                    ConstraintKind::GreaterOrEqual if x < 0 => -weight,
+                    ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan if x < 0 => {
+                        -weight
+                    }
                     ConstraintKind::LessOrEqual if x > 0 => weight,
                     ConstraintKind::Equality | ConstraintKind::Soft => weight,
                     _ => 0,
@@ -50,6 +54,7 @@ fn signed_rows_follow_the_weighted_hinge_and_active_constraint_order() {
     }
 }
 
+/// Opposite orientations of one closed half-line reach the same weighted zero in one iteration.
 #[test]
 fn equivalent_inequalities_converge_at_the_same_boundary() {
     for kind in [ConstraintKind::LessOrEqual, ConstraintKind::GreaterOrEqual] {
@@ -79,30 +84,33 @@ fn equivalent_inequalities_converge_at_the_same_boundary() {
     }
 }
 
+/// The smallest subnormal and signed underflow preserve the violated-branch orientation.
 #[test]
 fn orientation_survives_the_dense_projection_boundary() {
     for (exponent, bits) in [(-1074, 1_u64), (-1076, 0)] {
         let scale = Real::from(2).powi(exponent.into()).unwrap();
-        for negative in [false, true] {
-            let mut problem = Problem::default();
-            problem.add_variable("x", Real::from(-1));
-            problem.add_variable("unused", Real::zero());
-            let mut row = Constraint::equality("x >= 0", Expr::symbol(SymbolId(0), "x"));
-            row.kind = ConstraintKind::GreaterOrEqual;
-            row.weight = if negative {
-                -scale.clone()
-            } else {
-                scale.clone()
-            };
-            problem.add_constraint(row);
-            let context = context_from_problem(&problem);
-            let expected = if negative { bits } else { bits | (1 << 63) };
-            for matrix in [
-                symbolic_jacobian(&problem, &context).unwrap(),
-                symbolic_jacobian_with_analysis(&problem.analyze(), &context).unwrap(),
-            ] {
-                assert_eq!(matrix[0][0].to_bits(), expected);
-                assert_eq!(matrix[0][1].to_bits(), 0);
+        for kind in [ConstraintKind::GreaterOrEqual, ConstraintKind::GreaterThan] {
+            for negative in [false, true] {
+                let mut problem = Problem::default();
+                problem.add_variable("x", Real::from(-1));
+                problem.add_variable("unused", Real::zero());
+                let mut row = Constraint::equality("x >= 0", Expr::symbol(SymbolId(0), "x"));
+                row.kind = kind;
+                row.weight = if negative {
+                    -scale.clone()
+                } else {
+                    scale.clone()
+                };
+                problem.add_constraint(row);
+                let context = context_from_problem(&problem);
+                let expected = if negative { bits } else { bits | (1 << 63) };
+                for matrix in [
+                    symbolic_jacobian(&problem, &context).unwrap(),
+                    symbolic_jacobian_with_analysis(&problem.analyze(), &context).unwrap(),
+                ] {
+                    assert_eq!(matrix[0][0].to_bits(), expected);
+                    assert_eq!(matrix[0][1].to_bits(), 0);
+                }
             }
         }
     }
