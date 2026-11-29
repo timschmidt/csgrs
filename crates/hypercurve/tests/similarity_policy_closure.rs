@@ -8,6 +8,7 @@ use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
 use std::cmp::Ordering;
 
+/// Decompose the unique real horizontal branch of y⁵ + 5y + 5 = 0 on the fixture rectangle.
 fn branch() -> Curve2 {
     // The unique real root alpha of y^5+5y+5 lies in (-1,0):
     // the derivative is positive, p(-1)=-1 and p(0)=5.
@@ -33,6 +34,7 @@ fn branch() -> Curve2 {
     set.curves()[0].clone()
 }
 
+/// Rotate a quarter turn counterclockwise and translate by (3, 4).
 fn turn() -> Similarity2 {
     Similarity2::try_from_real_affine(
         0.into(),
@@ -45,6 +47,7 @@ fn turn() -> Similarity2 {
     .unwrap()
 }
 
+/// Check the transformed ordinate exactly, bound the abscissa in (3, 4), and replay the selected point definition.
 fn check_point(point: &CurvePoint2, expected: &CurvePoint2, source_x: i32) {
     // T(x,y)=(3-y,4+x), so the world ordinate is known exactly and
     // the abscissa remains selected in (3,4).
@@ -70,6 +73,7 @@ fn check_point(point: &CurvePoint2, expected: &CurvePoint2, source_x: i32) {
 }
 
 #[test]
+/// Construct the selected point under both policies and consume the certified result as a chord endpoint in an intersection.
 fn certified_selected_point_created_under_approximate_policy_replays_under_strict() {
     let curve = branch().transform_similarity(&turn()).unwrap();
     let parameter = CurveParameter2::from(Real::zero());
@@ -94,6 +98,7 @@ fn certified_selected_point_created_under_approximate_policy_replays_under_stric
 }
 
 #[test]
+/// Transform the selected branch under the provisional policy, then check strict endpoint replay, crossing incidence and splits.
 fn certified_selected_similarity_created_under_approximate_policy_keeps_strict_endpoints() {
     let source = branch();
     let expected = source.transform_similarity(&turn()).unwrap();

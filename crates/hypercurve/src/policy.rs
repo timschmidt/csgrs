@@ -17,9 +17,14 @@ use crate::{
 /// [`CurvePreviewOptions`] and cannot enlarge the topology context.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct CurveContext(u8);
+pub(crate) struct CurveContext(
+    /// Policy and scoped edge-preview flags. Only the two declared bits are set by constructors.
+    u8,
+);
 
+/// Permit the terminal predicate when the active pass allows approximation.
 const APPROXIMATE_512_CONTEXT: u8 = 1 << 0;
+/// Permit preview-only predicates while this thread has active preview tolerances.
 const EDGE_PREVIEW_CONTEXT: u8 = 1 << 1;
 
 std::thread_local! {
@@ -53,11 +58,14 @@ std::thread_local! {
     static PROVISIONAL_SCOPE: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Restore the enclosing principal-operation policy when the callback exits or unwinds.
 struct ProvisionalScope {
+    /// Previous permission for principal operations to use the provisional policy.
     prior: bool,
 }
 
 impl ProvisionalScope {
+    /// Install the requested policy for the current thread and save its previous setting.
     fn begin(active: bool) -> Self {
         Self {
             prior: PROVISIONAL_SCOPE.with(|scope| scope.replace(active)),
@@ -66,23 +74,22 @@ impl ProvisionalScope {
 }
 
 impl Drop for ProvisionalScope {
+    /// Reinstate the principal policy saved on entry.
     fn drop(&mut self) {
         PROVISIONAL_SCOPE.with(|active| active.set(self.prior));
     }
 }
 
-/// A value computed by principal operations inside [`provisional`].
-///
-/// Principal operations are exact: outside a provisional scope every topology
-/// decision is certified. Inside one they may consume Hyperlimit's terminal
-/// 512-bit interpretation, so their result is only provisional. Promotion to
-/// an ordinary value requires that no such terminal was consumed; a value
-/// that did consume one is available only through the explicitly unverified
-/// accessors, for example for display.
+/// A callback result with the weakest Hypercurve predicate certainty observed on this
+/// thread. Promoting it with [`Self::certified`] requires that no terminal approximation
+/// contributed to its receipt. This observation concerns the evaluated decisions. A
+/// caller importing preview geometry or previously unverified inputs owns their fidelity.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[must_use = "a provisional value must be certified or explicitly used unverified"]
 pub struct Provisional<T> {
+    /// Callback output, including domain errors when the output is a result.
     value: T,
+    /// Aggregate qualification of the observed predicates and any mapped input.
     certainty: CurveCertainty,
 }
 
@@ -112,11 +119,23 @@ impl<T> Provisional<T> {
         self.value
     }
 
-    /// Transforms the value without changing its certainty.
+    /// Transform the value under the currently active policy. The returned receipt
+    /// includes both the input’s qualification and terminals consumed by the callback.
     pub fn map<U>(self, map: impl FnOnce(T) -> U) -> Provisional<U> {
-        Provisional {
-            value: map(self.value),
-            certainty: self.certainty,
+        let mut mapped = Provisional::observe(|| map(self.value));
+        if self.certainty == CurveCertainty::Approximate512Consumed {
+            mapped.certainty = self.certainty;
+        }
+        mapped
+    }
+
+    /// Collect the callback’s own predicate observations without changing the active policy.
+    /// The observation guard also propagates consumed terminals to any enclosing callback.
+    fn observe(evaluate: impl FnOnce() -> T) -> Self {
+        let observation = OperationObservation::begin();
+        Self {
+            value: evaluate(),
+            certainty: observation.finish(),
         }
     }
 }
@@ -126,24 +145,21 @@ impl<T> Provisional<T> {
 ///
 /// Topology decisions that exact predicates cannot settle may then consume
 /// Hyperlimit's terminal 512-bit interpretation; the returned
-/// [`Provisional`] records whether any did. Objects constructed inside the
-/// scope retain that policy as part of their evidence.
+/// [`Provisional`] records whether any did. A retained object may use strict evidence
+/// across policies when its dependencies permit that replay. Inside an explicit preview
+/// this function keeps the preview settings. Use [`evaluate_under`] to suspend them.
 pub fn provisional<T>(evaluate: impl FnOnce() -> T) -> Provisional<T> {
     let _scope = ProvisionalScope::begin(true);
-    let observation = OperationObservation::begin();
-    let value = evaluate();
-    Provisional {
-        value,
-        certainty: observation.finish(),
-    }
+    Provisional::observe(evaluate)
 }
 
 /// Evaluates principal operations on this thread under a selected predicate
 /// policy.
 ///
 /// [`PredicatePolicy::STRICT`](hyperlimit::PredicatePolicy::STRICT) evaluates
-/// them exactly, even inside an enclosing [`provisional`] scope, so the result
-/// is certified. Any other policy evaluates them as [`provisional`] does. This
+/// them exactly, even inside an enclosing [`provisional`] scope. If the callback
+/// explicitly opens a nested provisional scope, its consumed terminals also
+/// qualify the outer receipt. Any other policy permits provisional decisions. This
 /// is the entry point for callers whose predicate policy is configuration.
 /// An enclosing [`CurvePreviewOptions::evaluate`] scope is suspended: its
 /// display tolerances and preview policy cannot change this operation's
@@ -154,14 +170,8 @@ pub fn evaluate_under<T>(
     evaluate: impl FnOnce() -> T,
 ) -> Provisional<T> {
     let _preview = PreviewFrame::suspend();
-    if policy != hyperlimit::PredicatePolicy::STRICT {
-        return provisional(evaluate);
-    }
-    let _scope = ProvisionalScope::begin(false);
-    Provisional {
-        value: evaluate(),
-        certainty: CurveCertainty::Certified,
-    }
+    let _scope = ProvisionalScope::begin(policy != hyperlimit::PredicatePolicy::STRICT);
+    Provisional::observe(evaluate)
 }
 
 /// Evaluate under an explicit predicate policy and shared work budget.
@@ -277,15 +287,20 @@ pub(crate) fn principal_context() -> CurveContext {
     }
 }
 
+/// Temporarily suppress terminal approximation on this thread.
 struct StrictPredicatePass {
+    /// Terminal suppression to restore on exit.
     prior: bool,
 }
 
+/// Limit speculative exact work while testing a cheaper dispatch path.
 struct BoundedExactPredicatePass {
+    /// Previous bounded-pass flag to restore on exit.
     prior: bool,
 }
 
 impl BoundedExactPredicatePass {
+    /// Enter a bounded exact pass and save its previous state.
     fn begin() -> Self {
         Self {
             prior: BOUNDED_EXACT_PREDICATE_PASS.with(|active| active.replace(true)),
@@ -294,12 +309,14 @@ impl BoundedExactPredicatePass {
 }
 
 impl Drop for BoundedExactPredicatePass {
+    /// Restore the enclosing pass’s work mode on this thread.
     fn drop(&mut self) {
         BOUNDED_EXACT_PREDICATE_PASS.with(|active| active.set(self.prior));
     }
 }
 
 impl StrictPredicatePass {
+    /// Enter a strict predicate pass and save its previous state.
     fn begin() -> Self {
         Self {
             prior: STRICT_PREDICATE_PASS.with(|active| active.replace(true)),
@@ -308,17 +325,22 @@ impl StrictPredicatePass {
 }
 
 impl Drop for StrictPredicatePass {
+    /// Restore the enclosing pass’s terminal permission.
     fn drop(&mut self) {
         STRICT_PREDICATE_PASS.with(|active| active.set(self.prior));
     }
 }
 
+/// Count terminal consumption as a single bit across synchronous nested operations.
 struct OperationObservation {
+    /// Terminal usage observed before this callback.
     prior: bool,
+    /// Cleared after merging with the parent, so drop cannot merge twice.
     active: bool,
 }
 
 impl OperationObservation {
+    /// Start a local observation with no terminal consumed yet.
     fn begin() -> Self {
         Self {
             prior: APPROXIMATE_512_CONSUMED.with(|consumed| consumed.replace(false)),
@@ -326,6 +348,7 @@ impl OperationObservation {
         }
     }
 
+    /// Read this frame’s local receipt and propagate any consumption to its parent.
     fn finish(mut self) -> CurveCertainty {
         let consumed = APPROXIMATE_512_CONSUMED.with(Cell::get);
         self.restore(consumed);
@@ -336,6 +359,7 @@ impl OperationObservation {
         }
     }
 
+    /// Merge consumption with the parent once, including during unwinding.
     fn restore(&mut self, consumed: bool) {
         if self.active {
             APPROXIMATE_512_CONSUMED.with(|current| current.set(self.prior || consumed));
@@ -345,19 +369,25 @@ impl OperationObservation {
 }
 
 impl Drop for OperationObservation {
+    /// Merge any terminal consumed before an error or unwind into the enclosing observation.
     fn drop(&mut self) {
         let consumed = APPROXIMATE_512_CONSUMED.with(Cell::get);
         self.restore(consumed);
     }
 }
 
+/// Restore preview tolerances and the policy context together when a preview scope exits.
 struct PreviewFrame {
+    /// Saved thresholds, including absence outside a preview.
     prior: Option<PreviewTolerance>,
+    /// Policy paired with the saved thresholds.
     prior_context: Option<CurveContext>,
+    /// Whether restoration is still needed.
     active: bool,
 }
 
 impl PreviewFrame {
+    /// Temporarily remove both preview settings for a policy-explicit operation.
     fn suspend() -> Self {
         Self {
             prior: ACTIVE_PREVIEW_TOLERANCE.with(Cell::take),
@@ -366,6 +396,7 @@ impl PreviewFrame {
         }
     }
 
+    /// Install both display tolerances and their owning predicate context.
     fn begin(tolerance: PreviewTolerance, context: CurveContext) -> Self {
         Self {
             prior: ACTIVE_PREVIEW_TOLERANCE.with(|active| active.replace(Some(tolerance))),
@@ -374,6 +405,7 @@ impl PreviewFrame {
         }
     }
 
+    /// Restore the two saved preview settings exactly once.
     fn restore(&mut self) {
         if self.active {
             ACTIVE_PREVIEW_TOLERANCE.with(|active| active.set(self.prior));
@@ -384,6 +416,7 @@ impl PreviewFrame {
 }
 
 impl Drop for PreviewFrame {
+    /// Restore the enclosing tolerances and policy on every exit path.
     fn drop(&mut self) {
         self.restore();
     }
@@ -409,11 +442,13 @@ pub(crate) struct CurveOutcome<T> {
 }
 
 impl<T> CurveOutcome<T> {
+    /// Associate a completed kernel value with the observed predicate certainty.
     pub(crate) const fn new(value: T, certainty: CurveCertainty) -> Self {
         Self { value, certainty }
     }
 
-    /// Transform the completed value without changing its certainty.
+    /// Project the payload under its existing receipt. Kernel callers use this for structural
+    /// conversions. Predicate work requiring new evidence belongs inside an observed operation.
     #[inline]
     pub fn map<U>(self, map: impl FnOnce(T) -> U) -> CurveOutcome<U> {
         CurveOutcome::new(map(self.value), self.certainty)
@@ -427,8 +462,11 @@ impl<T> CurveOutcome<T> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// Finite nonnegative thresholds available only during explicit preview evaluation.
 pub(crate) struct PreviewTolerance {
+    /// Absolute tolerance in model coordinate units.
     pub(crate) absolute: f64,
+    /// Dimensionless tolerance scaled by the consuming preview calculation.
     pub(crate) relative: f64,
 }
 
@@ -440,7 +478,9 @@ pub(crate) struct PreviewTolerance {
 /// [`Self::evaluate`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CurvePreviewOptions {
+    /// Base predicate policy selected for this preview adapter.
     context: CurveContext,
+    /// Validated tolerances installed for the duration of the preview callback.
     tolerance: PreviewTolerance,
 }
 
@@ -467,7 +507,7 @@ impl CurvePreviewOptions {
         })
     }
 
-    /// Construct strict-predicate preview options.
+    /// Construct strict-predicate preview options. Both tolerances must be finite and nonnegative.
     pub fn try_strict(
         absolute_tolerance: f64,
         relative_tolerance: f64,
@@ -475,7 +515,7 @@ impl CurvePreviewOptions {
         Self::try_new(CurveContext::STRICT, absolute_tolerance, relative_tolerance)
     }
 
-    /// Construct Approximate-512-predicate preview options.
+    /// Construct approximate-512 preview options. Both tolerances must be finite and nonnegative.
     pub fn try_approximate_512(
         absolute_tolerance: f64,
         relative_tolerance: f64,
@@ -517,6 +557,7 @@ impl CurvePreviewOptions {
 
 #[cold]
 #[inline(never)]
+/// Read the active preview thresholds on this thread, if any.
 pub(crate) fn preview_tolerance() -> Option<PreviewTolerance> {
     ACTIVE_PREVIEW_TOLERANCE.with(Cell::get)
 }
@@ -538,6 +579,7 @@ impl CurveContext {
     }
 
     #[inline]
+    /// Test terminal permission after accounting for a nested strict predicate pass.
     pub(crate) fn permits_approximate_512(&self) -> bool {
         self.selects_approximate_512() && !STRICT_PREDICATE_PASS.with(Cell::get)
     }
@@ -579,16 +621,19 @@ impl CurveContext {
         BOUNDED_EXACT_PREDICATE_PASS.with(Cell::get)
     }
 
+    /// Set the preview bit while retaining the existing terminal policy.
     const fn with_edge_preview(self) -> Self {
         Self(self.0 | EDGE_PREVIEW_CONTEXT)
     }
 
     #[inline]
+    /// Require both the preview bit and an active thread-local tolerance.
     pub(crate) fn is_edge_preview(&self) -> bool {
         self.0 & EDGE_PREVIEW_CONTEXT != 0 && preview_tolerance().is_some()
     }
 
     #[track_caller]
+    /// Mark a terminal decision or replay as consumed by the current observation.
     pub(crate) fn observe_approximate_512(&self) {
         debug_assert!(
             !STRICT_PREDICATE_PASS.with(Cell::get),
@@ -639,6 +684,7 @@ impl CurveContext {
     }
 
     #[track_caller]
+    /// Return a decided predicate value and record approximate consumption. Unknown yields no value.
     pub(crate) fn consume_predicate<T>(
         &self,
         outcome: hypersolve::PredicateOutcome<T>,
@@ -656,6 +702,7 @@ impl CurveContext {
         }
     }
 
+    /// Remove terminal permission while preserving the edge-preview bit.
     pub(crate) const fn strict_counterpart(&self) -> Self {
         Self(self.0 & EDGE_PREVIEW_CONTEXT)
     }
@@ -688,18 +735,51 @@ impl CurveContext {
 /// policies identically.
 #[derive(Clone, Debug)]
 pub(crate) enum PolicyResultCacheEntry<T> {
-    Decided(T),
-    Invalid(Box<ExactCurveError>),
-    StrictBlocked(ExactCurveBlocker),
-    Approximate512(Box<ApproximateResult<T>>),
+    /// Certified value reusable by either policy.
+    Decided(
+        /// Completed certified value.
+        T,
+    ),
+    /// Error established on the strict path, including its operation and family.
+    Invalid(
+        /// Strict operation error with its diagnostic context.
+        Box<ExactCurveError>,
+    ),
+    /// Strict evaluation stopped here. An approximate caller can still try its own pass.
+    StrictBlocked(
+        /// Original strict operation and uncertainty reason.
+        ExactCurveBlocker,
+    ),
+    /// Separate strict and approximate outcomes for the same key.
+    Approximate512(
+        /// Shared-key fallback outcome and strict blocker.
+        Box<ApproximateResult<T>>,
+    ),
 }
 
+/// Retain both policy paths when an approximate evaluation follows a strict blocker.
 #[derive(Clone, Debug)]
 pub(crate) struct ApproximateResult<T> {
+    /// The exact decision still unavailable to strict callers.
     strict_blocker: ExactCurveBlocker,
-    result: ExactCurveResult<T>,
+    /// The attempted result and the terminals consumed in obtaining it, including on failure.
+    result: Provisional<ExactCurveResult<T>>,
 }
 
+impl<T> PolicyResultCacheEntry<T> {
+    /// Run the fallback outside the cache lock, observing its local certainty even on error.
+    fn evaluate_fallback(
+        strict_blocker: ExactCurveBlocker,
+        evaluate: impl FnOnce() -> ExactCurveResult<T>,
+    ) -> Self {
+        Self::Approximate512(Box::new(ApproximateResult {
+            strict_blocker,
+            result: Provisional::observe(evaluate),
+        }))
+    }
+}
+
+/// Lazily allocated keyed entries with FIFO eviction at the caller’s positive capacity.
 pub(crate) type BoundedPolicyResultCache<K, T> =
     OnceLock<Mutex<Vec<(K, PolicyResultCacheEntry<T>)>>>;
 
@@ -751,11 +831,7 @@ where
 
     let resolved = match cached_strict_blocker {
         Some(strict_blocker) => {
-            let result = evaluate(&key, policy);
-            PolicyResultCacheEntry::Approximate512(Box::new(ApproximateResult {
-                strict_blocker,
-                result,
-            }))
+            PolicyResultCacheEntry::evaluate_fallback(strict_blocker, || evaluate(&key, policy))
         }
         None if policy.permits_approximate_512() => {
             let strict = evaluate(&key, &policy.strict_counterpart());
@@ -765,12 +841,8 @@ where
                 {
                     return Err(ExactCurveError::Blocked(blocker));
                 }
-                Err(ExactCurveError::Blocked(strict_blocker)) => {
-                    let result = evaluate(&key, policy);
-                    PolicyResultCacheEntry::Approximate512(Box::new(ApproximateResult {
-                        strict_blocker,
-                        result,
-                    }))
+                Err(ExactCurveError::Blocked(blocker)) => {
+                    PolicyResultCacheEntry::evaluate_fallback(blocker, || evaluate(&key, policy))
                 }
                 result => retain_strict_result(result),
             }
@@ -781,7 +853,7 @@ where
     let resource_blocked = match &resolved {
         PolicyResultCacheEntry::StrictBlocked(blocker) => blocker.reason().is_resource_failure(),
         PolicyResultCacheEntry::Approximate512(resolved) => matches!(
-            resolved.result,
+            resolved.result.as_unverified(),
             Err(ExactCurveError::Blocked(blocker))
                 if blocker.reason().is_resource_failure()
         ),
@@ -818,6 +890,7 @@ where
 }
 
 #[inline]
+/// Store a completed strict evaluation in its matching value, invalid-input or blocker variant.
 fn retain_strict_result<T>(result: ExactCurveResult<T>) -> PolicyResultCacheEntry<T> {
     match result {
         Ok(value) => PolicyResultCacheEntry::Decided(value),
@@ -829,6 +902,7 @@ fn retain_strict_result<T>(result: ExactCurveResult<T>) -> PolicyResultCacheEntr
 }
 
 #[inline]
+/// Replay the requested policy’s result, recording the cached fallback’s certainty even when it failed.
 fn replay_cached_result<T: Clone>(
     entry: &PolicyResultCacheEntry<T>,
     policy: &CurveContext,
@@ -838,10 +912,10 @@ fn replay_cached_result<T: Clone>(
         PolicyResultCacheEntry::Invalid(error) => Err((**error).clone()),
         PolicyResultCacheEntry::StrictBlocked(blocker) => Err(ExactCurveError::Blocked(*blocker)),
         PolicyResultCacheEntry::Approximate512(resolved) if policy.permits_approximate_512() => {
-            if resolved.result.is_ok() {
+            if !resolved.result.is_certified() {
                 policy.observe_approximate_512();
             }
-            resolved.result.clone()
+            resolved.result.as_unverified().clone()
         }
         PolicyResultCacheEntry::Approximate512(resolved) => {
             Err(ExactCurveError::Blocked(resolved.strict_blocker))
@@ -859,11 +933,14 @@ fn replay_cached_result<T: Clone>(
 /// state.
 #[derive(Debug)]
 pub(crate) struct PolicyClassificationCache<T> {
+    /// Independently proved value, preferred under either policy when present.
     certified: OnceLock<T>,
+    /// Fallback decision paired with the reason the strict attempt stopped.
     approximate_512: OnceLock<(T, UncertaintyReason)>,
 }
 
 impl<T> PolicyClassificationCache<T> {
+    /// Create empty storage. The first decided result supplies the cache’s evidence.
     pub(crate) const fn new() -> Self {
         Self {
             certified: OnceLock::new(),
@@ -871,16 +948,19 @@ impl<T> PolicyClassificationCache<T> {
         }
     }
 
+    /// Publish exact evidence once. Readers prefer it to a previously retained approximate decision.
     pub(crate) fn certify(&self, value: T) {
         let _ = self.certified.set(value);
     }
 
     #[cfg(test)]
+    /// Borrow a retained certified value, if one has been published.
     pub(crate) fn certified(&self) -> Option<&T> {
         self.certified.get()
     }
 
     #[cfg(test)]
+    /// Check that no completed evidence was published by the attempted evaluation.
     pub(crate) fn is_empty(&self) -> bool {
         self.certified.get().is_none() && self.approximate_512.get().is_none()
     }
@@ -895,22 +975,26 @@ impl<T> PolicyClassificationCache<T> {
 /// upgraded after an approximate value has been retained.
 #[derive(Debug)]
 pub(crate) struct PolicyEvaluationCache<T> {
+    /// First retained value and its optional strict blocker. Later queries reuse this slot.
     resolved: OnceLock<(T, Option<UncertaintyReason>)>,
 }
 
 impl<T> PolicyEvaluationCache<T> {
+    /// Create empty storage. The first decided result supplies the cache’s evidence.
     pub(crate) const fn new() -> Self {
         Self {
             resolved: OnceLock::new(),
         }
     }
 
+    /// Borrow a retained certified value, if one has been published.
     pub(crate) fn certified(&self) -> Option<&T> {
         self.resolved
             .get()
             .and_then(|(value, reason)| reason.is_none().then_some(value))
     }
 
+    /// Initialize an unpublished carrier with a known certified value.
     pub(crate) fn seed_certified(&self, value: T) {
         let seeded = self.resolved.set((value, None));
         debug_assert!(
@@ -920,12 +1004,14 @@ impl<T> PolicyEvaluationCache<T> {
     }
 
     #[cfg(test)]
+    /// Check that no completed evidence was published by the attempted evaluation.
     pub(crate) fn is_empty(&self) -> bool {
         self.resolved.get().is_none()
     }
 }
 
 #[inline]
+/// Reuse the immutable slot under the requested policy or populate it on a decided evaluation.
 pub(crate) fn resolve_cached_evaluation<'a, T, E>(
     cache: &'a PolicyEvaluationCache<T>,
     policy: &CurveContext,
@@ -939,6 +1025,7 @@ pub(crate) fn resolve_cached_evaluation<'a, T, E>(
 
 #[cold]
 #[inline(never)]
+/// Try the strict evaluation first. Propagate resource failure before fallback and reuse the winning published slot.
 fn resolve_uncached_evaluation<'a, T, E>(
     cache: &'a PolicyEvaluationCache<T>,
     policy: &CurveContext,
@@ -985,6 +1072,7 @@ fn resolve_uncached_evaluation<'a, T, E>(
 }
 
 #[inline(always)]
+/// Return a certified value freely. A fallback value requires terminal permission and records its consumption.
 fn classify_cached_evaluation<'a, T>(
     resolved: &'a (T, Option<UncertaintyReason>),
     policy: &CurveContext,
@@ -1001,6 +1089,7 @@ fn classify_cached_evaluation<'a, T>(
 }
 
 #[inline]
+/// Prefer the certified slot. Replay a fallback value or its strict blocker according to the active policy.
 pub(crate) fn resolve_cached_classification<'a, T, E>(
     cache: &'a PolicyClassificationCache<T>,
     policy: &CurveContext,
@@ -1023,6 +1112,7 @@ pub(crate) fn resolve_cached_classification<'a, T, E>(
 
 #[cold]
 #[inline(never)]
+/// Fill the appropriate slot after a decided evaluation. Resource limits end the attempt before any retry.
 fn resolve_uncached_classification<'a, T, E>(
     cache: &'a PolicyClassificationCache<T>,
     policy: &CurveContext,
@@ -1084,6 +1174,7 @@ fn resolve_uncached_classification<'a, T, E>(
     }
 }
 
+/// Return a shared work blocker if the callback exhausted the scope before producing its classification.
 fn classification_after_work<T>(value: Classification<T>) -> Classification<T> {
     if hypersolve::work_budget::exhaustion().is_some() {
         Classification::Uncertain(UncertaintyReason::BudgetExhausted)
@@ -1092,7 +1183,7 @@ fn classification_after_work<T>(value: Classification<T>) -> Classification<T> {
     }
 }
 
-/// Run one composite operation while aggregating every consumed predicate.
+/// Evaluate one kernel operation whose predicate calls use the supplied context.
 ///
 /// `APPROXIMATE_512` follows the same operation once. Hyperlimit performs its
 /// certified pipeline before any terminal interpretation, and only a terminal
@@ -1114,6 +1205,7 @@ pub(crate) fn resolve_certified_operation<T, E>(
 }
 
 #[inline(always)]
+/// Evaluate an infallible kernel under its supplied context, observing terminal use in an approximate pass.
 pub(crate) fn resolve_certified_value<T>(
     policy: &CurveContext,
     evaluate: impl FnOnce(&CurveContext) -> T,
@@ -1132,12 +1224,15 @@ pub(crate) fn resolve_certified_value<T>(
 mod budget_tests;
 
 #[cfg(test)]
+/// Check compact layout and thread-transfer requirements for the policy carriers.
 mod layout_tests {
     use super::{CurveCertainty, CurveContext, PolicyResultCacheEntry};
     use crate::ExactCurveResult;
 
     #[test]
+    /// Guard the single-byte policy and receipt representations and the bounded cache entry size.
     fn curve_context_and_certainty_are_one_byte() {
+        /// Use trait bounds to require both cross-thread transfer and shared-reference access at compile time.
         fn assert_send_sync<T: Send + Sync>() {}
 
         assert_send_sync::<CurveContext>();
@@ -1151,462 +1246,33 @@ mod layout_tests {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::cell::Cell;
-
-    use super::principal_context;
-
-    use hyperreal::{Real, RealSign};
-
-    use super::{
-        CurveCertainty, CurveContext, CurvePreviewOptions, PolicyClassificationCache,
-        PolicyEvaluationCache, preview_tolerance, resolve_cached_classification,
-        resolve_cached_evaluation, resolve_certified_operation,
-    };
-    use crate::{Classification, UncertaintyReason};
-
-    #[test]
-    fn bounded_cache_does_not_retain_storage_failure_or_try_an_approximate_terminal() {
-        use crate::{CurveFamily2, CurveOperation2, ExactCurveError};
-        let cache: super::BoundedPolicyResultCache<u8, u8> = std::sync::OnceLock::new();
-        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let calls = Cell::new(0);
-            let error = super::resolve_bounded_cached_result(&cache, 1, 2, &policy, |_, _| {
-                calls.set(calls.get() + 1);
-                Err(ExactCurveError::blocked(
-                    CurveOperation2::Intersection,
-                    CurveFamily2::ImplicitPolynomial,
-                    UncertaintyReason::StorageUnavailable,
-                ))
-            })
-            .unwrap_err();
-            assert!(
-                matches!(error, ExactCurveError::Blocked(b) if b.reason() == UncertaintyReason::StorageUnavailable)
-            );
-            assert_eq!(calls.get(), 1);
-            assert!(cache.get().unwrap().lock().unwrap().is_empty());
-        }
-        assert_eq!(
-            super::resolve_bounded_cached_result(&cache, 1, 2, &CurveContext::STRICT, |_, _| Ok(
-                29
-            ))
-            .unwrap(),
-            29
-        );
-    }
-
-    #[test]
-    fn storage_unavailability_cannot_consume_an_approximate_terminal_or_poison_retry() {
-        let evaluation = PolicyEvaluationCache::new();
-        let classification = PolicyClassificationCache::new();
-        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let calls = Cell::new(0);
-            let failure = resolve_certified_operation(&policy, |attempt| {
-                resolve_cached_evaluation(&evaluation, attempt, |_| {
-                    calls.set(calls.get() + 1);
-                    Ok::<Classification<u8>, ()>(Classification::Uncertain(
-                        UncertaintyReason::StorageUnavailable,
-                    ))
-                })
-            })
-            .unwrap();
-            assert_eq!(failure.certainty, CurveCertainty::Certified);
-            assert_eq!(
-                failure.value,
-                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
-            );
-            assert_eq!(calls.get(), 1);
-            assert!(evaluation.is_empty());
-            let failure = resolve_cached_classification(&classification, &policy, |_| {
-                Ok::<Classification<u8>, ()>(Classification::Uncertain(
-                    UncertaintyReason::StorageUnavailable,
-                ))
-            })
-            .unwrap();
-            assert_eq!(
-                failure,
-                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
-            );
-            assert!(classification.is_empty());
-        }
-        assert_eq!(
-            resolve_cached_evaluation(&evaluation, &CurveContext::STRICT, |_| {
-                Ok::<_, ()>(Classification::Decided(17_u8))
-            })
-            .unwrap(),
-            Classification::Decided(&17),
-        );
-        assert_eq!(
-            resolve_cached_classification(&classification, &CurveContext::STRICT, |_| {
-                Ok::<_, ()>(Classification::Decided(23_u8))
-            })
-            .unwrap(),
-            Classification::Decided(&23),
-        );
-    }
-
-    #[test]
-    fn curve_modes_name_both_hyperlimit_policies() {
-        assert_eq!(
-            CurveContext::STRICT.predicate_policy(),
-            hyperlimit::PredicatePolicy::STRICT
-        );
-        assert_eq!(
-            CurveContext::APPROXIMATE_512.predicate_policy(),
-            hyperlimit::PredicatePolicy::APPROXIMATE_512
-        );
-
-        let strict_preview = CurvePreviewOptions::try_strict(1.0e-6, 2.0e-6).unwrap();
-        assert!(!strict_preview.is_approximate_512());
-        assert_eq!(preview_tolerance(), None);
-        let escaped = strict_preview.evaluate(|| {
-            let context = principal_context();
-            assert!(context.is_edge_preview());
-            assert_eq!(
-                context.predicate_policy(),
-                hyperlimit::PredicatePolicy::STRICT
-            );
-            assert_eq!(preview_tolerance().unwrap().absolute, 1.0e-6);
-            assert_eq!(preview_tolerance().unwrap().relative, 2.0e-6);
-            context
-        });
-        assert_eq!(preview_tolerance(), None);
-        assert!(!escaped.is_edge_preview());
-
-        assert!(
-            CurvePreviewOptions::try_approximate_512(1.0e-6, 1.0e-6)
-                .unwrap()
-                .is_approximate_512()
-        );
-        assert_eq!(
-            CurvePreviewOptions::try_strict(f64::NAN, 0.0),
-            Err(crate::CurveError::InvalidPreviewOptions)
-        );
-    }
-
-    #[test]
-    fn strict_predicate_pass_preserves_retained_policy_identity_and_restores_nesting() {
-        let approximate = CurveContext::APPROXIMATE_512;
-        assert_eq!(
-            approximate.predicate_policy(),
-            hyperlimit::PredicatePolicy::APPROXIMATE_512
-        );
-        assert!(!CurveContext::STRICT.selects_approximate_512());
-        assert!(approximate.selects_approximate_512());
-        assert!(approximate.permits_approximate_512());
-
-        approximate.strict_predicate_pass(|| {
-            assert_eq!(
-                approximate.predicate_policy(),
-                hyperlimit::PredicatePolicy::STRICT
-            );
-            assert!(approximate.selects_approximate_512());
-            assert!(!approximate.permits_approximate_512());
-            assert!(approximate.accepts_retained_policy(CurveContext::APPROXIMATE_512));
-
-            approximate.strict_predicate_pass(|| {
-                assert_eq!(
-                    approximate.predicate_policy(),
-                    hyperlimit::PredicatePolicy::STRICT
-                );
-                assert!(approximate.selects_approximate_512());
-                assert!(!approximate.permits_approximate_512());
-            });
-            assert!(!approximate.permits_approximate_512());
-        });
-
-        assert_eq!(
-            approximate.predicate_policy(),
-            hyperlimit::PredicatePolicy::APPROXIMATE_512
-        );
-        assert!(approximate.permits_approximate_512());
-    }
-
-    #[test]
-    fn preview_tolerances_are_nested_and_unwind_safe() {
-        let outer = CurvePreviewOptions::try_strict(1.0e-6, 2.0e-6).unwrap();
-        let inner = CurvePreviewOptions::try_strict(3.0e-6, 4.0e-6).unwrap();
-
-        outer.evaluate(|| {
-            assert!(principal_context().is_edge_preview());
-            assert_eq!(preview_tolerance().unwrap().absolute, 1.0e-6);
-            inner.evaluate(|| {
-                assert!(principal_context().is_edge_preview());
-                assert_eq!(preview_tolerance().unwrap().absolute, 3.0e-6);
-            });
-            assert_eq!(preview_tolerance().unwrap().absolute, 1.0e-6);
-        });
-        assert_eq!(preview_tolerance(), None);
-
-        let panic = std::panic::catch_unwind(|| {
-            outer.evaluate(|| {
-                assert!(principal_context().is_edge_preview());
-                panic!("preview unwind sentinel");
-            });
-        });
-        assert!(panic.is_err());
-        assert_eq!(preview_tolerance(), None);
-    }
-
-    #[test]
-    fn approximate_operation_runs_once_and_records_only_a_consumed_terminal() {
-        let calls = Cell::new(0_u8);
-        let sine = Real::e().sin();
-        let cosine = Real::e().cos();
-        let undecidable_zero = &sine * &sine + &cosine * &cosine - Real::one();
-        // Preserve the original identity as a newly certified proof case.
-        assert_eq!(
-            undecidable_zero.exact_rational_normal_form(),
-            Some(hyperreal::Rational::zero())
-        );
-        // A separate angle-addition identity retains the terminal-policy control.
-        let undecidable_zero = crate::test_support::terminally_unresolved_zero();
-        let outcome = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |operation| {
-            calls.set(calls.get() + 1);
-            assert_eq!(
-                crate::classify::real_sign(&undecidable_zero, operation),
-                Some(RealSign::Zero)
-            );
-            Ok::<_, ()>(())
-        })
-        .unwrap();
-        assert_eq!(calls.get(), 1);
-        assert_eq!(outcome.certainty, CurveCertainty::Approximate512Consumed);
-
-        let certified = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |operation| {
-            assert_eq!(
-                crate::classify::real_sign(&Real::one(), operation),
-                Some(RealSign::Positive)
-            );
-            Ok::<_, ()>(())
-        })
-        .unwrap();
-        assert_eq!(certified.certainty, CurveCertainty::Certified);
-
-        let nested = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |outer_policy| {
-            assert_eq!(
-                crate::classify::real_sign(&undecidable_zero, outer_policy),
-                Some(RealSign::Zero)
-            );
-            let inner =
-                resolve_certified_operation(&CurveContext::APPROXIMATE_512, |inner_policy| {
-                    assert_eq!(
-                        crate::classify::real_sign(&Real::one(), inner_policy),
-                        Some(RealSign::Positive)
-                    );
-                    Ok::<_, ()>(())
-                })?;
-            assert_eq!(inner.certainty, CurveCertainty::Certified);
-            Ok::<_, ()>(())
-        })
-        .unwrap();
-        assert_eq!(nested.certainty, CurveCertainty::Approximate512Consumed);
-
-        let propagated =
-            resolve_certified_operation(&CurveContext::APPROXIMATE_512, |_outer_policy| {
-                let inner =
-                    resolve_certified_operation(&CurveContext::APPROXIMATE_512, |inner_policy| {
-                        assert_eq!(
-                            crate::classify::real_sign(&undecidable_zero, inner_policy),
-                            Some(RealSign::Zero)
-                        );
-                        Ok::<_, ()>(())
-                    })?;
-                assert_eq!(inner.certainty, CurveCertainty::Approximate512Consumed);
-                Ok::<_, ()>(())
-            })
-            .unwrap();
-        assert_eq!(propagated.certainty, CurveCertainty::Approximate512Consumed);
-    }
-
-    #[test]
-    fn approximate_cached_classification_never_answers_strict() {
-        let cache = PolicyClassificationCache::new();
-        let approximate =
-            resolve_cached_classification(&cache, &CurveContext::APPROXIMATE_512, |policy| {
-                Ok::<_, ()>(if policy == &CurveContext::STRICT {
-                    Classification::Uncertain(UncertaintyReason::Predicate)
-                } else {
-                    Classification::Decided(7_u8)
-                })
-            })
-            .unwrap();
-        assert_eq!(approximate, Classification::Decided(&7));
-
-        let strict = resolve_cached_classification(
-            &cache,
-            &CurveContext::STRICT,
-            |_| -> Result<Classification<u8>, ()> {
-                panic!("the retained strict blocker should be reused")
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            strict,
-            Classification::Uncertain(UncertaintyReason::Predicate)
-        );
-
-        cache.certify(8);
-        let upgraded = resolve_cached_classification(
-            &cache,
-            &CurveContext::STRICT,
-            |_| -> Result<Classification<u8>, ()> {
-                panic!("explicit certified evidence should supersede the approximate fact")
-            },
-        )
-        .unwrap();
-        assert_eq!(upgraded, Classification::Decided(&8));
-    }
-
-    #[test]
-    fn requested_policy_reuses_only_equally_or_more_exact_retained_evidence() {
-        assert!(CurveContext::STRICT.accepts_retained_policy(CurveContext::STRICT));
-        assert!(
-            CurveContext::APPROXIMATE_512.accepts_retained_policy(CurveContext::APPROXIMATE_512)
-        );
-        assert!(CurveContext::APPROXIMATE_512.accepts_retained_policy(CurveContext::STRICT));
-        assert!(!CurveContext::STRICT.accepts_retained_policy(CurveContext::APPROXIMATE_512));
-
-        let strict_preview = CurveContext::STRICT.with_edge_preview();
-        let approximate_preview = CurveContext::APPROXIMATE_512.with_edge_preview();
-        assert!(approximate_preview.accepts_retained_policy(strict_preview));
-        assert!(!strict_preview.accepts_retained_policy(approximate_preview));
-        assert!(!CurveContext::APPROXIMATE_512.accepts_retained_policy(strict_preview));
-    }
-
-    #[test]
-    fn explicit_policy_suspends_preview_and_restores_it_after_unwinding() {
-        let preview = CurvePreviewOptions::try_approximate_512(0.01, 0.02).unwrap();
-        preview.evaluate(|| {
-            let context = principal_context();
-            let tolerance = preview_tolerance();
-            for policy in [
-                hyperlimit::PredicatePolicy::STRICT,
-                hyperlimit::PredicatePolicy::APPROXIMATE_512,
-            ] {
-                let result = super::evaluate_under(policy, || {
-                    assert!(!principal_context().is_edge_preview());
-                    assert_eq!(principal_context().predicate_policy(), policy);
-                    assert_eq!(preview_tolerance(), None);
-                    7
-                });
-                assert_eq!(result.certified(), Some(7));
-                assert_eq!(principal_context(), context);
-                assert_eq!(preview_tolerance(), tolerance);
-            }
-            let panic = std::panic::catch_unwind(|| {
-                super::evaluate_under(hyperlimit::PredicatePolicy::STRICT, || {
-                    panic!("exercise explicit policy scope restoration");
-                });
-            });
-            assert!(panic.is_err());
-            assert_eq!(principal_context(), context);
-            assert_eq!(preview_tolerance(), tolerance);
-        });
-        assert_eq!(preview_tolerance(), None);
-    }
-
-    #[test]
-    fn strict_predicate_pass_retains_certified_object_policy_until_a_terminal_is_consumed() {
-        let approximate = CurveContext::APPROXIMATE_512;
-        approximate.strict_predicate_pass(|| {
-            assert_eq!(approximate.retained_object_policy(), CurveContext::STRICT);
-        });
-
-        let outcome = resolve_certified_operation(&approximate, |policy| {
-            policy.observe_approximate_512();
-            policy.strict_predicate_pass(|| {
-                assert_eq!(policy.retained_object_policy(), approximate);
-            });
-            Ok::<_, ()>(())
-        })
-        .unwrap();
-        assert_eq!(outcome.certainty, CurveCertainty::Approximate512Consumed);
-    }
-
-    #[test]
-    fn a_new_exact_operation_preserves_an_approximate_dependency() {
-        let context = CurveContext::APPROXIMATE_512;
-        let parent = resolve_certified_operation(&context, |policy| {
-            policy.observe_approximate_512();
-            Ok::<_, ()>(policy.retained_object_policy())
-        })
-        .unwrap();
-        let child = resolve_certified_operation(&context, |policy| {
-            Ok::<_, ()>(policy.strict_predicate_pass(|| {
-                policy.retained_object_policy_with_dependencies([parent.value])
-            }))
-        })
-        .unwrap();
-        assert!(!CurveContext::STRICT.accepts_retained_policy(child.value));
-        assert!(context.accepts_retained_policy(child.value));
-    }
-
-    #[test]
-    fn compact_approximate_evaluation_cache_never_answers_strict() {
-        let cache = PolicyEvaluationCache::new();
-        let evaluations = Cell::new(0_u8);
-        let approximate = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |attempt| {
-            resolve_cached_evaluation(&cache, attempt, |policy| {
-                evaluations.set(evaluations.get() + 1);
-                Ok::<_, ()>(if policy == &CurveContext::STRICT {
-                    Classification::Uncertain(UncertaintyReason::Predicate)
-                } else {
-                    Classification::Decided(7_u8)
-                })
-            })
-        })
-        .unwrap();
-        assert_eq!(
-            approximate.certainty,
-            CurveCertainty::Approximate512Consumed
-        );
-        assert_eq!(approximate.value, Classification::Decided(&7));
-        assert_eq!(evaluations.get(), 2);
-
-        let strict = resolve_certified_operation(&CurveContext::STRICT, |attempt| {
-            resolve_cached_evaluation(&cache, attempt, |_| -> Result<Classification<u8>, ()> {
-                panic!("the compact cache must retain its strict blocker")
-            })
-        })
-        .unwrap();
-        assert_eq!(strict.certainty, CurveCertainty::Certified);
-        assert_eq!(
-            strict.value,
-            Classification::Uncertain(UncertaintyReason::Predicate)
-        );
-
-        let repeated = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |attempt| {
-            resolve_cached_evaluation(&cache, attempt, |_| -> Result<Classification<u8>, ()> {
-                panic!("the compact cache must reuse its approximate value")
-            })
-        })
-        .unwrap();
-        assert_eq!(repeated.certainty, CurveCertainty::Approximate512Consumed);
-        assert_eq!(repeated.value, Classification::Decided(&7));
-    }
-}
+mod tests;
 
 impl hypersolve::ApproximationPolicy for CurveContext {
+    /// Expose policy selection to solver dispatch, including during a strict-first pass.
     fn selects_approximate_512(&self) -> bool {
         Self::selects_approximate_512(self)
     }
 
+    /// Expose current terminal permission to solver dispatch.
     fn permits_approximate_512(&self) -> bool {
         Self::permits_approximate_512(self)
     }
 
     #[track_caller]
+    /// Forward a solver terminal decision to the enclosing curve observation.
     fn observe_approximate_512(&self) {
         Self::observe_approximate_512(self);
     }
 }
 
 #[cfg(test)]
+/// Check the principal policy visible inside preview and provisional scopes.
 mod principal_context_tests {
     use super::*;
 
     #[test]
+    /// Nested provisional mode enables the terminal inside a preview and restores the outer policy afterward.
     fn principal_operations_follow_preview_and_provisional_scopes() {
         assert_eq!(principal_context(), CurveContext::STRICT);
         let preview = CurvePreviewOptions::try_strict(1e-7, 1e-7).unwrap();

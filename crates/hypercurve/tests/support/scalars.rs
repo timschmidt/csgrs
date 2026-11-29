@@ -1,3 +1,4 @@
+//! Exact trigonometric identities used to distinguish proof from a policy terminal.
 #![allow(dead_code)]
 
 use hyperreal::Real;
@@ -20,6 +21,8 @@ pub(crate) fn terminally_unresolved_zero() -> Real {
         - Real::e().cos() * Real::one().sin()
 }
 
+/// Pair a value with its sum with the angle-addition zero. The represented values are
+/// mathematically equal, while the second carries the fixture’s distinct expression.
 pub(crate) fn terminally_equal_pair(value: Real) -> (Real, Real) {
     let other = value.clone() + terminally_unresolved_zero();
     (value, other)

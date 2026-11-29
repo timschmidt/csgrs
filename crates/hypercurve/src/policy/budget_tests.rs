@@ -1,3 +1,5 @@
+//! Failed work admissions must leave exact and approximate cache slots available for retry.
+
 use std::cell::Cell;
 
 use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
@@ -5,6 +7,7 @@ use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 use super::*;
 
 #[test]
+/// Propagate an inner scope’s resource reason even after the ambient budget guard has exited.
 fn budget_blockers_remain_transient_after_an_inner_scope_returns() {
     let classification = PolicyClassificationCache::<u8>::new();
     let evaluation = PolicyEvaluationCache::<u8>::new();
@@ -45,6 +48,7 @@ fn budget_blockers_remain_transient_after_an_inner_scope_returns() {
 }
 
 #[test]
+/// A decided callback result after denied refinement cannot enter the classification cache. Retry under a sufficient budget.
 fn exhausted_classification_cannot_seed_a_cache_or_start_an_approximate_retry() {
     let cache = PolicyClassificationCache::new();
     let calls = Cell::new(0);
@@ -91,6 +95,7 @@ fn exhausted_classification_cannot_seed_a_cache_or_start_an_approximate_retry() 
 }
 
 #[test]
+/// Reject an apparent decision after denied algebraic promotion and populate the evaluation cache on a later attempt.
 fn exhausted_evaluation_cannot_seed_an_immutable_cache() {
     let cache = PolicyEvaluationCache::new();
     let calls = Cell::new(0);
@@ -119,6 +124,7 @@ fn exhausted_evaluation_cannot_seed_an_immutable_cache() {
 }
 
 #[test]
+/// Bypass cache publication under bounded work or bounded dispatch and reuse the later certified value with zero new work.
 fn work_limited_blockers_do_not_poison_the_operation_cache() {
     let cache = BoundedPolicyResultCache::new();
     let policy = CurveContext::STRICT;

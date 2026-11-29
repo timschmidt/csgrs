@@ -1,10 +1,10 @@
+//! Test adapters for principal operations, classifications and per-callback predicate receipts.
 #![allow(dead_code)]
 
 #[macro_use]
 #[path = "../../src/test_macros.rs"]
 mod test_macros;
 
-#[path = "scalars.rs"]
 mod scalars;
 #[allow(unused_imports)]
 pub(crate) use scalars::*;
@@ -12,15 +12,20 @@ pub(crate) use scalars::*;
 /// A principal operation's value with the certainty of the policy that ran it.
 #[derive(Debug)]
 pub(crate) struct Outcome<T> {
+    /// Successful payload or classification, including a typed uncertainty reason.
     pub(crate) value: T,
+    /// Weakest Hypercurve predicate observation recorded during this callback.
     pub(crate) certainty: hypercurve::CurveCertainty,
 }
 
 impl<T> Outcome<T> {
+    /// Extract only the payload for assertions that do not check numerical certainty.
     pub(crate) fn into_value(self) -> T {
         self.value
     }
 
+    /// Project a completed fixture value, for example into its `Curve2` carrier. The function
+    /// copies the original receipt, so the projection must perform no new predicate decisions.
     pub(crate) fn map<U>(self, map: impl FnOnce(T) -> U) -> Outcome<U> {
         Outcome {
             value: map(self.value),
@@ -42,8 +47,9 @@ pub(crate) fn under<T, E>(
         .map(|value| Outcome { value, certainty })
 }
 
-/// A completed operation result whose topology decisions must all be certified.
+/// Test assertion for the recorded predicate certainty of a completed operation.
 pub(crate) trait IntoCertified<T> {
+    /// Return the payload, panicking if any terminal approximation was consumed.
     fn into_certified(self) -> T;
 }
 
@@ -55,7 +61,7 @@ impl<T> IntoCertified<T> for Outcome<T> {
 }
 
 /// Runs an exact principal operation under `policy`, discarding certainty,
-/// for operations whose result never carried it.
+/// for assertions about the payload or error alone.
 pub(crate) fn under_value<T, E>(
     policy: &hypercurve::PredicatePolicy,
     evaluate: impl FnOnce() -> Result<T, E>,
@@ -64,7 +70,8 @@ pub(crate) fn under_value<T, E>(
 }
 
 /// Runs an exact principal query under `policy`, keeping an undecided
-/// predicate as `Classification::Uncertain` and any other error as `Err`.
+/// predicate or other blocker as `Classification::Uncertain`. Invalid inputs retain their
+/// complete error. This projection discards the blocker’s operation and family context.
 pub(crate) fn under_classified_result<T>(
     policy: &hypercurve::PredicatePolicy,
     evaluate: impl FnOnce() -> hypercurve::ExactCurveResult<T>,
@@ -91,7 +98,8 @@ pub(crate) fn under_classified<T>(
 }
 
 /// Runs an exact principal query under `policy`, keeping its certainty and
-/// an undecided predicate as `Classification::Uncertain`.
+/// any blocker as `Classification::Uncertain` with its reason. Invalid input returns
+/// the original error, without a receipt.
 pub(crate) fn under_outcome_classified<T>(
     policy: &hypercurve::PredicatePolicy,
     evaluate: impl FnOnce() -> hypercurve::ExactCurveResult<T>,

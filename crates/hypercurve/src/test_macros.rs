@@ -2,7 +2,8 @@
 
 /// An exact rational or integer test literal: `r!(3 / 7)` is the exact value
 /// 3/7 and `r!(5)` is the integer 5. It expands to the same `Real`
-/// construction a test would write by hand, so it changes no value.
+/// construction used by the fixtures. The ratio arm requires a nonzero denominator
+/// and panics on a division error.
 #[allow(unused_macros)]
 macro_rules! r {
     ($numerator:literal / $denominator:literal) => {
@@ -14,7 +15,8 @@ macro_rules! r {
 }
 
 /// An exact test point: `pt!(x, y)` is `Point2::from_values(x, y)`, with
-/// `Point2` resolved where the macro is used. It changes no value.
+/// `Point2` resolved where the macro is used. Each coordinate expression is evaluated
+/// once and converted through the constructor’s `Into<Real>` bound.
 #[allow(unused_macros)]
 macro_rules! pt {
     ($x:expr, $y:expr $(,)?) => {

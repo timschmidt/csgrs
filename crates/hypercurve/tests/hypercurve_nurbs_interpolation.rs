@@ -1,20 +1,66 @@
+//! Exact NURBS interpolation, parameter selection, and policy-sensitive knot operations.
+
 mod support;
 use hypercurve::{NurbsCurve2, Point2, PredicatePolicy, RationalBezier2, Real};
 use proptest::prelude::*;
 
+/// Embed a small signed integer as an exact real coefficient.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Form a rational fixture parameter. A zero denominator fails the fixture.
 fn q(numerator: i32, denominator: i32) -> Real {
     (r(numerator) / r(denominator)).unwrap()
 }
 
+/// Construct an affine sample point from integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// At a symbolic left endpoint, only terminal equality can reject knot removal as
+/// invalid. A clone replaying that rejection must report the same consumed terminal.
 #[test]
+fn cached_knot_removal_error_preserves_its_terminal_receipt() {
+    use hypercurve::{
+        CurveCertainty, CurveError, CurveFamily2, CurveOperation2, ExactCurveError,
+        UncertaintyReason, evaluate_under,
+    };
+    let knot = support::terminally_unresolved_zero();
+    for strict_first in [false, true] {
+        let line =
+            NurbsCurve2::interpolate_global(1, vec![p(0, 0), p(1, 0)], vec![r(0), r(1)]).unwrap();
+        let strict = || {
+            let result = evaluate_under(PredicatePolicy::STRICT, || line.remove_knot(knot.clone()));
+            assert!(
+                matches!(result.certified(), Some(Err(ExactCurveError::Blocked(b)))
+                if b.operation() == CurveOperation2::KnotRemoval && b.reason() == UncertaintyReason::Ordering)
+            );
+        };
+        if strict_first {
+            strict();
+        }
+        for source in [&line, &line.clone()] {
+            let result = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+                source.remove_knot(knot.clone())
+            });
+            assert!(matches!(
+                result.as_unverified(),
+                Err(ExactCurveError::Invalid {
+                    operation: CurveOperation2::KnotRemoval,
+                    family: Some(CurveFamily2::Nurbs),
+                    cause: CurveError::InvalidCurveParameter,
+                })
+            ));
+            assert_eq!(result.certainty(), CurveCertainty::Approximate512Consumed);
+        }
+        strict();
+    }
+}
+
+#[test]
+/// Interpolate three collinear points with transcendental abscissas and certify each coordinate at its authored parameter.
 fn symbolic_interpolation_solve_and_replay_are_strictly_affine_exact() {
     let pi = Real::pi();
     let e = Real::e();
@@ -54,6 +100,7 @@ fn symbolic_interpolation_solve_and_replay_are_strictly_affine_exact() {
 }
 
 #[test]
+/// Require a strict ordering blocker for the symbolic endpoint and preserve both the terminal receipt and original knots on fallback.
 fn explicit_interpolation_obeys_terminal_policy_and_retains_symbolic_domain() {
     let undecidable_zero = support::terminally_unresolved_zero();
     let symbolic_end = r(1) + undecidable_zero;
@@ -93,6 +140,7 @@ fn explicit_interpolation_obeys_terminal_policy_and_retains_symbolic_domain() {
 }
 
 #[test]
+/// On a line with successive chord lengths 1, 4 and 9, check interpolation at cumulative normalized lengths and square roots.
 fn chord_length_and_centripetal_interpolation_retain_exact_parameters() {
     let points = vec![p(0, 0), p(1, 0), p(5, 0), p(14, 0)];
     let chord = NurbsCurve2::interpolate_chord_length(2, points.clone()).unwrap();
@@ -118,6 +166,7 @@ fn chord_length_and_centripetal_interpolation_retain_exact_parameters() {
     }
 }
 #[test]
+/// Recover a rational quadratic with weights 1, 2, 1 from three evaluations and the original clamped knot vector.
 fn fixed_weight_rational_nurbs_interpolation_recovers_exact_control_net() {
     let controls = vec![p(0, 0), p(2, 4), p(4, 0)];
     let weights = vec![r(1), r(2), r(1)];
@@ -150,6 +199,7 @@ fn fixed_weight_rational_nurbs_interpolation_recovers_exact_control_net() {
 }
 
 #[test]
+/// Check the averaged internal knots and parameterized point replay for five samples on a nonuniform domain.
 fn nonuniform_global_interpolation_derives_averaged_knots_and_replays_every_point() {
     let parameters = vec![r(2), r(3), r(5), r(8), r(12)];
     let points = vec![p(0, 0), p(1, 3), p(4, 2), p(7, 5), p(9, 0)];
@@ -174,6 +224,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
     #[test]
+    /// Generate small integer cubic control nets and recover each one from four samples at thirds, with all weights one.
     fn generated_uniform_cubic_interpolation_recovers_exact_polynomial_controls(
         coordinates in prop::collection::vec(-8_i32..=8, 8)
     ) {

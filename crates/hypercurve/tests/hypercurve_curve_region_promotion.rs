@@ -10,6 +10,7 @@ use hypercurve::{
     QuadraticBezier2, RationalBezier2, Real, RegionPointLocation, Segment2, Similarity2,
 };
 use hyperreal::SymbolicDependencyMask;
+use support::IntoCertified;
 
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
@@ -378,17 +379,7 @@ fn decided<T>(classification: impl IntoCertifiedClassification<T>) -> T {
     }
 }
 
-trait IntoCertified<T> {
-    fn into_certified(self) -> T;
-}
-
-impl<T> IntoCertified<T> for support::Outcome<T> {
-    fn into_certified(self) -> T {
-        assert_eq!(self.certainty, CurveCertainty::Certified);
-        self.value
-    }
-}
-
+/// Require a certified predicate receipt before using the promoted region value.
 fn certified<T>(outcome: impl IntoCertified<T>) -> T {
     outcome.into_certified()
 }

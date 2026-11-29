@@ -1,0 +1,440 @@
+//! Policy selection, approximation receipts, cache isolation, and nesting fixtures.
+
+use std::cell::Cell;
+
+use super::principal_context;
+
+use hyperreal::{Real, RealSign};
+
+use super::{
+    CurveCertainty, CurveContext, CurvePreviewOptions, PolicyClassificationCache,
+    PolicyEvaluationCache, preview_tolerance, resolve_cached_classification,
+    resolve_cached_evaluation, resolve_certified_operation,
+};
+use crate::{Classification, UncertaintyReason};
+
+#[test]
+/// Storage failure must stop both policies after one attempt and leave room for a successful retry.
+fn bounded_cache_does_not_retain_storage_failure_or_try_an_approximate_terminal() {
+    use crate::{CurveFamily2, CurveOperation2, ExactCurveError};
+    let cache: super::BoundedPolicyResultCache<u8, u8> = std::sync::OnceLock::new();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let calls = Cell::new(0);
+        let error = super::resolve_bounded_cached_result(&cache, 1, 2, &policy, |_, _| {
+            calls.set(calls.get() + 1);
+            Err(ExactCurveError::blocked(
+                CurveOperation2::Intersection,
+                CurveFamily2::ImplicitPolynomial,
+                UncertaintyReason::StorageUnavailable,
+            ))
+        })
+        .unwrap_err();
+        assert!(
+            matches!(error, ExactCurveError::Blocked(b) if b.reason() == UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(calls.get(), 1);
+        assert!(cache.get().unwrap().lock().unwrap().is_empty());
+    }
+    assert_eq!(
+        super::resolve_bounded_cached_result(&cache, 1, 2, &CurveContext::STRICT, |_, _| Ok(29))
+            .unwrap(),
+        29
+    );
+}
+
+#[test]
+/// Both selected-value caches must preserve a storage blocker without retry or publication.
+fn storage_unavailability_cannot_consume_an_approximate_terminal_or_poison_retry() {
+    let evaluation = PolicyEvaluationCache::new();
+    let classification = PolicyClassificationCache::new();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let calls = Cell::new(0);
+        let failure = resolve_certified_operation(&policy, |attempt| {
+            resolve_cached_evaluation(&evaluation, attempt, |_| {
+                calls.set(calls.get() + 1);
+                Ok::<Classification<u8>, ()>(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ))
+            })
+        })
+        .unwrap();
+        assert_eq!(failure.certainty, CurveCertainty::Certified);
+        assert_eq!(
+            failure.value,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert_eq!(calls.get(), 1);
+        assert!(evaluation.is_empty());
+        let failure = resolve_cached_classification(&classification, &policy, |_| {
+            Ok::<Classification<u8>, ()>(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ))
+        })
+        .unwrap();
+        assert_eq!(
+            failure,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        assert!(classification.is_empty());
+    }
+    assert_eq!(
+        resolve_cached_evaluation(&evaluation, &CurveContext::STRICT, |_| {
+            Ok::<_, ()>(Classification::Decided(17_u8))
+        })
+        .unwrap(),
+        Classification::Decided(&17),
+    );
+    assert_eq!(
+        resolve_cached_classification(&classification, &CurveContext::STRICT, |_| {
+            Ok::<_, ()>(Classification::Decided(23_u8))
+        })
+        .unwrap(),
+        Classification::Decided(&23),
+    );
+}
+
+#[test]
+/// Check policy translation and the lifetime and validation of strict display tolerances.
+fn curve_modes_name_both_hyperlimit_policies() {
+    assert_eq!(
+        CurveContext::STRICT.predicate_policy(),
+        hyperlimit::PredicatePolicy::STRICT
+    );
+    assert_eq!(
+        CurveContext::APPROXIMATE_512.predicate_policy(),
+        hyperlimit::PredicatePolicy::APPROXIMATE_512
+    );
+
+    let strict_preview = CurvePreviewOptions::try_strict(1.0e-6, 2.0e-6).unwrap();
+    assert!(!strict_preview.is_approximate_512());
+    assert_eq!(preview_tolerance(), None);
+    let escaped = strict_preview.evaluate(|| {
+        let context = principal_context();
+        assert!(context.is_edge_preview());
+        assert_eq!(
+            context.predicate_policy(),
+            hyperlimit::PredicatePolicy::STRICT
+        );
+        assert_eq!(preview_tolerance().unwrap().absolute, 1.0e-6);
+        assert_eq!(preview_tolerance().unwrap().relative, 2.0e-6);
+        context
+    });
+    assert_eq!(preview_tolerance(), None);
+    assert!(!escaped.is_edge_preview());
+
+    assert!(
+        CurvePreviewOptions::try_approximate_512(1.0e-6, 1.0e-6)
+            .unwrap()
+            .is_approximate_512()
+    );
+    assert_eq!(
+        CurvePreviewOptions::try_strict(f64::NAN, 0.0),
+        Err(crate::CurveError::InvalidPreviewOptions)
+    );
+}
+
+#[test]
+/// Strict passes suppress the terminal while retaining the requested replay identity across nested calls.
+fn strict_predicate_pass_preserves_retained_policy_identity_and_restores_nesting() {
+    let approximate = CurveContext::APPROXIMATE_512;
+    assert_eq!(
+        approximate.predicate_policy(),
+        hyperlimit::PredicatePolicy::APPROXIMATE_512
+    );
+    assert!(!CurveContext::STRICT.selects_approximate_512());
+    assert!(approximate.selects_approximate_512());
+    assert!(approximate.permits_approximate_512());
+
+    approximate.strict_predicate_pass(|| {
+        assert_eq!(
+            approximate.predicate_policy(),
+            hyperlimit::PredicatePolicy::STRICT
+        );
+        assert!(approximate.selects_approximate_512());
+        assert!(!approximate.permits_approximate_512());
+        assert!(approximate.accepts_retained_policy(CurveContext::APPROXIMATE_512));
+
+        approximate.strict_predicate_pass(|| {
+            assert_eq!(
+                approximate.predicate_policy(),
+                hyperlimit::PredicatePolicy::STRICT
+            );
+            assert!(approximate.selects_approximate_512());
+            assert!(!approximate.permits_approximate_512());
+        });
+        assert!(!approximate.permits_approximate_512());
+    });
+
+    assert_eq!(
+        approximate.predicate_policy(),
+        hyperlimit::PredicatePolicy::APPROXIMATE_512
+    );
+    assert!(approximate.permits_approximate_512());
+}
+
+#[test]
+/// Restore the enclosing thresholds after nested previews and clear the outer state after a caught panic.
+fn preview_tolerances_are_nested_and_unwind_safe() {
+    let outer = CurvePreviewOptions::try_strict(1.0e-6, 2.0e-6).unwrap();
+    let inner = CurvePreviewOptions::try_strict(3.0e-6, 4.0e-6).unwrap();
+
+    outer.evaluate(|| {
+        assert!(principal_context().is_edge_preview());
+        assert_eq!(preview_tolerance().unwrap().absolute, 1.0e-6);
+        inner.evaluate(|| {
+            assert!(principal_context().is_edge_preview());
+            assert_eq!(preview_tolerance().unwrap().absolute, 3.0e-6);
+        });
+        assert_eq!(preview_tolerance().unwrap().absolute, 1.0e-6);
+    });
+    assert_eq!(preview_tolerance(), None);
+
+    let panic = std::panic::catch_unwind(|| {
+        outer.evaluate(|| {
+            assert!(principal_context().is_edge_preview());
+            panic!("preview unwind sentinel");
+        });
+    });
+    assert!(panic.is_err());
+    assert_eq!(preview_tolerance(), None);
+}
+
+#[test]
+/// Exercise single evaluation, certified shortcuts, nested local receipts and upward terminal propagation.
+fn approximate_operation_runs_once_and_records_only_a_consumed_terminal() {
+    let calls = Cell::new(0_u8);
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    let undecidable_zero = &sine * &sine + &cosine * &cosine - Real::one();
+    // Preserve the original identity as a newly certified proof case.
+    assert_eq!(
+        undecidable_zero.exact_rational_normal_form(),
+        Some(hyperreal::Rational::zero())
+    );
+    // A separate angle-addition identity retains the terminal-policy control.
+    let undecidable_zero = crate::test_support::terminally_unresolved_zero();
+    let outcome = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |operation| {
+        calls.set(calls.get() + 1);
+        assert_eq!(
+            crate::classify::real_sign(&undecidable_zero, operation),
+            Some(RealSign::Zero)
+        );
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    assert_eq!(calls.get(), 1);
+    assert_eq!(outcome.certainty, CurveCertainty::Approximate512Consumed);
+
+    let certified = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |operation| {
+        assert_eq!(
+            crate::classify::real_sign(&Real::one(), operation),
+            Some(RealSign::Positive)
+        );
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    assert_eq!(certified.certainty, CurveCertainty::Certified);
+
+    let nested = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |outer_policy| {
+        assert_eq!(
+            crate::classify::real_sign(&undecidable_zero, outer_policy),
+            Some(RealSign::Zero)
+        );
+        let inner = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |inner_policy| {
+            assert_eq!(
+                crate::classify::real_sign(&Real::one(), inner_policy),
+                Some(RealSign::Positive)
+            );
+            Ok::<_, ()>(())
+        })?;
+        assert_eq!(inner.certainty, CurveCertainty::Certified);
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    assert_eq!(nested.certainty, CurveCertainty::Approximate512Consumed);
+
+    let propagated = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |_outer_policy| {
+        let inner = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |inner_policy| {
+            assert_eq!(
+                crate::classify::real_sign(&undecidable_zero, inner_policy),
+                Some(RealSign::Zero)
+            );
+            Ok::<_, ()>(())
+        })?;
+        assert_eq!(inner.certainty, CurveCertainty::Approximate512Consumed);
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    assert_eq!(propagated.certainty, CurveCertainty::Approximate512Consumed);
+}
+
+#[test]
+/// Retain the strict blocker alongside approximate evidence until an independent proof is explicitly published.
+fn approximate_cached_classification_never_answers_strict() {
+    let cache = PolicyClassificationCache::new();
+    let approximate =
+        resolve_cached_classification(&cache, &CurveContext::APPROXIMATE_512, |policy| {
+            Ok::<_, ()>(if policy == &CurveContext::STRICT {
+                Classification::Uncertain(UncertaintyReason::Predicate)
+            } else {
+                Classification::Decided(7_u8)
+            })
+        })
+        .unwrap();
+    assert_eq!(approximate, Classification::Decided(&7));
+
+    let strict = resolve_cached_classification(
+        &cache,
+        &CurveContext::STRICT,
+        |_| -> Result<Classification<u8>, ()> {
+            panic!("the retained strict blocker should be reused")
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        strict,
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
+
+    cache.certify(8);
+    let upgraded = resolve_cached_classification(
+        &cache,
+        &CurveContext::STRICT,
+        |_| -> Result<Classification<u8>, ()> {
+            panic!("explicit certified evidence should supersede the approximate fact")
+        },
+    )
+    .unwrap();
+    assert_eq!(upgraded, Classification::Decided(&8));
+}
+
+#[test]
+/// Check strict and approximate replay permissions within each topology or preview context.
+fn requested_policy_reuses_only_equally_or_more_exact_retained_evidence() {
+    assert!(CurveContext::STRICT.accepts_retained_policy(CurveContext::STRICT));
+    assert!(CurveContext::APPROXIMATE_512.accepts_retained_policy(CurveContext::APPROXIMATE_512));
+    assert!(CurveContext::APPROXIMATE_512.accepts_retained_policy(CurveContext::STRICT));
+    assert!(!CurveContext::STRICT.accepts_retained_policy(CurveContext::APPROXIMATE_512));
+
+    let strict_preview = CurveContext::STRICT.with_edge_preview();
+    let approximate_preview = CurveContext::APPROXIMATE_512.with_edge_preview();
+    assert!(approximate_preview.accepts_retained_policy(strict_preview));
+    assert!(!strict_preview.accepts_retained_policy(approximate_preview));
+    assert!(!CurveContext::APPROXIMATE_512.accepts_retained_policy(strict_preview));
+}
+
+#[test]
+/// Explicit topology evaluation suspends the enclosing preview and restores it on return and panic.
+fn explicit_policy_suspends_preview_and_restores_it_after_unwinding() {
+    let preview = CurvePreviewOptions::try_approximate_512(0.01, 0.02).unwrap();
+    preview.evaluate(|| {
+        let context = principal_context();
+        let tolerance = preview_tolerance();
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let result = super::evaluate_under(policy, || {
+                assert!(!principal_context().is_edge_preview());
+                assert_eq!(principal_context().predicate_policy(), policy);
+                assert_eq!(preview_tolerance(), None);
+                7
+            });
+            assert_eq!(result.certified(), Some(7));
+            assert_eq!(principal_context(), context);
+            assert_eq!(preview_tolerance(), tolerance);
+        }
+        let panic = std::panic::catch_unwind(|| {
+            super::evaluate_under(hyperlimit::PredicatePolicy::STRICT, || {
+                panic!("exercise explicit policy scope restoration");
+            });
+        });
+        assert!(panic.is_err());
+        assert_eq!(principal_context(), context);
+        assert_eq!(preview_tolerance(), tolerance);
+    });
+    assert_eq!(preview_tolerance(), None);
+}
+
+#[test]
+/// Check the retained-object policy before and after a real terminal-consumption observation.
+fn strict_predicate_pass_retains_certified_object_policy_until_a_terminal_is_consumed() {
+    let approximate = CurveContext::APPROXIMATE_512;
+    approximate.strict_predicate_pass(|| {
+        assert_eq!(approximate.retained_object_policy(), CurveContext::STRICT);
+    });
+
+    let outcome = resolve_certified_operation(&approximate, |policy| {
+        policy.observe_approximate_512();
+        policy.strict_predicate_pass(|| {
+            assert_eq!(policy.retained_object_policy(), approximate);
+        });
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    assert_eq!(outcome.certainty, CurveCertainty::Approximate512Consumed);
+}
+
+#[test]
+/// Keep a locally exact child bound to its parent’s weaker replay policy.
+fn a_new_exact_operation_preserves_an_approximate_dependency() {
+    let context = CurveContext::APPROXIMATE_512;
+    let parent = resolve_certified_operation(&context, |policy| {
+        policy.observe_approximate_512();
+        Ok::<_, ()>(policy.retained_object_policy())
+    })
+    .unwrap();
+    let child = resolve_certified_operation(&context, |policy| {
+        Ok::<_, ()>(policy.strict_predicate_pass(|| {
+            policy.retained_object_policy_with_dependencies([parent.value])
+        }))
+    })
+    .unwrap();
+    assert!(!CurveContext::STRICT.accepts_retained_policy(child.value));
+    assert!(context.accepts_retained_policy(child.value));
+}
+
+#[test]
+/// Check that the immutable slot avoids reevaluation while returning the strict blocker or qualified value.
+fn compact_approximate_evaluation_cache_never_answers_strict() {
+    let cache = PolicyEvaluationCache::new();
+    let evaluations = Cell::new(0_u8);
+    let approximate = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |attempt| {
+        resolve_cached_evaluation(&cache, attempt, |policy| {
+            evaluations.set(evaluations.get() + 1);
+            Ok::<_, ()>(if policy == &CurveContext::STRICT {
+                Classification::Uncertain(UncertaintyReason::Predicate)
+            } else {
+                Classification::Decided(7_u8)
+            })
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        approximate.certainty,
+        CurveCertainty::Approximate512Consumed
+    );
+    assert_eq!(approximate.value, Classification::Decided(&7));
+    assert_eq!(evaluations.get(), 2);
+
+    let strict = resolve_certified_operation(&CurveContext::STRICT, |attempt| {
+        resolve_cached_evaluation(&cache, attempt, |_| -> Result<Classification<u8>, ()> {
+            panic!("the compact cache must retain its strict blocker")
+        })
+    })
+    .unwrap();
+    assert_eq!(strict.certainty, CurveCertainty::Certified);
+    assert_eq!(
+        strict.value,
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
+
+    let repeated = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |attempt| {
+        resolve_cached_evaluation(&cache, attempt, |_| -> Result<Classification<u8>, ()> {
+            panic!("the compact cache must reuse its approximate value")
+        })
+    })
+    .unwrap();
+    assert_eq!(repeated.certainty, CurveCertainty::Approximate512Consumed);
+    assert_eq!(repeated.value, Classification::Decided(&7));
+}

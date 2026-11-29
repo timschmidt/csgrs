@@ -1,3 +1,5 @@
+//! Selected point identity, derivative evidence on authored and generated charts, and predicate certainty.
+
 mod support;
 use std::cmp::Ordering;
 
@@ -8,11 +10,13 @@ use hypercurve::{
 
 use crate::support::decided;
 
+/// Require both a certified predicate receipt and a decided point-query result.
 fn certified<T: std::fmt::Debug>(outcome: crate::support::Outcome<Classification<T>>) -> T {
     assert_eq!(outcome.certainty, CurveCertainty::Certified);
     decided(outcome.value)
 }
 
+/// Select the same point on a horizontal segment using independent quintic roots in opposite parameter directions.
 fn selected_point(reversed: bool) -> CurvePoint2 {
     let policy = PredicatePolicy::STRICT;
     // alpha^5 + alpha = 1 has one root in (0, 1). The second chart
@@ -60,6 +64,7 @@ fn selected_point(reversed: bool) -> CurvePoint2 {
 }
 
 #[test]
+/// Check incidence, coordinate order and bounds for the two selected charts while their scalar coordinates remain deferred.
 fn independent_selected_charts_share_the_general_point_queries() {
     let first = selected_point(false);
     let second = selected_point(true);
@@ -111,6 +116,7 @@ fn independent_selected_charts_share_the_general_point_queries() {
 }
 
 #[test]
+/// Check represented transcendental coordinates, then exercise undecided and terminal equality on a separate symbolic point.
 fn coordinate_view_accepts_arbitrary_exact_reals_and_preserves_certainty() {
     let coordinates = Point2::new(Real::pi(), Real::e());
     let point = CurvePoint2::from(coordinates.clone());
@@ -153,6 +159,49 @@ fn coordinate_view_accepts_arbitrary_exact_reals_and_preserves_certainty() {
     ));
 }
 
+/// Compare the origin to an independently written zero. Only the terminal predicate
+/// decides this equality on the current proof frontier.
+fn terminal_point_equality() -> bool {
+    let origin = CurvePoint2::from(Point2::from_values(0, 0));
+    let other = CurvePoint2::from(Point2::new(
+        support::terminally_unresolved_zero(),
+        Real::zero(),
+    ));
+    origin.coincides_with(&other).unwrap()
+}
+
+/// An explicit nested policy can consume a terminal inside a strict callback.
+#[test]
+fn strict_callback_keeps_nested_terminal_receipt() {
+    let result = hypercurve::evaluate_under(PredicatePolicy::STRICT, || {
+        hypercurve::provisional(terminal_point_equality).into_unverified()
+    });
+    assert!(*result.as_unverified());
+    assert_eq!(result.certainty(), CurveCertainty::Approximate512Consumed);
+    assert_eq!(result.certified(), None);
+    let clean = hypercurve::evaluate_under(PredicatePolicy::STRICT, || 17);
+    assert_eq!(clean.certified(), Some(17));
+}
+
+/// Mapping observes new predicates and retains the input’s qualification when the
+/// callback only changes representation. Choosing a policy alone permits certification.
+#[test]
+fn provisional_map_combines_input_and_callback_certainty() {
+    let clean = hypercurve::evaluate_under(PredicatePolicy::STRICT, || 17);
+    let mapped = clean.map(|n| {
+        (
+            n,
+            hypercurve::provisional(terminal_point_equality).into_unverified(),
+        )
+    });
+    assert_eq!(mapped.as_unverified(), &(17, true));
+    assert_eq!(mapped.certainty(), CurveCertainty::Approximate512Consumed);
+    assert_eq!(mapped.map(|(n, _)| n).certified(), None);
+    let certified = hypercurve::provisional(|| 17).map(|n| n + 1);
+    assert_eq!(certified.certified(), Some(18));
+}
+
+/// Compare represented and algebraically selected derivatives on a quadratic arch and its signed parallels.
 mod generated_derivatives {
     use hypercurve::{
         Axis2, BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
@@ -162,6 +211,7 @@ mod generated_derivatives {
 
     use crate::support::decided;
 
+    /// Form a rational parameter from signed integers with a nonzero denominator.
     fn q(numerator: i32, denominator: i32) -> Real {
         (Real::from(numerator) / Real::from(denominator)).unwrap()
     }
@@ -192,6 +242,7 @@ mod generated_derivatives {
         )))
     }
 
+    /// Return the polynomial arch with derivative (2, 4 − 8t) on the unit chart.
     fn arch() -> QuadraticBezier2 {
         QuadraticBezier2::new(
             Point2::new(Real::zero(), Real::zero()),
@@ -201,6 +252,7 @@ mod generated_derivatives {
     }
 
     #[test]
+    /// At one third, both the retained zero parallel and its source must expose the exact derivative (2, 4/3).
     fn zero_distance_generated_parallel_matches_its_source_derivative() {
         let policy = PredicatePolicy::STRICT;
         let unit = decided(
@@ -226,13 +278,15 @@ mod generated_derivatives {
         let actual = crate::support::under(&policy, || generated.derivative_at(&parameter))
             .unwrap()
             .value;
-        assert_eq!(
-            actual.represented_coordinates(),
-            expected.represented_coordinates()
-        );
+        let dx = Real::from(2);
+        let dy = q(4, 3);
+        for derivative in [expected, actual] {
+            assert_eq!(derivative.represented_coordinates(), Some((&dx, &dy)));
+        }
     }
 
     #[test]
+    /// A cut at the positive inverse square root of two retains the source chart and derivative signs at the inverse square root of three.
     fn retained_bezier_pieces_evaluate_selected_derivatives() {
         let policy = PredicatePolicy::STRICT;
         let curve = Curve2::from(arch());
@@ -268,6 +322,7 @@ mod generated_derivatives {
         }
     }
 
+    /// Admit a signed parallel over the supplied endpoint selections in the arch’s original chart.
     fn arch_parallel(
         distance: Real,
         start: BezierParameter2,
@@ -287,6 +342,7 @@ mod generated_derivatives {
         .into_value()
     }
 
+    /// Require decided x and y signs for the selected derivative under the requested policy.
     fn signs(
         derivative: &hypercurve::CurveVector2,
         policy: &PredicatePolicy,
@@ -308,6 +364,7 @@ mod generated_derivatives {
     }
 
     #[test]
+    /// Check traversal on either side of the centre of curvature for three signed offsets at a selected parameter.
     fn selected_parallel_derivatives_orient_by_the_exact_speed_ratio() {
         use hyperreal::RealSign::{Negative, Positive};
         // The arch has v = (2, 4 - 8t) and cross(v, a) = -16, so its left
@@ -347,6 +404,7 @@ mod generated_derivatives {
     }
 
     #[test]
+    /// Choose an algebraic cusp as an included span endpoint and require two represented zero derivative coordinates.
     fn selected_parallel_cusps_have_an_exact_zero_derivative() {
         let policy = PredicatePolicy::STRICT;
         // 64 t^2 - 64 t + 14 = 0 gives (4 - 8t)^2 = 2 and |v|^2 = 6, so the
@@ -388,6 +446,7 @@ mod generated_derivatives {
     }
 
     #[test]
+    /// A second derivative at this selected parallel point must report the unsupported operation.
     fn selected_parallel_higher_derivatives_report_the_capability_boundary() {
         let policy = PredicatePolicy::STRICT;
         let selected = inverse_root(3, q(1, 2), q(2, 3), &policy);

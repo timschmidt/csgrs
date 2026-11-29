@@ -30574,6 +30574,74 @@ Focused checks after the repairs passed:
   were waived for this session. No performance or universal closure claim
   follows from these fixtures.
 
+## Hypercurve predicate certainty on callbacks and cache replay (29 November 2026)
+
+At `0c7829e55`, three public operations returned a stronger predicate
+receipt than their computation justified. Each regression first failed with
+`Certified` where the geometric predicate had consumed an approximate-512
+terminal. Hypercurve owns observation of synchronous curve callbacks and the
+policy-specific NURBS operation cache. The applicable contracts are typed
+failure (P6), policy and certainty (P8–P9), retained evidence (P19), and
+accurate scope (P37).
+
+| Regression | Independent expectation and replay checks |
+| --- | --- |
+| `strict_callback_keeps_nested_terminal_receipt` | Equality of the origin and the angle-addition zero requires a terminal on the current proof frontier. A strict callback which explicitly runs this provisional comparison must report the terminal. A later independent strict evaluation is certified. |
+| `provisional_map_combines_input_and_callback_certainty` | Mapping an integer through the same point comparison must qualify the mapped value. Projecting that value preserves qualification. An integer-only mapping under the provisional policy remains certified. |
+| `cached_knot_removal_error_preserves_its_terminal_receipt` | Removing the symbolic zero knot from a clamped unit line fails the strict interior test. Strict reports undecided ordering. Terminal equality rejects the endpoint as invalid. Both the first approximate failure and replay from a clone carry the same qualification, including after a prior strict lookup. |
+
+`evaluate_under` installs the requested policy and observes what the callback
+consumes. `Provisional::map` observes new decisions under the current policy
+and retains the input’s qualification. A bounded NURBS cache entry records
+the fallback’s receipt for errors as well as successful edits. The strict
+blocker stays available to strict callers. Observation is thread-local and
+concerns Hypercurve predicate decisions. Independent inputs may carry their
+own construction or approximation history.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hypercurve/src/policy.rs` | Public policy entry points, private observation and preview guards, strict and bounded passes, retained policy checks, policy-aware caches, solver hooks and the remaining local tests. |
+| `crates/hypercurve/src/policy/tests.rs` | Moved the existing policy and cache fixtures into their own file under the original module and test names. |
+| `crates/hypercurve/src/policy/budget_tests.rs` | Inner exhaustion, denied refinement and promotion, absence of poisoned results, and retry under a fresh budget. |
+| `crates/hypercurve/src/test_support.rs` and `crates/hypercurve/tests/support/scalars.rs` | Unit and integration tests now share the same Pythagorean normalization control and angle-addition fixture. |
+| `crates/hypercurve/src/test_macros.rs` and `crates/hypercurve/tests/support/mod.rs` | Literal expansion, points, successful values, certified assertions, full errors, and projections to uncertainty reasons. |
+| `crates/hypercurve/tests/hypercurve_curve_point.rs` | Independently selected charts, coordinate evidence, mapped and nested receipts, parameterized parallel derivatives and cusp limits. The zero-offset derivative at one third now checks both carriers against (2, 4/3). |
+| `crates/hypercurve/tests/hypercurve_nurbs_interpolation.rs` | Exact symbolic and rational interpolation, knot policy, parameter choices and the generated cubic control recovery fixture. |
+| `crates/hypercurve/tests/similarity_policy_closure.rs` | Selected quintic coordinates, strict replay and intersection of a transformed branch created under the approximate policy. |
+
+The region promotion suite now uses the shared certified-outcome assertion.
+Only that helper and its affected callers were inspected in
+`crates/hypercurve/tests/hypercurve_curve_region_promotion.rs`.
+The all-feature primary host library inventory counted 123 / 123 documented
+items in `policy.rs`, up from 52 / 116. The workspace count is 35,120 /
+56,359 across the same 25 host libraries. The separate test review includes
+functions that this compiler report omits.
+
+The three regressions passed with default features disabled. In all-feature
+release builds, all 28 tests in the curve-point, NURBS interpolation, qualified
+region and similarity targets passed. The focused policy and NURBS unit run
+passed all 60 selected tests. The downstream csgrs suites passed six adapter
+failure tests and fourteen curve constructor tests.
+
+Private Hypercurve Rustdoc built with warnings denied under both feature
+configurations. Inspected rendered callback, observation guard and cache
+documentation. Standalone private Rustdoc for the three reviewed integration
+targets covered 10/10, 4/4 and 4/4 items in their main source files. The
+shared support module, scalar fixtures and literal macros covered 16/16,
+3/3 and 3/3. The expanded point and NURBS test harnesses retained the
+descriptions on the generated test functions, including the cubic interpolation
+property. All twelve relocated unit tests preserved their non-comment tokens.
+All-feature targeted Clippy and the SVG-enabled minimal WASM library check passed.
+The region promotion suite’s corner-style regression passed with the shared
+assertion, as did both public budget doctests. Workspace formatting, staged
+whitespace validation and the indexed file inventory passed. Full workflow
+checks were waived for this session.
+
+One error-conversion gap remains open. The conversion from `hyperreal::Problem`
+stores its display text in `CurveError::Real`. The original scalar error
+cannot be recovered through `std::error::Error::source`. Its consumers
+include predicate fallback and downstream validation classification.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
