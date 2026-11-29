@@ -30970,6 +30970,73 @@ to Rustdoc for builds with per-crate artifact directories. Focused Clippy,
 workspace formatting and whitespace checks passed. The implementation
 review and inventory for the complete repository remain in progress.
 
+## Straight-skeleton traversal, event exclusion and primitive fits (2026-11-29)
+
+On base `408a76709`, the Hypercurve path dispatcher returned a completed
+square graph for a boundary whose first edge retraced part of its chord.
+It did the same for two spans separated by a gap at a full-multiplicity
+knot. Both examples failed the public path regressions before the repair.
+The Bézier fit certifies a geometric image. The skeleton requires a
+continuous, singly traversed boundary (P14–P16). It now checks span joins
+and the monotonicity of a nonconstant chord coordinate before substituting
+a nonprimitive edge.
+
+Polynomial B-splines and NURBS cover the gap and backtracking cases. A
+weighted rational cubic takes the exact values 388/153 and 224/153 at 1/3
+and 2/3 along the chord. Its image still fits a line, and skeleton admission
+detects the reversal. With unit weights the same control polygon gives an
+isolated stationary point and the ordinary square graph. The path error
+fixture checks the new skeleton operation attribution.
+
+A second regression reproduced the line scheduler treating undecided
+relative separation or velocity as proof that contact was impossible.
+One coordinate can still disprove an event. A meeting time obtained from
+one coordinate must be consistent with the other. The event regressions
+exercise parallel moving vertices with undecided horizontal separation.
+A regression also rules out a future contact when the other coordinate
+can coincide only at the current time.
+For two circular supports, the unresolved-center fixture originally failed
+inside the scalar square root with `Scalar(Exhausted)`. The tangency and
+terminal calculations now decide the geometric precondition first. The
+test pairs the unresolved center with a proved concentric control.
+
+| Reviewed file or surface | Evidence and limits |
+| --- | --- |
+| `crates/hypercurve/src/curve_injectivity.rs` | All authored items. The public injectivity query supplies sufficient evidence. The line-traversal query checks consecutive endpoints, direction and the rational derivative monotonicity classification. |
+| `crates/hypercurve/src/bezier_fit.rs` and `crates/hypercurve/src/bezier_fit/tests.rs` | All authored declarations and fixture bodies. Control-hull fits, retained line images, singleton controls, prior flattening error and actual subdivision depth, signed primitive offsets, circle restrictions and provisional predicate receipts. |
+| `crates/hypercurve/benches/straight_skeleton.rs` and `crates/hypercurve/scripts/test-straight-skeleton-bench.sh` | All authored declarations and group selection. Zero requested iterations previously panicked during duration division. The executable regression requires a skipped group and a successful exit. The Hypercurve quality job runs the regression with its release feature set. Seven positive-count groups include both completed graphs and comb evidence outcomes. |
+| `crates/hypercurve/src/straight_skeleton/line_builders.rs` and `crates/hypercurve/tests/straight_skeleton_radicals.rs` | Reviewed the changes against the previous whole-file records. The public fixtures exercise the dispatcher and both line schedulers. The unit tests cover collision decisions that the ordinary polygon fixtures cannot distinguish. |
+| `crates/hypercurve/src/straight_skeleton.rs` | Reviewed the public entry points and diagnostics, support records, event provenance, lifetime and branch selection, and the private scheduling and graph-building interfaces. The whole-file line-by-line implementation review remains open. |
+| `crates/hypercurve/src/error.rs` and `crates/hypercurve/src/straight_skeleton/tests.rs` | Reviewed the diagnostic enum addition and the new unit fixtures. The rest of the skeleton test file remains pending. |
+
+Under dispatch tracing, nightly private Rustdoc counts 412/412 items in
+the skeleton parent, 72/72 in the line builder, 107/107 in the Bézier
+fit library module, 4/4 in the injectivity module and 118/118 in the error
+module. The standalone benchmark and integration targets each report
+7/7 indexed items. The expanded integration harness contains eight tests.
+These counts cover the named configurations and do not establish whole-file
+semantic review or repository-wide coverage.
+
+Default and dispatch-trace builds each passed 40 skeleton unit tests and
+eight skeleton integration tests. All four dispatch integration tests
+passed with the feature enabled. The focused
+injectivity, line-image and Bézier-fit filters passed 19, 12 and seven tests
+respectively, with overlap between filters. Eight translated and scaled
+polygon inputs exercised the fuzzer entry point in both traversal directions.
+All seven benchmark groups ran for one iteration. The zero-count regression
+passed under the development profile and the release all-features command
+used in CI. The workflow scan with `zizmor --pedantic --strict-collection .`
+reported no findings.
+
+Stable private Rustdoc passed with warnings denied under default features
+and under SVG, triangulation, dispatch tracing, interval ranges and Hershey
+combined. Rendered-page inspection covered primitive-fit traversal, the
+skeleton operation variant, span traversal validation, affine collisions and
+circle-center separation. The staged file inventory found all 4,535 tracked
+paths, including 2,964 Rust files and 75 Cargo manifests. The workspace
+library check, focused Clippy with warnings denied, workspace formatting,
+and staged whitespace checks passed under the session’s full-check waiver.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

@@ -75,8 +75,79 @@ impl Curve2 {
         }
         Ok(false)
     }
+
+    /// Verify a proposed reduction to the full directed endpoint segment after
+    /// a separate line fit has established collinearity. All source spans must
+    /// connect in traversal order. On a nonconstant chord coordinate each span
+    /// must move monotonically in the direction of the chord. Isolated stationary
+    /// parameters are admissible. Retracing or a constant span repeats points.
+    /// A gap makes the source invalid as a single continuous path edge.
+    pub(crate) fn fitted_line_has_simple_traversal(
+        &self,
+        line: &crate::LineSeg2,
+        policy: &CurveContext,
+    ) -> crate::CurveResult<Classification<bool>> {
+        let spans = match self.rational_evaluators_with_policy(policy) {
+            Ok(Classification::Decided(spans)) => spans,
+            Ok(Classification::Uncertain(reason)) => return Ok(Classification::Uncertain(reason)),
+            Err(crate::ExactCurveError::Blocked(blocker)) => {
+                return Ok(Classification::Uncertain(blocker.reason()));
+            }
+            Err(crate::ExactCurveError::Invalid { cause, .. }) => return Err(cause),
+        };
+        if spans.is_empty() {
+            return Ok(Classification::Uncertain(
+                crate::UncertaintyReason::Unsupported,
+            ));
+        }
+        let Some((axis, direction)) = [Axis2::X, Axis2::Y].into_iter().find_map(|axis| {
+            compare_reals(
+                coordinate(line.start(), axis),
+                coordinate(line.end(), axis),
+                policy,
+            )
+            .filter(|order| !order.is_eq())
+            .map(|order| (axis, order))
+        }) else {
+            return Ok(Classification::Uncertain(
+                crate::UncertaintyReason::Ordering,
+            ));
+        };
+        for pair in spans.windows(2) {
+            match crate::segment::points_equal(pair[0].end(), pair[1].start(), policy) {
+                Some(true) => {}
+                Some(false) => return Err(crate::CurveError::DisconnectedCurvePath),
+                None => {
+                    return Ok(Classification::Uncertain(
+                        crate::UncertaintyReason::Predicate,
+                    ));
+                }
+            }
+        }
+        for span in spans {
+            match compare_reals(
+                coordinate(span.start(), axis),
+                coordinate(span.end(), axis),
+                policy,
+            ) {
+                Some(order) if order != direction => return Ok(Classification::Decided(false)),
+                None => {
+                    return Ok(Classification::Uncertain(
+                        crate::UncertaintyReason::Ordering,
+                    ));
+                }
+                Some(_) => {}
+            }
+            match span.axis_monotonicity_classified(axis, policy)? {
+                Classification::Decided(true) => {}
+                other => return Ok(other),
+            }
+        }
+        Ok(Classification::Decided(true))
+    }
 }
 
+/// Borrow one represented coordinate for direction and join comparisons.
 fn coordinate(point: &Point2, axis: Axis2) -> &Real {
     match axis {
         Axis2::X => point.x(),

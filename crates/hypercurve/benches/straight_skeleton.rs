@@ -1,3 +1,8 @@
+//! Exact line-wavefront timings on a fixed concave contour and orthogonal combs.
+//! Set `HYPERCURVE_STRAIGHT_SKELETON_GROUP` to a group-name substring and
+//! `HYPERCURVE_STRAIGHT_SKELETON_ITERATIONS` to an unsigned count. Zero
+//! skips the selected measurements. Comb checksums include blocked outcomes.
+
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -9,10 +14,12 @@ use hypercurve::{
     StraightSkeletonNode2, StraightSkeletonStage2,
 };
 
+/// Embed a fixture integer exactly in the scalar domain.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Close a cyclic integer vertex list with nonzero directed line segments.
 fn contour(points: &[(i32, i32)]) -> Contour2 {
     let points = points
         .iter()
@@ -34,6 +41,7 @@ fn contour(points: &[(i32, i32)]) -> Contour2 {
     .expect("benchmark contour is connected")
 }
 
+/// Build a simple comb whose successively deeper notches add reflex vertices.
 fn orthogonal_comb(teeth: i32) -> Contour2 {
     let width = 4 * teeth + 2;
     let height = 4 * teeth + 4;
@@ -53,6 +61,7 @@ fn orthogonal_comb(teeth: i32) -> Contour2 {
     contour(&points)
 }
 
+/// Preserve segment order and family when measuring the path dispatcher.
 fn as_curve_path(source: &Contour2) -> CurvePath2 {
     CurvePath2::try_new(
         source
@@ -68,6 +77,7 @@ fn as_curve_path(source: &Contour2) -> CurvePath2 {
     .expect("benchmark path is connected")
 }
 
+/// Time the selected workload and sum its returned counts with wrapping addition.
 fn measure(name: &str, iterations: u32, mut workload: impl FnMut() -> usize) {
     if let Ok(group) = std::env::var("HYPERCURVE_STRAIGHT_SKELETON_GROUP")
         && !name.contains(&group)
@@ -78,6 +88,10 @@ fn measure(name: &str, iterations: u32, mut workload: impl FnMut() -> usize) {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(iterations);
+    if iterations == 0 {
+        println!("{name}: skipped (0 iterations)");
+        return;
+    }
     let started = Instant::now();
     let mut checksum = 0_usize;
     for _ in 0..iterations {
@@ -90,6 +104,7 @@ fn measure(name: &str, iterations: u32, mut workload: impl FnMut() -> usize) {
     );
 }
 
+/// Report carrier sizes, then time trajectory, event and graph consumers.
 fn main() {
     println!(
         "straight_skeleton/carrier_bytes: node={}, arc={}, arc_kind={}, arc_geometry={}",

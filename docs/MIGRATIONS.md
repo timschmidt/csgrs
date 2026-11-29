@@ -1,5 +1,24 @@
 # Migrations
 
+## Straight-skeleton input traversal and operation diagnostics (2026-11-29)
+
+A path edge reduced to its endpoint chord must cover that chord continuously
+and in order. Retracing now yields `StraightSkeletonBlocker2::SelfContact`.
+Disconnected spline spans yield `CurveError::DisconnectedCurvePath`. An
+isolated stationary parameter on a monotone span remains admissible. The
+standalone Bézier line-image fit continues to describe the geometric image.
+
+Straight-skeleton queries now attribute their errors to
+`CurveOperation2::StraightSkeleton`. Downstream exhaustive matches on
+`CurveOperation2` need an arm for this variant. Callers previously checking
+`Offset` to identify skeleton failures should check the new variant.
+
+Line collision scheduling can now report `UncertainWavefrontRelation` when
+relative velocity or separation is undecided. For circle tangencies and
+two-circle terminal events, center separation is checked before taking its
+square root. Undecided separation yields `UncertainWavefrontRelation`.
+Proved concentricity retains the degenerate-event diagnostic.
+
 ## Straight-skeleton trajectories and terminal support decisions (2026-11-29)
 
 For a smooth join on one oriented circle, Hypercurve now returns the radial

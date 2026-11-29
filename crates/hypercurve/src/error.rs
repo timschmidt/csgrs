@@ -35,6 +35,8 @@ pub enum CurveOperation2 {
     Fillet,
     /// Construct an exact parallel boundary offset.
     Offset,
+    /// Derive a straight-skeleton trajectory, event, or inward wavefront graph.
+    StraightSkeleton,
     /// Reverse exact traversal while preserving the curve image.
     Reversal,
     /// Apply an exact geometry-preserving transform.

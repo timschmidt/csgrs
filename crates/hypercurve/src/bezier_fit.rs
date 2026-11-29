@@ -4,7 +4,9 @@
 //! offset work: a Bezier/conic image can be proven to be exactly one point or
 //! exactly one endpoint line segment, and a certified flattened Bezier polyline
 //! can be proven to have the same zero-error primitive image. These are proof
-//! objects for exact branch decisions, not general fitting evidence.
+//! objects for primitive-image decisions. A polyline fit retains the original
+//! flattening bound separately. Under a provisional policy, consult the receipt
+//! from [`crate::evaluate_under`] for the certainty of the predicates used.
 
 use hyperreal::{Real, RealSign};
 
@@ -32,63 +34,93 @@ pub enum BezierFitBoundKind {
 /// Certificate attached to a zero-error Bezier primitive fit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierFitCertificate {
+    /// Inclusive control or polyline vertex index of the fitted range.
     source_start: usize,
+    /// Exclusive end of the fitted control or vertex range.
     source_end: usize,
+    /// Zero distance from the fitted source image to its primitive.
     fit_error_bound: Real,
+    /// Requested curve-to-chord error of the prior flattening, if present.
     source_flattening_error: Option<Real>,
+    /// Greatest subdivision depth used, when the input was a flattened polyline.
     source_flattening_max_depth: Option<usize>,
+    /// Predicate policy selected when constructing the fit.
     construction_policy: CurveContext,
+    /// Distance used to express the primitive fit error.
     metric: BezierFitErrorMetric,
+    /// Kind of evidence attached to the fit error.
     bound_kind: BezierFitBoundKind,
 }
 
 /// A Bezier or conic segment certified to be one exact affine point.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierPointImage2 {
+    /// Represented singleton in the source coordinate system.
     point: Point2,
+    /// Number of authored or retained controls covered by this fit.
     control_point_count: usize,
+    /// Source range, fit bound and predicate policy inherited by consumers.
     fit_certificate: BezierFitCertificate,
 }
 
-/// A Bezier or conic segment certified to trace exactly one endpoint line segment.
+/// A Bézier or conic with the endpoint segment as its exact geometric image.
+/// Interior points can be visited more than once. A consumer that needs a
+/// simple oriented edge must separately establish one-way traversal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierLineImage2 {
+    /// Source endpoint chord in traversal endpoint order.
     line: LineSeg2,
+    /// Number of authored or retained controls covered by this fit.
     control_point_count: usize,
+    /// Source range, fit bound and predicate policy inherited by consumers.
     fit_certificate: BezierFitCertificate,
 }
 
 /// Exact offset of a certified Bezier/conic line image.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierLineImageOffset2 {
+    /// Displaced endpoint chord with the source chord direction.
     line: LineSeg2,
+    /// Number of authored or retained controls covered by this fit.
     control_point_count: usize,
+    /// Signed displacement along the left normal of the fitted chord.
     distance: Real,
+    /// Source range, fit bound and predicate policy inherited by consumers.
     fit_certificate: BezierFitCertificate,
 }
 
 /// A zero-error line fit recovered from a certified flattened Bezier polyline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierLineFit2 {
+    /// Source endpoint chord in traversal endpoint order.
     line: LineSeg2,
+    /// Prior curve-to-polyline error and subdivision evidence.
     source_certificate: BezierFlatteningCertificate,
+    /// Source range, fit bound and predicate policy inherited by consumers.
     fit_certificate: BezierFitCertificate,
 }
 
 /// A zero-error point fit recovered from a certified flattened Bezier polyline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierPointFit2 {
+    /// Represented singleton in the source coordinate system.
     point: Point2,
+    /// Prior curve-to-polyline error and subdivision evidence.
     source_certificate: BezierFlatteningCertificate,
+    /// Source range, fit bound and predicate policy inherited by consumers.
     fit_certificate: BezierFitCertificate,
 }
 
 /// Exact offset of a certified zero-error line fit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierLineOffset2 {
+    /// Displaced endpoint chord with the source chord direction.
     line: LineSeg2,
+    /// Prior curve-to-polyline error and subdivision evidence.
     source_certificate: BezierFlatteningCertificate,
+    /// Signed displacement along the left normal of the fitted chord.
     distance: Real,
+    /// Source range, fit bound and predicate policy inherited by consumers.
     fit_certificate: BezierFitCertificate,
 }
 
@@ -116,7 +148,7 @@ pub enum BezierPointFitRelation {
 #[derive(Clone, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum BezierLineImageFitRelation {
-    /// Every control point is certified on the endpoint line segment.
+    /// The curve covers the endpoint segment. Traversal multiplicity is unconstrained.
     Fit(CertifiedBezierLineImage2),
     /// No nondegenerate endpoint-segment fit was established.
     ///
@@ -136,6 +168,8 @@ pub enum BezierPointImageFitRelation {
 }
 
 impl BezierFitCertificate {
+    /// Record a zero primitive-fit bound, keeping prior flattening evidence
+    /// separately when the input was a polyline.
     fn proven_exact(
         source_start: usize,
         source_end: usize,
@@ -175,7 +209,7 @@ impl BezierFitCertificate {
         self.source_flattening_error.as_ref()
     }
 
-    /// Returns the source flattening recursion budget, when applicable.
+    /// Returns the deepest subdivision used by the source flattening, when applicable.
     pub const fn source_flattening_max_depth(&self) -> Option<usize> {
         self.source_flattening_max_depth
     }
@@ -194,7 +228,7 @@ impl BezierFitCertificate {
         self.metric
     }
 
-    /// Returns whether the fit bound is proven exactly.
+    /// Return the kind of evidence recorded for the zero distance bound.
     pub const fn bound_kind(&self) -> BezierFitBoundKind {
         self.bound_kind
     }
@@ -246,7 +280,7 @@ impl CertifiedBezierLineImage2 {
         })
     }
 
-    /// Offsets the certified line image exactly to the curve's right side.
+    /// Offset right of the directed endpoint chord. The stored left distance is negated.
     pub fn offset_right_exact(
         &self,
         distance: Real,
@@ -266,7 +300,7 @@ impl CertifiedBezierLineImageOffset2 {
         self.control_point_count
     }
 
-    /// Returns the exact offset distance.
+    /// Return the signed left offset of the directed endpoint chord.
     pub const fn distance(&self) -> &Real {
         &self.distance
     }
@@ -337,7 +371,7 @@ impl CertifiedBezierLineOffset2 {
         &self.source_certificate
     }
 
-    /// Returns the exact offset distance.
+    /// Return the signed left offset of the directed endpoint chord.
     pub const fn distance(&self) -> &Real {
         &self.distance
     }
@@ -698,6 +732,8 @@ impl CertifiedBezierPolyline2 {
     }
 }
 
+/// Check the convex-hull precondition for a rational span. Empty, mixed-sign,
+/// and zero-weight sets fail the test. An undecided sign defers the fit.
 fn weights_known_same_nonzero_sign(weights: &[&Real], policy: &CurveContext) -> Option<bool> {
     let mut expected = None;
     for weight in weights {
@@ -718,6 +754,8 @@ fn weights_known_same_nonzero_sign(weights: &[&Real], policy: &CurveContext) -> 
     Some(expected.is_some())
 }
 
+/// Fit a singleton when all controls coincide. The caller establishes that
+/// affine controls represent a finite curve over the entire span.
 fn fit_control_polygon_point_image(
     controls: &[&Point2],
     policy: &CurveContext,
@@ -752,6 +790,8 @@ fn fit_control_polygon_point_image(
     )))
 }
 
+/// Use convex-hull containment and endpoint continuity to prove segment
+/// coverage. A control outside the segment defeats this sufficient test.
 fn fit_control_polygon_line_image(
     controls: &[&Point2],
     policy: &CurveContext,
@@ -801,6 +841,7 @@ fn fit_control_polygon_line_image(
     )))
 }
 
+/// Test collinearity followed by membership in the closed endpoint box.
 fn point_on_line_interval(
     start: &Point2,
     end: &Point2,
@@ -816,5 +857,6 @@ fn point_on_line_interval(
     envelope.contains_point_with_policy(point, policy)
 }
 
+/// Primitive-image fixtures for ordinary and retained rational representations.
 #[cfg(test)]
 mod tests;

@@ -1,10 +1,14 @@
+//! Exact primitive-fit fixtures for generated conics, restrictions and policy replay.
 use super::*;
 use crate::{CircularArc2, CurveCertainty, HomogeneousControl2, Similarity2};
 
+/// Construct a fixture rational with a nonzero integer denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Recover the implicit circle equation and selected circular support from a unit quarter
+/// arc.
 fn unit_circle() -> (
     std::sync::Arc<[Real; 6]>,
     std::sync::Arc<crate::rational_bezier::RationalQuadraticCircle2>,
@@ -13,6 +17,8 @@ fn unit_circle() -> (
     crate::arc_bezier::circular_conic_provenance(&arc)
 }
 
+/// Build the rational quarter-circle chart with all homogeneous weights scaled by the same
+/// nonzero gauge.
 fn native_circle(gauge: i32) -> RationalQuadraticBezier2 {
     let (implicit, circle) = unit_circle();
     // C(t)=((1-t²)/(1+t²),2t/(1+t²)), independently a unit circle.
@@ -28,6 +34,7 @@ fn native_circle(gauge: i32) -> RationalQuadraticBezier2 {
     .with_retained_conic_provenance(Some(implicit), Some(circle))
 }
 
+/// Evaluate the reference circle chart directly from its rational coordinate formulas.
 fn oracle(t: &Real) -> Point2 {
     let square = t * t;
     Point2::new(
@@ -36,6 +43,8 @@ fn oracle(t: &Real) -> Point2 {
     )
 }
 
+/// Call the general rational fitter and require a certified predicate receipt under the
+/// requested policy.
 fn fit(
     curve: &RationalBezier2,
     policy: &CurveContext,
@@ -47,6 +56,7 @@ fn fit(
     outcome.certified().unwrap().unwrap()
 }
 
+/// Require zero squared distance under the fixture policy.
 fn assert_same_point(actual: &Point2, expected: &Point2, policy: &CurveContext) {
     assert_eq!(
         is_zero(&actual.distance_squared(expected), policy),
@@ -54,6 +64,8 @@ fn assert_same_point(actual: &Point2, expected: &Point2, policy: &CurveContext) 
     );
 }
 
+/// Check circle evaluation and rejection of a line fit through degree elevation, exact
+/// restriction and reversal.
 #[test]
 fn circles_preserve_exact_line_fit_across_active_images() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -114,6 +126,7 @@ fn circles_preserve_exact_line_fit_across_active_images() {
     }
 }
 
+/// An equal-parameter restriction is a singleton even when its source circle is retained.
 #[test]
 fn collapsed_circle_provenance_keeps_point_fitting() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -157,6 +170,8 @@ fn collapsed_circle_provenance_keeps_point_fitting() {
     }
 }
 
+/// With coincident endpoints, neither a retraced arc nor a retraced line has a
+/// nondegenerate endpoint chord.
 #[test]
 fn retraced_images_do_not_acquire_a_segment_fit() {
     let (implicit, circle) = unit_circle();
@@ -205,6 +220,8 @@ fn retraced_images_do_not_acquire_a_segment_fit() {
     }
 }
 
+/// The same-sign fitter declines a finite mixed-weight chart and a chart containing a
+/// common numerator and denominator zero.
 #[test]
 fn mixed_weights_and_singular_circle_charts_keep_typed_declines() {
     let (implicit, circle) = unit_circle();
@@ -247,6 +264,8 @@ fn mixed_weights_and_singular_circle_charts_keep_typed_declines() {
     }
 }
 
+/// Compare the reflected and scaled circle to its transformed reference equation and offset
+/// a line fit with nonuniform weights.
 #[test]
 fn similarity_and_ordinary_line_controls_preserve_continuation() {
     let transform = Similarity2::try_from_real_affine(
@@ -293,6 +312,8 @@ fn similarity_and_ordinary_line_controls_preserve_continuation() {
     }
 }
 
+/// A circular arc of radius 2⁻¹⁰⁰ remains curved under rational decomposition, degree
+/// elevation and reversal.
 #[test]
 fn native_arc_producers_preserve_nonconstant_tiny_circle_images() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -330,6 +351,8 @@ fn native_arc_producers_preserve_nonconstant_tiny_circle_images() {
     }
 }
 
+/// Require the terminal approximation receipt for unresolved endpoint equality and verify
+/// that a subsequent strict query can still defer.
 #[test]
 fn unresolved_collapsed_circle_keeps_policy_qualification() {
     let zero = crate::test_support::terminally_unresolved_zero();

@@ -84,6 +84,9 @@ jobs:
         # concurrent retained elimination fields to two worker threads.
         run: cargo test --release --locked --all-features --no-fail-fast -- --test-threads=2
 
+      - name: Check zero-iteration straight-skeleton benchmark
+        run: scripts/test-straight-skeleton-bench.sh --release --all-features
+
       - name: Test capability evidence guards
         run: python3 scripts/test_capability_matrix.py
 

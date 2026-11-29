@@ -121,18 +121,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "1f1a82a0507523fd3bd0891279e523758cfbd7d5c1b8682cc6f0a83dd3101c9d",
-      "review_base_revision": "29cdc8bff",
-      "reviewed_sha256": "dca9cc093d3618b8ccd0efd7ab545d012ec9660acadcc06e95bc96183f58c204",
-      "generated_scope": "Private line-wavefront builder, live event indices, source-based relocation, cluster and ridge construction, and typed terminal pairing. All 72 indexed library items documented. Default and dispatch-trace unit suites include both terminal regressions."
+      "review_base_revision": "408a76709",
+      "reviewed_sha256": "2fd2a0353fee00e221da75beb8517ca0525b183bd14e7f744f4e77625a64b358",
+      "generated_scope": "All 72 private-library items documented. Reviewed the revised edge, split and vertex collision consumers and the parallel-trajectory, stationary and nonfuture collision witnesses in addition to the earlier terminal pairing fixtures."
     },
     {
       "path": "crates/hypercurve/tests/straight_skeleton_radicals.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "265dff40bd0143a94bd365e6178cc66e5832fc5fc5bc987afb55c11e38f5b1bb",
-      "review_base_revision": "29cdc8bff",
-      "reviewed_sha256": "d53e23c1ea266b0f2b08b976b6acb2339b84d850420823123d383fa3162363b7",
-      "generated_scope": "All authored fixtures, graph and containment helpers, and the nested component lookup reviewed. The six integration tests run under default and dispatch-trace builds. Private helpers rendered and the expanded harness retained the test descriptions."
+      "review_base_revision": "408a76709",
+      "reviewed_sha256": "79f6e5c9bf9f18a340b8bcbbfba55326b0af455df5c0fe032e936673baa60651",
+      "generated_scope": "All authored fixtures, including the new spline and weighted cubic traversal cases, the square helper and the nested graph component lookup reviewed. Standalone private inventory 7/7. Expanded harness contains eight tests."
     },
     {
       "path": "crates/hyperdrc/Cargo.toml",

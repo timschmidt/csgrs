@@ -2733,3 +2733,59 @@ fn same_point_nonterminal_multi_vertex_event_splits_four_live_cycles() {
         } if incident_source_edges.len() == 8
     ));
 }
+
+/// A stationary coordinate whose separation is undecided cannot rule out a
+/// collision. The same holds when the relative velocity is undecided.
+#[test]
+fn unresolved_collision_coordinate_cannot_exclude_contact() {
+    let hidden = crate::test_support::terminally_unresolved_zero();
+    for (origin, velocity) in [(hidden.clone(), Real::zero()), (Real::one(), hidden)] {
+        assert!(matches!(
+            solve_collision_coordinate(&origin, &velocity, &CurveContext::STRICT).unwrap(),
+            CollisionCoordinate::Uncertain
+        ));
+    }
+}
+
+/// Concentric circles and circles whose center separation cannot be signed
+/// need different scheduling diagnostics even if the exact centers coincide.
+#[test]
+fn circle_tangencies_preserve_undecided_center_separation() {
+    let circle = |x| ShapePreservingSupport2::Circle {
+        center: Point2::new(x, Real::zero()),
+        signed_radius: Real::from(2),
+    };
+    for (x, expected) in [
+        (
+            Real::zero(),
+            StraightSkeletonBlocker2::DegenerateSimultaneousEvents,
+        ),
+        (
+            crate::test_support::terminally_unresolved_zero(),
+            StraightSkeletonBlocker2::UncertainWavefrontRelation,
+        ),
+    ] {
+        let first = circle(Real::zero());
+        let second = circle(x);
+        let terminal = shape_preserving_pair_terminal_event(
+            0,
+            1,
+            &first,
+            &second,
+            RealSign::Positive,
+            &Real::zero(),
+            &CurveContext::STRICT,
+        )
+        .unwrap();
+        assert_eq!(terminal.unwrap_err(), expected);
+        let tangencies = support_pair_future_tangencies(
+            &first,
+            &second,
+            RealSign::Positive,
+            &Real::zero(),
+            &CurveContext::STRICT,
+        )
+        .unwrap();
+        assert_eq!(tangencies.unwrap_err(), expected);
+    }
+}

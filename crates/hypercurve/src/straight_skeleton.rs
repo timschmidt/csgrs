@@ -367,15 +367,22 @@ impl StraightSkeletonVertexTrajectory2 {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StraightSkeletonBlocker2 {
     /// The contour contains a non-line segment.
-    UnsupportedSegment { segment_index: usize },
+    UnsupportedSegment {
+        /// Index in the contour segment sequence that reached the line-only fallback.
+        segment_index: usize,
+    },
     /// A top-level curve family has no native exact wavefront implementation.
     UnsupportedCurveFamily {
+        /// Index in the original path where reduction stopped.
         curve_index: usize,
+        /// Family of the curve at that index.
         family: CurveFamily2,
     },
     /// Exact reduction of a conditionally supported family was indeterminate.
     UncertainCurveFamilyReduction {
+        /// Index in the original path where reduction stopped.
         curve_index: usize,
+        /// Family of the curve at that index.
         family: CurveFamily2,
     },
     /// The source contour has a self-contact or self-intersection.
@@ -393,12 +400,20 @@ pub enum StraightSkeletonBlocker2 {
     /// A certified split did not yield two valid wavefront cycles.
     InvalidSplitTopology,
     /// A source vertex is collinear or otherwise locally degenerate.
-    DegenerateVertex { vertex_index: usize },
+    DegenerateVertex {
+        /// Index of the source segment leaving the problematic junction.
+        vertex_index: usize,
+    },
     /// A local turn could not be classified exactly.
-    UncertainVertexTurn { vertex_index: usize },
+    UncertainVertexTurn {
+        /// Index of the source segment leaving the problematic junction.
+        vertex_index: usize,
+    },
     /// Two active wavefront supports became parallel before terminal collapse.
     ParallelWavefrontSupports {
+        /// First support index involved in the blocked transition.
         first_source_edge: usize,
+        /// Second support index involved in the blocked transition.
         second_source_edge: usize,
     },
     /// A wavefront relation could not be decided exactly.
@@ -410,10 +425,15 @@ pub enum StraightSkeletonBlocker2 {
     /// An event failed to advance beyond the current wavefront time.
     NonAdvancingEvent,
     /// A circular support reached zero radius before the next local vanish event.
-    CircularRadiusCollapseRequired { source_edge: usize },
+    CircularRadiusCollapseRequired {
+        /// Index of the circular support reaching its collapse time.
+        source_edge: usize,
+    },
     /// Two curved supports survived and require a dedicated terminal transition.
     CurvedTerminalPairRequired {
+        /// First support index involved in the blocked transition.
         first_source_edge: usize,
+        /// Second support index involved in the blocked transition.
         second_source_edge: usize,
     },
 }
@@ -422,54 +442,80 @@ pub enum StraightSkeletonBlocker2 {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StraightSkeletonNodeKind2 {
     /// Source polygon vertex at wavefront time zero.
-    SourceVertex { source_vertex: usize },
+    SourceVertex {
+        /// Position of the original junction in contour traversal order.
+        source_vertex: usize,
+    },
     /// One or more source-edge collapse events at the same point and time.
-    EdgeEvent { collapsed_source_edges: Vec<usize> },
+    EdgeEvent {
+        /// Indices of original edges that vanish at this node.
+        collapsed_source_edges: Vec<usize>,
+    },
     /// A shrinking circular edge closed into a detached full circle.
-    BubbleEvent { source_edge: usize },
+    BubbleEvent {
+        /// Original circular edge that closes into a bubble.
+        source_edge: usize,
+    },
     /// A reflex vertex was replaced by a generated expanding semicircle.
     SpliceEvent {
+        /// Position of the original junction in contour traversal order.
         source_vertex: usize,
+        /// Original support entering the moving junction.
         left_source_edge: usize,
+        /// Original support leaving the moving junction.
         right_source_edge: usize,
     },
     /// A reflex vertex incident to event-generated geometry was replaced by
     /// an expanding semicircular support.
     SupportSpliceEvent {
+        /// Retained provenance of the entering support.
         left: StraightSkeletonSupportProvenance2,
+        /// Retained provenance of the leaving support.
         right: StraightSkeletonSupportProvenance2,
     },
     /// Several independently applicable event transitions share one exact
     /// space-time graph node.
     EventCluster {
+        /// Transitions recorded at the same position and wavefront time.
         events: Vec<StraightSkeletonNodeKind2>,
     },
     /// One or more wavefront supports collapsed after event-generated geometry
     /// entered the active cycle.
     SupportEvent {
+        /// Distinct source and generated supports removed at this node.
         collapsed_supports: Vec<StraightSkeletonSupportProvenance2>,
     },
     /// Two nonadjacent finite wavefront edges touched in their interiors.
     SqueezeEvent {
+        /// Provenance of the first finite edge at tangency.
         first: StraightSkeletonSupportProvenance2,
+        /// Provenance of the second finite edge at tangency.
         second: StraightSkeletonSupportProvenance2,
     },
     /// A reflex vertex contacted the live interior of a nonincident edge.
     SplitEvent {
+        /// Original support entering the moving junction.
         left_source_edge: usize,
+        /// Original support leaving the moving junction.
         right_source_edge: usize,
+        /// Index of the nonincident original edge reached by the junction.
         hit_source_edge: usize,
     },
     /// A reflex vertex contacted a nonincident edge after generated geometry
     /// entered at least one side of the event.
     SupportSplitEvent {
+        /// Retained provenance of the entering support.
         left: StraightSkeletonSupportProvenance2,
+        /// Retained provenance of the leaving support.
         right: StraightSkeletonSupportProvenance2,
+        /// Provenance of the live support struck in its interior.
         hit: StraightSkeletonSupportProvenance2,
     },
     /// Several wavefront vertices met at one non-general-position event.
     VertexEvent {
+        /// Original supports recorded as incident to the vertex contact.
         incident_source_edges: Vec<usize>,
+        /// Indices of original edges that vanish at this node.
         collapsed_source_edges: Vec<usize>,
     },
 }
@@ -478,18 +524,27 @@ pub enum StraightSkeletonNodeKind2 {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StraightSkeletonSupportProvenance2 {
     /// Support translated from one authored contour edge.
-    SourceEdge { source_edge: usize },
+    SourceEdge {
+        /// Index in the source contour used by the skeleton builder.
+        source_edge: usize,
+    },
     /// Expanding semicircular support inserted by a splice event.
     SpliceArc {
+        /// Graph node where the new support began at zero live radius.
         splice_node: usize,
+        /// Original edge entering the splice.
         left_source_edge: usize,
+        /// Original edge leaving the splice.
         right_source_edge: usize,
     },
     /// Expanding semicircular support inserted when at least one incident
     /// support was itself generated by an earlier event.
     SupportSpliceArc {
+        /// Graph node where the new support began at zero live radius.
         splice_node: usize,
+        /// Ancestry of the support on the incoming side of the splice.
         left: Box<StraightSkeletonSupportProvenance2>,
+        /// Ancestry of the support on the outgoing side of the splice.
         right: Box<StraightSkeletonSupportProvenance2>,
     },
 }
@@ -522,6 +577,8 @@ impl StraightSkeletonNode2 {
     }
 }
 
+/// Collect a collapse transition’s support identities, lifting source indices into the shared
+/// provenance type. Other event classes have no such collapse list.
 fn collapsed_support_provenance(
     kind: &StraightSkeletonNodeKind2,
 ) -> Option<Vec<StraightSkeletonSupportProvenance2>> {
@@ -542,6 +599,8 @@ fn collapsed_support_provenance(
     }
 }
 
+/// Coalesce duplicate support identities. All-source collapses use sorted original indices.
+/// A mixed collapse keeps the first occurrence of each distinct provenance chain.
 fn collapsed_support_node_kind(
     mut provenances: Vec<StraightSkeletonSupportProvenance2>,
 ) -> StraightSkeletonNodeKind2 {
@@ -571,6 +630,8 @@ fn collapsed_support_node_kind(
     }
 }
 
+/// Flatten nested event groups at one node. Merge collapse lists and retain a single copy
+/// of each other distinct transition.
 fn append_cluster_node_kind(
     events: &mut Vec<StraightSkeletonNodeKind2>,
     kind: StraightSkeletonNodeKind2,
@@ -595,6 +656,8 @@ fn append_cluster_node_kind(
     }
 }
 
+/// Combine event descriptions for a shared space-time position. Identical descriptions
+/// coalesce. Combining a distinct event with a source vertex is invalid topology.
 fn merge_straight_skeleton_node_kind(
     existing: &mut StraightSkeletonNodeKind2,
     added: StraightSkeletonNodeKind2,
@@ -621,6 +684,7 @@ fn merge_straight_skeleton_node_kind(
     Ok(())
 }
 
+/// Search the node and any nested event groups for an interior squeeze.
 fn node_kind_contains_squeeze(kind: &StraightSkeletonNodeKind2) -> bool {
     match kind {
         StraightSkeletonNodeKind2::SqueezeEvent { .. } => true,
@@ -631,6 +695,7 @@ fn node_kind_contains_squeeze(kind: &StraightSkeletonNodeKind2) -> bool {
     }
 }
 
+/// Check collapse records and nested groups for removal of the specified original edge.
 fn node_kind_contains_source_collapse(
     kind: &StraightSkeletonNodeKind2,
     source_edge: usize,
@@ -648,6 +713,8 @@ fn node_kind_contains_source_collapse(
     }
 }
 
+/// Reclassify one original edge’s recorded collapse as a bubble, preserving other
+/// transitions and collapsed supports. Return whether that edge was found.
 fn replace_source_collapse_with_bubble(
     kind: &mut StraightSkeletonNodeKind2,
     source_edge: usize,
@@ -687,6 +754,8 @@ fn replace_source_collapse_with_bubble(
     true
 }
 
+/// Reuse a node if point and time equality are established by their representations and
+/// merge its transition evidence. Otherwise append the event and return its graph index.
 fn recorded_shape_preserving_event_node(
     nodes: &mut Vec<StraightSkeletonNode2>,
     point: Point2,
@@ -731,12 +800,14 @@ impl StraightSkeletonGeneratedBisector2 {
 pub enum StraightSkeletonArcKind2 {
     /// Trace of the vertex between two moving source-edge supports.
     VertexBisector {
+        /// Source edge entering the junction that traced this arc.
         left_source_edge: usize,
+        /// Source edge leaving the junction that traced this arc.
         right_source_edge: usize,
     },
     /// Trace of a vertex incident to at least one event-generated support.
     GeneratedVertexBisector(Box<StraightSkeletonGeneratedBisector2>),
-    /// Terminal ridge left when a convex wavefront collapses to a segment.
+    /// Segment joining simultaneous terminal contacts along a collapsed wavefront.
     TerminalRidge,
 }
 
@@ -1021,61 +1092,94 @@ struct ShapePreservingSupportRecord2 {
     provenance: StraightSkeletonSupportProvenance2,
 }
 
+/// A live cyclic sequence of moving supports and evidence for the tracked intersections
+/// at its vertices.
 #[derive(Clone, Debug)]
 struct ActiveShapePreservingCycle2 {
+    /// Registry indices in current cyclic boundary order.
     supports: Vec<usize>,
+    /// Starting node of the vertex joining an ordered pair of adjacent supports.
     pair_start: BTreeMap<(usize, usize), usize>,
+    /// Selected intersection branch sign for an adjacent pair when retained.
     pair_branch: BTreeMap<(usize, usize), RealSign>,
 }
 
+/// Result of applying one group of edge collapses to a shape-preserving wavefront.
 #[derive(Clone, Debug)]
 #[cfg_attr(not(test), allow(dead_code))]
 struct ShapePreservingEdgeAdvance2 {
+    /// Absolute time reached by this wavefront step.
     time: Real,
+    /// Indices of the moving supports removed at that time.
     collapsed_supports: Vec<usize>,
+    /// Graph nodes materialized or reused for those collapses.
     event_nodes: Vec<usize>,
 }
 
+/// Final time and the event multiplicities gathered while finishing active edge cycles.
 #[derive(Clone, Debug)]
 #[cfg_attr(not(test), allow(dead_code))]
 struct ShapePreservingCompletion2 {
+    /// Last absolute wavefront time reached.
     maximum_time: Real,
+    /// Recorded times and their multiplicities prior to grouping equal times.
     events: Vec<(Real, usize)>,
 }
 
+/// Space-time interior tangency of two finite moving supports in the support registry.
 #[derive(Clone, Debug)]
 struct RecordedSqueezeEvent2 {
+    /// First support involved in the interior contact.
     first_support: usize,
+    /// Second support involved in the interior contact.
     second_support: usize,
+    /// Absolute wavefront time of tangency.
     time: Real,
+    /// Selected contact point of the two live edges.
     point: Point2,
 }
 
+/// Live reflex contact identified by its incident support pair and target support.
 #[derive(Clone, Debug)]
 struct RecordedSplitEvent2 {
+    /// Registry index entering the reflex vertex.
     left_support: usize,
+    /// Registry index leaving the reflex vertex.
     right_support: usize,
+    /// Nonincident registry entry whose live edge is contacted.
     hit_support: usize,
+    /// Absolute wavefront time of contact.
     time: Real,
+    /// Selected position on the live target edge.
     point: Point2,
 }
 
+/// Tangency of two adjacent moving supports that can create an expanding arc.
 #[derive(Clone, Debug)]
 struct RecordedSpliceEvent2 {
+    /// Registry entry entering the reflex junction.
     left_support: usize,
+    /// Registry entry leaving that junction.
     right_support: usize,
+    /// Absolute wavefront time at which the new circle is born.
     time: Real,
+    /// Tangency point used as the center of the new circle.
     point: Point2,
 }
 
+/// Proposed split, squeeze or splice retaining support indices across cycle edits.
 #[derive(Clone, Debug)]
 enum RecordedTopologyEvent2 {
+    /// A reflex junction hits a nonincident edge.
     Split(RecordedSplitEvent2),
+    /// Two nonadjacent finite edges touch in their interiors.
     Squeeze(RecordedSqueezeEvent2),
+    /// An adjacent support pair gives rise to a new circular support.
     Splice(RecordedSpliceEvent2),
 }
 
 impl RecordedTopologyEvent2 {
+    /// Borrow the absolute event time for ordering.
     fn time(&self) -> &Real {
         match self {
             Self::Split(event) => &event.time,
@@ -1084,6 +1188,7 @@ impl RecordedTopologyEvent2 {
         }
     }
 
+    /// Borrow the selected point used to group space-time contacts.
     fn point(&self) -> &Point2 {
         match self {
             Self::Split(event) => &event.point,
@@ -1092,6 +1197,7 @@ impl RecordedTopologyEvent2 {
         }
     }
 
+    /// Collect distinct support indices touched by this transition.
     fn support_set(&self) -> BTreeSet<usize> {
         match self {
             Self::Split(event) => [event.left_support, event.right_support, event.hit_support]
@@ -1106,6 +1212,7 @@ impl RecordedTopologyEvent2 {
         }
     }
 
+    /// Order simultaneous candidates deterministically by event class and support indices.
     fn stable_key(&self) -> (u8, usize, usize, usize) {
         match self {
             Self::Split(event) => (
@@ -1120,6 +1227,8 @@ impl RecordedTopologyEvent2 {
     }
 }
 
+/// Record both parents of a newly generated circular support. Two original edges use
+/// the compact index pair. Generated parents retain their own splice ancestry.
 fn splice_support_provenance(
     support_records: &[ShapePreservingSupportRecord2],
     event: &RecordedSpliceEvent2,
@@ -1148,6 +1257,9 @@ fn splice_support_provenance(
     }
 }
 
+/// Insert a circle of zero radius at the splice time between the two adjacent supports.
+/// Replace their former vertex by two vertices starting at the event node. An absent
+/// pair or missing start node blocks before the registry is extended.
 fn apply_recorded_splice_topology_transition(
     support_records: &mut Vec<ShapePreservingSupportRecord2>,
     active: &mut ActiveShapePreservingCycle2,
@@ -1199,11 +1311,16 @@ fn apply_recorded_splice_topology_transition(
     Ok(generated_support)
 }
 
+/// Coefficients of a moving support plane or a cone difference, x·X + y·Y + time·t = constant.
 #[derive(Clone, Debug)]
 struct LinearSpaceTimeEquation2 {
+    /// Coefficient of the horizontal coordinate X.
     x: Real,
+    /// Coefficient of the vertical coordinate Y.
     y: Real,
+    /// Coefficient of absolute wavefront time.
     time: Real,
+    /// Right-hand side of the linear equation.
     constant: Real,
 }
 
@@ -1223,10 +1340,13 @@ impl Contour2 {
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonVertexTrajectory2>> {
         self.straight_skeleton_vertex_trajectories_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(crate::CurveOperation2::Offset, cause)
+                crate::ExactCurveError::invalid_unattributed(
+                    crate::CurveOperation2::StraightSkeleton,
+                    cause,
+                )
             })
             .and_then(|value| {
-                crate::ExactCurveError::decided(crate::CurveOperation2::Offset, value)
+                crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
             })
     }
 
@@ -1294,10 +1414,13 @@ impl Contour2 {
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonLocalArcEvent2>> {
         self.straight_skeleton_local_arc_events_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(crate::CurveOperation2::Offset, cause)
+                crate::ExactCurveError::invalid_unattributed(
+                    crate::CurveOperation2::StraightSkeleton,
+                    cause,
+                )
             })
             .and_then(|value| {
-                crate::ExactCurveError::decided(crate::CurveOperation2::Offset, value)
+                crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
             })
     }
 
@@ -1449,10 +1572,13 @@ impl Contour2 {
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonSpliceEvent2>> {
         self.straight_skeleton_splice_events_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(crate::CurveOperation2::Offset, cause)
+                crate::ExactCurveError::invalid_unattributed(
+                    crate::CurveOperation2::StraightSkeleton,
+                    cause,
+                )
             })
             .and_then(|value| {
-                crate::ExactCurveError::decided(crate::CurveOperation2::Offset, value)
+                crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
             })
     }
 
@@ -1622,7 +1748,7 @@ impl Contour2 {
     pub fn straight_skeleton_global_contact_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonGlobalContactEvent2>> {
-        self.straight_skeleton_global_contact_events_with_policy(&crate::policy::principal_context()).map_err(|cause| crate::ExactCurveError::invalid_unattributed(crate::CurveOperation2::Offset, cause)).and_then(|value| crate::ExactCurveError::decided(crate::CurveOperation2::Offset, value))
+        self.straight_skeleton_global_contact_events_with_policy(&crate::policy::principal_context()).map_err(|cause| crate::ExactCurveError::invalid_unattributed(crate::CurveOperation2::StraightSkeleton, cause)).and_then(|value| crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value))
     }
 
     /// [`Self::straight_skeleton_global_contact_events`] under an explicit predicate policy.
@@ -1949,7 +2075,10 @@ impl Contour2 {
     pub fn straight_skeleton(&self) -> crate::ExactCurveResult<StraightSkeletonResult2> {
         self.straight_skeleton_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(crate::CurveOperation2::Offset, cause)
+                crate::ExactCurveError::invalid_unattributed(
+                    crate::CurveOperation2::StraightSkeleton,
+                    cause,
+                )
             })
     }
 
@@ -2209,6 +2338,8 @@ impl Contour2 {
         }))
     }
 
+    /// Handle a circular arc closed by its chord. The two source vertices follow the support
+    /// bisectors to their shared terminal contact. Return None for other carrier pairs.
     fn two_edge_line_arc_straight_skeleton(
         &self,
         policy: &CurveContext,
@@ -2390,6 +2521,9 @@ impl Contour2 {
         }))
     }
 
+    /// Validate a cycle of three or more edges containing a circular arc and dispatch by its
+    /// turns and local events. Failed validation and scheduling retain the stage and
+    /// blocker.
     fn shape_preserving_arc_straight_skeleton(
         &self,
         policy: &CurveContext,
@@ -2622,6 +2756,8 @@ impl Contour2 {
     }
 }
 
+/// Package a completed graph with its event counts, or expose the failed stage and available
+/// counts without publishing a partial graph.
 fn general_shape_preserving_straight_skeleton_evidence(
     supports: &[ShapePreservingSupport2],
     source_points: &[Point2],
@@ -2663,14 +2799,18 @@ impl CurvePath2 {
     /// Construct a straight skeleton through the native family dispatcher.
     ///
     /// Line and circular-arc carriers preserve their exact source geometry.
-    /// Higher-order families enter only through certified line-image or
-    /// circular-conic reductions; every other instance returns a typed
-    /// capability blocker with its curve index. No flattening or tolerance
-    /// substitution is performed.
+    /// A higher-order line image must trace its chord continuously in one
+    /// direction. Retracing yields a self-contact blocker and a jump between
+    /// adjacent spans is a disconnected-path error. Supported circular-conic
+    /// reductions retain the selected arc. Failure to establish a required
+    /// reduction yields a blocker identifying the input curve.
     pub fn straight_skeleton(&self) -> crate::ExactCurveResult<StraightSkeletonResult2> {
         self.straight_skeleton_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(crate::CurveOperation2::Offset, cause)
+                crate::ExactCurveError::invalid_unattributed(
+                    crate::CurveOperation2::StraightSkeleton,
+                    cause,
+                )
             })
     }
 
@@ -2682,7 +2822,7 @@ impl CurvePath2 {
         let source_edge_count = self.curves().len();
         let mut segments = Vec::with_capacity(source_edge_count);
         for (curve_index, curve) in self.curves().iter().enumerate() {
-            match curve.geometry() {
+            let segment = match curve.geometry() {
                 None => {
                     return Ok(unsupported_curve_family_evidence(
                         source_edge_count,
@@ -2690,12 +2830,12 @@ impl CurvePath2 {
                         curve.family(),
                     ));
                 }
-                Some(CurveGeometry2::Line(line)) => segments.push(Segment2::Line(line.clone())),
-                Some(CurveGeometry2::CircularArc(arc)) => segments.push(Segment2::Arc(arc.clone())),
+                Some(CurveGeometry2::Line(line)) => Segment2::Line(line.clone()),
+                Some(CurveGeometry2::CircularArc(arc)) => Segment2::Arc(arc.clone()),
                 Some(CurveGeometry2::QuadraticBezier(curve)) => {
                     match curve.fit_exact_line_image_with_policy(policy)? {
                         Classification::Decided(BezierLineImageFitRelation::Fit(fit)) => {
-                            segments.push(Segment2::Line(fit.line().clone()));
+                            Segment2::Line(fit.line().clone())
                         }
                         Classification::Decided(BezierLineImageFitRelation::NotLine) => {
                             return Ok(unsupported_curve_family_evidence(
@@ -2716,7 +2856,7 @@ impl CurvePath2 {
                 Some(CurveGeometry2::CubicBezier(curve)) => {
                     match curve.fit_exact_line_image_with_policy(policy)? {
                         Classification::Decided(BezierLineImageFitRelation::Fit(fit)) => {
-                            segments.push(Segment2::Line(fit.line().clone()));
+                            Segment2::Line(fit.line().clone())
                         }
                         Classification::Decided(BezierLineImageFitRelation::NotLine) => {
                             return Ok(unsupported_curve_family_evidence(
@@ -2737,13 +2877,11 @@ impl CurvePath2 {
                 Some(CurveGeometry2::RationalQuadraticBezier(curve)) => {
                     match curve.fit_exact_line_image_with_policy(policy)? {
                         Classification::Decided(BezierLineImageFitRelation::Fit(fit)) => {
-                            segments.push(Segment2::Line(fit.line().clone()));
+                            Segment2::Line(fit.line().clone())
                         }
                         Classification::Decided(BezierLineImageFitRelation::NotLine) => {
                             match rational_quadratic_circular_arc(curve, policy)? {
-                                Classification::Decided(Some(arc)) => {
-                                    segments.push(Segment2::Arc(arc));
-                                }
+                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
                                 Classification::Decided(None) => {
                                     return Ok(unsupported_curve_family_evidence(
                                         source_edge_count,
@@ -2762,9 +2900,7 @@ impl CurvePath2 {
                         }
                         Classification::Uncertain(_) => {
                             match rational_quadratic_circular_arc(curve, policy)? {
-                                Classification::Decided(Some(arc)) => {
-                                    segments.push(Segment2::Arc(arc));
-                                }
+                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
                                 Classification::Decided(None) | Classification::Uncertain(_) => {
                                     return Ok(uncertain_curve_family_evidence(
                                         source_edge_count,
@@ -2779,13 +2915,11 @@ impl CurvePath2 {
                 Some(CurveGeometry2::RationalBezier(curve)) => {
                     match curve.fit_exact_line_image_with_policy(policy)? {
                         Classification::Decided(BezierLineImageFitRelation::Fit(fit)) => {
-                            segments.push(Segment2::Line(fit.line().clone()));
+                            Segment2::Line(fit.line().clone())
                         }
                         Classification::Decided(BezierLineImageFitRelation::NotLine) => {
                             match rational_bezier_circular_arc(curve, policy)? {
-                                Classification::Decided(Some(arc)) => {
-                                    segments.push(Segment2::Arc(arc));
-                                }
+                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
                                 Classification::Decided(None) => {
                                     return Ok(unsupported_curve_family_evidence(
                                         source_edge_count,
@@ -2804,9 +2938,7 @@ impl CurvePath2 {
                         }
                         Classification::Uncertain(_) => {
                             match rational_bezier_circular_arc(curve, policy)? {
-                                Classification::Decided(Some(arc)) => {
-                                    segments.push(Segment2::Arc(arc));
-                                }
+                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
                                 Classification::Decided(None) | Classification::Uncertain(_) => {
                                     return Ok(uncertain_curve_family_evidence(
                                         source_edge_count,
@@ -2826,9 +2958,7 @@ impl CurvePath2 {
                         None,
                         policy,
                     )? {
-                        Classification::Decided(Some(line)) => {
-                            segments.push(Segment2::Line(line));
-                        }
+                        Classification::Decided(Some(line)) => Segment2::Line(line),
                         Classification::Decided(None) => {
                             return Ok(unsupported_curve_family_evidence(
                                 source_edge_count,
@@ -2858,14 +2988,10 @@ impl CurvePath2 {
                         Classification::Decided(None)
                     };
                     match line_image {
-                        Classification::Decided(Some(line)) => {
-                            segments.push(Segment2::Line(line));
-                        }
+                        Classification::Decided(Some(line)) => Segment2::Line(line),
                         Classification::Decided(None) => {
                             match nurbs_single_span_circular_arc(spline, policy)? {
-                                Classification::Decided(Some(arc)) => {
-                                    segments.push(Segment2::Arc(arc));
-                                }
+                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
                                 Classification::Decided(None) => {
                                     return Ok(unsupported_curve_family_evidence(
                                         source_edge_count,
@@ -2884,9 +3010,7 @@ impl CurvePath2 {
                         }
                         Classification::Uncertain(_) => {
                             match nurbs_single_span_circular_arc(spline, policy)? {
-                                Classification::Decided(Some(arc)) => {
-                                    segments.push(Segment2::Arc(arc));
-                                }
+                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
                                 Classification::Decided(None) | Classification::Uncertain(_) => {
                                     return Ok(uncertain_curve_family_evidence(
                                         source_edge_count,
@@ -2898,12 +3022,36 @@ impl CurvePath2 {
                         }
                     }
                 }
+            };
+            if let Segment2::Line(line) = &segment
+                && curve.family() != CurveFamily2::Line
+            {
+                match curve.fitted_line_has_simple_traversal(line, policy)? {
+                    Classification::Decided(true) => {}
+                    Classification::Decided(false) => {
+                        return Ok(blocked_shape_preserving_evidence(
+                            source_edge_count,
+                            StraightSkeletonStage2::InputValidation,
+                            StraightSkeletonBlocker2::SelfContact,
+                        ));
+                    }
+                    Classification::Uncertain(_) => {
+                        return Ok(uncertain_curve_family_evidence(
+                            source_edge_count,
+                            curve_index,
+                            curve.family(),
+                        ));
+                    }
+                }
             }
+            segments.push(segment);
         }
         Contour2::try_new(segments)?.straight_skeleton_with_policy(policy)
     }
 }
 
+/// Try circular-conic recovery on a NURBS with exactly one extracted Bézier span.
+/// Multiple spans give no single-span certificate. Failed decomposition retains its cause.
 fn nurbs_single_span_circular_arc(
     curve: &crate::NurbsCurve2,
     policy: &CurveContext,
@@ -2924,6 +3072,9 @@ fn nurbs_single_span_circular_arc(
     rational_bezier_circular_arc(span.curve(), policy)
 }
 
+/// Test the affine control hull against the closed endpoint segment. Rational controls
+/// require weights of one nonzero sign. This geometric screen alone permits retracing
+/// and gaps at full-multiplicity knots.
 fn control_net_line_image(
     start: &Point2,
     end: &Point2,
@@ -2952,7 +3103,8 @@ fn control_net_line_image(
     }
     let line = match crate::LineSeg2::try_new(start.clone(), end.clone()) {
         Ok(line) => line,
-        Err(_) => return Ok(Classification::Decided(None)),
+        Err(crate::CurveError::ZeroLengthLine) => return Ok(Classification::Decided(None)),
+        Err(cause) => return Err(cause),
     };
     for control in controls {
         match line.contains_point_with_policy(control, policy) {
@@ -2964,6 +3116,7 @@ fn control_net_line_image(
     Ok(Classification::Decided(Some(line)))
 }
 
+/// Record which path element lacked a supported reduction during input validation.
 fn unsupported_curve_family_evidence(
     source_edge_count: usize,
     curve_index: usize,
@@ -2979,6 +3132,7 @@ fn unsupported_curve_family_evidence(
     )
 }
 
+/// Record a path element whose required line or circle reduction could not be decided.
 fn uncertain_curve_family_evidence(
     source_edge_count: usize,
     curve_index: usize,
@@ -2994,6 +3148,8 @@ fn uncertain_curve_family_evidence(
     )
 }
 
+/// Construct blocker evidence with the supplied stage and input count, zero event
+/// counters and no completed graph.
 fn blocked_shape_preserving_evidence(
     source_edge_count: usize,
     stage: StraightSkeletonStage2,
@@ -3011,6 +3167,8 @@ fn blocked_shape_preserving_evidence(
     }
 }
 
+/// Order recorded times under the policy, combine multiplicities at equal times and
+/// count groups of multiplicity greater than one. Unordered times block the summary.
 fn summarize_shape_preserving_event_times(
     mut events: Vec<(Real, usize)>,
     policy: &CurveContext,
@@ -3050,6 +3208,8 @@ fn summarize_shape_preserving_event_times(
     Ok((event_count, simultaneous_event_count))
 }
 
+/// Seed one cyclic support record per source edge and a time-zero node per vertex. Complete
+/// all descendant cycles before reporting the graph and grouped event counts.
 fn build_general_shape_preserving_straight_skeleton(
     supports: &[ShapePreservingSupport2],
     source_points: &[Point2],
@@ -3141,14 +3301,22 @@ fn build_general_shape_preserving_straight_skeleton(
     )))
 }
 
+/// Local bubble and subsequent disk collapse for the single-arc reduction.
 #[derive(Clone, Debug)]
 struct CertifiedBubbleReduction2 {
+    /// Original arc with a reflex vertex at each endpoint.
     source_edge: usize,
+    /// Time the two tracked arc endpoints meet.
     time: Real,
+    /// Exact meeting point of the bubble event.
     point: Point2,
+    /// Time the separated circular support reaches zero radius.
     collapse_time: Real,
 }
 
+/// Recognize a single shrinking arc between two reflex vertices with a strictly convex
+/// sequence of remaining lines. Check competing splices, tangencies and tracked
+/// vertex contacts before handing the bubble to the specialized graph builder.
 fn certified_single_bubble_reduction(
     contour: &Contour2,
     supports: &[ShapePreservingSupport2],
@@ -3389,6 +3557,7 @@ fn certified_single_bubble_reduction(
     })))
 }
 
+/// Return an unnormalized tangent in traversal direction at the initial endpoint.
 fn segment_start_tangent(segment: &Segment2) -> (Real, Real) {
     match segment {
         Segment2::Line(line) => line.delta(),
@@ -3396,6 +3565,7 @@ fn segment_start_tangent(segment: &Segment2) -> (Real, Real) {
     }
 }
 
+/// Return an unnormalized tangent in traversal direction at the final endpoint.
 fn segment_end_tangent(segment: &Segment2) -> (Real, Real) {
     match segment {
         Segment2::Line(line) => line.delta(),
@@ -3403,6 +3573,7 @@ fn segment_end_tangent(segment: &Segment2) -> (Real, Real) {
     }
 }
 
+/// Rotate the radius by a quarter turn in the directed arc’s traversal sense.
 fn arc_tangent(point: &Point2, center: &Point2, clockwise: bool) -> (Real, Real) {
     let (radial_x, radial_y) = point.delta_from(center);
     if clockwise {
@@ -3412,6 +3583,8 @@ fn arc_tangent(point: &Point2, center: &Point2, clockwise: bool) -> (Real, Real)
     }
 }
 
+/// Evolve a convex mixed-support cycle, starting its pair trajectories at the source
+/// vertices. Record collapses and terminal contacts with their exact times.
 fn build_convex_shape_preserving_straight_skeleton(
     supports: &[ShapePreservingSupport2],
     source_points: &[Point2],
@@ -3799,6 +3972,8 @@ fn build_convex_shape_preserving_straight_skeleton(
     )))
 }
 
+/// Reuse the old start node for a surviving pair. A newly adjacent pair inherits the common
+/// event node of the removed supports between its two members.
 fn propagated_pair_start_node(
     active: &[usize],
     pair: (usize, usize),
@@ -3829,6 +4004,8 @@ fn propagated_pair_start_node(
     bridge_node.ok_or(StraightSkeletonBlocker2::UncertainWavefrontRelation)
 }
 
+/// Connect distinct nodes along the original support pair’s trajectory. Duplicate endpoint
+/// pairs with the same bisector identity add no second arc.
 #[allow(clippy::too_many_arguments)]
 fn add_shape_preserving_arc(
     arcs: &mut Vec<StraightSkeletonArc2>,
@@ -3881,6 +4058,8 @@ fn add_shape_preserving_arc(
     Ok(Ok(()))
 }
 
+/// Derive a bisector from the start node and its two active supports. Preserve the ancestry
+/// of generated supports in the arc kind and suppress duplicate incidences.
 #[allow(clippy::too_many_arguments)]
 fn add_recorded_shape_preserving_arc(
     arcs: &mut Vec<StraightSkeletonArc2>,
@@ -3947,6 +4126,8 @@ fn add_recorded_shape_preserving_arc(
     Ok(Ok(()))
 }
 
+/// Terminate the tracked pair at the splice node and insert its generated circular support.
+/// Return the node and support record indices for further evolution.
 #[allow(clippy::too_many_arguments)]
 fn materialize_recorded_splice_topology_transition_with_kind(
     nodes: &mut Vec<StraightSkeletonNode2>,
@@ -3996,6 +4177,8 @@ fn materialize_recorded_splice_topology_transition_with_kind(
     Ok(Ok((event_node, generated)))
 }
 
+/// Identify a splice of an original vertex by its source indices. For a later wavefront
+/// vertex preserve both parent support histories when materializing the transition.
 #[allow(clippy::too_many_arguments)]
 fn materialize_recorded_splice_topology_transition(
     nodes: &mut Vec<StraightSkeletonNode2>,
@@ -4047,6 +4230,7 @@ fn materialize_recorded_splice_topology_transition(
     )
 }
 
+/// Apply an initial splice prediction using its original vertex and source-edge indices.
 #[allow(clippy::too_many_arguments)]
 fn materialize_splice_topology_transition(
     nodes: &mut Vec<StraightSkeletonNode2>,
@@ -4079,6 +4263,8 @@ fn materialize_splice_topology_transition(
     )
 }
 
+/// Copy supports from start through end inclusive, wrapping across the seam. Both arguments
+/// must index the same nonempty cycle.
 fn cyclic_support_range(supports: &[usize], start: usize, end: usize) -> Vec<usize> {
     let mut range = vec![supports[start]];
     let mut cursor = start;
@@ -4089,6 +4275,8 @@ fn cyclic_support_range(supports: &[usize], start: usize, end: usize) -> Vec<usi
     range
 }
 
+/// Seed the new adjacency at the contact node and copy the surviving pair starts and branch
+/// selectors into a child cycle. Missing inherited incidence blocks reconstruction.
 fn shape_preserving_cycle_after_global_contact(
     supports: Vec<usize>,
     old_pair_start: &BTreeMap<(usize, usize), usize>,
@@ -4131,6 +4319,8 @@ fn shape_preserving_cycle_after_global_contact(
     })
 }
 
+/// Translate an initial split prediction from source-edge identities to active support
+/// records before dividing the cycle.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
 fn materialize_shape_preserving_split_transition(
@@ -4180,6 +4370,8 @@ fn materialize_shape_preserving_split_transition(
     )
 }
 
+/// End the incident pair’s trajectory at the split node and produce two child cycles. Both
+/// retain the hit support, with the new adjacencies starting at the contact.
 #[allow(clippy::too_many_arguments)]
 fn materialize_recorded_shape_preserving_split_transition(
     nodes: &mut Vec<StraightSkeletonNode2>,
@@ -4292,6 +4484,8 @@ fn materialize_recorded_shape_preserving_split_transition(
     Ok(Ok((event_node, [first, second])))
 }
 
+/// Resolve the two original support identities of an initial squeeze before creating its
+/// child cycles.
 #[cfg_attr(not(test), allow(dead_code))]
 fn materialize_shape_preserving_squeeze_transition(
     nodes: &mut Vec<StraightSkeletonNode2>,
@@ -4334,6 +4528,8 @@ fn materialize_shape_preserving_squeeze_transition(
     )
 }
 
+/// Evaluate an adjacent tracked vertex at the squeeze time and use its signed side to select
+/// the departing child branch. A zero side leaves the event degenerate.
 #[allow(clippy::too_many_arguments)]
 fn recorded_squeeze_child_branch_hint(
     support_records: &[ShapePreservingSupportRecord2],
@@ -4377,6 +4573,8 @@ fn recorded_squeeze_child_branch_hint(
     })
 }
 
+/// Split a cycle at contact between two nonadjacent supports. Retain their common event node
+/// and a separately selected outgoing branch on each child.
 fn materialize_recorded_shape_preserving_squeeze_transition(
     nodes: &mut Vec<StraightSkeletonNode2>,
     support_records: &[ShapePreservingSupportRecord2],
@@ -4474,6 +4672,9 @@ fn materialize_recorded_shape_preserving_squeeze_transition(
     Ok(Ok((event_node, [first, second])))
 }
 
+/// Check each moved circle’s signed radius at the candidate time. An authored circle retains
+/// its original sign. A splice circle uses the outgoing sign determined by the cycle
+/// orientation.
 fn recorded_three_support_candidate_is_live(
     supports: &[&ShapePreservingSupportRecord2],
     orientation: RealSign,
@@ -4508,6 +4709,8 @@ fn recorded_three_support_candidate_is_live(
     Ok(true)
 }
 
+/// Select the first future three-support intersection with live recorded circles and
+/// matching branches for all supplied endpoint trajectories.
 fn tracked_recorded_three_support_event(
     supports: [&ShapePreservingSupportRecord2; 3],
     pair_starts: &[(&Point2, &Real, Option<RealSign>)],
@@ -4563,6 +4766,9 @@ fn tracked_recorded_three_support_event(
     Ok(Ok(None))
 }
 
+/// Solve for the meeting of the two tracked ends of an edge. For an original shrinking
+/// circle also test both endpoints at the zero-radius apex and select the earlier valid
+/// event.
 #[cfg_attr(not(test), allow(dead_code))]
 fn shape_preserving_edge_event_candidate(
     active: &ActiveShapePreservingCycle2,
@@ -4682,6 +4888,8 @@ fn shape_preserving_edge_event_candidate(
     Ok(Ok(Some(selected)))
 }
 
+/// For a three-support cycle, test the three endpoint branches at each live common
+/// intersection. Return the first group of edges with both endpoints at that point.
 #[cfg_attr(not(test), allow(dead_code))]
 fn shape_preserving_three_edge_terminal_candidates(
     active: &ActiveShapePreservingCycle2,
@@ -4753,6 +4961,8 @@ fn shape_preserving_three_edge_terminal_candidates(
     Ok(Ok(Vec::new()))
 }
 
+/// Record the collapsed support at its event point and time. Reuse a compatible node and add
+/// its index to the current event group once.
 fn recorded_support_event_node(
     nodes: &mut Vec<StraightSkeletonNode2>,
     event_nodes: &mut Vec<usize>,
@@ -4779,6 +4989,8 @@ fn recorded_support_event_node(
     Ok(index)
 }
 
+/// Resolve adjacent coincident line portions after a collapse. Emit terminal ridges for the
+/// overlap and move surviving pair starts and branch hints to the transition nodes.
 #[allow(clippy::too_many_arguments)]
 fn trim_shape_preserving_coincident_line_overlaps(
     nodes: &mut Vec<StraightSkeletonNode2>,
@@ -5020,6 +5232,9 @@ fn trim_shape_preserving_coincident_line_overlaps(
     Ok(Ok(trimmed))
 }
 
+/// Record tied edge collapses, close their incident trajectories and propagate pair starts
+/// across the removed supports. Trim newly coincident line portions before returning the
+/// advance.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
 fn apply_shape_preserving_edge_collapses(
@@ -5140,6 +5355,8 @@ fn apply_shape_preserving_edge_collapses(
     }))
 }
 
+/// Collect the earliest group of tied edge candidates. A source circle reaching its apex
+/// before or at that time must have a corresponding collapse event.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
 fn next_shape_preserving_edge_collapses(
@@ -5266,6 +5483,8 @@ fn next_shape_preserving_edge_collapses(
     Ok(Ok(collapsing))
 }
 
+/// Select the earliest edge-collapse group and apply it to the supplied cycle and graph
+/// buffers.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
 fn advance_shape_preserving_cycle_to_next_edge_event(
@@ -5299,15 +5518,22 @@ fn advance_shape_preserving_cycle_to_next_edge_event(
     )
 }
 
+/// Edge collapse identified by support records across changes in cycle indices.
 #[derive(Clone, Debug)]
 struct StableShapePreservingEdgeEvent2 {
+    /// Predecessor in the cycle that certified the event.
     previous_support: usize,
+    /// Support removed by this collapse.
     collapsed_support: usize,
+    /// Successor in the cycle that certified the event.
     next_support: usize,
+    /// Common absolute event time.
     time: Real,
+    /// Meeting point of the collapsing edge endpoints.
     point: Point2,
 }
 
+/// Locate exactly one matching cycle. Ambiguous and absent matches both prevent relocation.
 fn unique_shape_preserving_cycle(
     cycles: &[ActiveShapePreservingCycle2],
     predicate: impl Fn(&ActiveShapePreservingCycle2) -> bool,
@@ -5325,6 +5551,7 @@ fn unique_shape_preserving_cycle(
     found
 }
 
+/// Locate the right support if its cyclic predecessor is the specified left support.
 fn cyclic_pair_position(
     cycle: &ActiveShapePreservingCycle2,
     left: usize,
@@ -5338,6 +5565,9 @@ fn cyclic_pair_position(
     (cycle.supports[left_position] == left).then_some(right_position)
 }
 
+/// Resolve simultaneous topology events in stable support order, then relocate tied edge
+/// collapses into their resulting cycles. Conflicting shared events or ambiguous relocation
+/// block the step.
 #[allow(clippy::too_many_arguments)]
 fn apply_independent_shape_preserving_events(
     nodes: &mut Vec<StraightSkeletonNode2>,
@@ -5531,6 +5761,8 @@ fn apply_independent_shape_preserving_events(
     Ok(Ok(active_cycles))
 }
 
+/// Evolve each component from its start time, testing global contacts against a tentative
+/// edge advance. Process child cycles and collect event times and the last terminal time.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
 fn complete_shape_preserving_edge_cycles(
@@ -5812,6 +6044,24 @@ fn complete_shape_preserving_edge_cycles(
     }))
 }
 
+/// Classify the squared center separation before taking the square root needed
+/// by circle tangency formulas. Concentric supports have no distinguished line
+/// of centers. An undecided separation leaves this geometric question open.
+fn distinct_center_distance(
+    dx: &Real,
+    dy: &Real,
+    policy: &CurveContext,
+) -> CurveResult<Result<Real, StraightSkeletonBlocker2>> {
+    let squared = dx * dx + dy * dy;
+    match is_zero(&squared, policy) {
+        Some(false) => Ok(Ok(squared.sqrt()?)),
+        Some(true) => Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents)),
+        None => Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
+    }
+}
+
+/// Find a strictly future terminal tangency for a line and circle or two circles. Check the
+/// incident circle lifetimes. Two lines supply no isolated event here.
 fn shape_preserving_pair_terminal_event(
     first_index: usize,
     second_index: usize,
@@ -5882,14 +6132,10 @@ fn shape_preserving_pair_terminal_event(
             },
         ) => {
             let (center_dx, center_dy) = second_center.delta_from(first_center);
-            let center_distance = (&center_dx * &center_dx + &center_dy * &center_dy).sqrt()?;
-            match real_sign(&center_distance, policy) {
-                Some(RealSign::Positive) => {}
-                Some(RealSign::Negative | RealSign::Zero) => {
-                    return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
-                }
-                None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
-            }
+            let center_distance = match distinct_center_distance(&center_dx, &center_dy, policy)? {
+                Ok(distance) => distance,
+                Err(blocker) => return Ok(Err(blocker)),
+            };
             let first_radius = &orientation_scalar * first_radius;
             let second_radius = &orientation_scalar * second_radius;
             let time = ((&first_radius + second_radius - &center_distance) / Real::from(2_i8))?;
@@ -5930,6 +6176,8 @@ fn shape_preserving_pair_terminal_event(
     Ok(Ok(Some((time, point))))
 }
 
+/// Enumerate isolated future tangencies for a line and circle or two circles, filtering by
+/// the circular lifetimes and ordering candidates by time.
 fn support_pair_future_tangencies(
     first: &ShapePreservingSupport2,
     second: &ShapePreservingSupport2,
@@ -6039,10 +6287,10 @@ fn support_pair_future_tangencies(
             let first_velocity = -(&first_sign_scalar * &orientation_scalar);
             let second_velocity = -(&second_sign_scalar * &orientation_scalar);
             let (center_dx, center_dy) = second_center.delta_from(first_center);
-            let distance = (&center_dx * &center_dx + &center_dy * &center_dy).sqrt()?;
-            if real_sign(&distance, policy) != Some(RealSign::Positive) {
-                return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
-            }
+            let distance = match distinct_center_distance(&center_dx, &center_dy, policy)? {
+                Ok(distance) => distance,
+                Err(blocker) => return Ok(Err(blocker)),
+            };
             let equations = [
                 (
                     &distance - &first_origin - &second_origin,
@@ -6114,6 +6362,8 @@ fn support_pair_future_tangencies(
     Ok(Ok(candidates))
 }
 
+/// Require a strictly future candidate before each circular collapse still ahead
+/// of the current time. Any undecided time ordering blocks the event.
 fn tangency_time_is_live(
     time: &Real,
     current_time: &Real,
@@ -6145,6 +6395,8 @@ fn tangency_time_is_live(
     Ok(Ok(true))
 }
 
+/// Order by increasing event time, retaining source order at ties. An undecided
+/// comparison returns false with a potentially partially ordered slice.
 fn sort_splice_events(events: &mut [StraightSkeletonSpliceEvent2], policy: &CurveContext) -> bool {
     for index in 1..events.len() {
         let mut cursor = index;
@@ -6160,6 +6412,7 @@ fn sort_splice_events(events: &mut [StraightSkeletonSpliceEvent2], policy: &Curv
     true
 }
 
+/// Keep the earliest proved candidate. An undecided comparison leaves the minimum intact.
 fn update_minimum_real(
     minimum: &mut Option<Real>,
     candidate: &Real,
@@ -6177,6 +6430,8 @@ fn update_minimum_real(
     true
 }
 
+/// Stably order global contacts by time. False means some ordering is undecided
+/// and the caller must discard the partial sort.
 fn sort_global_contact_events(
     events: &mut [StraightSkeletonGlobalContactEvent2],
     policy: &CurveContext,
@@ -6195,6 +6450,8 @@ fn sort_global_contact_events(
     true
 }
 
+/// Scan future common intersections in time order and retain the first one on live circular
+/// supports matching the tracked endpoint branches.
 fn tracked_three_support_event(
     supports: &[ShapePreservingSupport2],
     pair_starts: &[(&Point2, &Real)],
@@ -6249,6 +6506,8 @@ fn tracked_three_support_event(
     Ok(Ok(None))
 }
 
+/// Check whether moved circular radii still represent their original branches at the
+/// proposed intersection time.
 fn three_support_candidate_is_live(
     supports: &[ShapePreservingSupport2],
     orientation: RealSign,
@@ -6280,6 +6539,8 @@ fn three_support_candidate_is_live(
     Ok(Ok(true))
 }
 
+/// Require forward time and compare the signed sides of the curved intersection branches. A
+/// proved tangency is a common endpoint. A departing branch at tangency needs a selector.
 fn tracked_support_pair_branch_matches(
     first: &ShapePreservingSupport2,
     second: &ShapePreservingSupport2,
@@ -6334,6 +6595,8 @@ fn tracked_support_pair_branch_matches(
     })
 }
 
+/// Test whether the moved carrier equations certify tangency at the supplied time, for use
+/// when a candidate’s branch sign is unresolved.
 fn support_pair_is_tangent_at_time(
     first: &ShapePreservingSupport2,
     second: &ShapePreservingSupport2,
@@ -6398,6 +6661,8 @@ fn support_pair_is_tangent_at_time(
     is_zero(&residual, policy) == Some(true)
 }
 
+/// Distinguish the two intersection points by signed displacement along the line or by side
+/// of the directed line of centers. A line pair needs no branch coordinate.
 fn support_pair_branch_measure(
     first: &ShapePreservingSupport2,
     second: &ShapePreservingSupport2,
@@ -6434,6 +6699,8 @@ fn support_pair_branch_measure(
     }
 }
 
+/// Intersect the two full moving carriers at a fixed time. Return the isolated points for
+/// subsequent trajectory selection and propagate undecided predicates.
 fn support_pair_points_at_time(
     first: &ShapePreservingSupport2,
     second: &ShapePreservingSupport2,
@@ -6592,6 +6859,8 @@ fn support_pair_points_at_time(
     Ok(Ok(points))
 }
 
+/// Select a unique moved carrier intersection using its previous point, time and optional
+/// branch sign. Multiple selected points block as a degenerate event.
 #[cfg_attr(not(test), allow(dead_code))]
 fn tracked_support_pair_point_at_time(
     first: &ShapePreservingSupport2,
@@ -6632,6 +6901,8 @@ fn tracked_support_pair_point_at_time(
     })
 }
 
+/// Evaluate both endpoint trajectories from their recorded start nodes and branch hints.
+/// Missing adjacency records invalidate the cycle.
 #[cfg_attr(not(test), allow(dead_code))]
 fn active_shape_preserving_edge_endpoints_at_time(
     active: &ActiveShapePreservingCycle2,
@@ -6686,6 +6957,8 @@ fn active_shape_preserving_edge_endpoints_at_time(
     Ok(Ok(Some((start, end))))
 }
 
+/// Check incidence on the moved carrier and membership between its tracked endpoints,
+/// including the endpoints.
 #[cfg_attr(not(test), allow(dead_code))]
 fn active_shape_preserving_edge_contains_point_at_time(
     active: &ActiveShapePreservingCycle2,
@@ -6710,6 +6983,8 @@ fn active_shape_preserving_edge_contains_point_at_time(
     )
 }
 
+/// Test the finite line interval or directed circular sweep at the query time. A caller with
+/// established carrier incidence may omit the support residual.
 #[allow(clippy::too_many_arguments)]
 fn active_shape_preserving_edge_contains_point_at_time_impl(
     active: &ActiveShapePreservingCycle2,
@@ -6837,6 +7112,8 @@ fn active_shape_preserving_edge_contains_point_at_time_impl(
     }
 }
 
+/// Given a point already certified on the carrier, check its finite extent and exclude both
+/// tracked endpoints by exact distance tests.
 fn active_shape_preserving_edge_strictly_contains_point_at_time(
     active: &ActiveShapePreservingCycle2,
     support_records: &[ShapePreservingSupportRecord2],
@@ -6894,6 +7171,8 @@ fn active_shape_preserving_edge_strictly_contains_point_at_time(
     Ok(Ok(true))
 }
 
+/// Return the directed tangent of a moved support. A circular tangent requires a nonzero
+/// radial vector and a decided sign for the moved radius.
 fn shape_preserving_support_tangent_at_point(
     support: &ShapePreservingSupport2,
     point: &Point2,
@@ -6937,6 +7216,8 @@ fn shape_preserving_support_tangent_at_point(
     }
 }
 
+/// Compare the turn of the two moved support tangents to the cycle orientation. Newly
+/// spliced smooth vertices and newborn squeeze vertices start nonreflex.
 fn active_shape_preserving_vertex_is_reflex(
     active: &ActiveShapePreservingCycle2,
     support_records: &[ShapePreservingSupportRecord2],
@@ -7020,6 +7301,8 @@ fn active_shape_preserving_vertex_is_reflex(
     })
 }
 
+/// Find the earliest tied reflex-vertex hits strictly inside nonincident edges in the time
+/// interval ending at the inclusive upper bound.
 #[allow(clippy::too_many_arguments)]
 fn next_shape_preserving_cycle_split_before_or_at(
     active: &ActiveShapePreservingCycle2,
@@ -7130,6 +7413,8 @@ fn next_shape_preserving_cycle_split_before_or_at(
     Ok(Ok(earliest))
 }
 
+/// Collect the earliest tracked reflex-pair tangencies that qualify as splices before or at
+/// the upper time bound.
 #[allow(clippy::too_many_arguments)]
 fn next_shape_preserving_cycle_splice_before_or_at(
     active: &ActiveShapePreservingCycle2,
@@ -7223,6 +7508,8 @@ fn next_shape_preserving_cycle_splice_before_or_at(
     Ok(Ok(earliest))
 }
 
+/// Find the earliest tied tangencies strictly inside both nonadjacent finite edges before or
+/// at the upper time bound.
 fn next_shape_preserving_cycle_squeeze_before_or_at(
     active: &ActiveShapePreservingCycle2,
     support_records: &[ShapePreservingSupportRecord2],
@@ -7319,6 +7606,8 @@ fn next_shape_preserving_cycle_squeeze_before_or_at(
     Ok(Ok(earliest))
 }
 
+/// Filter future common intersections of an incident pair and a target by circular lifetimes
+/// and the selected moving vertex branch.
 fn tracked_vertex_target_events(
     left: &ShapePreservingSupport2,
     right: &ShapePreservingSupport2,
@@ -7360,6 +7649,10 @@ fn tracked_vertex_target_events(
     Ok(Ok(events))
 }
 
+/// Solve three moving line or circle carrier equations for isolated space-time intersections
+/// after the current time. Reduction to linear equations and a scalar quadratic can also
+/// detect inconsistent or nonisolated cases. Branch and finite-edge checks belong to the
+/// caller.
 fn three_support_events(
     supports: &[ShapePreservingSupport2],
     orientation_sign: RealSign,
@@ -7679,6 +7972,8 @@ fn three_support_events(
         .collect()))
 }
 
+/// Subtract two oriented circle-cone equations. The common quadratic spatial and
+/// temporal terms cancel, leaving one linear space-time constraint.
 fn circle_difference_equation(
     first: (&Point2, &Real),
     second: (&Point2, &Real),
@@ -7696,6 +7991,9 @@ fn circle_difference_equation(
     }
 }
 
+/// Solve a scalar quadratic, including linear and constant degeneracies. A double root
+/// is returned once. An identically zero equation blocks as nonisolated. Undecided
+/// coefficient or discriminant signs block the wavefront relation.
 fn quadratic_real_roots(
     quadratic: &Real,
     linear: &Real,
@@ -7743,6 +8041,8 @@ fn quadratic_real_roots(
     }
 }
 
+/// Store linear motion as the segment between the graph nodes. A nonlinear arc keeps
+/// the conic coefficients, family and optional affine time for that finite branch.
 fn arc_geometry_from_trajectory(
     trajectory: StraightSkeletonVertexTrajectory2,
 ) -> StraightSkeletonArcGeometry2 {
@@ -7760,6 +8060,8 @@ fn arc_geometry_from_trajectory(
     }
 }
 
+/// Construct an inward unit normal for a directed source line or a fixed center and
+/// signed radius for an arc. Propagate square-root and division errors.
 fn shape_preserving_support(
     segment: &Segment2,
     orientation: RealSign,
@@ -8084,12 +8386,19 @@ fn circle_cone_time_section(
     }
 }
 
+/// Solution set of one affine coordinate equation for a collision time.
 enum CollisionCoordinate {
+    /// Unique solution before filtering against the current wavefront time.
     Time(Real),
+    /// Both coefficients vanish and every time satisfies the equation.
     Coincident,
+    /// Zero relative velocity with proved nonzero initial separation.
     Never,
+    /// The coefficients could not be classified under the caller's policy.
+    Uncertain,
 }
 
+/// Solve origin + velocity·t = 0, preserving unresolved velocity or separation.
 fn solve_collision_coordinate(
     origin: &Real,
     velocity: &Real,
@@ -8102,12 +8411,14 @@ fn solve_collision_coordinate(
         Some(RealSign::Zero) => match real_sign(origin, policy) {
             Some(RealSign::Zero) => Ok(CollisionCoordinate::Coincident),
             Some(_) => Ok(CollisionCoordinate::Never),
-            None => Ok(CollisionCoordinate::Never),
+            None => Ok(CollisionCoordinate::Uncertain),
         },
-        None => Ok(CollisionCoordinate::Never),
+        None => Ok(CollisionCoordinate::Uncertain),
     }
 }
 
+/// Find an equal space-time point among this group’s event nodes and add the collapsed
+/// source index once. Create a new edge-event node when no match is established.
 fn event_node(
     nodes: &mut Vec<StraightSkeletonNode2>,
     event_nodes: &mut Vec<usize>,
@@ -8142,6 +8453,8 @@ fn event_node(
     index
 }
 
+/// Record a linear arc between different nodes unless the unordered node pair already
+/// has an arc with the same construction provenance.
 fn add_arc(
     arcs: &mut Vec<StraightSkeletonArc2>,
     start_node: usize,
@@ -8166,5 +8479,6 @@ fn add_arc(
     }
 }
 
+/// Event-order, branch-selection and graph regression fixtures.
 #[cfg(test)]
 mod tests;

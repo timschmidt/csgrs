@@ -952,6 +952,9 @@ pub(super) fn general_split_candidate(
     let time = match solve_collision_coordinate(&origin, &velocity, policy)? {
         CollisionCoordinate::Time(time) => time,
         CollisionCoordinate::Coincident | CollisionCoordinate::Never => return Ok(Ok(None)),
+        CollisionCoordinate::Uncertain => {
+            return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
+        }
     };
     match compare_reals(&time, current_time, policy) {
         Some(Ordering::Greater) => {}
@@ -988,9 +991,10 @@ pub(super) fn general_split_candidate(
     }
 }
 
-/// Solve one coordinate for the meeting time, falling back to the second for coincident first
-/// coordinates. Require both residuals to vanish and a strictly future time. Entirely coincident
-/// paths have no isolated collision candidate.
+/// Find an isolated future meeting of two affine trajectories. Either coordinate
+/// can exclude contact or determine the time. A time obtained from one coordinate
+/// must satisfy the other. Two coincident coordinates give no isolated event,
+/// and unresolved equality blocks scheduling when neither coordinate excludes it.
 pub(super) fn vertex_collision_candidate(
     supports: &[MovingSupport2],
     cycle: &ActiveWavefrontCycle2,
@@ -1020,25 +1024,40 @@ pub(super) fn vertex_collision_candidate(
     let delta_origin_y = &first.origin_y - &second.origin_y;
     let delta_velocity_x = &first.velocity_x - &second.velocity_x;
     let delta_velocity_y = &first.velocity_y - &second.velocity_y;
-    let time = match solve_collision_coordinate(&delta_origin_x, &delta_velocity_x, policy)? {
-        CollisionCoordinate::Time(time) => time,
-        CollisionCoordinate::Coincident => {
+    let x = solve_collision_coordinate(&delta_origin_x, &delta_velocity_x, policy)?;
+    let (time, residual) = match x {
+        CollisionCoordinate::Never => return Ok(Ok(None)),
+        CollisionCoordinate::Time(time) => {
+            let residual = &delta_origin_y + &delta_velocity_y * &time;
+            (time, Some(residual))
+        }
+        CollisionCoordinate::Coincident | CollisionCoordinate::Uncertain => {
             match solve_collision_coordinate(&delta_origin_y, &delta_velocity_y, policy)? {
-                CollisionCoordinate::Time(time) => time,
-                CollisionCoordinate::Coincident | CollisionCoordinate::Never => {
+                CollisionCoordinate::Never => return Ok(Ok(None)),
+                CollisionCoordinate::Time(time) => {
+                    let residual = matches!(x, CollisionCoordinate::Uncertain)
+                        .then(|| &delta_origin_x + &delta_velocity_x * &time);
+                    (time, residual)
+                }
+                CollisionCoordinate::Coincident if matches!(x, CollisionCoordinate::Coincident) => {
                     return Ok(Ok(None));
                 }
+                _ => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
             }
         }
-        CollisionCoordinate::Never => return Ok(Ok(None)),
     };
-    let residual_x = &delta_origin_x + &delta_velocity_x * &time;
-    let residual_y = &delta_origin_y + &delta_velocity_y * &time;
-    for residual in [&residual_x, &residual_y] {
-        match real_sign(residual, policy) {
+    if let Some(residual) = residual {
+        match real_sign(&residual, policy) {
             Some(RealSign::Zero) => {}
             Some(RealSign::Positive | RealSign::Negative) => return Ok(Ok(None)),
-            None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
+            None => {
+                // A coordinate that can coincide only in the past or at the
+                // current time rules out a future meeting independently.
+                return Ok(match compare_reals(&time, current_time, policy) {
+                    Some(Ordering::Less | Ordering::Equal) => Ok(None),
+                    _ => Err(StraightSkeletonBlocker2::UncertainWavefrontRelation),
+                });
+            }
         }
     }
     match compare_reals(&time, current_time, policy) {
@@ -2016,6 +2035,9 @@ pub(super) fn edge_event_candidate(
             return Ok(Err(StraightSkeletonBlocker2::NonAdvancingEvent));
         }
         CollisionCoordinate::Never => return Ok(Ok(None)),
+        CollisionCoordinate::Uncertain => {
+            return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
+        }
     };
     match compare_reals(&time, current_time, policy) {
         Some(Ordering::Greater) => Ok(Ok(Some(EdgeEventCandidate2 {
@@ -2033,6 +2055,52 @@ pub(super) fn edge_event_candidate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Parallel vertices of a moving horizontal edge have equal velocities.
+    /// Unknown horizontal separation blocks its collapse decision. An independent
+    /// vertical separation can still rule out a meeting between two vertices.
+    #[test]
+    fn collision_candidates_preserve_unresolved_separation() {
+        let policy = CurveContext::STRICT;
+        let now = Real::zero();
+        let line = |source_edge, nx, ny, constant| MovingSupport2 {
+            source_edge,
+            normal_x: Real::from(nx),
+            normal_y: Real::from(ny),
+            constant,
+        };
+        let mut supports = [
+            line(0, 1, 0, Real::zero()),
+            line(1, 0, 1, Real::zero()),
+            line(2, 1, 0, crate::test_support::terminally_unresolved_zero()),
+            line(3, 0, 1, Real::zero()),
+        ];
+        let cycle = ActiveWavefrontCycle2 {
+            source_edges: (0..4).collect(),
+            vertex_start_nodes: (0..4).collect(),
+        };
+        assert!(matches!(
+            edge_event_candidate(&supports, &cycle.source_edges, 1, &now, &policy).unwrap(),
+            Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)
+        ));
+        assert!(matches!(
+            vertex_collision_candidate(&supports, &cycle, 0, 1, 3, &now, &policy).unwrap(),
+            Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)
+        ));
+        supports[3].constant = Real::one();
+        assert!(matches!(
+            vertex_collision_candidate(&supports, &cycle, 0, 1, 3, &now, &policy).unwrap(),
+            Ok(None)
+        ));
+        // The vertical trajectories t and -t meet only at the current time.
+        // No future vertex collision is possible, whatever the x separation.
+        supports[3].normal_y = -Real::one();
+        supports[3].constant = Real::zero();
+        assert!(matches!(
+            vertex_collision_candidate(&supports, &cycle, 0, 1, 3, &now, &policy).unwrap(),
+            Ok(None)
+        ));
+    }
 
     /// A possible opposing partner leaves terminal collapse undecided. A proved
     /// partner suffices even when another candidate is unresolved, and a support

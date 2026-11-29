@@ -3,10 +3,117 @@
 //! Graph incidence, source provenance, positive event time and interior location are checked
 //! separately. A translated circle also checks the implicit equation and affine time directly.
 use hypercurve::{
-    CircularArc2, Contour2, ContourPointLocation, LineSeg2, Point2, Segment2, StraightSkeleton2,
+    CircularArc2, Contour2, ContourPointLocation, Curve2, CurvePath2, LineSeg2, Point2,
+    RationalBezier2, Segment2, StraightSkeleton2, StraightSkeletonBlocker2,
     StraightSkeletonNodeKind2, StraightSkeletonTrajectoryGeometry2, provisional,
 };
 use hyperreal::{Real, RealSign};
+
+/// Close the tested bottom edge from (0,0) to (4,0) with three ordinary square edges.
+fn square_with_bottom(bottom: Curve2) -> CurvePath2 {
+    let corners = [(4, 0), (4, 4), (0, 4), (0, 0)].map(|(x, y)| Point2::from_values(x, y));
+    let mut edges = vec![bottom];
+    edges.extend(
+        corners
+            .windows(2)
+            .map(|p| Curve2::from(LineSeg2::try_new(p[0].clone(), p[1].clone()).unwrap())),
+    );
+    CurvePath2::try_new(edges).unwrap()
+}
+
+/// Piecewise-linear splines go from 0 to 3, back to 1, then to 4. The
+/// weighted cubic also reverses: its x values at 1/3 and 2/3 are 388/153
+/// and 224/153. Their endpoint segment alone would give an ordinary square.
+#[test]
+fn line_image_skeleton_preserves_traversal() {
+    let points = |xs: [i32; 4]| xs.map(|x| Point2::from_values(x, 0)).to_vec();
+    let knots = [0, 0, 1, 2, 3, 3].map(Real::from).to_vec();
+    let cubic =
+        RationalBezier2::try_new(points([0, 4, 0, 4]), [1, 8, 8, 1].map(Real::from).to_vec())
+            .unwrap();
+    assert!(matches!(
+        cubic.fit_exact_line_image().unwrap(),
+        hypercurve::BezierLineImageFitRelation::Fit(_)
+    ));
+    for (thirds, numerator) in [(1, 388), (2, 224)] {
+        let point = cubic
+            .point_at(&(Real::from(thirds) / Real::from(3)).unwrap())
+            .unwrap();
+        assert_eq!(
+            point.x(),
+            &(Real::from(numerator) / Real::from(153)).unwrap()
+        );
+    }
+    for bottom in [
+        Curve2::try_polynomial_bspline(1, points([0, 3, 1, 4]), knots.clone()).unwrap(),
+        Curve2::try_nurbs(1, points([0, 3, 1, 4]), vec![Real::one(); 4], knots).unwrap(),
+        Curve2::from(cubic),
+    ] {
+        let path = square_with_bottom(bottom);
+        let result = path.straight_skeleton().unwrap();
+        assert_eq!(
+            result.blocker(),
+            Some(&StraightSkeletonBlocker2::SelfContact)
+        );
+        assert!(result.skeleton().is_none());
+        assert_eq!(
+            path.reversed().unwrap().straight_skeleton().unwrap(),
+            result
+        );
+        assert_eq!(
+            provisional(|| path.straight_skeleton())
+                .certified()
+                .unwrap()
+                .unwrap(),
+            result
+        );
+    }
+
+    // With all weights one, the same cubic has derivative 12(1 − 2t)².
+    let bottom = RationalBezier2::try_new(points([0, 4, 0, 4]), vec![Real::one(); 4]).unwrap();
+    let expected = square_with_bottom(Curve2::from(
+        LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(4, 0)).unwrap(),
+    ));
+    assert_eq!(
+        square_with_bottom(bottom.into())
+            .straight_skeleton()
+            .unwrap(),
+        expected.straight_skeleton().unwrap()
+    );
+}
+
+/// A full-multiplicity knot may separate two closed spans. A gap from 1
+/// to 3 on the fitted chord makes the source unsuitable as one contour edge.
+#[test]
+fn line_image_skeleton_checks_both_sides_of_a_knot() {
+    for (middle, connected) in [(3, false), (1, true)] {
+        let controls = [0, 1, middle, 4]
+            .map(|x| Point2::from_values(x, 0))
+            .to_vec();
+        let knots = [0, 0, 1, 1, 2, 2].map(Real::from).to_vec();
+        for bottom in [
+            Curve2::try_nurbs(1, controls.clone(), vec![Real::one(); 4], knots.clone()).unwrap(),
+            Curve2::try_polynomial_bspline(1, controls.clone(), knots.clone()).unwrap(),
+        ] {
+            let result = square_with_bottom(bottom).straight_skeleton();
+            if connected {
+                assert!(result.unwrap().skeleton().is_some());
+            } else {
+                assert!(
+                    matches!(
+                        result,
+                        Err(hypercurve::ExactCurveError::Invalid {
+                            operation: hypercurve::CurveOperation2::StraightSkeleton,
+                            cause: hypercurve::CurveError::DisconnectedCurvePath,
+                            ..
+                        })
+                    ),
+                    "{result:?}"
+                );
+            }
+        }
+    }
+}
 
 /// A smooth join between two arcs on the same circle follows its original radius.
 /// Check the implicit line away from the origin and its unit-speed inward time.
