@@ -4,6 +4,10 @@
 
 Initial release.
 
+- Projection replay checks that a supplied point classification applies to
+  the candidate and claimed metric. The report includes replay evidence.
+  Self-consistency checks also verify the stored squared displacement.
+
 - Cell interval reports preserve the weakest certainty and furthest successful
   predicate stage used to select their bounds, including affine cell replay.
   An undecided inverse-cell comparison keeps its refinement request.

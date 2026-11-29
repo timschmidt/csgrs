@@ -1,5 +1,20 @@
 # Migrations
 
+## HyperSDF projection replay report binding (2026-11-29)
+
+Exhaustive matches on `SdfProjectionReplayStatus` need an
+`InconsistentReport` arm. A supplied classification with a different
+point, contradictory classification fields or a different metric receives
+that status. Undecided point equality and approximate signs produce
+`Unknown`. To admit a projection on the zero level, check
+`BoundaryCertified`.
+
+`SdfProjectionReplayReport` has a new `evidence` field covering its replay
+status. Struct literal constructors must supply it. Use
+`Sdf::replay_projection_proposal` to classify against a retained source.
+The lower-level `from_candidate_report` accepts a trusted classification
+from the intended field and checks that it applies to this candidate.
+
 ## HyperSDF enclosure and differential evidence (2026-11-29)
 
 Consumers of interval, cell and Lipschitz reports can now see `Refined`

@@ -31129,6 +31129,33 @@ for each internal branch. End-to-end point-scalar and differential
 provenance for those successful constructions remains a separate review
 obligation.
 
+## HyperSDF projection replay identity (29 November 2026)
+
+On `bff1612a4`, a supplied boundary report for the origin certified a
+candidate at (1, 0, 0) in the coordinate field f(x, y, z) = x. Changing
+the candidate in an existing report also passed its consistency check.
+The constructor now checks the reported point and metric. The structural
+match in ordinary source replay is sufficient. Independently represented
+coordinates require a strict point equality decision. An unresolved
+identity retains its original refinement need.
+
+Reviewed all of `crates/hypersdf/src/solver.rs`, its retained-field caller
+and the three new projection tests. The tests independently distinguish a
+certified trigonometric zero from a mathematically zero expression whose
+identity is undecided. They also check off-surface rejection, a changed
+displacement, a different metric and qualified point evidence. Replay
+establishes zero-level membership. The external constructor still requires
+a trusted classification from the intended field. Distance minimality
+and uniqueness require additional evidence beyond membership.
+
+Nightly private Rustdoc documented 27/27 indexed solver items. The expanded
+all-feature harnesses contained three projection tests, seven interval
+evidence tests and two dispatch tests. The final HyperSDF suites passed
+143 default-feature and 208 all-feature tests. Both warnings-denied private
+documentation builds, all-feature all-target Clippy, both downstream
+csgrs SDF targets (19 tests), the separate fuzz manifest check, workspace
+formatting and staged whitespace passed under the session waiver.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

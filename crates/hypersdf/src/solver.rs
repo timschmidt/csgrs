@@ -8,10 +8,16 @@
 //! construction and nonlinear iteration while geometry crates own replayable
 //! evidence.
 
-use hyperlimit::Point3;
+use core::cmp::Ordering;
+use hyperlimit::{Certainty, Escalation, Point3, PredicateOutcome};
 use hyperreal::Real;
 
-use crate::status::{SdfMetricStatus, SdfPointClassificationReport, SdfPointLocation};
+use crate::policy::{CONSTRUCTION_PREDICATE_POLICY, compare_reals_for_construction};
+use crate::primitive::squared_distance3;
+use crate::status::{
+    SdfEvidenceStatus, SdfMetricStatus, SdfPointClassificationReport, SdfPointLocation,
+    merge_certainty, merge_stage,
+};
 
 /// Kind of external proposal being replayed through `hypersdf`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,7 +40,10 @@ pub enum SdfProjectionReplayStatus {
     /// Candidate replayed strictly inside or outside, so it is not accepted as
     /// a zero-level projection.
     RejectedByClassification,
-    /// Candidate classification was unknown under the current exact evidence.
+    /// The supplied classification has inconsistent fields, names another metric
+    /// or was proved to refer to a different point.
+    InconsistentReport,
+    /// Candidate identity or a certified classification could not be established.
     Unknown,
 }
 
@@ -79,61 +88,131 @@ pub struct SdfProjectionReplayReport {
     pub displacement_squared: Real,
     /// Metric claim of the source field.
     pub metric_status: SdfMetricStatus,
+    /// Evidence for the replay status, including the strict comparison that binds
+    /// a supplied report to the candidate. A certified inconsistency describes
+    /// a rejected report. Only `BoundaryCertified` admits zero-level membership.
+    pub evidence: SdfEvidenceStatus,
     /// Acceptance status after replay.
     pub status: SdfProjectionReplayStatus,
 }
 
 impl SdfProjectionReplayReport {
-    /// Build a replay report from a proposal and exact candidate
-    /// classification.
+    /// Bind a supplied field classification to the candidate by exact point
+    /// equality. The caller supplies the classification from the intended field.
+    /// For replay against a retained field, use [`crate::Sdf::replay_projection_proposal`].
+    /// Boundary membership alone gives no closest-point or uniqueness guarantee.
     pub fn from_candidate_report(
         proposal: SdfProjectionProposal,
         candidate_report: SdfPointClassificationReport,
         metric_status: SdfMetricStatus,
     ) -> Self {
         let displacement_squared = squared_distance3(&proposal.query, &proposal.candidate);
-        let status = match candidate_report.location {
-            SdfPointLocation::Boundary if candidate_report.evidence.is_certified() => {
-                SdfProjectionReplayStatus::BoundaryCertified
-            }
-            SdfPointLocation::Boundary => SdfProjectionReplayStatus::Unknown,
-            SdfPointLocation::Inside | SdfPointLocation::Outside => {
-                SdfProjectionReplayStatus::RejectedByClassification
-            }
-            SdfPointLocation::Unknown => SdfProjectionReplayStatus::Unknown,
-        };
+        let (status, evidence) =
+            replay_status(&proposal.candidate, &candidate_report, metric_status);
         Self {
             proposal,
             candidate_report,
             displacement_squared,
             metric_status,
+            evidence,
             status,
         }
     }
 
-    /// Validate replay status against the contained candidate classification.
+    /// Recheck point identity, field qualifications, status and squared
+    /// displacement from the stored inputs. Returns false for contradictory
+    /// inputs or an unproved displacement. The source expression is external.
     pub fn is_self_consistent(&self) -> bool {
-        self.candidate_report.is_self_consistent()
-            && self.status
-                == match self.candidate_report.location {
-                    SdfPointLocation::Boundary if self.candidate_report.evidence.is_certified() => {
-                        SdfProjectionReplayStatus::BoundaryCertified
-                    }
-                    SdfPointLocation::Boundary => SdfProjectionReplayStatus::Unknown,
-                    SdfPointLocation::Inside | SdfPointLocation::Outside => {
-                        SdfProjectionReplayStatus::RejectedByClassification
-                    }
-                    SdfPointLocation::Unknown => SdfProjectionReplayStatus::Unknown,
+        let (status, evidence) = replay_status(
+            &self.proposal.candidate,
+            &self.candidate_report,
+            self.metric_status,
+        );
+        if status == SdfProjectionReplayStatus::InconsistentReport
+            || status != self.status
+            || evidence != self.evidence
+        {
+            return false;
+        }
+        let displacement = squared_distance3(&self.proposal.query, &self.proposal.candidate);
+        displacement == self.displacement_squared
+            || matches!(
+                compare_reals_for_construction(&displacement, &self.displacement_squared),
+                PredicateOutcome::Decided {
+                    value: Ordering::Equal,
+                    ..
                 }
+            )
     }
 }
 
-fn squared_distance3(a: &Point3, b: &Point3) -> Real {
-    let dx = &a.x - &b.x;
-    let dy = &a.y - &b.y;
-    let dz = &a.z - &b.z;
-    let dx2 = &dx * &dx;
-    let dy2 = &dy * &dy;
-    let dz2 = &dz * &dz;
-    &(&dx2 + &dy2) + &dz2
+/// Bind candidate, metric and classification. Structural identity suffices for
+/// the ordinary replay path. Independently represented coordinates use a strict
+/// semantic comparison before classification evidence can qualify the candidate.
+fn replay_status(
+    candidate: &Point3,
+    report: &SdfPointClassificationReport,
+    metric: SdfMetricStatus,
+) -> (SdfProjectionReplayStatus, SdfEvidenceStatus) {
+    let structural = SdfEvidenceStatus::Certified {
+        certainty: Certainty::Exact,
+        stage: Escalation::Structural,
+    };
+    if report.metric_status != metric || !report.is_self_consistent() {
+        return (SdfProjectionReplayStatus::InconsistentReport, structural);
+    }
+    let identity = if *candidate == report.point {
+        PredicateOutcome::decided(true, Certainty::Exact, Escalation::Structural)
+    } else {
+        hyperlimit::point3_equal(candidate, &report.point, CONSTRUCTION_PREDICATE_POLICY)
+    };
+    let (certainty, stage) = match identity {
+        PredicateOutcome::Decided {
+            value: true,
+            certainty,
+            stage,
+        } => (certainty, stage),
+        PredicateOutcome::Decided { value: false, .. } => {
+            return (
+                SdfProjectionReplayStatus::InconsistentReport,
+                SdfEvidenceStatus::from_outcome(&identity),
+            );
+        }
+        PredicateOutcome::Unknown { .. } => {
+            return (
+                SdfProjectionReplayStatus::Unknown,
+                SdfEvidenceStatus::from_outcome(&identity),
+            );
+        }
+    };
+    match report.evidence {
+        SdfEvidenceStatus::Certified {
+            certainty: child,
+            stage: child_stage,
+        } => {
+            let status = match report.location {
+                SdfPointLocation::Boundary => SdfProjectionReplayStatus::BoundaryCertified,
+                SdfPointLocation::Inside | SdfPointLocation::Outside => {
+                    SdfProjectionReplayStatus::RejectedByClassification
+                }
+                SdfPointLocation::Unknown => SdfProjectionReplayStatus::InconsistentReport,
+            };
+            (
+                status,
+                SdfEvidenceStatus::Certified {
+                    certainty: merge_certainty(certainty, child),
+                    stage: merge_stage(stage, child_stage),
+                },
+            )
+        }
+        SdfEvidenceStatus::Approximate { stage: child_stage } => (
+            SdfProjectionReplayStatus::Unknown,
+            SdfEvidenceStatus::Approximate {
+                stage: merge_stage(stage, child_stage),
+            },
+        ),
+        unknown @ SdfEvidenceStatus::Unknown { .. } => {
+            (SdfProjectionReplayStatus::Unknown, unknown)
+        }
+    }
 }
