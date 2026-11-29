@@ -1,5 +1,21 @@
 # Migrations
 
+## Normal-function window and integer beta indices (2026-11-29)
+
+The windowed Hyperreal normal functions require an exact argument in
+`[-10, 10]`. Values just outside that range that round to ±10 in binary64
+now return `Problem::Exhausted`. Both endpoints are included. The same
+check applies to standardized arguments, log tails and the bounds of
+nondegenerate intervals. A stopped nonrational window check returns
+`Problem::Cancelled` and can be retried. Equal interval endpoints still
+give zero mass before window admission.
+
+Positive integer beta formulas accept a final factor or binomial index
+`a + b - 1` equal to `u64::MAX`. For example, `B(u64::MAX, 1)` now returns
+the exact reciprocal. An index exceeding that limit still gives
+`Problem::OutOfRange`. The index bound provides no practical upper bound
+on the size of exact products.
+
 ## Homogeneous evaluation of zero equations (2026-11-29)
 
 `evaluate_bivariate_homogeneous_polynomial` now returns `None` when its

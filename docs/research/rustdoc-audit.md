@@ -30852,12 +30852,54 @@ partials. Targeted Clippy passed with warnings denied in all three crates.
 Workspace formatting, whitespace and the 4,533-path inventory passed.
 The full workflow matrix remains under the owner's session-specific waiver.
 
-## Next work
+## Exact normal-window admission and positive integer beta indices (2026-11-29)
 
-The current all-feature host inventory locates all 56 remaining
-compiler-counted Hyperreal library documentation gaps in
-`crates/hyperreal/src/real/arithmetic/elementary_functions.rs`. Earlier
-logarithm and quantile records cover only portions of that file.
+On `f74c88468`, the standard normal density accepted the rational
+`10 + 2^-80`, whose nearest binary64 value is ten. The CDF also constructed
+a result for a stopped nonrational query. Under P6 and P11 the owning scalar
+layer now compares rational magnitudes exactly. Other representations must
+certify both inequalities in the closed interval `[-10, 10]` or return a
+typed failure. The binary64 seed used for inverse-normal refinement has
+a separate role. The window test does not use that seed.
+
+The new integration target `crates/hyperreal/tests/normal_window.rs` was
+reviewed in full. It exercises both endpoints and distances of 2⁻⁸⁰ and
+π·2⁻⁸⁰ on either side, across five density and tail entry points, plus
+interval admission and a stopped query retried with the same value.
+The two regression tests failed on the starting implementation.
+
+A separate regression in `crates/hyperreal/src/real/tests.rs` exposed
+premature overflow in the integer beta denominator. Its last factor is
+`a + b - 1`; for positive integers the intermediate `a + b` can exceed
+the index range even when the last factor fits. The test checks
+`B(a, 1) = B(1, a) = 1/a` at `a = u64::MAX`, a two-factor denominator
+ending at that same index, and an actual overflow. The two regularized
+beta sums use the same checked degree when they reach the binomial formula.
+The evidence concerns index arithmetic. Products and sums with many terms
+can still be expensive.
+
+Partial review of `crates/hyperreal/src/real/arithmetic/elementary_functions.rs`
+covered the 56 previously undocumented helpers and their callers, including
+rational logarithm normalization, stable exponential tails, Gaussian domain
+checks and moment factors, gamma and beta recurrences, angle recognition,
+primitive-view hints and integer powers. The default and all-feature host
+inventories now count 173/173 documented items in this file. The all-feature
+Hyperreal library count increased from 3,034/3,090 to 3,091/3,091. The
+default library count is 2,785/2,785. The earlier 25-library inventory
+records its own revision. Whole-file semantic review remains open for the
+elementary-function implementation and the unit-test module.
+
+Default builds passed both integration regressions and 24 selected unit
+tests. All-feature builds passed 21 integration tests across five targets
+and 27 selected unit tests. The calculator returned one for the large beta
+reciprocal multiplied by its denominator and reported exhaustion for the
+rational just above ten. Default and all-feature private Rustdoc built with
+warnings denied. The rendered Real API includes both the public density
+window and the private beta index rule. Focused all-feature Clippy and the
+all-feature WASM library check passed. The expanded integration harness
+retains the descriptions on both boundary tests. Workspace formatting passed.
+
+## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
 Consult existing whole-file records before selecting the next batch, and maintain

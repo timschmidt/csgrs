@@ -3483,6 +3483,26 @@ mod tests {
         );
     }
 
+    /// B(a,1) = 1/a still requires just one denominator factor at the largest u64 index.
+    #[test]
+    fn beta_last_factor_fits_at_the_unsigned_limit() {
+        let largest = Real::from(u64::MAX);
+        let one = Real::one();
+        let reciprocal = (Real::one() / &largest).unwrap();
+        for (a, b) in [(&largest, &one), (&one, &largest)] {
+            assert_eq!(Real::beta(a, b), Ok(reciprocal.clone()));
+        }
+        let previous = &largest - &one;
+        assert_eq!(
+            Real::beta(&previous, &Real::from(2)),
+            one / (&previous * &largest)
+        );
+        assert_eq!(
+            Real::beta(&largest, &Real::from(2)),
+            Err(Problem::OutOfRange)
+        );
+    }
+
     #[test]
     fn balanced_gamma_and_beta_products_match_sequential_closed_forms() {
         fn sequential_factorial(n: u64) -> num::BigUint {

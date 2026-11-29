@@ -33,7 +33,7 @@ struct NormalIntervalComponents {
 
 impl Real {
     /// Absolute magnitude ten used for direct normal-function range checks and seed clamping.
-    const NORMAL_MAX_ABS: f64 = 10.0;
+    const NORMAL_MAX_ABS: i32 = 10;
     /// Binary tolerance exponent for normal-domain comparisons, including quantile tail admission.
     const NORMAL_COMPARE_TOLERANCE: Precision = -1000;
     /// Binary exponent of the fixed-point integer used to seed quantile evaluation.
@@ -101,7 +101,8 @@ impl Real {
             crate::trace_dispatch!("real", trace_name, "exact-rational-safe-subwindow");
         }
 
-        let seed = seed.clamp(-Self::NORMAL_MAX_ABS, Self::NORMAL_MAX_ABS);
+        let limit = f64::from(Self::NORMAL_MAX_ABS);
+        let seed = seed.clamp(-limit, limit);
         let seed_scale = 2_f64.powi(-Self::NORMAL_QUANTILE_SEED_PRECISION);
         let seed_int = BigInt::from((seed * seed_scale).round() as i64);
 
@@ -524,6 +525,9 @@ impl Real {
         self.ln()? / constants::scaled_ln(10, 1).unwrap()
     }
 
+    /// Compute the decimal logarithm of a positive rational. Below one, negate the
+    /// logarithm of the reciprocal. Powers of ten yield their integer exponents.
+    /// Other inputs retain the normalized Log10 operand.
     fn log10_rational(r: Rational) -> Result<Real, Problem> {
         match r.cmp_one_structural() {
             std::cmp::Ordering::Less => {
@@ -588,6 +592,9 @@ impl Real {
         self.ln()? / constants::scaled_ln(2, 1).unwrap()
     }
 
+    /// Compute the binary logarithm of an already positive rational. Invert inputs below one
+    /// and negate the result. Exact powers of two give integer exponents and other inputs
+    /// retain a Log2 operand.
     fn log2_rational(r: Rational) -> Result<Real, Problem> {
         match r.cmp_one_structural() {
             std::cmp::Ordering::Less => {
@@ -616,8 +623,9 @@ impl Real {
         })
     }
 
-    // Find Some(m) integral log with respect to this base or else None
-    // n should be positive (not zero) and base should be >= 2
+    /// Recognize n = base^m for a strictly positive exponent m and base at least two. Values
+    /// zero and one and nonpowers yield None. Word-sized inputs use repeated division.
+    /// Larger inputs retain a ladder of squared divisors and require exact remainders.
     fn integer_log(n: &BigUint, base: u32) -> Option<u64> {
         use num::Integer;
         // Large non-powers currently use the complete exact power ladder; any
@@ -695,6 +703,9 @@ impl Real {
         }
     }
 
+    /// Recognize an integral logarithm of a positive rational at the supplied integer base
+    /// (at least two). One gives zero and reciprocals of integral powers give negative
+    /// exponents.
     fn rational_integer_log(r: &Rational, base: u32) -> Option<Rational> {
         match r.cmp_one_structural() {
             std::cmp::Ordering::Less => {
@@ -709,9 +720,8 @@ impl Real {
         }
     }
 
-    // For input y = ln(r) with r positive gives
-    // Some(k ln(s)) where there is a small integer m such that r = s^k.
-    // or None
+    /// Look for an integer power of 10, 2, 3, 5, 6 or 7, in that order, and request the
+    /// shared scaled logarithm. A missing match or unavailable scaled constant yields None.
     fn ln_small(r: &Rational) -> Option<Real> {
         let n = r.integer_magnitude()?;
 
@@ -728,10 +738,8 @@ impl Real {
         None
     }
 
-    // Ensure the resulting Real uses r > 1 for Ln(r)
-    // this is convenient elsewhere and makes commonality more frequent
-    // e.g. use Ln(2) rather than Ln(0.5)
-    // Must be called with r > 0
+    /// Construct ln(r) for a positive rational. One gives zero. Values below one use
+    /// −ln(1/r), allowing reciprocal inputs to share a positive logarithm basis.
     fn ln_rational(r: Rational) -> Result<Real, Problem> {
         match r.cmp_one_structural() {
             std::cmp::Ordering::Less => {
@@ -772,6 +780,9 @@ impl Real {
         }
     }
 
+    /// Retain a rational offset plus a scaled logarithm as an affine logarithm when its
+    /// constructor can certify that form. Handle rational and zero terms directly. Other
+    /// sums fall back to the caller's ordinary addition.
     fn try_add_rational_to_ln_term(term: &Real, offset: Rational) -> Option<Real> {
         // Normalize q + a*ln(b) as a * (q/a + ln(b)) when the inner affine log
         // is positive. If the sign certificate is not cheap, return None and let
@@ -961,6 +972,8 @@ impl Real {
         self.make_computable(Computable::expm1)
     }
 
+    /// Reduce exp(k ln(r)) to the rational power rᵏ for a retained logarithm with integral
+    /// scale. Return None if the representation, exponent or rational power is unavailable.
     fn exact_exp_of_ln_term(value: &Self) -> Option<Self> {
         let Ln(base) = &value.class else {
             return None;
@@ -969,6 +982,8 @@ impl Real {
         base.clone().powi(exp).ok().map(Self::new)
     }
 
+    /// Construct ln(1 + exp(delta)) for the smaller-exponential term in a stable log sum.
+    /// Rational operands use the rational kernel and a proved zero uses the shared ln(2).
     fn ln_1p_exp_tail(delta: Self) -> Result<Self, Problem> {
         if matches!(&delta.class, One) {
             return Self::ln_1p_exp_rational_tail(delta.rational);
@@ -981,6 +996,8 @@ impl Real {
         Ok(Self::irrational_from_computable(delta.fold().exp().ln_1p()))
     }
 
+    /// Build the log1p correction from an exact rational exponent. At zero return the shared
+    /// ln(2), or Exhausted if the constant is unavailable.
     fn ln_1p_exp_rational_tail(delta: Rational) -> Result<Self, Problem> {
         if delta.is_zero() {
             constants::scaled_ln(2, 1).ok_or(Problem::Exhausted)
@@ -991,6 +1008,8 @@ impl Real {
         }
     }
 
+    /// Compute ln(1 + exp(x)) on rational input using a nonpositive exponential argument.
+    /// Positive x retains x plus the correction at −x, and zero uses the shared ln(2).
     fn softplus_rational(value: Rational) -> Result<Self, Problem> {
         match value.sign() {
             Sign::NoSign => constants::scaled_ln(2, 1).ok_or(Problem::Exhausted),
@@ -1004,6 +1023,9 @@ impl Real {
         }
     }
 
+    /// Build the exponential term of a log-domain formula. Stored rationals enter the
+    /// computable rational exponential directly. Other operands use the regular Real
+    /// exponential.
     fn exp_tail(delta: Self) -> Result<Self, Problem> {
         if matches!(&delta.class, One) {
             Ok(Self::exp_rational_tail(delta.rational))
@@ -1012,10 +1034,14 @@ impl Real {
         }
     }
 
+    /// Wrap a rational-input exponential as a computable Real for use in a stable tail
+    /// formula.
     fn exp_rational_tail(delta: Rational) -> Self {
         Self::irrational_from_computable(Computable::exp_rational(delta))
     }
 
+    /// Evaluate the logistic function using exp(−x) at positive x and exp(x) otherwise. Both
+    /// forms keep the exponential argument nonpositive.
     fn sigmoid_rational(value: Rational) -> Self {
         if value.sign() == Sign::Plus {
             let tail = Computable::exp_rational(-value);
@@ -1027,6 +1053,8 @@ impl Real {
         }
     }
 
+    /// Add the rational shift to ln(1 + exp(delta)) in one computable expression. Equal log
+    /// operands give a zero delta and use the shared ln(2).
     fn rational_plus_ln_1p_exp_tail(value: Rational, delta: Rational) -> Result<Self, Problem> {
         if delta.is_zero() {
             Ok(Self::new(value) + constants::scaled_ln(2, 1).ok_or(Problem::Exhausted)?)
@@ -1037,6 +1065,8 @@ impl Real {
         }
     }
 
+    /// Add ln(1 − exp(delta)) to a rational shift. The log-difference caller must already
+    /// have established delta < 0.
     fn rational_plus_ln_1m_exp_tail(value: Rational, delta: Rational) -> Self {
         Self::irrational_from_computable(
             Computable::rational(value)
@@ -1306,45 +1336,37 @@ impl Real {
         Ok(self.make_computable(Computable::erfcx))
     }
 
-    /// Standard normal density.
+    /// Standard normal density on the closed kernel window `[-10, 10]`.
+    /// A value outside the window or an unresolved bound returns
+    /// [`Problem::Exhausted`]. A stopped nonrational window check returns [`Problem::Cancelled`].
     pub fn dnorm(self) -> Result<Real, Problem> {
-        let x: f64 = self.clone().into();
-        if !x.is_finite() || x.abs() > Self::NORMAL_MAX_ABS {
-            crate::trace_dispatch!("real", "dnorm", "domain-exhausted");
-            return Err(Problem::Exhausted);
-        }
+        Self::check_normal_window(&self, "dnorm")?;
 
         crate::trace_dispatch!("real", "dnorm", "generic-computable");
         Ok(self.make_computable(Computable::dnorm))
     }
 
-    /// Standard normal cumulative distribution function.
+    /// Standard normal cumulative distribution function on the same closed
+    /// window as [`Self::dnorm`]. A proved zero returns one half directly.
     pub fn pnorm(self) -> Result<Real, Problem> {
         if self.definitely_zero() {
             crate::trace_dispatch!("real", "pnorm", "exact-zero-half");
             return Ok(constants::half());
         }
-        let x: f64 = self.clone().into();
-        if !x.is_finite() || x.abs() > Self::NORMAL_MAX_ABS {
-            crate::trace_dispatch!("real", "pnorm", "domain-exhausted");
-            return Err(Problem::Exhausted);
-        }
+        Self::check_normal_window(&self, "pnorm")?;
 
         crate::trace_dispatch!("real", "pnorm", "generic-computable");
         Ok(self.make_computable(Computable::pnorm))
     }
 
-    /// Standard normal upper-tail probability, 1 - pnorm(x).
+    /// Standard normal upper-tail probability on the same window as [`Self::dnorm`].
+    /// Evaluate the upper tail directly. A proved zero returns one half.
     pub fn normal_sf(self) -> Result<Real, Problem> {
         if self.definitely_zero() {
             crate::trace_dispatch!("real", "normal_sf", "exact-zero-half");
             return Ok(constants::half());
         }
-        let x: f64 = self.clone().into();
-        if !x.is_finite() || x.abs() > Self::NORMAL_MAX_ABS {
-            crate::trace_dispatch!("real", "normal_sf", "domain-exhausted");
-            return Err(Problem::Exhausted);
-        }
+        Self::check_normal_window(&self, "normal_sf")?;
 
         crate::trace_dispatch!("real", "normal_sf", "generic-computable");
         Ok(self.make_computable(Computable::normal_sf))
@@ -1385,16 +1407,42 @@ impl Real {
         Ok(self.make_computable(Computable::log_dnorm))
     }
 
+    /// Require |x| ≤ 10 before constructing a windowed Gaussian kernel. Compare stored
+    /// rational magnitudes exactly. Other values must certify both endpoint inequalities
+    /// within the normal comparison precision floor. A failed bound gives Exhausted. An
+    /// observed stop during the nonrational check gives Cancelled.
     fn check_normal_window(value: &Self, _name: &'static str) -> Result<(), Problem> {
-        let x: f64 = value.clone().into();
-        if !x.is_finite() || x.abs() > Self::NORMAL_MAX_ABS {
+        let limit = Self::from(Self::NORMAL_MAX_ABS);
+        let inside = if let Some(rational) = value.exact_rational_ref() {
+            rational.compare_magnitude(&limit.rational) != Ordering::Greater
+        } else {
+            if value.is_aborted() {
+                return Err(Problem::Cancelled);
+            }
+            let inside = matches!(
+                value.certified_cmp_until(&limit, Self::NORMAL_COMPARE_TOLERANCE)
+                    .ordering(),
+                Some(Ordering::Less | Ordering::Equal)
+            ) && matches!(
+                value.certified_cmp_until(&-limit, Self::NORMAL_COMPARE_TOLERANCE)
+                    .ordering(),
+                Some(Ordering::Greater | Ordering::Equal)
+            );
+            if value.is_aborted() {
+                return Err(Problem::Cancelled);
+            }
+            inside
+        };
+        if !inside {
             crate::trace_dispatch!("real", _name, "domain-exhausted");
             return Err(Problem::Exhausted);
         }
         Ok(())
     }
 
-    /// Standard normal probability mass over [lo, hi].
+    /// Standard normal mass between ordered endpoints. Proved equality gives
+    /// exact zero before window admission. A reversed interval is invalid.
+    /// A nondegenerate interval requires both endpoints in `[-10, 10]`.
     pub fn normal_interval(lo: &Self, hi: &Self) -> Result<Real, Problem> {
         if let Some(value) = Self::normal_interval_degenerate_or_invalid(lo, hi)? {
             return Ok(value);
@@ -1415,6 +1463,9 @@ impl Real {
         )))
     }
 
+    /// Compare the bounds at the normal precision floor. Equal endpoints return zero mass,
+    /// increasing endpoints return None to continue construction, and reversed endpoints
+    /// return NotANumber. An unresolved ordering gives Exhausted.
     fn normal_interval_degenerate_or_invalid(
         lo: &Self,
         hi: &Self,
@@ -1450,6 +1501,8 @@ impl Real {
         Self::normal_interval(lo, hi)
     }
 
+    /// Return the shared positive square root of two, constructing the exact radical if the
+    /// constant lookup misses.
     fn sqrt_two() -> Real {
         constants::sqrt_constant(2).unwrap_or_else(|| {
             Real::new(rationals::TWO.clone())
@@ -1573,6 +1626,8 @@ impl Real {
         cdf.qnorm()
     }
 
+    /// Prove positivity before using a standard deviation. A proved nonpositive value gives
+    /// NotANumber and failure of the required sign query propagates.
     fn check_normal_sigma(sigma: &Self, _name: &'static str) -> Result<(), Problem> {
         if sigma.operation_sign()? != Sign::Plus {
             crate::trace_dispatch!("real", _name, "domain-nonpositive-sigma");
@@ -1581,6 +1636,8 @@ impl Real {
         Ok(())
     }
 
+    /// Compute (x − mean)/sigma after proving sigma positive. Propagate a failed sign
+    /// decision or division to the distribution wrapper.
     fn standardize_normal_arg(
         self,
         mean: &Self,
@@ -1615,14 +1672,17 @@ impl Real {
         Ok(mean.clone() + sigma.clone() * self.qnorm()?)
     }
 
+    /// Clone the thread-local positive √(π/2) used by the normal Mills ratio.
     fn sqrt_pi_over_two() -> Result<Real, Problem> {
         Ok(SQRT_PI_OVER_TWO_CACHE.with(Clone::clone))
     }
 
+    /// Clone the thread-local positive √(2/π) used by the hazard and inverse Mills ratios.
     fn sqrt_two_over_pi() -> Result<Real, Problem> {
         Ok(SQRT_TWO_OVER_PI_CACHE.with(Clone::clone))
     }
 
+    /// Clone the thread-local reciprocal of √π for half-integer gamma recurrences.
     fn inv_sqrt_pi() -> Result<Real, Problem> {
         Ok(INV_SQRT_PI_CACHE.with(Clone::clone))
     }
@@ -1766,6 +1826,9 @@ impl Real {
         Ok(moments[n].clone())
     }
 
+    /// Form xᵏ times the supplied endpoint density for the moment recurrence. For k = 0
+    /// return the density even at zero. Positive powers special-case rational zero and one
+    /// before constructing an integer power.
     fn normal_boundary_power_density(
         point: &Self,
         density: &Self,
@@ -1788,6 +1851,8 @@ impl Real {
         Ok(point.clone().powi(BigInt::from(power))? * density)
     }
 
+    /// Pair an already constructed interval mass with the normal density at each endpoint.
+    /// Propagate either endpoint's density error.
     fn normal_interval_components_from_mass(
         lo: &Self,
         hi: &Self,
@@ -1800,6 +1865,9 @@ impl Real {
         })
     }
 
+    /// Prepare mass and endpoint densities for a truncated distribution with certified lo <
+    /// hi. Equal or reversed endpoints give NotANumber, and a failed order or window check
+    /// propagates.
     fn nondegenerate_normal_interval_components(
         lo: &Self,
         hi: &Self,
@@ -1834,6 +1902,8 @@ impl Real {
         ))
     }
 
+    /// Return twice a recognized rational as an i64 when integral and representable. Other
+    /// inputs yield NotANumber. This admits integers and half-integers of either sign.
     fn exact_half_integer_twice(value: &Self) -> Result<i64, Problem> {
         let Some(rational) = value.exact_rational() else {
             return Err(Problem::NotANumber);
@@ -1845,6 +1915,8 @@ impl Real {
         integer.to_i64().ok_or(Problem::NotANumber)
     }
 
+    /// Require an exact positive integer or half-integer whose doubled value fits i64.
+    /// Return that doubled value as u64, or NotANumber on failed admission.
     fn exact_positive_half_integer_twice(value: &Self) -> Result<u64, Problem> {
         let integer = Self::exact_half_integer_twice(value)?;
         if integer <= 0 {
@@ -1853,6 +1925,8 @@ impl Real {
         integer.to_u64().ok_or(Problem::NotANumber)
     }
 
+    /// Require a recognized positive rational integer representable as u64 for the finite
+    /// beta formulas. Failure of conversion gives NotANumber.
     fn exact_positive_integer(value: &Self) -> Result<u64, Problem> {
         let Some(rational) = value.exact_rational() else {
             return Err(Problem::NotANumber);
@@ -1866,6 +1940,8 @@ impl Real {
         integer.to_u64().ok_or(Problem::NotANumber)
     }
 
+    /// Compute n! exactly, using one machine word through 20! and a balanced product of the
+    /// factors above that threshold. Result size grows with n.
     fn factorial_biguint(n: u64) -> BigUint {
         if n <= 20 {
             // 20! fits in a machine word. This keeps the overwhelmingly common
@@ -1879,7 +1955,10 @@ impl Real {
         Self::product_biguint_range(2, n)
     }
 
+    /// Multiply the inclusive integer range, returning one for an empty range. Small blocks
+    /// accumulate word-sized products before promotion. Larger ranges split at the midpoint.
     fn product_biguint_range(start: u64, end: u64) -> BigUint {
+        /// Maximum number of consecutive factors accumulated in a product-tree leaf.
         const LEAF_FACTORS: u64 = 512;
 
         if start > end {
@@ -1916,6 +1995,8 @@ impl Real {
             * Self::product_biguint_range(midpoint + 1, end)
     }
 
+    /// Compute the exact binomial coefficient, returning zero for k > n. Use symmetry and
+    /// exact division at each step for the smaller of k and n−k iterations.
     fn binomial_biguint(n: u64, k: u64) -> BigUint {
         if k > n {
             return BigUint::from(0_u8);
@@ -1929,11 +2010,15 @@ impl Real {
         result
     }
 
+    /// Embed a nonnegative integer in the rational field with denominator one.
     fn rational_from_biguint(value: BigUint) -> Rational {
         Rational::from_bigint_fraction(BigInt::from_biguint(Sign::Plus, value), BigUint::from(1_u8))
             .unwrap()
     }
 
+    /// Construct Γ(twice/2) as a factorial at positive integers or a signed rational
+    /// multiple of √π at odd doubled arguments. Nonpositive integers are poles and yield
+    /// NotANumber. Exact products may require large integers.
     fn gamma_half_integer(twice: i64) -> Result<Real, Problem> {
         if twice <= 0 && twice % 2 == 0 {
             return Err(Problem::NotANumber);
@@ -1981,6 +2066,9 @@ impl Real {
         Ok(Self::new(scale) * sqrt_pi)
     }
 
+    /// Return the positive rational scale of |Γ(twice/2)| and whether it must be multiplied
+    /// by √π. Nonpositive even doubled arguments denote poles. The log-beta formula combines
+    /// these scales before taking logarithms.
     fn gamma_half_integer_abs_scale(twice: i64) -> Result<(Rational, bool), Problem> {
         if twice <= 0 && twice % 2 == 0 {
             return Err(Problem::NotANumber);
@@ -2040,13 +2128,19 @@ impl Real {
         self.gamma()?.abs().ln()
     }
 
+    /// Last denominator factor, also the binomial degree, for two positive
+    /// integer beta shapes. Subtract before adding so the largest u64 index fits.
+    fn positive_beta_index(a: u64, b: u64) -> Result<u64, Problem> {
+        a.checked_add(b - 1).ok_or(Problem::OutOfRange)
+    }
+
     /// Beta function `B(a, b) = gamma(a) * gamma(b) / gamma(a + b)`.
+    /// Positive integer shapes use a cancelled factorial ratio with final index
+    /// `a + b - 1` representable as u64. Exact products can grow with either
+    /// shape. Other inputs require all three gamma evaluations to succeed.
     pub fn beta(a: &Self, b: &Self) -> Result<Real, Problem> {
         if let (Ok(a_int), Ok(b_int)) = (Self::exact_positive_integer(a), Self::exact_positive_integer(b)) {
-            let denominator_arg = a_int
-                .checked_add(b_int)
-                .and_then(|sum| sum.checked_sub(1))
-                .ok_or(Problem::OutOfRange)?;
+            let denominator_arg = Self::positive_beta_index(a_int, b_int)?;
             crate::trace_dispatch!("real", "beta", "positive-integer-factorial-ratio");
             // Cancel the larger input factorial before constructing either
             // side: B(a,b) = (min(a,b)-1)! / (max(a,b)..=a+b-1).
@@ -2133,10 +2227,7 @@ impl Real {
             return Ok(Self::one() - one_minus_x.powi(BigInt::from(b))?);
         }
 
-        let n = a.checked_add(b).and_then(|sum| sum.checked_sub(1));
-        let Some(n) = n else {
-            return Err(Problem::OutOfRange);
-        };
+        let n = Self::positive_beta_index(a, b)?;
 
         crate::trace_dispatch!("real", "regularized_beta", "integer-binomial-tail");
         let mut total = Self::zero();
@@ -2177,10 +2268,7 @@ impl Real {
             return one_minus_x.powi(BigInt::from(b));
         }
 
-        let n = a.checked_add(b).and_then(|sum| sum.checked_sub(1));
-        let Some(n) = n else {
-            return Err(Problem::OutOfRange);
-        };
+        let n = Self::positive_beta_index(a, b)?;
 
         crate::trace_dispatch!("real", "regularized_beta_q", "integer-binomial-tail");
         let mut total = Self::zero();
@@ -2193,6 +2281,9 @@ impl Real {
         Ok(total)
     }
 
+    /// Compute x^(twice_power/2) for nonnegative x using an integer power and, for odd
+    /// twice_power, the positive square root. Exponent zero supplies the recurrence's unit
+    /// factor.
     fn nonnegative_half_power(x: &Self, twice_power: u64) -> Result<Real, Problem> {
         if twice_power == 0 {
             return Ok(Self::one());
@@ -2210,6 +2301,8 @@ impl Real {
         Ok(result)
     }
 
+    /// Construct 1/Γ(1 + current_twice/2) for the admitted recurrence index. Even indices
+    /// use reciprocal factorials. Odd indices add a rational factor times 1/√π.
     fn gamma_recurrence_inverse(current_twice: u64) -> Result<Real, Problem> {
         if current_twice.is_multiple_of(2) {
             let denominator = Self::factorial_biguint(current_twice / 2);
@@ -2227,6 +2320,8 @@ impl Real {
         Ok(Self::new(rational) * Self::inv_sqrt_pi()?)
     }
 
+    /// Form xᵃ exp(−x)/Γ(a+1) using a = current_twice/2 and the caller's shared decay. Power
+    /// and gamma-factor errors propagate.
     fn regularized_gamma_recurrence_term(
         current_twice: u64,
         x: &Self,
@@ -2236,6 +2331,9 @@ impl Real {
         Ok(power * decay * Self::gamma_recurrence_inverse(current_twice)?)
     }
 
+    /// Compute the requested regularized gamma tail for a positive integer or half-integer
+    /// shape and nonnegative x. Start from shape one or one half and advance by whole steps,
+    /// adding the recurrence term to the upper tail or subtracting it from the lower tail.
     fn regularized_gamma_single_tail(
         a: &Self,
         x: &Self,
@@ -2343,6 +2441,9 @@ impl Real {
         Self::normal_quantile_from_seeded_cdf(self, seed, "qnorm")
     }
 
+    /// Recover the signed argument of a retained principal atan with outer scale ±1 when the
+    /// underlying argument is rational or a pure quadratic surd. Other representations yield
+    /// None.
     fn retained_atan_argument(&self) -> Option<Real> {
         if !matches!(&self.class, Irrational)
             || (!self.rational.is_one() && !self.rational.is_minus_one())
@@ -2364,6 +2465,9 @@ impl Real {
         })
     }
 
+    /// Recover the sine/cosine swap flag, their two signs, and the atan argument from a
+    /// recognized quarter-turn composition. Preserve an opaque argument as its original
+    /// computable value.
     fn retained_quarter_turn_plus_or_minus_atan_argument(
         &self,
     ) -> Option<(bool, Sign, Sign, Real)> {
@@ -2383,6 +2487,9 @@ impl Real {
         Some((swap, sine_sign, cosine_sign, argument))
     }
 
+    /// Recover the orientation and argument of a recognized half-π and atan difference.
+    /// Rebuild rational or pure quadratic arguments directly and retain the computable graph
+    /// for other recognized arguments.
     fn retained_signed_half_pi_minus_atan_argument(&self) -> Option<(Sign, Real)> {
         let (orientation, argument) =
             self.fold_ref().signed_half_pi_minus_atan_argument()?;
@@ -2445,6 +2552,8 @@ impl Real {
         Some((half_cosine, sine))
     }
 
+    /// Recover the orientation and operand of a signed acos(x) − π/2 pattern. Sine and
+    /// cosine use this relation to evaluate at x in the original branch.
     fn retained_acos_minus_half_pi_argument(&self) -> Option<(Sign, Real)> {
         let (orientation, argument) =
             self.fold_ref().signed_acos_minus_half_pi_argument()?;
@@ -2753,6 +2862,9 @@ impl Real {
         (self * Self::pi()).tan()
     }
 
+    /// Reduce a rational multiple of π by tangent's period and symmetry. Integers give zero,
+    /// half-integer poles give NotANumber, and common angles give exact radicals. Other
+    /// angles retain the reduced TanPi argument and outer sign.
     fn tan_pi_rational(rational: Rational) -> Result<Real, Problem> {
         if rational.is_integer() {
             crate::trace_dispatch!("real", "tan", "pi-integer-zero");
@@ -2897,6 +3009,8 @@ impl Real {
         (self * Self::pi()).cot()
     }
 
+    /// Evaluate cot(πr) as tan(π(1/2 − r)), preserving rational angle reduction and the
+    /// integer-pole error.
     fn cot_pi_rational(rational: Rational) -> Result<Real, Problem> {
         // cot(pi*x) = tan(pi*(1/2-x)). Reusing tangent's exact turn reducer
         // preserves table values and compact TanPi certificates while mapping
@@ -2963,6 +3077,8 @@ impl Real {
         numerator / (self.clone() * self)
     }
 
+    /// Return (n/d)π for an internal angle with nonzero d. Prefer a shared constant, then
+    /// construct the exact rational multiple.
     fn pi_fraction(n: i64, d: u64) -> Real {
         if let Some(real) = constants::pi_fraction(n, d) {
             crate::trace_dispatch!("real", "pi_fraction", "cached-special-form");
@@ -2972,6 +3088,9 @@ impl Real {
         Self::new(Rational::fraction(n, d).unwrap()) * Self::pi()
     }
 
+    /// Recognize principal arcsines of zero, table rationals, selected half-scaled square
+    /// roots and unit-scaled signed SinPi values. None leaves domain checks and general
+    /// evaluation to asin.
     fn asin_exact(&self) -> Option<Real> {
         if self.definitely_zero() {
             return Some(Self::zero());
@@ -3034,6 +3153,8 @@ impl Real {
         }
     }
 
+    /// Recover a principal arccosine from a recognized rational, half-scaled radical or
+    /// signed SinPi basis. Zero gives π/2 and the stored sign determines the quadrant.
     fn acos_exact(&self) -> Option<Real> {
         if self.definitely_zero() {
             return Some(Self::pi_fraction(1, 2));
@@ -3085,6 +3206,9 @@ impl Real {
         }
     }
 
+    /// Recover principal atan values for zero, ±1, supported multiples of √3 and signed
+    /// TanPi bases of unit magnitude scale. Other inputs continue through the general atan
+    /// path.
     fn atan_exact(&self) -> Option<Real> {
         if self.definitely_zero() {
             return Some(Self::zero());
@@ -3528,11 +3652,15 @@ impl Real {
         Ok(result.with_f64_view_hint(primitive_hint))
     }
 
+    /// Obtain a lossy binary64 view from an exact rational for a primitive-output hint.
+    /// Other representations yield None.
     #[inline]
     fn exact_rational_f64_hint(&self) -> Option<f64> {
         self.exact_rational_ref()?.to_f64_lossy()
     }
 
+    /// Cache a supplied primitive view, recording an unavailable value if the hint is
+    /// nonfinite. An absent hint leaves the cache alone. Return the original exact scalar.
     #[inline]
     fn with_f64_view_hint(self, hint: Option<f64>) -> Self {
         if let Some(hint) = hint {
@@ -3543,6 +3671,8 @@ impl Real {
         self
     }
 
+    /// Choose the expm1-based hyperbolic identity for a stored rational with magnitude at
+    /// least eight. Other operands take the ordinary structural identities.
     #[inline]
     fn prefers_expm1_hyperbolic_identity(&self) -> bool {
         // The two-exp structural identities are substantially cheaper for
@@ -3858,6 +3988,9 @@ impl Real {
         Ok((numerator / denominator)?.ln()? * constants::half())
     }
 
+    /// Raise a base of unknown sign to a nonnegative integer exponent by iterative binary
+    /// exponentiation. Exponent zero gives one. The products retain the base and require no
+    /// logarithm or sign decision.
     fn recursive_powi(base: &Real, exp: &BigUint) -> Self {
         // Fallback for sign-unknown integer powers: repeated squaring is cheaper and more
         // exact than forcing ln/exp through a value whose sign cannot be certified.
@@ -3875,6 +4008,9 @@ impl Real {
         result
     }
 
+    /// Build a computable integer power from exp(k ln|x|) if bounded sign refinement proves
+    /// the base positive or negative. Restore the sign by parity. A zero or unresolved sign
+    /// yields None.
     fn compute_exp_ln_powi(value: Computable, exp: BigInt) -> Option<Computable> {
         match value
             .sign_until(Self::PARTIAL_CMP_MIN_PRECISION)
@@ -3896,6 +4032,9 @@ impl Real {
         }
     }
 
+    /// Use a logarithm of the magnitude for a signed integer power when the base sign is
+    /// known and nonzero. Otherwise use products and, for negative exponents, checked
+    /// inversion.
     fn exp_ln_powi(self, exp: BigInt) -> Result<Self, Problem> {
         match self.operation_sign_if_known() {
             None | Some(Sign::NoSign) => {
