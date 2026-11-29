@@ -6,19 +6,17 @@ focused Criterion comparison shows a meaningful improvement.
 
 ## 2026-08-29 verification, parallelism, and comparison audit
 
-An exhaustive source audit expanded unit, integration, property, retained-
-report forgery, metamorphic, batch-parity, and boundary tests. A fresh
-LLVM source-coverage run over every feature-enabled unit and integration test
-now executes all 10,532 production physical lines in every source module
-(100.00%). LLVM's raw source view also includes trailing inline `#[cfg(test)]`
-modules because they share the production file paths; that view covers all
-1,216 functions, 17,853 of 17,926 lines (99.59%), and 27,798 of 28,356 regions
-(98.03%). Every one of its 73 missed lines is inside an inline test module, not
-production code. The pre-audit baseline covered 85.43% of source lines and
-91.40% of source functions. `scripts/coverage.sh` uses the toolchain-matched
-`llvm-tools-preview`, isolates its build/profile artifacts, excludes dependency
-and external-test paths, reports the raw and production-only views separately,
-and writes the raw annotated HTML report.
+The August audit expanded unit, integration, property, retained-report
+forgery, metamorphic, batch-parity and boundary tests. Its raw LLVM report
+recorded 1,216 executed functions, 17,853 of 17,926 lines (99.59%) and
+27,798 of 28,356 regions (98.03%). The historical production-line filter
+stopped at an inline test boundary and could omit later production items.
+Its 10,532/10,532 result cannot establish complete library line coverage.
+
+On 2026-11-29 the all-feature coverage command executed 10,497 of 10,556
+mapped lines in the ordinary library source after test exclusions (99.44%).
+The 59 missed lines remain visible in the denominator. The annotated report
+includes inline test code. [Measurement rules](../../scripts/coverage-lines/README.md)
 
 Source-line coverage is paired with an explicit `Real` representation matrix;
 running a common arithmetic line with one convenient rational is not treated

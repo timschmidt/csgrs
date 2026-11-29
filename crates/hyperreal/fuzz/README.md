@@ -1,9 +1,9 @@
 # Hyperreal fuzzing
 
-These targets keep their generated inputs in bounded exact-rational form. They
-exercise construction, arithmetic, structural/certified queries, fused linear
-algebra, lazy elementary-function evaluation, serialization, and direct
-`Computable` approximation without treating a primitive-float result as proof.
+The arithmetic targets lift bounded integer fields into exact ratios.
+The representation target also uses symbolic values and shared expression
+graphs. The parsing target accepts arbitrary bytes and checks that each
+valid rational literal has the same value when parsed as a Real.
 
 From `crates/hyperreal`, compile every target:
 
@@ -29,10 +29,10 @@ is a semantic regression until minimized and promoted to a deterministic test.
 certificate representatives as the deterministic integration tests, including
 `Pow10` and `Pow2`. They span all eight public `StructuralKind` values.
 Replaying all 22 retained stride seeds covers the complete ordered 22x22
-binary-dispatch matrix. Mutated bytes also build shared `Computable` DAGs with
-up to 32 variable nodes. The deterministic serde inventory test covers every finite
-`Computable` node and shared-constant tag, while this target covers the
-unbounded graph-topology dimension.
+binary-dispatch matrix. Mutated bytes also build shared `Computable` DAGs using
+at most 32 construction steps per input. A step may create multiple nodes
+or reuse a subtree. The deterministic serde inventory exercises each
+`Computable` node and shared-constant tag.
 
 The same target also checks rational normal-form and affine-determinant facts
 before and after refinement. Warming may strengthen an unknown result, but

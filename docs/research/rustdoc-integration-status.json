@@ -350,8 +350,11 @@
     {
       "path": "crates/hyperlattice/scripts/coverage.sh",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "0888042227ff400e13af733745a82d8ef6b0cee0ac6856444d04e1855fd6d145"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "0888042227ff400e13af733745a82d8ef6b0cee0ac6856444d04e1855fd6d145",
+      "review_base_revision": "2420035b1",
+      "reviewed_sha256": "93a14cb519839553056acc7e8305f0445c957474ecabe48dadcccd401d5164ca",
+      "generated_scope": "Reviewed Cargo no-default and all-feature recipes, all-target instrumentation and benchmark-report suppression. Bash syntax, ShellCheck and the real Cargo/LLVM runner fixture passed. The full Hyperlattice matrix was not rerun."
     },
     {
       "path": "crates/hyperlimit/examples/perf_atlas.rs",
@@ -362,8 +365,11 @@
     {
       "path": "crates/hyperlimit/scripts/coverage.sh",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "3b33bf9b423f214efaba35e3c37b49b99bcd8a06c2e69848ae03d6784708b7c1"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "3b33bf9b423f214efaba35e3c37b49b99bcd8a06c2e69848ae03d6784708b7c1",
+      "review_base_revision": "2420035b1",
+      "reviewed_sha256": "a6a48da7cd44accbb7a0c01489339cc06600be355b62b46de966f637b1db6e4a",
+      "generated_scope": "Reviewed default Cargo test selection with all features and inherited encoded Rust flags. The native command passed with 10,497 of 10,556 mapped library lines hit in the per-executable union."
     },
     {
       "path": "crates/hypermesh/Cargo.toml",
@@ -449,14 +455,20 @@
     {
       "path": "crates/hyperreal/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "7dc650147c884b1be04be931b9419155814d5c1519ed7b087ea10e640ad5ce3e"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "7dc650147c884b1be04be931b9419155814d5c1519ed7b087ea10e640ad5ce3e",
+      "review_base_revision": "2420035b1",
+      "reviewed_sha256": "4129eb9863b816a3887c066aca8107c30f977302a684968eddad6098813cc252",
+      "generated_scope": "Reviewed generator ranges, callback and allocator boundaries, trace registration, resource shape eligibility and timing/status limitations. Two regressions pass under minimal and all features. Private example HTML and quick resource JSON with dispatch counts checked for add and the asin operand-size sweep."
     },
     {
       "path": "crates/hyperreal/scripts/coverage.sh",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "26e98ba2d6ed4b179ca8ae187daff41cbd614c757e83a0ed0a8dc02c84f4ea36"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "26e98ba2d6ed4b179ca8ae187daff41cbd614c757e83a0ed0a8dc02c84f4ea36",
+      "review_base_revision": "2420035b1",
+      "reviewed_sha256": "6adc6a44da6c5488b88243f06da5b77062500869624e39dbd5314e3a822d6b43",
+      "generated_scope": "Reviewed cache, serde, Simple and all-target configurations and benchmark-report suppression. Five focused representation configurations and the real runner fixture passed. The full Hyperreal LLVM matrix was not rerun."
     },
     {
       "path": "crates/hyperreal/src/rational/arithmetic/construction.rs",
@@ -717,8 +729,11 @@
     {
       "path": "crates/hypertri/scripts/coverage.sh",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "ef58273f6f1f751cc3ea9e6f51193c88656260d32039511c82c3e19bddf28d01"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "ef58273f6f1f751cc3ea9e6f51193c88656260d32039511c82c3e19bddf28d01",
+      "review_base_revision": "2420035b1",
+      "reviewed_sha256": "aae7e0162dfedd14ef4f2dbc59726a03dc82c6e4e17b6e21d6bddc04c23ce511",
+      "generated_scope": "Reviewed native minimal, runtime-only, both single executors, all-feature library/tests and all targets. The native six-configuration run passed its unrounded 95% floor with 6,665 of 6,950 lines hit. An empty executable contributes no mapping."
     },
     {
       "path": "crates/hypervoxel/Cargo.lock",

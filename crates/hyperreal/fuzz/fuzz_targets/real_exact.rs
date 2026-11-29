@@ -1,4 +1,7 @@
-//! Fuzz exact Real arithmetic, fused kernels, facts, and serialization.
+//! Exercise fused scalar and affine kernels on eight exact rational coordinates.
+//! Check specialized results against rational arithmetic, including parameter
+//! reconstruction, normalized coordinates, sign facts and JSON/CBOR replay.
+//! The compact supporting-line path may decline ineligible intermediates.
 
 #![no_main]
 
@@ -7,22 +10,28 @@ use hyperreal::{Rational, Real, RealSign, ZeroKnowledge};
 use libfuzzer_sys::fuzz_target;
 use num::Integer;
 
+/// Operand encoding reused for ordinary ratios and powers-of-two denominators.
 #[derive(Clone, Copy, Debug, Arbitrary)]
 struct RawRational {
+    /// Signed numerator used unchanged in both constructions.
     numerator: i16,
+    /// Encodes an ordinary denominator minus one or a binary exponent modulo 16.
     denominator: u8,
 }
 
 impl RawRational {
+    /// Construct the normalized fraction with a denominator in 1..=256.
     fn rational(self) -> Rational {
         Rational::fraction(i64::from(self.numerator), u64::from(self.denominator) + 1)
             .expect("the generated denominator is positive")
     }
 
+    /// Lift the ordinary fraction into an exact rational Real.
     fn real(self) -> Real {
         Real::new(self.rational())
     }
 
+    /// Lift the numerator divided by 2 to the selected exponent into Real.
     fn dyadic_real(self) -> Real {
         Real::new(
             Rational::fraction(
@@ -34,8 +43,10 @@ impl RawRational {
     }
 }
 
+/// Coordinate pool for the fused arithmetic, line and cross-product fixtures.
 #[derive(Debug, Arbitrary)]
 struct Input {
+    /// Four planar points, also reused as scalar operands and overlapping triples.
     values: [RawRational; 8],
 }
 

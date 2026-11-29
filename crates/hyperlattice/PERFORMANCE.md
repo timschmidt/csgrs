@@ -953,24 +953,17 @@ certainty oracle qualifies these allocation rows.
 no-default/all-feature lib and integration tests, then all-feature Cargo test
 targets. Example test harnesses need not execute example mains. The report
 suppression environment variable is a request to targets that honor it.
-Output defaults to `target/coverage`; the script deletes prior coverage output
-and the selected target's entire `html` contents before building. Relative target
-overrides are interpreted from the crate directory.
-
-Its path filter is not exclusive to this crate's source. The additional production
-line table heuristically stops at a standalone `#[cfg(test)]` followed only by
-blank lines and `mod tests {`; other test-module forms remain counted, and later
-production items after a recognized boundary are excluded. Displayed count fields
-are not a Rust-aware source inventory. No coverage threshold or zero-total guard
-is supplied. Execution coverage does not establish Rustdoc coverage or correctness.
+Annotated text and HTML default to `target/coverage`. The final table counts
+mapped ordinary library lines, retains production items after inline tests
+and rejects an empty denominator. Hyperlattice sets no minimum hit percentage. [Source selection and report paths](../../scripts/coverage-lines/README.md)
 
 ## Reproduction and validation
 
 Run these commands from `crates/hyperlattice`. They exercise current sources;
 reproducing a historical timing comparison additionally requires its recorded
 revisions, fixtures, build configuration, hardware and measurement protocol.
-Timing and trace commands can rewrite reports; the coverage script deletes prior
-coverage output as described above.
+Timing and trace commands can rewrite reports; the coverage script replaces its previous
+text, HTML and merged profile.
 
 ```sh
 cargo bench --bench regression_sentinels -- 'sentinel/matrix3/sparse_mask_product'

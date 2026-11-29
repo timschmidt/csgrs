@@ -18,10 +18,14 @@ use hyperreal::{
     Rational, RationalStorageClass, Real, RealSign, StructuralKind,
 };
 
+#[path = "support/representation_checks.rs"]
+mod representation_checks;
+/// Positive fixture values and their expected public classifications.
 #[path = "support/representations.rs"]
 mod representations;
 use representations::{fraction, optimized_certificate_representatives};
 
+/// Index the public-kind observation bitmap. New variants require an explicit slot.
 fn structural_kind_index(kind: StructuralKind) -> usize {
     match kind {
         StructuralKind::ExactRational => 0,
@@ -35,6 +39,7 @@ fn structural_kind_index(kind: StructuralKind) -> usize {
     }
 }
 
+/// Index exact storage observations from zero through multi-limb and very large inputs.
 fn rational_storage_index(storage: RationalStorageClass) -> usize {
     match storage {
         RationalStorageClass::Zero => 0,
@@ -44,6 +49,7 @@ fn rational_storage_index(storage: RationalStorageClass) -> usize {
     }
 }
 
+/// Index outcomes for one primitive width, including overflow and unknown magnitude.
 fn primitive_status_index(status: PrimitiveFloatStatus) -> usize {
     match status {
         PrimitiveFloatStatus::Zero => 0,
@@ -54,32 +60,12 @@ fn primitive_status_index(status: PrimitiveFloatStatus) -> usize {
     }
 }
 
-fn assert_same_value(left: &Real, right: &Real, context: &str) {
-    if matches!(
-        left.certified_eq_until(right, -160),
-        CertifiedRealEquality::Equal { .. }
-    ) || matches!(
-        (left - right).certified_sign_until(-160),
-        CertifiedRealSign::Known {
-            sign: RealSign::Zero,
-            ..
-        }
-    ) {
-        return;
-    }
-
-    let [left_lower, left_upper] = left
-        .certified_rational_interval(-160)
-        .unwrap_or_else(|| panic!("{context}: left value must have a certified interval"));
-    let [right_lower, right_upper] = right
-        .certified_rational_interval(-160)
-        .unwrap_or_else(|| panic!("{context}: right value must have a certified interval"));
-    assert!(
-        left_lower <= right_upper && right_lower <= left_upper,
-        "{context}: certified intervals for equal expressions do not overlap"
-    );
+/// Check the fixture identity for contradictory certificates or disjoint bounds at 2⁻¹⁶⁰.
+fn check_identity(left: &Real, right: &Real, context: &str) {
+    representation_checks::assert_consistent_with_equality(left, right, -160, context);
 }
 
+/// Exercise both operand orders and ownership forms on every pair of positive certificate recipes.
 #[test]
 fn every_public_kind_and_private_optimized_certificate_crosses_scalar_dispatch() {
     let cases = optimized_certificate_representatives();
@@ -107,9 +93,9 @@ fn every_public_kind_and_private_optimized_certificate_crosses_scalar_dispatch()
         assert_ne!(case.value, f64::NAN);
         assert_eq!(case.value.partial_cmp(&f64::NAN), None);
 
-        assert_same_value(&(-(-case.value.clone())), &case.value, case.certificate);
-        assert_same_value(&(&case.value + Real::zero()), &case.value, case.certificate);
-        assert_same_value(&(&case.value * Real::one()), &case.value, case.certificate);
+        check_identity(&(-(-case.value.clone())), &case.value, case.certificate);
+        check_identity(&(&case.value + Real::zero()), &case.value, case.certificate);
+        check_identity(&(&case.value * Real::one()), &case.value, case.certificate);
 
         let owned_inverse = case
             .value
@@ -117,8 +103,8 @@ fn every_public_kind_and_private_optimized_certificate_crosses_scalar_dispatch()
             .inverse()
             .expect("representative is nonzero");
         let borrowed_inverse = case.value.inverse_ref().expect("representative is nonzero");
-        assert_same_value(&owned_inverse, &borrowed_inverse, case.certificate);
-        assert_same_value(
+        check_identity(&owned_inverse, &borrowed_inverse, case.certificate);
+        check_identity(
             &(&case.value * &borrowed_inverse),
             &Real::one(),
             case.certificate,
@@ -141,24 +127,24 @@ fn every_public_kind_and_private_optimized_certificate_crosses_scalar_dispatch()
 
             let borrowed_add = &left.value + &right.value;
             let owned_add = left.value.clone() + right.value.clone();
-            assert_same_value(&borrowed_add, &owned_add, &context);
-            assert_same_value(&borrowed_add, &(&right.value + &left.value), &context);
+            check_identity(&borrowed_add, &owned_add, &context);
+            check_identity(&borrowed_add, &(&right.value + &left.value), &context);
 
             let borrowed_sub = &left.value - &right.value;
             let owned_sub = left.value.clone() - right.value.clone();
-            assert_same_value(&borrowed_sub, &owned_sub, &context);
-            assert_same_value(&borrowed_sub, &-(&right.value - &left.value), &context);
+            check_identity(&borrowed_sub, &owned_sub, &context);
+            check_identity(&borrowed_sub, &-(&right.value - &left.value), &context);
 
             let borrowed_mul = &left.value * &right.value;
             let owned_mul = left.value.clone() * right.value.clone();
-            assert_same_value(&borrowed_mul, &owned_mul, &context);
-            assert_same_value(&borrowed_mul, &(&right.value * &left.value), &context);
+            check_identity(&borrowed_mul, &owned_mul, &context);
+            check_identity(&borrowed_mul, &(&right.value * &left.value), &context);
 
             let borrowed_div = (&left.value / &right.value).expect("representative is nonzero");
             let owned_div =
                 (left.value.clone() / right.value.clone()).expect("representative is nonzero");
-            assert_same_value(&borrowed_div, &owned_div, &context);
-            assert_same_value(&(&borrowed_div * &right.value), &left.value, &context);
+            check_identity(&borrowed_div, &owned_div, &context);
+            check_identity(&(&borrowed_div * &right.value), &left.value, &context);
 
             assert!(matches!(
                 left.value.certified_eq_until(&left.value, -160),
@@ -175,31 +161,32 @@ fn every_public_kind_and_private_optimized_certificate_crosses_scalar_dispatch()
     }
 }
 
+/// Cross-check binary64 operators on exact one half, assignments, sums and borrowed equivalents.
 #[test]
 fn ownership_float_assignment_and_iterator_forms_match_borrowed_arithmetic() {
     let value = Real::pi();
     let half = fraction(1, 2);
 
-    assert_same_value(&(value.clone() + 0.5), &(&value + &half), "owned + f64");
-    assert_same_value(&(&value + 0.5), &(&value + &half), "borrowed + f64");
-    assert_same_value(&(0.5 + value.clone()), &(&half + &value), "f64 + owned");
-    assert_same_value(&(value.clone() - 0.5), &(&value - &half), "owned - f64");
-    assert_same_value(&(&value - 0.5), &(&value - &half), "borrowed - f64");
-    assert_same_value(&(0.5 - value.clone()), &(&half - &value), "f64 - owned");
-    assert_same_value(&(value.clone() * 0.5), &(&value * &half), "owned * f64");
-    assert_same_value(&(&value * 0.5), &(&value * &half), "borrowed * f64");
-    assert_same_value(&(0.5 * value.clone()), &(&half * &value), "f64 * owned");
-    assert_same_value(
+    check_identity(&(value.clone() + 0.5), &(&value + &half), "owned + f64");
+    check_identity(&(&value + 0.5), &(&value + &half), "borrowed + f64");
+    check_identity(&(0.5 + value.clone()), &(&half + &value), "f64 + owned");
+    check_identity(&(value.clone() - 0.5), &(&value - &half), "owned - f64");
+    check_identity(&(&value - 0.5), &(&value - &half), "borrowed - f64");
+    check_identity(&(0.5 - value.clone()), &(&half - &value), "f64 - owned");
+    check_identity(&(value.clone() * 0.5), &(&value * &half), "owned * f64");
+    check_identity(&(&value * 0.5), &(&value * &half), "borrowed * f64");
+    check_identity(&(0.5 * value.clone()), &(&half * &value), "f64 * owned");
+    check_identity(
         &(value.clone() / 0.5).expect("nonzero divisor"),
         &(&value / &half).expect("nonzero divisor"),
         "owned / f64",
     );
-    assert_same_value(
+    check_identity(
         &(&value / 0.5).expect("nonzero divisor"),
         &(&value / &half).expect("nonzero divisor"),
         "borrowed / f64",
     );
-    assert_same_value(
+    check_identity(
         &(0.5 / value.clone()).expect("nonzero divisor"),
         &(&half / &value).expect("nonzero divisor"),
         "f64 / owned",
@@ -210,19 +197,19 @@ fn ownership_float_assignment_and_iterator_forms_match_borrowed_arithmetic() {
     assigned -= 0.5;
     assigned *= 0.5;
     assigned /= 0.5;
-    assert_same_value(&assigned, &value, "f64 assignment round trip");
+    check_identity(&assigned, &value, "f64 assignment round trip");
 
     let owned_sum: Real = [value.clone(), half.clone()].into_iter().sum();
     let values = [value.clone(), half.clone()];
     let borrowed_sum: Real = values.iter().sum();
-    assert_same_value(&owned_sum, &borrowed_sum, "iterator sums");
+    check_identity(&owned_sum, &borrowed_sum, "iterator sums");
 
-    assert_same_value(
+    check_identity(
         &Real::average_pair(&value, &Real::zero()),
         &(&value * &half),
         "average right zero",
     );
-    assert_same_value(
+    check_identity(
         &(Real::from(3) - Real::pi()),
         &-(Real::pi() - Real::from(3)),
         "three minus pi",
@@ -236,6 +223,7 @@ fn ownership_float_assignment_and_iterator_forms_match_borrowed_arithmetic() {
     assert_ne!(Rational::one(), Real::pi());
 }
 
+/// Require observations in every storage class and every binary32 and binary64 status slot.
 #[test]
 fn exact_rational_storage_and_primitive_status_matrix_is_exhaustive() {
     let cases = [
@@ -304,6 +292,7 @@ fn exact_rational_storage_and_primitive_status_matrix_is_exhaustive() {
     assert_eq!(observed_f64, [true; 5], "missing binary64 status");
 }
 
+/// Require an expected cache state in the debug view after the specified fixture action.
 fn assert_cache_contains(value: &Real, expected: &str, context: &str) {
     let debug = format!("{value:?}");
     assert!(
@@ -312,6 +301,7 @@ fn assert_cache_contains(value: &Real, expected: &str, context: &str) {
     );
 }
 
+/// Reject a cache state disabled by the tested primitive-cache configuration.
 fn assert_cache_excludes(value: &Real, excluded: &str, context: &str) {
     let debug = format!("{value:?}");
     assert!(
@@ -320,6 +310,8 @@ fn assert_cache_excludes(value: &Real, excluded: &str, context: &str) {
     );
 }
 
+/// Check repeated primitive export, overflow and clone-cache policy. An already-signaled abort
+/// preserves the exact integer sign and leaves the unresolved trigonometric identity undecided.
 #[test]
 fn cache_scale_and_abort_state_space_preserves_certificates() {
     for case in optimized_certificate_representatives() {
@@ -422,11 +414,13 @@ fn cache_scale_and_abort_state_space_preserves_certificates() {
     ));
 }
 
+/// Serialize a fixture graph for reuse as a child in a private node recipe.
 #[cfg(feature = "serde")]
 fn serialized_computable(value: &hyperreal::Computable) -> serde_json::Value {
     serde_json::to_value(value).expect("Computable serializes")
 }
 
+/// Serialize an exact ratio with a known nonzero denominator for a private payload.
 #[cfg(feature = "serde")]
 fn serialized_rational(numerator: i64, denominator: u64) -> serde_json::Value {
     serde_json::to_value(
@@ -435,12 +429,14 @@ fn serialized_rational(numerator: i64, denominator: u64) -> serde_json::Value {
     .expect("Rational serializes")
 }
 
+/// Decode a named, domain-valid private node payload in the Computable serialization envelope.
 #[cfg(feature = "serde")]
 fn computable_from_internal(internal: serde_json::Value) -> hyperreal::Computable {
     serde_json::from_value(serde_json::json!({ "internal": internal }))
         .expect("valid serialized Computable node")
 }
 
+/// Read the externally tagged root name from a unit or single-key payload. Unexpected shapes fail.
 #[cfg(feature = "serde")]
 fn computable_root_tag(value: &hyperreal::Computable) -> String {
     let serialized = serialized_computable(value);
@@ -458,6 +454,7 @@ fn computable_root_tag(value: &hyperreal::Computable) -> String {
     }
 }
 
+/// Embed a graph in a unit-scaled opaque Real using the ordinary deserializer.
 #[cfg(feature = "serde")]
 fn opaque_real_from_computable(value: &hyperreal::Computable) -> Real {
     let mut serialized: serde_json::Value =
@@ -468,6 +465,7 @@ fn opaque_real_from_computable(value: &hyperreal::Computable) -> Real {
     serde_json::from_value(serialized).expect("valid opaque Real with supplied graph")
 }
 
+/// Format the expected enum names in the order and quoting used by the serde drift probe.
 #[cfg(feature = "serde")]
 fn quoted_variant_list(names: &[&str]) -> String {
     names
@@ -477,6 +475,7 @@ fn quoted_variant_list(names: &[&str]) -> String {
         .join(", ")
 }
 
+/// Extract the expected variant list from an unknown-tag diagnostic, omitting the JSON location.
 #[cfg(feature = "serde")]
 fn serde_reported_variants(error: &str) -> &str {
     error
@@ -488,6 +487,7 @@ fn serde_reported_variants(error: &str) -> &str {
         .expect("variant list precedes source location")
 }
 
+/// Build finite, evaluable examples for each private graph root in serializer order.
 #[cfg(feature = "serde")]
 fn exhaustive_computable_nodes() -> Vec<(&'static str, hyperreal::Computable)> {
     use hyperreal::Computable;
@@ -848,6 +848,7 @@ fn exhaustive_computable_nodes() -> Vec<(&'static str, hyperreal::Computable)> {
     ]
 }
 
+/// Check all serialized class tags, evaluate both round trips, and inspect the empty JSON-restored cache.
 #[cfg(feature = "serde")]
 #[test]
 fn every_private_class_survives_json_and_cbor_without_cache_state() {
@@ -891,8 +892,8 @@ fn every_private_class_survives_json_and_cbor_without_cache_state() {
         let from_cbor = Real::from_bytes(&value.to_bytes()).expect("valid Real CBOR");
         assert_eq!(from_json.detailed_facts().symbolic.kind, case.public_kind);
         assert_eq!(from_cbor.detailed_facts().symbolic.kind, case.public_kind);
-        assert_same_value(&from_json, &value, case.certificate);
-        assert_same_value(&from_cbor, &value, case.certificate);
+        check_identity(&from_json, &value, case.certificate);
+        check_identity(&from_cbor, &value, case.certificate);
         assert_cache_contains(
             &from_json,
             "primitive_approx_cache: Empty",
@@ -901,11 +902,13 @@ fn every_private_class_survives_json_and_cbor_without_cache_state() {
     }
 }
 
+/// Check decoder variant inventories, compare restored evaluations and exercise opaque Real embedding.
 #[cfg(feature = "serde")]
 #[test]
 fn every_computable_node_and_shared_constant_variant_round_trips_and_evaluates() {
     use hyperreal::Computable;
 
+    /// Expected node tags in the order printed by the unknown-variant diagnostic.
     const NODE_NAMES: [&str; 70] = [
         "Int",
         "One",
@@ -978,6 +981,7 @@ fn every_computable_node_and_shared_constant_variant_round_trips_and_evaluates()
         "JacobiCn",
         "JacobiDn",
     ];
+    /// Shared-constant tags with finite replay fixtures.
     const SHARED_CONSTANT_NAMES: [&str; 18] = [
         "E",
         "Pi",
@@ -1028,7 +1032,7 @@ fn every_computable_node_and_shared_constant_variant_round_trips_and_evaluates()
             StructuralKind::ComputableOpaque,
             "{expected_name}",
         );
-        assert_same_value(
+        check_identity(
             &(&carrier + Real::one() - Real::one()),
             &carrier,
             expected_name,
@@ -1057,4 +1061,44 @@ fn every_computable_node_and_shared_constant_variant_round_trips_and_evaluates()
                 .is_some()
         );
     }
+}
+
+/// Each retained stride file must select a distinct rotation of the current
+/// certificate inventory, so replay covers every ordered pair before mutation.
+#[test]
+fn retained_fuzz_strides_cover_every_certificate_pair() {
+    let count = optimized_certificate_representatives().len();
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("fuzz/corpus/structural_representations");
+    let indices: Vec<_> = (0..count).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for index in 0..count {
+        let path = corpus.join(format!("stride_{index:02}"));
+        let data =
+            std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        assert!(!data.is_empty(), "empty seed at {}", path.display());
+        for (&left, &right) in representation_checks::rotated_pairs(&indices, &data) {
+            assert!(
+                seen.insert((left, right)),
+                "duplicate ({left}, {right}) at {}",
+                path.display()
+            );
+        }
+    }
+    assert_eq!(seen.len(), count * count);
+}
+
+/// A rational endpoint of π's enclosure belongs to the same interval, but the
+/// irrationality certificate still proves that the two values differ.
+#[test]
+#[should_panic(expected = "certified inequality")]
+fn interval_overlap_cannot_override_a_proof_of_inequality() {
+    let pi = Real::pi();
+    let [lower, _] = pi.certified_rational_interval(-160).unwrap();
+    let rational = Real::new(lower);
+    assert!(matches!(
+        pi.certified_eq_until(&rational, -160),
+        CertifiedRealEquality::NotEqual { .. }
+    ));
+    check_identity(&pi, &rational, "pi and its rational enclosure endpoint");
 }

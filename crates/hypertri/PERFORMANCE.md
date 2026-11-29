@@ -26,11 +26,12 @@ matrix passes with no approximation cache, each cache independently, and both
 `cached-f32-approx` and `cached-f64-approx` together. Variable-depth opaque
 expression DAGs extend the same corpus under ASan fuzzing.
 
-Direct LLVM instrumentation across minimal, executor-free runtime,
-single-algorithm runtime, complete, example, and benchmark configurations
-reports 6,270 of 6,599 production executable lines (95.01%), 96.15% of all
-instrumented lines, and 100% of functions. `scripts/coverage.sh` enforces the
-95% production threshold.
+The historical instrumentation run across minimal, executor-free runtime,
+single-algorithm runtime, complete, example and benchmark configurations
+reported 6,270 of 6,599 lines (95.01%) with the former source filter.
+On 2026-11-29 the same feature matrix executed 6,665 of 6,950 mapped
+ordinary-library lines after test exclusions (95.90%). The gate requires
+95%. [Measurement rules](../../scripts/coverage-lines/README.md)
 
 ### Competitive runtime baseline
 

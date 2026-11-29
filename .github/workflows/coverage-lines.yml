@@ -1,0 +1,36 @@
+name: Coverage reporter regressions
+
+on:
+  push:
+    paths:
+      - "scripts/coverage-lines/**"
+      - "crates/*/scripts/coverage.sh"
+      - ".github/workflows/coverage-lines.yml"
+  pull_request:
+    paths:
+      - "scripts/coverage-lines/**"
+      - "crates/*/scripts/coverage.sh"
+      - ".github/workflows/coverage-lines.yml"
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: Test coverage reporting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install native LLVM tools for the active Rust compiler
+        run: rustup component add llvm-tools-preview
+      - name: Test source selection and line aggregation
+        run: cargo test --locked --manifest-path scripts/coverage-lines/Cargo.toml
+      - name: Test the native Cargo and LLVM reporting command
+        run: scripts/coverage-lines/tests/runner.sh

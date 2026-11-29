@@ -1,4 +1,6 @@
-//! Fuzz direct Computable graph construction and repeatable refinement.
+//! Check repeatability at binary precisions −32 and −96 on bounded rational
+//! seeds and one of fourteen graph constructions. Structural and bounded
+//! sign queries exercise their fallbacks, including the mixed term aπ + be.
 
 #![no_main]
 
@@ -6,11 +8,16 @@ use arbitrary::Arbitrary;
 use hyperreal::{Computable, Rational};
 use libfuzzer_sys::fuzz_target;
 
+/// Two signed seeds, a common scale and a graph/precision selector decoded by Arbitrary.
 #[derive(Clone, Copy, Debug, Arbitrary)]
 struct Input {
+    /// First numerator, reduced by signed remainder modulo 65.
     a: i16,
+    /// Second numerator, reduced by the same signed remainder.
     b: i16,
+    /// Adding one gives both seeds a positive denominator in 1..=256.
     denominator: u8,
+    /// Picks the graph modulo 14 and the mixed-sign precision floor modulo 97.
     selector: u8,
 }
 

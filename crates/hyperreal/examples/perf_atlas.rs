@@ -19,37 +19,46 @@
 //! numeric query on their results, but constructors can evaluate internally. Other
 //! rows request scientific display; that text is not a certified decimal enclosure.
 //!
-//! Only the initial callback result supplies Atlas's Outcome status. Option presence
+//! In timing mode only the initial callback result supplies the Outcome status. Option presence
 //! and String output do not independently verify exact arithmetic or rounding, and
 //! Problem details are discarded by this example's Option adapters. Fuzz here means
 //! seeded varied timing inputs, not correctness-guided mutation. Timing-based stops
 //! can omit later work; reports are not complete-domain or accuracy certificates.
-//! The retained asin report description starts at 3/8, but the one-bit rational
-//! case can be 1/3. See scaled and main for the actual input construction.
+//! The asin operand-size sweep reaches 1/3 on its one-bit rational input.
 //!
-//! With `--resources`, arithmetic results also report their expression-tree
-//! size and depth; with `--counters` (and `dispatch-trace`), dispatch events.
-use hyperreal::{Rational, Real};
+//! Resource mode performs a separate measured invocation after warm-up.
+//! Arithmetic results can report distinct expression nodes, longest depth
+//! and maximum counted rational width. A truncated traversal omits the shape.
+//! With dispatch tracing enabled the optional counter sums recorded events.
+use hyperreal::{Rational, Real, RepresentationSize};
 use num::{BigInt, BigUint};
 use perf_atlas::{Atlas, Rng, Shape, Shaped, powers_of_two};
 
+/// Track process allocation events for the atlas resource window.
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
-/// Stored expression size of a result, for resource atlases.
-fn shaped(value: Option<Real>) -> Shaped<Option<Real>> {
-    Shaped::new(value, |value| {
-        value.as_ref().map(|value| {
-            let size = value.representation_size(1 << 20);
-            Shape {
-                nodes: size.nodes as u64,
-                depth: size.depth as u64,
-                bits: size.max_rational_bits,
-            }
-        })
+/// Publish distinct nodes, depth and bit width only for a completed traversal.
+/// A truncated traversal supplies lower bounds that the atlas shape cannot encode.
+fn atlas_shape(size: RepresentationSize) -> Option<Shape> {
+    size.complete.then_some(Shape {
+        nodes: size.nodes as u64,
+        depth: size.depth as u64,
+        bits: size.max_rational_bits,
     })
 }
 
+/// Defer traversal until after the measured allocation window. An absent result
+/// or a traversal stopped at the 2²⁰-node limit produces no shape.
+fn shaped(value: Option<Real>) -> Shaped<Option<Real>> {
+    Shaped::new(value, |value| {
+        value
+            .as_ref()
+            .and_then(|value| atlas_shape(value.representation_size(1 << 20)))
+    })
+}
+
+/// Sum the current trace snapshot for differencing around a resource measurement.
 #[cfg(feature = "dispatch-trace")]
 fn dispatch_events() -> u64 {
     hyperreal::dispatch_trace::snapshot()
@@ -61,6 +70,9 @@ fn dispatch_events() -> u64 {
 /// Stable generator labels used for scalar sweeps and mixed binary samples.
 /// They are not exhaustive certificate families or validated runtime class tags.
 const KINDS: [&str; 4] = ["integer", "rational", "dyadic", "irrational"];
+
+/// Displayed interval across the dyadic, rational and square-root asin operand-size sweeps.
+const ASIN_OPERAND_RANGE: &str = "[1/3, 1)";
 
 /// Generate a signed source rational through signed with random sign enabled.
 /// The irrational label keeps a positive radicand; real takes its root later inside
@@ -183,8 +195,8 @@ fn evaluate(value: Result<Real, hyperreal::Problem>) -> Option<String> {
 /// irrational roots; dyadic fuzz varies exponents by one and widths from 1 to 128.
 /// Operand sweeps use exponent zero except asin: rational -2, others -1, with the
 /// irrational result rooted afterwards. The one-bit rational asin case can be 1/3,
-/// below the unchanged report label's 3/8 lower endpoint. Labels are descriptive,
-/// not independently validated input bounds or a count of completed samples.
+/// the lower endpoint of the displayed operand range. Sample counts depend on
+/// the timing and resource stopping conditions.
 ///
 /// Finally assemble/write the report. CLI/output failures panic; Atlas catches only
 /// unwinding measurement panics and can skip later points. No independent numeric
@@ -211,12 +223,12 @@ fn main() {
         ),
         (
             "mul",
-            "Exact product; computable results are not evaluated.",
+            "Exact product, including operand construction, with no explicit result evaluation.",
             |a, b| Some(a * b),
         ),
         (
             "div",
-            "Exact quotient; computable results are not evaluated.",
+            "Exact quotient, including operand construction, with no explicit result evaluation.",
             |a, b| (a / b).ok(),
         ),
     ];
@@ -337,7 +349,7 @@ fn main() {
         );
         atlas.operation("elementary", &format!("{name} by operand size"), "operand bits", &format!(
                 "{name}(x) for x in {} with operands of growing size, approximated to 17 significant digits.",
-                if name == "asin" { "[3/8, 1)" } else { "[1, 3)" }
+                if name == "asin" { ASIN_OPERAND_RANGE } else { "[1, 3)" }
             ));
         for kind in ["dyadic", "rational", "irrational"] {
             let exponent = match (name, kind) {
@@ -354,4 +366,37 @@ fn main() {
         }
     }
     atlas.finish();
+}
+
+#[cfg(test)]
+/// Regressions for the bounds published in resource and generator descriptions.
+mod tests {
+    use super::*;
+
+    /// A traversal stopped before its first opaque node cannot supply an exact shape.
+    #[test]
+    fn omit_incomplete_graph_shape_and_recover_with_sufficient_limit() {
+        let value = Real::one().sin();
+        let limited = value.representation_size(0);
+        assert!(!limited.complete);
+        assert_eq!(atlas_shape(limited), None);
+        let complete = value.representation_size(128);
+        assert!(complete.complete);
+        assert_eq!(
+            atlas_shape(complete),
+            Some(Shape {
+                nodes: complete.nodes as u64,
+                depth: complete.depth as u64,
+                bits: complete.max_rational_bits,
+            })
+        );
+    }
+
+    /// The one-bit rational recipe reaches the lower endpoint published in the report.
+    #[test]
+    fn asin_operand_range_includes_the_smallest_rational_recipe() {
+        let minimum = scaled("rational", -2, 1, &mut Rng::new(1));
+        assert_eq!(minimum, Rational::fraction(1, 3).unwrap());
+        assert_eq!(ASIN_OPERAND_RANGE, format!("[{minimum}, 1)"));
+    }
 }

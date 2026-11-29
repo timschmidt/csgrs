@@ -7,14 +7,20 @@ use hyperreal::{Rational, Real, RealSign, RealStructuralFacts, ZeroKnowledge};
 use libfuzzer_sys::fuzz_target;
 use num::BigInt;
 
+/// Bounded rational input plus a selector for the elementary-function and root fixtures.
 #[derive(Clone, Copy, Debug, Arbitrary)]
 struct Input {
+    /// Signed remainder modulo 17 supplies the rational numerator.
     numerator: i16,
+    /// One less than the positive rational denominator.
     denominator: u8,
+    /// Selects one of 26 operations or identities.
     selector: u8,
+    /// Supplies integer or seventh-denominator powers and bounded root degrees.
     exponent: i8,
 }
 
+/// Require known sign, zero status and exact-rational classification to survive refinement.
 fn assert_facts_refine(before: RealStructuralFacts, after: RealStructuralFacts) {
     if let Some(sign) = before.sign {
         assert_eq!(after.sign, Some(sign));
@@ -25,6 +31,8 @@ fn assert_facts_refine(before: RealStructuralFacts, after: RealStructuralFacts) 
     assert_eq!(after.exact_rational, before.exact_rational);
 }
 
+/// For a successful construction, exercise two finite-or-absent binary64 exports
+/// and sign refinement at −96. Domain errors end this case without evaluating it.
 fn force(value: Result<Real, hyperreal::Problem>) {
     if let Ok(value) = value {
         let facts = value.structural_facts();

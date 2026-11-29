@@ -3377,8 +3377,10 @@ all-target/benchmark-fixture configurations with LLVM source coverage. The
 2026-08-30 run covered 29,629 of 34,790 production executable lines (85.17%)
 after excluding trailing inline test modules. The complete instrumented source
 report, which includes inline test code, covered 87.45% of lines and executed
-94.52% of functions. CI enforces an 85% production-line floor and emits both
-annotated text and HTML reports.
+94.52% of functions. On 2026-11-29, the three-configuration run produced
+268 executables. The revised library-line gate recorded 52,186 hits in
+58,323 mapped lines (89.48%). CI requires 85% and emits annotated text
+and HTML. [Measurement rules](../../scripts/coverage-lines/README.md)
 
 The address-sanitized representation fuzzer completed 1,000 retained
 executions with no finding, reaching 7,906 coverage points, 17,402 features,

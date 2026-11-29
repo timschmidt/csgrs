@@ -31285,6 +31285,99 @@ size check. Focused warnings-denied Clippy and workspace formatting passed
 under the owner's full-check waiver. The integration ledger records current
 source hashes. Repository-wide semantic and configuration review remains open.
 
+## Library coverage reports and Hyperreal measurement fixtures (29 November 2026)
+
+At `2420035b1`, Hyperlimit's line filter discarded a missed function below
+a documented test module and printed 100%. Hypertri's awk gate accepted
+an empty report at a 95% minimum. The owning contract is P37. The inputs
+are native LLVM source mappings, executable artifacts and ordinary library
+dependencies for the configurations selected by five crate-local commands.
+
+Reviewed the complete coverage commands in Hyperlattice, Hyperlimit,
+Hyperreal, Hypersolve and Hypertri. The shared host tool and its limitations
+are documented in [the coverage reporter](../../scripts/coverage-lines/README.md).
+The regression fixtures exercise a missed function after a test module,
+conditional and mixed lines, independent object mappings, malformed counts,
+empty input and unrounded thresholds. A real Cargo/LLVM fixture also covers
+paths with spaces, an empty executable, failed builds and raw-profile cleanup.
+ShellCheck, Bash syntax checks, the three reporter tests and the end-to-end
+fixture passed. A path-filtered CI workflow now runs both test targets when
+the reporter or a crate coverage command changes. The pedantic, strict-collection
+zizmor audit reported no findings. Nightly private Rustdoc counted 15/15 items
+in the reporter.
+
+The six-configuration Hypertri run hit 6,665 of 6,950 mapped library lines
+(95.90%). All-feature Hyperlimit hit 10,497 of 10,556 (99.44%).
+Hypersolve's three configurations produced 268 executables. Applying the
+final reporter to their merged profile and ordinary-library depfiles gave
+52,186 of 58,323 (89.48%), above the 85% minimum. These are execution
+measurements. Parent-level and generated Rustdoc coverage still
+need separate evidence. Hyperreal's five focused representation configurations
+passed. Its full LLVM matrix and Hyperlattice's LLVM matrix were not run.
+
+### Scalar identity and fuzz corpus
+
+Reviewed `crates/hyperreal/tests/real_representations.rs`, its shared
+representatives and the six files under `crates/hyperreal/fuzz/fuzz_targets/`.
+Two new permanent fixtures reproduce failures in the evidence itself.
+
+- The integration oracle accepted π as equal to a rational endpoint of its
+  own enclosure despite a definite inequality certificate. The fuzzer used
+  the same fallback. Both now reject known inequality or nonzero difference
+  before considering overlap. An overlap with both decisions unknown leaves
+  the identity unresolved.
+- The 22-recipe corpus had only 20 named stride files. The regression reads
+  the retained bytes and consumes the fuzzer's actual pair iterator. All
+  484 ordered pairs occur exactly once across the 22 files.
+
+The current serialization fixtures cover 22 Real classes, 70 Computable
+node tags and 18 shared constants. The allocation and timing fixtures
+each have 20 recipes. Corrected the counts in
+`crates/hyperreal/COVERAGE.md`. Final representation tests passed with
+no default features and with all features. The six fuzz executables built
+and replayed 34 retained files in total, including all 22 named strides.
+These were fixed-input executions.
+
+| Hyperreal fuzz target | Documented / counted private Rustdoc items |
+| --- | ---: |
+| `computable_approximation` | 6 / 6 |
+| `rational_arithmetic` | 10 / 10 |
+| `real_elementary` | 8 / 8 |
+| `real_exact` | 9 / 9 |
+| `string_parsing` | 1 / 1 |
+| `structural_representations` | 14 / 14 |
+
+Each row is one explicit native binary in the locked fuzz workspace.
+Inspected the private HTML and the expanded libFuzzer input entry points.
+The four typed targets decode Arbitrary fields and can reject short or
+undecodable input before the fixture runs. The two byte targets consume
+slices directly. Compiler counters omit generated glue. The integration
+harness's private helper pages were rendered with Cargo's actual test
+dependency arguments. Ordinary Cargo test-target Rustdoc omitted the
+self-crate. The verification dependency carrier's crate documentation also
+rendered with the verifier's pinned Rust 1.98.1. Its three dependency
+identity tests passed.
+
+### Hyperreal atlas
+
+Reviewed `crates/hyperreal/examples/perf_atlas.rs` against the generator,
+representation traversal, resource window and JSON writer. The resource
+adapter used to publish partial lower bounds as completed shapes. A zero-node
+traversal of an opaque sine reproduced the failure. The regression requires
+an absent shape on truncation and the exact shape after a sufficient traversal.
+A separate seeded test reproduces the one-bit rational asin input of 1/3.
+Its report previously claimed a lower endpoint of 3/8.
+
+Both example tests passed with no default features and with all features.
+Checked the reported interval and shape/counter fields in quick resource runs
+of the actual `add` and `asin by operand size` operations. The observations
+validate report structure and domain labels. They establish no timing
+comparison. The four coverage commands from the incoming merge and the
+Hyperreal atlas example now have current source hashes in the integration
+ledger. Sixty-one incoming files still await current whole-file review.
+The staged file inventory covers 4,555 paths, including 2,975 Rust files
+and 76 Cargo manifests.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

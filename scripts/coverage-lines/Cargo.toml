@@ -1,0 +1,12 @@
+[package]
+name = "coverage-lines"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone host tool; its parser dependencies do not enter the geometry crates.
+[workspace]
+
+[dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
+syn = { version = "2", features = ["full", "visit"] }

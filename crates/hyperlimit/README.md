@@ -252,11 +252,12 @@ cargo +nightly fuzz run predicate_invariants --fuzz-dir fuzz -- -max_total_time=
 cargo +nightly fuzz run hyperreal_representations --fuzz-dir fuzz -- -max_total_time=30
 ```
 
-The coverage command instruments all feature-enabled unit and integration
-tests and reports only `src/`. It prints a raw LLVM view (which necessarily
-includes trailing inline `#[cfg(test)]` modules sharing those files) and a
-production-only physical-line view, then writes browsable raw annotations to
-`target/coverage/html/index.html`. The allocation example warms every query
+The coverage command runs all-feature tests and prints two views of mapped
+`src/` lines. Its HTML includes inline tests. The final table uses the
+ordinary library source inventory and excludes recognized test definitions.
+See the [measurement rules and output paths](../../scripts/coverage-lines/README.md).
+
+The allocation example warms every query
 before counting so fixture construction is excluded. Competitive benchmark
 rows are intentionally labeled by representation: Hyperlimit accepts exact
 `Real` inputs and returns policy/provenance-bearing outcomes, whereas the

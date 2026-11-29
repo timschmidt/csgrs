@@ -1,0 +1,45 @@
+# Native library line coverage
+
+Run `scripts/coverage.sh` from the Hyperlattice, Hyperlimit, Hyperreal,
+Hypersolve or Hypertri crate. Each command selects that crate's features and
+test targets. The shared reporter requires Bash with `mapfile -d`, jq, Cargo
+and the host toolchain's `llvm-tools-preview` component.
+
+The raw LLVM table, HTML and annotated text include mapped Rust files under
+the crate's `src` directory. The final table restricts that view to sources
+listed by rustc in at least one ordinary library build for the selected
+configurations. For example, a file loaded exclusively by a unit test is
+absent from the library dependency list. A binary-only file can appear in
+the raw view. Files without instrumented executable lines have no row count.
+
+For each eligible source, the reporter parses Rust modules and free
+functions and excludes lines wholly inside a test definition. It recognizes
+`#[test]` and cfg conditions proved false when `test` is false. It keeps
+mixed production/test lines and treats other feature and target predicates
+as unknown. Macro-generated code, associated items with separate cfg guards
+and expression-level cfg can contribute counts when LLVM maps them to a
+retained source line. The gate streams a separate listing for each executable. This preserves
+object-local mappings that LLVM can conceal when rendering the combined
+annotated report. It counts a mapped physical line once across configurations
+and credits a hit if any mapping executed it. Rustdoc item
+coverage, branches and correctness need separate checks.
+
+Empty reports fail. Hypersolve defaults to an 85% minimum and Hypertri to
+95%. The corresponding overrides are `HYPERSOLVE_MIN_PRODUCTION_LINE_COVERAGE`
+and `HYPERTRI_MIN_PRODUCTION_LINE_COVERAGE`. Each gate compares the unrounded fraction before displaying two decimal
+places. The other crates require a nonempty report and set no percentage floor.
+
+Output defaults to the crate's `target/coverage`. An explicit
+`CARGO_TARGET_DIR` selects the Cargo cache and places reports in
+`coverage-reports/<crate>` inside it. Relative paths resolve from the crate
+directory. Each run replaces the crate's annotated `html/`, `coverage.txt`,
+merged profile and `test-objects.txt`. Use distinct target directories for
+concurrent runs of the same crate. Raw profiles use a temporary directory
+removed on normal exit or failure. The Cargo cache remains available for reuse.
+
+Run the reporter fixtures from the repository root with
+`cargo test --locked --manifest-path scripts/coverage-lines/Cargo.toml`. Run
+`scripts/coverage-lines/tests/runner.sh` for the native end-to-end fixture.
+It checks a crate and cache with spaces in their paths, a test harness with
+no mappings, an exact-threshold pass, build and gate failures, and raw-profile
+cleanup. Its temporary crate and build products are removed on exit.

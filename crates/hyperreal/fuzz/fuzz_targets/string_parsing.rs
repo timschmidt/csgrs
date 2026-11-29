@@ -1,4 +1,6 @@
-//! Fuzz exact numeric text parsing, including decimal scientific notation.
+//! For each UTF-8 input accepted as a Rational, require the Real parser to
+//! accept it with exactly the same value. Invalid UTF-8 ends the case.
+//! Real-only syntax and the reasons for parse failures are outside this check.
 
 #![no_main]
 

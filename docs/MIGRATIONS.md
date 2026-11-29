@@ -1,5 +1,13 @@
 # Migrations
 
+## Native execution coverage reports (2026-11-29)
+
+With an explicit `CARGO_TARGET_DIR`, collect the five participating crates’
+reports from `$CARGO_TARGET_DIR/coverage-reports/<crate>/`. The default
+location remains the crate’s `target/coverage/`. Rebaseline comparisons
+against the revised mapped-library line counts. Empty reports now fail.
+[Source selection and participating crates](../scripts/coverage-lines/README.md)
+
 ## Hyperinterval grid admission and Taylor join budgets (2026-11-29)
 
 The endpoints of a dyadic interval lie on every finer grid. Regridding to

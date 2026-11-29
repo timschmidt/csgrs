@@ -3,11 +3,13 @@
 #![no_main]
 
 use hyperreal::{
-    CertifiedRealEquality, CertifiedRealOrdering, CertifiedRealSign, Computable, Rational, Real,
-    RealSign,
+    CertifiedRealEquality, CertifiedRealOrdering, Computable, Rational, Real, RealSign,
 };
 use libfuzzer_sys::fuzz_target;
 
+#[path = "../../tests/support/representation_checks.rs"]
+mod representation_checks;
+/// The same positive fixtures used by the deterministic serialization inventory.
 #[path = "../../tests/support/representations.rs"]
 mod representations;
 
@@ -26,9 +28,24 @@ fuzz_target!(|data: &[u8]| {
         check_normal_and_affine_cache_contract(value);
 
         let negated = -value;
-        assert_bounded_equal(&-negated, value);
-        assert_bounded_equal(&(value + Real::zero()), value);
-        assert_bounded_equal(&(value * Real::one()), value);
+        representation_checks::assert_consistent_with_equality(
+            &-negated,
+            value,
+            -512,
+            case.certificate,
+        );
+        representation_checks::assert_consistent_with_equality(
+            &(value + Real::zero()),
+            value,
+            -512,
+            case.certificate,
+        );
+        representation_checks::assert_consistent_with_equality(
+            &(value * Real::one()),
+            value,
+            -512,
+            case.certificate,
+        );
 
         // Exercise every public representation through the major unary
         // dispatch families without requiring every domain to be valid.
@@ -47,16 +64,30 @@ fuzz_target!(|data: &[u8]| {
         let _ = value.clone().powi_i64(exponent);
     }
 
-    // Each of the 22 retained stride seeds covers one rotation of the left-hand
+    // Each of the 22 retained stride seeds covers one rotation of the right-hand
     // certificates. Replaying all seeds covers all 484 ordered pairs without
     // forcing every execution to perform the complete matrix.
-    let stride = usize::from(data.first().copied().unwrap_or(0)) % cases.len();
-    for (index, case) in cases.iter().enumerate() {
+    for (case, other) in representation_checks::rotated_pairs(&cases, data) {
         let left = &case.value;
-        let right = &cases[(index + stride) % cases.len()].value;
-        assert_bounded_equal(&(left + right), &(right + left));
-        assert_bounded_equal(&(left * right), &(right * left));
-        assert_bounded_equal(&(left - right), &-(right - left));
+        let right = &other.value;
+        representation_checks::assert_consistent_with_equality(
+            &(left + right),
+            &(right + left),
+            -512,
+            case.certificate,
+        );
+        representation_checks::assert_consistent_with_equality(
+            &(left * right),
+            &(right * left),
+            -512,
+            case.certificate,
+        );
+        representation_checks::assert_consistent_with_equality(
+            &(left - right),
+            &-(right - left),
+            -512,
+            case.certificate,
+        );
 
         let quotient = (left / right).expect("representatives are nonzero");
         assert!(quotient.certified_rational_interval(-512).is_some());
@@ -69,8 +100,7 @@ fuzz_target!(|data: &[u8]| {
     }
 
     // Finite node tags are covered deterministically by the serde inventory
-    // test. This fuzzer covers the unbounded part of the representation space:
-    // variable-depth, shared expression-DAG topology.
+    // test. Input bytes vary the depth and sharing of a bounded expression graph.
     let graph = variable_depth_graph(data);
     let cold_sign = graph.sign_until(0);
     let coarse = graph.approx(-32);
@@ -88,6 +118,8 @@ fuzz_target!(|data: &[u8]| {
     }
 });
 
+/// Check that refinement preserves known rational forms and signs of a diagonal
+/// determinant equal to the positive representative. Unknown facts may strengthen.
 fn check_normal_and_affine_cache_contract(value: &Real) {
     let zero = Real::zero();
     let one = Real::one();
@@ -122,6 +154,8 @@ fn check_normal_and_affine_cache_contract(value: &Real) {
     }
 }
 
+/// Check decided pair comparisons at −512 against a finer enclosure of the
+/// difference. Strictly ordered fixture pairs must separate at −768.
 fn assert_certificates_match_bounded_evaluation(left: &Real, right: &Real) {
     let difference = left - right;
     let [lower, upper] = difference
@@ -144,32 +178,8 @@ fn assert_certificates_match_bounded_evaluation(left: &Real, right: &Real) {
     }
 }
 
-fn assert_bounded_equal(left: &Real, right: &Real) {
-    if matches!(
-        left.certified_eq_until(right, -512),
-        CertifiedRealEquality::Equal { .. }
-    ) || matches!(
-        (left - right).certified_sign_until(-512),
-        CertifiedRealSign::Known {
-            sign: RealSign::Zero,
-            ..
-        }
-    ) {
-        return;
-    }
-
-    let [left_lower, left_upper] = left
-        .certified_rational_interval(-512)
-        .expect("representative has bounded approximation");
-    let [right_lower, right_upper] = right
-        .certified_rational_interval(-512)
-        .expect("representative has bounded approximation");
-    assert!(
-        left_lower <= right_upper && right_lower <= left_upper,
-        "512-bit intervals must overlap for approximately equal expressions"
-    );
-}
-
+/// Apply at most 32 byte-selected construction steps to a positive rational seed.
+/// A doubling step shares the previous value as both operands.
 fn variable_depth_graph(data: &[u8]) -> Computable {
     let numerator = i64::from(data.get(1).copied().unwrap_or(1) % 7) + 1;
     let denominator = u64::from(data.get(2).copied().unwrap_or(2) % 7) + 1;

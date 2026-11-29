@@ -7,24 +7,33 @@ use hyperreal::Rational;
 use libfuzzer_sys::fuzz_target;
 use num::BigInt;
 
+/// Encoded ratio with a signed numerator and a biased unsigned denominator.
 #[derive(Clone, Copy, Debug, Arbitrary)]
 struct RawRational {
+    /// Unscaled exact numerator.
     numerator: i32,
+    /// One less than the positive denominator, which may reach 65,536.
     denominator: u16,
 }
 
 impl RawRational {
+    /// Widen both fields before constructing the normalized exact fraction.
     fn value(self) -> Rational {
         Rational::fraction(i64::from(self.numerator), u64::from(self.denominator) + 1)
             .expect("the generated denominator is positive")
     }
 }
 
+/// Three operands for ring identities and a bounded integer exponent.
 #[derive(Debug, Arbitrary)]
 struct Input {
+    /// Left operand, also the base for the power and truncation checks.
     a: RawRational,
+    /// Right operand, used as a divisor only when nonzero.
     b: RawRational,
+    /// Third factor for commutativity and distributivity.
     c: RawRational,
+    /// Clamped to −12 through 12. Zero bases skip negative powers.
     exponent: i8,
 }
 
