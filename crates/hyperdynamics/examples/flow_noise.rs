@@ -11,6 +11,11 @@ use hypersolve::{
 };
 use std::sync::Arc;
 
+/// Certify two quarter-time steps on the square `[-1,1]²` with `y` constant and
+/// `x' = y` followed by `x' = -y`. Both steps carry the same two noise symbols.
+/// Print each endpoint and assert that the second enclosure equals the initial square.
+/// Setup and preparation errors propagate. A failed step or a changed final
+/// enclosure fails the example's assertions.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let time = SymbolId(10);
     let x = SymbolId(20);
@@ -65,6 +70,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[allow(dead_code)]
+/// Run the manual-step example as a Cargo binary.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     run()
 }

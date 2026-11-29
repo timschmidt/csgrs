@@ -12,14 +12,19 @@ pub enum FlowTaylorOrderError {
         prepared: usize,
     },
     /// Original graph-entry, cumulative-work or cancellation failure.
-    Resource(ExpressionError),
+    Resource(
+        /// The original failure from checked sizing, work charging, or a cancellation poll.
+        ExpressionError,
+    ),
 }
 impl fmt::Display for FlowTaylorOrderError {
+    /// Print the restriction context and the variant with its order or resource details.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "trajectory Taylor order restriction: {self:?}")
     }
 }
 impl std::error::Error for FlowTaylorOrderError {
+    /// Expose the underlying expression error for resource failures.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Resource(error) => Some(error),
@@ -28,6 +33,7 @@ impl std::error::Error for FlowTaylorOrderError {
     }
 }
 impl From<ExpressionError> for FlowTaylorOrderError {
+    /// Preserve the expression diagnostic as the source of a restriction failure.
     fn from(error: ExpressionError) -> Self {
         Self::Resource(error)
     }
@@ -43,12 +49,14 @@ impl<const N: usize> FlowTaylorProgram<N> {
     ///
     /// Lower orders copy `order+1` stage handles and their fixed-size output indices,
     /// while sharing the exact expression DAGs and derivative requests through Arc.
-    /// Equal order shares the entire stage vector. Structural entries and copy work
-    /// spend the supplied budget; scalar work is unchanged. Shared input graphs,
-    /// scalar payloads and total heap bytes are not bounded by these counters.
-    /// Failure does not mutate this program or cache an unsuccessful attempt.
-    /// Replay the original field definition, prepared order and requested order;
-    /// no serialized derived proof or cached flag is accepted as authority.
+    /// Equal order shares the entire stage vector. A lower order checks the
+    /// combined number of stages and output indices against the entry limit.
+    /// Copy work consumes the cumulative graph budget. A failed attempt can
+    /// spend work while leaving the source program available for retry.
+    /// Shared input graphs, scalar payloads and total heap bytes have separate costs.
+    /// To reproduce the restriction, replay the field definition, prepared
+    /// order, coefficient method and requested order. The choice of coefficient
+    /// method affects subsequent step enclosures.
     pub fn restrict_order(
         &self,
         order: usize,

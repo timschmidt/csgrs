@@ -15,6 +15,10 @@ use hypersolve::{
 };
 use std::sync::Arc;
 
+/// Advance the square `[-1,1]²` to time 3/8 under `x' = y`, then to 3/4 under
+/// `x' = -y`, with `y` constant. Each horizon has maximum step 1/4 and
+/// must complete in two segments. Print each endpoint and check exact recovery
+/// of the initial enclosure. Setup errors propagate and failed expectations panic.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (time, x, y) = (SymbolId(10), SymbolId(20), SymbolId(30));
     let d = |lo: i64, hi: i64, e| DyadicInterval::new(lo.into(), hi.into(), e);
@@ -68,6 +72,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 #[allow(dead_code)]
+/// Run the automatic-step example as a Cargo binary.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     run()
 }

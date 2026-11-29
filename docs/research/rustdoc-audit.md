@@ -30264,6 +30264,28 @@ queue identifies the reviewed fixture by content hash. Both warning-denied
 private-doc configurations, all-feature library/test Clippy and workspace
 formatting pass. The private enum's two variants appear in the rendered docs.
 
+## Hyperdynamics Taylor restriction and flow-noise examples (29 November 2026)
+
+Reviewed four merged files in full against their consumers. The authored
+review and rendered or compiled coverage of each are recorded separately in
+`docs/research/rustdoc-integration-status.json`.
+
+| File | Contract and evidence |
+| --- | --- |
+| `crates/hyperdynamics/src/field/taylor_flow/orders.rs` | Order restriction preserves the original field, a prefix including its remainder stage, and the selected coefficient method. Entry limits check stage and output counts. Work already charged can remain spent on failure. Reviewed error formatting, source propagation, checked dimensions and both sharing paths. |
+| `crates/hyperdynamics/tests/field_taylor_recurrence.rs` | Documented every fixture item and corrected the default method and state-slot ordering descriptions. The four systems check coefficient overlap and width relations on a quarter-time horizon. New assertions cover preservation of the explicitly selected formula method on equal-order and lower-order restrictions. |
+| `crates/hyperdynamics/examples/flow_noise.rs` | Checked both manual quarter-time steps, the two-symbol limit, exact initial and final enclosures, printed output and failure behavior. The registered example and the witness test share the same runner. |
+| `crates/hyperdynamics/examples/flow_noise_evolution.rs` | Checked both forward-time horizons with opposite shear fields, maximum step, completion and segment-count assertions and recovery of the initial square. |
+
+All ten all-feature order-restriction tests pass, including original guards,
+resource retry, zero-dispatch restriction, downstream integration and
+fresh-process replay. The four-system recurrence test, both shipped example
+witnesses and the manual example's dispatch-count fixture pass. The private
+library and both example Rustdoc builds pass with warnings denied. Rendered
+HTML contains both example entry points in each binary, the order restriction
+method, both derived error implementations and the authored error methods.
+The integration queue now records 10 reviewed authored files out of 115.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

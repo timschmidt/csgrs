@@ -1,5 +1,5 @@
 #![cfg(feature = "taylor-evolution")]
-//! Opt-in Taylor-mode ODE recurrence coefficients for trajectory Taylor steps.
+//! Compare default Taylor-mode ODE recurrence with explicitly selected stage formulas.
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::{EvolutionOptions, EvolutionRequest},
@@ -11,20 +11,26 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
+/// Time symbol placed after the state slots in the executable.
 const T: SymbolId = SymbolId(10);
+/// First state coordinate in each field.
 const X: SymbolId = SymbolId(20);
+/// Second state coordinate for the planar rotation.
 const Y: SymbolId = SymbolId(21);
+/// Form an exact interval by scaling both integer endpoints by 2 to the power e.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Fresh scalar budget for intersections, widths and rounding comparisons.
 fn a() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Independent default work budget for each field preparation or integration.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Compile the supplied derivatives with state slots in lane order and time last.
 fn field<const N: usize>(outputs: &[Expr], states: &[SymbolId]) -> ExpressionField<N> {
-    // Time is bound last, so slots and state lanes are not the same order.
     let mut bindings = states.to_vec();
     bindings.push(T);
     let source = ExpressionProgram::compile(
@@ -43,19 +49,22 @@ fn field<const N: usize>(outputs: &[Expr], states: &[SymbolId]) -> ExpressionFie
     )
     .unwrap()
 }
+/// Reference a bound time or state symbol in a fixture expression.
 fn s(id: SymbolId) -> Expr {
     Expr::anonymous_symbol(id)
 }
 
+/// Expected relation between final endpoint widths on each lane.
 #[derive(PartialEq)]
 enum Widths {
-    // Polynomial fields: the same enclosure up to grid rounding.
+    /// Allow a difference of at most 2⁻³⁰ times the formula width plus 2⁻⁶⁰.
     Rounding,
-    // Strictly narrower endpoint lanes from the recurrence.
+    /// Require strictly narrower recurrence widths on every lane.
     Narrower,
 }
-// Both methods certify the same horizon. Every recurrence coefficient meets the
-// formula coefficient of the same step (both contain the exact derivative).
+/// Run both methods through time 1/4 and check completion, overlap of corresponding
+/// coefficient and remainder intervals, and the specified endpoint-width relation.
+/// The supplied order is at least one so a lower-order restriction is available.
 fn agree<const N: usize>(
     f: ExpressionField<N>,
     initial: BoxN<DyadicInterval, N>,
@@ -66,6 +75,10 @@ fn agree<const N: usize>(
     assert_eq!(prepared.coefficients(), FlowTaylorCoefficients::Recurrence);
     let formulas = prepared.with_coefficients(FlowTaylorCoefficients::Formulas);
     assert_eq!(formulas.coefficients(), FlowTaylorCoefficients::Formulas);
+    for requested in [order, order - 1] {
+        let restricted = formulas.restrict_order(requested, &mut budget()).unwrap();
+        assert_eq!(restricted.coefficients(), FlowTaylorCoefficients::Formulas);
+    }
     let recurrence = formulas
         .clone()
         .with_coefficients(FlowTaylorCoefficients::Recurrence);
@@ -141,6 +154,8 @@ fn agree<const N: usize>(
     }
 }
 
+/// Exercise rotation, quadratic growth, time-dependent growth and a guarded
+/// transcendental quotient. Only the final fixture requires a strict width gain.
 #[test]
 fn recurrence_coefficients_certify_the_same_horizons_as_stage_formulas() {
     // Rotation from an uncertain box, a Riccati blow-up direction, a

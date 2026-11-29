@@ -158,14 +158,20 @@
     {
       "path": "crates/hyperdynamics/examples/flow_noise.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "0c55cf600436ad49a879dbea9aae718e973ffbfba53fb5df08136f025acd80b5"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "0c55cf600436ad49a879dbea9aae718e973ffbfba53fb5df08136f025acd80b5",
+      "review_base_revision": "cc612d08c",
+      "reviewed_sha256": "f9d2da3ccb9a0bd1ed692d983c8141ed71b4a955929e0f75e3485244a5030e4a",
+      "generated_scope": "Public runner and private binary entry rendered. Shipped runner and dispatch-trace tests executed."
     },
     {
       "path": "crates/hyperdynamics/examples/flow_noise_evolution.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "011421789db7135cf93f3bc2c2f522413f0b59cf40a56874ea3e8c3bce60c7c4"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "011421789db7135cf93f3bc2c2f522413f0b59cf40a56874ea3e8c3bce60c7c4",
+      "review_base_revision": "cc612d08c",
+      "reviewed_sha256": "2ae65dd11c0a9253d2daf5f03e9a7cf5bf720079ef47ecbb21d0c7ce1fa4e321",
+      "generated_scope": "Public runner and private binary entry rendered. Shipped automatic example test executed."
     },
     {
       "path": "crates/hyperdynamics/examples/perf_atlas.rs",
@@ -206,14 +212,20 @@
     {
       "path": "crates/hyperdynamics/src/field/taylor_flow/orders.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "2243c0881df001fd813cdde98ccfbcce3de62caf2a62adc7efabdf4a3b3f8406"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "2243c0881df001fd813cdde98ccfbcce3de62caf2a62adc7efabdf4a3b3f8406",
+      "review_base_revision": "cc612d08c",
+      "reviewed_sha256": "37896982e42f01cdd571741b585dc01e9853d8b631f895f2ae34ffc08de84eab",
+      "generated_scope": "Rendered restriction method, resource variant, Clone and Debug implementations, formatting, source and conversion entries inspected."
     },
     {
       "path": "crates/hyperdynamics/tests/field_taylor_recurrence.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "4cc91b7d7e57350fd567f63a8e350b298aeb046a005143b313590860d1a1e1d4"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "4cc91b7d7e57350fd567f63a8e350b298aeb046a005143b313590860d1a1e1d4",
+      "review_base_revision": "cc612d08c",
+      "reviewed_sha256": "bddcda55356161dc419c87fbc9a76d9f7281cd30ccf5befb4f1d267c63031523",
+      "generated_scope": "All-feature test harness executed. Generated harness and PartialEq implementation documentation remain open."
     },
     {
       "path": "crates/hyperdynamics/tests/fixtures/flow_noise_trace.txt",
