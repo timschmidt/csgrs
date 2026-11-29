@@ -2902,3 +2902,180 @@ fn circle_tangencies_preserve_undecided_center_separation() {
         assert_eq!(tangencies.unwrap_err(), expected);
     }
 }
+
+/// Axis-aligned moving carriers have independently known contacts in every input order.
+/// Times on the current wavefront are excluded even for a simultaneous pair of points.
+#[test]
+fn parallel_spatial_constraints_preserve_future_contacts_in_every_order() {
+    let line = |x, y, c| ShapePreservingSupport2::Line {
+        normal_x: r(x),
+        normal_y: r(y),
+        constant: r(c),
+    };
+    let circle = |x, radius| ShapePreservingSupport2::Circle {
+        center: Point2::new(r(x), r(0)),
+        signed_radius: r(radius),
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (supports, orientation, time, points) in [
+            (
+                [line(1, 0, 0), line(-1, 0, -4), line(0, 1, 0)],
+                RealSign::Positive,
+                2,
+                vec![(2, 2)],
+            ),
+            (
+                [line(1, 0, 0), circle(1, 5), circle(4, 6)],
+                RealSign::Positive,
+                1,
+                vec![(1, -4), (1, 4)],
+            ),
+            (
+                [line(1, 0, 0), circle(3, 3), circle(-2, 4)],
+                RealSign::Positive,
+                1,
+                vec![(1, 0)],
+            ),
+            (
+                [circle(0, 5), circle(3, 5), circle(-3, 5)],
+                RealSign::Positive,
+                1,
+                vec![],
+            ),
+            (
+                [circle(0, -5), circle(3, -6), circle(-3, -6)],
+                RealSign::Negative,
+                1,
+                vec![(0, -4), (0, 4)],
+            ),
+            (
+                [circle(0, 5), circle(0, -3), circle(3, 6)],
+                RealSign::Positive,
+                1,
+                vec![(0, -4), (0, 4)],
+            ),
+            (
+                [line(0, 1, 0), line(0, 1, 1), line(0, -1, -4)],
+                RealSign::Positive,
+                2,
+                vec![],
+            ),
+            (
+                [circle(0, 5), circle(0, 3), circle(0, 7)],
+                RealSign::Positive,
+                4,
+                vec![],
+            ),
+        ] {
+            for order in [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ] {
+                let triple = order.map(|i| supports[i].clone());
+                for current in [0, time, time + 1] {
+                    let events = three_support_events(&triple, orientation, &r(current), &policy)
+                        .unwrap()
+                        .unwrap_or_else(|e| panic!("{triple:?} at {current}: {e:?}"));
+                    assert_eq!(events.len(), if current < time { points.len() } else { 0 });
+                    if current < time {
+                        for &(x, y) in &points {
+                            assert!(events.contains(&(r(time), Point2::new(r(x), r(y)))));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// At time two the opposed lines coincide along their whole length, and the
+/// concentric circles share a full circumference. Only future contacts block.
+#[test]
+fn nonisolated_parallel_contacts_expire_at_the_current_wavefront() {
+    let line = |nx, c| ShapePreservingSupport2::Line {
+        normal_x: r(nx),
+        normal_y: r(0),
+        constant: r(c),
+    };
+    let circle = |radius| ShapePreservingSupport2::Circle {
+        center: Point2::new(r(0), r(0)),
+        signed_radius: r(radius),
+    };
+    for supports in [
+        [line(1, 0), line(-1, -4), line(1, 0)],
+        [circle(3), circle(1), circle(3)],
+    ] {
+        for current in [0, 2, 3] {
+            let events = three_support_events(
+                &supports,
+                RealSign::Positive,
+                &r(current),
+                &CurveContext::STRICT,
+            )
+            .unwrap();
+            if current < 2 {
+                assert_eq!(
+                    events.unwrap_err(),
+                    StraightSkeletonBlocker2::DegenerateSimultaneousEvents
+                );
+            } else {
+                assert!(events.unwrap().is_empty());
+            }
+        }
+    }
+}
+
+/// A fixed-time contact with unresolved separation from the current time
+/// cannot be published or certified as a historical event.
+#[test]
+fn parallel_support_contact_preserves_uncertain_time_order() {
+    let line = |x, y, c| ShapePreservingSupport2::Line {
+        normal_x: r(x),
+        normal_y: r(y),
+        constant: r(c),
+    };
+    let supports = [line(1, 0, 0), line(-1, 0, -4), line(0, 1, 0)];
+    let current_time = r(2) + crate::test_support::terminally_unresolved_zero();
+    let result = three_support_events(
+        &supports,
+        RealSign::Positive,
+        &current_time,
+        &CurveContext::STRICT,
+    )
+    .unwrap();
+    assert_eq!(
+        result.unwrap_err(),
+        StraightSkeletonBlocker2::UncertainEventOrdering
+    );
+}
+
+/// Two representations of the same moving line give the same future tangency.
+/// The shared circle has radius 4 - t, so its rightmost point meets x = t at t = 2.
+#[test]
+fn equivalent_moving_lines_keep_the_circle_tangency() {
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    let constant = &sine * &sine + &cosine * &cosine - r(1);
+    assert_ne!(constant, r(0));
+    let line = |constant| ShapePreservingSupport2::Line {
+        normal_x: r(1),
+        normal_y: r(0),
+        constant,
+    };
+    let supports = [
+        line(r(0)),
+        line(constant),
+        ShapePreservingSupport2::Circle {
+            center: Point2::new(r(0), r(0)),
+            signed_radius: r(4),
+        },
+    ];
+    let events = three_support_events(&supports, RealSign::Positive, &r(0), &CurveContext::STRICT)
+        .unwrap()
+        .unwrap();
+    assert_eq!(events, [(r(2), Point2::new(r(2), r(0)))]);
+}

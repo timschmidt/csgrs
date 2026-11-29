@@ -95,8 +95,11 @@
     {
       "path": "crates/hypercurve/CHANGELOG.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "558c5e510499e714e992e6e4921ffd43a8d3414ee5bf07934741aecb30a96c0c"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "558c5e510499e714e992e6e4921ffd43a8d3414ee5bf07934741aecb30a96c0c",
+      "review_base_revision": "101d08e68",
+      "reviewed_sha256": "8980610e546133216f8d8d5fab935ac978280dda30e1563d42cfcbabd432fa20",
+      "generated_scope": "Read the release notes through the removed APIs. Checked package metadata, local evidence links and heading anchors. Scoped radical-polygon completion to its graph corpus and reconciled an obsolete polynomial-line limitation with the later component, pair and region admissions. Historical timings are reported measurements."
     },
     {
       "path": "crates/hypercurve/FUTURE_WORK.md",
@@ -138,7 +141,8 @@
       "path": "crates/hypercurve/src/straight_skeleton.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "full-current-file-review-pending",
-      "merged_sha256": "fb2fbc86bb501b45005963151bbceda43267df04f0fa9772e9731be2dfeb004a"
+      "merged_sha256": "fb2fbc86bb501b45005963151bbceda43267df04f0fa9772e9731be2dfeb004a",
+      "generated_scope": "The three-carrier space-time solver is reviewed in straight_skeleton/support_events.rs. Checked its scheduling callers and the circle lifetime and branch filters. The remainder of the parent still needs whole-file review, including graph-node identity across different coordinate representations."
     },
     {
       "path": "crates/hypercurve/src/straight_skeleton/line_builders.rs",

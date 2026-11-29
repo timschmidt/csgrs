@@ -32157,6 +32157,56 @@ methods. Verified the 47 expanded test functions had Rustdoc and were
 registered, and inspected the private test-helper and benchmark inventories.
 Twenty-six incoming whole-file reviews remain.
 
+## Hypercurve three-carrier straight-skeleton events
+
+At revision `101d08e68`, the carriers `x = t`, `−x = −4 + t` and
+`y = t` returned `DegenerateSimultaneousEvents` when the opposed pair came
+first. Their common point is (2, 2) at time 2. This is a P6 and P39 gap in
+Hypercurve's candidate solver. The scheduler still owns lifetime, traversal
+and finite-edge admission.
+
+Reviewed the complete three-carrier solver in
+`crates/hypercurve/src/straight_skeleton/support_events.rs`. The moving line
+planes and differences of circle cones reduce the contact equations to two
+linear constraints. When their spatial normals are parallel, eliminating the
+remaining spatial coordinate can determine the time. The original carriers
+then determine the points at that time. Parallel lines and concentric circles
+require compatibility of both temporal constraints. A shared future line or
+circumference blocks. Disjoint and historical constraints give no future
+contact. A proved coincidence of moving lines retains the existing tangency
+query with the circle.
+
+The regression in `crates/hypercurve/src/straight_skeleton/tests.rs` covers
+all six permutations under both policies. It checks exact times and unordered
+point sets for transverse, tangent, secant, inconsistent and concentric cases,
+including negative orientation and simultaneous distinct points. Separate
+fixtures check expiry of a nonisolated contact, uncertain ordering and
+equivalent line equations. The parent
+`crates/hypercurve/src/straight_skeleton.rs` remains under review. Graph-node
+reuse currently tests structural point and time equality. Its treatment of
+equal coordinates constructed independently needs a separate topology witness.
+
+Reviewed `crates/hypercurve/CHANGELOG.md` against the manifest, migration and
+qualification records, the public constructors, SVG metadata name and the
+maintained polygon, component-line, chart-pair and region witnesses. All local
+Markdown links and anchors resolved. The notes now identify the polygon
+fixtures and distinguish the original line-section implementation from later
+admissions. Historical performance figures were not remeasured. Twenty-five
+incoming files still need whole-file review.
+
+Both default and all-feature native runs passed 45 straight-skeleton unit
+tests. All eight public radical-geometry regressions passed natively and in a
+clean WASI Preview 1 consumer. The package's own WASI unit harness remains
+blocked by the `wait-timeout` development dependency. Three public polynomial
+tests reproduced transverse component-line contacts, exchanged-chart
+parameters and regional reconstruction. Seven straight-skeleton benchmark
+cases completed one iteration, and the zero-iteration check passed. These
+runs were smoke tests. The file inventory read 4,568 tracked paths, including
+2,982 Rust files. Focused formatting and warnings-denied Clippy and private
+Rustdoc checks passed. The nightly private/hidden inventory found docs on
+all 13 authored named items of the extracted module. The two additional
+named items were derived `Clone` and `Debug` methods.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

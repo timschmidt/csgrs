@@ -2,10 +2,16 @@
 
 ## [0.4.0] - Unreleased
 
-- `Contour2::straight_skeleton` completes on polygons whose edge lengths bring
-  in several distinct square roots. Before, it stopped with
-  `UncertainWavefrontRelation` before the first event. A reported survey
-  completed 8.8% of 10,000 building footprints, all with at most four sides.
+- Three-carrier straight-skeleton queries recover isolated contacts when parallel
+  spatial constraints fix the event time. This includes opposed lines meeting
+  a transverse line and circles with collinear centers. Both points of a
+  simultaneous secant intersection reach the existing branch and lifetime checks.
+
+- `Contour2::straight_skeleton` now completes on the reported radical
+  triangles, quadrilateral and pentagon, and on the convex and concave
+  footprints in the [regression corpus](tests/straight_skeleton_radicals.rs).
+  The original failures returned `UncertainWavefrontRelation` before the first
+  event.
   - Each edge event is now solved along the collapsing edge's own direction.
     Both moving vertices lie on that edge's moving line, so their difference
     vanishes exactly when its component along the line does.
@@ -14,8 +20,8 @@
     between them.
   - Before, both relations were proved by testing exact zeros, or coordinate
     equality, across unrelated radicals, which exact arithmetic cannot always
-    decide. Duplicate nodes at one point no longer appear after split events.
-  - Results are unchanged wherever the earlier code completed.
+    decide. The concave split fixtures now produce trees with one graph
+    node for each collapsed run.
   - The final ridges of a fully simultaneous collapse are split at the final
     nodes inside them. Before, an axis-aligned T of uniform width got a ridge
     straight through its multi-way vertex event, which closed a cycle.
@@ -374,9 +380,11 @@
   restriction or reversal. Every crossing and tangency is reported, with its
   exact tangent cross sign where certified. The line parameter retains the
   branch's correlated fiber point, and both operands split in their own
-  parameter charts. A line that is a component of the zero set, other
-  polynomial pairs, mapped branches and filled regions with polynomial
-  boundaries still report typed unsupported blockers.
+  parameter charts. Subsequent extensions in this release cover selected
+  component lines, graph pairs in distinct charts and reconstruction of
+  regions with polynomial boundaries. See the [pair qualification](PERFORMANCE.md#r07-polynomial-pairs-in-distinct-charts-2026-11-04)
+  and [vertical-chart qualification](PERFORMANCE.md#r06-native-vertical-charts-2026-11-04)
+  for their admitted domains.
 - `Curve2::box_containment` and `CurvePath2::box_containment` decide whether
   a curve lies in a closed axis-aligned box. They return
   `CurveBoxContainment2::Contained`, or `Escapes` with a `CurveBoxEscape2`
