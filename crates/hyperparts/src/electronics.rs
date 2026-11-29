@@ -50,7 +50,10 @@ pub enum ElectronicPart {
     /// Connector.
     Connector,
     /// Electromechanical or source-specific class.
-    Custom(String),
+    Custom(
+        /// Source-provided part class.
+        String,
+    ),
 }
 
 /// Electronic package metadata.
@@ -66,7 +69,8 @@ pub struct ElectronicPackage {
     pub status: ElectricalFactStatus,
 }
 
-/// Exact voltage range carried with ratings or supply rails.
+/// Closed voltage interval for a rating or rail. Callers assigning the public
+/// endpoints directly are responsible for preserving their order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoltageRange {
     /// Minimum voltage.
@@ -108,11 +112,17 @@ pub enum PinFunction {
     /// Exposed pad, shield, or chassis connection.
     Shield,
     /// Differential pair member with pair label.
-    Differential(String),
+    Differential(
+        /// Pair label grouping corresponding terminals.
+        String,
+    ),
     /// Thermal pad/sense terminal.
     Thermal,
     /// Source-specific function.
-    Custom(String),
+    Custom(
+        /// Source-provided pin function.
+        String,
+    ),
     /// Source did not specify the function.
     Unknown,
 }
@@ -290,8 +300,11 @@ pub struct SafeConnectionReport {
     pub unknowns: Vec<String>,
 }
 
+/// Validate and compare exact voltage bounds used in ratings.
 impl VoltageRange {
-    /// Creates an exact voltage range after validating `min <= max`.
+    /// Construct a closed interval, including a singleton, when strict comparison
+    /// proves `min <= max`. A reversed or unresolved ordering returns
+    /// [`PartsError::InvalidVoltageEnvelope`].
     pub fn new(min: Real, max: Real) -> PartsResult<Self> {
         match crate::predicate::compare(&min, &max) {
             Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Ok(Self { min, max }),
@@ -299,14 +312,19 @@ impl VoltageRange {
         }
     }
 
-    /// Returns true when two exact ranges overlap.
+    /// Test closed intervals with ordered endpoints. A certified separation yields
+    /// `Some(false)`, including when the other comparison is unresolved. Certified
+    /// overlap or contact yields `Some(true)`. Otherwise the result is `None`.
     pub fn overlaps(&self, other: &Self) -> Option<bool> {
         crate::predicate::closed_intervals_overlap(&self.min, &self.max, &other.min, &other.max)
     }
 }
 
+/// Inspect the inventory of internal die connectivity reported by the source.
 impl ElectricalCompatibilityReport {
-    /// Returns true when the report has no unknown internal electrical facts.
+    /// Return true when the unknowns list is empty and both the die-port and
+    /// die-net lists have entries. Status and consistency of their references
+    /// require separate evaluation.
     pub fn has_internal_detail(&self) -> bool {
         self.unknowns.is_empty() && !self.die_ports.is_empty() && !self.die_nets.is_empty()
     }

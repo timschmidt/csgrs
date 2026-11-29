@@ -44,12 +44,15 @@ and queries the resulting graph.
 
 <!-- quickstart:start -->
 ```rust
+//! Store a reviewed voltage assertion and discover the part by its identifier.
+
 use hyperparts::{
     AssertionConfidence, AssertionValue, GeneralPartAssertion, PartAssertion, PartConstraint,
     PartFamily, PartGraph, PartId, PartQuery, PartVariant, SourceRef, VariantId,
 };
 use hyperreal::Real;
 
+/// Build one sourced regulator variant and require a single matching family.
 fn main() -> hyperparts::PartsResult<()> {
     let source = SourceRef::new("datasheet", "rev-a-page-4")?;
     let voltage = GeneralPartAssertion {
@@ -136,9 +139,10 @@ RoHS/REACH evidence is not treated as timeless.
 - `ElectronicPart`, `ElectronicPackage`, `Pinout`, `PinMap`, `DiePort`,
   `DieNet`, `PowerDomain`, `SupplyRail`, `GroundReference`, ratings, and power
   intent retain electronic structure.
-- `PartGraph::safe_connection` returns `SafeConnectionReport`: power-to-ground
-  is unsafe, known power envelopes must overlap, and missing polarity or
-  voltage facts yield `ConnectionDecision::Unknown`.
+- `PartGraph::safe_connection` returns `PartsResult<PartQueryResult<ConnectionDecision>>`.
+  Missing graph entries are lookup errors. Power-to-ground returns `Unsafe`.
+  Two power terminals require certified overlap for `Safe`, and missing bounds
+  or unresolved overlap yield `Unknown`. The result includes the polarity evidence.
 - `CompatibilityRelation`, `Relationship`, and their kind/class enums retain
   authored compatibility separately from calculated electrical safety.
 
@@ -172,16 +176,17 @@ persist records without discarding source evidence.
 
 ### EDA intake
 
-- `EdaExactField` preserves the original decimal spelling and validates its
-  conversion to `hyperreal::Real`.
+- `EdaExactField` carries the original source text into intake. The importer validates
+  numeric tokens and places accepted `hyperreal::Real` values in the handoff.
 - `EdaAuthoringBundle` accepts Circuit-JSON-like source records, footprint
   expressions, package pins, generated-model references, autorouter output,
   and fabrication output.
 - `import_eda_authoring_bundle` returns `EdaAuthoringImportResult` containing a
   populated graph plus circuit residual, route geometry, DRC/fabrication, model,
   and exact-field status.
-- `EdaAuthoringImportResult::is_exact_ready` requires every relevant retained
-  handoff; missing, rejected, lossy, and review-only fields remain visible.
+- `EdaAuthoringImportResult::is_exact_ready` checks accepted intake, available exact or certified
+  model handles, exact circuit and route classifications, and certified
+  fabrication classifications. Owners validate the referenced artifacts.
 
 ## Guarantees and boundaries
 
@@ -207,9 +212,12 @@ persist records without discarding source evidence.
 cargo fmt --all -- --check
 cargo test --all-targets --all-features
 cargo clippy --all-targets --all-features -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --document-private-items --all-features
 cargo check --benches --all-features
 ```
+
+From the repository root, run `python3 crates/hyperparts/tests/test_atlas_report.py`
+to check the reported gap and contact coordinates.
 
 The query benchmark and reference audit are in
 [PERFORMANCE.md](PERFORMANCE.md). EDA intake fuzz ownership is documented in

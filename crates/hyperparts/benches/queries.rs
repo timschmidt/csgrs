@@ -1,3 +1,5 @@
+//! Wall-clock workloads for graph queries, exact intervals, handoff construction and EDA import.
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -13,18 +15,22 @@ use hyperparts::{
     VoltageEnvelope, VoltageRange, import_eda_authoring_bundle,
 };
 
+/// Construct a nonempty part ID for a benchmark fixture.
 fn id(value: &str) -> PartId {
     PartId::new(value).unwrap()
 }
 
+/// Construct a variant key for the synthetic board.
 fn variant(value: &str) -> VariantId {
     VariantId::new(value).unwrap()
 }
 
+/// Construct a terminal lookup key, including calls made inside timed loops.
 fn terminal(value: &str) -> TerminalId {
     TerminalId::new(value).unwrap()
 }
 
+/// Build the reusable EDA source fixture cloned on every measured import.
 fn eda_bundle() -> EdaAuthoringBundle {
     EdaAuthoringBundle {
         source: hyperparts::SourceRef::new("bench", "tscircuit-authoring").unwrap(),
@@ -106,6 +112,7 @@ fn eda_bundle() -> EdaAuthoringBundle {
     }
 }
 
+/// Time fixed iteration counts and print per-loop durations and result counts or XOR checksums.
 fn main() {
     let part = id("bench-board");
     let rev = variant("A");

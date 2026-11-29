@@ -1,3 +1,4 @@
+//! Public graph, provenance, electrical decision and EDA handoff regression fixtures.
 use hyperparts::{
     AbsoluteMaximumRating, AspectKind, Assertion, AssertionCondition, AssertionConfidence,
     AssertionValue, AutorouterOutputRecord, CalibrationState, Capability, CapabilityEnvelope,
@@ -22,26 +23,32 @@ use hyperparts::{
 };
 use proptest::prelude::*;
 
+/// Name the fixture library as the authority for synthetic records.
 fn source() -> SourceRef {
     SourceRef::new("fixture", "library").unwrap()
 }
 
+/// Build a nonempty fixture family identifier.
 fn part(id: &str) -> PartId {
     PartId::new(id).unwrap()
 }
 
+/// Build a nonempty fixture variant identifier.
 fn variant(id: &str) -> VariantId {
     VariantId::new(id).unwrap()
 }
 
+/// Build a nonempty fixture terminal identifier.
 fn terminal(id: &str) -> TerminalId {
     TerminalId::new(id).unwrap()
 }
 
+/// Construct an ordered closed envelope from integral fixture endpoints.
 fn voltage(min: i32, max: i32) -> VoltageEnvelope {
     VoltageEnvelope::new(Real::from(min), Real::from(max)).unwrap()
 }
 
+/// Preserve three compatibility links and their source fact when mapping a resistor symbol through package and device.
 #[test]
 fn kicad_style_symbol_footprint_package_device_mapping_keeps_evidence() {
     let mut graph = PartGraph::default();
@@ -81,6 +88,7 @@ fn kicad_style_symbol_footprint_package_device_mapping_keeps_evidence() {
     );
 }
 
+/// Check signal evidence, power-to-ground exclusion and disjoint rail rejection.
 #[test]
 fn safe_connection_uses_polarity_and_exact_voltage_envelopes() {
     let mut graph = PartGraph::default();
@@ -152,6 +160,7 @@ fn safe_connection_uses_polarity_and_exact_voltage_envelopes() {
     assert_eq!(mismatched_rails.value, ConnectionDecision::Unsafe);
 }
 
+/// Retain an unknown shape assertion alongside import and tool records.
 #[test]
 fn unknown_import_fields_stay_explicit() {
     let mut variant = hyperparts::PartVariant::new(variant("gridbeam-1in"), None);
@@ -193,6 +202,7 @@ fn unknown_import_fields_stay_explicit() {
     assert_eq!(graph.tools().len(), 1);
 }
 
+/// Inspect structured qualification categories and counts in an authored NopSCADlib report.
 #[test]
 fn importer_reports_keep_rejected_lossy_stale_and_review_fields_structured() {
     let report = ImportReport {
@@ -248,6 +258,7 @@ fn importer_reports_keep_rejected_lossy_stale_and_review_fields_structured() {
     assert_eq!(report.unknown_field_count, 4);
 }
 
+/// Reject reversed bounds and retain a reviewed interval with its condition, source and revision.
 #[test]
 fn general_assertions_preserve_ranges_conditions_confidence_and_revision() {
     let src = source();
@@ -281,6 +292,7 @@ fn general_assertions_preserve_ranges_conditions_confidence_and_revision() {
     }
 }
 
+/// Retain exact offered quantity and dated compliance evidence for an unknown claim.
 #[test]
 fn procurement_compliance_and_knowledge_reports_keep_unknowns_visible() {
     let offer = ProcurementOffer {
@@ -316,6 +328,7 @@ fn procurement_compliance_and_knowledge_reports_keep_unknowns_visible() {
     assert_eq!(report.unknowns.len(), 1);
 }
 
+/// Represent a fastened beam, its part aspect and a described mounting feature.
 #[test]
 fn aspects_relationships_and_feature_roles_are_part_graph_facts() {
     let mut graph = PartGraph::default();
@@ -365,6 +378,7 @@ fn aspects_relationships_and_feature_roles_are_part_graph_facts() {
     assert_eq!(ReferenceDesignatorClass::J, ReferenceDesignatorClass::J);
 }
 
+/// Check owning handle and declared status on exact and missing geometry reports.
 #[test]
 fn geometry_handoff_reports_do_not_claim_ownership_or_certainty() {
     let grid = GridSystem {
@@ -404,6 +418,7 @@ fn geometry_handoff_reports_do_not_claim_ownership_or_certainty() {
     assert_eq!(missing.status, GeometryStatus::Missing);
 }
 
+/// Reject an empty property identifier and retain an unresolved thermal handoff.
 #[test]
 fn physics_handoff_requires_explicit_status_and_keeps_unknowns_visible() {
     let density = PhysicalPropertyHandle::new(
@@ -472,6 +487,7 @@ fn physics_handoff_requires_explicit_status_and_keeps_unknowns_visible() {
     );
 }
 
+/// Accept the populated physics handoff with certified requirements.
 #[test]
 fn exact_physics_report_is_ready_only_when_requirements_are_certified() {
     let density = PhysicalPropertyHandle::new(
@@ -482,7 +498,7 @@ fn exact_physics_report_is_ready_only_when_requirements_are_certified() {
         PhysicalFactStatus::Exact,
     )
     .unwrap();
-    let report = PhysicsHandoffReport {
+    let mut report = PhysicsHandoffReport {
         part: part("pcb:coupon"),
         handles: vec![density.clone()],
         requirements: vec![MaterialRequirement {
@@ -507,8 +523,55 @@ fn exact_physics_report_is_ready_only_when_requirements_are_certified() {
     };
 
     assert!(report.is_certified_ready());
+
+    let known = AssertionValue::exact_scalar(Real::one());
+    report.mass_property_needs[0]
+        .material
+        .as_mut()
+        .unwrap()
+        .status = PhysicalFactStatus::Lossy;
+    assert!(!report.is_certified_ready());
+    report.mass_property_needs[0]
+        .material
+        .as_mut()
+        .unwrap()
+        .status = PhysicalFactStatus::Exact;
+    report.environments.push(hyperparts::EnvironmentalEnvelope {
+        temperature: known.clone(),
+        humidity: known.clone(),
+        pressure: known.clone(),
+        conditions: Vec::new(),
+        status: PhysicalFactStatus::Conditional,
+    });
+    assert!(!report.is_certified_ready());
+    report.environments[0].status = PhysicalFactStatus::Certified;
+    report.thermal_paths.push(ThermalPath {
+        from: "top".into(),
+        to: "base".into(),
+        property: None,
+        value: AssertionValue::Unknown,
+        status: PhysicalFactStatus::Certified,
+    });
+    assert!(!report.is_certified_ready());
+    report.thermal_paths[0].value = known.clone();
+    report.mechanical_load_paths.push(MechanicalLoadPath {
+        from: "base".into(),
+        to: "frame".into(),
+        direction: "normal".into(),
+        load: known.clone(),
+        status: PhysicalFactStatus::Unknown,
+    });
+    assert!(!report.is_certified_ready());
+    report.mechanical_load_paths[0].status = PhysicalFactStatus::Exact;
+    assert!(report.is_certified_ready());
+    report.requirements[0].conditions.push(AssertionCondition {
+        label: "temperature".into(),
+        value: AssertionValue::Lossy("rounded".into()),
+    });
+    assert!(!report.is_certified_ready());
 }
 
+/// Preserve unknown die internals despite a known pinout and reject reversed voltage ratings.
 #[test]
 fn electronics_report_keeps_closed_ic_internal_structure_unknown() {
     let vcc = terminal("vcc");
@@ -589,6 +652,7 @@ fn electronics_report_keeps_closed_ic_internal_structure_unknown() {
     assert_eq!(report.pin_maps[0].internal, AssertionValue::Unknown);
 }
 
+/// Retain a source-declared unknown connection and its reason in an adapter report.
 #[test]
 fn safe_connection_report_preserves_unknown_reason() {
     let report = SafeConnectionReport {
@@ -603,6 +667,7 @@ fn safe_connection_report_preserves_unknown_reason() {
     assert_eq!(report.unknowns.len(), 1);
 }
 
+/// Query a drilling capability by tool and target, including an absent target and route qualifications.
 #[test]
 fn typed_capabilities_are_queryable_from_tool_and_target() {
     let mut graph = PartGraph::default();
@@ -715,6 +780,7 @@ fn typed_capabilities_are_queryable_from_tool_and_target() {
     );
 }
 
+/// Match a board against typed constraints and surface an unsupported custom constraint as unknown.
 #[test]
 fn part_queries_return_ranked_candidates_and_unknowns() {
     let mut graph = PartGraph::default();
@@ -752,11 +818,12 @@ fn part_queries_return_ranked_candidates_and_unknowns() {
     assert_eq!(custom.unknowns[0].field, "adapter-only");
 }
 
+/// Inspect the graph and all four handoffs from an exact board intake, including subsequent geometry qualification.
 #[test]
 fn eda_authoring_intake_splits_exact_part_circuit_route_and_drc_handoffs() {
     let board = part("eda:bench-board");
     let rev = variant("A");
-    let result = import_eda_authoring_bundle(EdaAuthoringBundle {
+    let mut result = import_eda_authoring_bundle(EdaAuthoringBundle {
         source: source(),
         part: board.clone(),
         variant: rev.clone(),
@@ -855,8 +922,33 @@ fn eda_authoring_intake_splits_exact_part_circuit_route_and_drc_handoffs() {
         result.graph.import_reports()[0].target,
         ImportTargetKind::Custom(ref target) if target == "tscircuit-authoring"
     ));
+
+    assert!(
+        result.geometry_handoffs[0]
+            .evidence
+            .facts
+            .iter()
+            .any(|fact| fact.contains("pkg://bench/soic8.step"))
+    );
+    assert!(
+        result.drc_handoffs[0]
+            .evidence
+            .facts
+            .iter()
+            .any(|fact| fact == "fixture generated release files")
+    );
+
+    // A consumer can update this public handoff after intake.
+    result.geometry_handoffs[0].status = GeometryStatus::Certified;
+    assert!(result.is_exact_ready());
+    result.geometry_handoffs[0].status = GeometryStatus::DisplayOnly;
+    assert!(!result.is_exact_ready());
+    result.geometry_handoffs[0].status = GeometryStatus::Exact;
+    result.geometry_handoffs[0].geometry = None;
+    assert!(!result.is_exact_ready());
 }
 
+/// Preserve per-owner qualifications and field-specific diagnostics on a defective board bundle.
 #[test]
 fn eda_authoring_intake_reports_lossy_rejected_unknown_and_unresolved_inputs() {
     let board = part("eda:bad-board");
@@ -968,6 +1060,7 @@ fn eda_authoring_intake_reports_lossy_rejected_unknown_and_unresolved_inputs() {
 }
 
 proptest! {
+    /// Compare generated empty and nonempty part IDs against their construction contract.
     #[test]
     fn empty_ids_are_rejected(id in "\\PC*") {
         if id.is_empty() {
@@ -977,6 +1070,7 @@ proptest! {
         }
     }
 
+    /// Reject a property handle when any generated identity component is empty.
     #[test]
     fn physics_handles_reject_empty_identity_fields(owner in "\\PC*", handle in "\\PC*", property in "\\PC*") {
         let result = PhysicalPropertyHandle::new(
@@ -993,6 +1087,7 @@ proptest! {
         }
     }
 
+    /// Compare the imported exact value for a generated three-place decimal with its parsed source value.
     #[test]
     fn eda_intake_keeps_decimal_circuit_parameters_exact(whole in 0_i32..10_000, frac in 0_u32..1_000) {
         let decimal = format!("{whole}.{frac:03}");
@@ -1027,4 +1122,176 @@ proptest! {
         prop_assert!(result.import_report.rejected_fields.is_empty());
         prop_assert!(result.import_report.lossy_conversions.is_empty());
     }
+}
+
+/// Import one partially parsed circuit beside an independent complete record.
+/// Each handoff must carry its own certainty when lifted out of the bundle.
+#[test]
+fn rejected_field_qualifies_only_its_circuit_handoff() {
+    let exact = CircuitJsonSourceRecord {
+        id: "R2".into(),
+        kind: "resistor".into(),
+        reference: None,
+        nets: vec!["N".into()],
+        exact_fields: vec![EdaExactField {
+            field: "resistance".into(),
+            value: Some("7/3".into()),
+            unit: Some("ohm".into()),
+        }],
+    };
+    let mut partial = exact.clone();
+    partial.id = "R1".into();
+    partial.exact_fields.push(EdaExactField {
+        field: "tolerance".into(),
+        value: Some("2__5".into()),
+        unit: None,
+    });
+    let result = import_eda_authoring_bundle(EdaAuthoringBundle {
+        source: source(),
+        part: part("board"),
+        variant: variant("A"),
+        display_name: "Board".into(),
+        circuit_records: vec![partial, exact],
+        footprint: None,
+        model_references: Vec::new(),
+        package: None,
+        routes: Vec::new(),
+        fabrication: Vec::new(),
+    });
+    assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
+    assert!(!result.is_exact_ready());
+    assert_eq!(result.import_report.rejected_fields.len(), 1);
+    let issue = &result.import_report.rejected_fields[0];
+    assert_eq!(issue.field, "circuit/R1/tolerance");
+    let partial = &result.circuit_handoffs[0];
+    assert_eq!(partial.status, EdaHandoffStatus::NeedsReview);
+    assert!(
+        partial
+            .evidence
+            .facts
+            .iter()
+            .any(|f| f.contains(&issue.field))
+    );
+    assert_eq!(partial.exact_parameters.len(), 1);
+    assert_eq!(
+        partial.exact_parameters[0].value,
+        "7/3".parse::<Real>().unwrap()
+    );
+    assert_eq!(result.circuit_handoffs[1].status, EdaHandoffStatus::Exact);
+}
+
+/// One package pin with optional source bounds and an independently declared count.
+fn package_bundle(
+    count: Option<usize>,
+    min: Option<&str>,
+    max: Option<&str>,
+) -> EdaAuthoringBundle {
+    EdaAuthoringBundle {
+        source: source(),
+        part: part("board"),
+        variant: variant("A"),
+        display_name: "Board".into(),
+        circuit_records: Vec::new(),
+        footprint: None,
+        model_references: Vec::new(),
+        package: Some(EdaPackageMetadata {
+            name: "package".into(),
+            handle: "package:one".into(),
+            terminal_count: count,
+            pins: vec![EdaPackagePin {
+                terminal: "vcc".into(),
+                name: "VCC".into(),
+                function: PinFunction::Power,
+                voltage_min: min.map(str::to_owned),
+                voltage_max: max.map(str::to_owned),
+            }],
+        }),
+        routes: Vec::new(),
+        fabrication: Vec::new(),
+    }
+}
+
+/// A blank pin bound is an unknown source value. A separate review reason must
+/// still determine the bundle's overall status.
+#[test]
+fn blank_pin_bound_and_independent_review_survive_intake() {
+    let mut bundle = package_bundle(Some(1), Some(" "), Some("5"));
+    let result = import_eda_authoring_bundle(bundle.clone());
+    assert_eq!(result.status, EdaIntakeStatus::AcceptedWithUnknowns);
+    assert_eq!(result.import_report.unknown_field_count, 1);
+    let variant = result
+        .graph
+        .family(&bundle.part)
+        .unwrap()
+        .variant(&bundle.variant)
+        .unwrap();
+    assert!(
+        variant
+            .terminal(&terminal("vcc"))
+            .unwrap()
+            .voltage()
+            .is_none()
+    );
+    bundle.display_name.clear();
+    let reviewed = import_eda_authoring_bundle(bundle);
+    assert_eq!(reviewed.status, EdaIntakeStatus::NeedsReview);
+    assert_eq!(reviewed.import_report.review_requirements.len(), 2);
+}
+
+/// The declared count stays an unsigned exact source fact even when the actual
+/// pin inventory contradicts it. This includes the upper half of 64-bit usize.
+#[test]
+fn declared_package_count_preserves_the_full_unsigned_value() {
+    let bundle = package_bundle(Some(usize::MAX), None, None);
+    let result = import_eda_authoring_bundle(bundle.clone());
+    let variant = result
+        .graph
+        .family(&bundle.part)
+        .unwrap()
+        .variant(&bundle.variant)
+        .unwrap();
+    assert_eq!(result.status, EdaIntakeStatus::NeedsReview);
+    let expected = AssertionValue::exact_scalar(usize::MAX.to_string().parse::<Real>().unwrap());
+    assert!(
+        variant
+            .assertions()
+            .iter()
+            .any(|a| matches!(a, PartAssertion::General(g)
+        if g.key == "eda.package.terminal_count" && g.value == expected))
+    );
+}
+
+/// A known shape handle is discoverable with its source. A family whose source
+/// explicitly omitted the handle cannot become an exact geometry match.
+#[test]
+fn geometry_query_requires_a_known_handle() {
+    let mut graph = PartGraph::default();
+    for (id, shape) in [
+        ("unknown", Assertion::unknown(source())),
+        ("blank", Assertion::known(" ".into(), source())),
+        ("known", Assertion::known("body:board".into(), source())),
+    ] {
+        let mut rev = hyperparts::PartVariant::new(variant("A"), None);
+        rev.add_assertion(PartAssertion::ShapeHandle(shape));
+        let mut family = PartFamily::new(part(id), id);
+        family.insert_variant(rev);
+        graph.insert_family(family);
+    }
+    let result = graph.query_parts(&PartQuery {
+        constraints: vec![PartConstraint::HasGeometry],
+    });
+    assert_eq!(result.candidates.len(), 1);
+    let unknown_fields: Vec<_> = result.unknowns.iter().map(|u| u.field.as_str()).collect();
+    assert_eq!(unknown_fields, ["blank/geometry", "unknown/geometry"]);
+    let candidate = &result.candidates[0];
+    assert_eq!(candidate.value, part("known"));
+    assert_eq!(candidate.evidence.evidence.sources, vec![source()]);
+    assert!(
+        candidate
+            .evidence
+            .evidence
+            .facts
+            .iter()
+            .any(|f| f.contains("body:board"))
+    );
 }

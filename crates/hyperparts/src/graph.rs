@@ -50,7 +50,10 @@ pub enum ImportTargetKind {
     /// STEP/WRL/SCAD/STL model artifact.
     ModelArtifact,
     /// Source-specific target.
-    Custom(String),
+    Custom(
+        /// Source-specific import target label.
+        String,
+    ),
 }
 
 /// Kind of import issue retained in an audit report.
@@ -117,33 +120,51 @@ pub struct ImportReport {
 /// A part family such as a resistor, connector series, package family, or BOM item.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartFamily {
+    /// Stable key used in the graph’s ordered family index.
     id: PartId,
+    /// Source display label used for substring queries.
     name: String,
+    /// Variants ordered by their stable identities.
     variants: BTreeMap<VariantId, PartVariant>,
 }
 
 /// A concrete or semi-concrete part variant.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartVariant {
+    /// Stable key within the containing family.
     id: VariantId,
+    /// Optional source revision for this specific variant.
     revision: Option<RevisionId>,
+    /// Attributed facts in insertion order, including explicitly unknown values.
     assertions: Vec<PartAssertion>,
+    /// Declared source aspects in insertion order.
     aspects: Vec<PartAspect>,
+    /// Terminal records keyed by ID for safe-connection lookup.
     terminals: BTreeMap<TerminalId, Terminal>,
+    /// Named groups of terminal references.
     interfaces: Vec<Interface>,
+    /// Referenced family IDs in insertion order.
     subparts: Vec<PartId>,
+    /// Process capabilities associated with this variant.
     processes: Vec<ProcessCapability>,
 }
 
 /// Queryable source-attributed part graph.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PartGraph {
+    /// Part families indexed by stable ID.
     families: BTreeMap<PartId, PartFamily>,
+    /// Recorded compatibility facts in insertion order.
     compatibility: Vec<CompatibilityRelation>,
+    /// General part-to-part relationships in insertion order.
     relationships: Vec<Relationship>,
+    /// Typed capabilities searched by tool and by input/output handle.
     capabilities: Vec<Capability>,
+    /// Recorded manufacturing routes in insertion order.
     routes: Vec<ManufacturingRoute>,
+    /// Tool capability records supplied to the graph.
     tools: Vec<ToolCapability>,
+    /// Attributed audit reports for imported source data.
     imports: Vec<ImportReport>,
 }
 
@@ -187,7 +208,7 @@ impl PartFamily {
         self.variants.get(id)
     }
 
-    /// Returns all variants.
+    /// Borrow every variant in ascending variant-ID order.
     pub fn variants(&self) -> impl Iterator<Item = &PartVariant> {
         self.variants.values()
     }
@@ -228,7 +249,7 @@ impl PartVariant {
         self.aspects.push(aspect);
     }
 
-    /// Adds a terminal.
+    /// Insert the terminal by its ID, replacing any earlier record with that ID.
     pub fn add_terminal(&mut self, terminal: Terminal) {
         self.terminals.insert(terminal.id().clone(), terminal);
     }
@@ -376,7 +397,11 @@ impl PartGraph {
         })
     }
 
-    /// Queries part families with ranked evidence and explicit unknowns.
+    /// Require every visited constraint to match. Compare family names and IDs
+    /// by case-sensitive substring. Capability targets are graph-wide. Geometry
+    /// requires a known nonblank shape handle and retains its source. Order by
+    /// descending rank and then ascending family ID. Unsupported constraints or
+    /// unavailable handles can produce unknowns alongside successful candidates.
     pub fn query_parts(&self, query: &PartQuery) -> QueryResult<PartId> {
         let mut unknowns = Vec::new();
         let mut candidates = Vec::new();
@@ -397,6 +422,7 @@ impl PartGraph {
         for family in self.families.values() {
             let mut rank = 0;
             let mut notes = Vec::new();
+            let mut evidence = PartQueryEvidence::default();
             let mut matched = true;
             let mut capability_matches = capability_matches.iter();
             for constraint in &query.constraints {
@@ -429,15 +455,32 @@ impl PartGraph {
                         }
                     }
                     PartConstraint::HasGeometry => {
-                        if family.variants().any(|variant| {
-                            variant
-                                .assertions()
-                                .iter()
-                                .any(|assertion| matches!(assertion, PartAssertion::ShapeHandle(_)))
-                        }) {
+                        let mut has_shape_assertion = false;
+                        let handle = family
+                            .variants()
+                            .flat_map(PartVariant::assertions)
+                            .find_map(|assertion| {
+                                let PartAssertion::ShapeHandle(shape) = assertion else {
+                                    return None;
+                                };
+                                has_shape_assertion = true;
+                                shape
+                                    .value()
+                                    .filter(|handle| !handle.trim().is_empty())
+                                    .map(|handle| (shape.source(), handle))
+                            });
+                        if let Some((source, handle)) = handle {
                             rank += 5;
                             notes.push("variant has geometry assertion".into());
+                            evidence.sources.push(source.clone());
+                            evidence.facts.push(format!("geometry handle {handle}"));
                         } else {
+                            if has_shape_assertion {
+                                unknowns.push(QueryUnknown {
+                                    field: format!("{}/geometry", family.id.as_str()),
+                                    reason: "shape assertion supplied no usable handle".into(),
+                                });
+                            }
                             matched = false;
                         }
                     }
@@ -469,7 +512,7 @@ impl PartGraph {
                     value: family.id.clone(),
                     rank,
                     evidence: QueryEvidence {
-                        evidence: PartQueryEvidence::default(),
+                        evidence,
                         status: QueryMatchStatus::ExactMatch,
                         notes,
                     },
@@ -500,13 +543,26 @@ impl PartGraph {
         &self.tools
     }
 
-    /// Queries whether two terminals can be safely connected.
+    /// Look up two variant terminals and classify their connection, retaining the
+    /// two polarities as evidence. A missing family, variant or terminal returns
+    /// the corresponding lookup error.
     ///
-    /// The decision is deliberately conservative. Explicit power-to-ground
-    /// connections are unsafe, matching power terminals require overlapping
-    /// exact voltage envelopes when both are known, and missing polarity or
-    /// voltage facts return [`ConnectionDecision::Unknown`]. This keeps source
-    /// gaps visible instead of fabricating compatibility from defaults.
+    /// Ground pairs and signal/passive pairs are safe. Power-to-ground is unsafe.
+    /// Two power terminals use closed voltage envelopes. Overlap, including
+    /// contact, is safe and disjointness is unsafe. Missing bounds, unresolved
+    /// overlap and unhandled polarity combinations yield [`ConnectionDecision::Unknown`].
+    ///
+    /// ```
+    /// use hyperparts::{ConnectionDecision, PartGraph, PartId, PartQueryResult, PartsError, PartsResult, TerminalId, VariantId};
+    /// let graph = PartGraph::default();
+    /// let part = PartId::new("board")?;
+    /// let variant = VariantId::new("A")?;
+    /// let terminal = TerminalId::new("vcc")?;
+    /// let pin = (&part, &variant, &terminal);
+    /// let result: PartsResult<PartQueryResult<ConnectionDecision>> = graph.safe_connection(pin, pin);
+    /// assert_eq!(result, Err(PartsError::MissingPart));
+    /// # Ok::<(), PartsError>(())
+    /// ```
     pub fn safe_connection(
         &self,
         left: (&PartId, &VariantId, &TerminalId),
@@ -547,6 +603,7 @@ impl PartGraph {
         Ok(PartQueryResult { value, evidence })
     }
 
+    /// Resolve family, variant and terminal in order. Return the first missing level.
     fn lookup_terminal(&self, key: (&PartId, &VariantId, &TerminalId)) -> PartsResult<&Terminal> {
         let family = self.families.get(key.0).ok_or(PartsError::MissingPart)?;
         let variant = family.variant(key.1).ok_or(PartsError::MissingVariant)?;

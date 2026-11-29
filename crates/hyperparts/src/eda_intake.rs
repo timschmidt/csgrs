@@ -134,7 +134,7 @@ pub struct GeneratedModelReference {
     pub owner: String,
     /// Artifact format such as `step`, `wrl`, `stl`, or `preview`.
     pub format: String,
-    /// Optional path/URI retained for provenance.
+    /// Optional source locator copied into model handoff evidence when present.
     pub uri: Option<String>,
     /// Units associated with geometry, when known.
     pub units: Option<String>,
@@ -331,10 +331,21 @@ pub struct EdaAuthoringImportResult {
     pub drc_handoffs: Vec<DrcFabricationHandoff>,
 }
 
+/// Inspect the intake and downstream handoff classifications.
 impl EdaAuthoringImportResult {
-    /// Returns true when no unknown, lossy, rejected, or review-only facts remain.
+    /// Require accepted intake, available exact or certified model references,
+    /// exact circuit and route statuses, and certified fabrication statuses.
+    /// Empty handoff collections satisfy their respective checks. These checks
+    /// describe imported evidence. Artifact validation belongs to each owner.
     pub fn is_exact_ready(&self) -> bool {
         self.status == EdaIntakeStatus::Accepted
+            && self.geometry_handoffs.iter().all(|handoff| {
+                handoff.geometry.is_some()
+                    && matches!(
+                        handoff.status,
+                        GeometryStatus::Exact | GeometryStatus::Certified
+                    )
+            })
             && self
                 .circuit_handoffs
                 .iter()
@@ -420,6 +431,7 @@ pub fn import_eda_authoring_bundle(bundle: EdaAuthoringBundle) -> EdaAuthoringIm
     }
 }
 
+/// Emit source-attributed residual parameters and per-record qualifications. Invalid identifiers or kinds skip a record.
 fn import_circuit_records(
     bundle: &EdaAuthoringBundle,
     variant: &mut PartVariant,
@@ -451,6 +463,7 @@ fn import_circuit_records(
             bundle.source.clone(),
         )));
 
+        let rejected_before = issues.rejected_fields.len();
         let mut exact_parameters = Vec::with_capacity(record.exact_fields.len());
         let mut unknowns = Vec::with_capacity(record.exact_fields.len() + 1);
         for field in &record.exact_fields {
@@ -493,13 +506,23 @@ fn import_circuit_records(
             &record_path,
             "circuit record accepted as hypercircuit residual-fact handoff",
         );
+        let rejected_fields = &issues.rejected_fields[rejected_before..];
         let status = if !unknowns.is_empty() {
             EdaHandoffStatus::Unknown
-        } else if exact_parameters.is_empty() {
+        } else if exact_parameters.is_empty() || !rejected_fields.is_empty() {
             EdaHandoffStatus::NeedsReview
         } else {
             EdaHandoffStatus::Exact
         };
+        let mut evidence = PartQueryEvidence::from_fact(
+            bundle.source.clone(),
+            format!("circuit record {} imported", record.id),
+        );
+        evidence.facts.extend(
+            rejected_fields
+                .iter()
+                .map(|issue| format!("rejected {}: {}", issue.field, issue.detail)),
+        );
         handoffs.push(CircuitResidualFactHandoff {
             owner: "hypercircuit".into(),
             model_handle,
@@ -508,15 +531,13 @@ fn import_circuit_records(
             nets: record.nets.clone(),
             exact_parameters,
             status,
-            evidence: PartQueryEvidence::from_fact(
-                bundle.source.clone(),
-                format!("circuit record {} imported", record.id),
-            ),
+            evidence,
             unknowns,
         });
     }
 }
 
+/// Attach footprint assertions only after the entire expression parses. Preserve diagnostics for a failed expression.
 fn import_footprint(
     bundle: &EdaAuthoringBundle,
     variant: &mut PartVariant,
@@ -568,6 +589,7 @@ fn import_footprint(
     );
 }
 
+/// Translate declared model certainty into attributed handles, recording preview loss or missing references.
 fn import_models(
     bundle: &EdaAuthoringBundle,
     variant: &mut PartVariant,
@@ -624,15 +646,19 @@ fn import_models(
                 units: model.units.clone(),
             })
         };
+        let mut evidence = PartQueryEvidence::from_fact(
+            bundle.source.clone(),
+            format!("model {} imported as {}", model.handle, model.format),
+        );
+        if let Some(uri) = &model.uri {
+            evidence.facts.push(format!("source URI: {uri}"));
+        }
         handoffs.push(GeometryHandoffReport {
             part: bundle.part.clone(),
             source: crate::ShapeSource::ModelArtifact,
             geometry,
             status: geometry_status,
-            evidence: PartQueryEvidence::from_fact(
-                bundle.source.clone(),
-                format!("model {} imported as {}", model.handle, model.format),
-            ),
+            evidence,
         });
         issues.parsed(
             &path,
@@ -641,6 +667,7 @@ fn import_models(
     }
 }
 
+/// Record package metadata, per-pin terminal facts and an electrical interface. Audit missing, inconsistent or invalid source fields.
 fn import_package(
     bundle: &EdaAuthoringBundle,
     variant: &mut PartVariant,
@@ -668,7 +695,7 @@ fn import_package(
     if let Some(count) = package.terminal_count {
         variant.add_assertion(general_assertion(
             "eda.package.terminal_count",
-            AssertionValue::exact_scalar(Real::from(count as i64)),
+            AssertionValue::exact_scalar(Real::from(count as u128)),
             None,
             bundle.source.clone(),
         ));
@@ -746,6 +773,7 @@ fn import_package(
     );
 }
 
+/// Build path-owner handoffs from identified routes. The exact classification requires a geometry handle and parsed grid.
 fn import_routes(
     bundle: &EdaAuthoringBundle,
     handoffs: &mut Vec<RouteGeometryHandoff>,
@@ -829,6 +857,7 @@ fn import_routes(
     }
 }
 
+/// Map declared fabrication readiness to a DRC handoff with the source notes and any review requirements.
 fn import_fabrication(
     bundle: &EdaAuthoringBundle,
     handoffs: &mut Vec<DrcFabricationHandoff>,
@@ -869,6 +898,11 @@ fn import_fabrication(
             }
         };
         issues.parsed(&path, "fabrication artifact retained as hyperdrc handoff");
+        let mut evidence = PartQueryEvidence::from_fact(
+            bundle.source.clone(),
+            format!("fabrication artifact {} imported", artifact.artifact_id),
+        );
+        evidence.facts.extend(artifact.notes.iter().cloned());
         handoffs.push(DrcFabricationHandoff {
             owner: "hyperdrc".into(),
             artifact_id: artifact.artifact_id.clone(),
@@ -876,22 +910,27 @@ fn import_fabrication(
             process: artifact.process.clone(),
             readiness: artifact.readiness,
             status,
-            evidence: PartQueryEvidence::from_fact(
-                bundle.source.clone(),
-                format!("fabrication artifact {} imported", artifact.artifact_id),
-            ),
+            evidence,
             unknowns,
         });
     }
 }
 
+/// Local classification of a single numeric source field.
 #[derive(Clone, Debug, PartialEq)]
 enum ParsedExactField {
-    Exact(Real),
+    /// A numeric token accepted by Hyperreal.
+    Exact(
+        /// The decoded exact scalar before applying source unit metadata.
+        Real,
+    ),
+    /// Source omitted the value or supplied blank text.
     Unknown,
+    /// A present token failed numeric validation.
     Rejected,
 }
 
+/// Classify an optional numeric source field and update the import audit.
 fn parse_exact_field(
     field_path: &str,
     field: &EdaExactField,
@@ -901,22 +940,21 @@ fn parse_exact_field(
         issues.unknown(field_path, "exact field omitted by source");
         return ParsedExactField::Unknown;
     };
-    if value.trim().is_empty() {
-        issues.unknown(field_path, "exact field was present but empty");
-        return ParsedExactField::Unknown;
-    }
     parse_exact_value(field_path, value, issues)
-        .map(ParsedExactField::Exact)
-        .unwrap_or(ParsedExactField::Rejected)
 }
 
+/// Parse one present source string, distinguishing an empty value from an invalid
+/// numeric token and recording the field path for each outcome.
 fn parse_exact_value(
     field_path: &str,
     value: &str,
     issues: &mut ImportIssueBuilder,
-) -> Option<Real> {
+) -> ParsedExactField {
     let trimmed = value.trim();
-    debug_assert!(!trimmed.is_empty());
+    if trimmed.is_empty() {
+        issues.unknown(field_path, "exact field was present but empty");
+        return ParsedExactField::Unknown;
+    }
     if trimmed.eq_ignore_ascii_case("nan")
         || trimmed.eq_ignore_ascii_case("inf")
         || trimmed.eq_ignore_ascii_case("infinity")
@@ -926,30 +964,35 @@ fn parse_exact_value(
             field_path,
             "numeric field is not an exact decimal/rational token",
         );
-        return None;
+        return ParsedExactField::Rejected;
     }
     match trimmed.parse::<Real>() {
         Ok(value) => {
             issues.parsed(field_path, "numeric field parsed as exact Real");
-            Some(value)
+            ParsedExactField::Exact(value)
         }
         Err(_) => {
             issues.reject(
                 field_path,
                 "numeric field could not be parsed as exact Real",
             );
-            None
+            ParsedExactField::Rejected
         }
     }
 }
 
+/// One successfully parsed component of a footprint expression.
 #[derive(Clone, Debug, PartialEq)]
 struct FootprintParameter {
+    /// Trimmed key from the source token.
     key: String,
+    /// Exact scalar or literal source text.
     value: AssertionValue,
+    /// Optional suffix on a numeric parameter.
     unit: Option<String>,
 }
 
+/// Parse a family followed by comma-separated key=value parameters. A failed parameter prevents publication of the footprint.
 fn parse_footprint_expression(
     expression: &str,
     issues: &mut ImportIssueBuilder,
@@ -1019,6 +1062,7 @@ fn parse_footprint_expression(
     Some((family.into(), parameters))
 }
 
+/// Audit both supplied bounds and return their ordered closed envelope when certified. A lone bound requires review.
 fn parse_pin_voltage(
     path: &str,
     pin: &EdaPackagePin,
@@ -1026,12 +1070,18 @@ fn parse_pin_voltage(
 ) -> Option<VoltageEnvelope> {
     match (&pin.voltage_min, &pin.voltage_max) {
         (Some(min), Some(max)) => {
-            let min = parse_exact_value(&format!("{path}/voltage_min"), min, issues)?;
-            let max = parse_exact_value(&format!("{path}/voltage_max"), max, issues)?;
+            let min = parse_exact_value(&format!("{path}/voltage_min"), min, issues);
+            let max = parse_exact_value(&format!("{path}/voltage_max"), max, issues);
+            let (ParsedExactField::Exact(min), ParsedExactField::Exact(max)) = (min, max) else {
+                return None;
+            };
             match VoltageEnvelope::new(min, max) {
                 Ok(voltage) => Some(voltage),
                 Err(_) => {
-                    issues.reject(path, "pin voltage range has min greater than max");
+                    issues.reject(
+                        path,
+                        "pin voltage bounds could not be certified in ascending order",
+                    );
                     None
                 }
             }
@@ -1044,6 +1094,7 @@ fn parse_pin_voltage(
     }
 }
 
+/// Recognize a leading ASCII digit, sign or decimal point to select numeric footprint parsing.
 fn starts_like_number(value: &str) -> bool {
     value
         .chars()
@@ -1051,6 +1102,7 @@ fn starts_like_number(value: &str) -> bool {
         .is_some_and(|ch| ch.is_ascii_digit() || matches!(ch, '+' | '-' | '.'))
 }
 
+/// Split after the maximal ASCII digit/sign/dot/slash prefix. Keep the trimmed remainder as the source unit.
 fn split_number_and_unit(value: &str) -> (&str, Option<String>) {
     let numeric_end = value
         .char_indices()
@@ -1067,6 +1119,7 @@ fn split_number_and_unit(value: &str) -> (&str, Option<String>) {
     }
 }
 
+/// Map source pin roles to the coarser polarity used by terminal connection queries.
 fn polarity_from_pin_function(function: &PinFunction) -> ElectricalPolarity {
     match function {
         PinFunction::Power => ElectricalPolarity::Power,
@@ -1084,6 +1137,7 @@ fn polarity_from_pin_function(function: &PinFunction) -> ElectricalPolarity {
     }
 }
 
+/// Attach an imported assertion value and optional unit to its source with an empty condition list.
 fn general_assertion(
     key: impl Into<String>,
     value: AssertionValue,
@@ -1101,19 +1155,30 @@ fn general_assertion(
     }))
 }
 
+/// Accumulate field-level evidence and qualifications for one attributed bundle.
 #[derive(Clone, Debug)]
 struct ImportIssueBuilder {
+    /// Origin attached to the completed report.
     source: SourceRef,
+    /// Count of unknown fields, each with one entry in the review list.
     unknown_field_count: usize,
+    /// Accepted source fields and imported records.
     parsed_assertions: Vec<ImportIssue>,
+    /// Unusable fields with their original record paths.
     rejected_fields: Vec<ImportIssue>,
+    /// Source operations or artifacts that reduce fidelity.
     lossy_conversions: Vec<ImportIssue>,
+    /// References whose targets could not be supplied.
     unresolved_references: Vec<ImportIssue>,
+    /// All unknown-field and independent review reasons.
     review_requirements: Vec<ImportIssue>,
+    /// Human-readable intake notes retained in the final report.
     warnings: Vec<String>,
 }
 
+/// Record diagnostics, classify the bundle and transfer the report to its consumer.
 impl ImportIssueBuilder {
+    /// Reserve the estimated parsed-entry count and start empty qualification lists.
     fn new(source: SourceRef, expected_issue_count: usize) -> Self {
         Self {
             source,
@@ -1124,11 +1189,12 @@ impl ImportIssueBuilder {
             unresolved_references: Vec::new(),
             review_requirements: Vec::new(),
             warnings: vec![
-                "EDA authoring intake retained exact strings, unknowns, and handoff owners".into(),
+                "EDA authoring intake records parsed facts, reported unknowns and downstream owners".into(),
             ],
         }
     }
 
+    /// Record an accepted field or source record.
     fn parsed(&mut self, field: impl Into<String>, detail: impl Into<String>) {
         self.parsed_assertions.push(ImportIssue {
             field: field.into(),
@@ -1137,6 +1203,7 @@ impl ImportIssueBuilder {
         });
     }
 
+    /// Record a field that could not be admitted.
     fn reject(&mut self, field: impl Into<String>, detail: impl Into<String>) {
         self.rejected_fields.push(ImportIssue {
             field: field.into(),
@@ -1145,6 +1212,7 @@ impl ImportIssueBuilder {
         });
     }
 
+    /// Record a loss of source fidelity.
     fn lossy(&mut self, field: impl Into<String>, detail: impl Into<String>) {
         self.lossy_conversions.push(ImportIssue {
             field: field.into(),
@@ -1153,6 +1221,7 @@ impl ImportIssueBuilder {
         });
     }
 
+    /// Record a missing reference or handle.
     fn unresolved(&mut self, field: impl Into<String>, detail: impl Into<String>) {
         self.unresolved_references.push(ImportIssue {
             field: field.into(),
@@ -1161,6 +1230,7 @@ impl ImportIssueBuilder {
         });
     }
 
+    /// Attach a reason requiring independent review.
     fn review(&mut self, field: impl Into<String>, detail: impl Into<String>) {
         self.review_requirements.push(ImportIssue {
             field: field.into(),
@@ -1169,11 +1239,13 @@ impl ImportIssueBuilder {
         });
     }
 
+    /// Count an omitted or blank field and retain its reason in the review list.
     fn unknown(&mut self, field: impl Into<String>, detail: impl Into<String>) {
         self.unknown_field_count += 1;
         self.review(field, detail);
     }
 
+    /// Reject empty intake. Classify missing facts alone separately from additional review, rejection, loss or unresolved references.
     fn status(&self, imported_any: bool) -> EdaIntakeStatus {
         if !imported_any || self.parsed_assertions.is_empty() {
             return EdaIntakeStatus::Rejected;
@@ -1184,6 +1256,7 @@ impl ImportIssueBuilder {
             || !self.review_requirements.is_empty()
         {
             if self.unknown_field_count > 0
+                && self.review_requirements.len() == self.unknown_field_count
                 && self.rejected_fields.is_empty()
                 && self.lossy_conversions.is_empty()
                 && self.unresolved_references.is_empty()
@@ -1197,6 +1270,7 @@ impl ImportIssueBuilder {
         }
     }
 
+    /// Move the evidence lists and supplied object counts into the attributed import report.
     fn finish(self, imported_family_count: usize, imported_variant_count: usize) -> ImportReport {
         ImportReport {
             source: self.source,

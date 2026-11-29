@@ -1,3 +1,5 @@
+//! Dispatch evidence for exact decimal and ratio fields imported together.
+
 #![cfg(feature = "dispatch-trace")]
 
 use hyperparts::{
@@ -5,6 +7,7 @@ use hyperparts::{
     VariantId, import_eda_authoring_bundle,
 };
 
+/// Import two exact fields under scoped recording and require zero approximation and unknown-fact events.
 #[test]
 fn exact_eda_numeric_intake_does_not_request_approximation() {
     let bundle = EdaAuthoringBundle {

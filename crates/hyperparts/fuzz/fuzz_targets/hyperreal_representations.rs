@@ -35,6 +35,7 @@ fuzz_target!(|_data: &[u8]| {
     }
 });
 
+/// Construct eight positive scalars and verify their expected structural families before pairwise interval tests.
 fn representative_values() -> Vec<Real> {
     let pi_squared = &Real::pi() * &Real::pi();
     let values = vec![

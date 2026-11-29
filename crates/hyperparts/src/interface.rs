@@ -1,4 +1,6 @@
-//! Terminal and interface metadata.
+//! Named voltage terminals, interface groups and source-defined part aspects.
+//! A terminal belongs to a variant. An interface stores terminal IDs in supplied
+//! order. Graph lookup and electrical compatibility are handled by [`crate::PartGraph`].
 
 use hyperreal::Real;
 
@@ -29,7 +31,10 @@ pub enum AspectKind {
     /// Tool/process aspect.
     Tool,
     /// Source-specific aspect.
-    Custom(String),
+    Custom(
+        /// Source-specific aspect classification.
+        String,
+    ),
 }
 
 /// Electrical polarity class used by safe-connection queries.
@@ -59,10 +64,14 @@ pub enum InterfaceKind {
     /// Optical interface.
     Optical,
     /// Custom source-specific interface kind.
-    Custom(String),
+    Custom(
+        /// Source-specific interface family.
+        String,
+    ),
 }
 
-/// Exact voltage envelope for electrical terminals.
+/// Closed voltage interval for a terminal. Creating or editing the public
+/// fields directly leaves the `min <= max` invariant to the caller.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoltageEnvelope {
     /// Minimum supported voltage.
@@ -74,17 +83,24 @@ pub struct VoltageEnvelope {
 /// A named terminal on a variant.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Terminal {
+    /// Identifier used by the owning variant for terminal lookup.
     id: TerminalId,
+    /// Display label supplied by the source.
     name: String,
+    /// Classification used by the graph when deciding a terminal connection.
     polarity: ElectricalPolarity,
+    /// Closed power-rail bounds when supplied. Absence leaves power-to-power overlap unknown.
     voltage: Option<VoltageEnvelope>,
 }
 
 /// A grouped interface on a variant.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Interface {
+    /// Display label supplied by the source.
     name: String,
+    /// Source classification of the grouped interface.
     kind: InterfaceKind,
+    /// Source-ordered terminal references, including any duplicates.
     terminals: Vec<TerminalId>,
 }
 
@@ -111,7 +127,10 @@ pub enum TerminalRole {
     /// Thermal pad or sink.
     Thermal,
     /// Source-specific role.
-    Custom(String),
+    Custom(
+        /// Source-specific role label.
+        String,
+    ),
 }
 
 /// Package pin metadata.
@@ -186,11 +205,15 @@ pub enum ReferenceDesignatorClass {
     /// Mechanical part.
     M,
     /// Source-specific prefix.
-    Custom(String),
+    Custom(
+        /// Literal designator prefix.
+        String,
+    ),
 }
 
+/// Construct a source-labelled aspect.
 impl PartAspect {
-    /// Creates a part aspect.
+    /// Pair the source handle, which may be empty, with its aspect classification.
     pub fn new(handle: impl Into<String>, kind: AspectKind) -> Self {
         Self {
             handle: handle.into(),
@@ -199,8 +222,11 @@ impl PartAspect {
     }
 }
 
+/// Validate and compare exact terminal voltage intervals.
 impl VoltageEnvelope {
-    /// Creates an exact voltage envelope after validating `min <= max`.
+    /// Construct a closed interval, including a singleton, when strict comparison
+    /// proves `min <= max`. A reversed or unresolved ordering returns
+    /// [`PartsError::InvalidVoltageEnvelope`].
     pub fn new(min: Real, max: Real) -> PartsResult<Self> {
         match crate::predicate::compare(&min, &max) {
             Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Ok(Self { min, max }),
@@ -208,12 +234,15 @@ impl VoltageEnvelope {
         }
     }
 
-    /// Returns true when two certified envelopes overlap.
+    /// Test closed intervals with ordered endpoints. A certified separation yields
+    /// `Some(false)`, including when the other comparison is unresolved. Certified
+    /// overlap or contact yields `Some(true)`. Otherwise the result is `None`.
     pub fn overlaps(&self, other: &Self) -> Option<bool> {
         crate::predicate::closed_intervals_overlap(&self.min, &self.max, &other.min, &other.max)
     }
 }
 
+/// Construct and inspect the terminal data used by graph queries.
 impl Terminal {
     /// Creates a terminal with optional voltage metadata.
     pub fn new(
@@ -251,8 +280,10 @@ impl Terminal {
     }
 }
 
+/// Store an interface and borrow its source-provided terminal group.
 impl Interface {
-    /// Creates an interface with terminal ids.
+    /// Store the supplied class and terminal IDs in order. Membership in a variant
+    /// and uniqueness of terminal IDs are the caller’s responsibility.
     pub fn new(name: impl Into<String>, kind: InterfaceKind, terminals: Vec<TerminalId>) -> Self {
         Self {
             name: name.into(),

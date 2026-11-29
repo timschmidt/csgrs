@@ -22,7 +22,10 @@ pub enum ProcessKind {
     /// Inspection or test process.
     Inspection,
     /// Custom source-specific process.
-    Custom(String),
+    Custom(
+        /// Source-provided manufacturing process label.
+        String,
+    ),
 }
 
 /// Review status for tool/process facts.

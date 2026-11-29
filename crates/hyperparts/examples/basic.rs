@@ -1,9 +1,12 @@
+//! Store a reviewed voltage assertion and discover the part by its identifier.
+
 use hyperparts::{
     AssertionConfidence, AssertionValue, GeneralPartAssertion, PartAssertion, PartConstraint,
     PartFamily, PartGraph, PartId, PartQuery, PartVariant, SourceRef, VariantId,
 };
 use hyperreal::Real;
 
+/// Build one sourced regulator variant and require a single matching family.
 fn main() -> hyperparts::PartsResult<()> {
     let source = SourceRef::new("datasheet", "rev-a-page-4")?;
     let voltage = GeneralPartAssertion {

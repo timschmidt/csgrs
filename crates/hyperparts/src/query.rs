@@ -73,17 +73,29 @@ pub struct QueryResult<T> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PartConstraint {
     /// Family display name contains this text.
-    FamilyNameContains(String),
+    FamilyNameContains(
+        /// Case-sensitive substring to find in the display name.
+        String,
+    ),
     /// Part id contains this text.
-    PartIdContains(String),
+    PartIdContains(
+        /// Case-sensitive substring to find in the family ID.
+        String,
+    ),
     /// Candidate must expose at least one interface.
     HasInterface,
-    /// Candidate must have a geometry assertion or handoff.
+    /// A variant must supply a known nonblank shape handle. The query returns its source.
     HasGeometry,
-    /// Candidate must have a capability touching this target handle.
-    HasCapabilityTarget(String),
+    /// The graph must contain a capability declaring this input or output handle.
+    HasCapabilityTarget(
+        /// Target input or output handle looked up across the graph.
+        String,
+    ),
     /// Source-specific constraint retained for adapters.
-    Custom(String),
+    Custom(
+        /// Name of the constraint for an external adapter.
+        String,
+    ),
 }
 
 /// General part query.

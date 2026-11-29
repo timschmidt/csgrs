@@ -424,15 +424,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "1d3fe0810ef6856988fd2c333e174b7a78a7848e031fc34046dd19535a31b64f",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "1d3fe0810ef6856988fd2c333e174b7a78a7848e031fc34046dd19535a31b64f",
-      "generated_scope": "Reviewed predicate and scalar dependencies, trace forwarding, package includes and query benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "4f90ce598",
+      "reviewed_sha256": "61e908ddf0960e390107040e98e244a7e775151ff385f742e23a92ed91300a7c",
+      "generated_scope": "Reviewed predicate and scalar dependencies, trace forwarding, package includes and query benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. Verified native subprocess property support, in-process WASI properties and the checked atlas in both target environments."
     },
     {
       "path": "crates/hyperparts/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "a91038577a0bda6bb4701983ab62353e0c07473edfe65e1bb3e3cdf23b01de12"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "a91038577a0bda6bb4701983ab62353e0c07473edfe65e1bb3e3cdf23b01de12",
+      "review_base_revision": "4f90ce598",
+      "reviewed_sha256": "8798408afe9f72e490bb2859de9d7bd9335f7cf126a3af1ef7949ff626498889",
+      "generated_scope": "Reviewed each graph construction, query, seeded electrical fixture, EDA field generator, sweep, fuzz and grid registration, resource shape, outcome and command. Private Rustdoc counted 34/34 with dispatch and 33/33 without. All four expanded tests ran natively and in WASI. The CLI regression checks all three gap axes and the separate zero-contact controls."
     },
     {
       "path": "crates/hyperpath/Cargo.toml",

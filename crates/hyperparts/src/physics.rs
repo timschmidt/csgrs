@@ -169,26 +169,51 @@ impl PhysicalPropertyHandle {
     }
 }
 
+/// Inspect the qualifications of every supplied physics input.
 impl PhysicsHandoffReport {
-    /// Returns true only when no explicit unknowns remain and every carried fact
-    /// is exact or certified.
+    /// Require an empty list of unknowns and exact or certified statuses on
+    /// the report, records and any nested property handles. Reject explicit
+    /// lossy or unknown values, including applicability conditions. Absent
+    /// optional handles and empty collections impose no additional requirement.
+    /// Downstream owners decide whether the supplied inputs suffice for a model.
     pub fn is_certified_ready(&self) -> bool {
-        self.unknowns.is_empty()
-            && matches!(
-                self.status,
+        let certified = |status| {
+            matches!(
+                status,
                 PhysicalFactStatus::Exact | PhysicalFactStatus::Certified
             )
-            && self.handles.iter().all(|handle| {
-                matches!(
-                    handle.status,
-                    PhysicalFactStatus::Exact | PhysicalFactStatus::Certified
-                )
+        };
+        let usable = |value: &AssertionValue| {
+            !matches!(value, AssertionValue::Unknown | AssertionValue::Lossy(_))
+        };
+        let conditions_known =
+            |conditions: &[AssertionCondition]| conditions.iter().all(|c| usable(&c.value));
+        let handle_ready = |handle: &PhysicalPropertyHandle| certified(handle.status);
+        self.unknowns.is_empty()
+            && certified(self.status)
+            && self.handles.iter().all(handle_ready)
+            && self
+                .requirements
+                .iter()
+                .all(|r| certified(r.status) && usable(&r.value) && conditions_known(&r.conditions))
+            && self.environments.iter().all(|env| {
+                certified(env.status)
+                    && usable(&env.temperature)
+                    && usable(&env.humidity)
+                    && usable(&env.pressure)
+                    && conditions_known(&env.conditions)
             })
-            && self.requirements.iter().all(|requirement| {
-                matches!(
-                    requirement.status,
-                    PhysicalFactStatus::Exact | PhysicalFactStatus::Certified
-                )
+            && self.thermal_paths.iter().all(|path| {
+                certified(path.status)
+                    && usable(&path.value)
+                    && path.property.as_ref().is_none_or(handle_ready)
+            })
+            && self
+                .mechanical_load_paths
+                .iter()
+                .all(|path| certified(path.status) && usable(&path.load))
+            && self.mass_property_needs.iter().all(|need| {
+                certified(need.status) && need.material.as_ref().is_none_or(handle_ready)
             })
     }
 }

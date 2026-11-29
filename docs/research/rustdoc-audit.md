@@ -31891,6 +31891,63 @@ the all-feature test configuration, nightly private/hidden Rustdoc counted
 adapter and command. Matched all nine test functions in those sources to
 their expanded harness entries. Thirty-six incoming whole-file reviews remain.
 
+## HyperParts electrical fixtures and attributed handoffs (29 November 2026)
+
+Reviewed `crates/hyperparts/examples/perf_atlas.rs` against the graph, strict
+comparison and EDA import APIs it measures. On `4f90ce598`, seed 5 with a
+three-bit operand produced the rational value 3 in the irrational series.
+The old JSON put endpoint contact at exponent 8192 on the positive-gap axis.
+The replacement radicands are 3 modulo 4. Separate contact controls have
+gap zero. The connection samples now retain the returned evidence and fail on
+a wrong verdict, lookup error or unresolved decision. The JSON regression
+reads the actual command's output and checks all three endpoint families.
+The seeded EDA digit workload also identifies its four possible field forms.
+
+P1, P6, P19 and P35–P37 witnesses exercise source values through the public
+import, discovery and readiness APIs. A blank package-pin bound previously
+panicked in a debug build. A declared 64-bit unsigned maximum pin count
+became negative. Partial circuit records previously published an exact
+handoff after rejecting one field, and changing an imported model to
+display-only left its readiness predicate true. The tests check exact
+parameters and field-specific diagnostics on the isolated handoff, the
+unchanged certainty of its neighboring record, and loss of a model handle.
+Unknown fields and independent review requirements both survive intake.
+Model evidence carries the source URI, and fabrication evidence carries its
+source notes.
+
+A geometry search previously returned three exact matches for one usable
+handle, a blank handle and an explicitly unknown assertion. The regression
+requires the one matching family, its source and both unresolved fields.
+Physics handoff readiness now examines nested property handles, conditions,
+environments, thermal and mechanical paths, and mass-property requests.
+Regression controls qualify one part of an otherwise ready report at a time.
+Both readiness APIs describe supplied records. Their downstream owners
+validate the actual referenced artifact or model.
+
+Warnings-denied private HTML and nightly private/hidden Rustdoc counted
+924/924 items across the 14 library sources with and without dispatch tracing.
+Checked the seven generated identifier types, tuple fields and methods in
+rendered HTML. The atlas counted 34/34 and 33/33 in those configurations.
+Reviewed the example, query benchmark, integration targets and separate
+fuzz sources against their expanded harnesses. The EDA byte decoder and
+fixed eight-representation target counted 4/4 and 2/2 respectively. The
+libFuzzer ABI wrappers are generated inside an anonymous constant and are
+outside those counts. These inventories measure attached documentation.
+
+Native validation passed 33 all-feature tests, 32 with defaults disabled,
+and the graph API doctest in both configurations. All 33 all-feature tests
+also executed on WASI with in-process properties. The preceding WASI build
+failed in the subprocess timeout dependency. Native tests retain that
+backend. The bare WebAssembly library, all-target Clippy, formatting,
+CLI report regression and release query benchmark passed. The release-mode
+resource sweeps completed all 39 positive-gap rows, three contact controls,
+39 operand-width rows and 30 digit-width rows. All 75 graph query rows
+returned the candidate counts predicted by their input families. The EDA fuzz
+target consumed 49 directed seeds and the representation target replayed
+all 64 fixed pairs. This was a smoke run. Timings from the earlier atlas
+do not measure the changed decision and evidence workloads. Thirty-five
+incoming whole-file reviews remain.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

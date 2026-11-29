@@ -80,7 +80,10 @@ pub enum RelationshipKind {
     /// Incompatibility relation.
     IncompatibleWith,
     /// Source-specific relationship.
-    Custom(String),
+    Custom(
+        /// Relationship label supplied by the source.
+        String,
+    ),
 }
 
 /// Compatibility class carried by a relationship.
@@ -112,7 +115,10 @@ pub enum InteractionKind {
     /// Process/tool interaction.
     Process,
     /// Source-specific interaction.
-    Custom(String),
+    Custom(
+        /// Interaction label supplied by the source.
+        String,
+    ),
 }
 
 /// General source-attributed relationship.

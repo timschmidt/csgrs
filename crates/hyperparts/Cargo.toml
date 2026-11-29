@@ -27,6 +27,12 @@ hyperlimit = { version = "0.5.0", path = "../hyperlimit", default-features = fal
 hyperreal = { version = "0.14.0", path = "../hyperreal" }
 [dev-dependencies]
 perf-atlas = { path = "../perf-atlas" }
+
+# WASI runs properties in-process because subprocess timeouts are unavailable.
+[target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dev-dependencies]
+proptest = { version = "1.7.0", default-features = false, features = ["std", "bit-set"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "wasi")))'.dev-dependencies]
 proptest = "1.7.0"
 
 [[bench]]

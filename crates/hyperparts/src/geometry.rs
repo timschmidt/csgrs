@@ -50,7 +50,10 @@ pub enum ShapeSource {
     /// Replimat/Gridbeam grid definition.
     Grid,
     /// Source-specific geometry.
-    Custom(String),
+    Custom(
+        /// Name of the external source family.
+        String,
+    ),
 }
 
 /// Model artifact reference.

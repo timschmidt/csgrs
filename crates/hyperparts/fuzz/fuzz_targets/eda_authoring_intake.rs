@@ -1,3 +1,5 @@
+//! Decode at least sixteen source bytes into an attributed EDA bundle and check report counts and downstream ownership.
+
 #![no_main]
 
 use hyperparts::{
@@ -8,6 +10,7 @@ use hyperparts::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Generate bounded printable ASCII from a byte slice, allowing empty source fields.
 fn token(data: &[u8], start: usize, len: usize) -> String {
     if data.get(start).is_some_and(|byte| byte % 11 == 0) {
         return String::new();
@@ -19,6 +22,7 @@ fn token(data: &[u8], start: usize, len: usize) -> String {
         .collect()
 }
 
+/// Select an omitted, empty, malformed, integer, decimal or ratio input using the indexed byte.
 fn numericish(data: &[u8], index: usize) -> Option<String> {
     let byte = *data.get(index).unwrap_or(&0);
     match byte % 7 {
@@ -32,6 +36,7 @@ fn numericish(data: &[u8], index: usize) -> Option<String> {
     }
 }
 
+/// Map a byte onto six pin roles, including an explicitly unknown role.
 fn pin_function(byte: u8) -> PinFunction {
     match byte % 6 {
         0 => PinFunction::Power,

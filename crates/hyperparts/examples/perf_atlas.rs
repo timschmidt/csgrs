@@ -4,8 +4,8 @@
 //! Axes:
 //! - graph size: part families (2^0..2^14), constraints per query, typed
 //!   capabilities and the position of the matching capability;
-//! - exact facts: voltage-bound operand bits (integer, rational and irrational
-//!   bounds) and the gap between two envelopes (`2^-k`, down to touching);
+//! - exact facts: integer operand widths for integer, rational and irrational
+//!   bounds, positive gaps of `2^-k` and a separate zero-gap contact control;
 //! - EDA intake: circuit records, digits per exact field value, package pins
 //!   and footprint parameters, with clean, rational, malformed and omitted
 //!   source values.
@@ -13,8 +13,8 @@
 //! Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hyperparts --all-features --example perf_atlas -- --out atlas.json [--quick] [--resources]`.
 //! With `--resources`, query results report their candidate count and intake
-//! results their audit-issue count as `nodes`; with `--counters` (and
-//! `dispatch-trace`), Hyperreal dispatch events are recorded.
+//! results their import-report entry count (including parsed facts) as `nodes`.
+//! With `--counters` and `dispatch-trace`, resource runs record Hyperreal dispatch events.
 use hyperparts::{
     Assertion, AssertionValue, AutorouterOutputRecord, Capability, CapabilityEnvelope,
     CapabilityInput, CapabilityOutput, CapabilityStatus, CircuitJsonSourceRecord,
@@ -22,17 +22,18 @@ use hyperparts::{
     EdaFabricationReadiness, EdaFootprintString, EdaIntakeStatus, EdaModelStatus,
     EdaPackageMetadata, EdaPackagePin, EdaRouteStatus, ElectricalPolarity, FabricationOutputRecord,
     GeneratedModelReference, Interface, InterfaceKind, PartAssertion, PartConstraint, PartFamily,
-    PartGraph, PartId, PartQuery, PartQueryEvidence, PartVariant, PinFunction, Process,
-    ProcessKind, QueryResult, Real, SourceRef, Terminal, TerminalId, ToolPart, VariantId,
-    VoltageEnvelope, import_eda_authoring_bundle,
+    PartGraph, PartId, PartQuery, PartQueryEvidence, PartQueryResult, PartVariant, PartsResult,
+    PinFunction, Process, ProcessKind, QueryResult, Real, SourceRef, Terminal, TerminalId,
+    ToolPart, VariantId, VoltageEnvelope, import_eda_authoring_bundle,
 };
 use hyperreal::Rational;
-use perf_atlas::{Atlas, Outcome, Rng, Shape, ladder, powers_of_two};
+use perf_atlas::{Atlas, Checked, Outcome, Rng, Shape, ladder, powers_of_two};
 
 /// Heap accounting for `--resources` runs; only this atlas binary installs it.
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// Sum the current Hyperreal dispatch counters for the resource sampler.
 #[cfg(feature = "dispatch-trace")]
 fn dispatch_events() -> u64 {
     hyperreal::dispatch_trace::snapshot()
@@ -41,28 +42,28 @@ fn dispatch_events() -> u64 {
         .sum()
 }
 
+/// Attribute generated facts to the same synthetic atlas source.
 fn source() -> SourceRef {
     SourceRef::new("atlas", "generated").expect("non-empty source")
 }
 
+/// Format the family index in decimal with at least six digits.
 fn part_id(index: usize) -> PartId {
     PartId::new(format!("part:{index:06}")).expect("non-empty part id")
 }
 
+/// Select the sole revision-independent variant named A.
 fn variant_id() -> VariantId {
     VariantId::new("A").expect("non-empty variant id")
 }
 
+/// Construct a fixture terminal ID. An empty name is a fixture error.
 fn terminal_id(name: &str) -> TerminalId {
     TerminalId::new(name).expect("non-empty terminal id")
 }
 
-fn volts(min: i64, max: i64) -> Option<VoltageEnvelope> {
-    VoltageEnvelope::new(Real::from(min), Real::from(max)).ok()
-}
-
-/// A family with one variant. Rich families carry terminals, an interface, a
-/// geometry handle and a general assertion; minimal ones only the variant.
+/// Build a single-variant family. Rich fixtures add three terminals and a power
+/// interface. Even-indexed rich families also carry a source-attributed shape handle.
 fn family(index: usize, rich: bool) -> PartFamily {
     let mut variant = PartVariant::new(variant_id(), None);
     if rich {
@@ -70,7 +71,9 @@ fn family(index: usize, rich: bool) -> PartFamily {
             terminal_id("vcc"),
             "VCC",
             ElectricalPolarity::Power,
-            volts(3, 5),
+            Some(
+                VoltageEnvelope::new(Real::from(3), Real::from(5)).expect("ordered integer rails"),
+            ),
         ));
         variant.add_terminal(Terminal::new(
             terminal_id("gnd"),
@@ -102,6 +105,7 @@ fn family(index: usize, rich: bool) -> PartFamily {
     family
 }
 
+/// Insert one independently constructed family for each index below the requested count.
 fn graph(families: usize, rich: bool) -> PartGraph {
     let mut graph = PartGraph::default();
     for index in 0..families {
@@ -149,6 +153,7 @@ fn capability(index: usize, target: &str) -> Capability {
     }
 }
 
+/// Capability output handle probed by the graph queries.
 const TARGET: &str = "part:bracket";
 
 /// `count` capabilities. The match is every capability ("all"), only the last
@@ -173,11 +178,17 @@ fn capabilities(count: usize, kind: &str) -> PartGraph {
 
 /// A query result; every ranked answer, including no candidates, succeeded.
 /// Its candidate count is reported as `nodes`.
-struct Found<T>(QueryResult<T>);
+struct Found<T>(
+    /// Ranked candidates and any unknowns and conflicts returned by the query.
+    QueryResult<T>,
+);
+/// Describe a completed family search. Empty candidate lists are valid.
 impl<T> Outcome for Found<T> {
+    /// The graph produced a ranked response.
     fn succeeded(&self) -> bool {
         true
     }
+    /// Count returned candidates after measurement.
     fn shape(&self) -> Option<Shape> {
         Some(Shape {
             nodes: self.0.candidates.len() as u64,
@@ -187,16 +198,18 @@ impl<T> Outcome for Found<T> {
     }
 }
 
-fn candidates<T>(result: QueryResult<T>) -> Found<T> {
-    Found(result)
-}
-
 /// A built graph; its family count is reported as `nodes`.
-struct Built(PartGraph);
+struct Built(
+    /// Graph retained through measurement and queried afterward for its family count.
+    PartGraph,
+);
+/// Describe an infallible fixture build.
 impl Outcome for Built {
+    /// Construction returned the graph.
     fn succeeded(&self) -> bool {
         true
     }
+    /// Count families through an unconstrained query after the measured call.
     fn shape(&self) -> Option<Shape> {
         let all = self.0.query_parts(&PartQuery {
             constraints: Vec::new(),
@@ -209,29 +222,19 @@ impl Outcome for Built {
     }
 }
 
-/// `2^k` as an exact rational, for any `k >= 0`.
-fn pow2(k: u32) -> Rational {
-    let mut out = Rational::new(1);
-    let mut left = k;
-    while left > 0 {
-        let step = left.min(62);
-        out = &out * &Rational::new(1 << step);
-        left -= step;
-    }
-    out
-}
-
-/// A positive value of the given kind whose parts have about `bits` bits.
+/// Draw positive integer operands of the requested bit width (at least one).
+/// Rational draws may reduce. For the irrational series, 4n + 3 is positive
+/// and congruent to three modulo four, which rules out every integer square.
 fn bound(kind: &str, bits: u32, rng: &mut Rng) -> Real {
     let integer = |rng: &mut Rng| -> Rational { rng.decimal(bits).parse().expect("digits") };
     match kind {
         "integer" => Real::new(integer(rng)),
         "rational" => Real::new(&integer(rng) / &integer(rng)),
-        // Odd radicands are, with high probability, not perfect squares.
-        _ => {
-            let radicand = &(&integer(rng) * &Rational::new(2)) + &Rational::new(1);
+        "irrational" => {
+            let radicand = &(&integer(rng) * &Rational::new(4)) + &Rational::new(3);
             Real::new(radicand).sqrt().expect("positive radicand")
         }
+        _ => unreachable!("unknown bound family {kind}"),
     }
 }
 
@@ -253,20 +256,67 @@ fn connection_graph(left: VoltageEnvelope, right: VoltageEnvelope) -> PartGraph 
     graph
 }
 
-/// The connection decision, with `Unknown` marked as a failure.
-fn decide(graph: &PartGraph, left: usize, right: usize) -> Option<ConnectionDecision> {
-    let (variant, terminal) = (variant_id(), terminal_id("vcc"));
-    let decision = graph
+/// Query two fixture terminals and retain their evidence. Lookup errors, unresolved
+/// connections and verdicts inconsistent with a known fixture become atlas failures.
+fn decide(
+    graph: &PartGraph,
+    left: (usize, &str),
+    right: (usize, &str),
+    expected: Option<ConnectionDecision>,
+) -> Checked<PartQueryResult<ConnectionDecision>> {
+    let variant = variant_id();
+    let answer = graph
         .safe_connection(
-            (&part_id(left), &variant, &terminal),
-            (&part_id(right), &variant, &terminal),
+            (&part_id(left.0), &variant, &terminal_id(left.1)),
+            (&part_id(right.0), &variant, &terminal_id(right.1)),
         )
-        .ok()?
-        .value;
-    (decision != ConnectionDecision::Unknown).then_some(decision)
+        .map_err(|error| format!("{error:?}"))?;
+    if answer.value == ConnectionDecision::Unknown {
+        return Err("Unknown connection verdict".into());
+    }
+    if let Some(expected) = expected
+        && answer.value != expected
+    {
+        return Err(format!(
+            "connection {:?}, expected {expected:?}",
+            answer.value
+        ));
+    }
+    Ok(answer)
 }
 
-/// One exact source field value of the given kind.
+/// Construct two power-terminal families inside the measured call and retain the
+/// decision or the failed envelope/connection diagnostic.
+fn rail_decision(
+    pair: &PartsResult<(VoltageEnvelope, VoltageEnvelope)>,
+    expected: Option<ConnectionDecision>,
+) -> Checked<PartQueryResult<ConnectionDecision>> {
+    let (left, right) = pair.as_ref().map_err(|error| format!("{error:?}"))?;
+    decide(
+        &connection_graph(left.clone(), right.clone()),
+        (0, "vcc"),
+        (1, "vcc"),
+        expected,
+    )
+}
+
+/// Construct closed rails [1, x] and [x + gap, 10]. The caller supplies
+/// a positive dyadic gap for disjoint rails or exact zero for endpoint contact.
+fn adjacent_rails(kind: &str, gap: Real) -> PartsResult<(VoltageEnvelope, VoltageEnvelope)> {
+    let x = match kind {
+        "rational 7/3" => (Real::from(7) / Real::from(3)).expect("nonzero"),
+        "sqrt(2)" => Real::from(2).sqrt().expect("positive"),
+        "pi" => Real::pi(),
+        _ => unreachable!("unknown rail endpoint {kind}"),
+    };
+    Ok((
+        VoltageEnvelope::new(Real::from(1), x.clone())?,
+        VoltageEnvelope::new(x + gap, Real::from(10))?,
+    ))
+}
+
+/// Generate decimal or ratio text with two positive digit strings. Malformed inputs
+/// separate them by an underscore. Omitted fields carry no text.
 fn field_value(kind: &str, digits: usize, rng: &mut Rng) -> Option<String> {
     let number = |rng: &mut Rng| -> String {
         (0..digits.max(1))
@@ -286,10 +336,12 @@ fn field_value(kind: &str, digits: usize, rng: &mut Rng) -> Option<String> {
             Some(format!("{p}/{q}"))
         }
         "malformed" => Some(format!("{}_{}", number(rng), number(rng))),
-        _ => None,
+        "omitted" => None,
+        _ => unreachable!("unknown field kind {kind}"),
     }
 }
 
+/// Source field forms exercised by intake sweeps and mixed seeded cases.
 const FIELD_KINDS: [&str; 4] = ["decimal", "rational", "malformed", "omitted"];
 
 /// A tscircuit-style bundle. `records` circuit records each carry two exact
@@ -297,13 +349,19 @@ const FIELD_KINDS: [&str; 4] = ["decimal", "rational", "malformed", "omitted"];
 /// carries `parameters` numeric parameters; `routes` routes and fabrication
 /// outputs scale with `routes`.
 struct BundleShape {
+    /// Circuit records, each with two exact-field slots.
     records: usize,
+    /// Digits per numeric component of a circuit field, clamped to at least one.
     digits: usize,
+    /// Power pins with explicit voltage bounds in the generated package.
     pins: usize,
+    /// Millimetre-valued parameters on the generated footprint.
     parameters: usize,
+    /// Count of route records and also of fabrication records.
     routes: usize,
 }
 
+/// Build a synthetic EDA bundle with one exact model reference and the requested repeated records.
 fn bundle(kind: &str, shape: &BundleShape, rng: &mut Rng) -> EdaAuthoringBundle {
     let circuit_records = (0..shape.records)
         .map(|index| CircuitJsonSourceRecord {
@@ -382,17 +440,23 @@ fn bundle(kind: &str, shape: &BundleShape, rng: &mut Rng) -> EdaAuthoringBundle 
     }
 }
 
-/// An intake result. Only a `Rejected` intake (nothing importable) is a
-/// failure; reviewed and unknown-bearing intakes are valid outcomes. The
-/// number of recorded audit issues is reported as `nodes`.
-struct Intake(EdaAuthoringImportResult);
+/// Completed intake with its graph, handoffs and report. Review and unknown-bearing
+/// statuses count as completed imports. Resource nodes include successful parsed facts.
+struct Intake(
+    /// Retained response from the EDA authoring importer.
+    EdaAuthoringImportResult,
+);
+/// Measure import completion and the number of entries in seven report categories.
 impl Outcome for Intake {
+    /// Rejection fails the sample. Qualified imports remain valid for this workload.
     fn succeeded(&self) -> bool {
         self.0.status != EdaIntakeStatus::Rejected
     }
+    /// Name the intake status when the harness requests a failure diagnostic.
     fn reason(&self) -> Option<String> {
         Some(format!("{:?}", self.0.status))
     }
+    /// Sum parsed and qualified report entries. Warnings and summary counters are separate.
     fn shape(&self) -> Option<Shape> {
         let report = &self.0.import_report;
         let issues = report.parsed_assertions.len()
@@ -410,10 +474,7 @@ impl Outcome for Intake {
     }
 }
 
-fn intake(result: EdaAuthoringImportResult) -> Intake {
-    Intake(result)
-}
-
+/// Register graph, strict electrical decision and EDA import workloads and emit the selected atlas.
 fn main() {
     let mut atlas = Atlas::from_args("hyperparts");
     #[cfg(feature = "dispatch-trace")]
@@ -447,6 +508,7 @@ fn main() {
         "part families",
         "Rank families against one constraint over a graph of rich families: a name every family matches, a name none matches, geometry (half match), an interface (all match), or a capability target present in the graph.",
     );
+    /// Construct a fresh query constraint for each generated graph.
     type Constraint = fn() -> PartConstraint;
     let constraints: [(&str, Constraint); 5] = [
         ("name, all match", || {
@@ -475,7 +537,7 @@ fn main() {
                     },
                 )
             },
-            |(graph, query)| candidates(graph.query_parts(query)),
+            |(graph, query)| Found(graph.query_parts(query)),
         );
     }
     atlas.grid(
@@ -492,7 +554,7 @@ fn main() {
                 },
             )
         },
-        |(graph, query)| candidates(graph.query_parts(query)),
+        |(graph, query)| Found(graph.query_parts(query)),
     );
 
     atlas.operation(
@@ -531,10 +593,10 @@ fn main() {
         "part families",
         "Decide whether two terminals in a graph of rich families can be connected: power to power with overlapping exact envelopes, power to ground, or signal to signal (lookup plus decision).",
     );
-    for (kind, left, right) in [
-        ("power-power", "vcc", "vcc"),
-        ("power-ground", "vcc", "gnd"),
-        ("signal-signal", "io", "io"),
+    for (kind, left, right, expected) in [
+        ("power-power", "vcc", "vcc", ConnectionDecision::Safe),
+        ("power-ground", "vcc", "gnd", ConnectionDecision::Unsafe),
+        ("signal-signal", "io", "io", ConnectionDecision::Safe),
     ] {
         atlas.sweep(
             kind,
@@ -544,15 +606,7 @@ fn main() {
                 let (a, b) = (rng.below(n as u64) as usize, rng.below(n as u64) as usize);
                 (graph(n, true), a, b)
             },
-            |(graph, a, b)| {
-                let variant = variant_id();
-                graph
-                    .safe_connection(
-                        (&part_id(*a), &variant, &terminal_id(left)),
-                        (&part_id(*b), &variant, &terminal_id(right)),
-                    )
-                    .map(|result| result.value)
-            },
+            |(graph, a, b)| decide(graph, (*a, left), (*b, right), Some(expected)),
         );
     }
 
@@ -563,7 +617,7 @@ fn main() {
         "exact facts",
         "safe_connection by voltage bits",
         "bound operand bits",
-        "Power-to-power decision for envelopes [a, a + b] and [a + b / 2, a + 2b] whose bounds have operands of growing size; an Unknown decision is marked as a failure.",
+        "Power-to-power decision for envelopes [a, a + b] and [a + b / 2, a + 2b] whose bounds have operands of growing size. The call builds the graph and must return Safe. Mixed seeded pairs accept either decided verdict.",
     );
     for kind in ["integer", "rational", "irrational"] {
         atlas.sweep(
@@ -572,16 +626,12 @@ fn main() {
             |m, rng| {
                 let (a, b) = (bound(kind, m as u32, rng), bound(kind, m as u32, rng));
                 let half = (b.clone() / Real::from(2)).expect("nonzero divisor");
-                let left = VoltageEnvelope::new(a.clone(), a.clone() + b.clone());
-                let right = VoltageEnvelope::new(a.clone() + half, a + b.clone() + b);
-                (left.ok(), right.ok())
+                Ok((
+                    VoltageEnvelope::new(a.clone(), a.clone() + b.clone())?,
+                    VoltageEnvelope::new(a.clone() + half, a + b.clone() + b)?,
+                ))
             },
-            |(left, right)| {
-                let (Some(left), Some(right)) = (left, right) else {
-                    return None;
-                };
-                decide(&connection_graph(left.clone(), right.clone()), 0, 1)
-            },
+            |pair| rail_decision(pair, Some(ConnectionDecision::Safe)),
         );
     }
     atlas.fuzz(
@@ -594,52 +644,47 @@ fn main() {
                 bound(kind, rng.range(1, m as i64) as u32, rng)
             };
             let (a, b, c, d) = (pick(rng), pick(rng), pick(rng), pick(rng));
-            (
-                VoltageEnvelope::new(a.clone(), a + b).ok(),
-                VoltageEnvelope::new(c.clone(), c + d).ok(),
-            )
+            Ok((
+                VoltageEnvelope::new(a.clone(), a + b)?,
+                VoltageEnvelope::new(c.clone(), c + d)?,
+            ))
         },
-        |(left, right)| {
-            let (Some(left), Some(right)) = (left, right) else {
-                return None;
-            };
-            decide(&connection_graph(left.clone(), right.clone()), 0, 1)
-        },
+        |pair| rail_decision(pair, None),
     );
 
     atlas.operation(
         "exact facts",
         "safe_connection near touching",
         "envelope gap exponent k (gap 2^-k)",
-        "Decide [1, x] against [x + 2^-k, 10] (certified disjoint, Unsafe) for a rational, square-root or pi upper bound x; the touching case (gap 0) is the last magnitude. Unknown is marked as a failure.",
+        "Build a two-rail graph for [1, x] and [x + 2^-k, 10]. Every positive gap requires an Unsafe verdict.",
     );
-    let gaps: Vec<f64> = powers_of_two(0, 12).into_iter().chain([8192.0]).collect();
-    for kind in ["rational 7/3", "sqrt(2)", "pi"] {
+    /// Exact shared endpoint families for disjoint and touching rails.
+    const ENDPOINTS: [&str; 3] = ["rational 7/3", "sqrt(2)", "pi"];
+    for kind in ENDPOINTS {
         atlas.sweep(
             kind,
-            &gaps,
+            &bits,
             |k, _| {
-                let x = match kind {
-                    "rational 7/3" => (Real::from(7) / Real::from(3)).expect("nonzero"),
-                    "sqrt(2)" => Real::from(2).sqrt().expect("positive"),
-                    _ => Real::pi(),
-                };
-                // The last magnitude stands for "touching": the gap is zero.
-                let gap = if k > 4096.0 {
-                    Real::zero()
-                } else {
-                    Real::new(&Rational::new(1) / &pow2(k as u32))
-                };
-                let left = VoltageEnvelope::new(Real::from(1), x.clone());
-                let right = VoltageEnvelope::new(x + gap, Real::from(10));
-                (left.ok(), right.ok())
+                adjacent_rails(
+                    kind,
+                    Real::from(2).powi_i64(-(k as i64)).expect("positive base"),
+                )
             },
-            |(left, right)| {
-                let (Some(left), Some(right)) = (left, right) else {
-                    return None;
-                };
-                decide(&connection_graph(left.clone(), right.clone()), 0, 1)
-            },
+            |pair| rail_decision(pair, Some(ConnectionDecision::Unsafe)),
+        );
+    }
+    atlas.operation(
+        "exact facts",
+        "safe_connection touching",
+        "voltage gap",
+        "Build a two-rail graph for [1, x] and [x, 10]. Their shared closed endpoint requires a Safe verdict.",
+    );
+    for kind in ENDPOINTS {
+        atlas.sweep(
+            kind,
+            &[0.0],
+            |_, _| adjacent_rails(kind, Real::zero()),
+            |pair| rail_decision(pair, Some(ConnectionDecision::Safe)),
         );
     }
 
@@ -694,7 +739,7 @@ fn main() {
                     rng,
                 )
             },
-            |bundle| intake(import_eda_authoring_bundle(bundle.clone())),
+            |bundle| Intake(import_eda_authoring_bundle(bundle.clone())),
         );
     }
     atlas.operation(
@@ -718,11 +763,11 @@ fn main() {
                     rng,
                 )
             },
-            |bundle| intake(import_eda_authoring_bundle(bundle.clone())),
+            |bundle| Intake(import_eda_authoring_bundle(bundle.clone())),
         );
     }
     atlas.fuzz(
-        "decimal",
+        "mixed field kinds",
         &ladder(1, 4096, 7),
         |d, rng| {
             let digits = rng.range(1, d as i64) as usize;
@@ -737,7 +782,7 @@ fn main() {
                 rng,
             )
         },
-        |bundle| intake(import_eda_authoring_bundle(bundle.clone())),
+        |bundle| Intake(import_eda_authoring_bundle(bundle.clone())),
     );
     atlas.operation(
         "eda intake",
@@ -762,8 +807,105 @@ fn main() {
                 };
                 bundle("decimal", &shape, rng)
             },
-            |bundle| intake(import_eda_authoring_bundle(bundle.clone())),
+            |bundle| Intake(import_eda_authoring_bundle(bundle.clone())),
         );
     }
     atlas.finish();
+}
+
+/// Independent checks on the mathematical families used by the atlas.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A three-bit input of four previously produced the rational square root of nine.
+    #[test]
+    fn irrational_series_excludes_perfect_squares() {
+        for seed in 1..=32 {
+            let value = bound("irrational", 3, &mut Rng::new(seed));
+            let operand: i64 = Rng::new(seed).decimal(3).parse().unwrap();
+            let square = &value * &value;
+            assert_eq!(
+                square.exact_rational(),
+                Some(Rational::new(4 * operand + 3))
+            );
+            assert!(
+                value.exact_rational().is_none(),
+                "seed {seed} produced a rational bound"
+            );
+        }
+    }
+
+    /// Positive dyadic gaps separate closed intervals at all three endpoint types.
+    /// Exact zero gives contact. A reversed expected verdict must fail the sample.
+    #[test]
+    fn adjacent_rails_require_the_geometric_verdict() {
+        for kind in ["rational 7/3", "sqrt(2)", "pi"] {
+            let contact = adjacent_rails(kind, Real::zero());
+            let answer = rail_decision(&contact, Some(ConnectionDecision::Safe)).unwrap();
+            assert!(!answer.evidence.facts.is_empty());
+            assert!(rail_decision(&contact, Some(ConnectionDecision::Unsafe)).is_err());
+            for k in [1, 64, 4096, 8192] {
+                let separated = adjacent_rails(kind, Real::from(2).powi_i64(-k).unwrap());
+                let answer = rail_decision(&separated, Some(ConnectionDecision::Unsafe)).unwrap();
+                assert_eq!(answer.value, ConnectionDecision::Unsafe);
+                assert!(rail_decision(&separated, Some(ConnectionDecision::Safe)).is_err());
+            }
+        }
+    }
+
+    /// Keep absent terminals, undecided polarities and invalid envelope setup visible.
+    #[test]
+    fn connection_failures_retain_the_reason() {
+        let graph = graph(1, true);
+        assert!(
+            decide(&graph, (0, "vcc"), (0, "missing"), None)
+                .unwrap_err()
+                .contains("MissingTerminal")
+        );
+        assert!(
+            decide(&graph, (0, "vcc"), (0, "io"), None)
+                .unwrap_err()
+                .contains("Unknown")
+        );
+        let invalid = Err(hyperparts::PartsError::InvalidVoltageEnvelope);
+        assert!(
+            rail_decision(&invalid, None)
+                .unwrap_err()
+                .contains("InvalidVoltageEnvelope")
+        );
+    }
+
+    /// Imported records keep valid, rejected and omitted fields distinguishable
+    /// even though each of these bundles contains enough data for intake to complete.
+    #[test]
+    fn source_field_forms_retain_their_intake_evidence() {
+        let shape = BundleShape {
+            records: 2,
+            digits: 3,
+            pins: 1,
+            parameters: 1,
+            routes: 1,
+        };
+        for (kind, status, rejected, unknown) in [
+            ("decimal", EdaIntakeStatus::Accepted, 0, 0),
+            ("rational", EdaIntakeStatus::Accepted, 0, 0),
+            ("malformed", EdaIntakeStatus::NeedsReview, 4, 0),
+            ("omitted", EdaIntakeStatus::AcceptedWithUnknowns, 0, 4),
+        ] {
+            let result = Intake(import_eda_authoring_bundle(bundle(
+                kind,
+                &shape,
+                &mut Rng::new(5),
+            )));
+            assert_eq!(result.0.status, status, "{kind}");
+            assert!(result.succeeded());
+            assert_eq!(result.0.import_report.rejected_fields.len(), rejected);
+            assert_eq!(result.0.import_report.unknown_field_count, unknown);
+            assert!(
+                result.shape().unwrap().nodes
+                    >= result.0.import_report.parsed_assertions.len() as u64
+            );
+        }
+    }
 }

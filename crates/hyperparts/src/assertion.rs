@@ -7,7 +7,9 @@ use crate::{ManufacturerPartNumber, PartsError, PartsResult, SupplierSku};
 /// Provenance for an imported or authored part assertion.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceRef {
+    /// Nonempty source authority text, preserved verbatim.
     authority: String,
+    /// Nonempty source locator within that authority.
     locator: String,
 }
 
@@ -55,7 +57,10 @@ pub struct AssertionCondition {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AssertionValue {
     /// Exact scalar value.
-    ExactScalar(Box<Real>),
+    ExactScalar(
+        /// Owned exact scalar supplied by the source.
+        Box<Real>,
+    ),
     /// Exact closed interval.
     ExactInterval {
         /// Lower bound.
@@ -64,9 +69,15 @@ pub enum AssertionValue {
         max: Box<Real>,
     },
     /// Text/enumerated value.
-    Text(String),
+    Text(
+        /// Uninterpreted source text.
+        String,
+    ),
     /// Explicit lossy adapter/import value.
-    Lossy(String),
+    Lossy(
+        /// Description of the source value or conversion that lost fidelity.
+        String,
+    ),
     /// Source was inspected and did not provide a value.
     Unknown,
 }
@@ -93,8 +104,11 @@ pub struct GeneralPartAssertion {
 /// A source-attributed value or explicit unknown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Assertion<T> {
+    /// Whether the source supplied a value for this assertion.
     status: AssertionStatus,
+    /// Present exactly when the assertion is known.
     value: Option<T>,
+    /// Origin retained for known and unknown assertions.
     source: SourceRef,
 }
 
@@ -102,17 +116,35 @@ pub struct Assertion<T> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PartAssertion {
     /// Link to a CAD/CSG/curve handle owned by another crate.
-    ShapeHandle(Assertion<String>),
+    ShapeHandle(
+        /// Source-attributed geometry reference or an explicit omission.
+        Assertion<String>,
+    ),
     /// Link to a voxel/grid artifact owned by `hypervoxel`.
-    VoxelArtifact(Assertion<String>),
+    VoxelArtifact(
+        /// Source-attributed voxel artifact reference.
+        Assertion<String>,
+    ),
     /// Link to a physics material id or model owned by `hyperphysics`.
-    PhysicsMaterial(Assertion<String>),
+    PhysicsMaterial(
+        /// Source-attributed material or physical model identifier.
+        Assertion<String>,
+    ),
     /// Link to an electrical model or symbol owned by `hypercircuit`.
-    CircuitModel(Assertion<String>),
+    CircuitModel(
+        /// Source-attributed electrical model or symbol identifier.
+        Assertion<String>,
+    ),
     /// Catalog lifecycle state such as active, NRND, or obsolete.
-    Lifecycle(Assertion<String>),
+    Lifecycle(
+        /// Source-attributed lifecycle label.
+        Assertion<String>,
+    ),
     /// General provenance-rich scalar/text/range assertion.
-    General(Box<GeneralPartAssertion>),
+    General(
+        /// Full assertion with value, conditions and provenance.
+        Box<GeneralPartAssertion>,
+    ),
 }
 
 /// Lifecycle status for a part.
@@ -127,7 +159,10 @@ pub enum PartLifecycle {
     /// Unknown lifecycle.
     Unknown,
     /// Source-specific lifecycle label.
-    Custom(String),
+    Custom(
+        /// Catalog lifecycle spelling.
+        String,
+    ),
 }
 
 /// Source-attributed compliance claim.
@@ -196,7 +231,7 @@ impl SourceRef {
 }
 
 impl SourceRevision {
-    /// Creates a non-empty source revision/date tag.
+    /// Require nonempty revision text and retain the optional date verbatim.
     pub fn new(revision: impl Into<String>, date: Option<String>) -> PartsResult<Self> {
         let revision = revision.into();
         if revision.is_empty() {
@@ -212,7 +247,8 @@ impl AssertionValue {
         Self::ExactScalar(Box::new(value))
     }
 
-    /// Creates a validated exact interval assertion value.
+    /// Store boxed closed endpoints when strict comparison proves their order.
+    /// Reversed or unresolved bounds return [`PartsError::InvalidAssertionRange`].
     pub fn interval(min: Real, max: Real) -> PartsResult<Self> {
         match crate::predicate::compare(&min, &max) {
             Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => Ok(Self::ExactInterval {
