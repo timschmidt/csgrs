@@ -8,13 +8,11 @@
 //! Arvo's per-axis interval accumulation, retaining exact `Real` endpoints
 //! without materializing and transforming all eight corners.
 
-use core::cmp::Ordering;
-
 use hyperlattice::{Matrix4, Vector4};
-use hyperlimit::{Escalation, Point3, PredicateOutcome, RefinementNeed};
+use hyperlimit::{Point3, PredicateOutcome};
 use hyperreal::{Problem, Real, ZeroOneMinusOneStatus};
 
-use crate::policy::compare_reals_for_construction as compare_reals;
+use crate::policy::{ConstructionEvidence, ConstructionResult};
 use crate::status::{SdfGradientStatus, SdfLipschitzStatus, SdfMetricStatus};
 
 /// Exact transform node supported by the first SDF expression core.
@@ -77,12 +75,47 @@ impl SdfTransform {
 
     /// Map a world-space AABB to child-object coordinates.
     pub fn inverse_aabb(&self, min: &Point3, max: &Point3) -> Option<(Point3, Point3)> {
+        self.inverse_cell(min, max, &mut ConstructionEvidence::new())
+            .ok()
+    }
+
+    /// Map the world cell while recording the strict endpoint comparisons used
+    /// by each inverse affine row. Translation preserves the authored corner order.
+    pub(crate) fn inverse_cell(
+        &self,
+        min: &Point3,
+        max: &Point3,
+        evidence: &mut ConstructionEvidence,
+    ) -> ConstructionResult<(Point3, Point3)> {
         match self {
             Self::Translation { offset } => {
-                Some((subtract_point(min, offset), subtract_point(max, offset)))
+                Ok((subtract_point(min, offset), subtract_point(max, offset)))
             }
-            Self::Affine { inverse, .. } => transformed_aabb(inverse, min, max),
+            Self::Affine { inverse, .. } => {
+                let mut axis = |row: &[Real; 4]| {
+                    evidence.affine_interval([&row[0], &row[1], &row[2]], &row[3], min, max)
+                };
+                let (lx, hx) = axis(&inverse.0[0])?;
+                let (ly, hy) = axis(&inverse.0[1])?;
+                let (lz, hz) = axis(&inverse.0[2])?;
+                Ok((Point3::new(lx, ly, lz), Point3::new(hx, hy, hz)))
+            }
         }
+    }
+
+    /// Classify or bound an inverse cell, carrying its construction evidence to
+    /// the child's decision and preserving either operation's refinement request.
+    pub(crate) fn query_inverse_cell<T>(
+        &self,
+        min: &Point3,
+        max: &Point3,
+        query: impl FnOnce(&Point3, &Point3) -> PredicateOutcome<T>,
+    ) -> PredicateOutcome<T> {
+        let mut evidence = ConstructionEvidence::new();
+        let result = self
+            .inverse_cell(min, max, &mut evidence)
+            .and_then(|(a, b)| evidence.consume(query(&a, &b)));
+        evidence.finish(result)
     }
 
     /// Return all exact parameters carried by the transform.
@@ -134,6 +167,7 @@ pub enum SdfTransformError {
     NonAffineInverse,
 }
 
+/// Apply the inverse translation independently to each coordinate.
 fn subtract_point(point: &Point3, offset: &Point3) -> Point3 {
     Point3::new(
         &point.x - &offset.x,
@@ -142,6 +176,7 @@ fn subtract_point(point: &Point3, offset: &Point3) -> Point3 {
     )
 }
 
+/// Require structural zeroes and one in the homogeneous bottom row.
 fn is_affine_matrix(matrix: &Matrix4) -> bool {
     matches!(
         (
@@ -159,6 +194,7 @@ fn is_affine_matrix(matrix: &Matrix4) -> bool {
     )
 }
 
+/// Apply the retained inverse matrix to a point with homogeneous weight one.
 fn transform_point(matrix: &Matrix4, point: &Point3) -> Point3 {
     let transformed = matrix.transform_vec4_point(&Vector4([
         point.x.clone(),
@@ -171,60 +207,4 @@ fn transform_point(matrix: &Matrix4, point: &Point3) -> Point3 {
         transformed.0[1].clone(),
         transformed.0[2].clone(),
     )
-}
-
-fn transformed_aabb(matrix: &Matrix4, min: &Point3, max: &Point3) -> Option<(Point3, Point3)> {
-    let (lower_x, upper_x) = transformed_axis_interval(matrix, 0, min, max)?;
-    let (lower_y, upper_y) = transformed_axis_interval(matrix, 1, min, max)?;
-    let (lower_z, upper_z) = transformed_axis_interval(matrix, 2, min, max)?;
-    Some((
-        Point3::new(lower_x, lower_y, lower_z),
-        Point3::new(upper_x, upper_y, upper_z),
-    ))
-}
-
-fn transformed_axis_interval(
-    matrix: &Matrix4,
-    row: usize,
-    min: &Point3,
-    max: &Point3,
-) -> Option<(Real, Real)> {
-    let lower_endpoints = [&min.x, &min.y, &min.z];
-    let upper_endpoints = [&max.x, &max.y, &max.z];
-    let mut lower = matrix.0[row][3].clone();
-    let mut upper = lower.clone();
-
-    for axis in 0..3 {
-        let from_lower = &matrix.0[row][axis] * lower_endpoints[axis];
-        let from_upper = &matrix.0[row][axis] * upper_endpoints[axis];
-        lower = &lower + &min_real(from_lower.clone(), from_upper.clone())?;
-        upper = &upper + &max_real(from_lower, from_upper)?;
-    }
-    Some((lower, upper))
-}
-
-fn min_real(left: Real, right: Real) -> Option<Real> {
-    match compare_reals(&left, &right) {
-        PredicateOutcome::Decided {
-            value: Ordering::Greater,
-            ..
-        } => Some(right),
-        PredicateOutcome::Decided { .. } => Some(left),
-        PredicateOutcome::Unknown { .. } => None,
-    }
-}
-
-fn max_real(left: Real, right: Real) -> Option<Real> {
-    match compare_reals(&left, &right) {
-        PredicateOutcome::Decided {
-            value: Ordering::Less,
-            ..
-        } => Some(right),
-        PredicateOutcome::Decided { .. } => Some(left),
-        PredicateOutcome::Unknown { .. } => None,
-    }
-}
-
-pub(crate) fn unsupported_transform_outcome<T>() -> PredicateOutcome<T> {
-    PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
 }

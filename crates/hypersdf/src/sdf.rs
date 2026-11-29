@@ -440,10 +440,7 @@ fn classify_expr_cell(
         SdfExpr::Complement(inner) => map_cell_complement(classify_expr_cell(inner, min, max)),
         SdfExpr::Offset { .. } => classify_interval_cell(expr, min, max),
         SdfExpr::Transform { child, transform } => {
-            let Some((child_min, child_max)) = transform.inverse_aabb(min, max) else {
-                return crate::transform::unsupported_transform_outcome();
-            };
-            classify_expr_cell(child, &child_min, &child_max)
+            transform.query_inverse_cell(min, max, |a, b| classify_expr_cell(child, a, b))
         }
     }
 }
@@ -543,8 +540,8 @@ fn classify_primitive_cell(
         SdfPrimitive::Sphere {
             center,
             radius_squared,
-        } => match radius_squared_domain(radius_squared) {
-            PredicateOutcome::Decided { value: true, .. } => map_sphere_aabb(
+        } => crate::policy::in_valid_domain(radius_squared_domain(radius_squared), || {
+            map_sphere_aabb(
                 classify_aabb3_sphere_intersection(
                     min,
                     max,
@@ -556,13 +553,8 @@ fn classify_primitive_cell(
                 max,
                 center,
                 radius_squared,
-            ),
-            PredicateOutcome::Decided { value: false, .. } => PredicateOutcome::unknown(
-                hyperlimit::RefinementNeed::Unsupported,
-                Escalation::Undecided,
-            ),
-            PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-        },
+            )
+        }),
         SdfPrimitive::Aabb {
             min: shape_min,
             max: shape_max,

@@ -4,6 +4,13 @@
 
 Initial release.
 
+- Cell interval reports preserve the weakest certainty and furthest successful
+  predicate stage used to select their bounds, including affine cell replay.
+  An undecided inverse-cell comparison keeps its refinement request.
+- Sphere and slab gradients and normals require admitted dimensions. Slab
+  Lipschitz bounds also check half-width. Compound gradients retain unresolved
+  scalar branch diagnostics from their operands.
+
 - Box fields use componentwise ordered bounds for both the authored box and
   the query cell. A reversed cell could previously receive an inverted
   certified interval. Rounded-box bounds now include the interior face

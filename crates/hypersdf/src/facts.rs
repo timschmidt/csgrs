@@ -39,7 +39,9 @@ pub struct SdfFacts {
 }
 
 impl SdfFacts {
-    /// Build structural facts for a retained expression.
+    /// Count expression nodes and collect borrowed parameter occurrences, then
+    /// inspect domain, gradient, Lipschitz and metric structure. A local bound
+    /// or derivative still requires a query at the requested point or cell.
     pub fn from_expr(expr: &SdfExpr) -> Self {
         let mut params = Vec::new();
         let mut counts = FactCounts::default();
@@ -64,13 +66,18 @@ impl SdfFacts {
     }
 }
 
+/// Occurrence counts accumulated in a single traversal of the expression tree.
 #[derive(Default)]
 struct FactCounts {
+    /// Number of nodes visited, including repeated occurrences.
     node_count: usize,
+    /// Native primitive leaves encountered.
     primitive_count: usize,
+    /// Transform wrappers encountered.
     transform_count: usize,
 }
 
+/// Visit children in authored order, including both matrices of retained affine transforms.
 fn collect_expr<'a>(expr: &'a SdfExpr, params: &mut Vec<&'a Real>, counts: &mut FactCounts) {
     counts.node_count += 1;
     match expr {
@@ -117,6 +124,8 @@ fn collect_expr<'a>(expr: &'a SdfExpr, params: &mut Vec<&'a Real>, counts: &mut 
     }
 }
 
+/// Borrow all real-valued primitive parameters for exact-set scheduling. Coordinate
+/// axis tags are discrete choices and contribute no scalar parameters.
 fn collect_primitive<'a>(primitive: &'a SdfPrimitive, params: &mut Vec<&'a Real>) {
     match primitive {
         SdfPrimitive::Plane { plane } => {
@@ -193,6 +202,8 @@ fn collect_primitive<'a>(primitive: &'a SdfPrimitive, params: &mut Vec<&'a Real>
     }
 }
 
+/// Combine primitive dimension checks through the expression tree. Square roots
+/// and tangents may have additional point-dependent restrictions.
 fn domain_status_expr(expr: &SdfExpr) -> SdfDomainStatus {
     match expr {
         SdfExpr::Constant(_) | SdfExpr::Coordinate(_) | SdfExpr::Linear { .. } => {
@@ -215,6 +226,8 @@ fn domain_status_expr(expr: &SdfExpr) -> SdfDomainStatus {
     }
 }
 
+/// Map strict dimension checks to the cached validity label. Point and cell
+/// consumers perform their own domain checks for query evidence.
 fn domain_status_primitive(primitive: &SdfPrimitive) -> SdfDomainStatus {
     match primitive {
         SdfPrimitive::Sphere { radius_squared, .. } => {
@@ -275,6 +288,8 @@ fn domain_status_primitive(primitive: &SdfPrimitive) -> SdfDomainStatus {
     }
 }
 
+/// Classify differential structure, including piecewise formulas whose derivative
+/// may be unavailable at a specific point or in the current implementation.
 fn gradient_status_expr(expr: &SdfExpr) -> SdfGradientStatus {
     match expr {
         SdfExpr::Constant(_) | SdfExpr::Coordinate(_) | SdfExpr::Linear { .. } => {
@@ -302,6 +317,7 @@ fn gradient_status_expr(expr: &SdfExpr) -> SdfGradientStatus {
     }
 }
 
+/// Distinguish plane and sphere polynomial derivatives from piecewise-family scheduling labels.
 fn gradient_status_primitive(primitive: &SdfPrimitive) -> SdfGradientStatus {
     match primitive {
         SdfPrimitive::Plane { .. } | SdfPrimitive::Sphere { .. } => {
@@ -316,6 +332,7 @@ fn gradient_status_primitive(primitive: &SdfPrimitive) -> SdfGradientStatus {
     }
 }
 
+/// Propagate structural bound availability through operators and transform wrappers.
 fn lipschitz_status_expr(expr: &SdfExpr) -> SdfLipschitzStatus {
     match expr {
         SdfExpr::Constant(_) | SdfExpr::Coordinate(_) => SdfLipschitzStatus::GlobalExact,
@@ -342,6 +359,8 @@ fn lipschitz_status_expr(expr: &SdfExpr) -> SdfLipschitzStatus {
     }
 }
 
+/// Return the primitive scheduling class. Bounds over a specific query cell
+/// depend on supported formulas and admitted dimensions.
 fn lipschitz_status_primitive(primitive: &SdfPrimitive) -> SdfLipschitzStatus {
     match primitive {
         SdfPrimitive::Aabb { .. } | SdfPrimitive::Slab { .. } => SdfLipschitzStatus::GlobalExact,

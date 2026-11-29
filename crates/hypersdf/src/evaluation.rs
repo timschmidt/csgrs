@@ -11,18 +11,40 @@ use crate::{SdfCoordinate, SdfExpr, policy::compare_reals_for_construction};
 #[non_exhaustive]
 pub enum SdfEvaluationError {
     /// A primitive parameter was proved outside its supported domain.
-    InvalidDomain { operation: &'static str },
+    InvalidDomain {
+        /// Primitive dimension or operation whose domain was violated.
+        operation: &'static str,
+    },
     /// A domain check or branch choice lacks a strict proof.
     Undecided {
+        /// Construction that required the unresolved predicate.
         operation: &'static str,
+        /// Additional capability requested by that predicate.
         needed: RefinementNeed,
+        /// Stage at which the predicate stopped.
         stage: Escalation,
     },
     /// Scalar arithmetic failed, retaining its native cause.
     Scalar {
+        /// Field operation invoking fallible real arithmetic.
         operation: &'static str,
+        /// Original scalar failure from Hyperreal.
         source: Problem,
     },
+}
+
+impl SdfEvaluationError {
+    /// Project a scalar construction failure into a predicate report. The
+    /// richer scalar and invalid-domain diagnostics remain available through
+    /// `Sdf::evaluate_point`. A stopped branch retains its refinement request.
+    pub(crate) fn unknown_outcome<T>(&self) -> PredicateOutcome<T> {
+        match self {
+            Self::Undecided { needed, stage, .. } => PredicateOutcome::unknown(*needed, *stage),
+            Self::Scalar { .. } | Self::InvalidDomain { .. } => {
+                PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
+            }
+        }
+    }
 }
 
 impl fmt::Display for SdfEvaluationError {
@@ -50,6 +72,7 @@ impl std::error::Error for SdfEvaluationError {
     }
 }
 
+/// Extract a value for scalar construction, attaching the operation name to a stopped predicate.
 pub(crate) fn decide<T>(
     outcome: PredicateOutcome<T>,
     operation: &'static str,
@@ -64,6 +87,7 @@ pub(crate) fn decide<T>(
     }
 }
 
+/// Require a true dimension predicate and distinguish rejection from missing refinement.
 pub(crate) fn require_domain(
     outcome: PredicateOutcome<bool>,
     operation: &'static str,
@@ -75,6 +99,7 @@ pub(crate) fn require_domain(
     }
 }
 
+/// Choose the smaller scalar under strict policy, keeping the left operand at equality.
 pub(crate) fn choose_min(left: Real, right: Real) -> Result<Real, SdfEvaluationError> {
     match decide(compare_reals_for_construction(&left, &right), "SDF minimum")? {
         Ordering::Greater => Ok(right),
@@ -82,6 +107,7 @@ pub(crate) fn choose_min(left: Real, right: Real) -> Result<Real, SdfEvaluationE
     }
 }
 
+/// Choose the larger scalar under strict policy, keeping the left operand at equality.
 pub(crate) fn choose_max(left: Real, right: Real) -> Result<Real, SdfEvaluationError> {
     match decide(compare_reals_for_construction(&left, &right), "SDF maximum")? {
         Ordering::Less => Ok(right),
@@ -89,6 +115,8 @@ pub(crate) fn choose_max(left: Real, right: Real) -> Result<Real, SdfEvaluationE
     }
 }
 
+/// Evaluate the retained scalar recursively. Strict choices and failed scalar operations
+/// preserve their causes in the resulting evaluation error.
 pub(crate) fn evaluate_expr(expr: &SdfExpr, point: &Point3) -> Result<Real, SdfEvaluationError> {
     match expr {
         SdfExpr::Constant(value) => Ok(value.clone()),

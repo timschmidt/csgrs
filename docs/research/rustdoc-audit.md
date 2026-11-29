@@ -31080,6 +31080,55 @@ generation; embedding also requires a function name available in the
 target language and scope. The integration queue now has 89 whole-file
 reviews pending, in addition to the repository-wide audit.
 
+## HyperSDF enclosure comparisons and differential domains (29 November 2026)
+
+On `83defa6ad`, ordering the endpoints e and π required certified
+refinement. Projecting the x coordinate or taking the minimum of two
+constant fields reported the exact-arithmetic stage instead. A sphere
+range and farthest-corner Lipschitz bound lost the same evidence.
+Replaying a constant child through an affine cell also discarded the
+cell's construction receipt or replaced its refinement need.
+
+Reviewed all expression and native primitive enclosure rules, including
+torus edge extrema, sign-excluding shortcuts, AABB gap and distance
+formulas, strict scalar ordering and the three inverse affine rows. The
+public interval types remain in `crates/hypersdf/src/interval.rs`. Native
+enclosures now live in `crates/hypersdf/src/interval/primitive.rs`. Each
+query accumulates successful prerequisite decisions, and each required
+undecided comparison keeps its reason and stage. Binary range computations
+visit both input expressions in authored order.
+
+Reviewed point-gradient and cell Lipschitz dispatch, the scalar evaluation
+error projection, structural facts and the affected primitive and cell
+classification paths. A slab with negative half-width had returned a
+certified Lipschitz bound. Sphere and slab gradients and derived normals
+could succeed for invalid dimensions. A scalar prerequisite for an
+absolute value, product or branch derivative could lose its refinement
+reason. The new integration witnesses exercise these paths with independent
+field values and exact derivative controls.
+
+Nightly all-feature private Rustdoc documented every indexed item in
+`evaluation.rs` (17), `facts.rs` (26), `gradient.rs` (33),
+`interval.rs` (27), `interval/primitive.rs` (21), `lipschitz.rs` (20),
+`policy.rs` (20), `primitive.rs` (69), `sdf.rs` (44) and `transform.rs`
+(24). Standalone Rustdoc indexed 3/3 items for the dispatch test target
+and 2/2 for the interval evidence target, excluding test bodies compiled
+only by the test harness.
+
+All seven new semantic regressions failed against the archived base and
+passed after the repair. The trace test checks all 14 baseline integer
+comparison counts, ranging from one for a coordinate to 49 for a rounded
+box. Default and all-feature crate suites passed 140 and 205 tests. Both
+private documentation builds, all-feature all-target Clippy, the separate
+fuzz manifest check and 19 downstream SDF tests passed. The eleven
+optimized interval benchmark measurements are in the
+[feature tradeoff ledger](feature-tradeoffs.md#hypersdf-interval-comparison-evidence-29-november-2026).
+
+Successful point-scalar construction returns a `Real` without a receipt
+for each internal branch. End-to-end point-scalar and differential
+provenance for those successful constructions remains a separate review
+obligation.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

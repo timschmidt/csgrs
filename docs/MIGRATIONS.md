@@ -1,5 +1,18 @@
 # Migrations
 
+## HyperSDF enclosure and differential evidence (2026-11-29)
+
+Consumers of interval, cell and Lipschitz reports can now see `Refined`
+when selecting a bound or mapping a cell used certified scalar refinement.
+An undecided inverse-cell comparison returns its original refinement need.
+Use the evidence's certainty to determine certification. The stage records
+how the decision was reached.
+
+Gradients and normals of sphere and slab primitives require a valid squared
+radius or half-width, respectively. The same half-width requirement applies
+to slab Lipschitz bounds. Check for an absent vector or bound with unknown
+evidence when reading reports for unvalidated inputs.
+
 ## HyperSDF box queries and shader literals (2026-11-29)
 
 Box and rounded-box queries accept either opposite corner first on each

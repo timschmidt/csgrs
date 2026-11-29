@@ -13,12 +13,13 @@ use hyperlattice::Vector3;
 use hyperlimit::{Escalation, Point3, PredicateOutcome, RefinementNeed};
 use hyperreal::Real;
 
+use crate::evaluation::evaluate_expr;
 use crate::expr::{SdfCoordinate, SdfExpr};
 use crate::policy::{
     compare_reals_for_construction as compare_reals, compare_reals_for_final_decision,
+    in_valid_domain,
 };
-use crate::primitive::SdfPrimitive;
-use crate::sampling::scalar_expr_point;
+use crate::primitive::{SdfPrimitive, half_width_domain, plane_value, radius_squared_domain};
 use crate::status::{
     SdfEvidenceStatus, SdfGradientStatus, SdfNormalStatus, merge_certainty,
     merge_outcome_provenance, merge_stage,
@@ -95,6 +96,8 @@ impl SdfNormalReport {
     }
 }
 
+/// Classify the squared gradient norm and retain the gradient direction only
+/// when both the source gradient and a positive norm are certified.
 pub(crate) fn normal_from_gradient_report(report: SdfGradientReport) -> SdfNormalReport {
     let Some(gradient) = report.gradient.clone() else {
         return SdfNormalReport {
@@ -198,6 +201,7 @@ pub(crate) fn normal_from_gradient_report(report: SdfGradientReport) -> SdfNorma
     }
 }
 
+/// Apply the available symbolic differentiation rules at the exact query point.
 pub(crate) fn gradient_expr_point(expr: &SdfExpr, point: &Point3) -> PredicateOutcome<Vector3> {
     match expr {
         SdfExpr::Constant(_) => decided(zero_vector()),
@@ -230,6 +234,8 @@ pub(crate) fn gradient_expr_point(expr: &SdfExpr, point: &Point3) -> PredicateOu
     }
 }
 
+/// Differentiate an admitted native field. For a slab, a strict residual sign
+/// selects the oriented plane normal on either smooth side.
 fn gradient_primitive_point(primitive: &SdfPrimitive, point: &Point3) -> PredicateOutcome<Vector3> {
     match primitive {
         SdfPrimitive::Plane { plane } => decided(Vector3([
@@ -237,64 +243,73 @@ fn gradient_primitive_point(primitive: &SdfPrimitive, point: &Point3) -> Predica
             plane.normal.y.clone(),
             plane.normal.z.clone(),
         ])),
-        SdfPrimitive::Sphere { center, .. } => {
+        SdfPrimitive::Sphere {
+            center,
+            radius_squared,
+        } => in_valid_domain(radius_squared_domain(radius_squared), || {
             let two = Real::from(2_i32);
             decided(Vector3([
                 &two * &(&point.x - &center.x),
                 &two * &(&point.y - &center.y),
                 &two * &(&point.z - &center.z),
             ]))
-        }
+        }),
         SdfPrimitive::Aabb { .. }
         | SdfPrimitive::RoundedAabb { .. }
         | SdfPrimitive::Cylinder { .. }
         | SdfPrimitive::Capsule { .. }
         | SdfPrimitive::Torus { .. } => unsupported(),
-        SdfPrimitive::Slab { plane, .. } => {
-            let value = plane_value(plane, point);
-            match compare_reals(&value, &Real::zero()) {
-                PredicateOutcome::Decided {
-                    value: Ordering::Less,
-                    certainty,
-                    stage,
-                } => PredicateOutcome::decided(
-                    Vector3([-&plane.normal.x, -&plane.normal.y, -&plane.normal.z]),
-                    certainty,
-                    stage,
-                ),
-                PredicateOutcome::Decided {
-                    value: Ordering::Greater,
-                    certainty,
-                    stage,
-                } => PredicateOutcome::decided(
-                    Vector3([
-                        plane.normal.x.clone(),
-                        plane.normal.y.clone(),
-                        plane.normal.z.clone(),
-                    ]),
-                    certainty,
-                    stage,
-                ),
-                PredicateOutcome::Decided { .. } => unsupported(),
-                PredicateOutcome::Unknown { needed, stage } => {
-                    PredicateOutcome::unknown(needed, stage)
+        SdfPrimitive::Slab { plane, half_width } => {
+            in_valid_domain(half_width_domain(half_width), || {
+                let value = plane_value(plane, point);
+                match compare_reals(&value, &Real::zero()) {
+                    PredicateOutcome::Decided {
+                        value: Ordering::Less,
+                        certainty,
+                        stage,
+                    } => PredicateOutcome::decided(
+                        Vector3([-&plane.normal.x, -&plane.normal.y, -&plane.normal.z]),
+                        certainty,
+                        stage,
+                    ),
+                    PredicateOutcome::Decided {
+                        value: Ordering::Greater,
+                        certainty,
+                        stage,
+                    } => PredicateOutcome::decided(
+                        Vector3([
+                            plane.normal.x.clone(),
+                            plane.normal.y.clone(),
+                            plane.normal.z.clone(),
+                        ]),
+                        certainty,
+                        stage,
+                    ),
+                    PredicateOutcome::Decided { .. } => unsupported(),
+                    PredicateOutcome::Unknown { needed, stage } => {
+                        PredicateOutcome::unknown(needed, stage)
+                    }
                 }
-            }
+            })
         }
     }
 }
 
+/// Differentiate the strictly selected branch of a field minimum or maximum.
+/// A tie or unresolved comparison yields no gradient.
 fn gradient_minmax_point(
     left: &SdfExpr,
     right: &SdfExpr,
     point: &Point3,
     choose_min: bool,
 ) -> PredicateOutcome<Vector3> {
-    let Some(left_value) = scalar_expr_point(left, point) else {
-        return unsupported();
+    let left_value = match evaluate_expr(left, point) {
+        Ok(value) => value,
+        Err(error) => return error.unknown_outcome(),
     };
-    let Some(right_value) = scalar_expr_point(right, point) else {
-        return unsupported();
+    let right_value = match evaluate_expr(right, point) {
+        Ok(value) => value,
+        Err(error) => return error.unknown_outcome(),
     };
     match compare_reals(&left_value, &right_value) {
         PredicateOutcome::Decided {
@@ -326,16 +341,19 @@ fn gradient_minmax_point(
     }
 }
 
+/// Use the product rule with evaluated child scalars and both symbolic gradients.
 fn gradient_mul_point(
     left: &SdfExpr,
     right: &SdfExpr,
     point: &Point3,
 ) -> PredicateOutcome<Vector3> {
-    let Some(left_value) = scalar_expr_point(left, point) else {
-        return unsupported();
+    let left_value = match evaluate_expr(left, point) {
+        Ok(value) => value,
+        Err(error) => return error.unknown_outcome(),
     };
-    let Some(right_value) = scalar_expr_point(right, point) else {
-        return unsupported();
+    let right_value = match evaluate_expr(right, point) {
+        Ok(value) => value,
+        Err(error) => return error.unknown_outcome(),
     };
     combine_gradient_pair(
         map_gradient(gradient_expr_point(left, point), |gradient| {
@@ -348,9 +366,11 @@ fn gradient_mul_point(
     )
 }
 
+/// Select the signed child derivative away from the zero level.
 fn gradient_abs_point(inner: &SdfExpr, point: &Point3) -> PredicateOutcome<Vector3> {
-    let Some(value) = scalar_expr_point(inner, point) else {
-        return unsupported();
+    let value = match evaluate_expr(inner, point) {
+        Ok(value) => value,
+        Err(error) => return error.unknown_outcome(),
     };
     match compare_reals(&value, &Real::zero()) {
         PredicateOutcome::Decided {
@@ -372,6 +392,7 @@ fn gradient_abs_point(inner: &SdfExpr, point: &Point3) -> PredicateOutcome<Vecto
     }
 }
 
+/// Combine two gradient vectors and propagate the weakest certainty and furthest stage.
 fn combine_gradient_pair<F>(
     left: PredicateOutcome<Vector3>,
     right: PredicateOutcome<Vector3>,
@@ -404,6 +425,7 @@ where
     }
 }
 
+/// Transform a decided gradient vector and transport its evidence.
 fn map_gradient<F>(outcome: PredicateOutcome<Vector3>, map: F) -> PredicateOutcome<Vector3>
 where
     F: FnOnce(Vector3) -> Vector3,
@@ -418,6 +440,7 @@ where
     }
 }
 
+/// Return the unit basis covector for one coordinate field.
 fn axis_gradient(axis: SdfCoordinate) -> Vector3 {
     match axis {
         SdfCoordinate::X => Vector3([Real::one(), Real::zero(), Real::zero()]),
@@ -426,10 +449,12 @@ fn axis_gradient(axis: SdfCoordinate) -> Vector3 {
     }
 }
 
+/// Construct the derivative of a constant field.
 fn zero_vector() -> Vector3 {
     Vector3([Real::zero(), Real::zero(), Real::zero()])
 }
 
+/// Add partial derivatives componentwise for a sum or product rule.
 fn add_vectors(left: Vector3, right: Vector3) -> Vector3 {
     Vector3([
         &left.0[0] + &right.0[0],
@@ -438,6 +463,7 @@ fn add_vectors(left: Vector3, right: Vector3) -> Vector3 {
     ])
 }
 
+/// Subtract partial derivatives componentwise for a difference.
 fn sub_vectors(left: Vector3, right: Vector3) -> Vector3 {
     Vector3([
         &left.0[0] - &right.0[0],
@@ -446,10 +472,12 @@ fn sub_vectors(left: Vector3, right: Vector3) -> Vector3 {
     ])
 }
 
+/// Reverse the gradient direction for a negated field.
 fn neg_vector(vector: Vector3) -> Vector3 {
     Vector3([-&vector.0[0], -&vector.0[1], -&vector.0[2]])
 }
 
+/// Multiply each component by the retained scalar factor.
 fn scale_vector(vector: Vector3, scale: &Real) -> Vector3 {
     Vector3([
         &vector.0[0] * scale,
@@ -458,6 +486,7 @@ fn scale_vector(vector: Vector3, scale: &Real) -> Vector3 {
     ])
 }
 
+/// Compute the squared Euclidean length used to test whether a normal direction exists.
 fn vector_norm_squared(vector: &Vector3) -> Real {
     let x2 = &vector.0[0] * &vector.0[0];
     let y2 = &vector.0[1] * &vector.0[1];
@@ -465,17 +494,12 @@ fn vector_norm_squared(vector: &Vector3) -> Real {
     &(&x2 + &y2) + &z2
 }
 
-fn plane_value(plane: &hyperlimit::Plane3, point: &Point3) -> Real {
-    let nx = &plane.normal.x * &point.x;
-    let ny = &plane.normal.y * &point.y;
-    let nz = &plane.normal.z * &point.z;
-    &(&(&nx + &ny) + &nz) + &plane.offset
-}
-
+/// Publish an exact gradient constructed directly from a supported field formula.
 fn decided(value: Vector3) -> PredicateOutcome<Vector3> {
     PredicateOutcome::decided(value, hyperlimit::Certainty::Exact, Escalation::Exact)
 }
 
+/// Report that the requested derivative has no supported exact construction here.
 fn unsupported() -> PredicateOutcome<Vector3> {
     PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
 }

@@ -443,8 +443,8 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "fbee746b12da197539eca883a1c57bd684da4b250fe4e3c432eefc6a6d88b3be",
-      "review_base_revision": "00a90a896",
-      "reviewed_sha256": "18d4f594819d5640890b9770aa12ad2fa103264dba94c24d72dac7c122a52229",
+      "review_base_revision": "83defa6ad",
+      "reviewed_sha256": "357643833b176c74c900b2638639b273dcc8c58b3c05d349216bc7d789e30740",
       "generated_scope": "Release descriptions reviewed against the current crate. Historical performance measurements were not repeated."
     },
     {
@@ -470,9 +470,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "214f1ee54c756dc7d3c45a061687b703805d06249ad5ecf1e4f4eacd6435869c",
-      "review_base_revision": "00a90a896",
-      "reviewed_sha256": "9bb5dabc269ea1274955fd544123a605a6ee8367df3901eccee336a3b8ca60cd",
-      "generated_scope": "All authored declarations and interval arithmetic reviewed. Default and all-feature tests and private docs passed. Nightly all-feature private Rustdoc indexed 61/61 documented items. Some primitive range constructors return a fixed escalation stage."
+      "review_base_revision": "83defa6ad",
+      "reviewed_sha256": "7fdf90d103e7d8c2024a7d22b5de16c7b2322cb6dfbb8d675410e907751d7c55",
+      "generated_scope": "Expression ranges and private primitive enclosure module reviewed. Nightly all-feature private Rustdoc indexed 27/27 and 21/21 respectively. Successful prerequisite comparisons now feed the report. See the enclosure evidence section in rustdoc-audit.md."
     },
     {
       "path": "crates/hypersdf/tests/torus_enclosure.rs",

@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperSDF interval comparison evidence (29 November 2026)
+
+A public field enclosure carries the successful comparisons that selected
+its bounds. A query-local pair records certainty and escalation. Shared
+affine extrema calculations also preserve the reason for a failed comparison.
+Fourteen integer interval fixtures use the same Hyperlimit comparison counts
+as revision `83defa6ad`. Seven semantic witnesses failed on that revision.
+
+The existing optimized Criterion cell-interval fixtures gave the following
+median times on this host. Both executables used the default features,
+20 samples, 0.2 s warmup and a 0.4 s measurement target per case.
+
+| Field | Previous (ns) | Revised (ns) |
+| --- | ---: | ---: |
+| aabb | 1518 | 1673 |
+| affine | 2162 | 2279 |
+| arithmetic | 2812 | 2839 |
+| capsule | 1856 | 1760 |
+| cylinder | 1595 | 1522 |
+| linear vector | 925 | 973 |
+| rounded aabb | 3902 | 3496 |
+| slab | 1092 | 1125 |
+| sphere | 1737 | 1443 |
+| sqrt | 981 | 1055 |
+| torus | 2528 | 2427 |
+
+These measurements cover ordinary rational cells and include report
+construction. Reconsider the cost on mixed algebraic and nested workloads
+at the next release. Heap, stack and shipped binary sizes were unmeasured.
+
 ### Exact reciprocal closure at the compact pi-exponent boundary (28 November 2026)
 
 - **Capability:** admitted exponent -32768 now supports reciprocal construction,

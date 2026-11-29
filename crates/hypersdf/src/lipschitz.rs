@@ -18,8 +18,10 @@ use hyperreal::{Real, ZeroOneMinusOneStatus};
 
 use crate::expr::SdfExpr;
 use crate::interval::{IntervalUse, SdfInterval, interval_expr_cell};
-use crate::policy::compare_reals_for_construction as compare_reals;
-use crate::primitive::{SdfPrimitive, farthest_squared_distance3_to_aabb, radius_squared_domain};
+use crate::policy::{compare_reals_for_construction as compare_reals, in_valid_domain};
+use crate::primitive::{
+    SdfPrimitive, farthest_squared_distance3_to_aabb, half_width_domain, radius_squared_domain,
+};
 use crate::status::{
     SdfEvidenceStatus, SdfLipschitzStatus, merge_certainty, merge_outcome_provenance, merge_stage,
 };
@@ -27,9 +29,9 @@ use crate::status::{
 /// Conservative local Lipschitz-bound report over a closed AABB/cell.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SdfLipschitzReport {
-    /// Minimum corner of the closed query cell.
+    /// First opposite corner as supplied by the caller.
     pub min: Point3,
-    /// Maximum corner of the closed query cell.
+    /// Second opposite corner as supplied by the caller.
     pub max: Point3,
     /// Certified conservative Lipschitz bound when available.
     pub bound: Option<Real>,
@@ -57,6 +59,7 @@ impl SdfLipschitzReport {
     }
 }
 
+/// Bound the field variation per unit Euclidean distance across the whole closed cell.
 pub(crate) fn lipschitz_expr_cell(
     expr: &SdfExpr,
     min: &Point3,
@@ -89,10 +92,8 @@ pub(crate) fn lipschitz_expr_cell(
         SdfExpr::Sin(inner) | SdfExpr::Cos(inner) => lipschitz_expr_cell(inner, min, max),
         SdfExpr::Tan(_) => unsupported(),
         SdfExpr::Transform { child, transform } => {
-            let Some((child_min, child_max)) = transform.inverse_aabb(min, max) else {
-                return unsupported();
-            };
-            let child_bound = lipschitz_expr_cell(child, &child_min, &child_max);
+            let child_bound =
+                transform.query_inverse_cell(min, max, |a, b| lipschitz_expr_cell(child, a, b));
             match transform {
                 crate::SdfTransform::Translation { .. } => child_bound,
                 crate::SdfTransform::Affine { inverse, .. } => match &child_bound {
@@ -113,12 +114,9 @@ pub(crate) fn lipschitz_expr_cell(
     }
 }
 
-// For the inverse linear part B, G=B^T B is positive semidefinite. The maximum
-// absolute row sum M of G gives ||B v||² <= M ||v||²: use
-// 2|v_i v_j| <= v_i²+v_j² on the symmetric off-diagonal terms.
-// This is sharp for diagonal G, including similarities and signed axis scales.
-// Vector self-dots, cross-dots and exact absolute values remain native operations;
-// selecting the maximum reuses the owner's strict, provenance-bearing helper.
+/// Bound the Euclidean expansion of the inverse linear map by the square
+/// root of the largest absolute row sum of its Gram matrix. If row ordering
+/// is undecided, the square root of the trace gives a Frobenius bound.
 fn affine_expansion_bound(inverse: &Matrix4) -> PredicateOutcome<Real> {
     let columns: [Vector3; 3] = core::array::from_fn(|column| {
         Vector3(core::array::from_fn(|row| inverse.0[row][column].clone()))
@@ -158,6 +156,8 @@ fn affine_expansion_bound(inverse: &Matrix4) -> PredicateOutcome<Real> {
     }
 }
 
+/// Apply primitive gradient-norm bounds on their admitted domains. A sphere
+/// uses twice the distance to its farthest cell corner.
 fn lipschitz_primitive_cell(
     primitive: &SdfPrimitive,
     min: &Point3,
@@ -199,17 +199,23 @@ fn lipschitz_primitive_cell(
         },
         SdfPrimitive::Aabb { .. } => decided(Real::one()),
         SdfPrimitive::RoundedAabb { .. } => unsupported(),
-        SdfPrimitive::Slab { plane, .. } => vector_norm(&[
-            plane.normal.x.clone(),
-            plane.normal.y.clone(),
-            plane.normal.z.clone(),
-        ]),
+        SdfPrimitive::Slab { plane, half_width } => {
+            in_valid_domain(half_width_domain(half_width), || {
+                vector_norm(&[
+                    plane.normal.x.clone(),
+                    plane.normal.y.clone(),
+                    plane.normal.z.clone(),
+                ])
+            })
+        }
         SdfPrimitive::Cylinder { .. }
         | SdfPrimitive::Capsule { .. }
         | SdfPrimitive::Torus { .. } => unsupported(),
     }
 }
 
+/// Combine child bounds and absolute range maxima in the product rule. Each
+/// interval, magnitude choice and child bound contributes its evidence.
 fn lipschitz_mul_cell(
     left: &SdfExpr,
     right: &SdfExpr,
@@ -303,6 +309,8 @@ fn lipschitz_mul_cell(
     )
 }
 
+/// Divide the child bound by twice the square root of its strictly positive
+/// lower bound. A cell reaching zero has no bound via this rule.
 fn lipschitz_sqrt_cell(inner: &SdfExpr, min: &Point3, max: &Point3) -> PredicateOutcome<Real> {
     let (child_l, mut certainty, mut stage) = match lipschitz_expr_cell(inner, min, max) {
         PredicateOutcome::Decided {
@@ -350,6 +358,7 @@ fn lipschitz_sqrt_cell(inner: &SdfExpr, min: &Point3, max: &Point3) -> Predicate
     }
 }
 
+/// Construct a Euclidean norm from three components, propagating a failed square root.
 fn vector_norm(components: &[Real; 3]) -> PredicateOutcome<Real> {
     let x2 = &components[0] * &components[0];
     let y2 = &components[1] * &components[1];
@@ -360,11 +369,13 @@ fn vector_norm(components: &[Real; 3]) -> PredicateOutcome<Real> {
     }
 }
 
+/// Bound absolute value by selecting the larger of the upper endpoint and negated lower endpoint.
 fn interval_abs_upper(interval: &SdfInterval) -> PredicateOutcome<Real> {
     let neg_lower = -&interval.lower;
     max_real(neg_lower, interval.upper.clone())
 }
 
+/// Combine two completed bounds with the evidence from both inputs and the combiner.
 fn combine_lipschitz_pair<F>(
     left: PredicateOutcome<Real>,
     right: PredicateOutcome<Real>,
@@ -397,6 +408,7 @@ where
     }
 }
 
+/// Choose the larger retained bound by strict comparison, carrying its receipt.
 fn max_real(left: Real, right: Real) -> PredicateOutcome<Real> {
     match compare_reals(&left, &right) {
         PredicateOutcome::Decided {
@@ -411,10 +423,12 @@ fn max_real(left: Real, right: Real) -> PredicateOutcome<Real> {
     }
 }
 
+/// Publish an exact local bound computed directly by the field formula.
 fn decided(value: Real) -> PredicateOutcome<Real> {
     PredicateOutcome::decided(value, Certainty::Exact, Escalation::Exact)
 }
 
+/// Return an unresolved bound for a missing rule or failed scalar construction.
 fn unsupported() -> PredicateOutcome<Real> {
     PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
 }

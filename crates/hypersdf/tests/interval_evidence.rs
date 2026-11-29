@@ -1,0 +1,238 @@
+//! Evidence from strict range and domain comparisons in cell and differential queries.
+
+use core::cmp::Ordering;
+use hyperlimit::{Certainty, Escalation, Point3, PredicateOutcome, PredicatePolicy};
+use hyperreal::Real;
+use hypersdf::{Sdf, SdfCellLocation, SdfEvidenceStatus, SdfExpr};
+
+/// Put an exact endpoint on the x axis.
+fn x(value: Real) -> Point3 {
+    Point3::new(value, Real::zero(), Real::zero())
+}
+
+/// Both endpoints are positive and e < pi. Comparing the retained
+/// transcendental constants requires certified refinement on this revision.
+#[test]
+fn projected_and_composed_ranges_keep_endpoint_refinement() {
+    let (lo, hi) = (Real::e(), Real::pi());
+    let refined = SdfEvidenceStatus::Certified {
+        certainty: Certainty::Exact,
+        stage: Escalation::Refined,
+    };
+    assert_eq!(
+        hyperlimit::compare_reals(&lo, &hi, PredicatePolicy::STRICT),
+        PredicateOutcome::decided(Ordering::Less, Certainty::Exact, Escalation::Refined)
+    );
+    let a = x(hi.clone());
+    let b = x(lo.clone());
+    for expr in [SdfExpr::x(), SdfExpr::x().abs().offset(Real::zero())] {
+        let field = Sdf::new(expr);
+        let report = field.interval_cell(&a, &b);
+        let range = report.interval.unwrap();
+        assert_eq!((range.lower, range.upper), (lo.clone(), hi.clone()));
+        assert_eq!(report.evidence, refined);
+        let classified = field.classify_cell(&a, &b);
+        assert_eq!(classified.location, SdfCellLocation::ConservativeOutside);
+        assert_eq!(classified.evidence, refined);
+    }
+}
+
+/// A minimum chosen between two singleton ranges uses a comparison that
+/// neither child needed. The interval must retain that new comparison.
+#[test]
+fn minimum_records_its_own_comparison() {
+    let expr = SdfExpr::constant(Real::pi()).union(SdfExpr::constant(Real::e()));
+    let point = x(0.into());
+    let report = Sdf::new(expr).interval_cell(&point, &point);
+    let range = report.interval.unwrap();
+    assert_eq!((range.lower, range.upper), (Real::e(), Real::e()));
+    assert_eq!(
+        report.evidence,
+        SdfEvidenceStatus::Certified {
+            certainty: Certainty::Exact,
+            stage: Escalation::Refined
+        }
+    );
+}
+
+/// These extrema are attained on the positive x axis. A sphere's local bound
+/// uses the same farthest squared distance before taking its square root.
+#[test]
+fn sphere_range_and_local_bound_retain_distance_comparisons() {
+    let e = Real::e();
+    let pi = Real::pi();
+    let field = Sdf::new(SdfExpr::sphere(x(Real::zero()), Real::one()));
+    let a = x(e.clone());
+    let b = x(pi.clone());
+    let report = field.interval_cell(&a, &b);
+    let expected = SdfEvidenceStatus::Certified {
+        certainty: Certainty::Exact,
+        stage: Escalation::Refined,
+    };
+    assert_eq!(report.evidence, expected);
+    let range = report.interval.unwrap();
+    assert_eq!(range.lower, &e * &e - Real::one());
+    assert_eq!(range.upper, &pi * &pi - Real::one());
+    let lipschitz = field.lipschitz_cell(&a, &b);
+    assert_eq!(lipschitz.evidence, expected);
+    assert_eq!(
+        hyperlimit::compare_reals(
+            &lipschitz.bound.unwrap(),
+            &(Real::from(2) * pi),
+            PredicatePolicy::STRICT
+        )
+        .value(),
+        Some(Ordering::Equal)
+    );
+}
+
+/// A constant child never orders the input cell. Any refinement during its
+/// affine replay comes from constructing the child-space query box.
+#[test]
+fn affine_query_carries_cell_evidence_even_for_a_constant_child() {
+    let field = Sdf::new(
+        SdfExpr::constant(1.into())
+            .affine_transform(hyperlattice::Matrix4::identity())
+            .unwrap(),
+    );
+    let a = x(Real::pi());
+    let b = x(Real::e());
+    let expected = SdfEvidenceStatus::Certified {
+        certainty: Certainty::Exact,
+        stage: Escalation::Refined,
+    };
+    let report = field.interval_cell(&a, &b);
+    assert_eq!(report.evidence, expected);
+    let range = report.interval.unwrap();
+    assert_eq!((range.lower, range.upper), (Real::one(), Real::one()));
+    assert_eq!(field.classify_cell(&a, &b).evidence, expected);
+    let bound = field.lipschitz_cell(&a, &b);
+    assert_eq!(bound.bound, Some(Real::zero()));
+    assert_eq!(bound.evidence, expected);
+
+    let b = x(uncertainty::terminal_zero(Real::zero()));
+    let a = x(Real::zero());
+    let outcome = hyperlimit::compare_reals(&a.x, &b.x, PredicatePolicy::STRICT);
+    assert!(matches!(outcome, PredicateOutcome::Unknown { .. }));
+    let unknown = SdfEvidenceStatus::from_outcome(&outcome);
+    let report = field.interval_cell(&a, &b);
+    assert_eq!(report.interval, None);
+    assert_eq!(report.evidence, unknown);
+    assert_eq!(field.classify_cell(&a, &b).evidence, unknown);
+    let bound = field.lipschitz_cell(&a, &b);
+    assert_eq!(bound.bound, None);
+    assert_eq!(bound.evidence, unknown);
+}
+
+/// The slab's gradient norm bounds its admitted field. A negative width or
+/// undecided width domain prevents that field from supplying a bound.
+#[test]
+fn slab_lipschitz_bound_requires_a_valid_half_width() {
+    let point = x(Real::zero());
+    let plane = hyperlimit::Plane3 {
+        normal: x(Real::one()),
+        offset: Real::zero(),
+    };
+    let valid = Sdf::new(SdfExpr::slab(plane.clone(), Real::zero())).lipschitz_cell(&point, &point);
+    assert!(valid.is_certified());
+    assert_eq!(valid.bound, Some(Real::one()));
+    for width in [Real::from(-1), uncertainty::terminal_zero(Real::zero())] {
+        let field = Sdf::new(SdfExpr::slab(plane.clone(), width.clone()));
+        assert!(field.evaluate_point(&point).is_err());
+        let report = field.lipschitz_cell(&point, &point);
+        assert!(report.bound.is_none());
+        let expected =
+            match hyperlimit::compare_reals(&width, &Real::zero(), PredicatePolicy::STRICT) {
+                PredicateOutcome::Decided {
+                    value: Ordering::Less,
+                    ..
+                } => SdfEvidenceStatus::Unknown {
+                    needed: hyperlimit::RefinementNeed::Unsupported,
+                    stage: Escalation::Undecided,
+                },
+                unknown @ PredicateOutcome::Unknown { .. } => {
+                    SdfEvidenceStatus::from_outcome(&unknown)
+                }
+                other => panic!("invalid test domain: {other:?}"),
+            };
+        assert_eq!(report.evidence, expected);
+    }
+}
+
+/// The formal derivative at x=1 is nonzero for both formulas. An invalid
+/// squared radius or half-width still prevents a gradient and a normal.
+#[test]
+fn primitive_differentials_require_admitted_dimensions() {
+    let point = x(Real::one());
+    let plane = hyperlimit::Plane3 {
+        normal: x(Real::one()),
+        offset: Real::zero(),
+    };
+    let unknown = |needed| SdfEvidenceStatus::Unknown {
+        needed,
+        stage: Escalation::Undecided,
+    };
+    for (dimension, failure) in [
+        (Real::zero(), None),
+        (
+            (-1).into(),
+            Some(unknown(hyperlimit::RefinementNeed::Unsupported)),
+        ),
+        (
+            uncertainty::terminal_zero(Real::zero()),
+            Some(unknown(hyperlimit::RefinementNeed::RealRefinement)),
+        ),
+    ] {
+        for (expr, slope) in [
+            (SdfExpr::sphere(x(Real::zero()), dimension.clone()), 2),
+            (SdfExpr::slab(plane.clone(), dimension.clone()), 1),
+        ] {
+            let field = Sdf::new(expr);
+            let gradient = field.gradient_point(&point);
+            let normal = field.normal_point(&point);
+            if let Some(expected) = failure {
+                assert!(field.evaluate_point(&point).is_err());
+                assert_eq!(gradient.gradient, None);
+                assert_eq!(normal.normal, None);
+                assert_eq!(gradient.evidence, expected);
+                assert_eq!(normal.evidence, expected);
+            } else {
+                let expected = hyperlattice::Vector3([slope.into(), 0.into(), 0.into()]);
+                assert_eq!(field.evaluate_point(&point).unwrap(), Real::one());
+                assert_eq!(gradient.gradient.as_ref(), Some(&expected));
+                assert_eq!(normal.normal.as_ref(), Some(&expected));
+                assert!(gradient.is_certified());
+                assert!(normal.is_certified_direction());
+            }
+        }
+    }
+}
+
+/// A scalar branch prerequisite for the chain or product rule can need
+/// refinement even when the outer derivative rule itself is implemented.
+#[test]
+fn composed_differentials_forward_scalar_branch_failure() {
+    let hidden = uncertainty::terminal_zero(Real::zero());
+    let origin = x(Real::zero());
+    let expr = SdfExpr::rounded_aabb(origin.clone(), x(hidden), Real::one());
+    let Err(hypersdf::SdfEvaluationError::Undecided { needed, stage, .. }) =
+        Sdf::new(expr.clone()).evaluate_point(&origin)
+    else {
+        panic!("undecided corner order required")
+    };
+    for outer in [
+        expr.clone().abs(),
+        SdfExpr::x().mul_expr(expr.clone()),
+        expr.union(SdfExpr::z()),
+    ] {
+        let report = Sdf::new(outer).gradient_point(&origin);
+        assert_eq!(report.gradient, None);
+        assert_eq!(
+            report.evidence,
+            SdfEvidenceStatus::Unknown { needed, stage }
+        );
+    }
+}
+
+#[path = "support/uncertainty.rs"]
+mod uncertainty;

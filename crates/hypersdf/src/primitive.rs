@@ -6,9 +6,8 @@
 //! predicates such as point-plane, point-sphere, and AABB/sphere classifiers.
 
 use hyperlimit::{
-    Aabb3PointLocation, Certainty, Escalation, Plane3, PlaneSide, Point3, PredicateOutcome,
-    RefinementNeed, SpherePointLocation, classify_point_aabb3, classify_point_plane,
-    classify_point_sphere3,
+    Aabb3PointLocation, Plane3, PlaneSide, Point3, PredicateOutcome, SpherePointLocation,
+    classify_point_aabb3, classify_point_plane, classify_point_sphere3,
 };
 use hyperreal::Real;
 use std::cmp::Ordering;
@@ -16,9 +15,8 @@ use std::cmp::Ordering;
 use crate::evaluation::{SdfEvaluationError, decide, require_domain};
 use crate::expr::SdfCoordinate;
 use crate::policy::{
-    CONSTRUCTION_PREDICATE_POLICY, FINAL_PREDICATE_POLICY,
+    CONSTRUCTION_PREDICATE_POLICY, ConstructionEvidence, FINAL_PREDICATE_POLICY,
     compare_reals_for_construction as compare_reals, compare_reals_for_final_decision,
-    ordered_box_corners,
 };
 use crate::status::{SdfMetricStatus, SdfPointLocation};
 
@@ -291,17 +289,14 @@ impl SdfPrimitive {
             Self::Sphere {
                 center,
                 radius_squared,
-            } => match radius_squared_domain(radius_squared) {
-                PredicateOutcome::Decided { value: true, .. } => map_sphere_point(
-                    classify_point_sphere3(center, radius_squared, point, FINAL_PREDICATE_POLICY),
-                ),
-                PredicateOutcome::Decided { value: false, .. } => {
-                    PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
-                }
-                PredicateOutcome::Unknown { needed, stage } => {
-                    PredicateOutcome::unknown(needed, stage)
-                }
-            },
+            } => crate::policy::in_valid_domain(radius_squared_domain(radius_squared), || {
+                map_sphere_point(classify_point_sphere3(
+                    center,
+                    radius_squared,
+                    point,
+                    FINAL_PREDICATE_POLICY,
+                ))
+            }),
             Self::Aabb { min, max } => map_aabb_point(classify_point_aabb3(
                 min,
                 max,
@@ -401,12 +396,7 @@ pub(crate) fn classify_scalar_value(
 ) -> PredicateOutcome<SdfPointLocation> {
     let value = match value {
         Ok(value) => value,
-        Err(SdfEvaluationError::Undecided { needed, stage, .. }) => {
-            return PredicateOutcome::unknown(*needed, *stage);
-        }
-        Err(_) => {
-            return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
-        }
+        Err(error) => return error.unknown_outcome(),
     };
     match compare_reals_for_final_decision(value, &Real::zero()) {
         PredicateOutcome::Decided {
@@ -495,7 +485,7 @@ fn map_aabb_point(
 }
 
 /// Evaluate the authored normal dot product plus plane offset.
-fn plane_value(plane: &Plane3, point: &Point3) -> Real {
+pub(crate) fn plane_value(plane: &Plane3, point: &Point3) -> Real {
     let nx = &plane.normal.x * &point.x;
     let ny = &plane.normal.y * &point.y;
     let nz = &plane.normal.z * &point.z;
@@ -505,11 +495,13 @@ fn plane_value(plane: &Plane3, point: &Point3) -> Real {
 /// Resolve the authored box for scalar evaluation, preserving the failed axis
 /// comparison’s refinement request if the corners cannot be ordered.
 fn ordered_core(a: &Point3, b: &Point3) -> Result<(Point3, Point3), SdfEvaluationError> {
-    ordered_box_corners(a, b).map_err(|(needed, stage)| SdfEvaluationError::Undecided {
-        operation: "AABB corner order",
-        needed,
-        stage,
-    })
+    ConstructionEvidence::new()
+        .ordered_box_corners(a, b)
+        .map_err(|(needed, stage)| SdfEvaluationError::Undecided {
+            operation: "AABB corner order",
+            needed,
+            stage,
+        })
 }
 
 /// Maximum of the six signed face residuals for a componentwise ordered box.
@@ -706,25 +698,20 @@ pub(crate) fn farthest_squared_distance3_to_aabb(
     let upper_endpoints = [&max.x, &max.y, &max.z];
     let mut distance_squared = Real::zero();
 
+    let mut evidence = ConstructionEvidence::new();
     for axis in 0..3 {
         let lower_delta = lower_endpoints[axis] - centers[axis];
         let upper_delta = upper_endpoints[axis] - centers[axis];
         let lower_squared = &lower_delta * &lower_delta;
         let upper_squared = &upper_delta * &upper_delta;
-        let farthest = match compare_reals(&lower_squared, &upper_squared) {
-            PredicateOutcome::Decided {
-                value: Ordering::Less,
-                ..
-            } => upper_squared,
-            PredicateOutcome::Decided { .. } => lower_squared,
-            PredicateOutcome::Unknown { needed, stage } => {
-                return PredicateOutcome::unknown(needed, stage);
-            }
+        let farthest = match evidence.max_real(lower_squared, upper_squared) {
+            Ok(value) => value,
+            Err((needed, stage)) => return PredicateOutcome::unknown(needed, stage),
         };
         distance_squared = &distance_squared + &farthest;
     }
 
-    PredicateOutcome::decided(distance_squared, Certainty::Exact, Escalation::Exact)
+    evidence.finish(Ok(distance_squared))
 }
 
 /// Project onto an ordered core box and compute squared distance to the nearest point.
