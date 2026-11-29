@@ -31604,6 +31604,22 @@ coefficient, Jacobian, matrix and Taylor-model suites passed 44 tests.
 The downstream Hyperdynamics field Taylor suite passed five more. Workspace
 formatting passed. Fifty-one incoming whole-file reviews remain.
 
+## Benchmark runner target-directory isolation (29 November 2026)
+
+Read `scripts/bench-reports.sh` and `scripts/test-bench-report-target.sh` in
+full. The runner enters individual crate directories to collect timings and
+refresh their reports. With a relative `CARGO_TARGET_DIR`, Criterion wrote to
+the workspace-relative destination while Cargo selected a new build directory
+under each crate. Reproduced this on `4b0a906a8` with Cargo metadata in a
+temporary two-crate workspace.
+
+The runner exports its resolved absolute path when a relative target is
+supplied. The regression queries the real Cargo target path from both crate
+directories and checks the crate-specific Criterion destination. Both relative
+and absolute paths containing spaces passed, as did ShellCheck and Bash syntax
+checks. The fixture removes its temporary workspace on exit. Timing workloads
+were outside this path-resolution check.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

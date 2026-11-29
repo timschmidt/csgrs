@@ -18,6 +18,8 @@ cd "$root"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 if [[ "$target_dir" != /* ]]; then
   target_dir="$root/$target_dir"
+  # Cargo resolves relative target paths from the directory of each invocation.
+  export CARGO_TARGET_DIR="$target_dir"
 fi
 
 bench() {
