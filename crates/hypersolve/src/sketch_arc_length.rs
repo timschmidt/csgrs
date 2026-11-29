@@ -90,7 +90,7 @@ pub(crate) fn line_arc_length_exprs(
 /// sweep branch.
 ///
 /// `theta = acos(cos(s,e))` is the principal unsigned endpoint angle. The
-/// retained [`SketchArcLengthSweep`] chooses both a direction and whether that
+/// retained [`crate::sketch::SketchArcLengthSweep`] chooses both a direction and whether that
 /// direction follows the minor or major sweep:
 ///
 /// - counterclockwise minor: `s x e >= 0`, angle `theta`;

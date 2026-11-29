@@ -62,6 +62,7 @@ jobs:
       - name: Run solver tests, source replays and isolated dispatch comparisons
         run: |
           rustup toolchain install "$HYPERSOLVE_RUST" --profile minimal --target wasm32-wasip1
+          cargo +"$HYPERSOLVE_RUST" check --locked --no-default-features --features taylor-model --target wasm32-wasip1 --bench taylor_model_orders
           python3 ../hyperinterval/conformance/wasi-solver.py --toolchain "$HYPERSOLVE_RUST" --output "$RUNNER_TEMP/horner-wasi"
 
   quality:
@@ -143,7 +144,7 @@ jobs:
       - name: Build documentation
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --locked --no-deps --all-features
+        run: cargo doc --locked --no-deps --all-features --document-private-items
 
   coverage:
     name: Production line coverage

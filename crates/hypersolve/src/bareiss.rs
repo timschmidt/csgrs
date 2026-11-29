@@ -1535,7 +1535,7 @@ fn map_dense_replay_error(error: crate::residual_replay::DenseResidualReplayErro
     }
 }
 
-/// Exact determinant over Z[t], with quadratic matrix storage. Bareiss
+/// Exact determinant over `Z[t]`, with quadratic matrix storage. Bareiss
 /// division is exact in the polynomial ring; every quotient is checked before
 /// publication. Row swaps preserve the determinant's authored sign.
 pub(crate) fn determinant_integer_polynomial_matrix(

@@ -5,7 +5,7 @@ type Polynomial = Vec<Vec<BigInt>>;
 
 /// Subresultant rows after the first polynomial, beginning with the second.
 /// Independent positive rational scales make the inputs integral. Brown's PRS
-/// uses only exact polynomial division in Z[t], including abnormal degree gaps.
+/// uses only exact polynomial division in `Z[t]`, including abnormal degree gaps.
 /// The caller must certify every retained leading coefficient at its selected
 /// root before using the sequence there. The callback stops on `Some(false)`
 /// after selected termination; `None` declines the sequence. Thus unused
