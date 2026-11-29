@@ -89,11 +89,16 @@ pub enum FlowNoiseStatus {
     Rejected(FlowNoiseError),
 }
 
+/// Affine image of independent parameter intervals plus an independent residual per row.
 #[derive(Clone, Debug)]
 struct Form<const N: usize> {
+    /// Exact constant term in state-coordinate order.
     center: [Real; N],
+    /// One exact coefficient vector per shared parameter.
     columns: Vec<[Real; N]>,
+    /// Independent parameter intervals in column order.
     domains: Vec<DyadicInterval>,
+    /// Per-coordinate bounds for uncertainty outside the retained columns.
     residual: [DyadicInterval; N],
 }
 
@@ -106,9 +111,13 @@ struct Form<const N: usize> {
 /// Rebuild from the original box/time, field definitions and step requests.
 #[derive(Clone, Debug)]
 pub struct FlowNoiseState<const N: usize> {
+    /// Certified singleton time shared by all represented states.
     time: DyadicInterval,
+    /// Affine data for a nonempty product, including the zero-dimensional unit.
     form: Option<Form<N>>,
+    /// Cartesian enclosure of the full affine image supplied to the next trajectory search.
     enclosure: BoxN<DyadicInterval, N>,
+    /// Step that certified this endpoint. An adopted initial box has no predecessor.
     evidence: Option<Arc<FlowNoiseEvidence<N>>>,
 }
 impl<const N: usize> Drop for FlowNoiseState<N> {
@@ -206,23 +215,26 @@ pub struct FlowNoiseRequest<const N: usize> {
     pub candidate: BoxN<DyadicInterval, N>,
     /// Maximum retained nonconstant affine columns; zero charges all to residuals.
     pub maximum_noise: usize,
-    /// Remainder form of the order-one endpoint model. `MeanValue` reuses the
-    /// regularity proof's Jacobian instead of bounding second-order terms:
-    /// much cheaper with many columns, and usually wider. `Adaptive` keeps it
-    /// only where it is negligible and is never wider than `Lagrange`, which
-    /// is this field's `Default`.
+    /// First-order endpoint remainder. With active variables, `Adaptive` uses
+    /// the mean-value bound alone if every output's remainder width is at most
+    /// one sixteenth of its polynomial range width. This bound can exceed
+    /// `Lagrange`. Otherwise it intersects both bounds for every output.
+    /// Variable-free adaptive models use `Lagrange`, which is also the value
+    /// of a missing serialized field.
     #[cfg_attr(feature = "serde", serde(default))]
     pub remainder: TaylorRemainder,
     /// Round the endpoint center and columns down onto the policy grid.
     ///
-    /// Each rounding error, scaled by its parameter domain, joins its row's
-    /// residual, which is then enclosed outward on the same grid. Values already
-    /// on the grid are kept exactly. This bounds coefficient sizes over long
-    /// nonlinear horizons; `false` keeps every coefficient exact.
+    /// Adopt the lower endpoint of each grid enclosure with positive width.
+    /// Add its full error interval, scaled by the parameter domain for a column,
+    /// to the row residual before rounding that residual outward. A singleton
+    /// enclosure keeps its exact source. The grid bounds fractional precision.
+    /// With `false`, every coefficient keeps its exact source representation.
     #[cfg_attr(feature = "serde", serde(default))]
     pub round_coefficients: bool,
     /// Fold retained columns whose certified variation is below `2^-bits`
-    /// times the largest into residuals; `None` keeps up to `maximum_noise`.
+    /// times the largest into residuals. Equality retains the column. All `u32`
+    /// shifts are supported. `None` keeps up to `maximum_noise`.
     #[cfg_attr(feature = "serde", serde(default))]
     pub column_cutoff_bits: Option<u32>,
 }
@@ -239,14 +251,23 @@ pub enum FlowNoiseInput {
 /// Original sources and completed intermediate proofs, including failed attempts.
 #[derive(Clone, Debug)]
 pub struct FlowNoiseEvidence<const N: usize> {
+    /// Prepared field and order used to build the endpoint polynomial.
     program: FlowTaylorProgram<N>,
+    /// Input set and shared evidence for earlier steps.
     initial: Arc<FlowNoiseState<N>>,
+    /// Time, candidate box and endpoint enclosure choices to replay.
     request: FlowNoiseRequest<N>,
+    /// Trajectory attempt retained once the proof callback returns a report.
     flow: Option<FlowTaylorReport<N>>,
+    /// Time-weighted endpoint outputs appended to the original guarded program.
     polynomial: Option<ExpressionProgram>,
+    /// Substitution of affine state parameters into the trajectory polynomial.
     composition: Option<CompositionProgram>,
+    /// Binding-order identities of old columns and fresh residual coordinates.
     inputs: Vec<FlowNoiseInput>,
+    /// Proof of retained variation bounds and discarded contributions before grid rounding.
     noise: Option<Arc<TaylorNoiseModel>>,
+    /// Outcome after all attempted stages have returned.
     status: FlowNoiseStatus,
 }
 impl<const N: usize> FlowNoiseEvidence<N> {
@@ -291,7 +312,9 @@ impl<const N: usize> FlowNoiseEvidence<N> {
 /// One complete or rejected attempt; only complete attempts expose a new state.
 #[derive(Clone, Debug)]
 pub struct FlowNoiseReport<const N: usize> {
+    /// Shared record of completed stages and any typed failure.
     evidence: Arc<FlowNoiseEvidence<N>>,
+    /// Reusable endpoint published after empty or nonempty success.
     end: Option<Arc<FlowNoiseState<N>>>,
 }
 impl<const N: usize> FlowNoiseReport<N> {
@@ -336,6 +359,7 @@ impl<const N: usize> FlowTaylorProgram<N> {
     }
 }
 
+/// Publish the proof stages even on rejection and link a successful endpoint to its predecessor.
 fn certify_from<const N: usize>(
     program: &FlowTaylorProgram<N>,
     initial: Arc<FlowNoiseState<N>>,
@@ -375,9 +399,11 @@ fn certify_from<const N: usize>(
     FlowNoiseReport { evidence, end }
 }
 
+/// Canonical dyadic additive identity for an initially exact residual.
 fn zero() -> DyadicInterval {
     DyadicInterval::point(0.into(), 0).expect("zero")
 }
+/// Convert a caller-proved dyadic singleton to its exact rational scalar.
 fn real_point(
     value: &DyadicInterval,
     budget: &mut EnclosureBudget,
@@ -388,8 +414,7 @@ fn real_point(
     ))
 }
 
-// Only the trajectory sum and affine input are assembled here. Differentiation,
-// composition, regularity, Taylor remainder and selection stay in Hypersolve.
+/// Charge for one new node in the current definition and return its stable index.
 fn node(
     definition: &mut ExpressionDefinition,
     value: ExpressionNode,
@@ -407,6 +432,7 @@ fn node(
     definition.nodes.push(value);
     Ok(next - 1)
 }
+/// Append a binary expression referencing two earlier nodes and charge for its result.
 fn binary(
     definition: &mut ExpressionDefinition,
     operation: BinaryOperation,
@@ -425,6 +451,7 @@ fn binary(
     )
 }
 
+/// Append one exact time-weighted Taylor sum per state coordinate, preserving source guards and returning the new output slots.
 fn endpoint_polynomial<const N: usize>(
     program: &FlowTaylorProgram<N>,
     h: &DyadicInterval,
@@ -482,6 +509,7 @@ fn endpoint_polynomial<const N: usize>(
     ))
 }
 
+/// Verify the trajectory, substitute the complete affine input, and enclose omitted, trajectory and rounding errors before publishing the endpoint.
 fn advance<const N: usize>(
     e: &mut FlowNoiseEvidence<N>,
     budget: &mut EnclosureBudget,
@@ -670,18 +698,14 @@ fn advance<const N: usize>(
     // significant prefix as capacity selects those columns again and folds
     // the rest into residuals through the original omission proof.
     if let (Some(bits), Some(first)) = (e.request.column_cutoff_bits, noise.columns().first()) {
-        let exponent = i32::try_from(bits).map_err(|_| ExpressionError::SizeExhausted)?;
-        let cutoff = first.variation().mul(
-            &DyadicInterval::point(1.into(), -exponent)?,
-            &mut budget.arithmetic,
-        )?;
         let mut kept = 0;
         for column in noise.columns() {
             budget.graph.charge(1)?;
-            if column
-                .variation()
-                .compare_singleton(&cutoff, &mut budget.arithmetic)?
-                == core::cmp::Ordering::Less
+            if column.variation().compare_scaled_singleton(
+                first.variation(),
+                -i64::from(bits),
+                &mut budget.arithmetic,
+            )? == core::cmp::Ordering::Less
             {
                 break;
             }
@@ -770,10 +794,9 @@ fn advance<const N: usize>(
     Ok((Some(result), enclosure))
 }
 
-// The set c + sum(a_k p_k) + r, with p_k in D_k, lies inside
-// c' + sum(a'_k p_k) + (r + [0, c - c'] + sum([0, a_k - a'_k] D_k)) when each
-// primed value is the grid point at or below its exact value. On-grid values
-// keep their exact source.
+/// Keep a singleton grid enclosure verbatim. Otherwise adopt its lower endpoint
+/// and add the enclosure width times the signed parameter domain to the residual
+/// as an interval error starting at zero before scaling. Centers use unit scale.
 fn round_down(
     value: &mut Real,
     domain: Option<&DyadicInterval>,
@@ -797,7 +820,7 @@ fn round_down(
     Ok(())
 }
 
-// Exact scalar conversion only; linear images use the existing native vector owner.
+/// Enclose each exact coefficient on the policy grid for interval vector arithmetic.
 fn enclose_coefficients<const N: usize>(
     values: &[Real; N],
     budget: &mut EnclosureBudget,

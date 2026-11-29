@@ -1,4 +1,5 @@
 #![cfg(feature = "taylor-combination")]
+//! Independent Taylor operands joined by symbol, including exact truncation, subdomain queries and bounded retries.
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::Real;
 use hypersolve::{
@@ -9,18 +10,23 @@ use hypersolve::{
     },
 };
 use std::sync::Arc;
+/// Fresh structural budget for a fixture build or query.
 fn g() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 10_000_000)
 }
+/// Fresh dyadic mantissa and work limits for a fixture.
 fn a() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000)
 }
+/// Closed interval with integer endpoints on a common binary grid.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Create an anonymous expression symbol with the given binding identity.
 fn s(id: u32) -> Expr {
     Expr::anonymous_symbol(SymbolId(id))
 }
+/// Compile the supplied outputs and certify their centered Taylor form over the specified box.
 fn model(
     exprs: &[Expr],
     variables: &[u32],
@@ -45,10 +51,12 @@ fn model(
             .unwrap(),
     )
 }
+/// Compile an ordered expression map for transport or application to model rows.
 fn map(exprs: &[Expr], variables: &[u32]) -> ExpressionProgram {
     let variables: Vec<_> = variables.iter().map(|&v| SymbolId(v)).collect();
     ExpressionProgram::compile(exprs, &variables, &mut g()).unwrap()
 }
+/// Accept only a strict proof of scalar zero.
 fn is_zero(value: &Real) -> bool {
     use hyperlimit::{PredicateOutcome, PredicatePolicy, Sign, classify_real_sign};
     matches!(
@@ -59,16 +67,19 @@ fn is_zero(value: &Real) -> bool {
         }
     )
 }
+/// Check exact membership of zero in the dyadic enclosure.
 fn zero_in(value: &DyadicInterval) -> bool {
     d(0, 0, 0).subset_of(value, &mut a()).unwrap()
 }
+/// Check consistency of two interval enclosures by exact intersection.
 fn overlaps(left: &DyadicInterval, right: &DyadicInterval) -> bool {
     !left.intersection(right, &mut a()).unwrap().is_empty()
 }
 
 #[test]
+/// Recenter a quadratic exactly, verify its truncation evidence and feed both rows to a further transform.
 fn independent_center_is_reexpanded_exactly_and_truncated_into_the_remainder() {
-    // x on [-1/4, 1/4] about 0 at order 1, joined with x^2 about 1 on [0, 2].
+    // x on [-1/4, 1/4] about 0 at order 1, joined with x^2 about 1 on [-1, 2].
     let base = model(&[s(7)], &[7], vec![d(0, 0, 0)], vec![d(-1, 1, -2)], 1);
     let square = model(&[s(7) * s(7)], &[7], vec![d(1, 1, 0)], vec![d(-1, 2, 0)], 2);
     let joined = base
@@ -140,6 +151,7 @@ fn independent_center_is_reexpanded_exactly_and_truncated_into_the_remainder() {
 }
 
 #[test]
+/// Multiply independently centered sine and cosine rows and check subdomain consistency and a rational width bound.
 fn transcendental_models_from_different_sources_multiply_consistently() {
     let domain = d(-1, 1, -3);
     let sine = model(
@@ -190,6 +202,7 @@ fn transcendental_models_from_different_sources_multiply_consistently() {
 }
 
 #[test]
+/// Verify parameter matching, domain inclusion, retained generated operands and a subsequent row permutation.
 fn operands_bind_by_symbol_and_must_cover_the_receiving_domain() {
     let base = model(
         &[s(7) * s(8)],
@@ -254,6 +267,7 @@ fn operands_bind_by_symbol_and_must_cover_the_receiving_domain() {
 }
 
 #[test]
+/// Keep empty output arity while still rejecting missing parameter bindings and invalid domain inclusion.
 fn empty_domains_are_validated_and_publish_empty_rows() {
     let empty = model(
         &[s(7)],
@@ -293,6 +307,7 @@ fn empty_domains_are_validated_and_publish_empty_rows() {
 }
 
 #[test]
+/// Check typed work exhaustion and reproduce coefficients, residuals and range on a fresh attempt.
 fn exhausted_budgets_publish_nothing_and_retry_replays_identically() {
     let build = || {
         let base = model(
@@ -339,6 +354,7 @@ fn exhausted_budgets_publish_nothing_and_retry_replays_identically() {
 }
 
 #[test]
+/// Bound the difference between sine and its cubic using the shared input coordinate.
 fn joined_rows_keep_the_dependency_that_independent_ranges_lose() {
     // sin(x) about 0 against its cubic Taylor polynomial built separately about
     // 1/16. Independent interval ranges cannot cancel; joined rows do.
@@ -379,11 +395,13 @@ fn joined_rows_keep_the_dependency_that_independent_ranges_lose() {
     assert!(rational(&naive) > hyperreal::Rational::from(1) / hyperreal::Rational::from(5));
 }
 
+/// Check both endpoint inequalities for the given rational fixture value.
 fn rational_in(value: &DyadicInterval, numerator: i64, denominator: i64) -> bool {
     let exact = hyperreal::Rational::from(numerator) / hyperreal::Rational::from(denominator);
     let r = value.to_rational(&mut a()).unwrap();
     r.lower().unwrap() <= &exact && &exact <= r.upper().unwrap()
 }
+/// Compare the exact enclosure width with a positive rational fixture threshold.
 fn width_below(value: &DyadicInterval, numerator: i64, denominator: i64) -> bool {
     let w = value
         .width(&mut a())
@@ -395,6 +413,7 @@ fn width_below(value: &DyadicInterval, numerator: i64, denominator: i64) -> bool
 }
 
 #[test]
+/// Exercise quotient and reciprocal certificates on regular ranges and reject the singular range.
 fn reciprocal_and_division_apply_certified_models_over_the_current_range() {
     let domain = || vec![d(-1, 1, -2)];
     let denominator = model(&[s(7) + Expr::int(1)], &[7], vec![d(0, 0, 0)], domain(), 3);
@@ -500,6 +519,7 @@ fn reciprocal_and_division_apply_certified_models_over_the_current_range() {
 }
 
 #[test]
+/// Check the selected square-root image at the center and propagate an empty source through application.
 fn applied_roots_and_empty_models_keep_their_contracts() {
     let root = model(
         &[s(7) + Expr::int(2)],
@@ -513,7 +533,7 @@ fn applied_roots_and_empty_models_keep_their_contracts() {
     let at = root.enclose_on(&[d(0, 0, 0)], &mut g(), &mut a()).unwrap();
     let r = at.bounds()[0].to_rational(&mut a()).unwrap();
     let (lo, hi) = (r.lower().unwrap(), r.upper().unwrap());
-    assert!(lo * lo <= 2.into() && hi * hi >= 2.into());
+    assert!(lo >= &0.into() && lo * lo <= 2.into() && hi * hi >= 2.into());
     assert!(width_below(&root.range()[0], 1, 8));
     let empty = model(
         &[s(7)],
@@ -526,4 +546,54 @@ fn applied_roots_and_empty_models_keep_their_contracts() {
     .unwrap();
     assert!(empty.is_empty());
     assert!(empty.range()[0].is_empty());
+}
+
+/// A long empty history still needs both per-node tables when retaining a joined stage.
+#[test]
+fn join_accounts_for_the_demand_and_value_tables_together() {
+    let base = model(
+        &[s(7)],
+        &[7],
+        vec![d(0, 0, 0)],
+        vec![DyadicInterval::empty()],
+        1,
+    );
+    let operand = model(&[s(7)], &[7], vec![d(0, 0, 0)], vec![d(-1, 1, 0)], 1);
+    let identity = map(&[s(30)], &[30]);
+    let mut history =
+        TaylorPolynomialModel::new(base, identity.clone(), &mut g(), &mut a()).unwrap();
+    for _ in 1..64 {
+        history = history
+            .transform(identity.clone(), &mut g(), &mut a())
+            .unwrap();
+    }
+    let stage = history.stage_count();
+    let reference = history.join(operand.clone(), &mut g(), &mut a()).unwrap();
+    let nodes = reference
+        .polynomial_map(stage)
+        .unwrap()
+        .definition()
+        .nodes
+        .len();
+    // Stage handles, parameter correspondence, demand counts, value slots and two output slots.
+    let entries = stage + 1 + 1 + 2 * nodes + 2;
+    let run = |limit| {
+        history.join(
+            operand.clone(),
+            &mut ExpressionBudget::new(limit, 10_000_000),
+            &mut a(),
+        )
+    };
+    assert!(matches!(
+        run(entries - 1),
+        Err(E::Taylor(TaylorError::Expression(
+            ExpressionError::SizeExhausted
+        )))
+    ));
+    let retry = run(entries).unwrap();
+    assert_eq!(retry.stage_count(), stage + 1);
+    assert_eq!(
+        retry.range(),
+        &[DyadicInterval::empty(), DyadicInterval::empty()]
+    );
 }

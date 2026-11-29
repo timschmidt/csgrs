@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- Relative affine-column cutoffs now accept the full `u32` range, including
+  thresholds below the minimum stored dyadic exponent. Equality retains a column.
+
 - `FlowNoiseRequest` and `FlowNoiseEvolutionOptions` have a `remainder` field
   (`hypersolve::expression_program::TaylorRemainder`). It chooses the remainder
   form of the order-one endpoint model built over the noise columns.
@@ -33,10 +36,10 @@
   (owner decision, 26 November). Options serialized without the field still
   read as `EveryWindow`. See `docs/MIGRATIONS.md`.
 
-- `QrEvolutionOptions::proposals` selects a frame-proposal schedule. The
-  opt-in `QrProposalPolicy::Backoff { maximum_interval }` runs only the
+- `QrEvolutionOptions::proposals` selects a frame-proposal schedule.
+  `QrProposalPolicy::Backoff { maximum_interval }` runs only the
   incoming chart for doubling runs of windows after it wins, and compares every
-  window again after a proposed win (the default since the entry above).
+  window again after a proposed win.
   Windows gain `deferred()` and `choice()`; `comparison()`
   is `None` for a deferred window. Options serialized without the field
   deserialize as `EveryWindow`.
@@ -68,7 +71,7 @@
 - Correlated flow endpoints can round their exact center and columns down
   onto the policy grid (`round_coefficients`), adding each enclosed rounding
   error, scaled by its parameter domain, to its row's residual. Single
-  `FlowNoiseRequest`s keep it off; `FlowNoiseEvolutionOptions::default()`
+  requests read from older serialized inputs keep it off; `FlowNoiseEvolutionOptions::default()`
   enables it. Exact coefficients previously grew until nonlinear horizons
   such as Van der Pol, Lotka-Volterra and Lorenz stopped after two steps with
   `SizeExhausted`.

@@ -1,15 +1,19 @@
 #![cfg(feature = "dyadic")]
+//! Independent integer and rational expectations for grid arithmetic, exact set operations and replay.
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError, SignSet};
 use num_bigint::BigInt;
 
+/// Construct fixture endpoints on a common power-of-two grid.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Independent mantissa and work allowance for an ordinary fixture operation.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(4096, 1_000_000_000)
 }
 
 #[test]
+/// Enumerate integer critical values for powers up to nine and reuse the resulting enclosures.
 fn nonnegative_powers_match_independent_integer_images() {
     for a in -6i64..=6 {
         for b in a..=6 {
@@ -50,6 +54,7 @@ fn nonnegative_powers_match_independent_integer_images() {
 }
 
 #[test]
+/// Exercise positive and negative scale overflow, unit mantissas and fresh-budget retry for integer powers.
 fn powers_bound_growth_and_preserve_zero_units_and_exponent_extremes() {
     let mut no_budget = DyadicBudget::new(0, 0);
     for exponent in [0, 1, 2, 3, u32::MAX] {
@@ -128,6 +133,7 @@ fn powers_bound_growth_and_preserve_zero_units_and_exponent_extremes() {
 }
 
 #[test]
+/// Recover each input from midpoint and radius and check squares and membership against integer expectations.
 fn exact_measures_and_square_match_integer_oracles_and_reconstruct_input() {
     for a in -9i64..=9 {
         for b in a..=9 {
@@ -169,6 +175,7 @@ fn exact_measures_and_square_match_integer_oracles_and_reconstruct_input() {
 }
 
 #[test]
+/// Check empty shortcuts, representable half steps, genuine exponent overflow and budget recovery.
 fn measures_handle_empty_exponent_limits_and_retry() {
     let empty = DyadicInterval::empty();
     let mut no_work = DyadicBudget::new(0, 0);
@@ -273,6 +280,7 @@ fn measures_handle_empty_exponent_limits_and_retry() {
 }
 
 #[test]
+/// Compare multiword midpoint, radius, width and square against their integer formulas.
 fn wide_mantissas_retain_exact_measures_and_square() {
     let n: BigInt = (BigInt::from(1) << 512usize) - 1;
     let x = DyadicInterval::new(-&n, n.clone(), -37).unwrap();
@@ -300,6 +308,7 @@ fn wide_mantissas_retain_exact_measures_and_square() {
 }
 
 #[test]
+/// Check directed reciprocal bounds against signed integer floor and ceiling.
 fn reciprocal_matches_independent_integer_floor_and_ceiling() {
     for a in -9i128..=9 {
         for b in a..=9 {
@@ -334,6 +343,7 @@ fn reciprocal_matches_independent_integer_floor_and_ceiling() {
 }
 
 #[test]
+/// Check normalization, arithmetic, ordering and empty-set identities on mixed binary grids.
 fn canonical_common_scale_extremes_and_exact_relations() {
     assert_eq!(d(-8, 12, -3), d(-2, 3, -1));
     assert_eq!(d(0, 0, i32::MIN), d(0, 0, 0));
@@ -391,6 +401,7 @@ fn canonical_common_scale_extremes_and_exact_relations() {
 }
 
 #[test]
+/// Check directed coarsening and verify that exponent growth requiring excessive mantissas fails within budget.
 fn coarsening_is_outward_and_huge_scales_fail_before_allocation() {
     let a = d(-7, 9, -3);
     assert_eq!(a.regrid(-1, &mut budget()).unwrap(), d(-2, 3, -1));
@@ -400,11 +411,9 @@ fn coarsening_is_outward_and_huge_scales_fail_before_allocation() {
         d(-1, 1, i32::MAX)
     );
     let mut tiny = DyadicBudget::new(64, 100_000);
-    assert_eq!(
-        a.regrid(i32::MIN, &mut tiny),
-        Err(IntervalError::SizeExhausted)
-    );
-    assert_eq!(tiny.remaining_work(), 100_000);
+    // All four endpoint bits fit. A finer grid needs only two mantissa copies.
+    assert_eq!(a.regrid(i32::MIN, &mut tiny).unwrap(), a);
+    assert_eq!(tiny.remaining_work(), 100_000 - 8);
     assert_eq!(tiny.max_bits(), 64);
     assert_eq!(
         d(1, 1, i32::MAX).add(&d(1, 1, i32::MIN), &mut tiny),
@@ -437,6 +446,7 @@ fn coarsening_is_outward_and_huge_scales_fail_before_allocation() {
 }
 
 #[test]
+/// Enumerate signed endpoint quotients and compare their grid hulls with independent i128 rounding.
 fn dyadic_division_matches_independent_small_integer_floor_and_ceiling() {
     // All scalar endpoint quotients on this reduced domain, including negative
     // denominators and off-grid results. Oracle uses only i128 arithmetic.
@@ -471,6 +481,7 @@ fn dyadic_division_matches_independent_small_integer_floor_and_ceiling() {
 
 #[cfg(feature = "rational")]
 #[test]
+/// Round-trip exact dyadic bounds through rationals and reject reversed or off-grid imports.
 fn rational_bridges_preserve_exact_sets_and_round_only_outward() {
     use hyperinterval::RationalInterval;
     use hyperreal::Rational;
@@ -543,6 +554,7 @@ fn rational_bridges_preserve_exact_sets_and_round_only_outward() {
 
 #[cfg(feature = "serde")]
 #[test]
+/// Round-trip computed enclosures, normalize a noncanonical wire value and reject reversed endpoints.
 fn checked_dyadic_replay_normalizes_and_rejects_reversed_input() {
     for value in [
         DyadicInterval::empty(),
@@ -567,5 +579,45 @@ fn checked_dyadic_replay_normalizes_and_rejects_reversed_input() {
     assert_eq!(
         serde_json::from_slice::<DyadicInterval>(&unnormalized).unwrap(),
         d(1, 2, 1)
+    );
+}
+
+/// Regridding to a finer lattice copies the normalized endpoints at their stored width.
+#[test]
+fn fine_regrid_charges_only_for_the_canonical_copy() {
+    let input = d(-7, 9, -3);
+    for precision in [-3, -20, i32::MIN] {
+        let mut exact = DyadicBudget::new(4, 8);
+        assert_eq!(input.regrid(precision, &mut exact).unwrap(), input);
+        assert_eq!(exact.remaining_work(), 0);
+        assert_eq!(
+            input.regrid(precision, &mut DyadicBudget::new(3, 8)),
+            Err(IntervalError::SizeExhausted)
+        );
+        assert_eq!(
+            input.regrid(precision, &mut DyadicBudget::new(4, 7)),
+            Err(IntervalError::WorkExhausted)
+        );
+    }
+}
+
+/// Validate endpoint order under the caller's arithmetic budget before importing a grid interval.
+#[cfg(feature = "rational")]
+#[test]
+fn grid_bounds_charge_for_the_original_rational_order() {
+    use hyperreal::Rational;
+    let high = Rational::fraction(17, 16).unwrap();
+    let low = Rational::fraction(15, 16).unwrap();
+    assert_eq!(
+        DyadicInterval::from_grid_bounds(&high, &low, -4, &mut DyadicBudget::new(64, 0)),
+        Err(IntervalError::WorkExhausted)
+    );
+    assert_eq!(
+        DyadicInterval::from_grid_bounds(&high, &low, -4, &mut budget()),
+        Err(IntervalError::ReversedEndpoints)
+    );
+    assert_eq!(
+        DyadicInterval::from_grid_bounds(&low, &high, -4, &mut budget()).unwrap(),
+        d(15, 17, -4)
     );
 }

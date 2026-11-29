@@ -1,5 +1,19 @@
 # Migrations
 
+## Hyperinterval grid admission and Taylor join budgets (2026-11-29)
+
+The endpoints of a dyadic interval lie on every finer grid. Regridding to
+an equal or finer precision now charges for two copies of the normalized
+mantissas. Extremely fine requests can succeed with the same budget as an
+equal-grid copy. A coarser grid still rounds both endpoints outward.
+
+`from_grid_bounds` now charges the shared rational arithmetic budget before
+checking endpoint order. An insufficient budget can return a size or work
+error before reversed endpoints are diagnosed. A fresh sufficient budget
+recovers the original validation result. Taylor joins likewise include the
+parameter correspondence and both per-node tables in stage accounting.
+Increase tight replay budgets to cover these operations.
+
 ## HyperSDF contour evidence (2026-11-29)
 
 Exhaustive matches on `SdfDualEdgeRootEvidence` need an arm for
@@ -261,9 +275,10 @@ field.
   - The cheap mean-value form is kept where, for every output, it is at most
     1/16 of the polynomial's range.
   - Otherwise it is intersected with the order-two (Lagrange) bound.
-  - Results are still certified. They are never wider than `Lagrange` where
-    the fallback runs, and up to about 1.4% wider where the mean-value form
-    is kept. Long horizons are 2–3.5× faster.
+  - The intersected remainder fits inside both bounds. The mean-value-only
+    path has no width guarantee relative to `Lagrange`. The reported flow
+    benchmarks measured endpoint widths up to about 1.4% wider and speedups
+    of 2–3.5× on long horizons.
 - **Reproducing earlier outputs.** Set `remainder: TaylorRemainder::Lagrange`.
 - **Struct literals.** Literals of either type must name the field.
   `Default::default()` gives `Lagrange` for the field itself. Serialized

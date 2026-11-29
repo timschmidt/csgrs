@@ -24,11 +24,19 @@ pub struct TaylorAffineMap {
 #[derive(Clone, Debug)]
 pub enum TaylorAffineError {
     /// Map input dimension differs from its source output dimension.
-    InputCount { expected: usize, actual: usize },
+    InputCount {
+        /// Number of outputs supplied by the source.
+        expected: usize,
+        /// Number of columns declared by the map.
+        actual: usize,
+    },
     /// A row does not have one coefficient per input.
     RowWidth {
+        /// Zero-based index of the first malformed row.
         row: usize,
+        /// Declared map input dimension.
         expected: usize,
+        /// Number of weights in this row.
         actual: usize,
     },
     /// Original Taylor/domain/resource diagnostic.
@@ -66,6 +74,7 @@ impl From<hyperinterval::IntervalError> for TaylorAffineError {
     }
 }
 impl TaylorAffineMap {
+    /// Check the declared shape, charge for inspecting each row, and return the total weight and offset slots.
     fn validate(
         &self,
         expected: usize,
@@ -100,7 +109,9 @@ impl TaylorAffineMap {
 /// A shared centered monomial and its exact coefficients in transformed output order.
 #[derive(Clone, Debug)]
 pub struct TaylorAffineTerm {
+    /// Powers of one shared centered monomial. The output index is unused for this vector-valued term.
     monomial: CoefficientRequest,
+    /// Exact coefficient in each mapped row, including the translation in the constant term.
     coefficients: Vec<Real>,
 }
 impl TaylorAffineTerm {
@@ -116,7 +127,9 @@ impl TaylorAffineTerm {
 /// Certified Cartesian outer enclosure, distinguishing empty from the zero-dimensional unit.
 #[derive(Clone, Debug)]
 pub struct TaylorAffineRange {
+    /// Dyadic enclosure for each requested output row.
     bounds: Vec<DyadicInterval>,
+    /// Whether the input product was empty, including when there are zero output rows.
     empty: bool,
 }
 impl TaylorAffineRange {
@@ -137,7 +150,7 @@ impl TaylorAffineRange {
 /// Repeated transforms compose exact weights against the original source before
 /// projecting either polynomial or residual. Intermediate boxes are never adopted.
 ///
-/// Replay the source definition/request and the composed `map()`. This retains
+/// Replay the source definition, request, `remainder_form()` and composed `map()`. This retains
 /// the final exact transformation, not a history of authored transformation steps.
 /// No nonlinear model composition or ODE coordinate certificate is implied.
 /// Structural budgets cover new coefficient/map/scratch entries and loops;
@@ -147,10 +160,15 @@ impl TaylorAffineRange {
 /// bytes across the retained source and nested enclosure routines.
 #[derive(Clone, Debug)]
 pub struct TaylorAffineModel {
+    /// Source certificate that owns the centered coefficients and residual identities.
     source: Arc<TaylorModel>,
+    /// Composed weights and offsets relative to the original source outputs.
     map: TaylorAffineMap,
+    /// Coefficient vectors grouped by the powers of shared source parameters.
     terms: Vec<TaylorAffineTerm>,
+    /// Linear projection of original residual coordinates for each output.
     remainder: Vec<DyadicInterval>,
+    /// Full-domain intersection of the polynomial-plus-residual and source projections.
     range: TaylorAffineRange,
 }
 impl TaylorAffineModel {
@@ -381,8 +399,7 @@ impl TaylorAffineModel {
         })
     }
 }
-// One projection routine for source image bounds and original residual bounds.
-// Exact point/interval arithmetic remains owned by Hyperreal/Hyperinterval.
+/// Bound a dot product on the source grid. Include translation for coordinate images and omit it for residuals.
 fn bound_row(
     row: &TaylorAffineRow,
     values: &[DyadicInterval],
@@ -411,10 +428,11 @@ fn bound_row(
 
 #[cfg(feature = "taylor-polynomial")]
 impl TaylorAffineRange {
-    // Callers retain the source-domain proof, including empty/unit identity.
+    /// Pair row enclosures with the validated source-domain emptiness flag.
     pub(super) fn new(bounds: Vec<DyadicInterval>, empty: bool) -> Self {
         Self { bounds, empty }
     }
+    /// Move the output enclosures to a caller that already tracks domain emptiness.
     pub(super) fn into_bounds(self) -> Vec<DyadicInterval> {
         self.bounds
     }

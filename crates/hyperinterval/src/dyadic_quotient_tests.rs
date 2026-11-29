@@ -1,6 +1,7 @@
 //! Independent directed-quotient expectations and resource contract witnesses.
 use super::*;
 
+/// Verify signed floor and ceiling by multiplication inequalities on a positive denominator.
 fn assert_directed_bounds(n: &BigInt, d: &BigInt, shift: i64) {
     let mut budget = DyadicBudget::new(4096, 1_000_000_000);
     let (lower, upper) = scaled_quotient(n, d, shift, &mut budget).unwrap();
@@ -21,6 +22,7 @@ fn assert_directed_bounds(n: &BigInt, d: &BigInt, shift: i64) {
 }
 
 #[test]
+/// Compare small signed quotients with i128 expectations and verify large limb-boundary cases by inequalities.
 fn directed_quotients_match_small_integer_extrema_and_large_limb_inequalities() {
     for n in -33i128..=33 {
         for d in -17i128..=17 {
@@ -66,6 +68,7 @@ fn directed_quotients_match_small_integer_extrema_and_large_limb_inequalities() 
 }
 
 #[test]
+/// Exercise exact cost, typed failures and clean retry, including extreme signed shifts and a zero denominator.
 fn quotient_admission_preserves_failure_precedence_and_exact_work_boundary() {
     let n = BigInt::from(7);
     let d = BigInt::from(3);
@@ -127,6 +130,7 @@ fn quotient_admission_preserves_failure_precedence_and_exact_work_boundary() {
 
 #[cfg(all(feature = "rational", feature = "dispatch-trace"))]
 #[test]
+/// Require the integer-only quotient path to emit zero Hyperreal dispatch events on signed inputs and domain errors.
 fn directed_quotient_never_enters_real_dispatch() {
     use hyperreal::dispatch_trace;
     for n in [-7, 0, 8] {

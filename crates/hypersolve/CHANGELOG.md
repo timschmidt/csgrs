@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Taylor model joins now account for the parameter map, node demand counts
+  and value slots together. Recipes with tight structural budgets may require
+  more entries or work to reproduce their previous certified result.
+
 - `ExpressionProgram::taylor_model_with` (`taylor-model`) takes a
   `TaylorRemainder`. `taylor_model` keeps `Lagrange`, the bounded order n+1
   coefficients. `MeanValue`, for order-one models only, bounds the remainder
@@ -13,9 +17,9 @@
     constant.
   - Other orders return the new `TaylorError::RemainderOrder`.
   - `Adaptive` keeps the mean-value form when, for every output, its width is
-    at most 1/16 of the polynomial's range. Otherwise it also bounds the
-    omitted terms and intersects the two, so it is never wider than
-    `Lagrange`. Other orders use `Lagrange`.
+    at most 1/16 of the polynomial range width. That remainder can be wider
+    than `Lagrange`. If any output exceeds the threshold, all outputs use
+    the intersection with the Lagrange bound. Other orders and variable-free models use `Lagrange`.
   - `TaylorRemainderTerm::kind` reports which form each term belongs to.
   - `TaylorModel::remainder_form` retains the requested selection for replay,
     including for empty domains and adaptive models that use a single form.

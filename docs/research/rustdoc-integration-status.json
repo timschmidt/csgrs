@@ -164,8 +164,11 @@
     {
       "path": "crates/hyperdynamics/CHANGELOG.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "b7ffeb8a7365f3bdb1f02a7d80d183d421d29813dddbf98bed17af03909f768f"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "b7ffeb8a7365f3bdb1f02a7d80d183d421d29813dddbf98bed17af03909f768f",
+      "review_base_revision": "cc91d1610",
+      "reviewed_sha256": "fb4b747bcf4a352f811d12bd560ede8e0717aafb0949d449f162c51df7ea6f10",
+      "generated_scope": "Current release entries reviewed. Cross-checked full-width cutoffs, endpoint policy defaults and QR backoff against source and focused tests. Historical measurements were not rerun."
     },
     {
       "path": "crates/hyperdynamics/README.md",
@@ -176,8 +179,11 @@
     {
       "path": "crates/hyperdynamics/benches/flow_noise_evolution.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "74def980daadf586c2a9540846d50686ceeaf6efe9f40ead8ab968805b451729"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "74def980daadf586c2a9540846d50686ceeaf6efe9f40ead8ab968805b451729",
+      "review_base_revision": "cc91d1610",
+      "reviewed_sha256": "051f81cc4e766cabe2bdd69e4949e57a0afb58425f67c6f623487b890f7cf051",
+      "generated_scope": "Reviewed both transports, cell coverage, output assertions, retained reports and timed lifetime. Both Criterion entry points now carry Rustdoc. All eight cases ran in test mode and private HTML was inspected."
     },
     {
       "path": "crates/hyperdynamics/examples/flow_noise.rs",
@@ -224,14 +230,20 @@
     {
       "path": "crates/hyperdynamics/src/field/taylor_flow/noise.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "1c01896f21eb77a0c3b22dde5fa2c619b51c47c272656f008bb063364082e61b"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "1c01896f21eb77a0c3b22dde5fa2c619b51c47c272656f008bb063364082e61b",
+      "review_base_revision": "cc91d1610",
+      "reviewed_sha256": "089cbf3f680fa128fe12cbfe00ef7758c09649d24fb79a710cff48d3e88c9edb",
+      "generated_scope": "Reviewed the complete affine transport, variation filter, rounding residuals and failure evidence. Exact inverse shear verifies the maximum cutoff. Native all-feature private/hidden library inventory 75/75."
     },
     {
       "path": "crates/hyperdynamics/src/field/taylor_flow/noise/evolution.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "5c139553fad536b4e0daf5f65150b8c4713bf35f7100af6fb31e49c3d4020d45"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "5c139553fad536b4e0daf5f65150b8c4713bf35f7100af6fb31e49c3d4020d45",
+      "review_base_revision": "cc91d1610",
+      "reviewed_sha256": "50ec226cec04ffaca122620b0459d0898433f76c7d834a1df0ca548b51cacce8",
+      "generated_scope": "Reviewed validation order, Picard proof reuse, prefix publication, serde compatibility and shared history limits. Native all-feature private/hidden library inventory 43/43."
     },
     {
       "path": "crates/hyperdynamics/src/field/taylor_flow/orders.rs",
@@ -254,14 +266,20 @@
     {
       "path": "crates/hyperdynamics/tests/fixtures/flow_noise_trace.txt",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "37f2f2e941279a1d8a8d4b0d1f629cdacd8926bf32e928325086796172197c7f"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "37f2f2e941279a1d8a8d4b0d1f629cdacd8926bf32e928325086796172197c7f",
+      "review_base_revision": "cc91d1610",
+      "reviewed_sha256": "37f2f2e941279a1d8a8d4b0d1f629cdacd8926bf32e928325086796172197c7f",
+      "generated_scope": "Complete saved snapshot checked against the shipped manual flow example including rational work, path counts and peak operand width. Exact trace test passed."
     },
     {
       "path": "crates/hyperdynamics/tests/flow_noise_evolution.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "6af73c2ead87d8e85c8fd39b430a016d88fb6875a5213fc8a74199b14663c517"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "6af73c2ead87d8e85c8fd39b430a016d88fb6875a5213fc8a74199b14663c517",
+      "review_base_revision": "cc91d1610",
+      "reviewed_sha256": "0b96ca906a7794c776f7c4cb67cd9f462e6e3bfd998718589219efe6b360203d",
+      "generated_scope": "Reviewed all fixtures and support declarations. Fifteen tests registered in the expanded native harness and passed, including fresh-process replay, omitted policy fields, maximum cutoff and exact rational endpoint containment."
     },
     {
       "path": "crates/hyperdynamics/tests/flow_noise_witness.rs",
@@ -609,14 +627,20 @@
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model/affine.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "39f97e7587b80b579bda179668d7a909e8e85685c4a3707f47d60902ba545433"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "39f97e7587b80b579bda179668d7a909e8e85685c4a3707f47d60902ba545433",
+      "review_base_revision": "cc91d1610",
+      "reviewed_sha256": "a5dc3f460561c2b9d46c20778f3665036f445c0537257157715a256d1cfa1856",
+      "generated_scope": "Reviewed exact affine projection, error shape, transformed residuals, empty products and replay of the original remainder selection. Native all-feature private/hidden library inventory 45/45."
     },
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model/polynomial.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "a8ce9959eef38d18f520c0646b0e1aaaaf86034dbca9245a664b34b97b80f7f1"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "a8ce9959eef38d18f520c0646b0e1aaaaf86034dbca9245a664b34b97b80f7f1",
+      "review_base_revision": "cc91d1610",
+      "reviewed_sha256": "9eea191338dbb234c3f3fb06c54ced4fdb89d316f7806843dca44384df416ec5",
+      "generated_scope": "Reviewed sparse arithmetic, demand and value tables, stage inspection, join and composition consumers and enclosure intersection. Native all-feature private/hidden library inventory 61/61."
     },
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model/polynomial/composition.rs",
@@ -641,9 +665,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "b45d0e80063c5fbedaeacfb42e5fcd2b8fc75862f5800bb322675fdb1426f1b1",
-      "review_base_revision": "de1726e09",
-      "reviewed_sha256": "7d11ced05d6bebbf8206f4ac0a51b24b8c4899b81e231e683848d71c97dfb7a3",
-      "generated_scope": "Seven helpers rendered. Six test functions executed on native and WASI. Rustdoc omits test-harness functions from the standalone HTML."
+      "review_base_revision": "cc91d1610",
+      "reviewed_sha256": "f62b0c8683dadebbae39b04ec533213bd51e8121520a64131759e99c4252a73b",
+      "generated_scope": "Reviewed the full current harness, including the exact square oracle below, at and above the inclusive adaptive threshold. All seven tests passed."
     },
     {
       "path": "crates/hypersolve/tests/program_taylor_model.rs",

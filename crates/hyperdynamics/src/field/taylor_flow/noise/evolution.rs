@@ -6,7 +6,9 @@ use crate::field::evolution::{
 };
 use core::cmp::Ordering;
 
-/// Native search limits and the retained uncertainty-column capacity.
+/// Native search limits and affine endpoint policy. New options use the adaptive
+/// remainder, grid rounding and a 16-bit relative cutoff. Older serialized
+/// options missing those fields use Lagrange, exact coefficients and no cutoff.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FlowNoiseEvolutionOptions {
@@ -86,7 +88,7 @@ impl From<FlowNoiseError> for FlowNoiseEvolutionFailure {
 /// Whole-horizon outcome, distinct from any retained certified prefix.
 #[derive(Clone, Debug)]
 pub enum FlowNoiseEvolutionStatus {
-    /// Every accepted endpoint reached the exact requested end time.
+    /// The last certified positive-duration segment ends at the requested time.
     Completed,
     /// Validated zero-duration identity; no ODE existence claim.
     Identity,
@@ -98,7 +100,9 @@ pub enum FlowNoiseEvolutionStatus {
 /// One native search and its optional complete or rejected noise refinement.
 #[derive(Clone, Debug)]
 pub struct FlowNoiseEvolutionAttempt<const N: usize> {
+    /// Single native search, including its rejected candidates.
     search: EvolutionReport<N>,
+    /// Endpoint proof if the search reached the refinement stage.
     noise: Option<FlowNoiseReport<N>>,
 }
 impl<const N: usize> FlowNoiseEvolutionAttempt<N> {
@@ -125,13 +129,21 @@ impl<const N: usize> FlowNoiseEvolutionAttempt<N> {
 /// result flags or executable caches are certificates.
 #[derive(Clone, Debug)]
 pub struct FlowNoiseEvolution<const N: usize> {
+    /// Prepared field and Taylor order reused across the horizon.
     program: FlowTaylorProgram<N>,
+    /// Original state with shared pre-horizon evidence.
     initial: Arc<FlowNoiseState<N>>,
+    /// Requested final time retained even on input validation failure.
     end: DyadicInterval,
+    /// Search limits and uncertainty retention choices for each step.
     options: FlowNoiseEvolutionOptions,
+    /// Policy snapshot for the shared budget used by this run.
     policy: EnclosurePolicy,
+    /// Native searches and their refinements in execution order.
     attempts: Vec<FlowNoiseEvolutionAttempt<N>>,
+    /// Indices of attempts that completed both proofs and passed progress and publication checks.
     segments: Vec<usize>,
+    /// Outcome for the requested horizon, including the cause of an early stop.
     status: FlowNoiseEvolutionStatus,
 }
 impl<const N: usize> FlowNoiseEvolution<N> {
@@ -234,6 +246,7 @@ impl<const N: usize> FlowTaylorProgram<N> {
     }
 }
 
+/// Reuse an accepted Picard proof, charging its structural copy before verifying the Taylor and affine endpoint.
 fn refine<const N: usize>(
     program: &FlowTaylorProgram<N>,
     initial: Arc<FlowNoiseState<N>>,
@@ -265,6 +278,7 @@ fn refine<const N: usize>(
     })
 }
 
+/// Advance from each certified prefix with one native search at a time. Publish a segment only after both proofs and exact forward-time checks succeed.
 fn evolve<const N: usize>(
     report: &mut FlowNoiseEvolution<N>,
     budget: &mut EnclosureBudget,

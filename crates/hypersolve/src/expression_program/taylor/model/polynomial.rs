@@ -9,9 +9,17 @@ pub type TaylorPolynomialTerms = BTreeMap<Vec<(crate::SymbolId, usize)>, Real>;
 #[derive(Clone, Debug)]
 pub enum TaylorPolynomialError {
     /// The map's ordered bindings do not match the immediate input outputs.
-    InputCount { expected: usize, actual: usize },
+    InputCount {
+        /// Number of rows produced by the preceding stage.
+        expected: usize,
+        /// Number of ordered map bindings.
+        actual: usize,
+    },
     /// A reached node is outside constant/input/negation/add/subtract/multiply grammar.
-    UnsupportedOperation { node: usize },
+    UnsupportedOperation {
+        /// Index of the demanded expression node outside the polynomial grammar.
+        node: usize,
+    },
     /// Original domain, precision, resource, cancellation or scalar diagnostic.
     Taylor(TaylorError),
 }
@@ -48,10 +56,15 @@ impl From<hyperinterval::IntervalError> for TaylorPolynomialError {
 /// Bounds refer to the original full parameter domain, not a later subdomain.
 #[derive(Clone, Debug)]
 pub struct TaylorPolynomialProduct {
+    /// Exact coefficients of monomials above the receiving order.
     discarded: TaylorPolynomialTerms,
+    /// Full-domain enclosure of the discarded polynomial.
     truncation: DyadicInterval,
+    /// Left retained polynomial times the right residual.
     left_cross: DyadicInterval,
+    /// Right retained polynomial times the left residual.
     right_cross: DyadicInterval,
+    /// Product of both residual enclosures.
     residual_product: DyadicInterval,
 }
 impl TaylorPolynomialProduct {
@@ -76,22 +89,30 @@ impl TaylorPolynomialProduct {
         &self.residual_product
     }
 }
+/// Centered row and its full-domain residual at one demanded graph node.
 #[derive(Clone, Debug)]
 struct Value {
+    /// Exact coefficients through the receiving order.
     terms: TaylorPolynomialTerms,
+    /// Enclosure of all error relative to these terms over the certified domain.
     remainder: DyadicInterval,
+    /// Truncation and cross-term evidence for a multiplication node.
     product: Option<TaylorPolynomialProduct>,
 }
+/// Retained evaluation of one map, certified composition or independent-model join.
 #[derive(Debug)]
 struct Stage {
+    /// Polynomial graph evaluated to construct the retained rows.
     map: ExpressionProgram,
     #[cfg(feature = "taylor-composition")]
+    /// Original outer Taylor certificate for a composed stage.
     model: Option<Arc<TaylorModel>>,
     #[cfg(feature = "taylor-combination")]
+    /// Independent operand and parameter correspondence for a joined stage.
     join: Option<combination::Join>,
-    // Flat retained proof nodes share repeated map edges. Stages have no owning
-    // parent link, so long composition chains do not recursively destroy parents.
+    /// Per-node shared proofs. Undemanded nodes have no value.
     values: Vec<Option<Arc<Value>>>,
+    /// Output-order row handles, empty when the source domain is empty.
     outputs: Vec<Arc<Value>>,
 }
 impl Stage {
@@ -113,7 +134,8 @@ impl Stage {
 /// derivatives are constructed. All truncated monomials and residual cross terms
 /// remain evidence; residual intervals never assert independence or equality.
 ///
-/// Replay the original model definition/request and each `maps()` definition.
+/// Replay each original model with its definition, request and remainder selection.
+/// Retain the sequence of raw maps, composed models and independent join operands.
 /// With `taylor-composition`, `compose` also accepts certified Taylor maps. Their
 /// original definitions are exposed by `maps`, their certificates by `model_map`,
 /// and their generated polynomial graphs by `polynomial_map`. Retain each outer
@@ -132,8 +154,11 @@ impl Stage {
 /// dyadic budget. Failures publish no model and do not mutate the source or input.
 #[derive(Clone, Debug)]
 pub struct TaylorPolynomialModel {
+    /// Original certificate defining the common parameter system.
     source: Arc<TaylorModel>,
+    /// Shared stage records in application order.
     stages: Arc<[Arc<Stage>]>,
+    /// Certified final row enclosures on the full source box.
     range: Arc<[DyadicInterval]>,
 }
 impl TaylorPolynomialModel {
@@ -156,7 +181,10 @@ impl TaylorPolynomialModel {
     pub fn source(&self) -> &Arc<TaylorModel> {
         &self.source
     }
-    /// Exact map definitions in application order; bindings refer to immediate outputs.
+    /// Programs in application order. A raw map binds the preceding outputs.
+    /// A composed or joined original model exposes its source program. A join
+    /// with a generated polynomial model exposes the re-expansion graph and
+    /// retains the operand and its history separately in `joined`.
     pub fn maps(&self) -> impl Iterator<Item = &ExpressionProgram> {
         self.stages.iter().map(|s| {
             #[cfg(feature = "taylor-composition")]
@@ -225,6 +253,7 @@ impl TaylorPolynomialModel {
         next.append(map, graph, arithmetic)?;
         Ok(next)
     }
+    /// Validate and evaluate a new graph against the current rows, then enclose its full-domain outputs.
     fn append(
         &mut self,
         map: ExpressionProgram,
@@ -386,6 +415,7 @@ impl TaylorPolynomialModel {
         Ok(TaylorRange::new(previous, empty))
     }
 }
+/// Check binding arity and polynomial grammar of demanded nodes. Return indexed operand use counts.
 fn validate(
     map: &ExpressionProgram,
     inputs: usize,
@@ -428,11 +458,17 @@ fn validate(
     }
     Ok(uses)
 }
+/// Budgets, original center shifts and charged structural entries for one polynomial stage.
 struct Context<'a> {
+    /// Original Taylor source defining the degree bound, grid and variable order.
     source: &'a TaylorModel,
+    /// Parameter intervals relative to their original center.
     shifts: Vec<DyadicInterval>,
+    /// Shared work and stage-entry budget for structural operations.
     graph: &'a mut ExpressionBudget,
+    /// Shared mantissa and arithmetic work limits for dyadic bounds.
     arithmetic: &'a mut DyadicBudget,
+    /// Cumulative structural entries reserved during stage construction.
     entries: usize,
 }
 impl Context<'_> {
@@ -522,6 +558,7 @@ impl Context<'_> {
         }
         Ok(())
     }
+    /// Charge work and check the cumulative stage-entry limit before growing structural storage.
     fn reserve(&mut self, count: usize) -> Result<(), TaylorPolynomialError> {
         self.entries = self
             .entries
@@ -531,6 +568,7 @@ impl Context<'_> {
         self.graph.charge(count)?;
         Ok(())
     }
+    /// Combine an existing monomial exactly or charge for a new power key and coefficient.
     fn insert(
         &mut self,
         terms: &mut TaylorPolynomialTerms,
@@ -552,6 +590,7 @@ impl Context<'_> {
         }
         Ok(())
     }
+    /// Build the sum, difference or negation of retained polynomials and their interval residuals.
     fn linear(
         &mut self,
         left: &Value,
@@ -589,6 +628,7 @@ impl Context<'_> {
             product: None,
         })
     }
+    /// Convolve sparse coefficients by total degree and retain bounds for discarded monomials and all residual products.
     fn multiply(&mut self, left: &Value, right: &Value) -> Result<Value, TaylorPolynomialError> {
         let mut terms = BTreeMap::new();
         let mut discarded = BTreeMap::new();
@@ -675,6 +715,7 @@ impl Context<'_> {
         })
     }
 }
+/// Enclose the sparse polynomial on the supplied parameter shifts at the source grid precision.
 fn bound(
     terms: &TaylorPolynomialTerms,
     shifts: &[DyadicInterval],

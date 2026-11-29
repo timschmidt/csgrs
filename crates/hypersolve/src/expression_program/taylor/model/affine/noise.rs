@@ -6,8 +6,11 @@ use core::cmp::Ordering;
 /// when projecting an enclosure. This does not assert functional independence.
 #[derive(Clone, Debug)]
 pub struct TaylorNoiseColumn {
+    /// Index of this monomial in the owning affine model.
     term: usize,
+    /// Range of the centered monomial over the certified parameter box.
     domain: DyadicInterval,
+    /// Largest single-row contribution width used to rank this column.
     variation: DyadicInterval,
 }
 impl TaylorNoiseColumn {
@@ -44,7 +47,7 @@ impl TaylorNoiseColumn {
 /// selected columns, and intersect with the independently projected source image.
 /// No intermediate box is adopted as a replacement exact source.
 ///
-/// Replay the original Taylor definition/request, affine map and noise capacity.
+/// Replay the Taylor definition, request, remainder selection, affine map and noise capacity.
 /// This private proof is not deserialized. The fixed original domain cannot be
 /// extrapolated. Construction uses O(T*K) bounded selection work and O(T+K+N+D)
 /// structural scratch for T terms, K retained columns, N outputs and D inputs.
@@ -54,12 +57,19 @@ impl TaylorNoiseColumn {
 /// Explicit clones are caller-owned work, outside construction/query budgets.
 #[derive(Clone, Debug)]
 pub struct TaylorNoiseModel {
+    /// Original affine certificate used for exact coefficients and independent projection.
     source: Arc<TaylorAffineModel>,
+    /// Requested capacity before limiting it to the available nonconstant terms.
     maximum_noise: usize,
+    /// Index of the constant affine term, unused on an empty source.
     constant: usize,
+    /// Selected monomials in decreasing variation order, with canonical ties.
     columns: Vec<TaylorNoiseColumn>,
+    /// Omitted source term indices in source order.
     discarded: Vec<usize>,
+    /// Sum of omitted monomial contributions for each row.
     discarded_remainder: Vec<DyadicInterval>,
+    /// Original projected residual plus omitted contributions per row.
     remainder: Vec<DyadicInterval>,
 }
 impl TaylorNoiseModel {

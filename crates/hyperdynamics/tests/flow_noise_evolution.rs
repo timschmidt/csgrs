@@ -1,4 +1,5 @@
 #![cfg(feature = "flow-noise-evolution")]
+//! End-to-end flow enclosures, resource failures and replay from independent source data.
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::EvolutionOptions,
@@ -15,9 +16,11 @@ use hypersolve::{
 };
 use std::sync::Arc;
 
+/// Build a closed interval from two integer multiples of a common power of two.
 fn d(lo: i64, hi: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(lo.into(), hi.into(), exponent).unwrap()
 }
+/// Build the field (sign · y, 0) with a permuted binding order.
 fn shear(sign: i64, budget: &mut EnclosureBudget) -> ExpressionField<2> {
     let (time, x, y) = (SymbolId(10), SymbolId(20), SymbolId(30));
     let source = ExpressionProgram::compile(
@@ -37,6 +40,7 @@ fn shear(sign: i64, budget: &mut EnclosureBudget) -> ExpressionField<2> {
     .unwrap()
 }
 #[test]
+/// Compose opposite shears across two segment boundaries and recover the original box.
 fn automatic_horizons_preserve_reversible_shear_correlation_and_exact_time() {
     let mut budget = EnclosureBudget::new(EnclosurePolicy::default());
     let initial = BoxN::new([d(-1, 1, 0), d(-1, 1, 0)]).unwrap();
@@ -80,6 +84,7 @@ fn automatic_horizons_preserve_reversible_shear_correlation_and_exact_time() {
 }
 
 #[test]
+/// Exercise invalid times, invalid search options, reusable empty states and zero-duration identity.
 fn validation_precedes_empty_and_identity_and_empty_output_is_reusable() {
     use hyperdynamics::field::evolution::EvolutionFailure;
     use hyperdynamics::field::taylor_flow::noise::evolution::FlowNoiseEvolutionFailure;
@@ -166,6 +171,7 @@ fn validation_precedes_empty_and_identity_and_empty_output_is_reusable() {
 }
 
 #[test]
+/// Resume a segment-limited shear at its certified prefix and recover the analytic endpoint.
 fn stopped_prefix_is_explicit_and_can_seed_a_later_horizon() {
     use hyperdynamics::field::evolution::EvolutionFailure;
     use hyperdynamics::field::taylor_flow::noise::evolution::FlowNoiseEvolutionFailure;
@@ -214,6 +220,7 @@ fn stopped_prefix_is_explicit_and_can_seed_a_later_horizon() {
 }
 
 #[test]
+/// Exhaust the last publication charge, cancel before search, and retry from the same initial state.
 fn publication_exhaustion_cancellation_and_retry_never_publish_partial_success() {
     use hyperdynamics::field::taylor_flow::noise::FlowNoiseStatus;
     let mut setup = EnclosureBudget::new(EnclosurePolicy::default());
@@ -297,6 +304,7 @@ fn publication_exhaustion_cancellation_and_retry_never_publish_partial_success()
 }
 
 #[test]
+/// Evolve the unit product through a positive duration and verify the final time.
 fn zero_dimensional_unit_remains_nonempty_through_the_horizon() {
     let mut budget = EnclosureBudget::new(EnclosurePolicy::default());
     let time = SymbolId(10);
@@ -325,6 +333,7 @@ fn zero_dimensional_unit_remains_nonempty_through_the_horizon() {
 }
 
 #[test]
+/// Check the exact rational Riccati flow against each endpoint and trace fresh residual inputs.
 fn nonlinear_horizon_keeps_fresh_residuals_and_contains_the_exact_riccati_flow() {
     use hyperdynamics::field::taylor_flow::noise::FlowNoiseInput;
     use hyperinterval::DyadicBudget;
@@ -407,6 +416,7 @@ fn nonlinear_horizon_keeps_fresh_residuals_and_contains_the_exact_riccati_flow()
 }
 
 #[test]
+/// Recover the integral of t over [1/4, 3/4] with a permuted time binding.
 fn time_dependent_constant_state_derivative_is_integrated_exactly() {
     let mut budget = EnclosureBudget::new(EnclosurePolicy::default());
     let (time, x) = (SymbolId(10), SymbolId(20));
@@ -457,12 +467,14 @@ fn time_dependent_constant_state_derivative_is_integrated_exactly() {
 }
 
 #[cfg(feature = "serde")]
+/// Serialized input comprising the initial time and box plus ordered field, time and policy triples.
 type Replay = (
     DyadicInterval,
     BoxN<DyadicInterval, 2>,
     Vec<(FieldDefinition, DyadicInterval, FlowNoiseEvolutionOptions)>,
 );
 #[cfg(feature = "serde")]
+/// Rebuild every field from its definition and encode the recovered time and enclosure.
 fn replay(data: Replay) -> Vec<u8> {
     let (start, initial, horizons) = data;
     let mut budget = EnclosureBudget::new(EnclosurePolicy::default());
@@ -486,8 +498,10 @@ fn replay(data: Replay) -> Vec<u8> {
 }
 #[test]
 #[cfg(feature = "serde")]
+/// Require two fresh processes to reconstruct the same exact endpoint bytes from the replay input.
 fn fresh_process_reconstructs_sources_and_replays_automatic_horizons() {
     use hyperdynamics::field::EnclosedVectorField;
+    /// Environment key carrying the source-only replay input to each child.
     const KEY: &str = "HYPERDYNAMICS_AUTOMATIC_NOISE_REPLAY";
     if let Ok(input) = std::env::var(KEY) {
         let data: Replay = serde_json::from_str(&input).unwrap();
@@ -545,17 +559,21 @@ fn fresh_process_reconstructs_sources_and_replays_automatic_horizons() {
 }
 
 #[path = "../examples/flow_noise_evolution.rs"]
+/// Compile the shipped example directly so its public entry point is exercised.
 mod shipped_example;
 #[test]
+/// Run the example through its normal fallible entry point.
 fn shipped_automatic_noise_example_completes() {
     shipped_example::run().unwrap();
 }
 
 #[cfg(feature = "serde")]
 #[path = "support/replay.rs"]
+/// Locate the executable used to replay in a fresh process.
 mod replay;
 
 #[test]
+/// Compare every center, column, domain, residual and enclosure with grid rounding enabled and disabled.
 fn rounding_keeps_on_grid_shear_states_exactly() {
     let mut runs = Vec::new();
     for round_coefficients in [false, true] {
@@ -608,6 +626,7 @@ fn rounding_keeps_on_grid_shear_states_exactly() {
 }
 
 #[test]
+/// Check grid membership and exact rational flow containment at each rounded Riccati endpoint.
 fn rounded_coefficients_complete_a_long_riccati_horizon_containing_the_flow() {
     use hyperinterval::DyadicBudget;
     use hyperreal::Rational;
@@ -690,6 +709,7 @@ fn rounded_coefficients_complete_a_long_riccati_horizon_containing_the_flow() {
 }
 
 #[test]
+/// Measure retained rotation columns and bound the analytic endpoint with alternating sine and cosine series.
 fn relative_column_cutoff_bounds_rotation_columns_and_contains_the_exact_flow() {
     use hyperinterval::DyadicBudget;
     use hyperreal::Rational;
@@ -838,11 +858,10 @@ fn mean_value_endpoint_remainder_certifies_the_same_riccati_solution() {
         report.end_state().unwrap().enclosure().lanes().unwrap()[0].clone()
     });
     let mut scalar = hyperinterval::DyadicBudget::new(16384, 1_000_000_000);
-    let two_thirds = hyperreal::Real::new(hyperreal::Rational::fraction(2, 3).unwrap());
-    let exact = DyadicInterval::from_real(&two_thirds, -80, &mut scalar).unwrap();
+    let exact = hyperreal::Rational::fraction(2, 3).unwrap();
     for end in &ends {
         assert!(
-            !exact.intersection(end, &mut scalar).unwrap().is_empty(),
+            end.to_rational(&mut scalar).unwrap().contains_point(&exact),
             "{end:?}"
         );
     }
@@ -857,12 +876,63 @@ fn mean_value_endpoint_remainder_certifies_the_same_riccati_solution() {
             )
             .unwrap()
     );
-    let (m, e) = widths[1].upper().unwrap();
-    let (n, f) = doubled.upper().unwrap();
-    let mean = m.to_string().parse::<f64>().unwrap() * 2f64.powi(e);
-    let bound = n.to_string().parse::<f64>().unwrap() * 2f64.powi(f);
     assert!(
-        mean <= bound,
-        "mean-value width {mean:e} exceeds twice Lagrange {bound:e}"
+        widths[1]
+            .compare_singleton(&doubled, &mut scalar)
+            .unwrap()
+            .is_le(),
+        "mean-value width {:?} exceeds twice Lagrange {doubled:?}",
+        widths[1]
     );
+}
+
+/// Forward and reverse shears retain both independent parameters at the smallest positive cutoff.
+#[test]
+fn maximum_cutoff_bits_preserve_the_reversible_shear() {
+    let mut budget = EnclosureBudget::new(EnclosurePolicy::default());
+    let initial = BoxN::new([d(-1, 1, 0), d(-1, 1, -1)]).unwrap();
+    let mut state =
+        Arc::new(FlowNoiseState::new(d(0, 0, 0), initial.clone(), &mut budget).unwrap());
+    for (end, sign) in [(1, 1), (2, -1)] {
+        let program = shear(sign, &mut budget)
+            .flow_taylor(1, &mut budget)
+            .unwrap();
+        let report = program.integrate_noise(
+            state,
+            d(end, end, -2),
+            FlowNoiseEvolutionOptions {
+                column_cutoff_bits: Some(u32::MAX),
+                ..Default::default()
+            },
+            &mut budget,
+        );
+        assert!(
+            matches!(report.status(), FlowNoiseEvolutionStatus::Completed),
+            "{:?}",
+            report.status()
+        );
+        state = report.end_state().unwrap().clone();
+        assert_eq!(state.columns().unwrap().len(), 2);
+    }
+    assert_eq!(state.enclosure(), &initial);
+}
+
+/// Older input recipes retain their original enclosure choices when newer option fields are absent.
+#[cfg(feature = "serde")]
+#[test]
+fn omitted_endpoint_options_replay_with_legacy_defaults() {
+    use hypersolve::expression_program::TaylorRemainder;
+    let current = FlowNoiseEvolutionOptions::default();
+    let mut encoded = serde_json::to_value(&current).unwrap();
+    let restored: FlowNoiseEvolutionOptions = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(restored.remainder, TaylorRemainder::Adaptive);
+    assert!(restored.round_coefficients);
+    assert_eq!(restored.column_cutoff_bits, Some(16));
+    for field in ["remainder", "round_coefficients", "column_cutoff_bits"] {
+        encoded.as_object_mut().unwrap().remove(field).unwrap();
+    }
+    let legacy: FlowNoiseEvolutionOptions = serde_json::from_value(encoded).unwrap();
+    assert_eq!(legacy.remainder, TaylorRemainder::Lagrange);
+    assert!(!legacy.round_coefficients);
+    assert_eq!(legacy.column_cutoff_bits, None);
 }

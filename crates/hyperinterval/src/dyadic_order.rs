@@ -4,6 +4,7 @@ use core::cmp::Ordering;
 use num_bigint::BigInt;
 use num_traits::Zero;
 
+/// Order two stored signed dyadic endpoints under the shared comparison budget.
 pub(crate) fn compare(
     a: &BigInt,
     e: i32,
@@ -11,8 +12,22 @@ pub(crate) fn compare(
     f: i32,
     budget: &mut DyadicBudget,
 ) -> Result<Ordering, IntervalError> {
+    compare_scaled(a, e, b, f, 0, budget)
+}
+
+/// Compare against a virtually scaled right endpoint using sign and leading bit
+/// before aligning mantissas. The exponent sum fits in i128 for every i64 shift.
+pub(crate) fn compare_scaled(
+    a: &BigInt,
+    e: i32,
+    b: &BigInt,
+    f: i32,
+    shift: i64,
+    budget: &mut DyadicBudget,
+) -> Result<Ordering, IntervalError> {
     budget.reserve(a.bits().max(b.bits()), 1, false)?;
 
+    let (e, f) = (i128::from(e), i128::from(f) + i128::from(shift));
     if e == f {
         return Ok(a.cmp(b));
     }
@@ -24,7 +39,7 @@ pub(crate) fn compare(
     if sa == Ordering::Equal {
         return Ok(Ordering::Equal);
     }
-    let size = (i128::from(a.bits()) + i128::from(e)).cmp(&(i128::from(b.bits()) + i128::from(f)));
+    let size = (i128::from(a.bits()) + e).cmp(&(i128::from(b.bits()) + f));
     if size != Ordering::Equal {
         return Ok(if sa == Ordering::Less {
             size.reverse()
@@ -36,12 +51,10 @@ pub(crate) fn compare(
     // existing mantissa. Charge before shifting, including on 32-bit hosts.
     budget.reserve(a.bits().max(b.bits()), 1, false)?;
     if e >= f {
-        let shift =
-            usize::try_from(i64::from(e) - i64::from(f)).map_err(|_| IntervalError::Overflow)?;
+        let shift = usize::try_from(e - f).map_err(|_| IntervalError::Overflow)?;
         Ok((a << shift).cmp(b))
     } else {
-        let shift =
-            usize::try_from(i64::from(f) - i64::from(e)).map_err(|_| IntervalError::Overflow)?;
+        let shift = usize::try_from(f - e).map_err(|_| IntervalError::Overflow)?;
         Ok(a.cmp(&(b << shift)))
     }
 }

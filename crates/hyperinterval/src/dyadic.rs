@@ -1,3 +1,4 @@
+//! Bounded integer arithmetic on closed intervals with a shared binary scale.
 use crate::bounds::Bounds;
 use crate::{DomainCoverage, IntervalError, RangeEnclosure, SignSet};
 use num_bigint::{BigInt, BigUint};
@@ -20,7 +21,9 @@ use num_traits::{One, Zero};
 /// accounting. There is no cache, and a fresh budget permits an independent retry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DyadicBudget {
+    /// Maximum reserved magnitude bits for a single arithmetic stage.
     max_bits: u64,
+    /// Unspent deterministic work units shared by successive stages.
     remaining_work: u64,
 }
 
@@ -43,6 +46,7 @@ impl DyadicBudget {
         self.remaining_work
     }
 
+    /// Check the stage width and debit linear or quadratic work before allocating. A failed reservation leaves the remaining counter intact.
     pub(crate) fn reserve(
         &mut self,
         bits: u64,
@@ -70,13 +74,16 @@ impl DyadicBudget {
 /// Endpoints share a signed 32-bit exponent. Common powers of two are removed
 /// up to the exponent's maximum; zero and empty have canonical exponent zero.
 /// Normalization preserves the set, not the originally requested grid tag.
-/// Arithmetic is exact except explicitly outward-rounded division/regridding.
+/// Set arithmetic is exact where documented. Grid enclosures round outward for
+/// division, roots, conversions and unrepresentable half-step measurements.
 /// Common-grid operations keep exact zero on the other operand's grid. Copying
 /// zero still consumes work, but requires no magnitude-bit shift reservation;
 /// an interval that merely contains zero receives ordinary alignment accounting.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DyadicInterval {
+    /// Ordered integer endpoints on the shared grid, absent for the empty set.
     bounds: Option<Bounds<BigInt>>,
+    /// Binary scale applied to both mantissas. Zero and empty use exponent zero.
     exponent: i32,
 }
 
@@ -218,6 +225,19 @@ impl DyadicInterval {
         other: &Self,
         budget: &mut DyadicBudget,
     ) -> Result<core::cmp::Ordering, IntervalError> {
+        self.compare_scaled_singleton(other, 0, budget)
+    }
+
+    /// Order this point against `other * 2^shift` exactly, including scales outside
+    /// the stored exponent range. Equal leading bits require at most the wider input
+    /// mantissa for alignment. Both operands must be singletons and the caller's
+    /// size and work limits apply even when the result follows from signs alone.
+    pub fn compare_scaled_singleton(
+        &self,
+        other: &Self,
+        shift: i64,
+        budget: &mut DyadicBudget,
+    ) -> Result<core::cmp::Ordering, IntervalError> {
         let Some((a, b, e)) = self.bounds() else {
             return Err(IntervalError::NonSingletonEndpoint);
         };
@@ -228,7 +248,7 @@ impl DyadicInterval {
         if a != b || c != d {
             return Err(IntervalError::NonSingletonEndpoint);
         }
-        crate::dyadic_order::compare(a, e, c, f, budget)
+        crate::dyadic_order::compare_scaled(a, e, c, f, shift, budget)
     }
 
     /// Exact endpoint distance as a singleton interval; empty for empty input.
@@ -299,6 +319,7 @@ impl DyadicInterval {
         self.half_measure_enclosure(true, budget)
     }
 
+    /// Bound half the endpoint sum or difference on the finest stored grid when the exact midpoint or radius lies between grid points.
     fn half_measure_enclosure(
         &self,
         difference: bool,
@@ -316,6 +337,7 @@ impl DyadicInterval {
         Self::new(lo, hi, exponent)
     }
 
+    /// Form the endpoint sum or difference and optionally halve the scale exactly. Return overflow if the resulting point is unrepresentable.
     fn measure(
         &self,
         difference: bool,
@@ -335,9 +357,9 @@ impl DyadicInterval {
         )
     }
 
-    // Normalize new exact results whose temporary exponent may exceed storage.
-    // Remove only exact common factors; increasing an excessive exponent's
-    // mantissas requires a separate reservation before shifting.
+    /// Normalize new exact results whose temporary exponent may exceed storage.
+    /// Remove only exact common factors; increasing an excessive exponent's
+    /// mantissas requires a separate reservation before shifting.
     fn from_wide_exponent(
         mut lower: BigInt,
         mut upper: BigInt,
@@ -380,12 +402,13 @@ impl DyadicInterval {
             .map_or(SignSet::Empty, |b| b.as_refs().signs(&BigInt::zero()))
     }
 
+    /// Largest stored endpoint magnitude in bits, or zero for empty.
     fn bits(&self) -> u64 {
         self.bounds().map_or(0, |(a, b, _)| a.bits().max(b.bits()))
     }
 
-    // Nonempty operands share the finer grid unless one is exactly zero.
-    // Canonical zero has exponent zero and is representable on every grid.
+    /// Nonempty operands share the finer grid unless one is exactly zero.
+    /// Canonical zero has exponent zero and is representable on every grid.
     fn common_exponent(&self, other: &Self) -> i32 {
         if self.exponent == other.exponent {
             self.exponent
@@ -398,8 +421,8 @@ impl DyadicInterval {
         }
     }
 
-    // Align exactly to a no-coarser grid (zero permits any grid).
-    // Reserve before cloning or shifting.
+    /// Align exactly to a no-coarser grid (zero permits any grid).
+    /// Reserve before cloning or shifting.
     fn align(
         &self,
         exponent: i32,
@@ -426,17 +449,16 @@ impl DyadicInterval {
     /// Outward enclosure on the grid `2^precision`; finer grids preserve the set.
     ///
     /// The result is normalized, so its stored exponent may be larger than
-    /// `precision`. Precision specifies spacing, not a bound on interval width.
+    /// `precision`. Equal or finer grids charge for copying the stored mantissas.
+    /// Precision specifies spacing, not a bound on interval width.
     pub fn regrid(&self, precision: i32, budget: &mut DyadicBudget) -> Result<Self, IntervalError> {
         let Some((a, b, e)) = self.bounds() else {
             return Ok(Self::empty());
         };
         if precision <= e {
-            let (a, b) = self
-                .align(precision, budget)?
-                .expect("nonempty input")
-                .endpoints();
-            return Self::new(a, b, precision);
+            // Every point on the stored grid already lies on the requested grid.
+            budget.reserve(self.bits(), 2, false)?;
+            return Ok(self.clone());
         }
         budget.reserve(self.bits(), 4, false)?;
         let shift = usize::try_from(i64::from(precision) - i64::from(e))
@@ -456,6 +478,7 @@ impl DyadicInterval {
         self.add_sub(other, budget, true)
     }
 
+    /// Align independent nonempty operands and add or subtract their directed endpoints.
     fn add_sub(
         &self,
         other: &Self,
@@ -527,6 +550,7 @@ impl DyadicInterval {
         self.order_image(other, budget, true)
     }
 
+    /// Align nonempty operands and take the endpoint-wise minimum or maximum on their common grid.
     fn order_image(
         &self,
         other: &Self,
@@ -770,6 +794,7 @@ impl DyadicInterval {
         Ok(crate::dyadic_order::compare(upper, e, lower, f, budget)?.is_lt())
     }
 
+    /// Test lower and upper inclusion with strict comparisons for interior containment. Empty is included in every set.
     fn included_in(
         &self,
         other: &Self,
@@ -796,7 +821,7 @@ impl DyadicInterval {
     }
 }
 
-// Nonnegative point powers use the integer backend, never interval products.
+/// Nonnegative point powers use the integer backend, never interval products.
 fn endpoint_power(
     value: &BigInt,
     exponent: u32,
@@ -819,10 +844,10 @@ fn endpoint_power(
     Ok(value.pow(exponent))
 }
 
-// For n >= 0 and d > 0, floor(sqrt(n/d * 2^shift)) equals
-// floor(sqrt(floor(n/d * 2^shift))). The upper endpoint equals this floor
-// exactly when the quotient is integral and its floor is a perfect square.
-// Domain checks belong to the public entry points.
+/// For nonnegative n and positive d, the integer square root of the floored scaled
+/// quotient gives its downward-rounded square root. The upper endpoint equals this floor
+/// exactly when the quotient is integral and its floor is a perfect square.
+/// Domain checks belong to the public entry points.
 fn scaled_sqrt(
     n: &BigUint,
     d: &BigUint,
@@ -854,8 +879,8 @@ fn scaled_sqrt(
     Ok((BigInt::from(lower), BigInt::from(upper)))
 }
 
-// Exact floor/ceiling of (numerator / denominator) * 2^shift.
-// Guard bit growth before constructing either scaled operand.
+/// Exact floor/ceiling of (numerator / denominator) * 2^shift.
+/// Guard bit growth before constructing either scaled operand.
 pub(crate) fn scaled_quotient(
     n: &BigInt,
     d: &BigInt,
@@ -874,6 +899,7 @@ pub(crate) fn scaled_quotient(
     Ok((n.div_floor(&d), n.div_ceil(&d)))
 }
 
+/// Reserve four quadratic stages for the scaled numerator or denominator and return the checked shift magnitude.
 pub(crate) fn admitted_shift(
     numerator_bits: u64,
     denominator_bits: u64,
@@ -887,6 +913,7 @@ pub(crate) fn admitted_shift(
 }
 
 #[cfg(feature = "rational")]
+/// Conversions between exact rationals and dyadic enclosures, with a certified-real bridge when enabled.
 mod bridge {
     use super::*;
     use crate::RationalInterval;
@@ -966,8 +993,8 @@ mod bridge {
         }
     }
 
-    // Both positive endpoints have already been admitted for canonicalization.
-    // Compare stored parts first to reuse equal coordinates without a second reduction.
+    /// Both positive endpoints have already been admitted for canonicalization.
+    /// Compare stored parts first to reuse equal coordinates without a second reduction.
     fn equal_sqrt_endpoints(a: &Rational, b: &Rational) -> bool {
         if a.storage_identity() == b.storage_identity() {
             return true;
@@ -983,7 +1010,7 @@ mod bridge {
         a.is_zero() || (a.denominator() == b.denominator() && a.numerator() == b.numerator())
     }
 
-    // Release the admission frame before entering the integer square-root kernel.
+    /// Admit possible reductions of both positive endpoints before the first canonical accessor runs.
     #[inline(never)]
     fn reserve_sqrt_reductions(
         a: &Rational,
@@ -998,6 +1025,7 @@ mod bridge {
         Ok(())
     }
 
+    /// Read the stored signed ratio and return floor and ceiling grid coordinates without reducing the source.
     fn round_rational(
         value: &Rational,
         precision: i32,
@@ -1060,14 +1088,15 @@ mod bridge {
         }
 
         /// Imports exact rational endpoints only when both lie on the specified
-        /// grid. No purported dyadic certificate is trusted without validation.
+        /// grid. Admission for rational endpoint comparison precedes the order check,
+        /// followed by directed rounding and exact membership checks for both endpoints.
         pub fn from_grid_bounds(
             lower: &Rational,
             upper: &Rational,
             precision: i32,
             budget: &mut DyadicBudget,
         ) -> Result<Self, IntervalError> {
-            if lower > upper {
+            if budget.rational().compare(lower, upper)?.is_gt() {
                 return Err(IntervalError::ReversedEndpoints);
             }
             let (lo, lo_ceil) = round_rational(lower, precision, budget)?;
@@ -1155,7 +1184,9 @@ impl DyadicInterval {
 
 #[cfg(test)]
 #[path = "dyadic_quotient_tests.rs"]
+/// Resource and arithmetic witnesses for scaled integer quotients.
 mod quotient_tests;
 
 #[path = "dyadic_affine.rs"]
+/// Exact scalar multiplication and affine combinations of dyadic intervals.
 mod affine;

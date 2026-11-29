@@ -13,6 +13,12 @@
 
 ## 0.1.0 (unreleased)
 
+- Equal or finer dyadic regridding now charges only for copying the normalized
+  endpoints. Importing rational grid bounds charges for the endpoint order check.
+- Dyadic points can be compared against a power-of-two multiple of another
+  point with `compare_scaled_singleton`. It accepts every signed 64-bit shift
+  and charges for the input mantissas and any necessary alignment.
+
 - Add opt-in strict binary32/binary64 enclosures on `aarch64-unknown-linux-gnu`
   with `float-enclosure-aarch64-linux-gnu`.
 

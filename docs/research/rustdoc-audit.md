@@ -31227,6 +31227,64 @@ point/grid batch, and the two SDF targets passed all 19 tests again after
 the contour changes. All-target all-feature Clippy, the fuzz target check
 and workspace formatting passed under the session waiver.
 
+## Dyadic grids, Taylor joins and affine flow endpoints (29 November 2026)
+
+On `cc91d1610`, the audit followed a dyadic comparison from Hyperinterval through
+Hypersolve's Taylor noise selection to a certified Hyperdynamics endpoint reused
+by an inverse shear. The affected contracts are exact order and containment,
+bounded work and growth, typed failure, replay and accurate scope (P1, P5, P6, P37).
+
+| Reviewed library sources | Authored behavior and acceptance evidence | Documented / counted |
+| --- | --- | --- |
+| Hyperinterval `src/dyadic.rs` and `src/dyadic_order.rs` | Reviewed grid normalization, measures, powers, signed endpoint order, directed arithmetic, rational bridges and native replay. An equal or finer grid now needs only the canonical copy. Rational grid import charges before comparing endpoints. Virtual scaling handles signed 64-bit shifts with the existing leading-bit and mantissa comparison. | 72/72 and 3/3 |
+| Hypersolve Taylor `model/affine.rs` and `model/affine/noise.rs` | Reviewed exact weights, shared monomials, source and residual projection, ranking, omitted terms, empty products and replay inputs. | 45/45 and 24/24 |
+| Hypersolve Taylor `model/polynomial.rs` and `model/polynomial/combination.rs` | Reviewed demand validation, total degree, residual cross terms, stage inspection, parameter correspondence, re-expansion, subdomain intersection and both kinds of joined operands. Join accounting now includes both per-node tables and the parameter map. | 61/61 and 17/17 |
+| Hyperdynamics `field/taylor_flow/noise.rs` and `noise/evolution.rs` | Reviewed input identity, trajectory proof reuse, endpoint construction, signed rounding error, relative column filtering, shared budget, terminal status and prefix evidence. | 75/75 and 43/43 |
+
+All eight library files reached their listed counts in native all-feature
+nightly Rustdoc with private and hidden items. The wider library counts were
+639/905 for Hyperinterval, 4,564/6,486 for Hypersolve and 758/1,057 for
+Hyperdynamics. Stable private HTML builds passed with warnings denied. Inspected
+the rendered scaled comparison, adaptive remainder contract and generated join
+stage description.
+
+The regression fixtures preserve five observations from the pre-fix revision.
+
+- The adaptive first-order remainder for x² about one exceeded its Lagrange
+  bound. For domain radius h, the separate intervals are [−2h², 2h²] and
+  [0, h²]. The test pins the adaptive selection at h = 1/64, 1/16 and 1/8.
+- The largest `u32` column cutoff stopped an ordinary shear with a structural
+  size error. The repaired filter retains both columns through inverse composition
+  and recovers the original anisotropic box. A Riccati fixture now proves
+  containment of 2/3 by exact rational order and compares dyadic widths directly.
+- An empty 64-stage Taylor history admitted a join one entry below the combined
+  stage requirement. The regression checks exact-limit success, one-entry-short
+  failure and reusable output arity after retry.
+- Regridding [−7, 9] × 2⁻³ to an extremely fine grid exhausted a small budget
+  despite the normalized endpoints fitting in four bits. The test checks the
+  two endpoint copies and independent size and work failures.
+- Grid import compared 17/16 and 15/16 with zero work available. The test
+  checks exhaustion before validation and both endpoint orders on retry.
+
+Also reviewed Hyperinterval's `dyadic_quotient_tests.rs`, `tests/dyadic.rs`
+and `tests/widths.rs`, Hypersolve's mean-value and combination fixtures, and
+Hyperdynamics' automatic-flow harness, trace driver, retained trace fixture,
+flow evolution bench and changelog. The bench retains both horizon reports
+per input cell. Its eight Criterion cases passed in test mode. Checked private
+benchmark HTML using Cargo's actual benchmark dependency arguments after
+ordinary Cargo benchmark Rustdoc omitted its self-crate and dev dependencies.
+No new timing was collected. The expanded automatic-flow harness registered
+all 15 fixtures.
+
+Hyperinterval's all-feature library and test targets passed 319 tests. The
+eight selected Hypersolve and Hyperdynamics integration targets passed 78,
+and all 14 QR evolution tests passed. A dyadic-only build passed the 12
+enabled arithmetic and width tests. A feature-free width harness compiled.
+The nine combination tests passed again after restoring the up-front aggregate
+size check. Focused warnings-denied Clippy and workspace formatting passed
+under the owner's full-check waiver. The integration ledger records current
+source hashes. Repository-wide semantic and configuration review remains open.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

@@ -1,5 +1,7 @@
-//! Same completed identity-map enclosure contract, including complete proof retention.
-use criterion::{Criterion, criterion_group, criterion_main};
+//! Timed forward and inverse translations or shears, including retained search proofs.
+//! Both transports must cover the initial square within 1/8 in x and exactly in y.
+//! Cartesian shear uses eight y cells to meet the same enclosure requirement.
+use criterion::Criterion;
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::{EvolutionOptions, EvolutionRequest},
@@ -19,9 +21,11 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 use std::{hint::black_box, sync::Arc};
+/// Closed interval with both endpoints on the supplied binary grid.
 fn d(lo: i64, hi: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(lo.into(), hi.into(), e).unwrap()
 }
+/// Compile opposite unit translations or y-dependent shears in the same binding order.
 fn fields(constant: bool) -> [ExpressionField<2>; 2] {
     let (time, x, y) = (SymbolId(10), SymbolId(20), SymbolId(30));
     [1, -1].map(|sign| {
@@ -48,11 +52,16 @@ fn fields(constant: bool) -> [ExpressionField<2>; 2] {
         .unwrap()
     })
 }
+/// Retain the full output cover and both horizon reports for every cell until the timed iteration drops them.
 struct Completed {
+    /// Final certified boxes for the input cells in order.
     cover: Vec<BoxN<DyadicInterval, 2>>,
+    /// Positive-duration horizon reports retaining correlated affine states.
     noise: Vec<FlowNoiseEvolution<2>>,
+    /// Positive-duration Cartesian trajectory reports for the subdivided or translated input.
     boxes: Vec<FlowTaylorEvolution<2>>,
 }
+/// Evolve the entire square to 3/8 and back under the inverse field to 3/4, checking containment against the analytic identity.
 fn complete(
     programs: &[FlowTaylorProgram<2>; 2],
     noise: bool,
@@ -141,6 +150,7 @@ fn complete(
     assert_eq!(output.noise.len() + output.boxes.len(), 2 * cells);
     output
 }
+/// Time cold preparation and warm program reuse separately for Cartesian and correlated endpoint propagation.
 fn benchmark(c: &mut Criterion) {
     for constant in [true, false] {
         let field = fields(constant);
@@ -170,5 +180,13 @@ fn benchmark(c: &mut Criterion) {
         }
     }
 }
-criterion_group!(benches, benchmark);
-criterion_main!(benches);
+/// Register and run the translation and shear cases selected by Criterion's command line.
+pub fn benches() {
+    benchmark(&mut Criterion::default().configure_from_args());
+}
+
+/// Run the benchmark group and emit Criterion's final summary for this executable.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

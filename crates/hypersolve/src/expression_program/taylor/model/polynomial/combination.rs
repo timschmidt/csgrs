@@ -24,18 +24,21 @@ impl From<TaylorPolynomialModel> for TaylorOperand {
     }
 }
 impl TaylorOperand {
+    /// Original model defining the parameter names, centers and certified domains.
     fn base(&self) -> &TaylorModel {
         match self {
             Self::Model(model) => model,
             Self::Polynomial(model) => &model.source,
         }
     }
+    /// Count the rows exposed by the final stage or original source.
     fn outputs(&self) -> usize {
         match self {
             Self::Model(model) => model.image().len(),
             Self::Polynomial(model) => model.range.len(),
         }
     }
+    /// Range the complete operand on its projected subdomain using its retained proof.
     fn enclose_on(
         &self,
         domain: &[DyadicInterval],
@@ -48,15 +51,18 @@ impl TaylorOperand {
         })
     }
 }
+/// Evidence for appending independent Taylor rows in the receiving parameter system.
 #[derive(Debug)]
 pub(super) struct Join {
+    /// Shared operand including its original guards and any generated model history.
     pub(super) operand: TaylorOperand,
-    // Receiving rows passed through before the operand's rows.
+    /// Receiving rows passed through before the operand's rows.
     inputs: usize,
-    // Receiving parameter slot of each operand parameter.
+    /// Receiving parameter slot of each operand parameter.
     slots: Vec<usize>,
 }
 impl Join {
+    /// Combined row count, checked for overflow during stage construction.
     pub(super) fn arity(&self) -> usize {
         self.inputs + self.operand.outputs()
     }
@@ -72,8 +78,8 @@ impl TaylorModel {
     /// existing truncation/cross-remainder engine, then its complete residual
     /// is added. No derivatives are regenerated. Later maps can then add,
     /// subtract or multiply rows of both models. Replay both original
-    /// definitions/requests and the ordered maps; serialized certificates are not
-    /// accepted as proof.
+    /// definitions, centers, domains, orders, precision and remainder selections,
+    /// including any prior stages of either operand.
     pub fn join(
         self: Arc<Self>,
         operand: impl Into<TaylorOperand>,
@@ -109,6 +115,7 @@ impl TaylorPolynomialModel {
     pub fn joined(&self, stage: usize) -> Option<&TaylorOperand> {
         Some(&self.stages.get(stage)?.join.as_ref()?.operand)
     }
+    /// Match parameters and verify domain inclusion before re-expanding and appending certified operand rows.
     fn append_join(
         &mut self,
         operand: TaylorOperand,
@@ -151,7 +158,7 @@ impl TaylorPolynomialModel {
         let total = inputs
             .checked_add(outputs)
             .ok_or(ExpressionError::SizeExhausted)?;
-        graph.check_entries(&[history, uses.len(), total])?;
+        graph.check_entries(&[history, slots.len(), uses.len(), uses.len(), total])?;
         let mut context = Context {
             source: &self.source,
             shifts: Vec::new(),
@@ -159,6 +166,9 @@ impl TaylorPolynomialModel {
             arithmetic,
             entries: history,
         };
+        context.reserve(slots.len())?;
+        // Both the demand counts and retained node values are indexed by the expansion graph.
+        context.reserve(uses.len())?;
         context.reserve(uses.len())?;
         context.reserve(total)?;
         let mut values: Vec<Option<Arc<Value>>> = vec![None; uses.len()];
@@ -171,11 +181,15 @@ impl TaylorPolynomialModel {
                 context.arithmetic,
             )?;
             context.reserve(context.shifts.len())?;
-            let previous = match self.stages.last() {
-                Some(stage) => stage.outputs.clone(),
+            result = match self.stages.last() {
+                Some(stage) => {
+                    context.graph.charge(inputs)?;
+                    stage.outputs.clone()
+                }
                 None => context.rows(&self.source, inputs)?,
             };
             // Each operand parameter x is c + (x - c) about the receiving center.
+            context.reserve(slots.len())?;
             let mut identity = Vec::new();
             for &slot in &slots {
                 context.graph.charge(1)?;
@@ -195,16 +209,11 @@ impl TaylorPolynomialModel {
                 }));
             }
             context.evaluate(&map, &uses, &identity, &mut values)?;
-            let remainders: Vec<&DyadicInterval> = match &operand {
-                TaylorOperand::Model(model) => model.remainder.iter().collect(),
-                TaylorOperand::Polynomial(model) => model
-                    .stages
-                    .last()
-                    .map(|s| s.outputs.iter().map(|v| &v.remainder).collect())
-                    .unwrap_or_default(),
-            };
-            result.extend(previous);
-            for (&node, remainder) in map.definition().outputs.iter().zip(remainders) {
+            for (output, &node) in map.definition().outputs.iter().enumerate() {
+                let remainder = match rows {
+                    Some(values) => &values[output].remainder,
+                    None => &base.remainder[output],
+                };
                 context.graph.charge(1)?;
                 let value = values[node].as_ref().expect("demanded output");
                 let mut terms = BTreeMap::new();
@@ -244,6 +253,7 @@ impl TaylorPolynomialModel {
         context.graph.charge(0)?;
         Ok(())
     }
+    /// Keep preceding rows and intersect each appended polynomial enclosure with the original operand on the matched query box.
     #[allow(clippy::too_many_arguments, reason = "private enclosure step")]
     pub(super) fn enclose_join(
         &self,

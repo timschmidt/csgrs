@@ -1,5 +1,7 @@
+//! Exact widths and point ordering across fixed, IEEE and dyadic representations.
 #[cfg(feature = "fixed")]
 #[test]
+/// Check unsigned full-span widths, fixed scale identity and serialization validation.
 fn fixed_widths_preserve_unsigned_range_and_scale() {
     use hyperinterval::{FixedInterval as I, FixedWidth, IntervalError};
     let full = I::<i64, 63>::new(i64::MIN, i64::MAX)
@@ -43,9 +45,11 @@ fn fixed_widths_preserve_unsigned_range_and_scale() {
 }
 
 #[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+/// Generate the width-order oracle and boundary tests for one IEEE binary format.
 macro_rules! float_cases {
     ($test:ident,$i:ty,$w:ty,$f:ty,$bits:ty,$infinity:expr,$fraction:expr,$from:ident) => {
         #[test]
+        /// Compare exact width ordering with rational endpoint differences and check outward conversion and replay.
         fn $test() {
             use core::cmp::Ordering;
             use hyperinterval::IntervalError;
@@ -175,6 +179,7 @@ float_cases!(
 
 #[cfg(feature = "dyadic")]
 #[test]
+/// Check signs, exponent extremes, typed input failures and the exact arithmetic work boundary.
 fn singleton_order_shares_budget_and_does_not_expand_exponent_gaps() {
     use core::cmp::Ordering;
     use hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
@@ -220,6 +225,30 @@ fn singleton_order_shares_budget_and_does_not_expand_exponent_gaps() {
         assert_eq!(
             a.compare_singleton(&invalid, &mut DyadicBudget::new(32, 1000)),
             Err(IntervalError::NonSingletonEndpoint)
+        );
+    }
+}
+
+#[cfg(feature = "dyadic")]
+/// Virtual scaling orders signed points across the exponent limits within a small mantissa budget.
+#[test]
+fn scaled_singleton_order_handles_exponent_limits_and_exact_ties() {
+    use core::cmp::Ordering::{Equal, Greater, Less};
+    use hyperinterval::{DyadicBudget, DyadicInterval as I};
+    let p = |m: i32, e| I::point(m.into(), e).unwrap();
+    for (a, b, shift, expected) in [
+        (p(1, i32::MIN), p(1, i32::MIN), i64::MIN, Greater),
+        (p(-1, i32::MAX), p(-1, i32::MAX), i64::MAX, Greater),
+        (p(0, 0), p(1, i32::MIN), i64::MIN, Less),
+        (p(0, 0), p(0, 0), i64::MAX, Equal),
+        (p(3, i32::MAX), p(3, i32::MIN), i64::from(u32::MAX), Equal),
+        (p(5, -2), p(3, 1), -2, Less),
+        (p(-5, -2), p(-3, 1), -2, Greater),
+    ] {
+        assert_eq!(
+            a.compare_scaled_singleton(&b, shift, &mut DyadicBudget::new(8, 100))
+                .unwrap(),
+            expected
         );
     }
 }

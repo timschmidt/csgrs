@@ -250,3 +250,42 @@ fn replay_uses_the_original_remainder_selection() {
         }
     }
 }
+
+/// At the inclusive one-sixteenth threshold, x² uses only the mean-value remainder.
+#[test]
+fn square_distinguishes_adaptive_width_from_lagrange_at_the_threshold() {
+    let id = SymbolId(1);
+    let x = Expr::anonymous_symbol(id);
+    let square = ExpressionProgram::compile(&[x.clone() * x], &[id], &mut graph()).unwrap();
+    for k in [6, 4, 3] {
+        let unit = 1_i64 << k;
+        let request = TaylorRequest {
+            center: vec![d(1, 1, 0)],
+            domain: vec![d(unit - 1, unit + 1, -k)],
+            order: 1,
+            precision: -64,
+        };
+        let build = |form| {
+            square
+                .taylor_model_with(request.clone(), form, &mut graph(), &mut scalar())
+                .unwrap()
+        };
+        let adaptive = build(TaylorRemainder::Adaptive);
+        let lagrange = build(TaylorRemainder::Lagrange);
+        // For x = 1 + u, the true remainder is u². The mean-value
+        // form multiplies the derivative deviation 2u by an independent u.
+        let squared = d(0, 1, -2 * k);
+        let mean = d(-2, 2, -2 * k);
+        assert_eq!(lagrange.remainder(), std::slice::from_ref(&squared));
+        assert_eq!(
+            build(TaylorRemainder::MeanValue).remainder(),
+            std::slice::from_ref(&mean)
+        );
+        let uses_lagrange = adaptive
+            .remainder_terms()
+            .iter()
+            .any(|term| term.kind() == TaylorRemainder::Lagrange);
+        assert_eq!(uses_lagrange, k < 4);
+        assert_eq!(adaptive.remainder(), &[if k < 4 { squared } else { mean }]);
+    }
+}
