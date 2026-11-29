@@ -1,3 +1,6 @@
+//! Exact Boolean completion on generated boundary pairs and retained failure geometries.
+//! The deterministic matrices check selected contacts and overlaps. The differential
+//! compares batch and single-operation regions under the strict predicate policy.
 #[path = "../benches/common/pathological.rs"]
 mod pathological_fixture;
 mod support;
@@ -12,6 +15,7 @@ use hypercurve::{
 use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestCaseError};
 
+/// Four regularized operations compared against the shared batch arrangement.
 const BOOLEAN_OPERATIONS: [BooleanOp; 4] = [
     BooleanOp::Union,
     BooleanOp::Intersection,
@@ -19,31 +23,53 @@ const BOOLEAN_OPERATIONS: [BooleanOp; 4] = [
     BooleanOp::Xor,
 ];
 
+/// Identifies a formerly blocked exact computation exercised by the retained corpus.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum RetiredFailure {
+    /// Algebraic polyline crossing parameters.
     AlgebraicPolylineContacts,
+    /// Sign selection between unlike curved carriers.
     MixedFamilyRealSign,
+    /// Contact parameter image with transcendental coefficients.
     RealCoefficientConicParameterImage,
+    /// Orientation of a general rational Bézier with equal weights.
     UniformWeightGeneralRationalArea,
+    /// Loss of a true intersection during interval candidate pruning.
     CandidateImageIntervalPruning,
+    /// Image of a degree-twelve parameter through a rational coordinate.
     RationalImageDegreeBound,
+    /// Finite contact on a projective line image.
     FiniteLineImageContactReplay,
+    /// Multiple outgoing carriers at an XOR vertex.
     SharedEndpointXorTraversal,
+    /// Absence of a chart-extension root during conic replay.
     ConicChartAbsencePropagation,
+    /// Unequal projection candidate counts for a rational and polynomial graph.
     PolynomialGraphProjectionReplay,
+    /// Drop of eliminated degree at an interpolation sample.
     RationalResultantDegreeDropSampling,
+    /// Partial overlap of boundaries with independently parameterized line images.
     DegreeElevatedLineImageOverlap,
+    /// Isolation after deflating an endpoint factor.
     ConicEndpointRootIsolation,
+    /// A transformed rectangle with degree-elevated boundary edges.
     TransformedDegreeElevatedLineImage,
+    /// Circle quarters on the same supporting conic.
     CircularConicSharedComponent,
+    /// Reversed traversal of the same circular conic.
     ReversedProjectiveConicOverlap,
+    /// Contact of a line endpoint with a circular boundary.
     CircularLineEndpointReplay,
+    /// Contacts between translated circular conics.
     DistinctCircularConicContacts,
+    /// Circular subtraction from two overlapping material loops.
     SignedCompoundCircularSubtraction,
+    /// Circular cut through a union of perpendicular spokes.
     ThermalSpokeCircularSubtraction,
 }
 
 impl RetiredFailure {
+    /// Categories that must each still have at least one executable region pair.
     const ALL: [Self; 20] = [
         Self::AlgebraicPolylineContacts,
         Self::MixedFamilyRealSign,
@@ -68,44 +94,65 @@ impl RetiredFailure {
     ];
 }
 
+/// Operands retained together with the decision their geometry once blocked.
 #[derive(Debug)]
 struct RetiredFailureCase {
+    /// Decision covered by these particular operands.
     failure: RetiredFailure,
+    /// Left operand of difference and first operand for contact provenance.
     first: CurveRegion2,
+    /// Right operand of difference and second operand for contact provenance.
     second: CurveRegion2,
 }
 
+/// Small integer recipe for a four-edge boundary with independently selected horizontal carriers.
 #[derive(Clone, Debug)]
 struct GeneratedRegion {
+    /// Left edge of the generating rectangle.
     origin_x: i16,
+    /// Height of the lower chord before adding curvature.
     origin_y: i16,
+    /// Positive horizontal chord length shared by both curved sides.
     width: i16,
+    /// Positive separation between upper and lower chords.
     height: i16,
+    /// Family index for the lower edge traversed from left to right.
     lower_family: u8,
+    /// Family index for the upper edge traversed from right to left.
     upper_family: u8,
+    /// Vertical control displacement or numerator of the circular bulge.
     curvature: i16,
+    /// Positive numerator for interior rational control weights.
     weight_numerator: i16,
+    /// Positive divisor for interior rational control weights.
     weight_denominator: i16,
 }
 
+/// An ordered pair of region recipes that proptest shrinks and replays together.
 #[derive(Clone, Debug)]
 struct GeneratedBooleanCase {
+    /// Left operand of difference and first operand for contact provenance.
     first: GeneratedRegion,
+    /// Right operand of difference and second operand for contact provenance.
     second: GeneratedRegion,
 }
 
+/// Embed a signed generator coordinate as an exact scalar.
 fn integer(value: i16) -> Real {
     Real::from(value)
 }
 
+/// Construct an exact rational from the fixture’s integer numerator and nonzero denominator.
 fn fraction(numerator: i16, denominator: i16) -> Real {
     (integer(numerator) / integer(denominator)).expect("generated denominator is positive")
 }
 
+/// Build a Cartesian point from two exact integer coordinates.
 fn point(x: i16, y: i16) -> Point2 {
     Point2::new(integer(x), integer(y))
 }
 
+/// Retain the exact binary rational values of the original finite failure coordinates.
 fn exact_f64_point(x: f64, y: f64) -> Point2 {
     Point2::new(
         Real::try_from(x).expect("retired binary-rational x is finite"),
@@ -113,6 +160,7 @@ fn exact_f64_point(x: f64, y: f64) -> Point2 {
     )
 }
 
+/// Interpolate the chord at the requested fraction and apply a signed vertical displacement.
 fn affine_control(
     start: &Point2,
     end: &Point2,
@@ -127,6 +175,7 @@ fn affine_control(
     )
 }
 
+/// Return a single cubic span with four endpoint knots at zero and one.
 fn clamped_cubic_knots() -> Vec<Real> {
     vec![
         Real::zero(),
@@ -140,6 +189,7 @@ fn clamped_cubic_knots() -> Vec<Real> {
     ]
 }
 
+/// Construct one of eight native horizontal edge families with the requested endpoints and control offset.
 fn generated_boundary_curve(
     family: u8,
     start: Point2,
@@ -197,6 +247,7 @@ fn generated_boundary_curve(
     }
 }
 
+/// Join independently generated top and bottom carriers with vertical line segments.
 fn generated_path(specification: &GeneratedRegion) -> CurvePath2 {
     let min_x = specification.origin_x;
     let min_y = specification.origin_y;
@@ -236,6 +287,7 @@ fn generated_path(specification: &GeneratedRegion) -> CurvePath2 {
     .expect("generated exact boundary is connected")
 }
 
+/// Admit the generated path as a material loop under nonzero winding.
 fn generated_region(specification: &GeneratedRegion) -> CurveRegion2 {
     let path = generated_path(specification);
     CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -246,6 +298,7 @@ fn generated_region(specification: &GeneratedRegion) -> CurveRegion2 {
     .expect("outward graph curves form a simple exact region")
 }
 
+/// Generate small positive dimensions and weights, eight edge families and bounded control offsets.
 fn generated_region_strategy() -> impl Strategy<Value = GeneratedRegion> {
     (
         -24_i16..=24,
@@ -283,11 +336,13 @@ fn generated_region_strategy() -> impl Strategy<Value = GeneratedRegion> {
         )
 }
 
+/// Generate and shrink two operand recipes independently.
 fn generated_boolean_case_strategy() -> impl Strategy<Value = GeneratedBooleanCase> {
     (generated_region_strategy(), generated_region_strategy())
         .prop_map(|(first, second)| GeneratedBooleanCase { first, second })
 }
 
+/// Replay seeds from the source-adjacent regressions file and request 32 random cases by default.
 fn exact_boolean_fuzz_config() -> ProptestConfig {
     let cases = std::env::var("HYPERCURVE_EXACT_BOOLEAN_FUZZ_CASES")
         .ok()
@@ -307,6 +362,7 @@ fn exact_boolean_fuzz_config() -> ProptestConfig {
     }
 }
 
+/// Require blocker-free intersection and batch construction. When requested, compare each immediate result by structural equality or an empty exact XOR.
 fn exact_boolean_results(
     label: &str,
     first: &CurveRegion2,
@@ -381,6 +437,7 @@ fn exact_boolean_results(
     Ok(())
 }
 
+/// Recreate the original mixed-family boundary and clip, preserving their binary-rational control data.
 fn retired_algebraic_polyline_case() -> RetiredFailureCase {
     let p0 = exact_f64_point(-18.6, -6.2);
     let p1 = exact_f64_point(-14.20650382593274, -19.07368476688862);
@@ -457,6 +514,7 @@ fn retired_algebraic_polyline_case() -> RetiredFailureCase {
     }
 }
 
+/// Select the source and rotated operand from a specific pathological benchmark cell.
 fn retired_pathological_case(index: usize, failure: RetiredFailure) -> RetiredFailureCase {
     let cell = pathological_fixture::build_native_cell(index);
     RetiredFailureCase {
@@ -466,6 +524,7 @@ fn retired_pathological_case(index: usize, failure: RetiredFailure) -> RetiredFa
     }
 }
 
+/// Pair a rectangle with its equal-weight rational cubic upper-edge variant.
 fn retired_uniform_weight_area_case() -> RetiredFailureCase {
     let line_region = GeneratedRegion {
         origin_x: 0,
@@ -497,6 +556,7 @@ fn retired_uniform_weight_area_case() -> RetiredFailureCase {
     }
 }
 
+/// Place a weighted cubic below a polynomial cubic at the previously pruned crossing.
 fn retired_candidate_interval_pruning_case() -> RetiredFailureCase {
     let first = GeneratedRegion {
         origin_x: 0,
@@ -527,6 +587,7 @@ fn retired_candidate_interval_pruning_case() -> RetiredFailureCase {
     }
 }
 
+/// Check both batch and immediate Booleans for the retained candidate-pruning failure.
 #[test]
 fn retired_candidate_interval_pruning_completes() {
     let case = retired_candidate_interval_pruning_case();
@@ -539,6 +600,7 @@ fn retired_candidate_interval_pruning_completes() {
     .unwrap();
 }
 
+/// Recover the two weighted cubic boundaries whose contact exceeds the former parameter-image limit.
 fn retired_rational_image_degree_bound_case() -> RetiredFailureCase {
     let first = GeneratedRegion {
         origin_x: 0,
@@ -569,6 +631,7 @@ fn retired_rational_image_degree_bound_case() -> RetiredFailureCase {
     }
 }
 
+/// Cross a straight-sided region with a positive-weight conic at the retained finite contact.
 fn retired_finite_line_image_contact_case() -> RetiredFailureCase {
     let first = GeneratedRegion {
         origin_x: 1,
@@ -599,6 +662,7 @@ fn retired_finite_line_image_contact_case() -> RetiredFailureCase {
     }
 }
 
+/// Build a rectangle meeting a curved boundary at their shared endpoint.
 fn shared_endpoint_xor_case() -> (CurveRegion2, CurveRegion2) {
     let first = GeneratedRegion {
         origin_x: 5,
@@ -625,12 +689,14 @@ fn shared_endpoint_xor_case() -> (CurveRegion2, CurveRegion2) {
     (generated_region(&first), generated_region(&second))
 }
 
+/// Compare the four batch and immediate results at the shared-endpoint XOR branch.
 #[test]
 fn shared_endpoint_xor_completes() {
     let (first, second) = shared_endpoint_xor_case();
     exact_boolean_results("shared endpoint XOR", &first, &second, true).unwrap();
 }
 
+/// Keep the branch geometry in the corpus as well as its individual regression.
 fn retired_shared_endpoint_xor_case() -> RetiredFailureCase {
     let (first, second) = shared_endpoint_xor_case();
     RetiredFailureCase {
@@ -640,6 +706,7 @@ fn retired_shared_endpoint_xor_case() -> RetiredFailureCase {
     }
 }
 
+/// Pair a rational quadratic lower edge with a cubic upper edge on the other region.
 fn retired_conic_chart_absence_case() -> RetiredFailureCase {
     let first = GeneratedRegion {
         origin_x: 5,
@@ -670,6 +737,7 @@ fn retired_conic_chart_absence_case() -> RetiredFailureCase {
     }
 }
 
+/// Pair a weighted cubic with a polynomial cubic at the unequal-projection contact.
 fn retired_polynomial_graph_projection_case() -> RetiredFailureCase {
     let first = GeneratedRegion {
         origin_x: 5,
@@ -700,6 +768,7 @@ fn retired_polynomial_graph_projection_case() -> RetiredFailureCase {
     }
 }
 
+/// Rebuild the weighted cubic pair whose specialized resultant lost its leading term.
 fn retired_resultant_degree_drop_case() -> RetiredFailureCase {
     let first = GeneratedRegion {
         origin_x: 5,
@@ -730,6 +799,7 @@ fn retired_resultant_degree_drop_case() -> RetiredFailureCase {
     }
 }
 
+/// Keep the original generated rectangles with overlapping horizontal line images.
 fn retired_degree_elevated_line_overlap_case() -> RetiredFailureCase {
     let first = GeneratedRegion {
         origin_x: 20,
@@ -760,6 +830,7 @@ fn retired_degree_elevated_line_overlap_case() -> RetiredFailureCase {
     }
 }
 
+/// Pair a weighted quadratic and a circular arc at the endpoint-deflation case.
 fn retired_conic_endpoint_root_isolation_case() -> RetiredFailureCase {
     let first = GeneratedRegion {
         origin_x: 24,
@@ -790,6 +861,7 @@ fn retired_conic_endpoint_root_isolation_case() -> RetiredFailureCase {
     }
 }
 
+/// Construct a radius-five disk from four quarter arcs with a selected seam and traversal.
 fn exact_circle_region(start_quarter: usize, reversed: bool) -> CurveRegion2 {
     let points = [point(5, 0), point(0, 5), point(-5, 0), point(0, -5)];
     let center = point(0, 0);
@@ -824,6 +896,7 @@ fn exact_circle_region(start_quarter: usize, reversed: bool) -> CurveRegion2 {
     .unwrap()
 }
 
+/// Subtract a unit disk from material loops formed by a capsule and radius-two via.
 fn retired_signed_compound_circular_subtraction_case() -> RetiredFailureCase {
     let top_left = point(-11, 1);
     let top_right = point(0, 1);
@@ -880,6 +953,7 @@ fn retired_signed_compound_circular_subtraction_case() -> RetiredFailureCase {
     }
 }
 
+/// Subtract a concentric unit disk from the union of two perpendicular rectangular spokes.
 fn retired_thermal_spoke_circular_subtraction_case() -> RetiredFailureCase {
     let horizontal = generated_region(&GeneratedRegion {
         origin_x: -10,
@@ -924,6 +998,7 @@ fn retired_thermal_spoke_circular_subtraction_case() -> RetiredFailureCase {
     }
 }
 
+/// Rotate and translate a quadratic line-image rectangle before combining it with a curved region.
 fn retired_transformed_degree_elevated_line_case() -> RetiredFailureCase {
     let corners = [point(0, 0), point(8, 0), point(8, 6), point(0, 6)];
     let curves = (0..4)
@@ -969,6 +1044,7 @@ fn retired_transformed_degree_elevated_line_case() -> RetiredFailureCase {
     }
 }
 
+/// Use the same disk with the second quarter-arc seam shifted by one quadrant.
 fn retired_circular_shared_component_case() -> RetiredFailureCase {
     RetiredFailureCase {
         failure: RetiredFailure::CircularConicSharedComponent,
@@ -977,6 +1053,7 @@ fn retired_circular_shared_component_case() -> RetiredFailureCase {
     }
 }
 
+/// Reverse the quarter arcs of the second copy of a disk.
 fn retired_reversed_projective_conic_case() -> RetiredFailureCase {
     RetiredFailureCase {
         failure: RetiredFailure::ReversedProjectiveConicOverlap,
@@ -985,6 +1062,7 @@ fn retired_reversed_projective_conic_case() -> RetiredFailureCase {
     }
 }
 
+/// Clip a disk with a rectangle whose edge passes through an arc endpoint.
 fn retired_circular_line_endpoint_case() -> RetiredFailureCase {
     RetiredFailureCase {
         failure: RetiredFailure::CircularLineEndpointReplay,
@@ -1003,6 +1081,7 @@ fn retired_circular_line_endpoint_case() -> RetiredFailureCase {
     }
 }
 
+/// Translate a second radius-five disk by four units to produce two transverse contacts.
 fn retired_distinct_circular_conic_contacts_case() -> RetiredFailureCase {
     let policy = PredicatePolicy::STRICT;
     let translated = crate::support::under(&policy, || {
@@ -1024,6 +1103,7 @@ fn retired_distinct_circular_conic_contacts_case() -> RetiredFailureCase {
     }
 }
 
+/// Compare batch and immediate Booleans after removing a conic endpoint factor.
 #[test]
 fn conic_endpoint_root_isolation_completes() {
     let case = retired_conic_endpoint_root_isolation_case();
@@ -1036,6 +1116,7 @@ fn conic_endpoint_root_isolation_completes() {
     .unwrap();
 }
 
+/// Instantiate each retained pair including the original pathological cells and minimized reproductions.
 fn retired_failure_corpus() -> Vec<RetiredFailureCase> {
     vec![
         retired_algebraic_polyline_case(),
@@ -1061,6 +1142,7 @@ fn retired_failure_corpus() -> Vec<RetiredFailureCase> {
     ]
 }
 
+/// Check category coverage and run intersection and batch construction for each retained pair.
 #[test]
 fn retired_exact_curve_region_boolean_failures_remain_in_the_corpus() {
     let corpus = retired_failure_corpus();
@@ -1084,6 +1166,96 @@ fn retired_exact_curve_region_boolean_failures_remain_in_the_corpus() {
     }
 }
 
+/// Rebuild the overlapping horizontal edges of the retired rectangle pair in
+/// two independently elevated Bernstein bases. Their common image is [20,28],
+/// traversed by x=20+8t and x=28−9u in opposite directions.
+#[test]
+fn independently_elevated_edges_keep_the_exact_overlap_correspondence() {
+    use hypercurve::CurveOverlapOrientation2;
+    use support::IntoCertified;
+    let edge = |start, end, degree| {
+        let elevated =
+            RationalBezier2::try_new(vec![point(start, 0), point(end, 0)], vec![Real::one(); 2])
+                .unwrap()
+                .elevated_to_degree(degree)
+                .unwrap();
+        let rebuilt =
+            RationalBezier2::from_homogeneous_controls(elevated.homogeneous_controls().to_vec())
+                .unwrap();
+        assert_eq!(rebuilt.degree(), degree);
+        Curve2::from(rebuilt)
+    };
+    let first = edge(20, 28, 2);
+    let second = edge(28, 19, 3);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let result = support::under(&policy, || first.intersection_topology(&second))
+            .unwrap()
+            .into_certified();
+        let evidence = result.result();
+        assert!(evidence.is_complete(), "{:?}", evidence.blockers());
+        let [overlap] = evidence.overlaps() else {
+            panic!("expected one overlap");
+        };
+        assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Reversed);
+        assert_eq!(overlap.first_range().start().scalar(), Some(&Real::zero()));
+        assert_eq!(overlap.first_range().end().scalar(), Some(&Real::one()));
+        assert_eq!(
+            overlap.second_range().start().scalar(),
+            Some(&fraction(8, 9))
+        );
+        assert_eq!(overlap.second_range().end().scalar(), Some(&Real::zero()));
+        assert_eq!(result.first().len(), 1);
+        assert_eq!(result.second().len(), 2);
+    }
+}
+
+/// Both inputs are the closed disk x²+y² ≤ 25. Moving its seam or reversing
+/// its arcs preserves the disk, including the boundary point (3,4).
+#[test]
+fn coincident_circle_booleans_preserve_the_disk_and_canonical_empty() {
+    use hypercurve::RegionPointLocation::{Boundary, Inside, Outside};
+    use support::IntoCertified;
+
+    for case in [
+        retired_circular_shared_component_case(),
+        retired_reversed_projective_conic_case(),
+    ] {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let result = support::under(&policy, || case.first.boolean_regions(&case.second))
+                .unwrap()
+                .into_certified();
+            for disk in [result.union(), result.intersection()] {
+                assert_eq!(disk.boundary_loops().len(), 1);
+                for (x, y, expected) in [(0, 0, Inside), (3, 4, Boundary), (4, 4, Outside)] {
+                    let location =
+                        support::under(&policy, || disk.classify_point(&point(x, y).into()))
+                            .unwrap()
+                            .into_certified();
+                    assert_eq!(location, expected);
+                }
+                assert!(
+                    support::under(&policy, || disk.boolean_region(&case.first, BooleanOp::Xor))
+                        .unwrap()
+                        .into_certified()
+                        .is_empty()
+                );
+            }
+            for empty in [result.difference(), result.xor()] {
+                assert!(empty.is_empty());
+                assert!(empty.boundary_loops().is_empty());
+                assert!(
+                    support::under(&policy, || empty
+                        .boolean_region(&case.second, BooleanOp::Intersection))
+                    .unwrap()
+                    .into_certified()
+                    .is_empty()
+                );
+            }
+        }
+    }
+}
+
+/// Exercise the mixed polyline fixture through strict intersection and the four-operation batch.
 #[test]
 fn algebraic_polyline_contacts_preserve_exact_contact_distinction() {
     let case = retired_algebraic_polyline_case();
@@ -1096,6 +1268,7 @@ fn algebraic_polyline_contacts_preserve_exact_contact_distinction() {
     .unwrap();
 }
 
+/// Admit forward and reversed material boundaries with identical fill semantics and compare Boolean entry points.
 #[test]
 fn authored_loop_semantics_support_reversed_nonuniform_rational_regions() {
     let specification = GeneratedRegion {
@@ -1132,6 +1305,7 @@ fn authored_loop_semantics_support_reversed_nonuniform_rational_regions() {
     .unwrap();
 }
 
+/// Build the reference region with a selected lower carrier and straight upper edge.
 fn deterministic_family_region(family: u8) -> CurveRegion2 {
     generated_region(&GeneratedRegion {
         origin_x: -4,
@@ -1146,6 +1320,7 @@ fn deterministic_family_region(family: u8) -> CurveRegion2 {
     })
 }
 
+/// Return the orientation-preserving map (x,y) ↦ (−y+a,x+b) for the supplied translation.
 fn exact_quarter_turn(translation_x: i8, translation_y: i8) -> Similarity2 {
     Similarity2::try_from_real_affine(
         Real::zero(),
@@ -1158,6 +1333,7 @@ fn exact_quarter_turn(translation_x: i8, translation_y: i8) -> Similarity2 {
     .expect("the exact quarter turn is a nonsingular similarity")
 }
 
+/// Map an authored generator index to its expected contact carrier family after promotion.
 fn promoted_family(family: u8) -> hypercurve::CurveFamily2 {
     match family % 8 {
         0 => hypercurve::CurveFamily2::Line,
@@ -1169,6 +1345,7 @@ fn promoted_family(family: u8) -> hypercurve::CurveFamily2 {
     }
 }
 
+/// Require contact evidence involving the expected promoted families in operand order.
 fn assert_selected_family_pair_contact(
     label: &str,
     first: &CurveRegion2,
@@ -1199,6 +1376,7 @@ fn assert_selected_family_pair_contact(
     );
 }
 
+/// Translate a quarter-turned region and exercise all 64 ordered family pairs.
 #[test]
 fn deterministic_transverse_curve_family_pair_matrix_completes() {
     let quarter_turn = exact_quarter_turn(-2, -2);
@@ -1230,6 +1408,7 @@ fn deterministic_transverse_curve_family_pair_matrix_completes() {
     }
 }
 
+/// Exercise the 64 family pairs on a quarter-turn fixture sharing boundary endpoints.
 #[test]
 fn deterministic_endpoint_curve_family_pair_matrix_completes() {
     let quarter_turn = exact_quarter_turn(0, 0);
@@ -1260,6 +1439,7 @@ fn deterministic_endpoint_curve_family_pair_matrix_completes() {
     }
 }
 
+/// Construct an edge through the origin with horizontal tangent, using the selected family and side.
 fn tangent_family_curve(family: u8, side: i16) -> Curve2 {
     let endpoint_y = if family == 0 { 0 } else { 4 * side };
     let start = point(-4, endpoint_y);
@@ -1323,6 +1503,7 @@ fn tangent_family_curve(family: u8, side: i16) -> Curve2 {
     }
 }
 
+/// Close the tangent edge against a horizontal outer edge on the selected material side.
 fn tangent_family_region(family: u8, material_above: bool, outer_y: i16) -> CurveRegion2 {
     let endpoint_y = if family == 0 {
         0
@@ -1357,6 +1538,7 @@ fn tangent_family_region(family: u8, material_above: bool, outer_y: i16) -> Curv
     .expect("the tangent fixture bounds a simple exact region")
 }
 
+/// Require a line overlap or a nontransverse origin contact before building each Boolean batch.
 #[test]
 fn deterministic_tangent_curve_family_pair_matrix_completes() {
     for first_family in 0_u8..8 {
@@ -1396,6 +1578,7 @@ fn deterministic_tangent_curve_family_pair_matrix_completes() {
     }
 }
 
+/// Require overlap evidence for sixteen equal-image family combinations, including mixed Bézier and spline carriers.
 #[test]
 fn deterministic_coincident_curve_family_images_complete() {
     let pairs = [
@@ -1448,6 +1631,7 @@ fn deterministic_coincident_curve_family_images_complete() {
 proptest! {
     #![proptest_config(exact_boolean_fuzz_config())]
 
+    /// Replay and shrink generated regions whose batch or individual Boolean construction fails or disagrees.
     #[test]
     fn generated_exact_curve_region_booleans_complete_and_match_immediate_results(
         case in generated_boolean_case_strategy(),

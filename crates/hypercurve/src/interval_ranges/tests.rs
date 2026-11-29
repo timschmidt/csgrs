@@ -1,30 +1,38 @@
+//! Native rational-span coordinates and derivatives over exact dyadic parameter cells.
 use super::*;
 use crate::{HomogeneousControl2, Point2};
 use hyperreal::Rational;
 
+/// Give a fresh preparation or query its own structural entry and work limits.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Give a fresh dyadic calculation its own bit-length and work limits.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Build the closed interval with endpoints l and u in units of 2^e.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Represent (2t, t²) on the unit chart with quadratic Bernstein controls and unit weights.
 fn parabola() -> RationalBezier2 {
     RationalBezier2::try_new(vec![pt!(0, 0), pt!(1, 0), pt!(2, 1)], vec![r!(1); 3]).unwrap()
 }
+/// Prepare and evaluate a fresh source at grid exponent −64.
 fn enclose(source: &RationalBezier2, domain: &DyadicInterval) -> RationalBezierRangeEnclosure {
     prepare_rational_bezier_ranges(source, &mut graph())
         .unwrap()
         .enclose(domain, -64, &mut graph(), &mut arithmetic())
         .unwrap()
 }
+/// Check both exact endpoints of an independently derived range against the reported convex interval.
 fn rational_contains(interval: &DyadicInterval, lower: Rational, upper: Rational) {
     let q = interval.to_rational(&mut arithmetic()).unwrap();
     assert!(q.contains_point(&lower), "{q:?} lacks {lower}");
     assert!(q.contains_point(&upper), "{q:?} lacks {upper}");
 }
+/// Check two cells of a parabola and reuse the retained chart after the caller drops the original.
 #[test]
 fn polynomial_coordinate_and_derivative_ranges_are_exact_and_reusable() {
     let source = parabola();
@@ -57,6 +65,7 @@ fn polynomial_coordinate_and_derivative_ranges_are_exact_and_reusable() {
             .is_ok()
     );
 }
+/// Use the extrema of a fractional linear map and its derivative on the unit interval.
 #[test]
 fn rational_coordinates_and_tangents_contain_independent_analytic_ranges() {
     // C=(t/(1+t),1/(1+t)), C'=(1,-1)/(1+t)^2 on [0,1].
@@ -80,6 +89,7 @@ fn rational_coordinates_and_tangents_contain_independent_analytic_ranges() {
         rational_contains(range, expected.clone(), expected);
     }
 }
+/// Evaluate (t,tⁿ) and its derivative at one half, including outward rounding of 2⁻⁶⁵.
 #[test]
 fn arbitrary_degree_power_family_has_independent_exact_midpoint_expectations() {
     for n in [1, 2, 5, 12, 65] {
@@ -119,6 +129,7 @@ fn arbitrary_degree_power_family_has_independent_exact_midpoint_expectations() {
         }
     }
 }
+/// Check the square-root endpoint and the signed local derivative of a reversed algebraic trim.
 #[test]
 fn algebraic_subdivision_reversal_and_reconstruction_preserve_source_and_chain_rule() {
     let original = parabola();
@@ -151,6 +162,7 @@ fn algebraic_subdivision_reversal_and_reconstruction_preserve_source_and_chain_r
         assert!(report.source().shares_retained_data(source));
     }
 }
+/// Enclose a positive quadratic weight on a smaller cell after Horner evaluation straddles zero.
 #[test]
 fn denominator_overestimation_is_a_typed_noncertificate_and_subdivision_retries() {
     // W=(t-1/2)^2+1/16 > 0. The whole Horner interval still crosses zero.
@@ -179,6 +191,46 @@ fn denominator_overestimation_is_a_typed_noncertificate_and_subdivision_retries(
     // t=1/16 has W=65/256, hence x=16/65; native source was not changed.
     assert!(report.source().shares_retained_data(&source));
 }
+/// Preserve the authored denominator at one half for both a removable base point
+/// and a genuine pole. Reuse the same program on either side of the exclusion.
+#[test]
+fn original_denominator_guards_survive_common_factors_and_retry() {
+    // W=1−2t. Choose X=W or X=1, keeping Y=0 throughout.
+    for removable in [true, false] {
+        let source = RationalBezier2::from_homogeneous_controls(vec![
+            HomogeneousControl2::new(r!(1), r!(0), r!(1)),
+            HomogeneousControl2::new(Real::from(if removable { -1 } else { 1 }), r!(0), r!(-1)),
+        ])
+        .unwrap();
+        let prepared = prepare_rational_bezier_ranges(&source, &mut graph()).unwrap();
+        for domain in [d(1, 1, -1), d(1, 3, -2)] {
+            assert!(matches!(
+                prepared.enclose(&domain, -64, &mut graph(), &mut arithmetic()),
+                Err(CurveRangeError::Expression(ExpressionError::Enclosure {
+                    source: IntervalError::ContainsZero,
+                    ..
+                }))
+            ));
+        }
+        for (numerator, inverse_weight) in [(1, 2), (3, -2)] {
+            let report = prepared
+                .enclose(
+                    &d(numerator, numerator, -2),
+                    -64,
+                    &mut graph(),
+                    &mut arithmetic(),
+                )
+                .unwrap();
+            let x = if removable { 1 } else { inverse_weight };
+            let dx = if removable { 0 } else { 8 };
+            assert_eq!(report.coordinates(), [&d(x, x, 0), &d(0, 0, 0)]);
+            assert_eq!(report.tangents(), [&d(dx, dx, 0), &d(0, 0, 0)]);
+            assert!(report.source().shares_retained_data(&source));
+        }
+    }
+}
+
+/// Exercise empty and outside cells, graph and arithmetic limits, cancellation and a fresh retry.
 #[test]
 fn empty_invalid_domains_and_resource_failures_stay_distinct_and_retryable() {
     let source = parabola();
@@ -187,8 +239,13 @@ fn empty_invalid_domains_and_resource_failures_stay_distinct_and_retryable() {
     let prepare_work = 100_000_000 - g.remaining_work();
     for limit in 0..prepare_work {
         assert!(
-            prepare_rational_bezier_ranges(&source, &mut ExpressionBudget::new(1_000_000, limit))
-                .is_err(),
+            matches!(
+                prepare_rational_bezier_ranges(
+                    &source,
+                    &mut ExpressionBudget::new(1_000_000, limit)
+                ),
+                Err(CurveRangeError::Expression(ExpressionError::WorkExhausted))
+            ),
             "preparation cutoff {limit}"
         );
     }
@@ -227,14 +284,15 @@ fn empty_invalid_domains_and_resource_failures_stay_distinct_and_retryable() {
     let scalar = 1_000_000_000_000 - a.remaining_work();
     for limit in 0..work {
         assert!(
-            prepared
-                .enclose(
+            matches!(
+                prepared.enclose(
                     &d(0, 1, -1),
                     -32,
                     &mut ExpressionBudget::new(1_000_000, limit),
                     &mut arithmetic()
-                )
-                .is_err(),
+                ),
+                Err(CurveRangeError::Expression(ExpressionError::WorkExhausted))
+            ),
             "query cutoff {limit}"
         );
     }
@@ -282,8 +340,10 @@ fn empty_invalid_domains_and_resource_failures_stay_distinct_and_retryable() {
     let retry = enclose(&source, &d(0, 1, -1));
     assert_eq!(retry.evidence().values(), full.evidence().values());
 }
+/// Rebuild the parabola from homogeneous triples in fresh processes and compare the evidence.
 #[test]
 fn fresh_process_reconstructs_native_controls_and_replays_range_proof() {
+    /// Serialized integer homogeneous controls passed from the parent.
     const KEY: &str = "HYPERCURVE_RANGE_REPLAY_CONTROLS";
     if let Ok(encoded) = std::env::var(KEY) {
         let data: Vec<i32> = encoded.split(',').map(|x| x.parse().unwrap()).collect();
@@ -299,12 +359,22 @@ fn fresh_process_reconstructs_native_controls_and_replays_range_proof() {
         )
         .unwrap();
         let report = enclose(&source, &d(1, 3, -2));
+        assert_eq!(report.coordinates(), [&d(1, 3, -1), &d(1, 9, -4)]);
+        assert_eq!(report.tangents(), [&d(2, 2, 0), &d(1, 3, -1)]);
         println!("PROOF={:?}", report.evidence());
         return;
     }
     let mut previous = None;
     for _ in 0..3 {
-        let output=std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact","interval_ranges::tests::fresh_process_reconstructs_native_controls_and_replays_range_proof","--nocapture"]).env(KEY,"0,0,1,1,0,1,2,1,1").output().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "interval_ranges::tests::fresh_process_reconstructs_native_controls_and_replays_range_proof",
+                "--nocapture",
+            ])
+            .env(KEY, "0,0,1,1,0,1,2,1,1")
+            .output()
+            .unwrap();
         assert!(
             output.status.success(),
             "{}",
@@ -323,6 +393,7 @@ fn fresh_process_reconstructs_native_controls_and_replays_range_proof() {
     }
 }
 
+/// Check exact box corners, touching and disjoint queries, empty output and projection budgets.
 #[test]
 fn native_box_projection_keeps_evidence_empty_semantics_and_touching_candidates() {
     let source = parabola();
@@ -342,6 +413,16 @@ fn native_box_projection_keeps_evidence_empty_semantics_and_touching_candidates(
             .unwrap()
     );
     assert!(!bounds.overlaps(&Aabb2::from_point(pt!(3, 3))).unwrap());
+    // The endpoint at t=1 belongs to the source outside this parameter cell.
+    let endpoint = Aabb2::from_point(pt!(2, 1));
+    assert!(!bounds.overlaps(&endpoint).unwrap());
+    assert_eq!(
+        enclose(&source, &d(1, 1, 0))
+            .native_bounds(&mut graph(), &mut arithmetic())
+            .unwrap()
+            .bounds(),
+        Some(&endpoint)
+    );
     let work = 100_000_000 - g.remaining_work();
     let native = 1_000_000_000_000 - a.remaining_work();
     for limit in 0..work {
@@ -392,6 +473,7 @@ fn native_box_projection_keeps_evidence_empty_semantics_and_touching_candidates(
     );
 }
 
+/// Evaluate a quadratic with a projective middle control directly at its finite midpoint.
 #[test]
 fn zero_weight_control_remains_homogeneous_and_has_exact_midpoint_tangent() {
     let source = RationalBezier2::from_homogeneous_controls(vec![
@@ -408,6 +490,7 @@ fn zero_weight_control_remains_homogeneous_and_has_exact_midpoint_tangent() {
     assert!(source.cached_homogeneous_power_basis().is_none());
 }
 
+/// A constant curve has a singleton image and two identically zero derivatives.
 #[test]
 fn constant_curve_is_c1_without_claiming_nonzero_tangents_or_injectivity() {
     let source = RationalBezier2::try_new(vec![pt!(2, 3); 3], vec![r!(1); 3]).unwrap();
@@ -420,6 +503,7 @@ fn constant_curve_is_c1_without_claiming_nonzero_tangents_or_injectivity() {
     assert_eq!(projected.bounds(), Some(&Aabb2::from_point(pt!(2, 3))));
 }
 
+/// Compare prepared programs before and after native point evaluation populates the optional basis.
 #[test]
 fn preparation_and_failed_attempts_leave_native_basis_caches_unchanged() {
     let source = parabola();
@@ -461,11 +545,13 @@ fn preparation_and_failed_attempts_leave_native_basis_caches_unchanged() {
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Compare warm degree-257 point dispatch before and after preparation under both policies.
 #[test]
 fn high_degree_native_point_dispatch_is_unchanged_by_range_preparation() {
     use hyperreal::dispatch_trace;
     // Fixed dispatch counts require a fresh scalar-cache lifecycle. A reused
     // libtest worker can retain scalar facts from unrelated earlier fixtures.
+    /// Selects the child responsible for checking both policies.
     const CHILD: &str = "HYPERCURVE_INTERVAL_RANGE_DISPATCH_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -478,7 +564,10 @@ fn high_degree_native_point_dispatch_is_unchanged_by_range_preparation() {
             .output()
             .unwrap();
         assert!(
-            output.status.success(),
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .any(|line| line == "DISPATCH_CHECKED"),
             "{}\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
@@ -527,4 +616,5 @@ fn high_degree_native_point_dispatch_is_unchanged_by_range_preparation() {
         assert_eq!(actual, expected);
         assert_eq!(dispatch_trace::take_trace(), baseline);
     }
+    println!("DISPATCH_CHECKED");
 }

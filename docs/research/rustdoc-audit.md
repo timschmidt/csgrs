@@ -31620,6 +31620,53 @@ and absolute paths containing spaces passed, as did ShellCheck and Bash syntax
 checks. The fixture removes its temporary workspace on exit. Timing workloads
 were outside this path-resolution check.
 
+## Hypercurve parameter enclosures and retired Boolean witnesses (29 November 2026)
+
+On `f5db19d80`, Hypercurve owns the local rational chart, its guarded coordinate
+and tangent ranges, and the regularized Boolean result. Relevant contracts are
+typed refusal, retained source evidence and reuse of generated and empty geometry
+(P6, P15–P20). Reviewed the following whole files. Nightly all-feature private
+and hidden Rustdoc counts refer only to the named source file. Unit-test counts
+used test configuration and the actual test dependencies.
+
+| File under `crates/hypercurve/` | Documented items | Scope |
+| --- | ---: | --- |
+| `src/interval_ranges.rs` | 28/28 | Native basis cache, Horner graph, weight guard, local derivatives, budgets, dyadic box conversion and borrowed evidence |
+| `src/interval_ranges/tests.rs` | 7/7 | All 13 native tests, including fresh-process replay and exact warm dispatch counters |
+| `examples/interval_ranges.rs` | 3/3 | Four dyadic cells, exact extrema and derivatives, source association and disjoint-box query |
+| `tests/interval_ranges_example.rs` | 1/1 | Entry point for the shipped example |
+| `tests/hypercurve_curve_region_boolean_fuzz.rs` | 82/82 | Generators, 20 retired cases, exact batch and single-operation comparisons, family matrices and generated proptest |
+| `BLOCKER_REGRESSIONS.md` | Markdown | Resolved named tests, persisted seeds, category coverage and the commands for the three owning packages |
+
+A regularity report excludes a disjoint box only on the queried parameter cell.
+The parabola test now reuses the same source on an excluded endpoint’s own cell.
+A new fixture checks both a genuine pole and a removable common factor at one
+half. The original denominator guard survives in each case. Both charts accept
+quarter-point retries with independently derived coordinates and derivatives.
+Cold replay of the parabola now checks its mathematical values before comparing
+debug output. The dispatch parent requires a completion marker from the child
+after both policies have run.
+
+The blocker index contained twelve absent test names. Read the current
+replacement witnesses and checked the removal history for the former Boolean
+engine and public overlap constructors. Reviewed `scripts/test-blocker-regressions.py`,
+which checks named test declarations, saved seeds and the exhaustive retired-case
+list. The case labeled degree-elevated line overlap also retained plain generated
+rectangles. Kept that reproducer and added independently elevated, rebuilt
+quadratic and cubic operands. The test checks the paired parameter ranges,
+orientation and split counts. A second test checks the radius-five disk after a
+seam shift or reversal, including its boundary at (3,4), and consumes all four
+Boolean results in further operations.
+
+The 20-case retired corpus passed. Both new Boolean tests passed under both
+policies. All 13 range tests passed, as did the shipped binary and its integration
+test, selected current branch, overlap and skeleton witnesses, two Hypersolve
+resultant tests and two Hyperreal cancellation tests. Focused Clippy, workspace
+formatting, private library and example Rustdoc, the test-source inventories,
+and the blocker index check passed. The full generated family matrices and random
+campaign were outside this focused run. Forty-nine incoming whole-file reviews
+remain.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

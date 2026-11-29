@@ -83,8 +83,11 @@
     {
       "path": "crates/hypercurve/BLOCKER_REGRESSIONS.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "8dedf065523a171e2ad8a013908ccff4d3ae6681e7c247a02756ca63dc446c54"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "8dedf065523a171e2ad8a013908ccff4d3ae6681e7c247a02756ca63dc446c54",
+      "review_base_revision": "f5db19d80",
+      "reviewed_sha256": "f5f410a981c58b1a5f5e94ae0698878af9e2a63b953ac690e91e571b910142a8",
+      "generated_scope": "Reviewed every row, resolved current declarations in all three owning crates and cross-checked named seeds and all 20 retired categories. Ran the retained corpus, replacements for stale witness names, and explicit elevated-edge and coincident-disk regressions. The source index and execution have separate scope."
     },
     {
       "path": "crates/hypercurve/CHANGELOG.md",
@@ -122,8 +125,11 @@
     {
       "path": "crates/hypercurve/src/interval_ranges/tests.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "7d5d55fad2b48c0ff7114f39e1fb65b4befe946e16774e74d3f612157d22245e"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "7d5d55fad2b48c0ff7114f39e1fb65b4befe946e16774e74d3f612157d22245e",
+      "review_base_revision": "f5db19d80",
+      "reviewed_sha256": "25e9b6ec49e1646b0f378bbfd70183e124401f4f4a815a66bc1d1e7904ec64ad",
+      "generated_scope": "Reviewed the entire range harness. Nightly counted 7/7 documented items with test configuration. All 13 native tests ran, including fresh-process mathematical replay, both dispatch policies, denominator exclusions, exact split domains and resource failure."
     },
     {
       "path": "crates/hypercurve/src/straight_skeleton.rs",

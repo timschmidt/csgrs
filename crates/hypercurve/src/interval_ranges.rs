@@ -59,7 +59,9 @@ impl From<IntervalError> for CurveRangeError {
 /// The graph represents X(t)/W(t), Y(t)/W(t), retaining denominator guards.
 #[derive(Clone, Debug)]
 pub struct PreparedRationalBezierRanges {
+    /// Native homogeneous controls and the lineage of this local parameter chart.
     source: RationalBezier2,
+    /// The two guarded quotient outputs and their partials with respect to t.
     jacobian: JacobianProgram,
 }
 
@@ -73,18 +75,23 @@ pub struct PreparedRationalBezierRanges {
 /// No serialized certificate or cached flag is accepted as replay authority.
 #[derive(Clone, Debug)]
 pub struct RationalBezierRangeEnclosure {
+    /// Source whose local coordinate functions were enclosed.
     source: RationalBezier2,
+    /// Regularity, values and partials bound to the actual queried parameter set.
     evidence: RegularJacobianEnclosure,
 }
 
 /// A native broad-phase box borrowing the range evidence that justifies it.
 ///
-/// Empty parameter sets have no finite box. For a nonempty set, non-overlap with
-/// another box excludes this curve image; overlap does not prove intersection.
-/// Existing Aabb2 predicates retain their own certainty and failure semantics.
+/// Empty parameter sets have no box. A disjoint query box excludes the curve
+/// only over the parameter set returned by [`RationalBezierRangeEnclosure::parameters`].
+/// The same source can enter the query box on another parameter interval.
+/// An overlapping box leaves a candidate for geometric intersection checks.
 #[derive(Debug)]
 pub struct CurveRangeBox<'a> {
+    /// Query result that owns the parameter interval and its proof.
     evidence: &'a RationalBezierRangeEnclosure,
+    /// Coordinate-wise outer box, absent for an empty parameter set.
     bounds: Option<Aabb2>,
 }
 impl CurveRangeBox<'_> {
@@ -92,7 +99,7 @@ impl CurveRangeBox<'_> {
     pub fn evidence(&self) -> &RationalBezierRangeEnclosure {
         self.evidence
     }
-    /// Native ordered box, or None for an empty parameter set.
+    /// Axis-aligned coordinate bounds, or `None` for an empty parameter set.
     pub fn bounds(&self) -> Option<&Aabb2> {
         self.bounds.as_ref()
     }
@@ -171,8 +178,9 @@ pub fn prepare_rational_bezier_ranges(
     Ok(prepared)
 }
 
-// Encode the native ascending power coefficients. Numerical evaluation and
-// differentiation remain in the shared expression program, not this adapter.
+/// Append a Horner chain for nonempty ascending power coefficients, using
+/// node zero as the parameter. Return the final node index or the graph work
+/// error. The caller reserves entry capacity for all three polynomials.
 fn append_polynomial(
     coefficients: &[Real],
     nodes: &mut Vec<ExpressionNode>,
@@ -219,7 +227,8 @@ impl PreparedRationalBezierRanges {
     /// nested graph/native work shares these budgets. Exact scalar refinement
     /// retains the expression evaluator's accounting exclusions. A denominator
     /// enclosure containing zero refuses certification even if the actual curve
-    /// is regular; it does not assert a pole. Subdivision or a larger arithmetic
+    /// is regular. At an actual zero of the original weight the guard also
+    /// applies when both numerators share its factor. Subdivision or a larger arithmetic
     /// budget can be retried without mutating this prepared object. Source and
     /// full-domain regularity evidence survive as part of every successful result.
     pub fn enclose(

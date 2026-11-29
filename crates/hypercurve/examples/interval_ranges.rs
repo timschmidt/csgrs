@@ -4,6 +4,9 @@ use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::Real;
 use hypersolve::expression_program::ExpressionBudget;
 
+/// Prepare (2t, t²) once, enclose each quarter of its unit chart and use the
+/// resulting boxes to exclude a distant square. All four cells share the same
+/// graph and arithmetic budgets. Propagate construction or enclosure failures.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // P(t) = (2t, t^2). Controls and every query endpoint stay exact.
     let curve = RationalBezier2::try_new(
@@ -21,6 +24,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let parameters = DyadicInterval::new(cell.into(), (cell + 1).into(), -2)?;
         let report = prepared.enclose(&parameters, -32, &mut graph, &mut arithmetic)?;
         assert_eq!(report.parameters(), &parameters);
+        // Both coordinates increase on the unit chart, so the extrema are the
+        // endpoint values. The local derivative is (2, 2t).
+        let x = DyadicInterval::new(cell.into(), (cell + 1).into(), -1)?;
+        let y = DyadicInterval::new((cell * cell).into(), ((cell + 1) * (cell + 1)).into(), -4)?;
+        assert_eq!(report.coordinates(), [&x, &y]);
+        assert_eq!(
+            report.tangents(),
+            [&DyadicInterval::point(2.into(), 0)?, &x]
+        );
         let native = report.native_bounds(&mut graph, &mut arithmetic)?;
         let distant = Aabb2::new_unchecked(Point2::from_values(3, 3), Point2::from_values(4, 4));
         assert!(!native.bounds().expect("nonempty cell").overlaps(&distant)?);
@@ -29,7 +41,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             report.source().homogeneous_controls(),
             curve.homogeneous_controls()
         );
-        assert_eq!(report.tangents()[0], &DyadicInterval::point(2.into(), 0)?);
         println!(
             "parameters={parameters:?} coordinates={:?} tangents={:?}",
             report.coordinates(),
@@ -38,6 +49,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+/// Print the four certified reports or return the underlying error to the shell.
 #[allow(dead_code)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     run()
