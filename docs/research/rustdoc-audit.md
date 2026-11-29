@@ -55,6 +55,8 @@ Run `python3 scripts/test-rustdoc-scope.py` after changing the inventory tool.
 Its isolated Git fixtures preserve regressions without changing this checkout's
 index. This file inventory is separate from the still-required public/private
 Rust item inventory, rendered-document checks and line-by-line semantic review.
+The [primary workspace inventory](#compiler-documentation-inventory-for-the-primary-workspace-29-november-2026)
+records the current host library counts for default and all-feature builds.
 
 ## Main integration and expanded repair scope (28 November 2026)
 
@@ -30415,6 +30417,77 @@ and the all-feature private library docs pass. The WASI production library
 checks with all features. Its unit-test harness depends on GMP/MPFR, whose
 build script rejects this cross configuration. Native failure and trace logs
 are in /tmp/csgrs-sign-floor-before.log and /tmp/csgrs-sign-floor-trace.log.
+
+## Compiler documentation inventory for the primary workspace (29 November 2026)
+
+At `923f2bca9`, the tracked-file inventory found 4,531 files, including 2,961
+Rust files and 75 Cargo manifests. Running `cargo metadata --locked --offline
+--no-deps --format-version 1` by manifest resolved 70 package manifests in 38
+workspaces and 1,365 targets. Five manifests depend on external sibling
+checkouts missing on this host. These are the native and WASM Alumina measurement
+harnesses, both Alumina FOC harnesses and the OpenSCAD corpus worker. Their
+manifests name dependencies in `alumina-interface`, `alumina-firmware`,
+`synaps-cad` and `openscad-rs`. All five remain in review scope.
+
+Each cell below gives documented items divided by items counted by the compiler.
+Both columns cover all 25 primary-workspace library targets on
+`x86_64-unknown-linux-gnu`. Cargo applies workspace feature unification.
+Features can change which declarations exist. For example, the default
+Hyperdynamics library exposes a much smaller surface than the all-feature build.
+The numerator counts items with documentation. Review of the mathematical
+meaning, configuration-specific behavior and generated implementations is
+tracked separately. Nested workspaces, non-library targets and target-specific
+declarations need further inventories. Function-local items and proc-macro
+expansions need inspection even where this compiler counter reaches 100%.
+
+| Package | Workspace defaults | All workspace features |
+| --- | ---: | ---: |
+| `csgrs` | 1,640 / 1,640 | 1,920 / 1,920 |
+| `csgrs-ffi` | 444 / 444 | 444 / 444 |
+| `hyperbrep` | 1,752 / 4,359 | 1,815 / 4,452 |
+| `hyperbrep-io` | 369 / 806 | 369 / 806 |
+| `hypercircuit` | 1,970 / 2,730 | 5,373 / 8,016 |
+| `hypercurve` | 4,269 / 12,079 | 4,290 / 12,108 |
+| `hyperdrc` | 2,135 / 4,004 | 2,135 / 4,004 |
+| `hyperdynamics` | 1 / 1 | 717 / 1,057 |
+| `hyperevolution` | 253 / 275 | 253 / 275 |
+| `hypergraphics` | 170 / 262 | 170 / 262 |
+| `hyperinterval` | 69 / 84 | 612 / 903 |
+| `hyperlattice` | 1,029 / 1,029 | 1,032 / 1,032 |
+| `hyperlattice-interval` | 204 / 204 | 217 / 217 |
+| `hyperlimit` | 1,410 / 1,410 | 1,423 / 1,423 |
+| `hypermesh` | 583 / 1,539 | 583 / 1,539 |
+| `hyperpack` | 840 / 1,067 | 840 / 1,067 |
+| `hyperparts` | 814 / 889 | 814 / 889 |
+| `hyperpath` | 2,248 / 3,257 | 2,248 / 3,257 |
+| `hyperphysics` | 696 / 768 | 725 / 810 |
+| `hyperreal` | 2,764 / 2,820 | 3,034 / 3,090 |
+| `hypersdf` | 600 / 885 | 671 / 996 |
+| `hypersolve` | 4,044 / 5,837 | 4,480 / 6,479 |
+| `hyperspatial` | 237 / 375 | 237 / 375 |
+| `hypertri` | 180 / 484 | 338 / 758 |
+| `perf-atlas` | 164 / 164 | 164 / 164 |
+| **Workspace** | **28,885 / 47,412** | **34,904 / 56,343** |
+
+With all primary-workspace features enabled, the largest crate-level gap is
+7,818 items in Hypercurve. In that crate, Rustdoc counts 1,359 undocumented
+items in `crates/hypercurve/src/bezier_offset.rs`. The file report identifies
+where to read. Each support, operation and failure claim still requires
+checking against its implementation and consumers.
+
+To reproduce the compiler counters, use nightly `1.101.0-nightly (8006091eb)`.
+Run the following from the repository root. Each configuration writes its own
+set of per-crate JSON reports. For each file, sum `with_docs` and `total`
+across the top-level source-path entries. Preserve both configurations because
+their item sets overlap.
+
+```bash
+export RUSTDOCFLAGS='-Z unstable-options --document-hidden-items --show-coverage --output-format json'
+CARGO_TARGET_DIR=/tmp/csgrs-coverage-default cargo +nightly doc --locked --offline \
+  --workspace --lib --no-deps --document-private-items
+CARGO_TARGET_DIR=/tmp/csgrs-coverage-all cargo +nightly doc --locked --offline \
+  --workspace --lib --no-deps --document-private-items --all-features
+```
 
 ## Next work
 
