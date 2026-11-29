@@ -479,8 +479,8 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "fbee746b12da197539eca883a1c57bd684da4b250fe4e3c432eefc6a6d88b3be",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "22073a2e3f3fb129a14024bbcaebd8097c335f514b7ff88aebf499f82883f25b",
+      "review_base_revision": "4d53b1285",
+      "reviewed_sha256": "06aff9fd95f3bcfd690e8a0ce8f3e8a04525368b77f4d6660834adb7fcb5c550",
       "generated_scope": "Release descriptions reviewed against the current crate. Historical performance measurements were not repeated."
     },
     {

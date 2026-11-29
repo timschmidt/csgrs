@@ -31193,6 +31193,40 @@ all-feature Clippy, the separate fuzz manifest, workspace formatting and
 whitespace checks passed. These counts cover the stated targets and
 configurations only.
 
+## HyperSDF contour evidence and private library inventory (29 November 2026)
+
+The dual-contouring report at `4d53b1285` marked a cell ready for
+validation even though a unit sphere was inside it. All eight corners
+of [0, 2]³ were outside the sphere centered at (1, 1, 1). No grid edge
+crossed it. Nonlinear cells with that edge pattern now require a certified
+whole-cell exclusion from the existing field classifier. Moving the sphere
+center to (6, 6, 6) exercises successful exclusion on the same grid.
+
+On the edge from x = 0 to x = 2, x(x − 1) has a zero endpoint and a second
+root. The endpoint and parameter remain available with explicit unresolved
+uniqueness. The polynomial x(x − 2) has two zero endpoints and a nonzero
+midpoint. Both examples previously received stronger evidence than the
+polynomial permits. The affine root and coincident-edge paths continue to
+use the exact affine restriction.
+
+| Reviewed surface | Current evidence |
+| --- | --- |
+| `crates/hypersdf/src/dual_contour.rs` | Endpoint signs, source scalar replay, affine restriction recognition, root evidence, exact normal consumption, cell patterns, candidate placement and blockers. |
+| `crates/hypersdf/src/gradient_contour.rs` | Finite differences, projected candidates, filtering, face links and connected components. Unknown corners now remain unresolved in the cell record. Invalid grids with no projections skip connectivity index arithmetic. |
+| `crates/hypersdf/src/mesh.rs` | Reviewed the entire Surface Nets adapter. Incomplete rows previously reached grid indexing. A missing scalar could become zero, and finite f64 values could overflow during backend conversion. Every supplied scalar must project to finite f32 before extraction. Normals are in unit-grid coordinates. |
+| `crates/hypersdf/tests/contour_evidence.rs` | Seven regression fixtures for the two polynomials, the enclosed sphere and exterior control, incomplete rows, backend scalar conversion, overflow and unknown corner signs. The expanded all-feature harness registers all seven. |
+
+Nightly Rustdoc with private and hidden items counted **889/889** library
+items in the default configuration and **1,000/1,000** with all features
+on the native host. These counts exclude the test harnesses, examples,
+benches and fuzz targets. Semantic review of generated and non-library
+items remains open. Both warnings-denied private builds passed. The
+default and all-feature test suites passed 159 and 226 tests, respectively.
+The four downstream csgrs SDF/metaball targets passed 35 tests in the
+point/grid batch, and the two SDF targets passed all 19 tests again after
+the contour changes. All-target all-feature Clippy, the fuzz target check
+and workspace formatting passed under the session waiver.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

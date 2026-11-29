@@ -54,8 +54,10 @@ pub enum SdfDualEdgeCrossingKind {
 /// Evidence available for a dual-contouring edge root.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SdfDualEdgeRootEvidence {
-    /// The exact root is one endpoint of the grid edge.
+    /// The unique zero of the affine edge restriction is an endpoint.
     ExactEndpoint,
+    /// The endpoint is a certified zero. Other roots on this edge remain unresolved.
+    ExactEndpointWithoutUniqueness,
     /// The retained field is affine on this edge, so linear interpolation is exact.
     ExactAffineEdgeRoot,
     /// A primitive signed grid reported a crossing, but no exact root replay exists.
@@ -93,7 +95,7 @@ pub enum SdfDualCellTopologyStatus {
     DegenerateZeroTouch,
     /// The local sign pattern is an ambiguous dual-contouring case.
     Ambiguous,
-    /// At least one relevant sign is unknown.
+    /// At least one relevant sign or the absence of an interior component is unresolved.
     Unknown,
 }
 
@@ -129,6 +131,8 @@ pub enum SdfDualContouringBlocker {
     AmbiguousCellTopology,
     /// An active edge lacks a unique exact edge root.
     UnsupportedEdgeRoot,
+    /// The retained field could have a zero inside a cell without a sampled edge crossing.
+    UnresolvedCellInterior,
     /// An active exact edge root lacks a certified exact normal.
     MissingGradientEvidence,
 }
@@ -355,6 +359,7 @@ impl SdfDualContouringReport {
     }
 }
 
+/// Replay the source field at grid points and consume exact certificates where the field supports them.
 pub(crate) fn dual_contouring_report_from_exact_sdf(
     expr: &SdfExpr,
     grid_samples: SdfGridSamplingReport,
@@ -362,6 +367,7 @@ pub(crate) fn dual_contouring_report_from_exact_sdf(
     build_dual_contouring_report(Some(expr), grid_samples)
 }
 
+/// Collect sample, crossing and cell records, retaining each blocker that limits validation handoff.
 fn build_dual_contouring_report(
     expr: Option<&SdfExpr>,
     grid_samples: SdfGridSamplingReport,
@@ -420,22 +426,33 @@ fn build_dual_contouring_report(
         );
     }
 
+    let affine_edges =
+        !invalid_sample_count && !grid_too_small && expr.is_some_and(expr_affine_on_grid_edges);
     let mut edge_index = BTreeMap::new();
     let crossings = if invalid_sample_count || grid_too_small {
         Vec::new()
     } else {
-        build_crossings(expr, &grid_samples, &samples, &mut edge_index)
+        build_crossings(expr, affine_edges, &grid_samples, &samples, &mut edge_index)
     };
     let cells = if invalid_sample_count || grid_too_small {
         Vec::new()
     } else {
-        build_cell_reports(&grid_samples, &samples, &crossings, &edge_index)
+        build_cell_reports(
+            expr.filter(|_| !affine_edges),
+            &grid_samples,
+            &samples,
+            &crossings,
+            &edge_index,
+        )
     };
 
     for crossing in &crossings {
-        if crossing.root_evidence == SdfDualEdgeRootEvidence::Unknown
-            || crossing.root_evidence == SdfDualEdgeRootEvidence::CoincidentZeroEdge
-        {
+        if matches!(
+            crossing.root_evidence,
+            SdfDualEdgeRootEvidence::Unknown
+                | SdfDualEdgeRootEvidence::CoincidentZeroEdge
+                | SdfDualEdgeRootEvidence::ExactEndpointWithoutUniqueness
+        ) {
             push_blocker(&mut blockers, SdfDualContouringBlocker::UnsupportedEdgeRoot);
         }
         if crossing.point.is_some()
@@ -467,6 +484,8 @@ fn build_dual_contouring_report(
     }
 }
 
+/// Attach linear and Cartesian indices to available rows up to the declared count. Only
+/// retained-source replay supplies exact signs.
 fn build_sample_records(
     expr: Option<&SdfExpr>,
     grid_samples: &SdfGridSamplingReport,
@@ -503,19 +522,22 @@ fn build_sample_records(
         .collect()
 }
 
+/// Read a finite stored value for the preview. Missing or nonfinite values yield None.
 fn finite_sample_value(sample: &SdfPreviewSample) -> Option<f64> {
     sample.value.filter(|value| value.is_finite())
 }
 
+/// Visit each forward grid edge once and attach any constructed root and certified normal to its
+/// reusable crossing record.
 fn build_crossings(
     expr: Option<&SdfExpr>,
+    affine_edges: bool,
     grid_samples: &SdfGridSamplingReport,
     samples: &[SdfDualGridSampleRecord],
     edge_index: &mut BTreeMap<GridEdgeKey, usize>,
 ) -> Vec<SdfDualEdgeCrossingRecord> {
     let [nx, ny, nz] = grid_samples.grid.dimensions;
     let (nx, ny, nz) = (nx as usize, ny as usize, nz as usize);
-    let affine_edges = expr.is_some_and(expr_affine_on_grid_edges);
     let mut crossings = Vec::new();
     for z in 0..nz {
         for y in 0..ny {
@@ -572,7 +594,10 @@ fn build_crossings(
     crossings
 }
 
+/// Gather shared crossings and Hermite planes per cell. An inactive nonlinear cell needs
+/// whole-cell evidence to exclude a hidden component.
 fn build_cell_reports(
+    nonlinear: Option<&SdfExpr>,
     grid_samples: &SdfGridSamplingReport,
     samples: &[SdfDualGridSampleRecord],
     crossings: &[SdfDualEdgeCrossingRecord],
@@ -590,7 +615,7 @@ fn build_cell_reports(
                     .filter_map(|key| edge_index.get(key).copied())
                     .collect::<Vec<_>>();
                 let corner_signs = cell_corner_signs(x, y, z, nx, ny, samples);
-                let topology_status =
+                let mut topology_status =
                     cell_topology_status(&crossing_edge_indices, &corner_signs, crossings);
                 let qef_terms = crossing_edge_indices
                     .iter()
@@ -605,7 +630,19 @@ fn build_cell_reports(
                     .collect::<Vec<_>>();
                 let mut blockers = Vec::new();
                 match topology_status {
-                    SdfDualCellTopologyStatus::Inactive => {}
+                    SdfDualCellTopologyStatus::Inactive => {
+                        if let Some(expr) = nonlinear {
+                            let lower = &samples[grid_index(x, y, z, nx, ny)].point;
+                            let upper = &samples[grid_index(x + 1, y + 1, z + 1, nx, ny)].point;
+                            if !excludes_zero(expr, lower, upper) {
+                                topology_status = SdfDualCellTopologyStatus::Unknown;
+                                push_blocker(
+                                    &mut blockers,
+                                    SdfDualContouringBlocker::UnresolvedCellInterior,
+                                );
+                            }
+                        }
+                    }
                     SdfDualCellTopologyStatus::DegenerateZeroTouch => {
                         push_blocker(&mut blockers, SdfDualContouringBlocker::DegenerateZeroTouch);
                     }
@@ -682,19 +719,39 @@ fn build_cell_reports(
     cells
 }
 
+/// Use the owning classifier’s whole-cell proof to exclude an unseen zero.
+fn excludes_zero(expr: &SdfExpr, lower: &Point3, upper: &Point3) -> bool {
+    let cell = crate::sdf::classify_expr_cell(expr, lower, upper);
+    SdfEvidenceStatus::from_outcome(&cell).is_certified()
+        && matches!(
+            cell.value(),
+            Some(
+                crate::SdfCellLocation::ConservativeInside
+                    | crate::SdfCellLocation::ConservativeOutside
+            )
+        )
+}
+
+/// Canonical grid address shared by all cells incident to a positive-axis edge.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 struct GridEdgeKey {
+    /// Lower endpoint index along x.
     x: usize,
+    /// Lower endpoint index along y.
     y: usize,
+    /// Lower endpoint index along z.
     z: usize,
+    /// Axis directed toward the upper endpoint.
     axis: SdfDualGridEdgeAxis,
 }
 
 impl GridEdgeKey {
+    /// Identify an edge by its lower grid address and positive coordinate axis.
     const fn new(x: usize, y: usize, z: usize, axis: SdfDualGridEdgeAxis) -> Self {
         Self { x, y, z, axis }
     }
 
+    /// Advance one lattice step along the edge axis to obtain its other endpoint.
     const fn upper(self) -> [usize; 3] {
         match self.axis {
             SdfDualGridEdgeAxis::X => [self.x + 1, self.y, self.z],
@@ -704,6 +761,7 @@ impl GridEdgeKey {
     }
 }
 
+/// Enumerate the positive axis steps that remain inside the sampled grid.
 fn active_axes_from_point(
     x: usize,
     y: usize,
@@ -721,6 +779,7 @@ fn active_axes_from_point(
     .flatten()
 }
 
+/// List the twelve cell edges grouped by x, y and z direction.
 fn cell_edge_keys(x: usize, y: usize, z: usize) -> [GridEdgeKey; 12] {
     [
         GridEdgeKey::new(x, y, z, SdfDualGridEdgeAxis::X),
@@ -738,6 +797,7 @@ fn cell_edge_keys(x: usize, y: usize, z: usize) -> [GridEdgeKey; 12] {
     ]
 }
 
+/// Gather the eight signs in x-fast binary corner order for face-pattern tests.
 fn cell_corner_signs(
     x: usize,
     y: usize,
@@ -758,16 +818,18 @@ fn cell_corner_signs(
     ]
 }
 
+/// Classify the corner and crossing pattern. Cell assembly separately checks the interior of a
+/// nonlinear cell without crossings.
 fn cell_topology_status(
     crossing_edge_indices: &[usize],
     corner_signs: &[SdfGridSampleSign; 8],
     crossings: &[SdfDualEdgeCrossingRecord],
 ) -> SdfDualCellTopologyStatus {
-    if crossing_edge_indices.is_empty() {
-        return SdfDualCellTopologyStatus::Inactive;
-    }
     if corner_signs.iter().any(|sign| !sign.is_known()) {
         return SdfDualCellTopologyStatus::Unknown;
+    }
+    if crossing_edge_indices.is_empty() {
+        return SdfDualCellTopologyStatus::Inactive;
     }
     if crossings_for_cell_touch_zero(crossing_edge_indices, crossings) {
         return SdfDualCellTopologyStatus::DegenerateZeroTouch;
@@ -778,6 +840,7 @@ fn cell_topology_status(
     SdfDualCellTopologyStatus::Active
 }
 
+/// Detect a crossed edge incident to a sampled zero, including two zero endpoints.
 fn crossings_for_cell_touch_zero(
     crossing_edge_indices: &[usize],
     crossings: &[SdfDualEdgeCrossingRecord],
@@ -790,7 +853,9 @@ fn crossings_for_cell_touch_zero(
     })
 }
 
+/// Detect alternating known corner signs around a cell face, which leave connectivity ambiguous.
 fn face_checkerboard(signs: &[SdfGridSampleSign; 8]) -> bool {
+    /// Corner indices in cyclic order on each of the six faces.
     const FACES: [[usize; 4]; 6] = [
         [0, 1, 3, 2],
         [4, 5, 7, 6],
@@ -809,6 +874,7 @@ fn face_checkerboard(signs: &[SdfGridSampleSign; 8]) -> bool {
     })
 }
 
+/// Classify the two endpoint signs. An unknown endpoint supplies no crossing row.
 fn crossing_kind(
     lower: SdfGridSampleSign,
     upper: SdfGridSampleSign,
@@ -829,6 +895,8 @@ fn crossing_kind(
     }
 }
 
+/// Preserve an exact zero endpoint when available. Only an affine restriction can prove
+/// uniqueness or coincidence here.
 fn edge_root(
     expr: Option<&SdfExpr>,
     affine_edges: bool,
@@ -843,9 +911,19 @@ fn edge_root(
     };
     match crossing_kind {
         SdfDualEdgeCrossingKind::CoincidentZeroEdge => {
-            (SdfDualEdgeRootEvidence::CoincidentZeroEdge, None, None)
+            let evidence = if affine_edges {
+                SdfDualEdgeRootEvidence::CoincidentZeroEdge
+            } else {
+                SdfDualEdgeRootEvidence::Unknown
+            };
+            (evidence, None, None)
         }
         SdfDualEdgeCrossingKind::EndpointTouch => {
+            let evidence = if affine_edges {
+                SdfDualEdgeRootEvidence::ExactEndpoint
+            } else {
+                SdfDualEdgeRootEvidence::ExactEndpointWithoutUniqueness
+            };
             let Some(lower_value) = lower_value else {
                 return (SdfDualEdgeRootEvidence::Unknown, None, None);
             };
@@ -853,18 +931,10 @@ fn edge_root(
                 return (SdfDualEdgeRootEvidence::Unknown, None, None);
             };
             if SdfGridSampleSign::from_exact(Some(lower_value)).is_zero() {
-                return (
-                    SdfDualEdgeRootEvidence::ExactEndpoint,
-                    Some(Real::zero()),
-                    Some(lower_point.clone()),
-                );
+                return (evidence, Some(Real::zero()), Some(lower_point.clone()));
             }
             if SdfGridSampleSign::from_exact(Some(upper_value)).is_zero() {
-                return (
-                    SdfDualEdgeRootEvidence::ExactEndpoint,
-                    Some(Real::one()),
-                    Some(upper_point.clone()),
-                );
+                return (evidence, Some(Real::one()), Some(upper_point.clone()));
             }
             (SdfDualEdgeRootEvidence::Unknown, None, None)
         }
@@ -892,6 +962,7 @@ fn edge_root(
     }
 }
 
+/// Keep the unnormalized symbolic gradient only after certification of a nonzero direction.
 fn exact_normal(expr: &SdfExpr, point: &Point3) -> (Option<Vector3>, SdfDualNormalEvidence) {
     let outcome = gradient_expr_point(expr, point);
     let report = SdfGradientReport {
@@ -908,6 +979,8 @@ fn exact_normal(expr: &SdfExpr, point: &Point3) -> (Option<Vector3>, SdfDualNorm
     }
 }
 
+/// Recognize globally affine source expressions built from linear fields, planes, sums,
+/// differences, offsets, complements and translations.
 fn expr_affine_on_grid_edges(expr: &SdfExpr) -> bool {
     match expr {
         SdfExpr::Constant(_) | SdfExpr::Coordinate(_) | SdfExpr::Linear { .. } => true,
@@ -933,16 +1006,19 @@ fn expr_affine_on_grid_edges(expr: &SdfExpr) -> bool {
     }
 }
 
+/// Keep the first occurrence of each diagnostic in discovery order.
 fn push_blocker(blockers: &mut Vec<SdfDualContouringBlocker>, blocker: SdfDualContouringBlocker) {
     if !blockers.contains(&blocker) {
         blockers.push(blocker);
     }
 }
 
+/// Map an in-range coordinate to its x-fast offset in a size-checked grid.
 fn grid_index(x: usize, y: usize, z: usize, nx: usize, ny: usize) -> usize {
     x + nx * (y + ny * z)
 }
 
+/// Recover the x, y and z coordinates of a sample using the positive x and y dimensions.
 fn delinearize(index: usize, nx: usize, ny: usize) -> [u32; 3] {
     let x = index % nx;
     let yz = index / nx;

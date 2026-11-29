@@ -1,5 +1,22 @@
 # Migrations
 
+## HyperSDF contour evidence (2026-11-29)
+
+Exhaustive matches on `SdfDualEdgeRootEvidence` need an arm for
+`ExactEndpointWithoutUniqueness`. The root point and parameter are
+available, but the edge can contain additional zeros. Two zero endpoints
+of a nonlinear restriction now give unknown coincidence evidence. The
+crossing-kind field continues to describe the observed endpoint signs.
+
+Handle `SdfDualContouringBlocker::UnresolvedCellInterior` when reading
+cell and batch blockers. Equal-sign samples can surround an entire
+component. A nonlinear cell without crossings now needs a certified
+inside or outside result over the whole cell to pass this check.
+
+An incomplete grid yields a structurally inconsistent preview mesh report
+with no extracted geometry. For a full grid, `non_finite_output_count`
+includes scalar inputs rejected during conversion to the backend’s f32.
+
 ## HyperSDF point evidence and grid reports (2026-11-29)
 
 Point, gradient and normal reports now include the strict decisions used

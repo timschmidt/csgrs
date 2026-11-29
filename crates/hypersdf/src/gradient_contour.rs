@@ -48,6 +48,8 @@ impl SdfGradientContourSampleSign {
         matches!(self, Self::Zero)
     }
 
+    /// Classify a finite primitive value at its stored precision. Missing and nonfinite values
+    /// have unknown sign.
     fn from_value(value: Option<f64>) -> Self {
         let Some(value) = value.filter(|value| value.is_finite()) else {
             return Self::Unknown;
@@ -329,12 +331,15 @@ impl SdfGradientContourReport {
     }
 }
 
+/// Build a sampled proposal while recording that its grid came from a retained field.
 pub(crate) fn gradient_contour_report_from_sdf_grid(
     grid_samples: SdfGridSamplingReport,
 ) -> SdfGradientContourReport {
     build_gradient_contour_report(SdfGradientContourSource::RetainedSdfGrid, grid_samples)
 }
 
+/// Validate dimensions and pitch before forming differences, projections and connectivity. All
+/// sampled-gradient reports carry a lossy-gradient blocker.
 fn build_gradient_contour_report(
     source: SdfGradientContourSource,
     grid_samples: SdfGridSamplingReport,
@@ -369,7 +374,11 @@ fn build_gradient_contour_report(
     } else {
         build_projections(&grid_samples, &samples, &gradients)
     };
-    let connectivity = build_connectivity(&grid_samples, &projections);
+    let connectivity = if projections.is_empty() {
+        Vec::new()
+    } else {
+        build_connectivity(&grid_samples, &projections)
+    };
 
     let mut blockers = Vec::new();
     push_blocker(
@@ -437,6 +446,7 @@ fn build_gradient_contour_report(
     }
 }
 
+/// Bind each supplied float and its sign to the original sample point and x-fast grid address.
 fn build_sample_records(
     grid_samples: &SdfGridSamplingReport,
 ) -> Vec<SdfGradientContourSampleRecord> {
@@ -459,6 +469,8 @@ fn build_sample_records(
         .collect()
 }
 
+/// Construct one optional finite three-component gradient per sample, preserving the stencil
+/// used on each axis.
 fn build_gradients(
     grid_samples: &SdfGridSamplingReport,
     step: [f64; 3],
@@ -493,6 +505,8 @@ fn build_gradients(
     gradients
 }
 
+/// Use a central difference at an interior sample and a one-sided difference at an endpoint. A
+/// missing neighbor leaves the selected stencil unresolved.
 fn finite_difference_component(
     grid_samples: &SdfGridSamplingReport,
     x: usize,
@@ -549,6 +563,8 @@ fn finite_difference_component(
     (None, SdfFiniteDifferenceStencil::Missing)
 }
 
+/// Construct one filtered cell record from its corner signs and finite-difference gradients.
+/// Only a finite projected point within the closed cell bounds can be kept.
 fn build_projections(
     grid_samples: &SdfGridSamplingReport,
     samples: &[SdfGradientContourSampleRecord],
@@ -570,120 +586,123 @@ fn build_projections(
                 let zero_touch = signs.iter().any(|sign| sign.is_zero());
                 let unknown_sign = signs.iter().any(|sign| !sign.is_known());
 
-                let (averaged_value, averaged_gradient, projected_point, filter_status) = if !active
-                {
-                    (
-                        None,
-                        None,
-                        None,
-                        SdfContourProjectionFilterStatus::InactiveCell,
-                    )
-                } else if unknown_sign {
-                    push_blocker(&mut blockers, SdfGradientContourBlocker::UnknownSampleSign);
-                    (
-                        None,
-                        None,
-                        None,
-                        SdfContourProjectionFilterStatus::UnknownSigns,
-                    )
-                } else if zero_touch {
-                    push_blocker(
-                        &mut blockers,
-                        SdfGradientContourBlocker::DegenerateZeroTouch,
-                    );
-                    (
-                        average_values(samples, corner_sample_indices),
-                        average_gradients(gradients, corner_sample_indices),
-                        None,
-                        SdfContourProjectionFilterStatus::DegenerateZeroTouch,
-                    )
-                } else {
-                    let averaged_value = average_values(samples, corner_sample_indices);
-                    let averaged_gradient = average_gradients(gradients, corner_sample_indices);
-                    let Some(value) = averaged_value else {
+                let (averaged_value, averaged_gradient, projected_point, filter_status) =
+                    if unknown_sign {
+                        push_blocker(&mut blockers, SdfGradientContourBlocker::UnknownSampleSign);
+                        (
+                            None,
+                            None,
+                            None,
+                            SdfContourProjectionFilterStatus::UnknownSigns,
+                        )
+                    } else if !active {
+                        (
+                            None,
+                            None,
+                            None,
+                            SdfContourProjectionFilterStatus::InactiveCell,
+                        )
+                    } else if zero_touch {
                         push_blocker(
                             &mut blockers,
-                            SdfGradientContourBlocker::NonFinitePrimitiveSample,
+                            SdfGradientContourBlocker::DegenerateZeroTouch,
                         );
-                        projections.push(SdfProjectedSurfacePointRecord {
-                            cell_linear_index,
-                            cell_index: [x as u32, y as u32, z as u32],
-                            corner_sample_indices,
-                            corner_signs: signs,
-                            cell_bounds,
-                            center,
-                            averaged_value,
-                            averaged_gradient,
-                            projected_point: None,
-                            filter_status: SdfContourProjectionFilterStatus::UnknownSigns,
-                            blockers,
-                        });
-                        continue;
-                    };
-                    match averaged_gradient {
-                        None => {
-                            push_blocker(&mut blockers, SdfGradientContourBlocker::MissingGradient);
-                            (
-                                Some(value),
-                                None,
-                                None,
-                                SdfContourProjectionFilterStatus::MissingGradient,
-                            )
-                        }
-                        Some(gradient) => {
-                            let norm_squared = dot(gradient, gradient);
-                            if norm_squared == 0.0 {
+                        (
+                            average_values(samples, corner_sample_indices),
+                            average_gradients(gradients, corner_sample_indices),
+                            None,
+                            SdfContourProjectionFilterStatus::DegenerateZeroTouch,
+                        )
+                    } else {
+                        let averaged_value = average_values(samples, corner_sample_indices);
+                        let averaged_gradient = average_gradients(gradients, corner_sample_indices);
+                        let Some(value) = averaged_value else {
+                            push_blocker(
+                                &mut blockers,
+                                SdfGradientContourBlocker::NonFinitePrimitiveSample,
+                            );
+                            projections.push(SdfProjectedSurfacePointRecord {
+                                cell_linear_index,
+                                cell_index: [x as u32, y as u32, z as u32],
+                                corner_sample_indices,
+                                corner_signs: signs,
+                                cell_bounds,
+                                center,
+                                averaged_value,
+                                averaged_gradient,
+                                projected_point: None,
+                                filter_status: SdfContourProjectionFilterStatus::UnknownSigns,
+                                blockers,
+                            });
+                            continue;
+                        };
+                        match averaged_gradient {
+                            None => {
                                 push_blocker(
                                     &mut blockers,
-                                    SdfGradientContourBlocker::ZeroGradient,
+                                    SdfGradientContourBlocker::MissingGradient,
                                 );
                                 (
                                     Some(value),
-                                    Some(gradient),
                                     None,
-                                    SdfContourProjectionFilterStatus::ZeroGradient,
+                                    None,
+                                    SdfContourProjectionFilterStatus::MissingGradient,
                                 )
-                            } else {
-                                let scale = value / norm_squared;
-                                let point = [
-                                    center[0] - scale * gradient[0],
-                                    center[1] - scale * gradient[1],
-                                    center[2] - scale * gradient[2],
-                                ];
-                                if !point.iter().all(|value| value.is_finite()) {
+                            }
+                            Some(gradient) => {
+                                let norm_squared = dot(gradient, gradient);
+                                if norm_squared == 0.0 {
                                     push_blocker(
                                         &mut blockers,
-                                        SdfGradientContourBlocker::NonFiniteProjection,
+                                        SdfGradientContourBlocker::ZeroGradient,
                                     );
                                     (
                                         Some(value),
                                         Some(gradient),
                                         None,
-                                        SdfContourProjectionFilterStatus::NonFiniteProjection,
-                                    )
-                                } else if !point_in_bounds(point, cell_bounds) {
-                                    push_blocker(
-                                        &mut blockers,
-                                        SdfGradientContourBlocker::ProjectionOutsideCell,
-                                    );
-                                    (
-                                        Some(value),
-                                        Some(gradient),
-                                        Some(point),
-                                        SdfContourProjectionFilterStatus::OutsideCell,
+                                        SdfContourProjectionFilterStatus::ZeroGradient,
                                     )
                                 } else {
-                                    (
-                                        Some(value),
-                                        Some(gradient),
-                                        Some(point),
-                                        SdfContourProjectionFilterStatus::KeptProposal,
-                                    )
+                                    let scale = value / norm_squared;
+                                    let point = [
+                                        center[0] - scale * gradient[0],
+                                        center[1] - scale * gradient[1],
+                                        center[2] - scale * gradient[2],
+                                    ];
+                                    if !point.iter().all(|value| value.is_finite()) {
+                                        push_blocker(
+                                            &mut blockers,
+                                            SdfGradientContourBlocker::NonFiniteProjection,
+                                        );
+                                        (
+                                            Some(value),
+                                            Some(gradient),
+                                            None,
+                                            SdfContourProjectionFilterStatus::NonFiniteProjection,
+                                        )
+                                    } else if !point_in_bounds(point, cell_bounds) {
+                                        push_blocker(
+                                            &mut blockers,
+                                            SdfGradientContourBlocker::ProjectionOutsideCell,
+                                        );
+                                        (
+                                            Some(value),
+                                            Some(gradient),
+                                            Some(point),
+                                            SdfContourProjectionFilterStatus::OutsideCell,
+                                        )
+                                    } else {
+                                        (
+                                            Some(value),
+                                            Some(gradient),
+                                            Some(point),
+                                            SdfContourProjectionFilterStatus::KeptProposal,
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
-                };
+                    };
 
                 projections.push(SdfProjectedSurfacePointRecord {
                     cell_linear_index,
@@ -704,6 +723,7 @@ fn build_projections(
     projections
 }
 
+/// Link kept neighboring cells across a common face with sampled sign-change or zero-touch evidence.
 fn build_connectivity(
     grid_samples: &SdfGridSamplingReport,
     projections: &[SdfProjectedSurfacePointRecord],
@@ -761,6 +781,7 @@ fn build_connectivity(
     edges
 }
 
+/// Count distinct adjacent corner pairs of the shared face that cross or touch the sampled zero level.
 fn shared_face_crossing_count(
     axis: usize,
     lower: &SdfProjectedSurfacePointRecord,
@@ -799,6 +820,7 @@ fn shared_face_crossing_count(
     count
 }
 
+/// Recognize a zero endpoint or a pair of opposite known signs among sampled corners.
 fn signs_cross_or_touch(a: SdfGradientContourSampleSign, b: SdfGradientContourSampleSign) -> bool {
     matches!(
         (a, b),
@@ -815,6 +837,8 @@ fn signs_cross_or_touch(a: SdfGradientContourSampleSign, b: SdfGradientContourSa
     )
 }
 
+/// Require a pair on the upper face differing in one local axis and a neighboring cell one step
+/// across that face.
 fn sample_indices_form_face_edge(
     axis: usize,
     a: usize,
@@ -860,6 +884,7 @@ fn sample_indices_form_face_edge(
         })
 }
 
+/// Count connected components among kept proposals by traversing the undirected face-link graph.
 fn connectivity_components(
     projection_count: usize,
     connectivity: &[SdfContourConnectivityEdge],
@@ -891,6 +916,7 @@ fn connectivity_components(
     components
 }
 
+/// Binary local offsets ordered to match the projection’s corner sample indices.
 const LOCAL_CORNERS: [[u8; 3]; 8] = [
     [0, 0, 0],
     [1, 0, 0],
@@ -902,6 +928,7 @@ const LOCAL_CORNERS: [[u8; 3]; 8] = [
     [1, 1, 1],
 ];
 
+/// Gather x-fast sample indices for the eight corners of an in-range grid cell.
 fn cell_corner_indices(x: usize, y: usize, z: usize, nx: usize, ny: usize) -> [usize; 8] {
     [
         grid_index(x, y, z, nx, ny),
@@ -915,6 +942,7 @@ fn cell_corner_indices(x: usize, y: usize, z: usize, nx: usize, ny: usize) -> [u
     ]
 }
 
+/// Recognize sampled zero corners or opposite signs as candidate evidence of activity.
 fn cell_active(signs: &[SdfGradientContourSampleSign; 8]) -> bool {
     let has_negative = signs
         .iter()
@@ -926,6 +954,7 @@ fn cell_active(signs: &[SdfGradientContourSampleSign; 8]) -> bool {
     has_zero || (has_negative && has_positive)
 }
 
+/// Average eight present primitive corner values for the cell-center projection.
 fn average_values(
     samples: &[SdfGradientContourSampleRecord],
     corner_indices: [usize; 8],
@@ -937,6 +966,7 @@ fn average_values(
     Some(sum / 8.0)
 }
 
+/// Average the eight complete corner gradients componentwise, propagating missing evidence.
 fn average_gradients(
     gradients: &[SdfApproxGradientRecord],
     corner_indices: [usize; 8],
@@ -951,6 +981,7 @@ fn average_gradients(
     Some([sum[0] / 8.0, sum[1] / 8.0, sum[2] / 8.0])
 }
 
+/// Project all three grid pitches to finite nonzero f64 values before differencing.
 fn primitive_step(grid_samples: &SdfGridSamplingReport) -> Option<[f64; 3]> {
     let step = [
         grid_samples.grid.step.x.to_f64_lossy()?,
@@ -964,6 +995,7 @@ fn primitive_step(grid_samples: &SdfGridSamplingReport) -> Option<[f64; 3]> {
     }
 }
 
+/// Take per-axis extrema of the corner positions that can be lowered to f64 for the projection filter.
 fn cell_bounds(grid_samples: &SdfGridSamplingReport, corner_indices: [usize; 8]) -> [[f64; 3]; 2] {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
@@ -981,6 +1013,7 @@ fn cell_bounds(grid_samples: &SdfGridSamplingReport, corner_indices: [usize; 8])
     [min, max]
 }
 
+/// Average the lower and upper coordinates to seed a numerical cell-center projection.
 fn midpoint(bounds: [[f64; 3]; 2]) -> [f64; 3] {
     [
         (bounds[0][0] + bounds[1][0]) * 0.5,
@@ -989,14 +1022,17 @@ fn midpoint(bounds: [[f64; 3]; 2]) -> [f64; 3] {
     ]
 }
 
+/// Check inclusive primitive coordinate bounds in all three axes.
 fn point_in_bounds(point: [f64; 3], bounds: [[f64; 3]; 2]) -> bool {
     (0..3).all(|axis| point[axis] >= bounds[0][axis] && point[axis] <= bounds[1][axis])
 }
 
+/// Evaluate the three-term primitive dot product used for the gradient norm.
 fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
     left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
 }
 
+/// Look up a valid grid address and return the finite stored scalar for differencing.
 fn sample_value(grid_samples: &SdfGridSamplingReport, index: [usize; 3]) -> Option<f64> {
     let [nx, ny, _] = grid_samples.grid.dimensions;
     finite_sample_value(
@@ -1005,20 +1041,24 @@ fn sample_value(grid_samples: &SdfGridSamplingReport, index: [usize; 3]) -> Opti
     )
 }
 
+/// Read a finite stored value for the preview. Missing or nonfinite values yield None.
 fn finite_sample_value(sample: &SdfPreviewSample) -> Option<f64> {
     sample.value.filter(|value| value.is_finite())
 }
 
+/// Keep the first occurrence of each diagnostic in discovery order.
 fn push_blocker(blockers: &mut Vec<SdfGradientContourBlocker>, blocker: SdfGradientContourBlocker) {
     if !blockers.contains(&blocker) {
         blockers.push(blocker);
     }
 }
 
+/// Map an in-range coordinate to its x-fast offset in a size-checked grid.
 fn grid_index(x: usize, y: usize, z: usize, nx: usize, ny: usize) -> usize {
     x + nx * (y + ny * z)
 }
 
+/// Recover the x, y and z coordinates of a sample using the positive x and y dimensions.
 fn delinearize(index: usize, nx: usize, ny: usize) -> [u32; 3] {
     let x = index % nx;
     let yz = index / nx;

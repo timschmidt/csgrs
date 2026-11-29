@@ -447,7 +447,7 @@ fn select_point_scalar(
 
 /// Dispatch a closed cell to its primitive predicate, interval bound or CSG rule.
 /// Transforms require a supported inverse enclosure for the entire cell.
-fn classify_expr_cell(
+pub(crate) fn classify_expr_cell(
     expr: &SdfExpr,
     min: &Point3,
     max: &Point3,

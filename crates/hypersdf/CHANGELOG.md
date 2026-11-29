@@ -4,6 +4,13 @@
 
 Initial release.
 
+- Dual contouring distinguishes certified endpoint membership from a unique
+  edge root. Nonlinear cells with no sampled crossings require a certified
+  whole-cell exclusion before validation handoff.
+- Preview mesh extraction checks grid dimensions and every backend scalar.
+  Gradient contouring skips connectivity on an invalid grid. Both contour
+  reports retain unknown corner signs in the affected cell.
+
 - Point, gradient and normal reports retain the strict comparisons used to
   construct their scalar operands. CSG location and scalar availability are
   tracked independently.
