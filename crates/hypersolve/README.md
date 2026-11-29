@@ -123,6 +123,19 @@ current primitive grammar's open analytic domains, which can be stricter than
 value evaluation. Empty products remain explicit. Structural/native arithmetic
 budgets retain the scalar-refinement and heap-byte exclusions above.
 
+At order one, `taylor_model_with` also accepts `TaylorRemainder::MeanValue`
+to bound the variation of the Jacobian from its center value. Read each
+remainder term’s `kind()` when interpreting its coefficient bound. Use
+`model.remainder_form()` to replay the original selection, including for
+empty and adaptive models.
+
+`ode_taylor_coefficients` maps each binding to time or a state lane and
+returns one row of normalized time derivatives per state. Degree zero copies
+the initial box. At higher degrees, a guard or zero divisor can make the
+recurrence unavailable. These coefficients describe solutions conditional
+on their existence. The graph entry limit applies to the growing result
+table and the binding series used at each step.
+
 `float-proposal-program` adds `ExpressionProgram::float_proposal` and a prepared
 `FloatProposalProgram::estimate` view. Demanded constants are projected once;
 ordered bindings, original domain guards and shared nodes remain in the schedule.

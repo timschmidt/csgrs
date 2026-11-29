@@ -30286,6 +30286,77 @@ HTML contains both example entry points in each binary, the order restriction
 method, both derived error implementations and the authored error methods.
 The integration queue now records 10 reviewed authored files out of 115.
 
+## Hypersolve Taylor coefficients, remainder evidence and ODE tables (29 November 2026)
+
+Reviewed the six merged files below against de1726e09 and the edited source.
+The owning layer is Hypersolve expression-program Taylor arithmetic. The
+affected consumers include centered model reconstruction and Hyperdynamics
+trajectory integration. P1, P5, P6 and P33 apply to coefficient meaning,
+resource admission, typed failures and replay. P37 governs the review claims.
+
+| File under `crates/hypersolve/` | Authored review and witnesses |
+| --- | --- |
+| `src/expression_program/taylor/model.rs` | Center and box validation, reachable sparse powers, exact coefficients, regularity, both remainder constructions, adaptive intersection, subbox evaluation, shared formula fallback, ODE binding admission, budget handling and both monomial-power unit tests. Replay of a nondefault model requires its remainder selection. |
+| `src/expression_program/taylor/model/recurrence.rs` | Dense multi-indices and partitions, exact and interval coefficient backends, reached-node evaluation, power composition, division, square root, differential integration, paired sine/cosine and ODE time-series substitution. The scalar and graph counters have different scopes. |
+| `tests/program_taylor_mean_value.rs` | All helpers and six cases. For x² about one on [0,2], the first-derivative deviation spans [−2,2] and the normalized second derivative is one. Assertions check both request associations. The grid test now requires inclusion of the finer point enclosure for each output. |
+| `tests/program_taylor_ode.rs` | All helpers and eight cases. Closed-form and corner expectations check row and degree counts, bindings and initial data. The four new resource/domain cases and the minimum-power case exercise the public operation. |
+| `tests/program_taylor_recurrence.rs` | All helpers and five cases. The minimum-power centered coefficient has an independent exact rational expectation. Other cases compare generated derivatives or sampled enclosures and assert fixture-specific width bounds. |
+| `benches/taylor_model_orders.rs` | All five workloads, nineteen order selections and the complete-model preflight. The documented Criterion group and binary entry use the same configuration and final summary as the prior macro expansions. Checked eight rendered functions and five case fields. |
+
+A mean-value model rebuilt through the previously documented default replay
+path produced different remainder bounds. The public model now retains the
+requested form and exposes it via `remainder_form()`. The regression rebuilds
+all three selections on nonempty and empty domains and compares each result's
+form, remainder and image. The original mismatch is recorded in
+/tmp/csgrs-taylor-replay-before.log.
+
+On the starting revision, the native ODE query could copy initial coefficient
+rows at zero graph work and return thirty coefficient entries with an entry
+limit of twelve. The time-substitution case could build ten rows of three
+coefficients under a fourteen-entry limit. A zero-lane system at maximum
+degree could exhaust its budget constructing unused indices. The permanent
+cases now distinguish exhaustion, successful retry, the zero-lane system
+and an empty time interval. Size checks cover the result and binding tables
+individually. They do not measure total live heap or scalar allocation.
+
+At either unit base the original power-series update could panic on
+`i64::MIN - 1`. The generalized binomial factor now uses widened subtraction.
+When the residual exponent falls outside the source carrier, the calculation
+reuses the base power and a representable negative power on its already
+admitted nonzero domain. For x′ = x^p the third normalized derivative at a
+is p(2p−1)a^(3p−2)/6. The ODE regression checks both unit signs for the two
+lowest exponents and keeps the guard at zero. The centered test independently
+checks p(p−1)/2 at one.
+
+The benchmark's ten-billion-work-unit literal failed to compile for 32-bit
+WASI. The corrected budget uses the representable maximum on that target.
+The existing Hypersolve WASI job now compiles the benchmark. The documentation
+job includes private items with warnings denied. This exposed broken links in
+`src/bareiss.rs`, `src/integer_interpolation/bivariate.rs` and
+`src/sketch_arc_length.rs` under the crate. The changes there cover the
+polynomial-ring notation and arc sweep type link only.
+
+Nineteen tests pass in the minimal Taylor configuration, 28 in the four
+selected all-feature solver suites, twenty in affine transport and polynomial
+composition, and eleven in downstream Hyperdynamics.
+The ODE and mean-value suites also pass on WASI. Rust 1.95.0 and stable both
+compile the benchmark for WASI. Nineteen native Criterion preflights pass.
+These preflights establish workload completion only. The private-doc library
+builds cover minimal Taylor and all features. For the standalone benchmark
+and test sources, Rustdoc used Cargo's exact dependency artifacts and search
+directories. All 26 fixture helpers render. The 19 test functions execute in
+libtest and are omitted from the standalone rendered function lists.
+
+The two extreme-power regressions pass in an optimized build. Both internal
+monomial-power tests pass, including 26,600 comparisons against the general
+power route. All-feature Clippy, workspace formatting, diff checks and
+`zizmor --pedantic --strict-collection .` pass.
+
+The original failures are recorded in /tmp/csgrs-ode-entries-before.log,
+/tmp/csgrs-ode-empty-before.log, /tmp/csgrs-ode-bindings-before.log,
+/tmp/csgrs-ode-power-before.log and /tmp/csgrs-taylor-orders-wasi-before.log.
+The integration queue now records sixteen reviewed authored files out of 115.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

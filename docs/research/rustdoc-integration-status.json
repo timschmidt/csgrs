@@ -495,8 +495,11 @@
     {
       "path": "crates/hypersolve/benches/taylor_model_orders.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "7c968476945131bb7748791547fe935bc2f1ae7284145667a501618a30350219"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "7c968476945131bb7748791547fe935bc2f1ae7284145667a501618a30350219",
+      "review_base_revision": "de1726e09",
+      "reviewed_sha256": "390922ec984bbab24b036a23860abd0a1cb071cf898aafa45bcd63d459aa0159",
+      "generated_scope": "Eight functions, including both Criterion entry points, and all five Case fields rendered. Nineteen native preflight cases completed. WASI target compiled."
     },
     {
       "path": "crates/hypersolve/benches/taylor_polynomial.rs",
@@ -531,8 +534,11 @@
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "80306e14cea695c8e1f713e0919d0cda6a92c61485470460d6c925376414b3d0"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "80306e14cea695c8e1f713e0919d0cda6a92c61485470460d6c925376414b3d0",
+      "review_base_revision": "de1726e09",
+      "reviewed_sha256": "05af7162c79512f30e8a3b68714fb81888ca490499f81f16c9d00f9204ea9445",
+      "generated_scope": "Private model and public request, remainder and ODE entries rendered. Checked serde serialization/deserialization entries under all features, and selected derived and authored methods. Nested affine and polynomial implementations have separate file records."
     },
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model/affine.rs",
@@ -555,14 +561,20 @@
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model/recurrence.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "a5ebc5ceb552a1542d0afdb57573610c23023cd59d0b85ce200cd1744652ac42"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "a5ebc5ceb552a1542d0afdb57573610c23023cd59d0b85ce200cd1744652ac42",
+      "review_base_revision": "de1726e09",
+      "reviewed_sha256": "10b7cbcdb5701cb0694aee346e12356c2f7403d368d1990becb3d4d05270a6e8",
+      "generated_scope": "Private coefficient arithmetic, recurrence engine, dense indices and input enum rendered. Reviewed the native callers and tested the exact and interval integer-power boundary."
     },
     {
       "path": "crates/hypersolve/tests/program_taylor_mean_value.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "b45d0e80063c5fbedaeacfb42e5fcd2b8fc75862f5800bb322675fdb1426f1b1"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "b45d0e80063c5fbedaeacfb42e5fcd2b8fc75862f5800bb322675fdb1426f1b1",
+      "review_base_revision": "de1726e09",
+      "reviewed_sha256": "7d11ced05d6bebbf8206f4ac0a51b24b8c4899b81e231e683848d71c97dfb7a3",
+      "generated_scope": "Seven helpers rendered. Six test functions executed on native and WASI. Rustdoc omits test-harness functions from the standalone HTML."
     },
     {
       "path": "crates/hypersolve/tests/program_taylor_model.rs",
@@ -573,14 +585,20 @@
     {
       "path": "crates/hypersolve/tests/program_taylor_ode.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "7347c47755a9fe8f55d08e5499d9fbd4f057c66161e6a0836f7302f0e5217c5b"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "7347c47755a9fe8f55d08e5499d9fbd4f057c66161e6a0836f7302f0e5217c5b",
+      "review_base_revision": "de1726e09",
+      "reviewed_sha256": "5048050c97780b1acad27fc7004d77e346b536c0b8c17dc80471ed00e7d67a8e",
+      "generated_scope": "Seven helpers rendered. Eight test functions executed on native and WASI. Rustdoc omits test-harness functions from the standalone HTML."
     },
     {
       "path": "crates/hypersolve/tests/program_taylor_recurrence.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "b209be8b8abd5c5893d003c7f654092594556e0174bd66094b76ce9a074cc4da"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "b209be8b8abd5c5893d003c7f654092594556e0174bd66094b76ce9a074cc4da",
+      "review_base_revision": "de1726e09",
+      "reviewed_sha256": "61fd60db4e751c8a99d8e8411306d17986206b795cb8703888bc5daec9afca8a",
+      "generated_scope": "Twelve helpers rendered. Five tests executed in the native test harness. Standalone HTML omits the test functions."
     },
     {
       "path": "crates/hyperspatial/Cargo.toml",

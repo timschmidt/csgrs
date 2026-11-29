@@ -11,16 +11,20 @@ use hypersolve::{
     },
 };
 
+/// Start a fresh structural entry and work budget for this program or model.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 10_000_000)
 }
+/// Start a fresh dyadic precision and work budget.
 fn scalar() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct an exact closed interval with both endpoints on the indicated binary grid.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
 
+/// Compile the two outputs xy + sin(x) and x² − y in binding order (x,y).
 fn source() -> ExpressionProgram {
     let (x, y) = (SymbolId(1), SymbolId(2));
     let (u, v) = (Expr::anonymous_symbol(x), Expr::anonymous_symbol(y));
@@ -42,6 +46,7 @@ fn request(order: usize) -> TaylorRequest {
     }
 }
 
+/// Convert the width of a finite fixture interval to binary64 for diagnostic output.
 fn width(value: &DyadicInterval) -> f64 {
     let w = value.width(&mut scalar()).unwrap();
     let (m, e) = w.upper().unwrap();
@@ -49,6 +54,7 @@ fn width(value: &DyadicInterval) -> f64 {
 }
 
 #[test]
+/// Compare the two centered polynomials and check each mean-value image on the 25 dyadic grid points.
 fn mean_value_models_enclose_sampled_values_and_reuse_the_jacobian() {
     let program = source();
     let model = program
@@ -68,6 +74,7 @@ fn mean_value_models_enclose_sampled_values_and_reuse_the_jacobian() {
         assert_eq!(a.coefficient(), b.coefficient());
     }
     // One remainder term per first-order coefficient, each keyed by it.
+    assert_eq!(model.remainder_terms().len(), 4);
     for term in model.remainder_terms() {
         let request = &model.coefficient_requests()[term.request_index()];
         assert_eq!(request.powers.len(), 1);
@@ -84,10 +91,14 @@ fn mean_value_models_enclose_sampled_values_and_reuse_the_jacobian() {
                 Real::new(Rational::fraction(2 + j, 8).unwrap()),
             ];
             let exact = program.eval_real(&point, &mut graph()).unwrap();
+            assert_eq!(image.len(), 2);
+            assert_eq!(exact.len(), 2);
             for (value, enclosure) in exact.iter().zip(&image) {
                 let tight = DyadicInterval::from_real(value, -80, &mut scalar()).unwrap();
-                let meet = tight.intersection(enclosure, &mut scalar()).unwrap();
-                assert!(!meet.is_empty(), "({i}, {j}) escapes {enclosure:?}");
+                assert!(
+                    tight.subset_of(enclosure, &mut scalar()).unwrap(),
+                    "({i}, {j}) escapes {enclosure:?}"
+                );
             }
         }
     }
@@ -100,6 +111,7 @@ fn mean_value_models_enclose_sampled_values_and_reuse_the_jacobian() {
 }
 
 #[test]
+/// Orders zero and two must both return an error carrying the rejected order.
 fn mean_value_remainder_is_refused_outside_order_one() {
     for order in [0, 2] {
         assert!(matches!(
@@ -114,6 +126,7 @@ fn mean_value_remainder_is_refused_outside_order_one() {
     }
 }
 
+/// Build the two-output fixture with the chosen remainder and a fresh pair of budgets.
 fn model(
     request: TaylorRequest,
     form: TaylorRemainder,
@@ -124,6 +137,7 @@ fn model(
 }
 
 #[test]
+/// On the narrow box the retained terms and remainder come from the mean-value computation alone.
 fn adaptive_keeps_the_mean_value_form_on_narrow_domains() {
     // x in 1/4 +- 2^-12, y in 1/2 +- 2^-12: the remainder is second order in
     // the width, far below the first-order polynomial range.
@@ -146,6 +160,7 @@ fn adaptive_keeps_the_mean_value_form_on_narrow_domains() {
 }
 
 #[test]
+/// On this wide first-order box the intersection fits inside the Lagrange remainder for each output.
 fn adaptive_intersects_both_forms_on_wide_domains_and_is_never_wider_than_lagrange() {
     let adaptive = model(request(1), TaylorRemainder::Adaptive);
     let lagrange = model(request(1), TaylorRemainder::Lagrange);
@@ -175,4 +190,63 @@ fn adaptive_intersects_both_forms_on_wide_domains_and_is_never_wider_than_lagran
         second.remainder(),
         model(request(2), TaylorRemainder::Lagrange).remainder()
     );
+}
+
+/// For x² about one on [0,2], the Jacobian deviation spans [−2,2] and the normalized second derivative is one.
+#[test]
+fn coefficient_bound_has_the_meaning_of_its_remainder_kind() {
+    let id = SymbolId(1);
+    let x = Expr::anonymous_symbol(id);
+    let square = ExpressionProgram::compile(&[x.clone() * x], &[id], &mut graph()).unwrap();
+    let request = TaylorRequest {
+        center: vec![d(1, 1, 0)],
+        domain: vec![d(0, 2, 0)],
+        order: 1,
+        precision: -64,
+    };
+    for (kind, degree, expected) in [
+        (TaylorRemainder::MeanValue, 1, d(-2, 2, 0)),
+        (TaylorRemainder::Lagrange, 2, d(1, 1, 0)),
+    ] {
+        let model = square
+            .taylor_model_with(request.clone(), kind, &mut graph(), &mut scalar())
+            .unwrap();
+        let [term] = model.remainder_terms() else {
+            panic!("expected one remainder term")
+        };
+        assert_eq!(term.kind(), kind);
+        let spec = &model.coefficient_requests()[term.request_index()];
+        assert_eq!(spec.output, 0);
+        assert_eq!(spec.powers, [(id, degree)]);
+        assert_eq!(term.coefficient_bound(), &expected);
+    }
+}
+
+/// A returned model carries the construction inputs needed to reproduce its remainder bounds.
+#[test]
+fn replay_uses_the_original_remainder_selection() {
+    let mut empty = request(1);
+    empty.domain[0] = DyadicInterval::empty();
+    for input in [request(1), empty] {
+        for form in [
+            TaylorRemainder::Lagrange,
+            TaylorRemainder::MeanValue,
+            TaylorRemainder::Adaptive,
+        ] {
+            let original = model(input.clone(), form);
+            assert_eq!(original.remainder_form(), form);
+            let rebuilt = original
+                .source()
+                .taylor_model_with(
+                    original.request().clone(),
+                    original.remainder_form(),
+                    &mut graph(),
+                    &mut scalar(),
+                )
+                .unwrap();
+            assert_eq!(rebuilt.remainder(), original.remainder());
+            assert_eq!(rebuilt.image(), original.image());
+            assert_eq!(rebuilt.remainder_form(), form);
+        }
+    }
 }

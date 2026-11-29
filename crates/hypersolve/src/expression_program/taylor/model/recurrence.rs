@@ -25,13 +25,17 @@ use hyperreal::Problem;
 
 /// Every normalized partial up to one total degree, per output.
 pub(super) struct Bounds<V> {
+    /// Layout shared by all output series.
     indices: Indices,
+    /// One dense series handle per requested output. Repeated roots share the same series.
     outputs: Vec<Arc<Vec<V>>>,
+    /// Order of differentiation axes used by the dense exponent vectors.
     variables: Vec<SymbolId>,
 }
 impl<V> Bounds<V> {
     /// The requested normalized partial (an enclosure on the whole domain box,
-    /// or the exact value at the center).
+    /// or the exact value at the center). The request must name an existing
+    /// output and variables and degree present in this table.
     pub(super) fn coefficient(&self, request: &CoefficientRequest) -> &V {
         let mut exponents = vec![0; self.variables.len()];
         for &(variable, power) in &request.powers {
@@ -48,12 +52,16 @@ impl<V> Bounds<V> {
 
 /// Dense multi-indices of total degree at most the bound degree, by degree.
 struct Indices {
+    /// Coordinate powers for each coefficient, ordered by total degree with the constant first.
     exponents: Vec<Vec<usize>>,
+    /// Resolve an exponent vector to its position in a dense series.
     lookup: BTreeMap<Vec<usize>, usize>,
-    // For each multi-index alpha: (beta, alpha - beta) for every beta <= alpha.
+    /// For each exponent vector α, store the positions of every pair β and α − β with β ≤ α.
     pairs: Vec<Vec<(usize, usize)>>,
 }
 impl Indices {
+    /// Enumerate monomials through the requested degree and precompute their convolution pairs.
+    /// The entry checks guard individual construction stages. Work charges accumulate across all indices.
     fn new(dimensions: usize, degree: usize, graph: &mut ExpressionBudget) -> Result<Self, Stop> {
         let mut exponents = vec![vec![0; dimensions]];
         let mut frontier = vec![0];
@@ -103,10 +111,11 @@ impl Indices {
             pairs,
         })
     }
+    /// Number of coefficients in one series, including the constant.
     fn len(&self) -> usize {
         self.exponents.len()
     }
-    // First coordinate along which alpha is differentiated.
+    /// First positive exponent coordinate of a nonconstant multi-index.
     fn axis(&self, alpha: usize) -> usize {
         self.exponents[alpha]
             .iter()
@@ -115,12 +124,18 @@ impl Indices {
     }
 }
 
+/// Internal exit from coefficient evaluation. Callers may have an alternative formula path.
 enum Stop {
-    // Domain, zero-divisor or exact scalar obstruction: use generated formulas.
+    /// A domain, divisor or scalar operation prevents using this recurrence.
     Unavailable,
-    Error(TaylorError),
+    /// Propagate the original diagnostic to the public operation.
+    Error(
+        /// Original graph or interval diagnostic returned to the caller.
+        TaylorError,
+    ),
 }
 impl From<IntervalError> for Stop {
+    /// Treat a domain or branch obstruction as unavailable and preserve other interval failures.
     fn from(error: IntervalError) -> Self {
         match error {
             IntervalError::ContainsZero
@@ -132,57 +147,79 @@ impl From<IntervalError> for Stop {
     }
 }
 impl From<ExpressionError> for Stop {
+    /// Keep the graph failure, including exhaustion and cancellation.
     fn from(error: ExpressionError) -> Self {
         Self::Error(error.into())
     }
 }
 impl From<Problem> for Stop {
-    // The generated formulas replay the same scalar operation and report it.
+    /// Decline the exact recurrence so the model builder can try generated formulas.
     fn from(_: Problem) -> Self {
         Self::Unavailable
     }
 }
 
+/// Dense coefficient vector in the chosen scalar arithmetic.
 type Series<F> = Vec<<F as Field>::Value>;
+/// Fallible binary coefficient operation applied lane by lane to equally shaped series.
 type Operation<F> =
     fn(&mut F, &<F as Field>::Value, &<F as Field>::Value) -> Result<<F as Field>::Value, Stop>;
 
 /// Coefficient arithmetic of one recurrence instance.
 trait Field {
+    /// One normalized coefficient, exact at the center or outwardly enclosed on a box.
     type Value: Clone;
+    /// Borrow the shared structural work and stage-size budget.
     fn graph(&mut self) -> &mut ExpressionBudget;
+    /// Lift an arbitrary integer, including a generalized binomial coefficient.
     fn integer(&mut self, value: BigInt) -> Result<Self::Value, Stop>;
+    /// Lift a source scalar into the arithmetic at the configured precision.
     fn real(&mut self, value: &Real) -> Result<Self::Value, Stop>;
+    /// Return true only for a proved zero whose convolution products can be skipped.
     fn is_zero(value: &Self::Value) -> bool;
+    /// Accumulate two coefficient values.
     fn add(&mut self, left: &Self::Value, right: &Self::Value) -> Result<Self::Value, Stop>;
+    /// Subtract the second coefficient from the first.
     fn sub(&mut self, left: &Self::Value, right: &Self::Value) -> Result<Self::Value, Stop>;
+    /// Form the product entering a convolution.
     fn mul(&mut self, left: &Self::Value, right: &Self::Value) -> Result<Self::Value, Stop>;
+    /// Divide by a coefficient when its domain permits.
     fn div(&mut self, left: &Self::Value, right: &Self::Value) -> Result<Self::Value, Stop>;
+    /// Reverse a coefficient’s sign.
     fn neg(&mut self, value: &Self::Value) -> Result<Self::Value, Stop>;
-    // Rounding after an accumulated sum; exact arithmetic keeps the value.
+    /// Rounding after an accumulated sum; exact arithmetic keeps the value.
     fn tidy(&mut self, value: Self::Value) -> Result<Self::Value, Stop>;
-    // The primitive's own image, which also enforces its domain guard.
+    /// The primitive's own image, which also enforces its domain guard.
     fn image(
         &mut self,
         operation: UnaryOperation,
         value: &Self::Value,
     ) -> Result<Self::Value, Stop>;
+    /// Obtain the positive denominator used in base-ten logarithmic derivatives.
     fn ln10(&mut self) -> Result<Self::Value, Stop>;
 }
 
+/// Coefficient arithmetic enclosing all base points of the requested box.
 struct Interval<'a> {
+    /// Binary exponent used for enclosure and regridding.
     precision: i32,
+    /// Cumulative structural budget shared with the caller.
     graph: &'a mut ExpressionBudget,
+    /// Dyadic bit and work budget shared by scalar operations.
     arithmetic: &'a mut DyadicBudget,
 }
 impl Field for Interval<'_> {
+    /// Scalar representation for one coefficient in this backend.
     type Value = DyadicInterval;
+    /// Reuse the enclosing operation’s structural budget.
     fn graph(&mut self) -> &mut ExpressionBudget {
         self.graph
     }
+    /// Make an exact singleton dyadic at scale zero.
     fn integer(&mut self, value: BigInt) -> Result<DyadicInterval, Stop> {
         Ok(DyadicInterval::point(value, 0)?)
     }
+    /// Enclose the source real on the configured grid.
     fn real(&mut self, value: &Real) -> Result<DyadicInterval, Stop> {
         Ok(DyadicInterval::from_real(
             value,
@@ -190,9 +227,11 @@ impl Field for Interval<'_> {
             self.arithmetic,
         )?)
     }
+    /// Test whether the interval’s only sign is zero.
     fn is_zero(value: &DyadicInterval) -> bool {
         value.signs() == SignSet::Zero
     }
+    /// Add the two dyadic enclosures under the shared budget.
     fn add(
         &mut self,
         left: &DyadicInterval,
@@ -200,6 +239,7 @@ impl Field for Interval<'_> {
     ) -> Result<DyadicInterval, Stop> {
         Ok(left.add(right, self.arithmetic)?)
     }
+    /// Enclose all left-minus-right differences.
     fn sub(
         &mut self,
         left: &DyadicInterval,
@@ -207,6 +247,7 @@ impl Field for Interval<'_> {
     ) -> Result<DyadicInterval, Stop> {
         Ok(left.sub(right, self.arithmetic)?)
     }
+    /// Enclose all products of the operand intervals.
     fn mul(
         &mut self,
         left: &DyadicInterval,
@@ -214,6 +255,7 @@ impl Field for Interval<'_> {
     ) -> Result<DyadicInterval, Stop> {
         Ok(left.mul(right, self.arithmetic)?)
     }
+    /// Divide on the requested grid, requiring a denominator separated from zero.
     fn div(
         &mut self,
         left: &DyadicInterval,
@@ -221,12 +263,15 @@ impl Field for Interval<'_> {
     ) -> Result<DyadicInterval, Stop> {
         Ok(left.div(right, self.precision, self.arithmetic)?)
     }
+    /// Negate and reverse interval endpoints.
     fn neg(&mut self, value: &DyadicInterval) -> Result<DyadicInterval, Stop> {
         Ok(value.neg(self.arithmetic)?)
     }
+    /// Regrid the accumulated enclosure outward.
     fn tidy(&mut self, value: DyadicInterval) -> Result<DyadicInterval, Stop> {
         Ok(value.regrid(self.precision, self.arithmetic)?)
     }
+    /// Require a certified interval image for the whole operand.
     fn image(
         &mut self,
         operation: UnaryOperation,
@@ -235,6 +280,7 @@ impl Field for Interval<'_> {
         unary_image(operation, value.clone(), self.precision, self.arithmetic)?
             .ok_or(Stop::Unavailable)
     }
+    /// Enclose ln(10) at grid exponent at most zero to preserve its positive lower bound.
     fn ln10(&mut self) -> Result<DyadicInterval, Stop> {
         let ten = DyadicInterval::point(10.into(), 0)?;
         unary_image(
@@ -247,44 +293,59 @@ impl Field for Interval<'_> {
     }
 }
 
+/// Exact center-coefficient arithmetic over Hyperreal values.
 struct Exact<'a> {
+    /// Structural budget used for series operations. Exact scalar evaluation has its own costs.
     graph: &'a mut ExpressionBudget,
 }
 impl Field for Exact<'_> {
+    /// Scalar representation for one coefficient in this backend.
     type Value = Real;
+    /// Reuse the model builder’s structural budget.
     fn graph(&mut self) -> &mut ExpressionBudget {
         self.graph
     }
+    /// Construct an exact rational integer.
     fn integer(&mut self, value: BigInt) -> Result<Real, Stop> {
         Ok(Real::new(Rational::from_bigint(value)))
     }
+    /// Retain the source real as an exact coefficient.
     fn real(&mut self, value: &Real) -> Result<Real, Stop> {
         Ok(value.clone())
     }
+    /// Use Hyperreal’s definite-zero evidence to skip exact products.
     fn is_zero(value: &Real) -> bool {
         value.definitely_zero()
     }
+    /// Build the exact sum of the two coefficients.
     fn add(&mut self, left: &Real, right: &Real) -> Result<Real, Stop> {
         Ok(left.clone() + right.clone())
     }
+    /// Build the exact signed difference.
     fn sub(&mut self, left: &Real, right: &Real) -> Result<Real, Stop> {
         Ok(left.clone() - right.clone())
     }
+    /// Build the exact product.
     fn mul(&mut self, left: &Real, right: &Real) -> Result<Real, Stop> {
         Ok(left.clone() * right.clone())
     }
+    /// Use checked real division and decline this recurrence on scalar failure.
     fn div(&mut self, left: &Real, right: &Real) -> Result<Real, Stop> {
         Ok((left.clone() / right.clone())?)
     }
+    /// Negate the exact coefficient.
     fn neg(&mut self, value: &Real) -> Result<Real, Stop> {
         Ok(-value.clone())
     }
+    /// Return the accumulated exact value directly.
     fn tidy(&mut self, value: Real) -> Result<Real, Stop> {
         Ok(value)
     }
+    /// Apply the original scalar primitive and decline the recurrence on failure.
     fn image(&mut self, operation: UnaryOperation, value: &Real) -> Result<Real, Stop> {
         Ok(operation.eval(value.clone())?)
     }
+    /// Evaluate the exact natural logarithm of ten.
     fn ln10(&mut self) -> Result<Real, Stop> {
         Ok(Real::from(10).ln()?)
     }
@@ -320,6 +381,7 @@ pub(super) fn exact(
     solve(Exact { graph }, program, variables, center, degree)
 }
 
+/// Build the index table and evaluate all reachable outputs once for these centered inputs.
 fn solve<F: Field>(
     mut field: F,
     program: &ExpressionProgram,
@@ -351,12 +413,18 @@ fn solve<F: Field>(
 /// Variable series: centered coordinates X + h, or caller-supplied series.
 #[derive(Clone, Copy)]
 enum Inputs<'a, V> {
+    /// Use a point or box per binding and add a formal unit perturbation on each used axis.
     Centered {
+        /// Ordered differentiation axes for the reachable source variables.
         variables: &'a [SymbolId],
+        /// Base coefficient values indexed by the source binding slot.
         points: &'a [V],
     },
-    // One complete series per binding slot, of the indices' length.
-    Series(&'a [Vec<V>]),
+    /// One complete, equally long input series per binding slot.
+    Series(
+        /// Binding-slot rows indexed by the univariate series degree.
+        &'a [Vec<V>],
+    ),
 }
 
 /// Taylor-mode ODE coefficients x_0, ..., x_degree of x' = f(t, x) over boxes.
@@ -383,8 +451,15 @@ pub(crate) fn ode(
         arithmetic,
     };
     let lanes = initial.len();
+    field.graph().charge(lanes)?;
     let mut x: Vec<Vec<DyadicInterval>> = initial.iter().map(|v| vec![v.clone()]).collect();
+    if lanes == 0 {
+        return Ok(Some(x));
+    }
     for k in 1..=degree {
+        // The k preceding columns and the next column all belong to the result.
+        let retained = lanes.checked_mul(k).ok_or(ExpressionError::SizeExhausted)?;
+        field.graph().check_entries(&[retained, lanes])?;
         // Series of degree k - 1 determine the degree-(k - 1) coefficient of f.
         let indices = match Indices::new(1, k - 1, field.graph()) {
             Ok(indices) => indices,
@@ -393,6 +468,11 @@ pub(crate) fn ode(
         };
         let step = (|| -> Result<Vec<DyadicInterval>, Stop> {
             field.graph().check_entries(&[slots.len(), k, lanes])?;
+            let slot_entries = slots
+                .len()
+                .checked_mul(k)
+                .ok_or(ExpressionError::SizeExhausted)?;
+            field.graph().check_entries(&[slot_entries])?;
             let mut series = Vec::new();
             for slot in slots {
                 field.graph().charge(k)?;
@@ -420,6 +500,7 @@ pub(crate) fn ode(
             let order = recurrence.field.integer(k.into())?;
             let mut next = Vec::new();
             for output in &outputs {
+                recurrence.charge(1)?;
                 next.push(recurrence.field.div(&output[k - 1], &order)?);
             }
             Ok(next)
@@ -437,21 +518,29 @@ pub(crate) fn ode(
     Ok(Some(x))
 }
 
+/// Evaluate a validated expression graph on normalized series with a common truncation order.
 struct Recurrence<'a, F> {
+    /// Shared indexing and convolution partitions for every series.
     indices: &'a Indices,
+    /// Scalar operations and resource budgets used by this evaluation.
     field: F,
 }
 
 impl<F: Field> Recurrence<'_, F> {
+    /// Poll cancellation and debit structural work before a series operation.
     fn charge(&mut self, work: usize) -> Result<(), Stop> {
         Ok(self.field.graph().charge(work)?)
     }
+    /// Lift the exact integer one into the scalar arithmetic.
     fn one(&mut self) -> Result<F::Value, Stop> {
         self.field.integer(1.into())
     }
+    /// Lift zero as the initial coefficient or accumulator.
     fn zero(&mut self) -> Result<F::Value, Stop> {
         self.field.integer(0.into())
     }
+    /// Mark nodes reachable from outputs, then evaluate their series in dependency order.
+    /// Repeated outputs clone handles. Slot and dependency indices rely on source validation.
     fn run(
         &mut self,
         program: &ExpressionProgram,
@@ -536,6 +625,7 @@ impl<F: Field> Recurrence<'_, F> {
             .map(|&root| series[root].clone().expect("reached output"))
             .collect())
     }
+    /// Evaluate the primitive on the base value before constructing its higher coefficients.
     fn unary(&mut self, operation: UnaryOperation, u: &[F::Value]) -> Result<Vec<F::Value>, Stop> {
         let base = self.field.image(operation, &u[0])?;
         // Every branch keeps the primitive's own image, which also enforces
@@ -613,6 +703,7 @@ impl<F: Field> Recurrence<'_, F> {
         };
         Ok(w)
     }
+    /// Allocate a full series with the supplied base value and zero higher coefficients.
     fn constant(&mut self, value: F::Value) -> Result<Vec<F::Value>, Stop> {
         let count = self.indices.len();
         self.charge(count)?;
@@ -620,6 +711,7 @@ impl<F: Field> Recurrence<'_, F> {
         series[0] = value;
         Ok(series)
     }
+    /// Apply a binary operation to corresponding coefficients of two full-length series.
     fn zip(
         &mut self,
         left: &[F::Value],
@@ -633,7 +725,7 @@ impl<F: Field> Recurrence<'_, F> {
         }
         Ok(series)
     }
-    // Sum of left_beta * right_gamma over the pairs of alpha selected by `keep`.
+    /// Sum of left_beta * right_gamma over the pairs of alpha selected by `keep`.
     fn convolve(
         &mut self,
         alpha: usize,
@@ -655,6 +747,7 @@ impl<F: Field> Recurrence<'_, F> {
         }
         if exact { Ok(sum) } else { self.field.tidy(sum) }
     }
+    /// Compute each product coefficient by convolution of all partitions of its exponent.
     fn mul(&mut self, left: &[F::Value], right: &[F::Value]) -> Result<Vec<F::Value>, Stop> {
         let mut series = Vec::new();
         for alpha in 0..self.indices.len() {
@@ -662,10 +755,10 @@ impl<F: Field> Recurrence<'_, F> {
         }
         Ok(series)
     }
-    // u^k = sum_m binom(k, m) u_0^(k-m) (u - u_0)^m. Over intervals each
-    // u_0^(k-m) is the certified power image of the whole degree-zero
-    // enclosure. Dividing by a wide u_0 repeatedly, as a quotient recurrence
-    // would, compounds the dependency between numerator and denominator.
+    /// u^k = sum_m binom(k, m) u_0^(k-m) (u - u_0)^m. Over intervals each
+    /// u_0^(k-m) is the certified power image of the whole degree-zero
+    /// enclosure. Dividing by a wide u_0 repeatedly, as a quotient recurrence
+    /// would, compounds the dependency between numerator and denominator.
     fn compose_power(&mut self, u: &[F::Value], exponent: i64) -> Result<Vec<F::Value>, Stop> {
         let count = self.indices.len();
         let mut shifted = u.to_vec();
@@ -675,18 +768,23 @@ impl<F: Field> Recurrence<'_, F> {
         let degree: usize = self.indices.exponents[count - 1].iter().sum();
         let mut term = shifted.clone();
         let mut binomial = BigInt::from(1);
-        let mut m: i64 = 1;
-        while usize::try_from(m).is_ok_and(|m| m <= degree) {
+        for m in 1..=degree {
+            let m = i64::try_from(m).map_err(|_| Stop::Error(TaylorError::DegreeOverflow))?;
             self.charge(1)?;
-            binomial = binomial * (exponent - m + 1) / m;
+            let remaining = i128::from(exponent) - i128::from(m);
+            binomial = binomial * (remaining + 1) / m;
             if binomial == BigInt::from(0) {
                 break;
             }
             let base = if exponent == m {
                 self.one()?
+            } else if let Ok(power) = i64::try_from(remaining) {
+                self.field.image(UnaryOperation::PowI(power), &u[0])?
             } else {
-                self.field
-                    .image(UnaryOperation::PowI(exponent - m), &u[0])?
+                // The negative source exponent already requires a nonzero base.
+                // u₀^(p-m) = u₀^p u₀^(-m), using two representable exponents.
+                let factor = self.field.image(UnaryOperation::PowI(-m), &u[0])?;
+                self.field.mul(&sum[0], &factor)?
             };
             let scale = self.field.integer(binomial.clone())?;
             let coefficient = self.field.mul(&base, &scale)?;
@@ -699,12 +797,11 @@ impl<F: Field> Recurrence<'_, F> {
                 let total = self.field.add(&sum[alpha], &product)?;
                 sum[alpha] = self.field.tidy(total)?;
             }
-            m += 1;
             term = self.mul(&term, &shifted)?;
         }
         Ok(sum)
     }
-    // w = u / v: v_0 w_alpha = u_alpha - sum_{beta != 0} v_beta w_{alpha-beta}.
+    /// w = u / v: v_0 w_alpha = u_alpha - sum_{beta != 0} v_beta w_{alpha-beta}.
     fn div(&mut self, u: &[F::Value], v: &[F::Value]) -> Result<Vec<F::Value>, Stop> {
         let mut w = Vec::new();
         for (alpha, value) in u.iter().enumerate() {
@@ -714,7 +811,7 @@ impl<F: Field> Recurrence<'_, F> {
         }
         Ok(w)
     }
-    // w = sqrt(u): 2 w_0 w_alpha = u_alpha - sum_{beta, gamma != 0} w_beta w_gamma.
+    /// w = sqrt(u): 2 w_0 w_alpha = u_alpha - sum_{beta, gamma != 0} w_beta w_gamma.
     fn sqrt(&mut self, u: &[F::Value], base: F::Value) -> Result<Vec<F::Value>, Stop> {
         let two = self.field.add(&base, &base)?;
         let mut w = vec![base];
@@ -725,8 +822,8 @@ impl<F: Field> Recurrence<'_, F> {
         }
         Ok(w)
     }
-    // dw = h du along the first differentiated axis i:
-    // alpha_i w_alpha = sum_{beta_i >= 1} beta_i u_beta h_{alpha-beta}.
+    /// dw = h du along the first differentiated axis i:
+    /// alpha_i w_alpha = sum_{beta_i >= 1} beta_i u_beta h_{alpha-beta}.
     fn derivative_sum(
         &mut self,
         alpha: usize,
@@ -751,6 +848,7 @@ impl<F: Field> Recurrence<'_, F> {
         let order = self.field.integer(indices.exponents[alpha][axis].into())?;
         self.field.div(&sum, &order)
     }
+    /// Recover the series with the given base value from the differential relation dw = h du.
     fn integrate(
         &mut self,
         u: &[F::Value],
@@ -764,6 +862,7 @@ impl<F: Field> Recurrence<'_, F> {
         }
         Ok(w)
     }
+    /// Advance sin(u) and cos(u) together using each other’s lower-degree coefficients.
     fn sine_cosine(
         &mut self,
         u: &[F::Value],

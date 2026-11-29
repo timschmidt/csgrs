@@ -17,8 +17,11 @@
     omitted terms and intersects the two, so it is never wider than
     `Lagrange`. Other orders use `Lagrange`.
   - `TaylorRemainderTerm::kind` reports which form each term belongs to.
-  - In each `TaylorRemainderTerm`, `request_index` names the first-order
-    coefficient and `coefficient_bound` is that deviation.
+  - `TaylorModel::remainder_form` retains the requested selection for replay,
+    including for empty domains and adaptive models that use a single form.
+  - For a mean-value term, `request_index` names the first-order coefficient
+    and `coefficient_bound` encloses its deviation. For a Lagrange term they
+    identify and bound an omitted normalized partial of order n+1.
 
 - `ExpressionProgram::ode_taylor_coefficients` (`taylor-model`) encloses the
   normalized Taylor coefficients `x^(k)(tau)/k!` of solutions of
@@ -28,6 +31,13 @@
   slots to time or state lanes. It returns `None` when a recurrence is
   unavailable on the boxes. New `TaylorError::OdeShape` reports mismatched
   shapes.
+  - The entry limit now covers both the retained coefficient table and the
+    per-step table of binding series. Reading and emitting initial lanes
+    consumes graph work even at degree zero. A nonempty time interval and
+    zero state lanes give a completed empty table at any degree.
+  - Integer-power recurrences retain exact binomial factors when a derived
+    exponent falls below `i64::MIN`. This applies to centered Taylor models
+    and ODE coefficients.
 
 - `taylor-model` computes the exact centered coefficients with the same
   Taylor-mode recurrences in exact `Real` arithmetic, instead of generating

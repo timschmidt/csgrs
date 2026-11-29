@@ -3,24 +3,32 @@
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hypersolve::{
     Expr, SymbolId,
-    expression_program::{ExpressionBudget, ExpressionProgram, OdeBinding, TaylorError},
+    expression_program::{
+        ExpressionBudget, ExpressionError, ExpressionProgram, OdeBinding, TaylorError,
+    },
 };
+/// Start a fresh structural entry and work budget for a fixture operation.
 fn g() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Start a fresh dyadic precision and work budget for a scalar calculation.
 fn a() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct the closed interval with integer endpoints scaled by the given power of two.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Refer to the variable with this identifier in a fixture expression.
 fn s(id: u32) -> Expr {
     Expr::anonymous_symbol(SymbolId(id))
 }
+/// Compile the ordered derivative outputs with the specified binding-slot order.
 fn program(outputs: &[Expr], variables: &[u32]) -> ExpressionProgram {
     let ids: Vec<_> = variables.iter().map(|&v| SymbolId(v)).collect();
     ExpressionProgram::compile(outputs, &ids, &mut g()).unwrap()
 }
+/// Evaluate at grid −64 and check the complete row and degree counts whenever a table is returned.
 fn series(
     program: &ExpressionProgram,
     bindings: &[OdeBinding],
@@ -28,11 +36,18 @@ fn series(
     initial: &[DyadicInterval],
     degree: usize,
 ) -> Option<Vec<Vec<DyadicInterval>>> {
-    program
+    let result = program
         .ode_taylor_coefficients(bindings, &start, initial, degree, -64, &mut g(), &mut a())
-        .unwrap()
+        .unwrap();
+    if let Some(rows) = &result {
+        assert_eq!(rows.len(), initial.len());
+        for row in rows {
+            assert_eq!(row.len(), degree + 1);
+        }
+    }
+    result
 }
-// value lies in the enclosure, which is at most 2^-60 wide.
+/// Require containment of the exact rational witness and a width of at most 2⁻⁶⁰.
 fn tight(enclosure: &DyadicInterval, numerator: i64, denominator: i64) {
     let q = enclosure.to_rational(&mut a()).unwrap();
     let value = hyperreal::Rational::from(numerator) / hyperreal::Rational::from(denominator);
@@ -48,6 +63,7 @@ fn tight(enclosure: &DyadicInterval, numerator: i64, denominator: i64) {
 }
 
 #[test]
+/// Check point-start coefficients against independent rational expectations for four differential systems.
 fn point_series_match_closed_form_solutions() {
     use OdeBinding::{State, Time};
     // (x, y)' = (y, -x) from (1, 0): x = cos t, y = -sin t.
@@ -78,7 +94,7 @@ fn point_series_match_closed_form_solutions() {
         tight(got, 1, 1);
     }
     // x' = t x from x(0) = 1: x = exp(t^2/2). Bindings follow the program's
-    // own slot order (state first here), and time starts at a nonzero point.
+    // own slot order (state first here). This first expansion starts at zero.
     let growth = program(&[s(9) * s(1)], &[1, 9]);
     let x = series(&growth, &[State(0), Time], d(0, 0, 0), &[d(1, 1, 0)], 4).unwrap();
     for (got, (n, m)) in x[0].iter().zip([(1, 1), (0, 1), (1, 2), (0, 1), (1, 8)]) {
@@ -102,6 +118,7 @@ fn point_series_match_closed_form_solutions() {
 }
 
 #[test]
+/// Check independent Riccati coefficients at both initial endpoints and time-dependent corner inclusions.
 fn box_coefficients_contain_every_corner_solution() {
     use OdeBinding::State;
     // x' = x^2: x_k = x0^(k+1) for each initial value x0 in [1/2, 1].
@@ -138,6 +155,7 @@ fn box_coefficients_contain_every_corner_solution() {
 }
 
 #[test]
+/// Exercise guard refusal, empty inputs, degree zero, binding counts and invalid state indices.
 fn unavailable_recurrences_and_invalid_shapes_are_distinct() {
     use OdeBinding::{State, Time};
     // sqrt(x) with x reaching zero: the square-root recurrence would divide by
@@ -202,4 +220,145 @@ fn unavailable_recurrences_and_invalid_shapes_are_distinct() {
             .unwrap()
             .is_some()
     );
+}
+
+/// Returning degree zero still visits and copies every initial lane.
+#[test]
+fn initial_coefficient_rows_require_graph_work() {
+    let rhs = program(&[Expr::int(1), Expr::int(1)], &[]);
+    let initial = [d(2, 2, 0), d(3, 3, 0)];
+    let call = |graph: &mut ExpressionBudget| {
+        rhs.ode_taylor_coefficients(&[], &d(0, 0, 0), &initial, 0, -64, graph, &mut a())
+    };
+    assert!(matches!(
+        call(&mut ExpressionBudget::new(100, 0)),
+        Err(TaylorError::Expression(ExpressionError::WorkExhausted))
+    ));
+    assert_eq!(
+        call(&mut g()).unwrap().unwrap(),
+        vec![vec![initial[0].clone()], vec![initial[1].clone()]]
+    );
+}
+
+/// Ten copies of the same derivative share a graph node but produce thirty coefficient slots.
+#[test]
+fn repeated_ode_outputs_respect_result_entry_limit_and_retry() {
+    let rhs = program(&vec![Expr::int(1); 10], &[]);
+    let initial = vec![d(0, 0, 0); 10];
+    let call = |limit| {
+        rhs.ode_taylor_coefficients(
+            &[],
+            &d(0, 0, 0),
+            &initial,
+            2,
+            -64,
+            &mut ExpressionBudget::new(limit, 100_000),
+            &mut a(),
+        )
+    };
+    assert!(matches!(
+        call(12),
+        Err(TaylorError::Expression(ExpressionError::SizeExhausted))
+    ));
+    assert!(matches!(
+        call(29),
+        Err(TaylorError::Expression(ExpressionError::SizeExhausted))
+    ));
+    assert_eq!(
+        call(30).unwrap().unwrap(),
+        vec![vec![d(0, 0, 0), d(1, 1, 0), d(0, 0, 0)]; 10]
+    );
+}
+
+/// The zero-dimensional system has no coefficient entries at any order.
+#[test]
+fn empty_ode_system_needs_no_degree_table() {
+    let rhs = program(&[], &[]);
+    let result = rhs
+        .ode_taylor_coefficients(
+            &[],
+            &d(0, 0, 0),
+            &[],
+            usize::MAX,
+            -64,
+            &mut ExpressionBudget::new(0, 0),
+            &mut a(),
+        )
+        .unwrap();
+    assert_eq!(result, Some(vec![]));
+    assert!(
+        rhs.ode_taylor_coefficients(
+            &[],
+            &DyadicInterval::empty(),
+            &[],
+            usize::MAX,
+            -64,
+            &mut ExpressionBudget::new(0, 0),
+            &mut a(),
+        )
+        .unwrap()
+        .is_none()
+    );
+}
+
+/// Repeated time bindings allocate independent series in the ODE substitution table.
+#[test]
+fn ode_binding_series_respect_the_entry_limit() {
+    let variables: Vec<_> = (0..10).collect();
+    let rhs = program(&[s(9)], &variables);
+    let bindings = [OdeBinding::Time; 10];
+    let call = |limit| {
+        rhs.ode_taylor_coefficients(
+            &bindings,
+            &d(1, 1, 0),
+            &[d(0, 0, 0)],
+            3,
+            -64,
+            &mut ExpressionBudget::new(limit, 100_000),
+            &mut a(),
+        )
+    };
+    assert!(matches!(
+        call(14),
+        Err(TaylorError::Expression(ExpressionError::SizeExhausted))
+    ));
+    // x' = 1 + elapsed time, so x = elapsed time + elapsed time squared / 2.
+    assert_eq!(
+        call(100).unwrap().unwrap(),
+        vec![vec![d(0, 0, 0), d(1, 1, 0), d(1, 1, -1), d(0, 0, 0)]]
+    );
+}
+
+/// For x' = x^p at a = ±1 the third normalized derivative is
+/// p(2p−1) a^(3p−2) / 6. Its sign includes the parity of the original exponent.
+#[test]
+fn minimum_integer_power_preserves_the_ode_coefficient() {
+    use hyperreal::Rational;
+    for exponent in [i64::MIN, i64::MIN + 1] {
+        let rhs = program(&[s(1).powi(exponent)], &[1]);
+        for initial in [-1, 1] {
+            let x = series(
+                &rhs,
+                &[OdeBinding::State(0)],
+                d(0, 0, 0),
+                &[d(initial, initial, 0)],
+                3,
+            )
+            .unwrap();
+            let first = if exponent % 2 == 0 { 1 } else { initial };
+            tight(&x[0][0], initial, 1);
+            tight(&x[0][1], first, 1);
+            tight(&x[0][2], exponent, 2 * initial);
+            let p = Rational::from(exponent);
+            let third = &p * &(Rational::from(2) * p.clone() - Rational::from(1))
+                / Rational::from(6 * first);
+            assert!(
+                x[0][3]
+                    .to_rational(&mut a())
+                    .unwrap()
+                    .contains_point(&third)
+            );
+        }
+        assert!(series(&rhs, &[OdeBinding::State(0)], d(0, 0, 0), &[d(0, 0, 0)], 3).is_none());
+    }
 }

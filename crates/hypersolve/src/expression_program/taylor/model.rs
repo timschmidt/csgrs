@@ -33,17 +33,19 @@ pub enum TaylorRemainder {
     /// bounded. It is also of second order in the domain width, usually with
     /// a larger constant.
     MeanValue,
-    /// Mean-value form when, for every output, its width is at most 1/16 of
-    /// the polynomial's range over the domain. Otherwise the order n+1 terms
-    /// are also bounded and the remainder is the intersection of both forms,
-    /// so it is never wider than `Lagrange`. Models of order other than one
-    /// use `Lagrange`.
+    /// At order one, keep the mean-value remainder when its width for each
+    /// output is at most 1/16 of the corresponding polynomial enclosure width.
+    /// Otherwise bound the omitted terms too and intersect both remainders per
+    /// output. This intersection lies inside the Lagrange bound. Other orders
+    /// and variable-free models use the Lagrange form.
     Adaptive,
 }
 /// One exact coefficient of the centered polynomial.
 #[derive(Clone, Debug)]
 pub struct TaylorTerm {
+    /// Index of the polynomial term’s output and sparse powers.
     request: usize,
+    /// Exact normalized partial at the requested center.
     coefficient: Real,
 }
 impl TaylorTerm {
@@ -56,13 +58,19 @@ impl TaylorTerm {
         &self.coefficient
     }
 }
-/// One degree-(n+1) term contributing to the certified integral remainder.
+/// A bounded factor times a centered monomial in one remainder estimate.
+/// The term's kind determines which factor and monomial were used.
 #[derive(Clone, Debug)]
 pub struct TaylorRemainderTerm {
+    /// Index of the output and multi-index in the model's coefficient requests.
     request: usize,
+    /// Construction used for this contribution to its output's remainder.
     kind: TaylorRemainder,
+    /// Normalized omitted partial or first-derivative deviation across the model domain.
     bound: DyadicInterval,
+    /// Range of the corresponding product of centered powers, if needed.
     monomial: Option<DyadicInterval>,
+    /// Signed product enclosure accumulated for this output and construction.
     contribution: DyadicInterval,
 }
 impl TaylorRemainderTerm {
@@ -77,7 +85,9 @@ impl TaylorRemainderTerm {
     pub fn request_index(&self) -> usize {
         self.request
     }
-    /// Enclosure of D^alpha f / alpha! throughout the original domain.
+    /// For Lagrange terms, enclose the normalized partial D^alpha f / alpha!
+    /// throughout the domain. For mean-value terms, enclose the selected
+    /// first partial's deviation from its value at the center.
     pub fn coefficient_bound(&self) -> &DyadicInterval {
         &self.bound
     }
@@ -93,8 +103,10 @@ impl TaylorRemainderTerm {
 /// Source-bound centered polynomial with exact coefficients and a certified remainder.
 ///
 /// For each output f and every x in the retained domain, f(x) is in P(x)+R.
-/// All degree-(n+1) normalized partials are bounded on the convex domain and their
-/// centered monomial contributions are included in R. The current Expr grammar's
+/// Lagrange bounds the degree-(n+1) normalized partials on the convex domain.
+/// The first-order mean-value construction instead uses the regular Jacobian
+/// and the center derivatives. Adaptive construction can retain both sets of
+/// contributions and intersect their sums. The current Expr grammar's
 /// selected-variable open regularity conditions are analytic; an exhaustive
 /// primitive check binds this stronger claim to that grammar. C1 alone is not
 /// assumed to imply arbitrary-order Taylor regularity.
@@ -103,18 +115,31 @@ impl TaylorRemainderTerm {
 /// certified natural source image. Exact coefficients, all remainder contributions,
 /// source regularity, domain and derivative association remain inspectable. Empty
 /// products have no coefficient/regularity claim. These reports are not deserialized
-/// as proof; replay the original definition and request through `taylor_model`.
+/// as proof. Replay the definition and request with [`Self::remainder_form`]
+/// through [`ExpressionProgram::taylor_model_with`].
 #[derive(Clone, Debug)]
 pub struct TaylorModel {
+    /// Compiled source retained for identity and coefficient-formula reconstruction.
     source: ExpressionProgram,
+    /// Validated center, domain, polynomial order and enclosure grid.
     request: TaylorRequest,
+    /// Remainder selection supplied at construction, including on an empty box.
+    remainder_form: TaylorRemainder,
+    /// Shared list of output-specific normalized partials, including omitted powers.
     requests: Arc<[CoefficientRequest]>,
+    /// Full-domain Jacobian and source enclosures on a nonempty box.
     regularity: Option<RegularJacobianEnclosure>,
+    /// Centered polynomial coefficients grouped by original output and degree.
     terms: Vec<TaylorTerm>,
+    /// Individual signed contributions for each computed remainder form.
     remainder_terms: Vec<TaylorRemainderTerm>,
+    /// Whole-domain error enclosure for each output, intersected when both forms were used.
     remainder: Vec<DyadicInterval>,
+    /// Polynomial enclosure on the original domain before adding its remainder.
     polynomial_image: Vec<DyadicInterval>,
+    /// Polynomial-plus-remainder enclosure intersected with the full-domain source enclosure.
     image: Vec<DyadicInterval>,
+    /// True when some original Cartesian interval is empty.
     empty: bool,
 }
 impl TaylorModel {
@@ -125,6 +150,11 @@ impl TaylorModel {
     /// Original center, domain, degree and grid.
     pub fn request(&self) -> &TaylorRequest {
         &self.request
+    }
+    /// Original remainder selection for replay through [`ExpressionProgram::taylor_model_with`].
+    /// An adaptive construction retains this choice even if every term uses the same form.
+    pub fn remainder_form(&self) -> TaylorRemainder {
+        self.remainder_form
     }
     /// Requested normalized partials (output and sparse powers), in term order.
     pub fn coefficient_requests(&self) -> &[CoefficientRequest] {
@@ -179,6 +209,9 @@ impl TaylorModel {
     ) -> Result<Vec<DyadicInterval>, TaylorError> {
         Ok(self.evaluate_on(domain, graph, arithmetic)?.1)
     }
+    /// Enclose the polynomial on a subbox, add its full-domain remainder, then
+    /// intersect with the stored source range. Reject dimension or containment
+    /// errors and disjoint certified enclosures. Empty subboxes yield empty outputs.
     fn evaluate_on(
         &self,
         domain: &[DyadicInterval],
@@ -327,6 +360,7 @@ impl ExpressionProgram {
                 source: self.clone(),
                 requests: Arc::from([]),
                 request,
+                remainder_form,
                 regularity: None,
                 terms: Vec::new(),
                 remainder_terms: Vec::new(),
@@ -511,6 +545,7 @@ impl ExpressionProgram {
             source: self.clone(),
             request,
             requests: requests.into(),
+            remainder_form,
             regularity: Some(regularity),
             terms,
             remainder_terms,
@@ -621,8 +656,11 @@ impl ExpressionProgram {
 pub enum OdeBinding {
     /// The independent time variable.
     Time,
-    /// State lane `j` of `x' = f(t, x)`.
-    State(usize),
+    /// Feed the identified state lane into this binding slot.
+    State(
+        /// Zero-based index in the initial-state slice and derivative-output list.
+        usize,
+    ),
 }
 impl ExpressionProgram {
     /// Taylor-mode coefficients of solutions of `x' = f(t, x)` over boxes.
@@ -633,11 +671,17 @@ impl ExpressionProgram {
     /// (`x[j][0]` is `initial[j]`). Each degree comes from the univariate
     /// Taylor-mode recurrence `x_(k+1) = [f(t, x)]_k / (k + 1)` of the same
     /// per-primitive recurrences as `taylor_model`, so no Lie-derivative formulas
-    /// are generated. Degree zero of every primitive is its certified image,
-    /// which enforces its guard over the boxes. This bounds derivative values;
-    /// it does not prove that a solution exists or that `f` is analytic there.
-    /// `None` when a recurrence is unavailable (a guard or zero divisor met on
-    /// the boxes, or an empty box); resource limits are reported as errors.
+    /// are generated. A degree-zero request copies the initial lanes without
+    /// evaluating the field. Positive-degree evaluations check primitive domains
+    /// over the boxes. The derivative bounds assume a solution exists there.
+    ///
+    /// An empty time or state interval or an unavailable recurrence yields
+    /// `Ok(None)`. A system with zero state lanes on a nonempty time interval
+    /// yields zero rows at every order. Shape and resource failures are errors.
+    /// The graph entry limit applies to the growing result and to the
+    /// per-step table of binding coefficients. Emitting a result entry consumes
+    /// work. Scalar storage and total heap bytes have
+    /// separate costs. A failed request publishes no partial table.
     #[allow(clippy::too_many_arguments)]
     pub fn ode_taylor_coefficients(
         &self,
@@ -676,15 +720,23 @@ impl ExpressionProgram {
                 OdeBinding::State(lane) => return Err(shape(Some(lane))),
             });
         }
-        if start.is_empty() || initial.iter().any(DyadicInterval::is_empty) {
+        if start.is_empty() {
             return Ok(None);
         }
-        recurrence::ode(
+        for lane in initial {
+            graph.charge(1)?;
+            if lane.is_empty() {
+                return Ok(None);
+            }
+        }
+        let result = recurrence::ode(
             self, &slots, start, initial, degree, precision, graph, arithmetic,
-        )
+        )?;
+        graph.charge(0)?;
+        Ok(result)
     }
 }
-// Generate the requested partial formulas once, on first use.
+/// Build generated partials on first use and reuse them within this model construction.
 fn formulas_for<'a>(
     program: &'a mut Option<CoefficientProgram>,
     source: &ExpressionProgram,
@@ -696,15 +748,24 @@ fn formulas_for<'a>(
     }
     Ok(program.as_ref().expect("generated above"))
 }
-// Enclosures of the degree-(n+1) normalized partials on the whole domain.
+/// Storage for the chosen whole-domain estimate of the omitted normalized partials.
 enum Partials {
-    Recurrence(recurrence::Bounds<DyadicInterval>),
-    // Natural evaluation of every coefficient-program output, originals first.
-    Natural(Vec<DyadicInterval>),
+    /// Dense series indexed by output and exponent vector.
+    Recurrence(
+        /// Coefficients enclosed by interval Taylor arithmetic throughout the box.
+        recurrence::Bounds<DyadicInterval>,
+    ),
+    /// Natural evaluation of every coefficient-program output, originals first.
+    Natural(
+        /// Guarded source images followed by the generated partial-formula images in request order.
+        Vec<DyadicInterval>,
+    ),
 }
+/// Create the exact dyadic zero used to initialize output sums.
 fn zero() -> Result<DyadicInterval, hyperinterval::IntervalError> {
     DyadicInterval::point(0.into(), 0)
 }
+/// Subtract the matching singleton center from each already dimension-checked domain interval.
 fn shifts(
     domain: &[DyadicInterval],
     center: &[DyadicInterval],
@@ -721,6 +782,7 @@ fn shifts(
         })
         .collect()
 }
+/// Bound a sparse centered monomial and its signed product. A proved zero factor gives exact zero without forming the monomial.
 fn contribution(
     request: &CoefficientRequest,
     coefficient: &DyadicInterval,
@@ -748,7 +810,7 @@ fn contribution(
     let contribution = coefficient.mul(&monomial, arithmetic)?;
     Ok((Some(monomial), contribution))
 }
-// Positive integer powers use the shared exact-power path; see positive_power.
+/// Use the bounded exact-power shortcut when applicable, otherwise enclose via general rational power.
 fn monomial_power(
     shift: &DyadicInterval,
     exponent: usize,
@@ -763,6 +825,7 @@ fn monomial_power(
     }
     general_monomial_power(shift, exponent, precision, arithmetic)
 }
+/// Use the interval rational-power implementation and require complete domain coverage and a finite hull.
 fn general_monomial_power(
     shift: &DyadicInterval,
     exponent: usize,
@@ -782,6 +845,7 @@ fn general_monomial_power(
         image.range.hull(arithmetic)?.finite_range(arithmetic)?,
     ))
 }
+/// Collect sorted distinct variable identifiers reachable from the validated output root.
 fn dependencies(
     source: &ExpressionDefinition,
     root: usize,
@@ -818,6 +882,7 @@ fn dependencies(
     graph.charge(variables.len())?;
     Ok(variables.into_iter().collect())
 }
+/// Append all sparse powers for this output in total-degree order through the first omitted degree. A constant output needs only its zero-degree request.
 fn generate(
     output: usize,
     variables: &[SymbolId],
@@ -915,10 +980,12 @@ pub use affine::{TaylorNoiseColumn, TaylorNoiseModel};
 pub use polynomial::TaylorOperand;
 
 #[cfg(test)]
+/// Differential checks for the budgeted centered-monomial power shortcut.
 mod tests {
     use super::*;
 
     #[test]
+    /// Check equality of both power routes for 26,600 signed-interval, exponent and grid combinations.
     fn integer_monomial_power_equals_the_general_rational_power_image() {
         let mut budget = DyadicBudget::new(16_384, 1_000_000_000);
         let mut checked = 0;
@@ -944,6 +1011,7 @@ mod tests {
     }
 
     #[test]
+    /// Verify that an over-budget exact-power shortcut yields to the general route with the same remaining work.
     fn oversized_exact_powers_keep_the_general_path() {
         // 2^40 + 1 needs 41 bits; its seventh power needs 287 > 256.
         let shift = DyadicInterval::new(1.into(), ((1_i64 << 40) + 1).into(), 0).unwrap();

@@ -1,5 +1,15 @@
 # Migrations
 
+## Hypersolve ODE coefficient budgets (2026-11-29)
+
+Callers with tightly sized graph budgets may now receive `WorkExhausted`
+while reading or emitting initial lanes, or `SizeExhausted` when a
+coefficient table exceeds the entry limit. For a completed order-d result
+with n state lanes the output alone contains n(d+1) entries. At step k the
+binding table contains k entries per binding. Other stage checks and
+cumulative work charges also apply. Retry with an appropriate budget on the
+same compiled source.
+
 ## Hyperreal interrupted comparisons (2026-11-29)
 
 Use `Computable::try_compare_to_until` when the caller needs evidence of

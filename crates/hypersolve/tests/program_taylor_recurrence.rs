@@ -8,18 +8,23 @@ use hypersolve::{
         CoefficientProgram, ExpressionBudget, ExpressionProgram, TaylorModel, TaylorRequest,
     },
 };
+/// Fresh graph budget for compiling the source or computing and replaying coefficients.
 fn g() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Fresh scalar budget for dyadic enclosures and comparisons.
 fn a() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Closed interval made by scaling the integer bounds by a common power of two.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Reference the fixture variable with this identifier.
 fn s(id: u32) -> Expr {
     Expr::anonymous_symbol(SymbolId(id))
 }
+/// Compile a single scalar output and construct its Lagrange model on the given box.
 fn build(
     expr: Expr,
     variables: &[u32],
@@ -43,14 +48,15 @@ fn build(
         )
         .unwrap()
 }
+/// Expand at zero over the quarter-radius interval with grid exponent −64.
 fn quarter(expr: Expr, order: usize) -> TaylorModel {
     build(expr, &[7], vec![d(0, 0, 0)], vec![d(-1, 1, -2)], order, -64)
 }
+/// Test containment in the symmetric interval of radius two to the given power.
 fn within(value: &DyadicInterval, exponent: i32) -> bool {
     value.subset_of(&d(-1, 1, exponent), &mut a()).unwrap()
 }
-// f(p) lies in P(p) + R at every sample point: the model's point enclosure
-// meets a 2^-80-wide natural enclosure of the source at that point.
+/// Check sampled overlap with the natural source and partial-formula enclosures computed at grid −80.
 fn sound_at(model: &TaylorModel, points: &[Vec<DyadicInterval>]) {
     for point in points {
         let got = model.enclose_on(point, &mut g(), &mut a()).unwrap();
@@ -58,6 +64,8 @@ fn sound_at(model: &TaylorModel, points: &[Vec<DyadicInterval>]) {
             .source()
             .eval_dyadic(point, -80, &mut g(), &mut a())
             .unwrap();
+        assert_eq!(got.len(), model.source().definition().outputs.len());
+        assert_eq!(got.len(), truth.len());
         for (got, truth) in got.iter().zip(&truth) {
             assert!(
                 !got.intersection(truth, &mut a()).unwrap().is_empty(),
@@ -80,13 +88,13 @@ fn sound_at(model: &TaylorModel, points: &[Vec<DyadicInterval>]) {
         }
     }
 }
+/// Regenerate the partial formulas and check their request order against the retained model.
 fn formulas(model: &TaylorModel) -> CoefficientProgram {
     let program = model.coefficient_program(&mut g()).unwrap();
     assert_eq!(program.requests(), model.coefficient_requests());
     program
 }
-// The exact center recurrence agrees with the repeatedly differentiated
-// formulas: identical rationals, and 2^-80 enclosures otherwise.
+/// Require identical rational coefficients where available. Otherwise bound their difference using grid −80.
 fn exact_at_center(model: &TaylorModel) {
     let program = formulas(model);
     let center: Vec<_> = model
@@ -111,6 +119,7 @@ fn exact_at_center(model: &TaylorModel) {
         }
     }
 }
+/// Nine dyadic samples in the closed quarter-radius interval, including both endpoints.
 fn samples() -> Vec<Vec<DyadicInterval>> {
     [-8, -6, -3, -1, 0, 1, 3, 5, 8]
         .iter()
@@ -119,6 +128,7 @@ fn samples() -> Vec<Vec<DyadicInterval>> {
 }
 
 #[test]
+/// Check the width thresholds, sampled consistency and center coefficients for fourteen sixth-order models.
 fn every_primitive_has_a_tight_and_sound_high_order_remainder() {
     let x = || s(7);
     let one = || Expr::int(1);
@@ -157,6 +167,7 @@ fn every_primitive_has_a_tight_and_sound_high_order_remainder() {
 }
 
 #[test]
+/// Compare off-origin recurrence and generated-formula coefficients for univariate and bivariate sources.
 fn exact_center_coefficients_match_generated_formulas_off_zero() {
     // At center 1/8 most coefficients are irrational (ln(17/8), sin(1/8),...).
     let x = || s(7);
@@ -207,6 +218,7 @@ fn exact_center_coefficients_match_generated_formulas_off_zero() {
     exact_at_center(&model);
 }
 
+/// Form fifteen Cartesian samples on the bivariate quarter-radius square.
 fn points() -> Vec<Vec<DyadicInterval>> {
     [-8, -3, 0, 5, 8]
         .iter()
@@ -214,6 +226,7 @@ fn points() -> Vec<Vec<DyadicInterval>> {
         .collect()
 }
 #[test]
+/// Check tightening across orders and mixed derivatives on quotient and logarithmic sources.
 fn bivariate_partials_that_natural_evaluation_could_not_bound_are_enclosed() {
     // Generated partials of x/(2+y) previously failed with a zero-containing
     // widened denominator at every order; the model now builds and tightens.
@@ -248,6 +261,7 @@ fn bivariate_partials_that_natural_evaluation_could_not_bound_are_enclosed() {
 }
 
 #[test]
+/// Check that the square-root model completes on the coarse grid and tightens on the fine grid.
 fn coarse_grids_fall_back_to_natural_partial_bounds() {
     // On the quarter grid the recurrence's rounded x*x on [3/8, 1/2] reaches
     // zero, so the square-root recurrence would divide by an enclosure of
@@ -261,4 +275,21 @@ fn coarse_grids_fall_back_to_natural_partial_bounds() {
     let points: Vec<_> = [6, 7, 8].iter().map(|&k| vec![d(k, k, -4)]).collect();
     sound_at(&coarse, &points);
     sound_at(&fine, &points);
+}
+
+/// The second centered coefficient of x^p at one is p(p−1)/2 even when p−1 exceeds the signed exponent carrier.
+#[test]
+fn minimum_power_retains_exact_center_coefficients() {
+    let point = vec![d(1, 1, 0)];
+    let model = build(s(7).powi(i64::MIN), &[7], point.clone(), point, 2, -64);
+    let p = hyperreal::Rational::from(i64::MIN);
+    let expected = &p * &(&p - &hyperreal::Rational::from(1)) / hyperreal::Rational::from(2);
+    let terms = model.terms();
+    assert_eq!(terms.len(), 3);
+    let second = &terms[2];
+    assert_eq!(
+        model.coefficient_requests()[second.request_index()].powers,
+        [(SymbolId(7), 2)]
+    );
+    assert_eq!(second.coefficient().exact_rational_ref(), Some(&expected));
 }
