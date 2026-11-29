@@ -17,7 +17,7 @@ use hyperlimit::{Certainty, Escalation, Point3, PredicateOutcome, RefinementNeed
 use hyperreal::{Real, ZeroOneMinusOneStatus};
 
 use crate::expr::SdfExpr;
-use crate::interval::{SdfInterval, interval_expr_cell};
+use crate::interval::{IntervalUse, SdfInterval, interval_expr_cell};
 use crate::policy::compare_reals_for_construction as compare_reals;
 use crate::primitive::{SdfPrimitive, farthest_squared_distance3_to_aabb, radius_squared_domain};
 use crate::status::{
@@ -240,7 +240,7 @@ fn lipschitz_mul_cell(
             return PredicateOutcome::unknown(needed, stage);
         }
     };
-    let left_interval = match interval_expr_cell(left, min, max) {
+    let left_interval = match interval_expr_cell(left, min, max, IntervalUse::Bound) {
         PredicateOutcome::Decided {
             value,
             certainty: interval_certainty,
@@ -254,7 +254,7 @@ fn lipschitz_mul_cell(
             return PredicateOutcome::unknown(needed, stage);
         }
     };
-    let right_interval = match interval_expr_cell(right, min, max) {
+    let right_interval = match interval_expr_cell(right, min, max, IntervalUse::Bound) {
         PredicateOutcome::Decided {
             value,
             certainty: interval_certainty,
@@ -314,7 +314,7 @@ fn lipschitz_sqrt_cell(inner: &SdfExpr, min: &Point3, max: &Point3) -> Predicate
             return PredicateOutcome::unknown(needed, stage);
         }
     };
-    let interval = match interval_expr_cell(inner, min, max) {
+    let interval = match interval_expr_cell(inner, min, max, IntervalUse::Bound) {
         PredicateOutcome::Decided {
             value,
             certainty: interval_certainty,

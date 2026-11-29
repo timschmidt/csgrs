@@ -7,6 +7,10 @@ Initial release.
 - Torus cell intervals are the exact range of the field over the cell. They
   were bounds on its two terms evaluated separately, which lost the shared
   dependence on radial distance.
+  - Interval reports also compute attained endpoints for spindle tori when
+    the field has constant sign throughout the query cell. Classification
+    and local Lipschitz computations can still consume cheaper certified
+    enclosures.
   - Before, `classify_cell` reported `Boundary` for every cell just outside a
     torus, at every distance, and never certified a cell inside one.
   - On a 16^3 grid around a torus, boundary cells drop from 1,488 to 472,

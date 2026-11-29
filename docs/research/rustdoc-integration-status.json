@@ -444,8 +444,11 @@
     {
       "path": "crates/hypersdf/tests/torus_enclosure.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "e40759c96205f9be6112d31b22f2b15a1a41bc04e57612be382f5e1265bce77c"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "e40759c96205f9be6112d31b22f2b15a1a41bc04e57612be382f5e1265bce77c",
+      "review_base_revision": "8bb6fd2f8",
+      "reviewed_sha256": "2c54d1d31f0340aaa44b85b8f6a5f9ff9a63062b29e0ddc57cc1a2ea2f394d20",
+      "generated_scope": "All four tests compiled and ran in minimal and all-feature builds. Generated test-harness documentation remains open."
     },
     {
       "path": "crates/hypersolve/CHANGELOG.md",

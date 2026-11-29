@@ -30238,6 +30238,32 @@ checks pass. Reproduction logs are /tmp/csgrs-magnitude-before.log and
 /tmp/csgrs-magnitude-floor-before.log. The repair covers the query and its
 schedule. Nested kernel precision requirements remain a separate obligation.
 
+## Attained spindle-torus interval endpoints (29 November 2026)
+
+On 8bb6fd2f8 the Hypersdf public interval report gave a lower endpoint of
+−144 on the segment from (2,0,0) to (3,0,0) for squared major and minor
+radii 4 and 9 about the z axis. With u = x² the field is (u − 13)² − 144.
+It decreases on [4,9], attaining exactly −63 and −128. The old separate-term
+bound proved the entire segment was inside and bypassed the extremum
+calculation. That shortcut suffices for classification. Interval reports now
+require the torus extremum calculation, including when the torus is an
+operand in a retained expression. Other arithmetic operations can introduce
+dependency overestimation.
+
+| File | Reviewed scope |
+| --- | --- |
+| `crates/hypersdf/tests/torus_enclosure.rs` | Entire authored fixture. The new spindle case checks certified extrema, metric qualification, cell classification and a shifted field. Both ring-torus extrema now have exact rational point witnesses. |
+| `crates/hypersdf/src/interval.rs` | Consumer requirement, recursive expression propagation, torus domain, radial and axial squared ranges, monotonicity shortcut, sign enclosure and corner/edge extremum calculations. Other primitive implementations await whole-file review. |
+| `crates/hypersdf/src/sdf.rs` and `crates/hypersdf/src/lipschitz.rs` | Public report, interval-based sign classification, and three derivative-bound consumers. |
+
+Four minimal-feature torus tests, all 191 all-feature Hypersdf library and
+integration tests, and all 19 downstream csgrs SDF failure and diagnostic tests
+pass. The original failing assertion is retained in the new spindle fixture.
+The before-fix log is /tmp/csgrs-spindle-range-before.log. The integration
+queue identifies the reviewed fixture by content hash. Both warning-denied
+private-doc configurations, all-feature library/test Clippy and workspace
+formatting pass. The private enum's two variants appear in the rendered docs.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

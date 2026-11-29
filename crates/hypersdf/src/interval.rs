@@ -1,14 +1,10 @@
 //! Certified interval reports for retained SDF expressions.
 //!
-//! Intervals here are exact scalar ranges over a closed AABB query. They are
-//! not primitive-float samples. For sphere primitives the range is over the
-//! sign-equivalent squared-distance-minus-radius expression, preserving the
-//! square-root-free decision route used by `hyperlimit`. Arithmetic nodes use
-//! classical outward-rounded interval arithmetic formulas, but over exact
-//! `Real` endpoints. Monotone `sqrt`
-//! intervals are certified only when the whole child interval is nonnegative.
-//! The resulting interval is only accepted as predicate evidence when the sign
-//! decision is certified.
+//! Bounds use exact `Real` endpoints. Composed expressions can enclose a
+//! wider interval when their operands depend on the same coordinates.
+//! Sphere and torus intervals bound their sign-equivalent polynomial fields.
+//! A square root requires a nonnegative child interval throughout the cell.
+//! Classification consumes only certified sign decisions.
 
 use core::cmp::Ordering;
 
@@ -55,11 +51,24 @@ impl SdfIntervalReport {
     }
 }
 
+/// Select the enclosure needed by the consumer of each primitive.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IntervalUse {
+    /// Keep attained torus extrema for the caller's interval report.
+    Report,
+    /// A certified enclosure suffices for classification or a derivative bound.
+    Bound,
+}
+
+/// Enclose the retained expression over the closed cell, carrying the consumer's
+/// range requirements through arithmetic nodes and transformed query boxes.
 pub(crate) fn interval_expr_cell(
     expr: &SdfExpr,
     min: &Point3,
     max: &Point3,
+    usage: IntervalUse,
 ) -> PredicateOutcome<SdfInterval> {
+    let child_interval = |child: &SdfExpr| interval_expr_cell(child, min, max, usage);
     match expr {
         SdfExpr::Constant(value) => constant_interval(value),
         SdfExpr::Coordinate(axis) => coordinate_interval(*axis, min, max),
@@ -67,46 +76,34 @@ pub(crate) fn interval_expr_cell(
             coefficients,
             offset,
         } => linear_interval(coefficients, offset, min, max),
-        SdfExpr::Primitive(primitive) => interval_primitive_cell(primitive, min, max),
-        SdfExpr::Union(left, right) => combine_interval_pair(
-            interval_expr_cell(left, min, max),
-            interval_expr_cell(right, min, max),
-            interval_min,
-        ),
-        SdfExpr::Intersection(left, right) => combine_interval_pair(
-            interval_expr_cell(left, min, max),
-            interval_expr_cell(right, min, max),
-            interval_max,
-        ),
-        SdfExpr::Add(left, right) => combine_interval_pair(
-            interval_expr_cell(left, min, max),
-            interval_expr_cell(right, min, max),
-            interval_add,
-        ),
-        SdfExpr::Sub(left, right) => combine_interval_pair(
-            interval_expr_cell(left, min, max),
-            interval_expr_cell(right, min, max),
-            interval_sub,
-        ),
-        SdfExpr::Mul(left, right) => combine_interval_pair(
-            interval_expr_cell(left, min, max),
-            interval_expr_cell(right, min, max),
-            interval_mul,
-        ),
-        SdfExpr::Abs(inner) => map_interval_abs(interval_expr_cell(inner, min, max)),
-        SdfExpr::Sqrt(inner) => map_interval_sqrt(interval_expr_cell(inner, min, max)),
+        SdfExpr::Primitive(primitive) => interval_primitive_cell(primitive, min, max, usage),
+        SdfExpr::Union(left, right) => {
+            combine_interval_pair(child_interval(left), child_interval(right), interval_min)
+        }
+        SdfExpr::Intersection(left, right) => {
+            combine_interval_pair(child_interval(left), child_interval(right), interval_max)
+        }
+        SdfExpr::Add(left, right) => {
+            combine_interval_pair(child_interval(left), child_interval(right), interval_add)
+        }
+        SdfExpr::Sub(left, right) => {
+            combine_interval_pair(child_interval(left), child_interval(right), interval_sub)
+        }
+        SdfExpr::Mul(left, right) => {
+            combine_interval_pair(child_interval(left), child_interval(right), interval_mul)
+        }
+        SdfExpr::Abs(inner) => map_interval_abs(child_interval(inner)),
+        SdfExpr::Sqrt(inner) => map_interval_sqrt(child_interval(inner)),
         SdfExpr::Sin(_) | SdfExpr::Cos(_) | SdfExpr::Tan(_) => {
             PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
         }
-        SdfExpr::Complement(inner) => map_interval_complement(interval_expr_cell(inner, min, max)),
-        SdfExpr::Offset { child, amount } => {
-            map_interval_offset(interval_expr_cell(child, min, max), amount)
-        }
+        SdfExpr::Complement(inner) => map_interval_complement(child_interval(inner)),
+        SdfExpr::Offset { child, amount } => map_interval_offset(child_interval(child), amount),
         SdfExpr::Transform { child, transform } => {
             let Some((child_min, child_max)) = transform.inverse_aabb(min, max) else {
                 return crate::transform::unsupported_transform_outcome();
             };
-            interval_expr_cell(child, &child_min, &child_max)
+            interval_expr_cell(child, &child_min, &child_max, usage)
         }
     }
 }
@@ -170,10 +167,12 @@ fn linear_interval(
     )
 }
 
+/// Apply primitive domain checks and enclose the corresponding scalar field.
 fn interval_primitive_cell(
     primitive: &SdfPrimitive,
     min: &Point3,
     max: &Point3,
+    usage: IntervalUse,
 ) -> PredicateOutcome<SdfInterval> {
     match primitive {
         SdfPrimitive::Plane { plane } => plane_interval(plane, min, max),
@@ -247,6 +246,7 @@ fn interval_primitive_cell(
                 minor_radius_squared,
                 min,
                 max,
+                usage,
             ),
             PredicateOutcome::Decided { value: false, .. } => {
                 PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
@@ -470,6 +470,7 @@ fn capsule_interval(
     )
 }
 
+/// Enclose the admitted torus polynomial over independent radial and axial squared distances.
 fn torus_interval(
     axis: SdfCoordinate,
     center: &Point3,
@@ -477,6 +478,7 @@ fn torus_interval(
     minor_radius_squared: &Real,
     min: &Point3,
     max: &Point3,
+    usage: IntervalUse,
 ) -> PredicateOutcome<SdfInterval> {
     // The field is F(u, a) = (u + a + c)^2 - 4 R^2 u, where u is the squared
     // radial distance, a the squared axial distance and c = R^2 - r^2. Over a
@@ -494,7 +496,13 @@ fn torus_interval(
         Ok(interval) => interval,
         Err(outcome) => return outcome,
     };
-    let range = torus_range(&radial, &axial, major_radius_squared, minor_radius_squared);
+    let range = torus_range(
+        &radial,
+        &axial,
+        major_radius_squared,
+        minor_radius_squared,
+        usage,
+    );
     match range {
         Ok(interval) => {
             PredicateOutcome::decided(interval, hyperlimit::Certainty::Exact, Escalation::Exact)
@@ -503,6 +511,7 @@ fn torus_interval(
     }
 }
 
+/// Return true when either endpoint strictly separates this enclosure from zero.
 fn excludes_zero(interval: &SdfInterval) -> bool {
     let zero = Real::zero();
     match compare_reals(&interval.lower, &zero) {
@@ -544,12 +553,15 @@ fn torus_term_bound(
     interval_sub(q_squared, radial_term)
 }
 
-/// Exact range of `(u + a + c)^2 - 4 R^2 u` over `u in radial`, `a in axial`.
+/// Range of `(u + a + c)^2 - 4 R^2 u` over independent squared distances.
+/// Reports require attained extrema. Bound consumers may use an enclosure
+/// that proves strict sign. Either route propagates unresolved endpoint ordering.
 fn torus_range(
     radial: &SdfInterval,
     axial: &SdfInterval,
     major_radius_squared: &Real,
     minor_radius_squared: &Real,
+    usage: IntervalUse,
 ) -> Result<SdfInterval, PredicateOutcome<SdfInterval>> {
     let offset = major_radius_squared - minor_radius_squared;
     let four_major = Real::from(4_i32) * major_radius_squared;
@@ -579,11 +591,12 @@ fn torus_range(
             metric_status: SdfMetricStatus::SignEquivalent,
         });
     }
-    // Otherwise the two-term bound is cheaper and decides most cells; only
-    // cells it leaves undecided pay for the general exact range.
-    let naive = torus_term_bound(radial, axial, major_radius_squared, minor_radius_squared)?;
-    if excludes_zero(&naive) {
-        return Ok(naive);
+    if usage == IntervalUse::Bound {
+        let enclosure =
+            torus_term_bound(radial, axial, major_radius_squared, minor_radius_squared)?;
+        if excludes_zero(&enclosure) {
+            return Ok(enclosure);
+        }
     }
     let corners = [
         field(&radial.lower, &axial.lower),

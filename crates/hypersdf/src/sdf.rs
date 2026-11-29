@@ -20,7 +20,7 @@ use crate::gradient::{
     SdfGradientReport, SdfNormalReport, gradient_expr_point, normal_from_gradient_report,
 };
 use crate::gradient_contour::{SdfGradientContourReport, gradient_contour_report_from_sdf_grid};
-use crate::interval::{SdfIntervalReport, interval_expr_cell};
+use crate::interval::{IntervalUse, SdfIntervalReport, interval_expr_cell};
 use crate::lipschitz::{SdfLipschitzReport, lipschitz_expr_cell};
 use crate::mesh::SdfMeshPreviewReport;
 use crate::policy::{FINAL_PREDICATE_POLICY, compare_reals_for_final_decision as compare_reals};
@@ -189,9 +189,11 @@ impl Sdf {
     }
 
     /// Compute a certified scalar interval over a closed AABB/cell when the
-    /// retained expression has an exact interval route.
+    /// retained expression has an exact interval route. Torus primitive endpoints
+    /// are attained extrema of its sign-equivalent polynomial. Arithmetic combinations
+    /// can widen the enclosure when operands share coordinates.
     pub fn interval_cell(&self, min: &Point3, max: &Point3) -> SdfIntervalReport {
-        let outcome = interval_expr_cell(&self.expr, min, max);
+        let outcome = interval_expr_cell(&self.expr, min, max, IntervalUse::Report);
         SdfIntervalReport {
             min: min.clone(),
             max: max.clone(),
@@ -471,7 +473,7 @@ fn classify_interval_cell(
     min: &Point3,
     max: &Point3,
 ) -> PredicateOutcome<SdfCellLocation> {
-    match interval_expr_cell(expr, min, max) {
+    match interval_expr_cell(expr, min, max, IntervalUse::Bound) {
         PredicateOutcome::Decided {
             value,
             certainty,
