@@ -10,16 +10,24 @@ use core::cmp::Ordering;
 #[derive(Clone, Debug)]
 pub enum FlowTaylorEvolutionFailure {
     /// Original native search, input, resource or cancellation diagnostic.
-    Search(EvolutionFailure),
+    Search(
+        /// Native search or controller bookkeeping diagnostic.
+        EvolutionFailure,
+    ),
     /// Original analytic-domain, coefficient, remainder or resource diagnostic.
-    Taylor(FlowTaylorError),
+    Taylor(
+        /// Refinement failure after a successful Picard search.
+        FlowTaylorError,
+    ),
 }
 impl fmt::Display for FlowTaylorEvolutionFailure {
+    /// Include the Taylor evolution context and the original typed diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Taylor evolution: {self:?}")
     }
 }
 impl std::error::Error for FlowTaylorEvolutionFailure {
+    /// Return the native search or Taylor refinement error.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Search(e) => Some(e),
@@ -28,16 +36,19 @@ impl std::error::Error for FlowTaylorEvolutionFailure {
     }
 }
 impl From<EvolutionFailure> for FlowTaylorEvolutionFailure {
+    /// Retain the native search failure with its proposal and resource distinctions.
     fn from(e: EvolutionFailure) -> Self {
         Self::Search(e)
     }
 }
 impl From<ExpressionError> for FlowTaylorEvolutionFailure {
+    /// Preserve controller sizing, work and cancellation errors through the native diagnostic.
     fn from(e: ExpressionError) -> Self {
         Self::Search(e.into())
     }
 }
 impl From<IntervalError> for FlowTaylorEvolutionFailure {
+    /// Carry arithmetic failures during controller operations through the native error chain.
     fn from(e: IntervalError) -> Self {
         Self::Search(e.into())
     }
@@ -53,14 +64,20 @@ pub enum FlowTaylorEvolutionStatus {
     /// Validated empty initial-set evolution.
     Empty,
     /// Only the explicitly retained prefix is certified.
-    Stopped(FlowTaylorEvolutionFailure),
+    Stopped(
+        /// Cause that prevented the next advancement or completion check.
+        FlowTaylorEvolutionFailure,
+    ),
 }
 
 /// One complete native search and its optional Taylor refinement.
 #[derive(Clone, Debug)]
 pub struct FlowTaylorEvolutionAttempt<const N: usize> {
+    /// Native existence search, including any rejected candidate tubes.
     search: EvolutionReport<N>,
+    /// Taylor coefficients and bounds computed on the accepted Picard candidate.
     evidence: FlowTaylorEvidence<N>,
+    /// Refinement outcome when a native segment reached verification.
     status: Option<FlowTaylorStatus>,
 }
 impl<const N: usize> FlowTaylorEvolutionAttempt<N> {
@@ -82,6 +99,7 @@ impl<const N: usize> FlowTaylorEvolutionAttempt<N> {
 /// One accepted Taylor segment, borrowing the retained original Picard proof.
 #[derive(Clone, Copy, Debug)]
 pub struct FlowTaylorEvolutionSegment<'a, const N: usize> {
+    /// History entry indexed by the contiguous, accepted segment list.
     attempt: &'a FlowTaylorEvolutionAttempt<N>,
 }
 impl<'a, const N: usize> FlowTaylorEvolutionSegment<'a, N> {
@@ -116,8 +134,9 @@ impl<'a, const N: usize> FlowTaylorEvolutionSegment<'a, N> {
 
 /// Immutable whole-horizon composition at one prepared Taylor order.
 ///
-/// Replay the source, order, request and options; no report is deserializable as
-/// proof. Every search retains its rejected attempts. Each refinement consumes
+/// Replay the field definition, Taylor order, coefficient method, request,
+/// evolution options and enclosure policy. Every search retains its rejected
+/// attempts. Each refinement consumes
 /// its original Picard proof by reference, never repeating its predicates. Only
 /// the completed Taylor endpoint advances the outer controller. Native interval
 /// overestimation can accumulate; no reachable-set equality is claimed.
@@ -130,12 +149,19 @@ impl<'a, const N: usize> FlowTaylorEvolutionSegment<'a, N> {
 /// vector capacity and within-scalar cancellation retain EnclosureBudget's limits.
 #[derive(Clone, Debug)]
 pub struct FlowTaylorEvolution<const N: usize> {
+    /// Prepared order, evaluation method and source shared by every refinement.
     program: FlowTaylorProgram<N>,
+    /// Original horizon and initial product, also used for identity and empty outcomes.
     request: EvolutionRequest<N>,
+    /// Outer segment limit and parameters for the first native search.
     options: EvolutionOptions,
+    /// Snapshot of the caller’s resource limits and dyadic grid.
     policy: EnclosurePolicy,
+    /// Native searches in invocation order with their Taylor results when available.
     attempts: Vec<FlowTaylorEvolutionAttempt<N>>,
+    /// Indices of successfully refined searches in trajectory order.
     segments: Vec<usize>,
+    /// Completion or stopping reason governing access to the whole-horizon endpoint.
     status: FlowTaylorEvolutionStatus,
 }
 impl<const N: usize> FlowTaylorEvolution<N> {
@@ -226,6 +252,9 @@ impl<const N: usize> FlowTaylorProgram<N> {
         };
         report
     }
+    /// Search for one native segment at a time, refine its certified Picard
+    /// tube, then feed its Taylor endpoint and accepted duration into the next
+    /// search. Retain completed searches even when refinement or publication fails.
     fn evolve(
         &self,
         report: &mut FlowTaylorEvolution<N>,

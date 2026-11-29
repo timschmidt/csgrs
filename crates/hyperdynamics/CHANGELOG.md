@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- With `serde`, `FlowTaylorCoefficients` supports serialization and
+  deserialization so a replay can restore the selected coefficient method.
+
 - Relative affine-column cutoffs now accept the full `u32` range, including
   thresholds below the minimum stored dyadic exponent. Equality retains a column.
 
@@ -54,7 +57,9 @@
   `FlowTaylorEvolution`, `AdaptiveTaylorEvolution`, `CoordinateEvolution`,
   `QrEvolution` and `FlowNoiseEvolution` gain the same `sensitivity` method.
   Noise runs reuse the Picard proof each correlated segment consumed, which
-  starts from the affine state's hull. Chart runs conjugate
+  starts from the affine state's hull. On the Van der Pol probe through
+  `t = 1/4` from a box of radius `2^-6`, the reported derivative widths
+  were 12–36% narrower than the native evolution. Chart runs conjugate
   chart-coordinate derivatives by the exact chart and inverse, and QR runs
   compose the exact linear part of each certified frame transition.
   `FlowSensitivity<N, S>` names its source type, and `SensitivityError<F>`

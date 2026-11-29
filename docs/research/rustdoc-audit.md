@@ -31667,6 +31667,49 @@ and the blocker index check passed. The full generated family matrices and rando
 campaign were outside this focused run. Forty-nine incoming whole-file reviews
 remain.
 
+## Hyperdynamics field bindings, Taylor enclosures and replay (29 November 2026)
+
+Reviewed the following complete authored files against `0e18be24a` and the
+changes recorded here. P6, P19, P20 and P37 apply to dyadic time/state products
+and forward steps of a validated expression field.
+
+| File | Contract and evidence |
+| --- | --- |
+| `crates/hyperdynamics/src/field.rs` | Time and state binding order, empty and unit products, dimension checks, source guards, row-major Jacobian extraction, structural identity, serialization and cancellation. Private/hidden Rustdoc covered 71/71 counted items. |
+| `crates/hyperdynamics/src/field/budget_adapter.rs` | Borrowed graph work, entry checks and validated graph construction. Private/hidden Rustdoc covered 8/8. |
+| `crates/hyperdynamics/src/field/taylor_flow.rs` | Normalized Lie coefficients, retained source guards, independent recurrence fallback on each domain, analyticity and intersections with Picard bounds. Private/hidden Rustdoc covered 68/68. |
+| `crates/hyperdynamics/src/field/taylor_flow/evolution.rs` | One-segment native searches, Taylor refinement, retained rejected attempts, prefix publication, empty and identity completion. Private/hidden Rustdoc covered 45/45. |
+| `crates/hyperdynamics/tests/field_taylor_flow.rs` | Inspected all twelve expanded test entries, exact coefficient and enclosure expectations, resource limits, replay and coordinate transport. Rustdoc counted 8/8 separately from the harness. |
+| `crates/hyperdynamics/README.md` | Ran the extracted quick start in an external project against the local sources with the advertised features. Checked example commands against Cargo metadata. Corrected replay inputs, adaptive stage sharing and which QR windows compare both frames. |
+
+Before the fix the replay fixture could only reconstruct its default choice.
+Serializing the actual coefficient method gave two E0277 errors on the base
+revision. The serde feature now carries either choice. The fixture reconstructs
+the field, prepares the selected order and evaluates the proposal on a shared
+budget at grid exponent −39. It checks the normalized exponential coefficients
+against 1, 1/2 and 1/6, then compares each fresh report and its remaining work
+against the native parent. The two methods each passed twice in native children
+and twice in WASI Preview 1 children using Node.js 24.18.0. Inspected the
+generated serialization implementations and private argument and verifier
+entries in the rendered library. The adaptive and affine-noise replay paragraphs
+received focused follow-up edits.
+
+For the forward solution `x(t) = t² − 1/16` on `[-1/4, 1/4]`, both methods
+returned the exact zero endpoint while their tubes contained the interior
+minimum −1/16. The fixture checks all endpoint and tube contributions,
+including the zero remainder. It passed natively and in WASI. The mixed
+time/state example now checks the stage count and degree before comparing
+coefficients. Preparation size and cancellation failures and corrupt replay
+bindings and outputs must return their specific diagnostics.
+
+The all-feature expression-field, adaptive, trajectory, evolution, order,
+recurrence and noise-evolution suites passed, together with the Van der Pol
+sensitivity and QR backoff regressions. The trajectory suite also passed with
+only `taylor-flow` (9 tests) and with `serde,taylor-flow` (10 tests).
+Focused Clippy, workspace formatting and all-feature private Rustdoc passed.
+These counts cover the named files and configurations. Forty-six incoming
+whole-file reviews remain in the integration register.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

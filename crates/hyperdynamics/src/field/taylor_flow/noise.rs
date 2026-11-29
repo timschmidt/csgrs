@@ -108,7 +108,8 @@ struct Form<const N: usize> {
 /// range independently. This is an enclosure of reachable states, not equality
 /// with the reachable set. Its full affine image supplies the next Picard input;
 /// an independently tighter box never silently removes parameter combinations.
-/// Rebuild from the original box/time, field definitions and step requests.
+/// Replay from the original box and time. At each step restore the field
+/// definition, Taylor order, coefficient method, request and enclosure policy.
 #[derive(Clone, Debug)]
 pub struct FlowNoiseState<const N: usize> {
     /// Certified singleton time shared by all represented states.

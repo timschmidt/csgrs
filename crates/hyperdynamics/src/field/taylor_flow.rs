@@ -16,22 +16,36 @@ pub enum FlowTaylorError {
     /// The requested remainder order cannot be represented.
     OrderOverflow,
     /// The original existence/uniqueness attempt did not certify this step.
-    Picard(PicardFailure),
+    Picard(
+        /// Failure retained by the existence and uniqueness attempt.
+        PicardFailure,
+    ),
     /// Original field, graph, native arithmetic or cancellation diagnostic.
-    Field(FieldError),
+    Field(
+        /// Failure returned during field preparation or evaluation.
+        FieldError,
+    ),
     /// Original source-bound symbolic derivative diagnostic.
-    Coefficient(TaylorError),
+    Coefficient(
+        /// Cause reported by the derivative or Taylor-mode coefficient engine.
+        TaylorError,
+    ),
     /// Original whole-tube analytic Taylor-domain proof diagnostic.
-    Analytic(FieldTaylorError),
+    Analytic(
+        /// Whole-tube field model failure.
+        FieldTaylorError,
+    ),
     /// Independently certified enclosures unexpectedly have empty intersection.
     InconsistentEnclosure,
 }
 impl fmt::Display for FlowTaylorError {
+    /// Format the trajectory Taylor enclosure context and typed diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "trajectory Taylor enclosure: {self:?}")
     }
 }
 impl std::error::Error for FlowTaylorError {
+    /// Expose the underlying layer failure when this diagnostic wraps one.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Picard(e) => Some(e),
@@ -43,21 +57,25 @@ impl std::error::Error for FlowTaylorError {
     }
 }
 impl From<FieldError> for FlowTaylorError {
+    /// Preserve the originating field failure in the error chain.
     fn from(e: FieldError) -> Self {
         Self::Field(e)
     }
 }
 impl From<ExpressionError> for FlowTaylorError {
+    /// Preserve the originating expression failure in the error chain.
     fn from(e: ExpressionError) -> Self {
         Self::Field(e.into())
     }
 }
 impl From<IntervalError> for FlowTaylorError {
+    /// Preserve the originating dyadic arithmetic failure in the error chain.
     fn from(e: IntervalError) -> Self {
         Self::Field(e.into())
     }
 }
 impl From<IntervalLatticeError> for FlowTaylorError {
+    /// Preserve the originating Cartesian enclosure failure in the error chain.
     fn from(e: IntervalLatticeError) -> Self {
         Self::Field(e.into())
     }
@@ -66,9 +84,13 @@ impl From<IntervalLatticeError> for FlowTaylorError {
 /// One exact normalized Lie coefficient, with retained derivative association.
 #[derive(Clone, Debug)]
 pub struct FlowTaylorStage<const N: usize> {
+    /// Positive exponent of elapsed time in this stage.
     degree: usize,
+    /// Source-bound partials retained when constructing degrees two and above.
     derivatives: Option<CoefficientProgram>,
+    /// Executable DAG containing the field guards and normalized coefficients.
     program: ExpressionProgram,
+    /// Output positions for the normalized coefficients in state-coordinate order.
     outputs: [usize; N],
 }
 impl<const N: usize> FlowTaylorStage<N> {
@@ -76,7 +98,8 @@ impl<const N: usize> FlowTaylorStage<N> {
     pub fn degree(&self) -> usize {
         self.degree
     }
-    /// Source-bound first partials used in the recurrence; absent for a1=F.
+    /// First partials of the preceding symbolic stage used to build this formula.
+    /// Degree one uses the field directly.
     pub fn derivatives(&self) -> Option<&CoefficientProgram> {
         self.derivatives.as_ref()
     }
@@ -92,7 +115,8 @@ impl<const N: usize> FlowTaylorStage<N> {
 
 /// Prepared coefficients through the required remainder order, not a flow proof.
 ///
-/// Replay the original field definition and order. Stages retain exact flat DAGs
+/// Rebuild the stages from the original field definition and order, then restore
+/// the configured method with [`Self::with_coefficients`]. Stages retain exact flat DAGs
 /// and demanded derivative associations, never sampled trajectories. Preparation
 /// does not assert that a source domain is analytic or an ODE solution exists.
 /// Graph budgets cover new structural work and per-stage entries, not total live
@@ -100,9 +124,13 @@ impl<const N: usize> FlowTaylorStage<N> {
 /// within-scalar cancellation exclusions remain those of `EnclosureBudget`.
 #[derive(Clone, Debug)]
 pub struct FlowTaylorProgram<const N: usize> {
+    /// Validated source with its time and ordered state bindings.
     field: ExpressionField<N>,
+    /// Highest degree evaluated at the initial time and state.
     order: usize,
+    /// Shared formulas for degrees one through the remainder degree.
     stages: Arc<[FlowTaylorStage<N>]>,
+    /// Requested evaluation method for subsequent steps.
     coefficients: FlowTaylorCoefficients,
 }
 
@@ -112,6 +140,7 @@ pub struct FlowTaylorProgram<const N: usize> {
 /// so either supplies a sound step; their enclosures, and hence widths and
 /// later step choices, can differ.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FlowTaylorCoefficients {
     /// Natural interval evaluation of each prepared stage formula.
     Formulas,
@@ -299,17 +328,27 @@ pub enum FlowTaylorStatus {
     /// The initial product is empty; no nonempty trajectory claim is made.
     Empty,
     /// An incomplete attempt; this is not proof of no solution.
-    Rejected(FlowTaylorError),
+    Rejected(
+        /// First failure preventing certification of the full step.
+        FlowTaylorError,
+    ),
 }
 /// Completed intermediate stages. Partial stages alone are not a flow certificate.
 #[derive(Clone, Debug, Default)]
 pub struct FlowTaylorEvidence<const N: usize> {
+    /// Order-zero analytic field model over the certified Picard time and tube.
     analytic: Option<FieldTaylorModel<N>>,
+    /// Initial coefficient enclosures completed before return, in degree order.
     coefficients: Vec<IntervalVector<DyadicInterval, N>>,
+    /// Whole-tube bound for the next normalized coefficient, before time scaling.
     remainder: Option<IntervalVector<DyadicInterval, N>>,
+    /// Contributions already added using powers of the complete step duration.
     end_terms: Vec<IntervalVector<DyadicInterval, N>>,
+    /// Contributions already added using powers of the forward elapsed-time interval.
     tube_terms: Vec<IntervalVector<DyadicInterval, N>>,
+    /// Final endpoint intersected with the Picard bound, or canonical empty.
     end: Option<BoxN<DyadicInterval, N>>,
+    /// Final trajectory range intersected with the Picard tube, or canonical empty.
     tube: Option<BoxN<DyadicInterval, N>>,
 }
 impl<const N: usize> FlowTaylorEvidence<N> {
@@ -325,22 +364,32 @@ impl<const N: usize> FlowTaylorEvidence<N> {
     pub fn remainder(&self) -> Option<&IntervalVector<DyadicInterval, N>> {
         self.remainder.as_ref()
     }
-    /// Full endpoint contributions, including the last remainder contribution.
+    /// Completed endpoint contributions in degree order. The final term of a
+    /// certified nonempty step includes the full remainder.
     pub fn end_terms(&self) -> &[IntervalVector<DyadicInterval, N>] {
         &self.end_terms
     }
-    /// Full tube contributions, using elapsed time `[0,h]`, including the remainder.
+    /// Completed whole-path contributions in degree order, scaled using elapsed
+    /// time `[0,h]`. A rejected attempt can retain a prefix.
     pub fn tube_terms(&self) -> &[IntervalVector<DyadicInterval, N>] {
         &self.tube_terms
     }
 }
-/// Immutable attempted flow proof. Reconstruct from field definition, order and proposal.
-/// This report cannot be deserialized as evidence.
+/// One step's Picard and Taylor evidence, including the outcome of verification.
+///
+/// For a fresh replay, load the field definition, prepare the order, select the
+/// coefficient method and certify the proposal under the original enclosure
+/// policy. To reproduce remaining work, start with the same counters and
+/// perform the same budgeted operations. Only replay inputs are deserializable.
 #[derive(Clone, Debug)]
 pub struct FlowTaylorReport<const N: usize> {
+    /// Source and coefficient configuration used for this attempt.
     program: FlowTaylorProgram<N>,
+    /// Existence and uniqueness attempt on the original proposal.
     picard: PicardReport<N>,
+    /// Intermediate quantities completed under the shared step budget.
     evidence: FlowTaylorEvidence<N>,
+    /// Outcome controlling access to the completed endpoint and tube.
     status: FlowTaylorStatus,
 }
 impl<const N: usize> FlowTaylorReport<N> {
@@ -388,7 +437,8 @@ impl<const N: usize> FlowTaylorProgram<N> {
     pub fn stages(&self) -> &[FlowTaylorStage<N>] {
         &self.stages
     }
-    /// Coefficient method used by every step of this program.
+    /// Configured coefficient method. Recurrence can fall back independently on
+    /// the initial box and on the whole tube used for the remainder.
     pub fn coefficients(&self) -> FlowTaylorCoefficients {
         self.coefficients
     }
@@ -418,6 +468,8 @@ impl<const N: usize> FlowTaylorProgram<N> {
         };
         report
     }
+    /// Check the Picard outcome and analyticity, then accumulate normalized terms
+    /// at the endpoint and over the path. Publish both intersections together.
     fn verify(
         &self,
         picard: &PicardReport<N>,
@@ -536,8 +588,9 @@ impl<const N: usize> FlowTaylorProgram<N> {
 }
 
 impl<const N: usize> FlowTaylorProgram<N> {
-    // Taylor-mode coefficients 0..=degree on (time, state), or None when a
-    // recurrence is unavailable there and the stage formulas must be used.
+    /// Compute degrees zero through `degree` for each state lane on this box.
+    /// Only an unavailable recurrence permits formula fallback. Propagate
+    /// domain, resource and cancellation errors to the caller.
     fn recurrence(
         &self,
         time: &DyadicInterval,

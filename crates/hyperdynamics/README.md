@@ -211,10 +211,9 @@ The same call works on the other evolutions when their features are enabled:
 `CoordinateEvolution`, `QrEvolution` and the affine-noise
 `FlowNoiseEvolution`. Each Taylor or noise segment keeps the Picard proof its
 refinement consumed, and that proof supplies the Jacobian. A noise segment's
-proof starts from the box hull of the correlated state, which is often much
-smaller than a wrapped native endpoint. On Van der Pol from a `2^-6` box to
-`t = 1/4`, every derivative entry is 12–36% narrower than from the native
-evolution. A chart
+proof starts from the box hull of the correlated state, which can be smaller
+than a wrapped native endpoint. The Van der Pol regression compares the
+derivative bounds on a box of radius `2^-6` through `t = 1/4`. A chart
 run integrates `y' = B f(t, c + A y)` with an exact `A` and a proved inverse
 `B`, so the source-coordinate derivative is `A_k · P(t) · B_0`. Here `P`
 composes the chart-coordinate segment derivatives and, at each change of QR
@@ -278,35 +277,36 @@ certified trajectory and endpoint enclosures. By default each step encloses
 those coefficients with Hypersolve's Taylor-mode ODE recurrence, falling back
 to the prepared Lie formulas where a recurrence is unavailable;
 `with_coefficients(FlowTaylorCoefficients::Formulas)` evaluates the formulas
-throughout. Every contribution and both source
-proofs remain inspectable; generated endpoints can seed later steps. Replay the
-field definition, order and proposal. This is a forward-step verifier, not an
-automatic order/step controller or adaptive wrapping algorithm.
+throughout. A completed step retains every contribution and both source proofs.
+Its endpoint can seed the next step. For fresh replay, save the field definition,
+order, coefficient method, enclosure policy and proposal. With `serde`, these
+inputs can be serialized and the proof recomputed under a fresh budget.
+Reproducing work counters also requires the same sequence of budgeted operations.
 
 With `coordinate-transition`, `CoordinateField::transition_to` prepares direct endpoint transport between two validated charts of the same field. `enclose` retains the exact relation and input beside its outer box, which can enter the destination chart’s next step. Frame selection and QR wrapping control remain separate work.
 
 With `qr-coordinates`, `ExpressionField::in_qr_coordinates` constructs an exact orthonormal state chart from a basis and origin without a supplied inverse. The retained factorization and chart support existing Picard, Taylor, finite-horizon and direct endpoint-transport APIs. Frame selection remains caller-controlled.
 
 With `qr-evolution`, `CoordinateField::integrate_qr` selects and certifies a new
-frame proposal for each bounded window. For the incoming map `x=c+A*y`, it proposes
+frame proposal on comparison windows. For the incoming map `x=c+A*y`, it proposes
 `A*(I+h*M)` from midpoint Jacobian data and recenters at `c+A*midpoint(initial)`.
 The midpoint is only a proposal: existing exact QR, direct chart transport and
 trajectory verification establish every consumed result. `QrEvolutionOptions`
-chooses window/native limits and an optional trajectory Taylor order (default3).
+chooses window/native limits and an optional trajectory Taylor order (3 by default).
 Taylor windows retain the existing analytic-domain and full-remainder contract;
 `None` selects Picard endpoints. No failed frame or Taylor proof silently falls
 back to a weaker success. Original source, selections, relations, native attempts,
-coefficients and projections remain inspectable. Both the proposed and retained charts must complete. An exact comparison of their
+coefficients and projections remain inspectable. On comparison windows, both
+the proposed and retained charts must complete. An exact comparison of their
 source-coordinate maximum diameters selects the smaller result (ties select the
 recentered proposal); both proofs and the comparison remain available. This local
 criterion is not a whole-horizon optimality claim. `proposals:
 QrProposalPolicy::Backoff { maximum_interval }` makes comparisons cheaper. After
 the incoming chart wins, the next 1, 2, 4, … windows (at most
 `maximum_interval`) run only that chart, without a QR frame or second branch,
-and a proposed win restores comparison in every window. On a probe corpus with
-both Picard and order-3 windows, it was 1.0–5.1× faster with identical endpoint
-widths in 11 of 12 runs, and 4% wider in one where a proposal won one window
-later. Deferred windows report `deferred()` and `Retained` from `choice()`. The
+and a proposed win restores comparison in every window. The measured cost and
+width changes are recorded in the [feature tradeoff ledger](../../docs/research/feature-tradeoffs.md#qr-frame-proposal-backoff-25-november-2026).
+Deferred windows report `deferred()` and `Retained` from `choice()`. The
 default is `Backoff { maximum_interval: 16 }`; `EveryWindow` compares every
 window. Only whole-request success
 exposes `source_end_enclosure`; stopped windows and certified prefixes are separate.
@@ -336,8 +336,8 @@ initial-state uncertainty or equality with the exact reachable set. Selection do
 claim optimal order, minimum runtime or adaptive frame/QR control.
 
 Pass one budget through construction and integration. Program preparation is lazy and
-cached once per distinct order within a run; preparing different orders still uses the
-existing coefficient generator independently. Structural record checks and original
+cached once per distinct order within a run. Each higher order reuses the highest
+prepared prefix and differentiates only the missing stages. Structural record checks and original
 graph/native counters are shared; exact scalar payload/refinement, nested retained graph
 size, vector capacity, whole heap and within-scalar cancellation remain outside a total
 resource claim. Replay the field definition, request and all selection options to rebuild
@@ -362,8 +362,8 @@ trajectory existence, analyticity and the complete remainder are still certified
 for each supplied domain. Lower orders copy a bounded array of stage handles;
 same-order requests share the whole array. No source term or guard is discarded.
 Run `cargo run -p hyperdynamics --features taylor-flow --example taylor_orders`.
-The adaptive controller still prepares each distinct order independently; callers
-can explicitly reuse a prepared higher order for their own finite portfolios.
+Callers evaluating their own finite set of orders can prepare the highest order
+once and restrict it for each lower-order attempt.
 
 With `flow-noise`, `FlowNoiseState` retains an exact affine definition of an outer
 endpoint set. Pass it to `FlowTaylorProgram::certify_noise_step` with a proposed
@@ -406,7 +406,8 @@ existing scalar counters do not bound total heap, all retained proof graphs,
 scalar payload/refinement or within-scalar cancellation. This controller uses
 a caller-selected Taylor order and retained-column capacity; it does not
 claim global error control, adaptive frame selection or optimal noise retention.
-Replay the original box, field/order history, horizon, options and policy;
+Replay the original box, field definitions, orders, coefficient methods, horizon,
+step options and enclosure policies for the retained history;
 serialized result flags are not certificates.
 
 ```sh

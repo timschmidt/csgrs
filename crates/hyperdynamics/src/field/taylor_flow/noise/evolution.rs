@@ -125,8 +125,8 @@ impl<const N: usize> FlowNoiseEvolutionAttempt<N> {
 /// One shared budget covers nested calls and aggregate history-entry checks.
 /// These counts do not bound scalar payloads/refinement, vector capacities, all
 /// retained proof graphs, total heap bytes or within-scalar cancellation. Replay
-/// the original box, field/order history, horizon and options; no deserialized
-/// result flags or executable caches are certificates.
+/// the original time and box, then each field definition, Taylor order,
+/// coefficient method, request, options and enclosure policy in execution order.
 #[derive(Clone, Debug)]
 pub struct FlowNoiseEvolution<const N: usize> {
     /// Prepared field and Taylor order reused across the horizon.

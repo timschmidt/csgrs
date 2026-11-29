@@ -1,7 +1,9 @@
+//! Exact coefficient, domain, resource and replay witnesses for forward trajectory enclosures.
 #![cfg(feature = "taylor-flow")]
 use hyperdynamics::field::{
-    EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition, picard::PicardProposal,
-    taylor_flow::FlowTaylorStatus,
+    EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
+    picard::PicardProposal,
+    taylor_flow::{FlowTaylorCoefficients, FlowTaylorStatus},
 };
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperlattice_interval::BoxN;
@@ -9,14 +11,19 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
+/// Field symbol interpreted as time regardless of binding order.
 const T: SymbolId = SymbolId(10);
+/// First state lane in the scalar and coupled systems.
 const X: SymbolId = SymbolId(20);
+/// Construct a closed dyadic interval with integer endpoints scaled by a common power of two.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Start independent structural and arithmetic counters under the default enclosure policy.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Compile the expressions with the supplied binding permutation and validate the ordered state map.
 fn field<const N: usize>(
     outputs: &[Expr],
     bindings: &[SymbolId],
@@ -38,6 +45,7 @@ fn field<const N: usize>(
     )
     .unwrap()
 }
+/// Bracket the exponential with rational series bounds and certify another step from the result.
 #[test]
 fn exponential_flow_retains_remainder_and_accepts_its_endpoint() {
     let f = field::<1>(&[Expr::anonymous_symbol(X)], &[X, T], &[X]);
@@ -90,6 +98,7 @@ fn exponential_flow_retains_remainder_and_accepts_its_endpoint() {
     );
 }
 
+/// Propose a quarter-step from time zero with the supplied initial and candidate boxes.
 fn step<const N: usize>(
     initial: [DyadicInterval; N],
     candidate: [DyadicInterval; N],
@@ -101,6 +110,7 @@ fn step<const N: usize>(
         candidate: BoxN::new(candidate).unwrap(),
     }
 }
+/// Check the quadratic-in-time solution and the component ranges of a triangular affine flow.
 #[test]
 fn nonautonomous_polynomial_and_uncertain_triangular_flows_have_exact_ranges() {
     let f = field::<1>(&[Expr::int(2) * Expr::anonymous_symbol(T)], &[T, X], &[X]);
@@ -119,6 +129,7 @@ fn nonautonomous_polynomial_and_uncertain_triangular_flows_have_exact_ranges() {
         r.evidence().remainder().unwrap().lanes(),
         Some(&[d(0, 0, 0)])
     );
+    /// Second state coordinate, bound before time and the first lane.
     const Y: SymbolId = SymbolId(30);
     let f = field::<2>(
         &[Expr::anonymous_symbol(Y), Expr::int(0)],
@@ -143,6 +154,61 @@ fn nonautonomous_polynomial_and_uncertain_triangular_flows_have_exact_ranges() {
         Some(&[d(0, 0, 0), d(0, 0, 0)])
     );
 }
+/// The trajectory x(t) = t² − 1/16 returns to zero after reaching −1/16 inside the step.
+#[test]
+fn returning_trajectory_keeps_its_interior_extremum_in_the_tube() {
+    let f = field::<1>(&[Expr::int(2) * Expr::anonymous_symbol(T)], &[T, X], &[X]);
+    let program = f.flow_taylor(2, &mut budget()).unwrap();
+    let proposal = PicardProposal {
+        start: d(-1, -1, -2),
+        end: d(1, 1, -2),
+        initial: BoxN::new([d(0, 0, 0)]).unwrap(),
+        candidate: BoxN::new([d(-1, 1, 0)]).unwrap(),
+    };
+    for method in [
+        FlowTaylorCoefficients::Formulas,
+        FlowTaylorCoefficients::Recurrence,
+    ] {
+        let report = program
+            .clone()
+            .with_coefficients(method)
+            .certify_step(proposal.clone(), &mut budget());
+        assert!(
+            matches!(report.status(), FlowTaylorStatus::Certified),
+            "{:?}",
+            report.status()
+        );
+        assert_eq!(report.end_enclosure().unwrap().lanes(), Some(&[d(0, 0, 0)]));
+        let range = report.tube().unwrap().lanes().unwrap()[0]
+            .to_rational(&mut DyadicBudget::new(16384, 1_000_000_000))
+            .unwrap();
+        assert!(range.contains_point(&hyperreal::Rational::from(0)));
+        assert!(
+            range.contains_point(&(hyperreal::Rational::from(-1) / hyperreal::Rational::from(16)))
+        );
+        let evidence = report.evidence();
+        assert_eq!(evidence.end_terms().len(), 3);
+        assert_eq!(evidence.tube_terms().len(), 3);
+        for (term, expected) in
+            evidence
+                .end_terms()
+                .iter()
+                .zip([d(-1, -1, -2), d(1, 1, -2), d(0, 0, 0)])
+        {
+            assert_eq!(term.lanes(), Some(&[expected]));
+        }
+        for (term, expected) in
+            evidence
+                .tube_terms()
+                .iter()
+                .zip([d(-1, 0, -2), d(0, 1, -2), d(0, 0, 0)])
+        {
+            assert_eq!(term.lanes(), Some(&[expected]));
+        }
+    }
+}
+
+/// Use the rational Riccati solution and alternating oscillator series to bound two nonlinear-in-time flows.
 #[test]
 fn riccati_and_oscillator_enclose_independent_rational_expectations() {
     use hyperreal::Rational as Q;
@@ -159,6 +225,7 @@ fn riccati_and_oscillator_enclose_independent_rational_expectations() {
         "{:?}",
         r.status()
     );
+    assert_eq!(r.evidence().coefficients().len(), 3);
     for c in r.evidence().coefficients() {
         assert_eq!(c.lanes(), Some(&[d(1, 1, 0)]));
     }
@@ -169,6 +236,7 @@ fn riccati_and_oscillator_enclose_independent_rational_expectations() {
             .unwrap()
             .contains_point(&exact)
     );
+    /// Second state coordinate, bound before time and the first lane.
     const Y: SymbolId = SymbolId(30);
     let f = field::<2>(
         &[Expr::anonymous_symbol(Y), -Expr::anonymous_symbol(X)],
@@ -208,6 +276,7 @@ fn riccati_and_oscillator_enclose_independent_rational_expectations() {
         }
     }
 }
+/// Check the constant-field remainder, time validation, canonical empty and zero-dimensional unit.
 #[test]
 fn zero_order_empty_unit_and_invalid_proposals_remain_distinct() {
     use hyperdynamics::field::{picard::PicardFailure, taylor_flow::FlowTaylorError};
@@ -258,6 +327,7 @@ fn zero_order_empty_unit_and_invalid_proposals_remain_distinct() {
         Err(FlowTaylorError::OrderOverflow)
     ));
 }
+/// Reject an insufficient tube and an interior pole before exposing trajectory enclosures.
 #[test]
 fn rejected_picard_and_singular_sources_never_publish_taylor_success() {
     use hyperdynamics::field::taylor_flow::FlowTaylorError;
@@ -290,6 +360,7 @@ fn rejected_picard_and_singular_sources_never_publish_taylor_success() {
     assert!(r.tube().is_none());
 }
 
+/// Measure exact graph and arithmetic budgets and exercise one-unit deficits, cancellation and retry.
 #[test]
 fn budgets_final_contribution_cancellation_and_retry_are_explicit() {
     use hyperdynamics::field::{FieldError, picard::PicardStatus, taylor_flow::FlowTaylorError};
@@ -365,15 +436,27 @@ fn budgets_final_contribution_cancellation_and_retry_are_explicit() {
         graph_entries: 1,
         ..EnclosurePolicy::default()
     });
-    assert!(f.flow_taylor(3, &mut tiny).is_err());
+    assert!(matches!(
+        f.flow_taylor(3, &mut tiny),
+        Err(FlowTaylorError::Field(FieldError::Expression(
+            ExpressionError::SizeExhausted
+        )))
+    ));
     let token = hypersolve::work_budget::CancellationToken::new();
     token.cancel();
     let mut stopped = budget();
     stopped.set_cancellation(Some(token));
-    assert!(f.flow_taylor(3, &mut stopped).is_err());
+    assert!(matches!(
+        f.flow_taylor(3, &mut stopped),
+        Err(FlowTaylorError::Field(FieldError::Expression(
+            ExpressionError::Cancelled
+        )))
+    ));
     assert!(matches!(
         p.certify_step(proposal.clone(), &mut stopped).status(),
-        FlowTaylorStatus::Rejected(_)
+        FlowTaylorStatus::Rejected(FlowTaylorError::Field(FieldError::Expression(
+            ExpressionError::Cancelled
+        )))
     ));
     assert!(matches!(
         p.certify_step(proposal, &mut budget()).status(),
@@ -390,6 +473,7 @@ fn budgets_final_contribution_cancellation_and_retry_are_explicit() {
     );
     assert_eq!(r.end_enclosure().unwrap().lanes(), Some(&[d(1, 1, -1)]));
 }
+/// Read retained proof data under dispatch tracing and check both predicate and rational counters.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn evidence_access_performs_no_predicate_or_rational_dispatch() {
@@ -421,27 +505,65 @@ fn evidence_access_performs_no_predicate_or_rational_dispatch() {
     assert!(trace.dispatch.is_empty());
     assert_eq!(trace.rational, Default::default());
 }
+/// Reconstruct the exponential fixture, check its normalized coefficients against
+/// 1/k!, and capture the certificate and remaining work for cross-process comparison.
+#[cfg(feature = "serde")]
+fn exponential_replay_evidence(
+    definition: FieldDefinition,
+    order: usize,
+    method: FlowTaylorCoefficients,
+    policy: EnclosurePolicy,
+    proposal: PicardProposal<1>,
+) -> String {
+    let mut budget = EnclosureBudget::new(policy);
+    let f = ExpressionField::<1>::from_definition(definition, &mut budget).unwrap();
+    let p = f
+        .flow_taylor(order, &mut budget)
+        .unwrap()
+        .with_coefficients(method);
+    let r = p.certify_step(proposal, &mut budget);
+    assert!(
+        matches!(r.status(), FlowTaylorStatus::Certified),
+        "{:?}",
+        r.status()
+    );
+    assert_eq!(r.picard().policy(), policy);
+    assert_eq!(r.program().coefficients(), method);
+    assert_eq!(r.evidence().coefficients().len(), 3);
+    for (coefficient, factorial) in r.evidence().coefficients().iter().zip([1, 2, 6]) {
+        let exact = hyperreal::Rational::from(1) / hyperreal::Rational::from(factorial);
+        assert!(
+            coefficient.lanes().unwrap()[0]
+                .to_rational(&mut DyadicBudget::new(16384, 1_000_000_000))
+                .unwrap()
+                .contains_point(&exact)
+        );
+    }
+    format!(
+        "FLOW {r:?} work {} {}",
+        budget.remaining_graph_work(),
+        budget.remaining_scalar_work()
+    )
+}
+
+/// Rebuild each configured method twice from serialized inputs and compare evidence and remaining work.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_replay_regenerates_the_complete_flow_evidence() {
     use hyperdynamics::field::EnclosedVectorField;
+    /// Carries the untrusted step inputs to the isolated replay process.
     const KEY: &str = "HYPERDYNAMICS_TAYLOR_FLOW_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
-        let (definition, order, proposal): (FieldDefinition, usize, PicardProposal<1>) =
-            serde_json::from_str(&encoded).unwrap();
-        let mut budget = budget();
-        let f = ExpressionField::<1>::from_definition(definition, &mut budget).unwrap();
-        let p = f.flow_taylor(order, &mut budget).unwrap();
-        let r = p.certify_step(proposal, &mut budget);
-        assert!(
-            matches!(r.status(), FlowTaylorStatus::Certified),
-            "{:?}",
-            r.status()
-        );
+        let (definition, order, method, policy, proposal): (
+            FieldDefinition,
+            usize,
+            FlowTaylorCoefficients,
+            EnclosurePolicy,
+            PicardProposal<1>,
+        ) = serde_json::from_str(&encoded).unwrap();
         println!(
-            "FLOW {r:?} work {} {}",
-            budget.remaining_graph_work(),
-            budget.remaining_scalar_work()
+            "{}",
+            exponential_replay_evidence(definition, order, method, policy, proposal)
         );
         return;
     }
@@ -451,45 +573,60 @@ fn fresh_process_replay_regenerates_the_complete_flow_evidence() {
         time: T,
         state: vec![X],
     };
-    let encoded =
-        serde_json::to_string(&(definition.clone(), 3usize, step([d(1, 1, 0)], [d(1, 2, 0)])))
-            .unwrap();
-    let mut previous = None;
-    for _ in 0..2 {
-        let output = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_replay_regenerates_the_complete_flow_evidence",
-                "--nocapture",
-            ])
-            .env(KEY, &encoded)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let text = String::from_utf8(output.stdout).unwrap();
-        let row = text
-            .lines()
-            .find(|l| l.starts_with("FLOW "))
-            .unwrap()
-            .to_owned();
-        if let Some(old) = previous {
-            assert_eq!(row, old);
+    let policy = EnclosurePolicy {
+        precision: -39,
+        ..EnclosurePolicy::default()
+    };
+    for method in [
+        FlowTaylorCoefficients::Formulas,
+        FlowTaylorCoefficients::Recurrence,
+    ] {
+        let proposal = step([d(1, 1, 0)], [d(1, 2, 0)]);
+        let expected =
+            exponential_replay_evidence(definition.clone(), 3, method, policy, proposal.clone());
+        let encoded =
+            serde_json::to_string(&(&definition, 3usize, method, policy, proposal)).unwrap();
+        for _ in 0..2 {
+            let output = std::process::Command::new(crate::replay::binary().unwrap())
+                .args([
+                    "--exact",
+                    "fresh_process_replay_regenerates_the_complete_flow_evidence",
+                    "--nocapture",
+                ])
+                .env(KEY, &encoded)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let text = String::from_utf8(output.stdout).unwrap();
+            let row = text.lines().find(|l| l.starts_with("FLOW ")).unwrap();
+            assert_eq!(row, expected);
         }
-        previous = Some(row);
     }
     let mut invalid = definition.clone();
     invalid.state[0] = T;
-    assert!(ExpressionField::<1>::from_definition(invalid, &mut budget()).is_err());
+    assert!(matches!(
+        ExpressionField::<1>::from_definition(invalid, &mut budget()),
+        Err(hyperdynamics::field::FieldError::TimeIsState(T))
+    ));
     let mut invalid = definition;
     invalid.source.outputs[0] = usize::MAX;
-    assert!(ExpressionField::<1>::from_definition(invalid, &mut budget()).is_err());
+    assert!(matches!(
+        ExpressionField::<1>::from_definition(invalid, &mut budget()),
+        Err(hyperdynamics::field::FieldError::Expression(
+            hypersolve::expression_program::ExpressionError::InvalidOutput {
+                output: 0,
+                node: usize::MAX
+            }
+        ))
+    ));
 }
 
+/// Exercise the stronger time analyticity requirement at the square-root endpoint.
 #[test]
 fn a_picard_time_continuity_proof_does_not_assert_time_analyticity() {
     use hyperdynamics::field::{picard::PicardStatus, taylor_flow::FlowTaylorError};
@@ -518,6 +655,7 @@ fn a_picard_time_continuity_proof_does_not_assert_time_analyticity() {
     assert!(report.tube().is_none());
 }
 
+/// Evaluate all four normalized derivatives of the time-dependent linear field and bracket its endpoint.
 #[test]
 fn joint_time_state_lie_terms_match_exact_independent_coefficients() {
     use hyperreal::{Rational as Q, Real};
@@ -533,7 +671,9 @@ fn joint_time_state_lie_terms_match_exact_independent_coefficients() {
         Q::from(4) / Q::from(3),
         Q::from(5) / Q::from(6),
     ];
-    for (stage, coefficient) in p.stages().iter().zip(expected) {
+    assert_eq!(p.stages().len(), expected.len());
+    for (index, (stage, coefficient)) in p.stages().iter().zip(expected).enumerate() {
+        assert_eq!(stage.degree(), index + 1);
         let values = stage
             .program()
             .eval_real(
@@ -573,6 +713,7 @@ fn joint_time_state_lie_terms_match_exact_independent_coefficients() {
     assert!(bounds.contains_point(&(upper * Q::from(2))));
 }
 
+/// Transport a constant flow through an exact affine chart and clock and check its physical endpoint.
 #[cfg(feature = "coordinates")]
 #[test]
 fn exact_state_chart_and_rational_clock_consume_the_flow_endpoint() {
@@ -629,6 +770,7 @@ fn exact_state_chart_and_rational_clock_consume_the_flow_endpoint() {
     );
 }
 
+/// Resolve the test executable or the configured WASI replay driver.
 #[cfg(feature = "serde")]
 #[path = "support/replay.rs"]
 mod replay;

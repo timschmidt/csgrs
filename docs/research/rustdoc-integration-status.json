@@ -182,8 +182,11 @@
     {
       "path": "crates/hyperdynamics/README.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "bcbf244d124ab609af1bc6f626708c442acec3df9220cb1f492ade518da2cfe7"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "bcbf244d124ab609af1bc6f626708c442acec3df9220cb1f492ade518da2cfe7",
+      "generated_scope": "Read the complete README. Ran its extracted quick start as an external field-feature consumer, checked advertised example targets against locked metadata and verified the replay, adaptive stage reuse, QR deferral and sensitivity fixtures. The performance figures are historical measurements.",
+      "review_base_revision": "0e18be24a",
+      "reviewed_sha256": "8189bbb705eaece027e6dfa055763ec392bbcb46a12280704de2feb879670f8c"
     },
     {
       "path": "crates/hyperdynamics/benches/flow_noise_evolution.rs",
@@ -221,8 +224,11 @@
     {
       "path": "crates/hyperdynamics/src/field.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "a950a1b55bf74f1e45eb1a3e5654f0775145204ba29b5204851f3b1d48009933"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "a950a1b55bf74f1e45eb1a3e5654f0775145204ba29b5204851f3b1d48009933",
+      "generated_scope": "Checked admission, argument ordering, structural identity, borrowed serialization, cancellation, image guards and Jacobian index mapping. Private and hidden library inventory 71/71. Native expression-field and Picard witnesses passed.",
+      "review_base_revision": "0e18be24a",
+      "reviewed_sha256": "eae061b760b1dd161284f9998f30518b622c277f6a93483f915935cafca3a1ac"
     },
     {
       "path": "crates/hyperdynamics/src/field/coordinates/qr_evolution.rs",
@@ -233,26 +239,29 @@
     {
       "path": "crates/hyperdynamics/src/field/taylor_flow.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "3dfa7db56c5264c9f69540db388872a5e567a442219575714c4ee2da743c91b7"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "3dfa7db56c5264c9f69540db388872a5e567a442219575714c4ee2da743c91b7",
+      "generated_scope": "Checked symbolic Lie stage construction, per-box recurrence selection, next-order remainder, Picard intersections, rejection and publication. Private and hidden inventory 68/68. Verified both serde implementations and replayed both methods on native and WASI.",
+      "review_base_revision": "0e18be24a",
+      "reviewed_sha256": "3f6d53d21b0f5cdab9c651ce1f652c2acd6d4d22ced713445afad78c9343d108"
     },
     {
       "path": "crates/hyperdynamics/src/field/taylor_flow/noise.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "1c01896f21eb77a0c3b22dde5fa2c619b51c47c272656f008bb063364082e61b",
-      "review_base_revision": "cc91d1610",
-      "reviewed_sha256": "089cbf3f680fa128fe12cbfe00ef7758c09649d24fb79a710cff48d3e88c9edb",
-      "generated_scope": "Reviewed the complete affine transport, variation filter, rounding residuals and failure evidence. Exact inverse shear verifies the maximum cutoff. Native all-feature private/hidden library inventory 75/75."
+      "review_base_revision": "0e18be24a",
+      "reviewed_sha256": "49e18489e9e35dcbcf2d673d4bf50a3b8e3fccc434524d8734c8a9d5e2bb32cc",
+      "generated_scope": "Reviewed the complete affine transport, variation filter, rounding residuals and failure evidence. Exact inverse shear verifies the maximum cutoff. Native all-feature private/hidden library inventory 75/75. Follow-up corrected the replay inputs for nondefault coefficient methods and enclosure policies."
     },
     {
       "path": "crates/hyperdynamics/src/field/taylor_flow/noise/evolution.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "5c139553fad536b4e0daf5f65150b8c4713bf35f7100af6fb31e49c3d4020d45",
-      "review_base_revision": "cc91d1610",
-      "reviewed_sha256": "50ec226cec04ffaca122620b0459d0898433f76c7d834a1df0ca548b51cacce8",
-      "generated_scope": "Reviewed validation order, Picard proof reuse, prefix publication, serde compatibility and shared history limits. Native all-feature private/hidden library inventory 43/43."
+      "review_base_revision": "0e18be24a",
+      "reviewed_sha256": "3b9a1289e09a3e609f0a2a35acd763fefa78781240cd0ebe596b503433f2ad6b",
+      "generated_scope": "Reviewed validation order, Picard proof reuse, prefix publication, serde compatibility and shared history limits. Native all-feature private/hidden library inventory 43/43. Follow-up corrected the replay inputs for nondefault coefficient methods and enclosure policies."
     },
     {
       "path": "crates/hyperdynamics/src/field/taylor_flow/orders.rs",

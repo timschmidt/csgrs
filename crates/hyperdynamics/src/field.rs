@@ -35,6 +35,7 @@ pub struct EnclosurePolicy {
     pub scalar_work: u64,
 }
 impl Default for EnclosurePolicy {
+    /// Use a dyadic grid exponent of −64 with the standard graph and scalar work limits.
     fn default() -> Self {
         Self {
             precision: -64,
@@ -48,14 +49,20 @@ impl Default for EnclosurePolicy {
 
 /// Mutable work remaining under one explicit enclosure policy.
 ///
+/// Cloning copies the remaining counters. A configured cancellation token
+/// continues to refer to the same cancellation signal in both copies.
+///
 /// Pass the same budget through construction and subsequent/nested calls to
 /// aggregate work. Source ingestion/serde, scalar payload cloning and Hyperreal
 /// constant refinement are outside total-work accounting. Heap bytes are not
 /// bounded. Cancellation cannot interrupt one native scalar/refinement stage.
 #[derive(Clone, Debug)]
 pub struct EnclosureBudget {
+    /// Configuration used to initialize both counters and select the evaluation grid.
     policy: EnclosurePolicy,
+    /// Structural work remaining and the cooperative graph cancellation token.
     graph: ExpressionBudget,
+    /// Native dyadic work remaining across input preparation and evaluation.
     arithmetic: DyadicBudget,
 }
 impl EnclosureBudget {
@@ -97,10 +104,14 @@ pub struct FieldDefinition {
     pub state: Vec<SymbolId>,
 }
 
+/// Structural replay identity retained alongside a validated field executable.
 #[derive(Debug)]
 struct IdentityData {
+    /// Validated source executable whose exact definition identifies this field.
     source: ExpressionProgram,
+    /// Variable interpreted as physical or normalized time in this field.
     time: SymbolId,
+    /// Variables in the order of the field outputs and state coordinates.
     state: Vec<SymbolId>,
 }
 
@@ -109,7 +120,10 @@ struct IdentityData {
 /// Equality is structural, not equality of functions. Serialization emits only
 /// `FieldDefinition`; validation and derivative regeneration are required on load.
 #[derive(Clone, Debug)]
-pub struct FieldIdentity(Arc<IdentityData>);
+pub struct FieldIdentity(
+    /// Shared definition and binding interpretation used for structural comparison.
+    Arc<IdentityData>,
+);
 impl FieldIdentity {
     /// Exact source definition.
     pub fn source(&self) -> &ExpressionDefinition {
@@ -125,6 +139,7 @@ impl FieldIdentity {
     }
 }
 impl PartialEq for FieldIdentity {
+    /// Compare the ordered state symbols, time symbol and exact source definition.
     fn eq(&self, other: &Self) -> bool {
         self.time() == other.time()
             && self.state() == other.state()
@@ -133,11 +148,16 @@ impl PartialEq for FieldIdentity {
 }
 #[cfg(feature = "serde")]
 impl serde::Serialize for FieldIdentity {
+    /// Emit a replayable field definition by borrowing the validated source data.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        /// Borrow the exact wire fields of [`FieldDefinition`] without cloning the source DAG.
         #[derive(serde::Serialize)]
         struct DefinitionRef<'a> {
+            /// Exact source graph, bindings and outputs.
             source: &'a ExpressionDefinition,
+            /// Source symbol used as time.
             time: SymbolId,
+            /// Source symbols in state-coordinate order.
             state: &'a [SymbolId],
         }
         DefinitionRef {
@@ -159,7 +179,8 @@ pub enum FieldError {
         /// Supplied count.
         actual: usize,
     },
-    /// Source outputs do not match the required shape.
+    /// Expected `N` field outputs or `N + N²` entries in the combined
+    /// source and Jacobian evaluation.
     OutputCount {
         /// Required count.
         expected: usize,
@@ -174,24 +195,44 @@ pub enum FieldError {
         actual: usize,
     },
     /// Two state coordinates name the same variable.
-    DuplicateState(SymbolId),
+    DuplicateState(
+        /// Symbol repeated in the state list.
+        SymbolId,
+    ),
     /// Time also occurs in the state coordinate list.
-    TimeIsState(SymbolId),
+    TimeIsState(
+        /// Time symbol supplied as a state coordinate.
+        SymbolId,
+    ),
     /// A source binding is not the declared time or any declared state variable.
-    UnexpectedBinding(SymbolId),
+    UnexpectedBinding(
+        /// Undeclared source variable.
+        SymbolId,
+    ),
     /// Validation, graph resource, derivative or expression-image failure.
-    Expression(ExpressionError),
+    Expression(
+        /// Original graph or expression diagnostic.
+        ExpressionError,
+    ),
     /// Native scalar failure while preparing field inputs.
-    Scalar(IntervalError),
+    Scalar(
+        /// Original scalar arithmetic diagnostic.
+        IntervalError,
+    ),
     /// Native Cartesian carrier failure.
-    Lattice(IntervalLatticeError),
+    Lattice(
+        /// Original Cartesian enclosure diagnostic.
+        IntervalLatticeError,
+    ),
 }
 impl fmt::Display for FieldError {
+    /// Format the field enclosure context and typed diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "field enclosure: {self:?}")
     }
 }
 impl std::error::Error for FieldError {
+    /// Expose the underlying layer failure when this diagnostic wraps one.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Expression(e) => Some(e),
@@ -202,22 +243,27 @@ impl std::error::Error for FieldError {
     }
 }
 impl From<ExpressionError> for FieldError {
+    /// Preserve the originating expression failure in the error chain.
     fn from(e: ExpressionError) -> Self {
         Self::Expression(e)
     }
 }
 impl From<IntervalError> for FieldError {
+    /// Preserve the originating dyadic arithmetic failure in the error chain.
     fn from(e: IntervalError) -> Self {
         Self::Scalar(e)
     }
 }
 impl From<IntervalLatticeError> for FieldError {
+    /// Preserve the originating Cartesian enclosure failure in the error chain.
     fn from(e: IntervalLatticeError) -> Self {
         Self::Lattice(e)
     }
 }
 
+/// Restrict implementations to fields whose binding and derivative contracts are validated here.
 mod sealed {
+    /// Marker required by the public enclosure interface.
     pub trait Sealed {}
 }
 /// A field with an owned validated definition, rather than an unchecked closure.
@@ -246,15 +292,25 @@ pub trait EnclosedVectorField<const N: usize>: sealed::Sealed {
     ) -> Result<IntervalMatrix<DyadicInterval, N, N>, FieldError>;
 }
 
+/// Interpretation of one slot in the validated source binding list.
 #[derive(Clone, Copy, Debug)]
 enum Input {
+    /// Read the supplied time interval.
     Time,
-    State(usize),
+    /// Read the indicated zero-based lane of the state product.
+    State(
+        /// Index in the validated coordinate order.
+        usize,
+    ),
 }
+/// Source, derivative and argument mapping prepared together at field admission.
 #[derive(Debug)]
 struct FieldData {
+    /// Original definition and ordered coordinate interpretation shared by reports.
     identity: FieldIdentity,
+    /// Validated source and derivative graph with a partial-output index per matrix entry.
     jacobian: JacobianProgram,
+    /// Slot-to-coordinate map in source variable order, shared by derived programs.
     inputs: Vec<Input>,
 }
 
@@ -264,6 +320,7 @@ struct FieldData {
 /// derivative and binding-map storage. No executable field is deserialized.
 #[derive(Clone, Debug)]
 pub struct ExpressionField<const N: usize> {
+    /// Share the executable and its binding map across clones and prepared operations.
     data: Arc<FieldData>,
 }
 impl<const N: usize> ExpressionField<N> {
@@ -313,9 +370,9 @@ impl<const N: usize> ExpressionField<N> {
         Self::from_validated_source(source, definition.time, definition.state, inputs, budget)
     }
 
-    // Shape, time/state separation and the source graph are already validated.
-    // Reparameterization preserves those invariants and can share the owned DAG.
-    // Keep the same constructor effects/order when called from from_definition.
+    /// Bind the validated source slots to time and state and regenerate the
+    /// Jacobian in state order. Callers establish shape, distinct state symbols
+    /// and time/state separation. An unknown variable still fails here.
     #[inline(always)]
     fn from_validated_source(
         source: ExpressionProgram,
@@ -375,6 +432,9 @@ impl<const N: usize> ExpressionField<N> {
             })
             .collect())
     }
+    /// Prepare dyadic arguments in source order after checking the graph size.
+    /// An empty factor yields `None`. A nonempty zero-dimensional state still
+    /// supplies the time argument. Scalar reservation and graph charges can fail.
     fn arguments(
         &self,
         program: &ExpressionProgram,
@@ -409,9 +469,11 @@ impl<const N: usize> ExpressionField<N> {
 }
 impl<const N: usize> sealed::Sealed for ExpressionField<N> {}
 impl<const N: usize> EnclosedVectorField<N> for ExpressionField<N> {
+    /// Clone the shared handle to the exact source and binding interpretation.
     fn identity(&self) -> FieldIdentity {
         self.data.identity.clone()
     }
+    /// Evaluate the source on the reordered arguments and return its state lanes.
     fn image(
         &self,
         time: &DyadicInterval,
@@ -441,6 +503,8 @@ impl<const N: usize> EnclosedVectorField<N> for ExpressionField<N> {
         budget.graph.charge(0)?;
         Ok(image)
     }
+    /// Evaluate the original guards and all partials together, then use the
+    /// recorded output indices to assemble derivatives in row-major order.
     fn jacobian(
         &self,
         time: &DyadicInterval,
@@ -512,5 +576,6 @@ pub mod taylor_flow;
 #[cfg(feature = "flow-sensitivity")]
 pub mod sensitivity;
 
+/// Charge lower-layer graph operations to the field caller's structural budget.
 mod budget_adapter;
 pub use budget_adapter::EnclosureGraphBudget;

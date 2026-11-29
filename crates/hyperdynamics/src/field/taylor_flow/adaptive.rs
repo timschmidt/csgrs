@@ -212,7 +212,8 @@ impl<'a, const N: usize> AdaptiveTaylorSegment<'a, N> {
 }
 /// Immutable adaptive run retaining source, choices, proofs and qualified partial history.
 ///
-/// Replay the original field/request/options; serialized flags are not certificates.
+/// Replay the field definition, request, adaptive options and enclosure policy.
+/// The controller prepares its programs with the default coefficient method.
 /// One shared budget covers preparation, every search/refinement and publication.
 /// Aggregate record checks bound checked structural stages, not all retained proof
 /// graphs, scalar payloads, vector capacity or total heap. Partial history may survive

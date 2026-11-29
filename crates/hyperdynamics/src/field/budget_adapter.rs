@@ -12,6 +12,7 @@ use hypersolve::Expr;
 /// arithmetic remains in the enclosing budget. Existing graph/scalar resource
 /// exclusions are unchanged; this is not a total heap or scalar-work bound.
 pub struct EnclosureGraphBudget<'a> {
+    /// Exclusive view of the caller's remaining graph work and cancellation state.
     graph: &'a mut ExpressionBudget,
 }
 impl EnclosureGraphBudget<'_> {
