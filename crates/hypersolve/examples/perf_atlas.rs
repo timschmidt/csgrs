@@ -2078,7 +2078,7 @@ fn certification(atlas: &mut Atlas) {
         group,
         "nonlinear proposal solve",
         "number of variables",
-        "Lossy f64 proposal iteration (up to 64 steps) for n coupled quadratics started 1/8 from a rational root, including exact residual evaluation each step. Success means converged; the dogleg and BFGS routes stop at the iteration limit on this family (genuine non-convergence).",
+        "Lossy f64 proposal iteration (up to 64 steps) for n coupled quadratics started 1/8 from a rational root, including exact residual evaluation each step. Success requires numerical convergence. Other stops report the solver termination reason.",
     );
     for (kind, engine) in [
         (
@@ -2096,20 +2096,44 @@ fn certification(atlas: &mut Atlas) {
             kind,
             &[1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0],
             |m, _| quadratic_system(m as usize, "rational", &frac(1, 8)).0,
-            move |problem| {
-                solve_damped_least_squares(SolverState {
-                    problem: problem.clone(),
-                    config: SolverConfig {
-                        max_iterations: 64,
-                        proposal_engine: engine,
-                        ..SolverConfig::default()
-                    },
-                })
-                .reason
-                    == ConvergenceReason::Converged
-            },
+            move |problem| nonlinear_proposal(problem, engine),
         );
     }
+}
+
+/// Run the nonlinear atlas workload with its fixed 64-iteration allowance.
+fn nonlinear_proposal(
+    problem: &Problem,
+    engine: ProposalEngineKind,
+) -> Result<(), ConvergenceReason> {
+    let report = solve_damped_least_squares(SolverState {
+        problem: problem.clone(),
+        config: SolverConfig {
+            max_iterations: 64,
+            proposal_engine: engine,
+            ..Default::default()
+        },
+    });
+    match report.reason {
+        ConvergenceReason::Converged => Ok(()),
+        reason => Err(reason),
+    }
+}
+
+/// The public atlas outcome must retain a solver failure reason even when an
+/// ordinary zero-residual control succeeds without taking a step.
+#[cfg(test)]
+#[test]
+fn nonlinear_atlas_preserves_solver_status() {
+    use perf_atlas::Outcome;
+    let mut problem = Problem::default();
+    let engine = ProposalEngineKind::Bfgs;
+    assert!(nonlinear_proposal(&problem, engine).succeeded());
+    let huge = Real::from(2).powi_i64(1024).unwrap();
+    problem.add_constraint(Constraint::equality("huge", Expr::real(huge)));
+    let failed = nonlinear_proposal(&problem, engine);
+    assert!(!failed.succeeded());
+    assert_eq!(failed.reason().as_deref(), Some("EvaluationFailed"));
 }
 
 fn expression_programs(atlas: &mut Atlas) {

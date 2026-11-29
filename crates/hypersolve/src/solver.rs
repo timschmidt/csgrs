@@ -1,7 +1,8 @@
+//! Numerical proposal iteration, exact modified-Newton seeds and solver-local history.
+
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use hyperlimit::{PredicatePolicy, compare_reals};
 use hyperreal::Real;
 
 use crate::diagnostics::{
@@ -12,12 +13,16 @@ use crate::direct::{
     equality_substitution_classes, find_equality_substitutions, solve_direct_affine_equalities,
     solve_direct_univariate_quadratic_equalities,
 };
-use crate::eval::{context_from_problem, weighted_dense_residuals};
+use crate::eval::{EvalError, ResidualEvaluation, context_from_problem, weighted_dense_residuals};
 use crate::jacobian::{
     FiniteDifferenceConfig, finite_difference_jacobian, symbolic_jacobian_with_analysis,
 };
-use crate::linalg::{DenseLinearBackend, LinearBackend, LinearSolveError};
+use crate::linalg::{
+    DenseLinearBackend, LinearBackend, LinearSolveError, LinearSolveReport, dot, finite_arithmetic,
+    mat_vec,
+};
 use crate::model::{Problem, Variable, VariableId};
+use crate::real_interval::strict_compare_reals;
 use crate::symbolic::SymbolId;
 
 /// Iteration limits, numerical stopping thresholds and proposal-engine selection.
@@ -29,21 +34,12 @@ pub struct SolverConfig {
     pub residual_tolerance: Real,
     /// Stop before applying a proposed step whose projected norm is at most this threshold.
     pub step_tolerance: Real,
-    /// Damping parameter passed to the selected numerical backend.
+    /// Normal-equation damping, dogleg trust radius or BFGS step-length limit, depending on the engine.
     pub damping: Real,
-    /// Numerical engine used only to propose candidate coordinates.
-    ///
-    /// The current implementation supports dense damped least squares and the
-    /// named Levenberg-Marquardt route. ModifiedNewtonLeastSquares names the
-    /// SolveSpace-style symbolic-Jacobian/damped-Newton proposal shape.
-    /// PowellHybrid and Dogleg use dense lossy trust-region proposals, BFGS
-    /// uses a retained dense inverse-Hessian approximation, and SQP uses the
-    /// current equality least-squares QP relaxation. These routes follow the
-    /// least-squares damping family of
-    /// the Levenberg damped least-squares method, and the Levenberg-Marquardt method, plus Powell's dogleg hybrid
-    /// method and the BFGS quasi-Newton family. SQP here means the local
-    /// equality-constrained quadratic
-    /// least-squares proposal described in standard nonlinear-optimization methods, not a proof of constrained optimality.
+    /// Numerical engine used to propose coordinates. Damped least squares,
+    /// Levenberg–Marquardt, modified Newton and the equality-SQP relaxation
+    /// share a damped normal step. Powell hybrid and dogleg use the dogleg
+    /// trust-region step. BFGS maintains a dense inverse Hessian across steps.
     pub proposal_engine: ProposalEngineKind,
     /// Dragged-parameter proposal weights for
     /// [`ProposalEngineKind::ModifiedNewtonLeastSquares`].
@@ -56,6 +52,7 @@ pub struct SolverConfig {
 }
 
 impl Default for SolverConfig {
+    /// Use 32 iterations, binary64-derived tolerances of 1e-9 and damping of 1e-6.
     fn default() -> Self {
         Self {
             max_iterations: 32,
@@ -128,16 +125,21 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
             preprocessing,
         };
     }
-    let residual_tolerance = state
-        .config
-        .residual_tolerance
-        .to_f64_lossy()
-        .unwrap_or(0.0);
-    let step_tolerance = state.config.step_tolerance.to_f64_lossy().unwrap_or(0.0);
-    let damping = state.config.damping.to_f64_lossy().unwrap_or(1.0e-6);
-    let mut inverse_hessian = identity_matrix(state.problem.variables.len());
-    let mut previous_point: Option<Vec<f64>> = None;
-    let mut previous_gradient: Option<Vec<f64>> = None;
+    let (Some(residual_tolerance), Some(step_tolerance), Some(damping)) = (
+        state.config.residual_tolerance.to_f64_lossy(),
+        state.config.step_tolerance.to_f64_lossy(),
+        state.config.damping.to_f64_lossy(),
+    ) else {
+        return SolveReport {
+            reason: ConvergenceReason::EvaluationFailed,
+            iterations: 0,
+            proposal_engine,
+            residuals: last_residuals,
+            linear_reports,
+            preprocessing,
+        };
+    };
+    let mut bfgs = BfgsHistory::default();
 
     for iteration in 0..state.config.max_iterations {
         let analysis = state.problem.analyze();
@@ -152,7 +154,8 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
                 preprocessing,
             };
         };
-        let Ok(mut numeric) = weighted_dense_residuals(&residuals) else {
+        let dragged_rows = dragged_parameter_dense_rows(&state.problem, &state.config);
+        let Ok(numeric) = dragged_rows.joined_residuals(&residuals) else {
             return SolveReport {
                 reason: ConvergenceReason::EvaluationFailed,
                 iterations: iteration,
@@ -162,13 +165,7 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
                 preprocessing,
             };
         };
-        let dragged_rows = dragged_parameter_dense_rows(&state.problem, &state.config);
-        numeric.extend(dragged_rows.residuals.iter().copied());
-        let norm = numeric
-            .iter()
-            .map(|value| value * value)
-            .sum::<f64>()
-            .sqrt();
+        let norm = numeric.iter().copied().fold(0.0, f64::hypot);
         last_residuals = residuals;
         if norm <= residual_tolerance {
             return SolveReport {
@@ -202,42 +199,17 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
             }
         };
         jacobian.extend(dragged_rows.jacobian);
-        // f64 is confined to this dense linear-solver edge. The surrounding
-        // model, residuals, bounds, and tolerances remain hyperreal values.
-        let gradient = dense_gradient(&jacobian, &numeric);
-        if state.config.proposal_engine == ProposalEngineKind::Bfgs
-            && let (Some(previous_point), Some(previous_gradient)) =
-                (&previous_point, &previous_gradient)
-        {
-            let current_point = dense_point(&state.problem);
-            let s = current_point
-                .iter()
-                .zip(previous_point)
-                .map(|(current, previous)| current - previous)
-                .collect::<Vec<_>>();
-            let y = gradient
-                .iter()
-                .zip(previous_gradient)
-                .map(|(current, previous)| current - previous)
-                .collect::<Vec<_>>();
-            update_inverse_hessian_bfgs(&mut inverse_hessian, &s, &y);
-        }
-        previous_point = Some(dense_point(&state.problem));
-        previous_gradient = Some(gradient.clone());
-
-        // DampedLeastSquares, LevenbergMarquardt, ModifiedNewtonLeastSquares,
-        // and the equality-SQP relaxation use a damped normal step;
-        // PowellHybrid and Dogleg use a trust-region step; BFGS uses the
-        // retained inverse-Hessian direction.
-        // under the exact-decision discipline, exact/certified replay, not this lossy proposal,
-        // decides acceptance.
         let step_result = match state.config.proposal_engine {
             ProposalEngineKind::PowellHybrid | ProposalEngineKind::Dogleg => {
                 backend.solve_dogleg(&jacobian, &numeric, damping)
             }
-            ProposalEngineKind::Bfgs => {
-                backend.solve_bfgs_direction(&inverse_hessian, &gradient, damping)
-            }
+            ProposalEngineKind::Bfgs => bfgs.propose(
+                &backend,
+                state.problem.variables.len(),
+                &jacobian,
+                &numeric,
+                damping,
+            ),
             ProposalEngineKind::DampedLeastSquares
             | ProposalEngineKind::LevenbergMarquardt
             | ProposalEngineKind::ModifiedNewtonLeastSquares
@@ -265,7 +237,7 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
             }
         };
         linear_reports.push(linear_report);
-        let step_norm = step.iter().map(|value| value * value).sum::<f64>().sqrt();
+        let step_norm = step.iter().copied().fold(0.0, f64::hypot);
         if step_norm <= step_tolerance {
             return SolveReport {
                 reason: ConvergenceReason::StepTooSmall,
@@ -276,19 +248,24 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
                 preprocessing,
             };
         }
-        for (variable, delta) in state.problem.variables.iter_mut().zip(step) {
-            if variable.fixed {
-                continue;
+        for (i, (variable, delta)) in state.problem.variables.iter_mut().zip(step).enumerate() {
+            match apply_dense_displacement(variable, delta) {
+                Ok(displacement) => {
+                    if let Some(slot) = bfgs.displacement.get_mut(i) {
+                        *slot = displacement;
+                    }
+                }
+                Err(reason) => {
+                    return SolveReport {
+                        reason,
+                        iterations: iteration,
+                        proposal_engine,
+                        residuals: last_residuals,
+                        linear_reports,
+                        preprocessing,
+                    };
+                }
             }
-            let current = variable.value.to_f64_lossy().unwrap_or(0.0);
-            let mut next = current + delta;
-            if let Some(lower) = variable.lower.as_ref().and_then(Real::to_f64_lossy) {
-                next = next.max(lower);
-            }
-            if let Some(upper) = variable.upper.as_ref().and_then(Real::to_f64_lossy) {
-                next = next.min(upper);
-            }
-            variable.value = Real::try_from(next).unwrap_or_else(|_| variable.value.clone());
         }
     }
 
@@ -302,6 +279,7 @@ pub fn solve_damped_least_squares(mut state: SolverState) -> SolveReport {
     }
 }
 
+/// Record the requested engine and the precision of its available proposal adapter.
 fn proposal_engine_report(requested: ProposalEngineKind) -> ProposalEngineReport {
     if requested.is_implemented() {
         ProposalEngineReport {
@@ -320,6 +298,8 @@ fn proposal_engine_report(requested: ProposalEngineKind) -> ProposalEngineReport
     }
 }
 
+/// Count substitution, affine and quadratic candidates on the initial model. A failed
+/// inspection retains the counts completed before it.
 fn proposal_preprocessing_report(
     problem: &Problem,
     config: &SolverConfig,
@@ -345,7 +325,7 @@ fn proposal_preprocessing_report(
                 rejected_affine_seed_assignments: 0,
                 quadratic_seed_assignments: 0,
                 rejected_quadratic_seed_assignments: 0,
-                dragged_parameter_weights: dragged_rows.valid_count,
+                dragged_parameter_weights: dragged_rows.residuals.len(),
                 invalid_dragged_parameter_weights: dragged_rows.invalid_count,
                 completed: false,
             };
@@ -366,7 +346,7 @@ fn proposal_preprocessing_report(
                 rejected_affine_seed_assignments: 0,
                 quadratic_seed_assignments: 0,
                 rejected_quadratic_seed_assignments: 0,
-                dragged_parameter_weights: dragged_rows.valid_count,
+                dragged_parameter_weights: dragged_rows.residuals.len(),
                 invalid_dragged_parameter_weights: dragged_rows.invalid_count,
                 completed: false,
             };
@@ -387,7 +367,7 @@ fn proposal_preprocessing_report(
                 rejected_affine_seed_assignments: 0,
                 quadratic_seed_assignments: 0,
                 rejected_quadratic_seed_assignments: 0,
-                dragged_parameter_weights: dragged_rows.valid_count,
+                dragged_parameter_weights: dragged_rows.residuals.len(),
                 invalid_dragged_parameter_weights: dragged_rows.invalid_count,
                 completed: false,
             };
@@ -405,12 +385,14 @@ fn proposal_preprocessing_report(
         rejected_affine_seed_assignments: 0,
         quadratic_seed_assignments: 0,
         rejected_quadratic_seed_assignments: 0,
-        dragged_parameter_weights: dragged_rows.valid_count,
+        dragged_parameter_weights: dragged_rows.residuals.len(),
         invalid_dragged_parameter_weights: dragged_rows.invalid_count,
         completed: true,
     }
 }
 
+/// Assign direct affine roots to free variables with certified admissible bounds and
+/// remember their symbols for later seed stages.
 fn apply_modified_newton_affine_seeds(
     problem: &mut Problem,
     config: &SolverConfig,
@@ -438,11 +420,11 @@ fn apply_modified_newton_affine_seeds(
         };
         let variable = &mut problem.variables[variable_index];
         if variable.fixed
-            || !value_within_bounds(
+            || value_within_bounds(
                 &solution.value,
                 variable.lower.as_ref(),
                 variable.upper.as_ref(),
-            )
+            ) != Some(true)
         {
             preprocessing.rejected_affine_seed_assignments += 1;
             continue;
@@ -454,6 +436,8 @@ fn apply_modified_newton_affine_seeds(
     seeded
 }
 
+/// Apply a uniquely admitted quadratic root only to an unseeded free variable. Record
+/// skipped candidates in the preprocessing report.
 fn apply_modified_newton_quadratic_seeds(
     problem: &mut Problem,
     config: &SolverConfig,
@@ -509,16 +493,20 @@ fn branch_safe_quadratic_seed_root(roots: &[Real], variable: &Variable) -> Optio
     if variable.fixed {
         return None;
     }
-    let mut admissible = roots
-        .iter()
-        .filter(|root| value_within_bounds(root, variable.lower.as_ref(), variable.upper.as_ref()));
-    let root = admissible.next()?.clone();
-    if admissible.next().is_some() {
-        return None;
+    let mut selected = None;
+    for root in roots {
+        if value_within_bounds(root, variable.lower.as_ref(), variable.upper.as_ref())? {
+            if selected.is_some() {
+                return None;
+            }
+            selected = Some(root);
+        }
     }
-    Some(root)
+    selected.cloned()
 }
 
+/// Validate every class member against its offset, bounds and any fixed value before
+/// updating the free members together.
 fn apply_modified_newton_substitution_seeds(
     problem: &mut Problem,
     config: &SolverConfig,
@@ -568,7 +556,9 @@ fn apply_modified_newton_substitution_seeds(
                 rejected = true;
                 break;
             }
-            if !value_within_bounds(&value, variable.lower.as_ref(), variable.upper.as_ref()) {
+            if value_within_bounds(&value, variable.lower.as_ref(), variable.upper.as_ref())
+                != Some(true)
+            {
                 rejected = true;
                 break;
             }
@@ -685,7 +675,7 @@ fn substitution_representative_bound_seed(
     }
     if let (Some(lower), Some(upper)) = (&lower, &upper)
         && matches!(
-            compare_reals(lower, upper, PredicatePolicy::APPROXIMATE_512).value(),
+            strict_compare_reals(lower, upper),
             Some(Ordering::Greater) | None
         )
     {
@@ -694,6 +684,8 @@ fn substitution_representative_bound_seed(
     lower.or(upper)
 }
 
+/// Test whether a proposed unanchored representative yields an admissible free value
+/// for every known member.
 fn substitution_class_candidate_feasible(
     representative_value: &Real,
     problem: &Problem,
@@ -711,52 +703,71 @@ fn substitution_class_candidate_feasible(
             return false;
         }
         let value = representative_value.clone() + member.offset_from_representative.clone();
-        value_within_bounds(&value, variable.lower.as_ref(), variable.upper.as_ref())
+        value_within_bounds(&value, variable.lower.as_ref(), variable.upper.as_ref()) == Some(true)
     })
 }
 
+/// Choose the larger retained exact lower bound, preferring the left at equality. An
+/// undecided comparison declines the seed.
 fn max_exact_bound(left: Real, right: Real) -> Option<Real> {
-    match compare_reals(&left, &right, PredicatePolicy::APPROXIMATE_512).value()? {
+    match strict_compare_reals(&left, &right)? {
         Ordering::Less => Some(right),
         Ordering::Equal | Ordering::Greater => Some(left),
     }
 }
 
+/// Choose the smaller retained exact upper bound, preferring the left at equality. An
+/// undecided comparison declines the seed.
 fn min_exact_bound(left: Real, right: Real) -> Option<Real> {
-    match compare_reals(&left, &right, PredicatePolicy::APPROXIMATE_512).value()? {
+    match strict_compare_reals(&left, &right)? {
         Ordering::Greater => Some(right),
         Ordering::Equal | Ordering::Less => Some(left),
     }
 }
 
-fn value_within_bounds(value: &Real, lower: Option<&Real>, upper: Option<&Real>) -> bool {
-    if let Some(lower) = lower
-        && matches!(
-            compare_reals(value, lower, PredicatePolicy::APPROXIMATE_512).value(),
-            Some(Ordering::Less) | None
-        )
-    {
-        return false;
+/// Prove closed-bound membership. Either side can exclude the value even
+/// when the other side is undecided. Both sides must admit it for inclusion.
+fn value_within_bounds(value: &Real, lower: Option<&Real>, upper: Option<&Real>) -> Option<bool> {
+    let mut admitted = Some(true);
+    for (bound, excluded) in [(lower, Ordering::Less), (upper, Ordering::Greater)] {
+        if let Some(bound) = bound {
+            match strict_compare_reals(value, bound) {
+                Some(order) if order == excluded => return Some(false),
+                Some(_) => {}
+                None => admitted = None,
+            }
+        }
     }
-    if let Some(upper) = upper
-        && matches!(
-            compare_reals(value, upper, PredicatePolicy::APPROXIMATE_512).value(),
-            Some(Ordering::Greater) | None
-        )
-    {
-        return false;
-    }
-    true
+    admitted
 }
 
+/// Additional numerical rows for accepted drag requests and counts for the preprocessing report.
 #[derive(Clone, Debug, Default)]
 struct DraggedParameterDenseRows {
-    residuals: Vec<f64>,
+    /// Binary64 projection of each exact weighted displacement, absent on overflow.
+    residuals: Vec<Option<f64>>,
+    /// One row per accepted request with its weight in the dragged coordinate column.
     jacobian: Vec<Vec<f64>>,
-    valid_count: usize,
+    /// Number of requests omitted because the variable, weight or projection was inapplicable.
     invalid_count: usize,
 }
 
+impl DraggedParameterDenseRows {
+    /// Append all accepted drag residuals to the hard rows, failing if a required projection is missing.
+    fn joined_residuals(&self, constraints: &[ResidualEvaluation]) -> Result<Vec<f64>, EvalError> {
+        let mut values = weighted_dense_residuals(constraints)?;
+        for estimate in &self.residuals {
+            values.push(estimate.ok_or(EvalError::DenseSolverEstimateUnavailable(
+                "weighted drag residual is not f64-estimable",
+            ))?);
+        }
+        Ok(values)
+    }
+}
+
+/// Build modified-Newton soft rows for free variables with a certified positive weight
+/// and a positive binary64 weight estimate. Retain missing residual projections for the
+/// convergence check.
 fn dragged_parameter_dense_rows(
     problem: &Problem,
     config: &SolverConfig,
@@ -774,50 +785,108 @@ fn dragged_parameter_dense_rows(
             rows.invalid_count += 1;
             continue;
         }
-        if compare_reals(
-            &dragged.weight,
-            &Real::zero(),
-            PredicatePolicy::APPROXIMATE_512,
-        )
-        .value()
-            != Some(Ordering::Greater)
-        {
+        if strict_compare_reals(&dragged.weight, &Real::zero()) != Some(Ordering::Greater) {
             rows.invalid_count += 1;
             continue;
         }
-        let Some(current) = variable.value.to_f64_lossy() else {
+        let Some(weight) = dragged.weight.to_f64_lossy().filter(|w| *w > 0.0) else {
             rows.invalid_count += 1;
             continue;
         };
-        let Some(target) = dragged.target.to_f64_lossy() else {
-            rows.invalid_count += 1;
-            continue;
-        };
-        let Some(weight) = dragged.weight.to_f64_lossy() else {
-            rows.invalid_count += 1;
-            continue;
-        };
-        if !current.is_finite() || !target.is_finite() || !weight.is_finite() {
-            rows.invalid_count += 1;
-            continue;
-        }
         let mut row = vec![0.0; problem.variables.len()];
         row[dragged.variable.0 as usize] = weight;
-        rows.residuals.push((current - target) * weight);
+        let residual = (&variable.value - &dragged.target) * &dragged.weight;
+        rows.residuals.push(residual.to_f64_lossy());
         rows.jacobian.push(row);
-        rows.valid_count += 1;
     }
     rows
 }
 
-fn dense_point(problem: &Problem) -> Vec<f64> {
-    problem
-        .variables
-        .iter()
-        .map(|variable| variable.value.to_f64_lossy().unwrap_or(0.0))
-        .collect()
+/// Apply one projected update and return its displacement after rounding and clamping.
+/// A zero step at a provably admissible coordinate preserves the exact value.
+/// Fixed variables contribute zero displacement to the next secant pair.
+fn apply_dense_displacement(variable: &mut Variable, delta: f64) -> Result<f64, ConvergenceReason> {
+    if variable.fixed
+        || (delta == 0.0
+            && value_within_bounds(
+                &variable.value,
+                variable.lower.as_ref(),
+                variable.upper.as_ref(),
+            ) == Some(true))
+    {
+        return Ok(0.0);
+    }
+    let current = variable
+        .value
+        .to_f64_lossy()
+        .ok_or(ConvergenceReason::EvaluationFailed)?;
+    let mut next = current + delta;
+    for (bound, violating_order) in [
+        (variable.lower.as_ref(), Ordering::Less),
+        (variable.upper.as_ref(), Ordering::Greater),
+    ] {
+        let Some(bound) = bound else { continue };
+        if let Some(projected) = bound.to_f64_lossy() {
+            next = if violating_order == Ordering::Less {
+                next.max(projected)
+            } else {
+                next.min(projected)
+            };
+        } else {
+            // A bound outside binary64 range may still be provably nonbinding.
+            let trial =
+                Real::try_from(next).map_err(|_| ConvergenceReason::NonFiniteLinearArithmetic)?;
+            let order = strict_compare_reals(&trial, bound);
+            if order.is_none_or(|order| order == violating_order) {
+                return Err(ConvergenceReason::EvaluationFailed);
+            }
+        }
+    }
+    variable.value =
+        Real::try_from(next).map_err(|_| ConvergenceReason::NonFiniteLinearArithmetic)?;
+    Ok(next - current)
 }
 
+/// Binary64 secant history for the BFGS engine. Other engines leave all buffers empty.
+#[derive(Default)]
+struct BfgsHistory {
+    /// Symmetric approximation to the inverse Hessian, initialized to the identity.
+    inverse_hessian: Vec<Vec<f64>>,
+    /// Last weighted residual gradient, consumed by the next secant update.
+    previous_gradient: Option<Vec<f64>>,
+    /// Displacement from the previous point after bounds and fixed coordinates were applied.
+    displacement: Vec<f64>,
+}
+
+impl BfgsHistory {
+    /// Update from the accepted secant pair, then request a norm-limited direction.
+    fn propose(
+        &mut self,
+        backend: &DenseLinearBackend,
+        width: usize,
+        jacobian: &[Vec<f64>],
+        residuals: &[f64],
+        limit: f64,
+    ) -> Result<(Vec<f64>, LinearSolveReport), LinearSolveError> {
+        let gradient = dense_gradient(jacobian, residuals);
+        if let Some(previous) = &self.previous_gradient {
+            let change: Vec<_> = gradient
+                .iter()
+                .zip(previous)
+                .map(|(new, old)| new - old)
+                .collect();
+            update_inverse_hessian_bfgs(&mut self.inverse_hessian, &self.displacement, &change)?;
+        } else {
+            self.inverse_hessian = identity_matrix(width);
+            self.displacement.resize(width, 0.0);
+        }
+        let direction = backend.solve_bfgs_direction(&self.inverse_hessian, &gradient, limit)?;
+        self.previous_gradient = Some(gradient);
+        Ok(direction)
+    }
+}
+
+/// Accumulate Jᵀr in variable order for the current weighted constraint and drag rows.
 fn dense_gradient(jacobian: &[Vec<f64>], residuals: &[f64]) -> Vec<f64> {
     let width = jacobian.first().map(Vec::len).unwrap_or(0);
     let mut gradient = vec![0.0; width];
@@ -829,6 +898,7 @@ fn dense_gradient(jacobian: &[Vec<f64>], residuals: &[f64]) -> Vec<f64> {
     gradient
 }
 
+/// Initialize the inverse-Hessian approximation with unit diagonal and zero off-diagonal entries.
 fn identity_matrix(width: usize) -> Vec<Vec<f64>> {
     let mut matrix = vec![vec![0.0; width]; width];
     for (index, row) in matrix.iter_mut().enumerate() {
@@ -837,42 +907,34 @@ fn identity_matrix(width: usize) -> Vec<Vec<f64>> {
     matrix
 }
 
-fn update_inverse_hessian_bfgs(inverse_hessian: &mut [Vec<f64>], s: &[f64], y: &[f64]) {
-    let ys = dot(y, s);
-    if ys <= f64::EPSILON {
-        return;
+/// Apply the inverse BFGS rank-two update to a symmetric matrix.
+/// With v = s/(yᵀs), the new matrix is (I−vyᵀ)H(I−yvᵀ) + vsᵀ.
+/// Curvature at or below the engine's epsilon threshold skips the update.
+/// Nonfinite arithmetic stops the proposal before this private history is reused.
+fn update_inverse_hessian_bfgs(
+    h: &mut [Vec<f64>],
+    s: &[f64],
+    y: &[f64],
+) -> Result<(), LinearSolveError> {
+    let curvature = finite_arithmetic(dot(y, s))?;
+    if curvature <= f64::EPSILON {
+        return Ok(());
     }
-    let hy = mat_vec(inverse_hessian, y);
-    let yhy = dot(y, &hy);
-    if yhy.abs() <= f64::EPSILON {
-        return;
-    }
-    for row in 0..inverse_hessian.len() {
-        for column in 0..inverse_hessian.len() {
-            inverse_hessian[row][column] += s[row] * s[column] / ys - hy[row] * hy[column] / yhy;
+    let hy = mat_vec(h, y);
+    let yhy = finite_arithmetic(dot(y, &hy))?;
+    let v: Vec<_> = s.iter().map(|x| x / curvature).collect();
+    for i in 0..h.len() {
+        for j in 0..=i {
+            let entry =
+                finite_arithmetic(h[i][j] + v[i] * (s[j] + yhy * v[j] - hy[j]) - hy[i] * v[j])?;
+            h[i][j] = entry;
+            h[j][i] = entry;
         }
     }
+    Ok(())
 }
 
-fn mat_vec(matrix: &[Vec<f64>], vector: &[f64]) -> Vec<f64> {
-    matrix
-        .iter()
-        .map(|row| {
-            row.iter()
-                .zip(vector)
-                .map(|(left, right)| left * right)
-                .sum()
-        })
-        .collect()
-}
-
-fn dot(left: &[f64], right: &[f64]) -> f64 {
-    left.iter()
-        .zip(right)
-        .map(|(left, right)| left * right)
-        .sum()
-}
-
+/// Convert the finite binary64 literals used for default options to their exact dyadic values.
 fn real_from_dense_solver_f64(value: f64) -> Real {
     Real::try_from(value).expect("solver defaults are finite dyadic dense-solver values")
 }

@@ -32006,6 +32006,64 @@ norm arithmetic, bound-selection certainty and the inverse-Hessian update
 used by its BFGS route. The row-alignment witnesses cover the constraint
 vector consumed at each iteration.
 
+## Hypersolve dense steps, exact seed selection and release notes (29 November 2026)
+
+Reviewed `crates/hypersolve/src/solver.rs`, `crates/hypersolve/src/linalg.rs`
+and `crates/hypersolve/src/diagnostics.rs` from solver configuration through
+preprocessing, row assembly, stopping, coordinate updates and report
+construction. Hypersolve owns these binary64 proposal semantics and the
+strict comparisons used to select exact seeds (P1, P6, P8, P35).
+
+On the parent revision, the named BFGS route applied the DFP inverse-Hessian
+formula. Both formulas satisfy the secant equation. With residuals
+`x + y - 1` and `y + 1` from the origin and a step limit of four, inverse
+BFGS reaches the unique zero (2, −1) on its second step. The old solver
+exhausted the three-iteration test. The update now uses the symmetric inverse
+BFGS formula with the displacement actually applied after clamping. Other
+engines leave the BFGS history unallocated.
+
+The old norm comparison accepted a residual of 2^-600 at zero tolerance.
+The new suite checks both that case and a residual of 2^600 at an equal
+tolerance. Unavailable projected controls, moving coordinates and binding
+limits now stop the proposal explicitly. A zero displacement at an admissible
+exact coordinate preserves the value even outside binary64 range. A bound
+outside that range can still be proved nonbinding. The regressions also cover
+overflow in coordinate addition and the last retained exact residual on failure.
+
+A terminal approximate comparison previously allowed an exact affine seed
+at an unresolved bound. Seed inclusion now requires both applicable bounds
+to admit the candidate. Exact quadratic selection also requires exclusion of
+every alternative. Tests use the double-angle identity at e to exercise an
+unresolved endpoint. A drag from 2^60 to 2^60 + 1 previously reported
+convergence before its first step. Drag rows now form the exact weighted
+difference before projecting it, and an unavailable residual stops iteration.
+
+Reviewed all entries of `crates/hypersolve/CHANGELOG.md`, including the
+removed and replacement interfaces, feature gates, migrations and historical
+measurements. Checked 165 inline single-identifier references against the
+source, with absent names accounted for by the removed interfaces and Cargo
+manifest metadata. Corrected the superseded word-size limit in the guide and
+release notes. A README regression now renders a public coefficient-growth
+denial at a limit of 2^32 bits and checks the published example.
+
+Native validation passed 239 integration tests and the solver-contract
+unit witness in each of the all-feature and no-default-feature configurations.
+WASI executed all nine dense-proposal regressions, six budget tests and
+four README tests. The expanded integration harnesses registered the nine
+proposal tests and four README tests. Warnings-denied private documentation
+built in both native configurations. The private/hidden inventories counted
+44/44 items in the solver, 45/45 in linear algebra and 50/50 in diagnostics.
+Formatting and focused warnings-denied Clippy passed.
+
+The release affine BFGS benchmark smoke ran. The nonlinear resource atlas
+exercised four engines at eight dimensions from one through sixteen. Its
+old Boolean callback lost the failure reason. A directed example test checks
+the atlas outcome on convergence and on an unprojectable exact residual.
+The final sweep recorded 16 converged rows, and 16 `MaxIterations` rows for
+dogleg and BFGS under the 64-step allowance. These outcomes do not establish
+a speed comparison. Only this operation of the Hypersolve atlas was audited
+here. Thirty-one incoming whole-file reviews remain.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

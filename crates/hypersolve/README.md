@@ -242,12 +242,12 @@ Bareiss determinants, pseudo-quotient matrices,
 `DenseTensorPolynomial::sum_products` produce. The fused sum checks its final
 rational coefficients, so cancelling terms may pass a limit their separate
 products would exceed.
-A denied observation exhausts the responsible scope with `CoefficientGrowth`. The limit and
-observed bit count are compared as `u64`. On 32-bit targets the error fields saturate
-above `usize::MAX`. When both fields reach that ceiling the message reports
-that the observation exceeded a limit of at least 4,294,967,295 bits. See the
-[module contract](src/work_budget.rs) for the current coverage, cache behavior,
-and thread-local scope rules.
+A denial records the exact bit limit and observed bit length as `u64` on
+every target. Read `limit()` and `requested()` on the `CoefficientGrowth`
+receipt. For example, the diagnostic for an observation one bit above a
+limit of 2³² bits is `coefficient growth limit exceeded: 4294967297 bits against a limit of 4294967296`.
+The module documents the instrumented operations and thread-local
+scope rules. [Work-budget contract](src/work_budget.rs)
 
 ### Taylor model transformations
 
@@ -544,11 +544,16 @@ comparison.
 - `solve_damped_least_squares` runs the configured dense proposal engine and
   returns `SolveReport`.
 - `SolverConfig` selects the iteration limit, tolerances, damping, proposal
-  engine and optional dragged parameters. The solver tries the symbolic
+  engine and optional dragged parameters. Each numerical control must have
+  a binary64 projection. Exact modified-Newton seeds require certified
+  bounds, including exclusion of the other roots when choosing a quadratic
+  branch. The solver tries the symbolic
   Jacobian first and falls back to forward differences on evaluation failure.
   `SolverState` supplies the initial problem and configuration.
 - Dense linear, Levenberg–Marquardt, Powell hybrid/dogleg, BFGS, and SQP routes
-  are proposal generators. The solve report records engine precision in
+  are proposal generators. BFGS starts with the identity inverse Hessian and
+  updates it using the actual displacement after bounds and rounding. Its
+  damping option caps the direction length. The solve report records engine precision in
   `proposal_engine` and exact seed and substitution counts in `preprocessing`.
 - `audit_active_set`, `propose_active_set_update`,
   `regenerate_active_set_affine_candidate`,

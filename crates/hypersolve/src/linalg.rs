@@ -6,11 +6,13 @@
 //! follows the exact-geometric-computation separation: approximate numerical
 //! methods may be selected as adapters, but exact structure and combinatorial
 //! facts must not be silently replaced by primitive-float predicates.
-//! the exact-geometric-computation model.
 
+/// Reason the dense adapter could not return a usable numerical direction.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinearSolveError {
+    /// The pivot or dogleg interpolation failed the adapter’s numerical acceptance test.
     Singular,
+    /// Matrix dimensions and vector lengths do not describe the requested system.
     DimensionMismatch,
     /// An input coefficient, residual, or numerical option was NaN or infinite.
     NonFiniteInput,
@@ -75,12 +77,10 @@ pub struct LinearSolveReport {
     pub adapter: LinearAdapterKind,
     /// Whether the result crossed a lossy primitive-float boundary.
     pub lossy: bool,
-    /// Structural rank hint observed by the adapter.
-    ///
-    /// For the dense f64 adapter this is only a pivot count after damping and
-    /// must not be treated as an exact symbolic rank.
+    /// Solved system width. Normal steps pivot in the assembled numerical system.
+    /// The BFGS direction reports gradient length and performs no rank test.
     pub rank_hint: Option<usize>,
-    /// Damping added to the normal-equation diagonal.
+    /// Supplied diagonal damping, trust radius or step limit for the selected route.
     pub damping: f64,
     /// Number of successful elimination pivots.
     pub pivot_count: usize,
@@ -105,6 +105,7 @@ impl LinearSolveReport {
     }
 }
 
+/// Construct a numerical proposal direction and its adapter diagnostics.
 pub trait LinearBackend {
     /// Solve a damped normal system through an explicit f64 adapter.
     ///
@@ -121,9 +122,9 @@ pub trait LinearBackend {
 
     /// Solve one dense trust-region dogleg proposal step through `f64`.
     ///
-    /// This is a proposal adapter following Powell's dogleg trust-region
-    /// construction; see the Powell hybrid method, and standard nonlinear-optimization methods. The returned step is not a proof: exact candidate
-    /// replay must still certify any accepted coordinates.
+    /// Select a Gauss–Newton step inside the radius, or a point on the
+    /// steepest-descent and Gauss–Newton dogleg. Exact candidate replay
+    /// establishes feasibility separately.
     fn solve_dogleg(
         &self,
         jacobian: &[Vec<f64>],
@@ -133,9 +134,9 @@ pub trait LinearBackend {
 
     /// Compute one dense BFGS proposal direction through `f64`.
     ///
-    /// The inverse-Hessian approximation is supplied by the nonlinear solver
-    /// loop. This uses a quasi-Newton BFGS update, but remains only a lossy
-    /// candidate-generation route; exact replay still decides acceptance.
+    /// Multiply the supplied inverse-Hessian approximation by the negative
+    /// gradient and clip its norm to the step limit (floored at binary64
+    /// epsilon). The nonlinear solver owns the secant history and update.
     fn solve_bfgs_direction(
         &self,
         inverse_hessian: &[Vec<f64>],
@@ -144,6 +145,7 @@ pub trait LinearBackend {
     ) -> Result<(Vec<f64>, LinearSolveReport), LinearSolveError>;
 }
 
+/// Stateless binary64 implementation of the three dense proposal operations.
 #[derive(Clone, Debug, Default)]
 pub struct DenseLinearBackend;
 
@@ -297,6 +299,7 @@ impl LinearBackend for DenseLinearBackend {
     }
 }
 
+/// Validate caller-supplied scalars and entries after shape checks and before arithmetic.
 fn check_finite_input(
     matrix: &[Vec<f64>],
     vector: &[f64],
@@ -314,7 +317,8 @@ fn check_finite_input(
     Ok(())
 }
 
-fn finite_arithmetic(value: f64) -> Result<f64, LinearSolveError> {
+/// Reject a nonfinite intermediate produced by the dense proposal arithmetic.
+pub(crate) fn finite_arithmetic(value: f64) -> Result<f64, LinearSolveError> {
     if value.is_finite() {
         Ok(value)
     } else {
@@ -322,6 +326,7 @@ fn finite_arithmetic(value: f64) -> Result<f64, LinearSolveError> {
     }
 }
 
+/// Return the computed vector only if every component is finite.
 fn finite_vector(values: Vec<f64>) -> Result<Vec<f64>, LinearSolveError> {
     for &value in &values {
         finite_arithmetic(value)?;
@@ -329,6 +334,7 @@ fn finite_vector(values: Vec<f64>) -> Result<Vec<f64>, LinearSolveError> {
     Ok(values)
 }
 
+/// Accumulate JᵀJ and Jᵀr from aligned, equal-width rows in input order.
 fn normal_matrix_and_gradient(
     jacobian: &[Vec<f64>],
     residuals: &[f64],
@@ -347,6 +353,8 @@ fn normal_matrix_and_gradient(
     (normal, gradient)
 }
 
+/// Select the Gauss–Newton, scaled-gradient or interpolated dogleg direction within the
+/// numerical trust radius. Reject nonfinite intermediates and degenerate interpolation.
 fn dogleg_step(
     normal: &[Vec<f64>],
     gradient: &[f64],
@@ -398,37 +406,48 @@ fn dogleg_step(
     )
 }
 
-fn mat_vec(matrix: &[Vec<f64>], vector: &[f64]) -> Vec<f64> {
+/// Multiply a dense matrix by a vector in column order, using their shared prefix.
+pub(crate) fn mat_vec(matrix: &[Vec<f64>], vector: &[f64]) -> Vec<f64> {
     matrix
         .iter()
         .map(|row| row.iter().zip(vector).map(|(a, x)| a * x).sum())
         .collect()
 }
 
-fn dot(left: &[f64], right: &[f64]) -> f64 {
+/// Accumulate the binary64 dot product over the shared vector length.
+pub(crate) fn dot(left: &[f64], right: &[f64]) -> f64 {
     left.iter()
         .zip(right)
         .map(|(left, right)| left * right)
         .sum()
 }
 
+/// Use the square root of the sum of binary64 squares for the linear adapter’s checked
+/// norm. Squaring can overflow before the square root.
 fn norm2(vector: &[f64]) -> f64 {
     dot(vector, vector).sqrt()
 }
 
+/// Allocate a vector of the componentwise binary64 products with the scale.
 fn scaled(vector: &[f64], scale: f64) -> Vec<f64> {
     vector.iter().map(|value| value * scale).collect()
 }
 
+/// Elimination statistics for a successful dense solve.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct DensePivotDiagnostics {
+    /// Accepted pivots so far.
     pivot_count: usize,
+    /// Row exchanges performed to bring pivots to the diagonal.
     row_swaps: usize,
+    /// Smallest accepted absolute pivot, absent before the first pivot.
     min_abs_pivot: Option<f64>,
+    /// Largest accepted absolute pivot, absent before the first pivot.
     max_abs_pivot: Option<f64>,
 }
 
 impl DensePivotDiagnostics {
+    /// Count one accepted pivot, its row exchange and its pre-normalization magnitude.
     fn record_pivot(&mut self, abs_pivot: f64, swapped: bool) {
         self.pivot_count += 1;
         if swapped {
@@ -445,6 +464,8 @@ impl DensePivotDiagnostics {
     }
 }
 
+/// Solve a square system by Gauss–Jordan elimination with largest-magnitude column
+/// pivots. Reject pivots at or below binary64 epsilon and nonfinite arithmetic.
 fn solve_dense(
     mut matrix: Vec<Vec<f64>>,
     mut rhs: Vec<f64>,

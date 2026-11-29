@@ -591,8 +591,11 @@
     {
       "path": "crates/hypersolve/CHANGELOG.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "7b2a3bfd7e686ec5ec4a9809ef1813a5b33b9a7cdf419ba9a2c428e285bfad64"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "7b2a3bfd7e686ec5ec4a9809ef1813a5b33b9a7cdf419ba9a2c428e285bfad64",
+      "generated_scope": "Read the unreleased change history, feature additions, breaking replacements, historical cost entries and removed interfaces. Cross-checked named symbols and local links against the source, manifest, migration and performance records. Removed the superseded 32-bit lower-bound diagnostic and corrected vertical-component query wording. Verified the affected numerical proposal and full-width budget contracts with native and WASI regressions. Historical measurements were not rerun.",
+      "review_base_revision": "062af5b4b",
+      "reviewed_sha256": "9ffbe094b6473f1bfa69f223dd51e52909ae33b1a9f75152070384f27f00f31a"
     },
     {
       "path": "crates/hypersolve/Cargo.toml",
@@ -608,9 +611,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "4d65bfdb92b9ad298859bcd389ece1e47299f103c97e24c410919c50a1dab138",
-      "review_base_revision": "6f4057d93",
-      "reviewed_sha256": "756e352ab4b5c1d09d8f6a40b708c9a69785ec53b9baf072f6c34a0bc0c214ba",
-      "generated_scope": "Read the full guide. Checked local link targets, example entry points, feature declarations and direct prerequisites, proposal and certificate boundaries, bivariate vertical and repeated components, representation inventory and validation scripts. Moved program-family guidance into the API guide and linked the retained optimization record. Corrected the symbolic hinge orientation, dense residual projection failures, engine configuration and topology claims. Prior benchmark measurements are historical evidence."
+      "review_base_revision": "062af5b4b",
+      "reviewed_sha256": "e6fe07475f66f1b5953d5d3aa83735e328cd6062ea2e1b0ed938b6afbbd7dd3a",
+      "generated_scope": "Read the full guide. Checked local link targets, example entry points, feature declarations and direct prerequisites, proposal and certificate boundaries, bivariate vertical and repeated components, representation inventory and validation scripts. Moved program-family guidance into the API guide and linked the retained optimization record. Corrected the symbolic hinge orientation, dense residual projection failures, engine configuration and topology claims. Prior benchmark measurements are historical evidence. Checked the exact-width coefficient-growth receipt via its public constructor path and display on native and WASI. Updated numerical control, BFGS and quadratic seed guidance."
     },
     {
       "path": "crates/hypersolve/benches/support/benchmark_report.rs",

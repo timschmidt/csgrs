@@ -1,21 +1,12 @@
+//! Route selection, preprocessing evidence and termination of numerical proposals.
+
 use crate::eval::ResidualEvaluation;
 use crate::linalg::LinearSolveReport;
 
 /// Numerical proposal engine requested for candidate generation.
 ///
-/// These engines are not proof systems. They generate candidate coordinates
-/// that must be replayed through exact residual and predicate certificates
-/// before acceptance. The list follows the practical geometric-constraint
-/// solver families exposed by SolveSpace/PlaneGCS and MINPACK: damped
-/// least-squares/Levenberg-Marquardt, SolveSpace-style modified Newton least
-/// squares, Powell hybrid, dogleg, BFGS, and SQP.
-/// the exact-geometric-computation boundary still applies: numerical
-/// engines propose, exact/certified replay decides.
-///
-/// for the exact/approximate boundary; the Levenberg damped least-squares method, and
-/// the Levenberg-Marquardt method, for the damped least-squares proposal family; and
-/// the Powell hybrid method, for dogleg-style
-/// trust-region proposals, BFGS quasi-Newton updates, and equality-SQP.
+/// Use the selected family to generate trial coordinates. Candidate certification
+/// independently checks their exact constraint and domain claims.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProposalEngineKind {
     /// Current dense damped least-squares implementation.
@@ -84,7 +75,7 @@ pub enum ProposalEnginePrecision {
 pub struct ProposalEngineReport {
     /// Engine requested by the caller.
     pub requested: ProposalEngineKind,
-    /// Engine actually used, if any.
+    /// Engine selected for this attempt. Configuration or evaluation can fail before the first step.
     pub used: Option<ProposalEngineKind>,
     /// Precision boundary for the selected route.
     pub precision: ProposalEnginePrecision,
@@ -163,23 +154,33 @@ impl ProposalPreprocessingReport {
     }
 }
 
+/// Event that ended a proposal attempt, including numerical stops and typed failures.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConvergenceReason {
+    /// The norm of the projected weighted residual vector met the residual tolerance.
     Converged,
+    /// A computed direction met the step tolerance before the solver applied it.
     StepTooSmall,
+    /// The configured iteration count was reached.
     MaxIterations,
+    /// The dense system had incompatible dimensions or failed a numerical singularity test.
     LinearSolveFailed,
     /// The linear proposal adapter rejected a NaN or infinite input.
     NonFiniteLinearInput,
     /// Finite linear-adapter inputs produced non-finite arithmetic.
     NonFiniteLinearArithmetic,
+    /// Expression replay, a required projection or bound handling failed.
     EvaluationFailed,
+    /// The selected engine has no implementation.
     UnsupportedProposalEngine,
 }
 
+/// Last evaluation and numerical diagnostics available when proposal iteration ended.
 #[derive(Clone, Debug)]
 pub struct SolveReport {
+    /// Numerical stopping condition or failure.
     pub reason: ConvergenceReason,
+    /// Index of the stopping iteration, or the configured limit on exhaustion.
     pub iterations: usize,
     /// Proposal engine selected for candidate generation.
     ///
@@ -190,14 +191,10 @@ pub struct SolveReport {
     /// Accepted coordinates still require exact candidate certification; see
     /// the exact-geometric-computation model.
     pub proposal_engine: ProposalEngineReport,
+    /// Last completed active-constraint replay, in declaration order. Drag rows are proposal-only.
     pub residuals: Vec<ResidualEvaluation>,
-    /// Linear-solver adapter reports collected during iteration.
-    ///
-    /// These reports are deliberately surfaced at the solver boundary so lossy
-    /// dense f64 iteration remains visible to callers. They are diagnostics for
-    /// selected numerical adapters, not exact certificates for residual
-    /// feasibility or symbolic rank. This matches the exact separation between
-    /// exact object facts and approximate numerical stages; see the exact-geometric-computation model.
+    /// One diagnostic per direction successfully computed, including a
+    /// direction subsequently rejected during coordinate update.
     pub linear_reports: Vec<LinearSolveReport>,
     /// Exact proposal preprocessing found before lossy iteration.
     ///

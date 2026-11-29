@@ -89,3 +89,15 @@ fn feature_guide_matches_the_manifest() {
     }
     assert_eq!(documented, declared);
 }
+
+/// Check the guide's above-word-size receipt against a real denial on the current target.
+#[test]
+fn coefficient_growth_example_keeps_both_counts() {
+    use hypersolve::work_budget::{observe_coefficient_bits, with_coefficient_bit_limit};
+    let limit = 1_u64 << 32;
+    let denial = with_coefficient_bit_limit(limit, || observe_coefficient_bits(limit + 1))
+        .result
+        .unwrap_err();
+    assert_eq!((denial.limit(), denial.requested()), (limit, limit + 1));
+    assert!(README.contains(&format!("`{denial}`")));
+}

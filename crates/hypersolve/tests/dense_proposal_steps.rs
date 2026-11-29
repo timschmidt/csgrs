@@ -1,0 +1,287 @@
+//! Public solver regressions for coupled quasi-Newton directions and numerical stopping tests.
+
+use hyperreal::Real;
+use hypersolve::{
+    Constraint, ConvergenceReason, Expr, Problem, ProposalEngineKind, SolverConfig, SolverState,
+    SymbolId, solve_damped_least_squares,
+};
+
+/// A coupled affine objective distinguishes inverse BFGS from inverse DFP.
+/// At the origin the gradient is (-1, 0). The first unit step gives y = (1, 1).
+/// The inverse BFGS matrix `[[2, -1], [-1, 1]]` applied to the negative
+/// gradient gives the step (1, -1), reaching the unique zero (2, -1).
+#[test]
+fn bfgs_takes_the_coupled_second_step() {
+    let mut problem = Problem::default();
+    problem.add_variable("x", Real::zero());
+    problem.add_variable("y", Real::zero());
+    let x = Expr::symbol(SymbolId(0), "x");
+    let y = Expr::symbol(SymbolId(1), "y");
+    problem.add_constraint(Constraint::equality("x+y-1", x + y.clone() - Expr::int(1)));
+    problem.add_constraint(Constraint::equality("y+1", y + Expr::int(1)));
+    let report = solve_damped_least_squares(SolverState {
+        problem,
+        config: SolverConfig {
+            proposal_engine: ProposalEngineKind::Bfgs,
+            damping: Real::from(4),
+            max_iterations: 3,
+            residual_tolerance: Real::zero(),
+            step_tolerance: Real::zero(),
+            ..Default::default()
+        },
+    });
+    assert_eq!(report.reason, ConvergenceReason::Converged);
+    assert_eq!(report.iterations, 2);
+    assert_eq!(report.linear_reports.len(), 2);
+    assert_eq!(report.residuals.len(), 2);
+    assert!(report.residuals.iter().all(|row| row.value == Real::zero()));
+}
+
+/// The Euclidean length of a one-coordinate residual or step is its magnitude
+/// even when its square exceeds binary64 range or rounds to zero.
+#[test]
+fn stopping_tests_handle_squares_outside_binary64_range() {
+    for (exponent, expected_iterations) in [(-600, 1), (600, 0)] {
+        let magnitude = Real::from(2).powi_i64(exponent).unwrap();
+        let mut problem = Problem::default();
+        problem.add_variable("x", Real::zero());
+        problem.add_constraint(Constraint::equality(
+            "displacement",
+            Expr::symbol(SymbolId(0), "x") - Expr::real(magnitude.clone()),
+        ));
+        let tolerance = if expected_iterations == 0 {
+            magnitude.clone()
+        } else {
+            Real::zero()
+        };
+        let report = solve_damped_least_squares(SolverState {
+            problem,
+            config: SolverConfig {
+                damping: Real::zero(),
+                step_tolerance: Real::zero(),
+                residual_tolerance: tolerance,
+                ..Default::default()
+            },
+        });
+        assert_eq!(report.reason, ConvergenceReason::Converged);
+        assert_eq!(report.iterations, expected_iterations);
+        assert_eq!(report.linear_reports.len(), expected_iterations);
+        assert_eq!(
+            report.residuals[0].value,
+            if expected_iterations == 0 {
+                -magnitude
+            } else {
+                Real::zero()
+            }
+        );
+    }
+}
+
+/// A missing binary64 configuration value fails explicitly for each numerical control.
+#[test]
+fn unprojectable_configuration_is_reported() {
+    let huge = Real::from(2).powi_i64(1024).unwrap();
+    for config in [
+        SolverConfig {
+            damping: huge.clone(),
+            ..Default::default()
+        },
+        SolverConfig {
+            step_tolerance: huge.clone(),
+            ..Default::default()
+        },
+        SolverConfig {
+            residual_tolerance: huge,
+            ..Default::default()
+        },
+    ] {
+        let report = solve_damped_least_squares(SolverState {
+            problem: Problem::default(),
+            config,
+        });
+        assert_eq!(report.reason, ConvergenceReason::EvaluationFailed);
+        assert_eq!(report.iterations, 0);
+        assert!(report.linear_reports.is_empty());
+    }
+}
+
+/// A bounded dense step cannot ignore an unrepresentable required lower bound or
+/// replace an unrepresentable starting coordinate by zero.
+#[test]
+fn projected_update_fails_without_losing_the_last_evaluated_rows() {
+    let huge = Real::from(2).powi_i64(1024).unwrap();
+    for bounded in [true, false] {
+        let mut problem = Problem::default();
+        let start = if bounded { Real::zero() } else { huge.clone() };
+        problem.add_variable("x", start.clone());
+        if bounded {
+            problem.variables[0].lower = Some(huge.clone());
+        }
+        let x = Expr::symbol(SymbolId(0), "x");
+        problem.add_constraint(Constraint::equality(
+            "x-start-1",
+            x - Expr::real(start) - Expr::int(1),
+        ));
+        let report = solve_damped_least_squares(SolverState {
+            problem,
+            config: SolverConfig {
+                damping: Real::zero(),
+                ..Default::default()
+            },
+        });
+        assert_eq!(report.reason, ConvergenceReason::EvaluationFailed);
+        assert_eq!(report.residuals[0].value, Real::from(-1));
+        assert_eq!(report.linear_reports.len(), 1);
+    }
+}
+
+/// A terminal approximation of equality at a bound cannot authorize an exact
+/// affine seed or prove that exactly one of two quadratic roots is admissible.
+#[test]
+fn exact_preprocessing_requires_decided_bound_membership() {
+    let t = Real::e();
+    let zero = (Real::from(2) * &t).sin() - Real::from(2) * t.clone().sin() * t.cos();
+    for (quadratic, lower_bound) in [(false, false), (true, false), (true, true)] {
+        let mut problem = Problem::default();
+        problem.add_variable("x", Real::one());
+        if lower_bound {
+            problem.variables[0].lower = Some(zero.clone());
+        } else {
+            problem.variables[0].upper = Some(zero.clone());
+        }
+        let x = Expr::symbol(SymbolId(0), "x");
+        let row = if quadratic {
+            x.clone() * (x - Expr::int(1))
+        } else {
+            x
+        };
+        problem.add_constraint(Constraint::equality("seed", row));
+        let report = solve_damped_least_squares(SolverState {
+            problem,
+            config: SolverConfig {
+                max_iterations: 0,
+                proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+                ..Default::default()
+            },
+        });
+        assert_eq!(report.preprocessing.affine_seed_assignments, 0);
+        assert_eq!(report.preprocessing.quadratic_seed_assignments, 0);
+        assert_eq!(
+            report.preprocessing.rejected_quadratic_seed_assignments,
+            usize::from(quadratic)
+        );
+        assert_eq!(
+            report.preprocessing.rejected_affine_seed_assignments,
+            usize::from(!quadratic)
+        );
+    }
+}
+
+/// A huge bound that cannot constrain the proposed step and an untouched
+/// unprojectable coordinate must still allow the active component to move.
+#[test]
+fn nonbinding_bounds_and_unchanged_variables_preserve_the_step() {
+    let huge = Real::from(2).powi_i64(1024).unwrap();
+    for fixed in [false, true] {
+        let mut problem = Problem::default();
+        problem.add_variable("x", Real::zero());
+        problem.variables[0].lower = Some(-huge.clone());
+        problem.variables[0].upper = Some(huge.clone());
+        problem.add_variable("unchanged", huge.clone());
+        problem.variables[1].fixed = fixed;
+        problem.variables[1].lower = Some(huge.clone());
+        let x = Expr::symbol(SymbolId(0), "x");
+        let unused = Expr::symbol(SymbolId(1), "unchanged");
+        problem.add_constraint(Constraint::equality("x-1", x - Expr::int(1)));
+        problem.add_constraint(Constraint::equality(
+            "unchanged-start",
+            unused - Expr::real(huge.clone()),
+        ));
+        let report = solve_damped_least_squares(SolverState {
+            problem,
+            config: SolverConfig {
+                proposal_engine: ProposalEngineKind::Bfgs,
+                damping: Real::from(4),
+                ..Default::default()
+            },
+        });
+        assert_eq!(report.reason, ConvergenceReason::Converged);
+        assert_eq!(report.iterations, 1);
+        assert!(report.residuals.iter().all(|row| row.value == Real::zero()));
+    }
+}
+
+/// Finite coordinates and finite steps may overflow while being added.
+/// Report the arithmetic failure with the last replayed exact residual.
+#[test]
+fn nonfinite_coordinate_sum_stops_the_proposal() {
+    let large = Real::from(2).powi_i64(1023).unwrap();
+    let mut problem = Problem::default();
+    problem.add_variable("x", large.clone());
+    let x = Expr::symbol(SymbolId(0), "x");
+    problem.add_constraint(Constraint::equality(
+        "x-2*start",
+        x - Expr::real(large.clone()) - Expr::real(large.clone()),
+    ));
+    let report = solve_damped_least_squares(SolverState {
+        problem,
+        config: SolverConfig {
+            damping: Real::zero(),
+            ..Default::default()
+        },
+    });
+    assert_eq!(report.reason, ConvergenceReason::NonFiniteLinearArithmetic);
+    assert_eq!(report.residuals[0].value, -large);
+    assert_eq!(report.linear_reports.len(), 1);
+}
+
+/// The drag residual is w*(x-target). Distinct exact integers above 2^53 can
+/// have the same binary64 projection even though their displacement is one.
+#[test]
+fn drag_evaluates_the_difference_before_projecting() {
+    let start = Real::from(2).powi_i64(60).unwrap();
+    let mut problem = Problem::default();
+    let variable = problem.add_variable("x", start.clone());
+    let report = solve_damped_least_squares(SolverState {
+        problem,
+        config: SolverConfig {
+            proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+            max_iterations: 1,
+            damping: Real::zero(),
+            dragged_parameters: vec![hypersolve::DraggedParameterWeight {
+                variable,
+                target: start + Real::one(),
+                weight: Real::one(),
+            }],
+            ..Default::default()
+        },
+    });
+    assert_eq!(report.preprocessing.dragged_parameter_weights, 1);
+    assert_eq!(report.reason, ConvergenceReason::MaxIterations);
+    assert_eq!(report.linear_reports.len(), 1);
+    assert!(report.residuals.is_empty());
+}
+
+/// A valid drag whose weighted residual exceeds binary64 cannot disappear
+/// from the convergence test even when all hard constraint rows vanish.
+#[test]
+fn overflowing_drag_row_stops_before_the_linear_step() {
+    let mut problem = Problem::default();
+    let variable = problem.add_variable("x", Real::zero());
+    problem.add_constraint(Constraint::equality("zero", Expr::int(0)));
+    let report = solve_damped_least_squares(SolverState {
+        problem,
+        config: SolverConfig {
+            proposal_engine: ProposalEngineKind::ModifiedNewtonLeastSquares,
+            dragged_parameters: vec![hypersolve::DraggedParameterWeight {
+                variable,
+                target: Real::from(2).powi_i64(1023).unwrap(),
+                weight: Real::from(2),
+            }],
+            ..Default::default()
+        },
+    });
+    assert_eq!(report.reason, ConvergenceReason::EvaluationFailed);
+    assert_eq!(report.residuals.len(), 1);
+    assert!(report.linear_reports.is_empty());
+}

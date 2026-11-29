@@ -136,10 +136,6 @@
   rootless box, report uniqueness for dependent rows, or accept a root that
   fails an original equation. Such cases now return their unresolved status.
 
-- Report a lower bound when both coefficient-growth counts reach the 32-bit
-  reporting ceiling. The diagnostic now preserves the strict inequality
-  between the observed bit length and its limit.
-
 - Require certified comparisons when classifying a univariate quadratic
   Krawczyk row. An unresolved containment or contraction comparison can now
   return `Undecided` under `APPROXIMATE_512`.
@@ -282,8 +278,8 @@
 
 - Admit empty topology for first-coordinate-only rational polynomials whose
   complete closed-domain projection has no source roots. Retain original
-  equations and degree/work controls; actual vertical components keep their
-  typed outcome. Empty fiber queries and native consumers remain exact.
+  equations and degree/work controls; whole vertical components retain their
+  interval records and make a finite-fiber query return `VerticalComponent`. Empty fiber queries and native consumers remain exact.
 
 - Normalize invertible native rational quotients and selected-field denominators
   with verified modular or Bezout inverses, retaining nonunit local quotients.
@@ -478,6 +474,18 @@
   chamfered bevel stroke round trip takes about 15 s instead of about 60 s.
 
 ### Fixed
+
+- Use the inverse BFGS update for the named numerical route. Earlier builds
+  used DFP, which agrees with BFGS on scalar problems but can propose a
+  different second step on coupled affine rows.
+- Preserve active row positions and the sign of violated strict inequalities
+  in dense proposals. Stopping comparisons now handle residuals and steps
+  whose squared lengths overflow or underflow. Unavailable required dense
+  controls and coordinate projections return `EvaluationFailed`. Drag rows
+  now form the weighted displacement before binary64 projection, so distinct
+  targets with the same rounded coordinate can still drive a step.
+- Require certified comparisons for exact modified-Newton seed bounds. A
+  quadratic seed requires proof that exactly one root meets both bounds.
 
 - `certify_multivariate_quadratic_krawczyk_box` no longer scales its
   contraction bound by the variable radii. The old bound could report
