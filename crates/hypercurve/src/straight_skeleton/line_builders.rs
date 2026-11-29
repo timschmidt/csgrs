@@ -1,11 +1,17 @@
 //! General and convex line straight-skeleton builders.
 //!
 //! These builders advance every line support at unit speed and process
-//! certified edge, split and vertex-cluster events in exact time order; the
-//! shape-preserving curve machinery remains in the parent module.
+//! edge collapses, reflex splits and vertex contacts in the time order established
+//! by the caller's predicate policy. The caller supplies a validated oriented ring
+//! and matching indexed supports. Intermediate cycles and graph nodes are local
+//! to the build. An unresolved required decision can return a blocker before
+//! publication. Repeated candidate searches and exact scalar growth have no
+//! separate total-work or memory bound here.
 
 use super::*;
 
+/// Progress on a blocked build, in order: stage, reason, event-time count and count of times with
+/// multiple candidates.
 pub(super) type SkeletonBuildBlock = (
     StraightSkeletonStage2,
     StraightSkeletonBlocker2,
@@ -13,41 +19,66 @@ pub(super) type SkeletonBuildBlock = (
     usize,
 );
 
+/// One live cyclic boundary. Position i names an outgoing edge and the start node of its incoming
+/// vertex trajectory.
 #[derive(Clone, Debug)]
 pub(super) struct ActiveWavefrontCycle2 {
+    /// Original support indices in current boundary traversal order.
     source_edges: Vec<usize>,
+    /// Graph node at which the vertex preceding each edge began its current path.
     vertex_start_nodes: Vec<usize>,
 }
 
+/// Future contact of a reflex vertex with the strict interior of a nonincident edge in the same
+/// live cycle.
 #[derive(Clone, Debug)]
 pub(super) struct SplitCandidate2 {
+    /// Cycle index before applying this group of simultaneous events.
     cycle: usize,
+    /// Position of the reflex vertex, indexed by its outgoing edge.
     vertex: usize,
+    /// Position of the nonincident edge hit by this vertex.
     target_edge: usize,
+    /// Absolute wavefront time of the contact.
     time: Real,
+    /// Position of the reflex trajectory at the contact time.
     point: Point2,
 }
 
+/// Collision of two nonadjacent reflex vertices at a common future point and time.
 #[derive(Clone, Debug)]
 pub(super) struct VertexCandidate2 {
+    /// Cycle containing both vertices when the collision was found.
     cycle: usize,
+    /// Position of the first reflex vertex in cyclic order.
     first_vertex: usize,
+    /// Position of the second reflex vertex in cyclic order.
     second_vertex: usize,
+    /// Absolute time at which both affine paths agree.
     time: Real,
+    /// Evaluated collision point on the first path.
     point: Point2,
 }
 
+/// Candidate in the current scan. Positions refer to the cycles as they existed before applying
+/// the first transition at this time.
 #[derive(Clone, Debug)]
 pub(super) enum GeneralLineEvent2 {
+    /// Two adjacent wavefront vertices meet as their common edge disappears.
     Edge {
+        /// Cycle index at scheduling time.
         cycle: usize,
+        /// Position of the collapsing edge and its collision point and time.
         candidate: EdgeEventCandidate2,
     },
+    /// A reflex vertex reaches the interior of a moving edge.
     Split(SplitCandidate2),
+    /// Two nonadjacent reflex trajectories meet.
     Vertex(VertexCandidate2),
 }
 
 impl GeneralLineEvent2 {
+    /// Borrow the absolute collision time used to compare these event families.
     fn time(&self) -> &Real {
         match self {
             Self::Edge { candidate, .. } => &candidate.time,
@@ -57,6 +88,8 @@ impl GeneralLineEvent2 {
     }
 }
 
+/// Keep only candidates at the earliest time seen so far. An earlier event replaces the group and
+/// a tie is appended. Unordered times block scheduling.
 pub(super) fn retain_earliest_general_line_event(
     minimum_time: &mut Option<Real>,
     events: &mut Vec<GeneralLineEvent2>,
@@ -83,7 +116,10 @@ pub(super) fn retain_earliest_general_line_event(
     Ok(())
 }
 
+/// Count materialized source and generated-support split events, including those nested inside
+/// graph-node clusters.
 pub(super) fn skeleton_split_event_count(skeleton: &StraightSkeleton2) -> usize {
+    /// Count the matching transitions recursively inside one node.
     fn count(kind: &StraightSkeletonNodeKind2) -> usize {
         match kind {
             StraightSkeletonNodeKind2::SplitEvent { .. }
@@ -95,7 +131,9 @@ pub(super) fn skeleton_split_event_count(skeleton: &StraightSkeleton2) -> usize 
     skeleton.nodes.iter().map(|node| count(&node.kind)).sum()
 }
 
+/// Count materialized vertex events, descending into clusters that share a graph node.
 pub(super) fn skeleton_vertex_event_count(skeleton: &StraightSkeleton2) -> usize {
+    /// Count the matching transitions recursively inside one node.
     fn count(kind: &StraightSkeletonNodeKind2) -> usize {
         match kind {
             StraightSkeletonNodeKind2::VertexEvent { .. } => 1,
@@ -106,6 +144,10 @@ pub(super) fn skeleton_vertex_event_count(skeleton: &StraightSkeleton2) -> usize
     skeleton.nodes.iter().map(|node| count(&node.kind)).sum()
 }
 
+/// Build the inward skeleton of an oriented line ring with reflex vertices. Scan every active
+/// cycle for edge, split and vertex contacts, process the earliest simultaneous group, and carry
+/// surviving cycles forward. Return a graph and event counts on completion, a stage and blocker
+/// when topology or order cannot proceed, or an outer scalar construction error.
 pub(super) fn build_general_line_straight_skeleton(
     supports: &[MovingSupport2],
     source_lines: &[&crate::LineSeg2],
@@ -439,6 +481,8 @@ pub(super) fn build_general_line_straight_skeleton(
     )))
 }
 
+/// Check cycles touched by a split or vertex contact after hypothetically removing edges that
+/// collapse at the same time. All such cycles must be terminal to take the collapse-only route.
 pub(super) fn topological_event_cycles_are_terminal_after_edge_collapses(
     cycles: &[ActiveWavefrontCycle2],
     events: &[GeneralLineEvent2],
@@ -479,6 +523,10 @@ pub(super) fn topological_event_cycles_are_terminal_after_edge_collapses(
     Some(true)
 }
 
+/// Test whether every surviving support has an opposing coincident partner at this time. Zero or
+/// one survivor is terminal. The matching is by live support occurrence.
+/// Return false once a support has no possible partner. Return None when the
+/// remaining possibilities depend on an unresolved predicate.
 pub(super) fn terminal_support_set(
     source_edges: &[usize],
     supports: &[MovingSupport2],
@@ -488,28 +536,50 @@ pub(super) fn terminal_support_set(
     if source_edges.len() <= 1 {
         return Some(true);
     }
+    let mut terminal = Some(true);
     for (index, source_edge) in source_edges.iter().copied().enumerate() {
-        let paired =
-            source_edges
-                .iter()
-                .copied()
-                .enumerate()
-                .any(|(other_index, other_source_edge)| {
-                    index != other_index
-                        && supports_are_opposed_and_coincident(
-                            &supports[source_edge],
-                            &supports[other_source_edge],
-                            time,
-                            policy,
-                        ) == Some(true)
-                });
-        if !paired {
-            return Some(false);
+        let mut paired = Some(false);
+        for (other_index, other_edge) in source_edges.iter().copied().enumerate() {
+            if other_index == index {
+                continue;
+            }
+            match supports_are_opposed_and_coincident(
+                &supports[source_edge],
+                &supports[other_edge],
+                time,
+                policy,
+            ) {
+                Some(true) => {
+                    paired = Some(true);
+                    break;
+                }
+                None => paired = None,
+                Some(false) => {}
+            }
+        }
+        match paired {
+            Some(false) => return Some(false),
+            None => terminal = None,
+            Some(true) => {}
         }
     }
-    Some(true)
+    terminal
 }
 
+/// Test three signed line-equation residuals together. One nonzero coefficient
+/// disproves coincidence even if another sign is unresolved.
+fn coincident_line_coefficients(signs: [Option<RealSign>; 3]) -> Option<bool> {
+    if signs.iter().flatten().any(|sign| *sign != RealSign::Zero) {
+        Some(false)
+    } else if signs.contains(&None) {
+        None
+    } else {
+        Some(true)
+    }
+}
+
+/// Compare unit normals and translated offsets. Opposite normals give the same line when c₁ + c₂ +
+/// 2t = 0. The sign queries use the active policy.
 pub(super) fn supports_are_opposed_and_coincident(
     first: &MovingSupport2,
     second: &MovingSupport2,
@@ -519,37 +589,49 @@ pub(super) fn supports_are_opposed_and_coincident(
     let normal_x_sum = &first.normal_x + &second.normal_x;
     let normal_y_sum = &first.normal_y + &second.normal_y;
     let moved_constant_sum = &first.constant + &second.constant + &(time.clone() + time);
-    match (
+    coincident_line_coefficients([
         real_sign(&normal_x_sum, policy),
         real_sign(&normal_y_sum, policy),
         real_sign(&moved_constant_sum, policy),
-    ) {
-        (Some(RealSign::Zero), Some(RealSign::Zero), Some(RealSign::Zero)) => Some(true),
-        (Some(_), Some(_), Some(_)) => Some(false),
-        _ => None,
-    }
+    ])
 }
 
+/// Split identified by original support indices so it can be relocated after another transition
+/// renumbers cycles.
 #[derive(Clone, Debug)]
 pub(super) struct StableSplitCandidate2 {
+    /// Original incoming support of the reflex vertex.
     left_source_edge: usize,
+    /// Original outgoing support of the reflex vertex.
     right_source_edge: usize,
+    /// Original support of the contacted edge.
     hit_source_edge: usize,
+    /// Absolute event time retained across relocation.
     time: Real,
+    /// Contact point retained across relocation.
     point: Point2,
 }
 
+/// Collapsing source support and its space-time point, used to find its live occurrence after
+/// splits.
 #[derive(Clone, Debug)]
 pub(super) struct StableEdgeEvent2 {
+    /// Original support whose edge collapses.
     source_edge: usize,
+    /// Time used to evaluate the relocated endpoints.
     time: Real,
+    /// Common position sought for both relocated endpoints.
     point: Point2,
 }
 
+/// Ordered incident source pairs collected at a common space-time vertex event before relocation.
 #[derive(Clone, Debug)]
 pub(super) struct StableVertexCluster2 {
+    /// Incoming and outgoing source supports of the colliding vertices.
     source_pairs: Vec<(usize, usize)>,
+    /// Shared absolute collision time.
     time: Real,
+    /// Position used to group contacts at this time.
     point: Point2,
 }
 
@@ -726,6 +808,8 @@ pub(super) fn apply_independent_simultaneous_events(
     )
 }
 
+/// Find the unique current reflex support pair and nonincident target matching the saved source
+/// indices. Absence or ambiguity prevents relocation.
 pub(super) fn relocate_split_candidate(
     cycles: &[ActiveWavefrontCycle2],
     stable: &StableSplitCandidate2,
@@ -766,14 +850,21 @@ pub(super) fn relocate_split_candidate(
     found
 }
 
+/// A stable cluster relocated to positions in one current wavefront cycle.
 #[derive(Clone, Debug)]
 pub(super) struct VertexClusterCandidate2 {
+    /// Current cycle containing the cluster.
     cycle: usize,
+    /// Positions of the colliding vertices before this cluster is applied.
     vertices: Vec<usize>,
+    /// Absolute time of the retained event.
     time: Real,
+    /// Common space-time node position.
     point: Point2,
 }
 
+/// Find one current cycle whose matching incident-pair positions cover the saved cluster by count.
+/// A missing or ambiguous cycle prevents relocation.
 pub(super) fn relocate_vertex_cluster(
     cycles: &[ActiveWavefrontCycle2],
     stable: &StableVertexCluster2,
@@ -807,6 +898,8 @@ pub(super) fn relocate_vertex_cluster(
     found
 }
 
+/// Classify the source edge turn against contour orientation. A collinear turn is nonreflex; an
+/// unresolved determinant has no classification.
 pub(super) fn active_vertex_is_reflex(
     cycle: &ActiveWavefrontCycle2,
     source_lines: &[&crate::LineSeg2],
@@ -823,6 +916,10 @@ pub(super) fn active_vertex_is_reflex(
     real_sign(&turn, policy).map(|sign| sign != RealSign::Zero && sign != orientation)
 }
 
+/// Intersect the vertex trajectory with the target moving line and require a strictly later time
+/// and a projection strictly between the moving edge endpoints. Coincident, absent or out-of-range
+/// contact produces no isolated split. Uncertain order or incidence and scalar errors remain
+/// distinct.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn general_split_candidate(
     supports: &[MovingSupport2],
@@ -891,6 +988,9 @@ pub(super) fn general_split_candidate(
     }
 }
 
+/// Solve one coordinate for the meeting time, falling back to the second for coincident first
+/// coordinates. Require both residuals to vanish and a strictly future time. Entirely coincident
+/// paths have no isolated collision candidate.
 pub(super) fn vertex_collision_candidate(
     supports: &[MovingSupport2],
     cycle: &ActiveWavefrontCycle2,
@@ -954,6 +1054,8 @@ pub(super) fn vertex_collision_candidate(
     }
 }
 
+/// Evaluate the intersection of the preceding and current supports at absolute time. Parallel
+/// supports, unresolved orientation and failed division propagate from trajectory construction.
 pub(super) fn active_vertex_point(
     supports: &[MovingSupport2],
     cycle: &ActiveWavefrontCycle2,
@@ -970,6 +1072,9 @@ pub(super) fn active_vertex_point(
     )
 }
 
+/// Join the colliding vertex paths at one event node and split the parent into cyclic pieces
+/// between consecutive hits. Merge codirected supports and finish two-support pieces with a
+/// terminal ridge when their opposition and coincidence are established.
 pub(super) fn apply_general_vertex_cluster(
     cycles: &mut Vec<ActiveWavefrontCycle2>,
     nodes: &mut Vec<StraightSkeletonNode2>,
@@ -1037,14 +1142,15 @@ pub(super) fn apply_general_vertex_cluster(
         match output.source_edges.len() {
             0 | 1 => {}
             2 => {
-                if supports_are_opposed_and_coincident(
+                match supports_are_opposed_and_coincident(
                     &supports[output.source_edges[0]],
                     &supports[output.source_edges[1]],
                     &candidate.time,
                     policy,
-                ) != Some(true)
-                {
-                    return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
+                ) {
+                    Some(true) => {}
+                    Some(false) => return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology)),
+                    None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
                 }
                 add_arc(
                     arcs,
@@ -1059,6 +1165,9 @@ pub(super) fn apply_general_vertex_cluster(
     Ok(Ok(()))
 }
 
+/// Repeatedly drop the outgoing edge and its start node at adjacent identical oriented lines.
+/// Return whether any seam was removed, or None when a relation is unresolved. The builder owns
+/// any partially updated cycle.
 pub(super) fn merge_codirected_coincident_edges(
     cycle: &mut ActiveWavefrontCycle2,
     supports: &[MovingSupport2],
@@ -1096,6 +1205,8 @@ pub(super) fn merge_codirected_coincident_edges(
     }
 }
 
+/// Check equality of the two inward unit normals and of the constants at time zero. With unit-
+/// speed motion this equality persists at later times.
 pub(super) fn supports_are_codirected_and_coincident(
     first: &MovingSupport2,
     second: &MovingSupport2,
@@ -1104,17 +1215,15 @@ pub(super) fn supports_are_codirected_and_coincident(
     let normal_x_difference = &first.normal_x - &second.normal_x;
     let normal_y_difference = &first.normal_y - &second.normal_y;
     let constant_difference = &first.constant - &second.constant;
-    match (
+    coincident_line_coefficients([
         real_sign(&normal_x_difference, policy),
         real_sign(&normal_y_difference, policy),
         real_sign(&constant_difference, policy),
-    ) {
-        (Some(RealSign::Zero), Some(RealSign::Zero), Some(RealSign::Zero)) => Some(true),
-        (Some(_), Some(_), Some(_)) => Some(false),
-        _ => None,
-    }
+    ])
 }
 
+/// Connect the reflex trajectory to a new split node. Both child cycles retain the hit support and
+/// start their new vertex there. A child with fewer than three edges blocks this split.
 pub(super) fn apply_general_split_event(
     cycles: &mut Vec<ActiveWavefrontCycle2>,
     nodes: &mut Vec<StraightSkeletonNode2>,
@@ -1159,6 +1268,8 @@ pub(super) fn apply_general_split_event(
     Ok(())
 }
 
+/// List both endpoints and all forward positions from start to end, wrapping modulo count. Both
+/// indices must be valid positions of a nonempty cycle.
 pub(super) fn cyclic_index_range(start: usize, end: usize, count: usize) -> Vec<usize> {
     let mut result = vec![start];
     let mut index = start;
@@ -1169,6 +1280,8 @@ pub(super) fn cyclic_index_range(start: usize, end: usize, count: usize) -> Vec<
     result
 }
 
+/// Copy a nonempty cyclic subsequence of support indices. Replace the first vertex start with the
+/// split node and preserve the other starts.
 pub(super) fn split_active_cycle(
     source: &ActiveWavefrontCycle2,
     indices: &[usize],
@@ -1220,6 +1333,9 @@ fn merge_collapsed_edge(nodes: &mut [StraightSkeletonNode2], node: usize, collap
     }
 }
 
+/// Apply edge-only groups in descending cycle index order. Adjacent collapses share a node.
+/// Surviving vertices inherit the old or bridged start nodes; two endpoints of a terminal segment
+/// are joined by a ridge.
 pub(super) fn apply_general_edge_events(
     cycles: &mut Vec<ActiveWavefrontCycle2>,
     nodes: &mut Vec<StraightSkeletonNode2>,
@@ -1337,6 +1453,8 @@ pub(super) fn apply_general_edge_events(
     Ok(Ok(()))
 }
 
+/// Remove completed terminal components in reverse index order. Leave nonterminal cycles live and
+/// return the first failure to the owning build.
 pub(super) fn finish_terminal_cycles(
     cycles: &mut Vec<ActiveWavefrontCycle2>,
     nodes: &mut Vec<StraightSkeletonNode2>,
@@ -1579,6 +1697,9 @@ pub(super) fn finish_terminal_parallel_cycle(
     Ok(Ok(true))
 }
 
+/// Advance a validated convex line ring by successive edge collapses. Group equal event times,
+/// identify adjacent runs by original support order, and propagate start nodes for surviving
+/// pairs. Scalar failures and blocked scheduling return before graph publication.
 pub(super) fn build_convex_straight_skeleton(
     supports: &[MovingSupport2],
     source_lines: &[&crate::LineSeg2],
@@ -1817,6 +1938,8 @@ pub(super) fn build_convex_straight_skeleton(
     )))
 }
 
+/// Solve the two equations n·p = c + t for the affine position of a wavefront vertex. Parallel
+/// unit normals give a typed blocker and an undecided determinant blocks the relation.
 pub(super) fn vertex_trajectory(
     first: &MovingSupport2,
     second: &MovingSupport2,
@@ -1848,6 +1971,9 @@ pub(super) fn vertex_trajectory(
     }))
 }
 
+/// Solve equality of the adjacent endpoint trajectories along their shared moving edge. A past
+/// event is discarded, a present or continuously coincident event fails to advance, and an
+/// undecided comparison blocks scheduling.
 pub(super) fn edge_event_candidate(
     supports: &[MovingSupport2],
     active: &[usize],
@@ -1900,5 +2026,127 @@ pub(super) fn edge_event_candidate(
         Some(Ordering::Less) => Ok(Ok(None)),
         Some(Ordering::Equal) => Ok(Err(StraightSkeletonBlocker2::NonAdvancingEvent)),
         None => Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
+    }
+}
+
+/// Regression witnesses for terminal classification in the line wavefront.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A possible opposing partner leaves terminal collapse undecided. A proved
+    /// partner suffices even when another candidate is unresolved, and a support
+    /// with no possible partner disproves collapse for the entire cycle.
+    #[test]
+    fn terminal_support_pairing_preserves_unknown_and_decisive_witnesses() {
+        let policy = CurveContext::STRICT;
+        let time = Real::one();
+        let hidden_zero = crate::test_support::terminally_unresolved_zero();
+        let line = |source_edge, nx, ny, constant| MovingSupport2 {
+            source_edge,
+            normal_x: Real::from(nx),
+            normal_y: Real::from(ny),
+            constant,
+        };
+        let supports = [
+            line(0, 1, 0, -Real::one()),
+            line(1, -1, 0, &hidden_zero - Real::one()),
+            line(2, -1, 0, -Real::one()),
+            line(3, 1, 0, -hidden_zero - Real::one()),
+            line(4, 0, 1, -Real::one()),
+        ];
+        assert_eq!(
+            supports_are_opposed_and_coincident(&supports[0], &supports[1], &time, &policy),
+            None
+        );
+        for indices in [[0, 1], [1, 0]] {
+            assert_eq!(
+                terminal_support_set(&indices, &supports, &time, &policy),
+                None
+            );
+        }
+        assert_eq!(
+            terminal_support_set(&[0, 1, 2, 3], &supports, &time, &policy),
+            Some(true)
+        );
+        for indices in [[0, 1, 4], [4, 1, 0]] {
+            assert_eq!(
+                terminal_support_set(&indices, &supports, &time, &policy),
+                Some(false)
+            );
+        }
+        // A mixed group of edge and reflex events must see the indecision before
+        // removing a cycle or publishing any terminal ridge.
+        let cycle = ActiveWavefrontCycle2 {
+            source_edges: vec![0, 1],
+            vertex_start_nodes: vec![0, 1],
+        };
+        let mut nodes = Vec::new();
+        let mut arcs = Vec::new();
+        assert_eq!(
+            finish_terminal_parallel_cycle(
+                &supports, &cycle, &mut nodes, &mut arcs, &time, &policy
+            )
+            .unwrap(),
+            Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)
+        );
+        assert!(nodes.is_empty() && arcs.is_empty());
+    }
+
+    /// Two residual supports after a vertex collision can be proved inconsistent
+    /// or can be unresolved. Only the first case proves the split topology invalid.
+    #[test]
+    fn vertex_cluster_reports_unresolved_terminal_ridge() {
+        for (constant, blocker) in [
+            (
+                crate::test_support::terminally_unresolved_zero() - Real::one(),
+                StraightSkeletonBlocker2::UncertainWavefrontRelation,
+            ),
+            (Real::zero(), StraightSkeletonBlocker2::InvalidSplitTopology),
+        ] {
+            let supports = [1, -1, 1, -1]
+                .into_iter()
+                .enumerate()
+                .map(|(i, nx)| MovingSupport2 {
+                    source_edge: i,
+                    normal_x: Real::from(nx),
+                    normal_y: Real::zero(),
+                    constant: if i == 3 {
+                        constant.clone()
+                    } else {
+                        -Real::one()
+                    },
+                })
+                .collect::<Vec<_>>();
+            let mut cycles = vec![ActiveWavefrontCycle2 {
+                source_edges: (0..4).collect(),
+                vertex_start_nodes: (0..4).collect(),
+            }];
+            let mut nodes = (0..4)
+                .map(|i| StraightSkeletonNode2 {
+                    point: Point2::from_values(i as i32, 0),
+                    time: Real::zero(),
+                    kind: StraightSkeletonNodeKind2::SourceVertex { source_vertex: i },
+                })
+                .collect::<Vec<_>>();
+            let collision = VertexClusterCandidate2 {
+                cycle: 0,
+                vertices: vec![0, 2],
+                time: Real::one(),
+                point: Point2::from_values(0, 0),
+            };
+            assert_eq!(
+                apply_general_vertex_cluster(
+                    &mut cycles,
+                    &mut nodes,
+                    &mut Vec::new(),
+                    &collision,
+                    &supports,
+                    &CurveContext::STRICT,
+                )
+                .unwrap(),
+                Err(blocker)
+            );
+        }
     }
 }

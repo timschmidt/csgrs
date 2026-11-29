@@ -1,22 +1,115 @@
-//! Straight skeletons of polygons whose edge lengths bring in several
-//! distinct square roots complete exactly under STRICT. Edge events are
-//! solved along the collapsing edge's own direction, and new wavefront
-//! vertices are matched to their event node structurally, so no exact zero
-//! across unrelated radicals has to be proved.
-use hypercurve::{Contour2, StraightSkeleton2, provisional};
+//! Regression fixtures for line-wavefront event graphs and circular-arc seam trajectories.
+//! Polygon inputs use exactly representable dyadics, including edges of irrational length.
+//! Graph incidence, source provenance, positive event time and interior location are checked
+//! separately. A translated circle also checks the implicit equation and affine time directly.
+use hypercurve::{
+    CircularArc2, Contour2, ContourPointLocation, LineSeg2, Point2, Segment2, StraightSkeleton2,
+    StraightSkeletonNodeKind2, StraightSkeletonTrajectoryGeometry2, provisional,
+};
+use hyperreal::{Real, RealSign};
 
-fn skeleton(ring: &[[f64; 2]]) -> StraightSkeleton2 {
-    let contour = Contour2::from_finite_ring(ring).expect("valid ring");
-    let strict = contour.straight_skeleton().expect("no error");
-    assert_eq!(strict.blocker(), None, "{ring:?}");
-    let approximate = provisional(|| contour.straight_skeleton())
-        .into_unverified()
-        .expect("no error");
-    assert_eq!(approximate.blocker(), None, "{ring:?}");
-    strict.skeleton().expect("complete").clone()
+/// A smooth join between two arcs on the same circle follows its original radius.
+/// Check the implicit line away from the origin and its unit-speed inward time.
+#[test]
+fn cocircular_seams_select_radial_trajectories() {
+    let center = Point2::from_values(1, 2);
+    for clockwise in [false, true] {
+        let ends = [Point2::from_values(7, 10), Point2::from_values(-5, -6)];
+        let contour = Contour2::try_new(
+            (0..2)
+                .map(|i| {
+                    Segment2::Arc(
+                        CircularArc2::try_from_center(
+                            ends[i].clone(),
+                            ends[1 - i].clone(),
+                            center.clone(),
+                            clockwise,
+                        )
+                        .unwrap(),
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+        let paths = contour.straight_skeleton_vertex_trajectories().unwrap();
+        assert_eq!(
+            provisional(|| contour.straight_skeleton_vertex_trajectories())
+                .certified()
+                .expect("rational radial motion is certified")
+                .unwrap(),
+            paths
+        );
+        assert_eq!(paths.len(), 2);
+        for (i, path) in paths.iter().enumerate() {
+            assert_eq!(path.start(), &ends[i]);
+            assert_eq!(
+                (path.left_source_edge(), path.right_source_edge()),
+                (1 - i, i)
+            );
+            let StraightSkeletonTrajectoryGeometry2::Line { x, y, constant } = path.geometry()
+            else {
+                panic!("a smooth seam must move on a radius");
+            };
+            let residual = |p: &Point2| x * p.x() + y * p.y() + constant;
+            assert_eq!(residual(&center), Real::zero());
+            assert_eq!(residual(path.start()), Real::zero());
+            assert_ne!(residual(&Point2::from_values(-7, 8)), Real::zero());
+            let time = path.affine_time().expect("radial time coordinate");
+            assert_eq!(time.evaluate(path.start()), Real::zero());
+            assert_eq!(time.evaluate(&center), Real::from(10));
+            let halfway = if i == 0 {
+                Point2::from_values(4, 6)
+            } else {
+                Point2::from_values(-2, -2)
+            };
+            assert_eq!(time.evaluate(&halfway), Real::from(5));
+        }
+    }
 }
 
-fn approx(value: &hyperreal::Real) -> f64 {
+/// The clockwise arcs of an inward notch expand as material recedes. Positive
+/// time at its smooth join therefore points away from the center.
+#[test]
+fn cocircular_notch_seam_moves_outward() {
+    let center = Point2::from_values(0, 0);
+    let left = Point2::from_values(-10, 0);
+    let seam = Point2::from_values(0, 10);
+    let right = Point2::from_values(10, 0);
+    let upper_right = Point2::from_values(10, 20);
+    let upper_left = Point2::from_values(-10, 20);
+    let arc =
+        |a, b| Segment2::Arc(CircularArc2::try_from_center(a, b, center.clone(), true).unwrap());
+    let line = |a, b| Segment2::Line(LineSeg2::try_new(a, b).unwrap());
+    let contour = Contour2::try_new(vec![
+        arc(left.clone(), seam.clone()),
+        arc(seam.clone(), right.clone()),
+        line(right, upper_right.clone()),
+        line(upper_right, upper_left.clone()),
+        line(upper_left, left),
+    ])
+    .unwrap();
+    let paths = contour.straight_skeleton_vertex_trajectories().unwrap();
+    let path = &paths[1];
+    assert_eq!(path.start(), &seam);
+    let time = path.affine_time().unwrap();
+    assert_eq!(time.evaluate(&seam), Real::zero());
+    assert_eq!(time.evaluate(&Point2::from_values(0, 12)), Real::from(2));
+}
+
+/// Require completion in strict and provisional execution, including certification of the latter.
+fn skeleton(contour: &Contour2) -> StraightSkeleton2 {
+    let strict = contour.straight_skeleton().expect("no error");
+    assert_eq!(strict.blocker(), None, "{contour:?}");
+    let approximate = provisional(|| contour.straight_skeleton())
+        .certified()
+        .expect("the fixture needs no approximate terminal")
+        .expect("no error");
+    assert_eq!(approximate.blocker(), None, "{contour:?}");
+    strict.into_skeleton().expect("complete")
+}
+
+/// Obtain a finite display coordinate for the independent binary64 cross-check.
+fn approx(value: &Real) -> f64 {
     value.to_f64_lossy().expect("finite")
 }
 
@@ -45,10 +138,13 @@ fn assert_generic_skeleton(ring: &[[f64; 2]]) {
 /// The skeleton is one tree (connected, no cycle) whose event nodes lie
 /// strictly inside the polygon.
 fn assert_tree(ring: &[[f64; 2]]) -> StraightSkeleton2 {
-    let graph = skeleton(ring);
+    let contour = Contour2::from_finite_ring(ring).expect("valid ring");
+    let graph = skeleton(&contour);
+    let mut seen = vec![false; ring.len()];
     assert_eq!(graph.arcs().len() + 1, graph.nodes().len(), "{ring:?}");
     let mut parent: Vec<usize> = (0..graph.nodes().len()).collect();
-    fn root(parent: &mut [usize], mut node: usize) -> usize {
+    /// Follow component links to the representative used by the cycle check.
+    fn root(parent: &[usize], mut node: usize) -> usize {
         while parent[node] != node {
             node = parent[node];
         }
@@ -56,22 +152,36 @@ fn assert_tree(ring: &[[f64; 2]]) -> StraightSkeleton2 {
     }
     for arc in graph.arcs() {
         let (a, b) = (
-            root(&mut parent, arc.start_node()),
-            root(&mut parent, arc.end_node()),
+            root(&parent, arc.start_node()),
+            root(&parent, arc.end_node()),
         );
         assert_ne!(a, b, "cycle in the skeleton of {ring:?}");
         parent[a] = b;
     }
     for node in graph.nodes() {
-        if approx(node.time()) == 0.0 {
+        if let StraightSkeletonNodeKind2::SourceVertex { source_vertex } = node.kind() {
+            assert!(!seen[*source_vertex]);
+            seen[*source_vertex] = true;
+            assert_eq!(node.time(), &Real::zero());
+            assert_eq!(node.point(), contour.segments()[*source_vertex].start());
             continue;
         }
+        assert_eq!(
+            node.time().refine_sign_until(-512),
+            Some(RealSign::Positive)
+        );
+        assert_eq!(
+            contour.classify_point(node.point()).unwrap(),
+            ContourPointLocation::Inside
+        );
         let (x, y) = (approx(node.point().x()), approx(node.point().y()));
         assert!(inside(ring, x, y), "event node ({x}, {y}) outside {ring:?}");
     }
+    assert!(seen.into_iter().all(|present| present));
     graph
 }
 
+/// Exercise the reported radical triangles, quadrilateral and pentagon with distinct events.
 #[test]
 fn reported_polygons_complete_exactly() {
     for ring in [
@@ -90,6 +200,7 @@ fn reported_polygons_complete_exactly() {
     }
 }
 
+/// Check convex rings with distinct edge lengths, dyadic vertices and translated coordinates.
 #[test]
 fn general_convex_footprints_complete_exactly() {
     for ring in [
@@ -122,6 +233,7 @@ fn general_convex_footprints_complete_exactly() {
     }
 }
 
+/// Check tree incidence and containment through the reflex events of four concave footprints.
 #[test]
 fn concave_footprints_with_split_events_complete_as_trees() {
     for ring in [

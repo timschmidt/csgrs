@@ -30499,10 +30499,16 @@ the expanded harness to the chosen build directory (`CARGO_TARGET_DIR`).
 
 ```bash
 args=(--locked --offline -p hypersolve --features dispatch-trace --test recursive_polynomial_substitution)
-library=$(cargo +nightly check "${args[@]}" --message-format=json |
-  jq -sr '[.[] | select(.reason == "compiler-artifact" and .target.name == "hypersolve" and
-    (.target.kind | index("lib"))) | .filenames[] | select(endswith(".rmeta"))] | select(length == 1) | .[0]')
-cargo +nightly rustdoc "${args[@]}" -- --extern "hypersolve=$library" --cfg test \
+artifacts="${CARGO_TARGET_DIR:?}/substitution-artifacts.jsonl"
+mkdir -p "$CARGO_TARGET_DIR"
+cargo +nightly check "${args[@]}" --message-format=json > "$artifacts"
+library=$(jq -sr '[.[] | select(.reason == "compiler-artifact" and .target.name == "hypersolve" and
+    (.target.kind | index("lib"))) | .filenames[] | select(endswith(".rmeta"))] | select(length == 1) | .[0]' "$artifacts")
+search=()
+while IFS= read -r dir; do search+=(-L "dependency=$dir"); done < <(
+  jq -r 'select(.reason == "compiler-artifact") | .filenames[] |
+    sub("/[^/]+$"; "")' "$artifacts" | sort -u)
+cargo +nightly rustdoc "${args[@]}" -- --extern "hypersolve=$library" "${search[@]}" --cfg test \
   --document-private-items --document-hidden-items -Dwarnings -Z unstable-options \
   --show-coverage --output-format json
 cargo +nightly rustc "${args[@]}" -- -Zunpretty=expanded > "${CARGO_TARGET_DIR:?}/substitution.expanded.rs"
@@ -30898,6 +30904,71 @@ warnings denied. The rendered Real API includes both the public density
 window and the private beta index rule. Focused all-feature Clippy and the
 all-feature WASM library check passed. The expanded integration harness
 retains the descriptions on both boundary tests. Workspace formatting passed.
+
+## Straight-skeleton seams, line events and graph fixtures (2026-11-29)
+
+On `29cdc8bff`, the public trajectory query for two semicircles sharing
+a center and signed radius returned the implicit line `0 = 0`. Its
+residual vanished even at the regression's off-radius point. Subtracting
+the two identical circle equations eliminates all the spatial information.
+The known position of the join supplies the missing radial direction.
+Writing the signed radius as `R(t) = R(0) − orientation·t`, the vector
+`(start − center) / R(start_time)` is constant along that seam while
+the live radius is nonzero. This gives the supporting line and its affine
+time coordinate, including for an expanding support born at an earlier
+event. At zero live radius the construction returns a boundary uncertainty.
+An equal-radius pair with distinct centers retains its perpendicular bisector.
+
+The strict regression checks translated circles in both orientations,
+the line at an off-radius point, times zero, five and ten, and the incident
+source edges. The provisional execution of the same fixture is certified.
+A concave circular notch checks expansion. A separate kernel test supplies
+a generated support at positive start time and exercises its zero-radius
+boundary. The smooth-circle graph test continues to require an empty
+graph and its exact collapse time.
+
+A second witness, under P11 and P14, reproduced loss of uncertainty in the line
+scheduler. One pair of opposite normals had a constant-sum residual
+given by the shared unresolved trigonometric identity. Strict mode left the
+pair undecided, but the terminal-set search returned false. The search now
+keeps undecided candidates until a partner is proved or every partner
+has been ruled out. A known nonzero line coefficient suffices to disprove
+coincidence. Tests cover permutations, a later proved partner, a support
+that has none, and the typed distinction between an unresolved two-support
+ridge and a proved invalid split.
+
+| Whole file reviewed | Evidence |
+| --- | --- |
+| `crates/hypercurve/src/straight_skeleton/line_builders.rs` | Unit-speed line supports, cyclic indices, source-based relocation, event grouping, split and cluster transitions, terminal ridge incidence, mutation before failure and event counts. Nightly Rustdoc counts 72/72 library items. |
+| `crates/hypercurve/tests/straight_skeleton_radicals.rs` | All test functions and helpers, including the nested component lookup. The polygon fixtures now check source provenance, exact zero or positive time, strict containment, and provisional certainty. They retain the independent even-odd display-coordinate cross-check. |
+| `crates/hypercurve/STRAIGHT_SKELETON_PLAN.md` | The proposed square-annulus witness has four terminal ridges forming a cycle. The weighted-square witness scales event times inversely with uniform speed. The plan distinguishes these future acceptance cases from implemented fixture coverage. |
+
+Partial source review covered trajectory equations and selectors, result
+accessors, unit-speed supports, circle recognition, the line builder's
+callers, and event counters in `crates/hypercurve/src/straight_skeleton.rs`.
+Nightly counted 232/410 documented items there under dispatch tracing.
+The comparison used for arc endpoints and circle centers was reviewed in
+`crates/hypercurve/src/segment.rs`. In
+`crates/hypercurve/src/straight_skeleton/tests.rs`, review covered the
+circle, conic-family and generated-seam fixtures.
+
+Both default and dispatch-trace builds passed all 37 skeleton unit tests
+and all six radical/arc integration tests. Four dispatch integration tests
+also passed. The straight-skeleton benchmark executed all seven groups once,
+including the contour and path consumers. The comb groups count a blocker
+as an evidence outcome. Eight fixed fuzzer inputs replayed the four line
+fixtures with translation, scaling and both traversal directions.
+
+Stable private Rustdoc passed with warnings denied for the default library
+and with SVG, triangulation, interval ranges, Hershey and dispatch tracing
+enabled together. The rendered pages include the line equation, affine time,
+distinct-center exception, event counts and terminal pairing. The standalone
+integration inventory counts six items. Inspection of the expanded harness
+also covered the six test bodies and the function-local component lookup.
+The integration inventory recipe now passes Cargo's dependency directories
+to Rustdoc for builds with per-crate artifact directories. Focused Clippy,
+workspace formatting and whitespace checks passed. The implementation
+review and inventory for the complete repository remain in progress.
 
 ## Next work
 

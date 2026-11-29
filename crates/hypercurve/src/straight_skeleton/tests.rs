@@ -1759,6 +1759,42 @@ fn cocircular_smooth_contour_has_exact_empty_shape_preserving_skeleton() {
     }
 }
 
+/// At a generated seam the selected point lies on the circle at the node's
+/// event time. A circle born at time two has radius three at time five.
+#[test]
+fn generated_cocircular_seam_uses_its_live_radius_and_start_time() {
+    let circle = ShapePreservingSupport2::Circle {
+        center: Point2::from_values(-1, 2),
+        signed_radius: r(2),
+    };
+    let trajectory = |start: Point2, time: i32| {
+        shape_preserving_vertex_trajectory(
+            0,
+            0,
+            1,
+            start,
+            &r(time),
+            &circle,
+            &circle,
+            RealSign::Positive,
+            &CurveContext::STRICT,
+        )
+        .unwrap()
+    };
+    let Classification::Decided(path) = trajectory(Point2::from_values(2, 2), 5) else {
+        panic!("the expanding radius selects a direction");
+    };
+    let time = path.affine_time().unwrap();
+    assert_eq!(time.evaluate(path.start()), r(5));
+    assert_eq!(time.evaluate(&Point2::from_values(3, 2)), r(6));
+    assert!(matches!(
+        trajectory(Point2::from_values(-1, 2), 2),
+        Classification::Uncertain(crate::UncertaintyReason::Boundary)
+    ));
+}
+
+/// Opposite signs, equal signed radii with distinct centers, and unequal
+/// positive radii select elliptic, linear and hyperbolic supports respectively.
 #[test]
 fn circle_support_pairs_classify_exact_conic_families() {
     let policy = CurveContext::STRICT;
@@ -1768,6 +1804,7 @@ fn circle_support_pairs_classify_exact_conic_families() {
         0,
         1,
         Point2::new(r(0), r(1)),
+        &Real::zero(),
         &ShapePreservingSupport2::Circle {
             center: Point2::new(r(-1), r(0)),
             signed_radius: root_two.clone(),
@@ -1797,6 +1834,7 @@ fn circle_support_pairs_classify_exact_conic_families() {
         0,
         1,
         Point2::new(r(0), r(1)),
+        &Real::zero(),
         &ShapePreservingSupport2::Circle {
             center: Point2::new(r(-1), r(0)),
             signed_radius: root_two.clone(),
@@ -1814,12 +1852,19 @@ fn circle_support_pairs_classify_exact_conic_families() {
     };
     assert_eq!(equal.kind(), StraightSkeletonTrajectoryKind2::Linear);
     assert!(equal.affine_time().is_none());
+    let StraightSkeletonTrajectoryGeometry2::Line { x, y, constant } = equal.geometry() else {
+        panic!("equal radii at distinct centers must trace their perpendicular bisector");
+    };
+    assert_ne!(x, &Real::zero());
+    assert_eq!(y, &Real::zero());
+    assert_eq!(constant, &Real::zero());
 
     let unequal = shape_preserving_vertex_trajectory(
         0,
         0,
         1,
         Point2::new(r(2), r(0)),
+        &Real::zero(),
         &ShapePreservingSupport2::Circle {
             center: Point2::new(r(0), r(0)),
             signed_radius: r(2),

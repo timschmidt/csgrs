@@ -1992,7 +1992,9 @@ fn ordered_line_endpoints<'a>(
     }
 }
 
-fn points_equal(left: &Point2, right: &Point2, policy: &CurveContext) -> Option<bool> {
+/// Prove coincidence from represented coordinates, then try the squared
+/// distance under the caller's policy. An unresolved distance returns `None`.
+pub(crate) fn points_equal(left: &Point2, right: &Point2, policy: &CurveContext) -> Option<bool> {
     if left == right {
         return Some(true);
     }

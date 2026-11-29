@@ -1,5 +1,18 @@
 # Migrations
 
+## Straight-skeleton trajectories and terminal support decisions (2026-11-29)
+
+For a smooth join on one oriented circle, Hypercurve now returns the radial
+line through the join and an affine wavefront time coordinate. Previously
+all three line coefficients were zero. Equal signed radii at distinct
+centers still give the perpendicular bisector with no affine time coordinate.
+
+When a line wavefront needs to decide whether every surviving support has
+an opposing coincident partner, an undecided pairing can now yield
+`UncertainWavefrontRelation`. A proved partner settles an individual
+support. A support with every possible partner ruled out proves that the
+set is nonterminal.
+
 ## Normal-function window and integer beta indices (2026-11-29)
 
 The windowed Hyperreal normal functions require an exact argument in

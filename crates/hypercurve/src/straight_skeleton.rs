@@ -88,14 +88,22 @@ pub enum StraightSkeletonTrajectoryKind2 {
     Parabolic,
 }
 
-/// Exact implicit conic `xx*x² + xy*x*y + yy*y² + x*x + y*y + c = 0`.
+/// Supporting conic `xx·X² + xy·XY + yy·Y² + x·X + y·Y + constant = 0`.
+/// The point has coordinates `(X, Y)`. Selecting a moving vertex on this
+/// zero set also requires its incident supports, starting point and event interval.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightSkeletonImplicitConic2 {
+    /// Coefficient of X².
     xx: Real,
+    /// Coefficient of the mixed term XY, counted once.
     xy: Real,
+    /// Coefficient of Y².
     yy: Real,
+    /// Coefficient of the linear X term.
     x: Real,
+    /// Coefficient of the linear Y term.
     y: Real,
+    /// Polynomial residual at the origin.
     constant: Real,
 }
 
@@ -123,11 +131,14 @@ impl StraightSkeletonImplicitConic2 {
     }
 }
 
-/// Exact affine time coordinate `t = x*x + y*y + constant` on a trajectory.
+/// Inward wavefront time `t = x·X + y·Y + constant` at a trajectory point `(X, Y)`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightSkeletonAffineTime2 {
+    /// Time change per unit horizontal displacement.
     x: Real,
+    /// Time change per unit vertical displacement.
     y: Real,
+    /// Value of the affine extension at the coordinate origin.
     constant: Real,
 }
 
@@ -146,8 +157,15 @@ impl StraightSkeletonAffineTime2 {
 /// Exact implicit geometry of one source wavefront vertex path.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StraightSkeletonTrajectoryGeometry2 {
-    /// Implicit line `x*x + y*y + constant = 0`.
-    Line { x: Real, y: Real, constant: Real },
+    /// Supporting line `x·X + y·Y + constant = 0` through the moving vertex.
+    Line {
+        /// Coefficient of the horizontal point coordinate.
+        x: Real,
+        /// Coefficient of the vertical point coordinate.
+        y: Real,
+        /// Residual at the coordinate origin.
+        constant: Real,
+    },
     /// Nonlinear conic section.
     Conic(StraightSkeletonImplicitConic2),
 }
@@ -155,12 +173,19 @@ pub enum StraightSkeletonTrajectoryGeometry2 {
 /// Exact source evidence and geometry for one initial wavefront vertex path.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightSkeletonVertexTrajectory2 {
+    /// Index of the initial junction in contour traversal order.
     source_vertex: usize,
+    /// Index of the segment ending at the junction.
     left_source_edge: usize,
+    /// Index of the segment beginning at the junction.
     right_source_edge: usize,
+    /// Selected starting point on the support locus.
     start: Point2,
+    /// Geometric family obtained from the incident moving supports.
     kind: StraightSkeletonTrajectoryKind2,
+    /// Implicit spatial support of the path before any event trimming.
     geometry: StraightSkeletonTrajectoryGeometry2,
+    /// Time as an affine function of position when the support equations supply one.
     affine_time: Option<StraightSkeletonAffineTime2>,
 }
 
@@ -176,25 +201,33 @@ pub enum StraightSkeletonLocalArcEventKind2 {
 /// Exact candidate obtained from three consecutive support cones.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightSkeletonLocalArcEvent2 {
+    /// Index of the circular segment between the two tracked vertices.
     source_edge: usize,
+    /// Future wavefront time of the three-support contact.
     time: Real,
+    /// Common position of the two tracked endpoints at that time.
     point: Point2,
+    /// Predicted local transition for the arc at this contact.
     kind: StraightSkeletonLocalArcEventKind2,
 }
 
 impl StraightSkeletonLocalArcEvent2 {
+    /// Index of the circular segment between the two tracked vertices.
     pub const fn source_edge(&self) -> usize {
         self.source_edge
     }
 
+    /// Future wavefront time of the three-support contact.
     pub const fn time(&self) -> &Real {
         &self.time
     }
 
+    /// Common position of the two tracked endpoints at that time.
     pub const fn point(&self) -> &Point2 {
         &self.point
     }
 
+    /// Predicted local transition for the arc at this contact.
     pub const fn kind(&self) -> StraightSkeletonLocalArcEventKind2 {
         self.kind
     }
@@ -203,10 +236,15 @@ impl StraightSkeletonLocalArcEvent2 {
 /// Exact splice candidate for one reflex wavefront vertex.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightSkeletonSpliceEvent2 {
+    /// Index of the reflex junction whose incident supports become tangent.
     source_vertex: usize,
+    /// Index of the source segment entering the reflex junction.
     left_source_edge: usize,
+    /// Index of the source segment leaving the reflex junction.
     right_source_edge: usize,
+    /// Candidate tangency time before either incident circle expires.
     time: Real,
+    /// Tangency point at the candidate splice time.
     point: Point2,
 }
 
@@ -215,14 +253,20 @@ pub struct StraightSkeletonSpliceEvent2 {
 pub enum StraightSkeletonGlobalContactKind2 {
     /// A reflex vertex contacts the strict interior of a nonincident edge.
     Split {
+        /// Reflex junction contacting the target.
         source_vertex: usize,
+        /// Segment entering the reflex junction.
         left_source_edge: usize,
+        /// Segment leaving the reflex junction.
         right_source_edge: usize,
+        /// Nonincident segment hit in its interior.
         hit_source_edge: usize,
     },
     /// Two nonadjacent edge interiors become tangent.
     Squeeze {
+        /// First segment of the nonadjacent tangent pair.
         first_source_edge: usize,
+        /// Second segment of that pair.
         second_source_edge: usize,
     },
 }
@@ -230,8 +274,11 @@ pub enum StraightSkeletonGlobalContactKind2 {
 /// Exact, finite-edge-validated global contact candidate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightSkeletonGlobalContactEvent2 {
+    /// Split or squeeze and the original support indices involved.
     kind: StraightSkeletonGlobalContactKind2,
+    /// Wavefront time of the candidate finite-edge contact.
     time: Real,
+    /// Position where the tracked finite features meet.
     point: Point2,
 }
 
@@ -253,52 +300,64 @@ impl StraightSkeletonGlobalContactEvent2 {
 }
 
 impl StraightSkeletonSpliceEvent2 {
+    /// Index of the reflex junction whose incident supports become tangent.
     pub const fn source_vertex(&self) -> usize {
         self.source_vertex
     }
 
+    /// Index of the source segment entering the reflex junction.
     pub const fn left_source_edge(&self) -> usize {
         self.left_source_edge
     }
 
+    /// Index of the source segment leaving the reflex junction.
     pub const fn right_source_edge(&self) -> usize {
         self.right_source_edge
     }
 
+    /// Candidate tangency time before either incident circle expires.
     pub const fn time(&self) -> &Real {
         &self.time
     }
 
+    /// Tangency point at the candidate splice time.
     pub const fn point(&self) -> &Point2 {
         &self.point
     }
 }
 
 impl StraightSkeletonVertexTrajectory2 {
+    /// Index of the initial junction in contour traversal order.
     pub const fn source_vertex(&self) -> usize {
         self.source_vertex
     }
 
+    /// Index of the segment ending at the junction.
     pub const fn left_source_edge(&self) -> usize {
         self.left_source_edge
     }
 
+    /// Index of the segment beginning at the junction.
     pub const fn right_source_edge(&self) -> usize {
         self.right_source_edge
     }
 
+    /// Selected starting point on the support locus.
     pub const fn start(&self) -> &Point2 {
         &self.start
     }
 
+    /// Geometric family obtained from the incident moving supports.
     pub const fn kind(&self) -> StraightSkeletonTrajectoryKind2 {
         self.kind
     }
 
+    /// Implicit spatial support of the path before any event trimming.
     pub const fn geometry(&self) -> &StraightSkeletonTrajectoryGeometry2 {
         &self.geometry
     }
 
+    /// Affine time coordinate, if available. Equal signed radii at distinct centers give a bisector with no affine time map.
     pub const fn affine_time(&self) -> Option<&StraightSkeletonAffineTime2> {
         self.affine_time.as_ref()
     }
@@ -438,8 +497,11 @@ pub enum StraightSkeletonSupportProvenance2 {
 /// Exact straight-skeleton graph node.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightSkeletonNode2 {
+    /// Position shared by the incident skeleton arcs.
     point: Point2,
+    /// Absolute wavefront time, zero at a source vertex.
     time: Real,
+    /// Source vertex or event provenance at this position and time.
     kind: StraightSkeletonNodeKind2,
 }
 
@@ -646,7 +708,9 @@ fn recorded_shape_preserving_event_node(
 /// Provenance payload for a bisector incident to event-generated support.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StraightSkeletonGeneratedBisector2 {
+    /// Provenance of the moving support entering this junction.
     left: StraightSkeletonSupportProvenance2,
+    /// Provenance of the moving support leaving this junction.
     right: StraightSkeletonSupportProvenance2,
 }
 
@@ -679,8 +743,11 @@ pub enum StraightSkeletonArcKind2 {
 /// Exact conic payload kept out of the common line-segment arc carrier.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightSkeletonConicBranch2 {
+    /// Conic family identified when intersecting the two moving supports.
     kind: StraightSkeletonTrajectoryKind2,
+    /// Spatial equation containing the selected finite arc.
     equation: StraightSkeletonImplicitConic2,
+    /// Affine wavefront time on the conic when available.
     affine_time: Option<StraightSkeletonAffineTime2>,
 }
 
@@ -713,9 +780,13 @@ pub enum StraightSkeletonArcGeometry2 {
 /// Indexed exact straight-skeleton graph arc.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightSkeletonArc2 {
+    /// Index into the owning graph where this arc starts.
     start_node: usize,
+    /// Index into the same graph where this arc ends.
     end_node: usize,
+    /// Construction that produced this arc and its available support provenance.
     kind: StraightSkeletonArcKind2,
+    /// Spatial carrier to interpret between the indexed endpoints.
     geometry: StraightSkeletonArcGeometry2,
 }
 
@@ -744,9 +815,13 @@ impl StraightSkeletonArc2 {
 /// Exact straight-skeleton graph for one supported contour.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightSkeleton2 {
+    /// Source and event nodes referenced by the indexed arcs.
     nodes: Vec<StraightSkeletonNode2>,
+    /// Finite wavefront traces and terminal ridges between nodes.
     arcs: Vec<StraightSkeletonArc2>,
+    /// Number of source edges supplied to this graph builder.
     source_edge_count: usize,
+    /// Time of the final wavefront event, including collapse of a smooth circle.
     maximum_time: Real,
 }
 
@@ -775,33 +850,42 @@ impl StraightSkeleton2 {
 /// Evidence for exact straight-skeleton construction.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StraightSkeletonResult2 {
+    /// Stage reached on completion or when the blocker arose.
     stage: StraightSkeletonStage2,
+    /// Number of source edges recorded by the selected builder.
     source_edge_count: usize,
+    /// Number of event-time groups recorded, including progress on blocked line builds.
     event_count: usize,
+    /// Recorded time groups with event multiplicity greater than one.
     simultaneous_event_count: usize,
+    /// Number of split transitions counted in the materialized graph.
     split_event_count: usize,
+    /// Number of vertex-event transitions counted in the materialized graph.
     vertex_event_count: usize,
+    /// Completed graph, including the empty graph of a smooth circle.
     skeleton: Option<StraightSkeleton2>,
+    /// Reason the builder stopped before returning a completed graph.
     blocker: Option<StraightSkeletonBlocker2>,
 }
 
 impl StraightSkeletonResult2 {
-    /// Return the furthest completed construction stage.
+    /// Return the stage reached. A blocker can arise during that stage.
     pub const fn stage(&self) -> StraightSkeletonStage2 {
         self.stage
     }
 
-    /// Return the number of source edges inspected.
+    /// Return the source edge count recorded by this builder.
     pub const fn source_edge_count(&self) -> usize {
         self.source_edge_count
     }
 
-    /// Return the number of distinct wavefront times processed.
+    /// Return the recorded event-time count. A line build may count the group
+    /// that blocked while applying its topology changes.
     pub const fn event_count(&self) -> usize {
         self.event_count
     }
 
-    /// Return the number of processed times containing multiple edge collapses.
+    /// Return the number of recorded time groups with more than one participating event.
     pub const fn simultaneous_event_count(&self) -> usize {
         self.simultaneous_event_count
     }
@@ -826,20 +910,27 @@ impl StraightSkeletonResult2 {
         self.blocker.as_ref()
     }
 
-    /// Consume the evidence and return its skeleton.
+    /// Take the completed graph. Inspect the blocker before consuming a failed build.
     pub fn into_skeleton(self) -> Option<StraightSkeleton2> {
         self.skeleton
     }
 }
 
+/// Oriented moving line with equation n·p = constant + t and unit normal n.
 #[derive(Clone, Debug)]
 struct MovingSupport2 {
+    /// Source segment index used to retain incidence after a collapse.
     source_edge: usize,
+    /// Horizontal component of the unit inward normal.
     normal_x: Real,
+    /// Vertical component of the unit inward normal.
     normal_y: Real,
+    /// Right-hand side at time zero, advanced by adding wavefront time.
     constant: Real,
 }
 
+/// Normalize each edge of a nondegenerate oriented ring and anchor its inward
+/// normal at the source start. Exact square-root and division failures propagate.
 fn moving_line_supports(
     lines: &[&crate::LineSeg2],
     orientation: RealSign,
@@ -866,15 +957,21 @@ fn moving_line_supports(
     Ok(supports)
 }
 
+/// Affine intersection of two nonparallel unit-speed line supports.
 #[derive(Clone, Debug)]
 struct VertexTrajectory2 {
+    /// Horizontal intercept of the untrimmed trajectory at time zero.
     origin_x: Real,
+    /// Vertical intercept of the untrimmed trajectory at time zero.
     origin_y: Real,
+    /// Horizontal displacement per unit wavefront time.
     velocity_x: Real,
+    /// Vertical displacement per unit wavefront time.
     velocity_y: Real,
 }
 
 impl VertexTrajectory2 {
+    /// Evaluate the untrimmed affine path at absolute wavefront time.
     fn point_at(&self, time: &Real) -> Point2 {
         Point2::new(
             &self.origin_x + &self.velocity_x * time,
@@ -883,29 +980,44 @@ impl VertexTrajectory2 {
     }
 }
 
+/// Future collision of the endpoints of one live line edge.
 #[derive(Clone, Debug)]
 struct EdgeEventCandidate2 {
+    /// Position of the candidate edge in its current cycle.
     active_index: usize,
+    /// Absolute future time at which the endpoints meet.
     time: Real,
+    /// Endpoint position evaluated at that time.
     point: Point2,
 }
 
+/// Untrimmed moving support. Active cycles and branch records select the live edge.
 #[derive(Clone, Debug)]
 enum ShapePreservingSupport2 {
+    /// Inward unit normal with translated equation n·p = constant + t.
     Line {
+        /// Horizontal component of the inward unit normal.
         normal_x: Real,
+        /// Vertical component of the inward unit normal.
         normal_y: Real,
+        /// Dot product of the source point with its inward normal.
         constant: Real,
     },
+    /// Circle evolving with signed radius R(t) = R(0) − orientation·t.
     Circle {
+        /// Fixed center throughout the lifetime of the support.
         center: Point2,
+        /// Signed radius intercept at absolute time zero, including for a later splice.
         signed_radius: Real,
     },
 }
 
+/// Geometry and provenance of an original or event-generated support.
 #[derive(Clone, Debug)]
 struct ShapePreservingSupportRecord2 {
+    /// Moving line or circle used for incidence and event calculations.
     geometry: ShapePreservingSupport2,
+    /// Source index or generating splice retained when topology changes.
     provenance: StraightSkeletonSupportProvenance2,
 }
 
@@ -1101,7 +1213,11 @@ impl Contour2 {
     /// Circular supports are represented by their right-cone equations in
     /// `(x, y, time)` space. Eliminating time between adjacent supports yields
     /// the line, ellipse, hyperbola, or parabola returned for each source
-    /// vertex. No tessellation or finite sampling participates in this API.
+    /// vertex. A smooth join between arcs on the same oriented circle follows
+    /// the radius through its starting point. Equal signed radii at distinct
+    /// centers give the perpendicular bisector of the centers. The returned
+    /// supports describe initial motion. The event scheduler determines when
+    /// each vertex stops following its path.
     pub fn straight_skeleton_vertex_trajectories(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonVertexTrajectory2>> {
@@ -1143,6 +1259,7 @@ impl Contour2 {
             supports.push(shape_preserving_support(segment, orientation)?);
         }
         let mut trajectories = Vec::with_capacity(supports.len());
+        let start_time = Real::zero();
         for source_vertex in 0..supports.len() {
             let left_source_edge = (source_vertex + supports.len() - 1) % supports.len();
             let right_source_edge = source_vertex;
@@ -1152,6 +1269,7 @@ impl Contour2 {
                     left_source_edge,
                     right_source_edge,
                     self.segments()[source_vertex].start().clone(),
+                    &start_time,
                     &supports[left_source_edge],
                     &supports[right_source_edge],
                     orientation,
@@ -1993,6 +2111,10 @@ impl Contour2 {
         })
     }
 
+    /// Recognize a closed chain of codirected arcs sharing center and radius.
+    /// Test interior representatives against the other arcs for self-contact.
+    /// A smooth single cover yields an empty graph with final time equal to
+    /// the radius. Failed recognition falls through to other builders.
     fn co_circular_shape_preserving_skeleton(
         &self,
         policy: &CurveContext,
@@ -3736,6 +3858,7 @@ fn add_shape_preserving_arc(
         pair.0,
         pair.1,
         nodes[start_node].point.clone(),
+        &nodes[start_node].time,
         &supports[pair.0],
         &supports[pair.1],
         orientation,
@@ -3804,6 +3927,7 @@ fn add_recorded_shape_preserving_arc(
         pair.0,
         pair.1,
         nodes[start_node].point.clone(),
+        &nodes[start_node].time,
         &left.geometry,
         &right.geometry,
         orientation,
@@ -7668,12 +7792,17 @@ fn shape_preserving_support(
     }
 }
 
+/// Eliminate time between incident unit-speed support equations. The selected
+/// start point and its time also determine the radial path of a cocircular seam.
+/// A zero live radius has no radial direction at its center. Undecided support
+/// or radius comparisons propagate through the policy as an uncertain trajectory.
 #[allow(clippy::too_many_arguments)]
 fn shape_preserving_vertex_trajectory(
     source_vertex: usize,
     left_source_edge: usize,
     right_source_edge: usize,
     start: Point2,
+    start_time: &Real,
     left: &ShapePreservingSupport2,
     right: &ShapePreservingSupport2,
     orientation: RealSign,
@@ -7854,18 +7983,63 @@ fn shape_preserving_vertex_trajectory(
                     )
                 }
                 Some(RealSign::Zero) => {
-                    let two = Real::from(2_i8);
-                    let x = -(&two * first_center.x()) + &two * second_center.x();
-                    let y = -(&two * first_center.y()) + &two * second_center.y();
-                    let constant = first_center.x() * first_center.x()
-                        + first_center.y() * first_center.y()
-                        - second_center.x() * second_center.x()
-                        - second_center.y() * second_center.y();
-                    (
-                        StraightSkeletonTrajectoryKind2::Linear,
-                        StraightSkeletonTrajectoryGeometry2::Line { x, y, constant },
-                        None,
-                    )
+                    let Some(coincident) =
+                        crate::segment::points_equal(first_center, second_center, policy)
+                    else {
+                        return Ok(Classification::Uncertain(
+                            crate::UncertaintyReason::RealSign,
+                        ));
+                    };
+                    if coincident {
+                        // At the selected join the moving radius is R(t) = R(0) − orientation*t.
+                        // The direction (start − center)/R(start_time) stays fixed.
+                        let radius = first_radius - &orientation_scalar * start_time;
+                        match is_zero(&radius, policy) {
+                            Some(false) => {}
+                            Some(true) => {
+                                return Ok(Classification::Uncertain(
+                                    crate::UncertaintyReason::Boundary,
+                                ));
+                            }
+                            None => {
+                                return Ok(Classification::Uncertain(
+                                    crate::UncertaintyReason::RealSign,
+                                ));
+                            }
+                        }
+                        let (dx, dy) = start.delta_from(first_center);
+                        let scale = (-&orientation_scalar / radius)?;
+                        let time_x = &scale * &dx;
+                        let time_y = &scale * &dy;
+                        let time = StraightSkeletonAffineTime2 {
+                            constant: start_time - (&time_x * start.x() + &time_y * start.y()),
+                            x: time_x,
+                            y: time_y,
+                        };
+                        let constant = &dx * first_center.y() - &dy * first_center.x();
+                        (
+                            StraightSkeletonTrajectoryKind2::Linear,
+                            StraightSkeletonTrajectoryGeometry2::Line {
+                                x: dy,
+                                y: -dx,
+                                constant,
+                            },
+                            Some(time),
+                        )
+                    } else {
+                        let two = Real::from(2_i8);
+                        let x = -(&two * first_center.x()) + &two * second_center.x();
+                        let y = -(&two * first_center.y()) + &two * second_center.y();
+                        let constant = first_center.x() * first_center.x()
+                            + first_center.y() * first_center.y()
+                            - second_center.x() * second_center.x()
+                            - second_center.y() * second_center.y();
+                        (
+                            StraightSkeletonTrajectoryKind2::Linear,
+                            StraightSkeletonTrajectoryGeometry2::Line { x, y, constant },
+                            None,
+                        )
+                    }
                 }
                 None => {
                     return Ok(Classification::Uncertain(
@@ -7886,6 +8060,9 @@ fn shape_preserving_vertex_trajectory(
     }))
 }
 
+/// Substitute the affine time into `|p − center|² = (signed_radius − orientation·t)²`.
+/// The resulting equation describes the full supporting conic, including any
+/// portions excluded by the original moving arcs or their event times.
 fn circle_cone_time_section(
     center: &Point2,
     signed_radius: &Real,

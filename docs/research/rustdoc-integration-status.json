@@ -92,8 +92,11 @@
     {
       "path": "crates/hypercurve/STRAIGHT_SKELETON_PLAN.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "7fb9fa93eb0f9ed87da7a79b4fecb88e058f3fd2140e46584fc00aac6b038b2b"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "7fb9fa93eb0f9ed87da7a79b4fecb88e058f3fd2140e46584fc00aac6b038b2b",
+      "review_base_revision": "29cdc8bff",
+      "reviewed_sha256": "0989eb3d0ef42c6efce9b18e5dadf8168345bb60698e57c934422b7f1e69344e",
+      "generated_scope": "Reviewed the full plan as a design and acceptance record. Distinguished demonstrated fixture coverage, radial seams, simultaneous events, square-annulus cycle incidence and uniform-speed time scaling from future implementation obligations."
     },
     {
       "path": "crates/hypercurve/examples/perf_atlas.rs",
@@ -116,14 +119,20 @@
     {
       "path": "crates/hypercurve/src/straight_skeleton/line_builders.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "1f1a82a0507523fd3bd0891279e523758cfbd7d5c1b8682cc6f0a83dd3101c9d"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "1f1a82a0507523fd3bd0891279e523758cfbd7d5c1b8682cc6f0a83dd3101c9d",
+      "review_base_revision": "29cdc8bff",
+      "reviewed_sha256": "dca9cc093d3618b8ccd0efd7ab545d012ec9660acadcc06e95bc96183f58c204",
+      "generated_scope": "Private line-wavefront builder, live event indices, source-based relocation, cluster and ridge construction, and typed terminal pairing. All 72 indexed library items documented. Default and dispatch-trace unit suites include both terminal regressions."
     },
     {
       "path": "crates/hypercurve/tests/straight_skeleton_radicals.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "265dff40bd0143a94bd365e6178cc66e5832fc5fc5bc987afb55c11e38f5b1bb"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "265dff40bd0143a94bd365e6178cc66e5832fc5fc5bc987afb55c11e38f5b1bb",
+      "review_base_revision": "29cdc8bff",
+      "reviewed_sha256": "d53e23c1ea266b0f2b08b976b6acb2339b84d850420823123d383fa3162363b7",
+      "generated_scope": "All authored fixtures, graph and containment helpers, and the nested component lookup reviewed. The six integration tests run under default and dispatch-trace builds. Private helpers rendered and the expanded harness retained the test descriptions."
     },
     {
       "path": "crates/hyperdrc/Cargo.toml",

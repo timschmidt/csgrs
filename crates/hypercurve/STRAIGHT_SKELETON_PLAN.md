@@ -6,7 +6,10 @@ to a user report that the skeleton blocked on almost every surveyed building
 footprint and cadastral parcel. Every item is ranked by the project's priority
 ladder, and each states the acceptance evidence that closes it.
 
-Status: 28 November 2026. Related records:
+The initial corpus and atlas observations below date from 28 November 2026.
+The trajectory and acceptance criteria were reviewed on 29 November.
+Related records include the following.
+
 - [`FUTURE_WORK.md`](FUTURE_WORK.md): radical tower signs, §1;
 - [`BLOCKER_REGRESSIONS.md`](BLOCKER_REGRESSIONS.md);
 - [`PERFORMANCE.md`](PERFORMANCE.md) (straight-skeleton benchmark and fuzzer);
@@ -24,7 +27,7 @@ scientific use should follow at little extra cost.
 For the straight skeleton the ladder means:
 
 1. **Exactness is not traded for coverage.** A completed skeleton must be the
-   exact skeleton of the source polygon: a tree with the right incidences,
+   exact skeleton of a simple, hole-free source polygon, with tree incidence,
    exact node coordinates and times, and arcs that do not cross. A blocker is
    an honest result. A wrong graph is not.
    - Approximate decisions are allowed only under an explicitly approximate
@@ -68,13 +71,13 @@ Whether and how such contributions are accepted depends on the ladder above:
 
 | Input | State |
 | --- | --- |
-| Simple polygon, rational edge normals (axis-aligned, 3-4-5 and similar) | complete |
-| Simple polygon, several distinct edge-length radicals | complete since 28 November (this plan's first fix) |
+| Tested polygons with rational edge normals, including axis-aligned and 3-4-5 edges | exact completion on the admitted fixtures. The comb has a separate blocker. |
+| Polygon fixtures with several distinct edge-length radicals | reported triangles and convex and concave regression footprints complete |
 | Uniform-width shapes that collapse everywhere at once (T, plus, H) | complete as trees since 28 November |
 | Symmetric polygons with exactly tied event times across radicals | `UncertainEventOrdering` under `STRICT` (5.1) |
 | Near-regular polygons, n ≥ 16 (resource atlas) | blocked; recheck after the fix (4.1) |
 | Orthogonal comb (many reflex vertices, resource atlas) | `InvalidSplitTopology`; unexplained (4.3) |
-| Contours with circular arcs | staged bubble and splice events; separate blockers |
+| Contours with circular arcs | local and global candidates, supported graph constructions and typed blockers. A smooth cocircular join has an initial radial path. |
 | Polygons with holes | no API (5.2) |
 | Weighted edges | no API (5.3) |
 | Faces, roofs, offsets at a time | no API (5.4, 5.5) |
@@ -99,11 +102,10 @@ it cannot always prove such a zero.
   collapse are now split at the final nodes strictly inside them. Before, a
   ridge ran straight through a multi-way vertex event and closed a cycle.
 
-Regression tests: `tests/straight_skeleton_radicals.rs`. They check each
-polygon under `STRICT` and `provisional`:
-- the graph is one tree;
-- every event node lies inside the polygon;
-- generic shapes have exactly 2n − 2 nodes.
+The polygon fixtures in `tests/straight_skeleton_radicals.rs` complete under
+`STRICT` and produce a certified provisional result. On the strict graph the tests
+require a single tree, one node per original vertex at time zero, and strictly
+interior event nodes at positive times. Generic fixtures have 2n − 2 nodes.
 
 ## 3. Structural relations: audit every exact zero
 
@@ -155,7 +157,8 @@ or an equivalent open corpus.**
   - one tree;
   - nodes inside the polygon;
   - arcs that do not cross;
-  - node times equal to the distance to the node's defining edges;
+  - node times equal to the signed inward distances to their defining
+    support lines, with incidence on the live wavefront features checked separately;
   - for weighted runs, the weighted distance.
 - Archive the run in the evidence repository. Commit only a few hundred rings
   chosen to cover every blocker class, as a test corpus with their expected
@@ -202,13 +205,16 @@ always order them and returns `UncertainEventOrdering`.
   number equality certificate. Equal times then merge; unequal times order by
   refinement.
 - **Policy route.** Under an approximate policy, a time difference within the
-  policy's tolerance may be treated as a tie. The resulting skeleton is
-  provisional and its certainty receipt must say so. Ties must merge into one
-  multi-way event, never into two events in arbitrary order. The report's
-  12–14-node graphs came from unmerged ties.
+  terminal resolution may yield an approximate equality. The resulting
+  skeleton must carry that qualification. Process tied events at the same
+  time. Independent contacts at distinct points keep separate graph nodes.
+  Contacts at a common point and time require compatible incidence before
+  they can share a node. The 28 November regression for duplicate nodes
+  concerns the provenance of newly adjacent supports (section 2).
 
-**Acceptance.** Regular hexagons and octagons, and a chamfered rectangle, are
-built from decimal vertices:
+**Acceptance.** Construct regular hexagons and octagons from their exact algebraic
+vertices. Exercise decimal input separately on a symmetric chamfered rectangle
+and on rounded polygon fixtures. Exact event ties depend on the represented input:
 - the exact route completes them under `STRICT`;
 - the policy route completes them provisionally, with merged ties and correct
   trees.
@@ -228,19 +234,24 @@ with courtyards.
   each cycle.
 
 **Acceptance.**
-- A square with a square hole gives a known skeleton.
+- For the square `[-3, 3]²` with the concentric hole `(-1, 1)²`, the two
+  fronts have half-widths `3 − t` and `1 + t`. They meet at time one on
+  the square of half-width two. Require the four terminal ridges forming
+  that cycle and the eight corner bisectors connecting to it.
 - A rectangle with an off-centre hole and a slanted hole completes under
   `STRICT`.
 - Corpus parcels with enclaves complete.
-- Every result is a tree per connected region, with nodes between boundaries.
+- For each material component, check connectivity, the cycles in its graph,
+  and incidence at the outer and inner source boundaries.
 
 ### 5.3 Weighted skeletons
 
 **Rung: completeness.** This covers per-edge roof slopes and offsets with
 different setbacks per edge.
 
-- **Model.** Each edge moves at an exact positive weight w (time per unit
-  distance, or speed). Its velocity is w times the unit normal.
+- **Model.** Use an exact positive normal speed w in units of distance per unit
+  time. At time t the support has moved inward by w·t. The arrival time
+  for a signed inward distance d is d/w.
   - The structural edge-event relation still holds: both moving vertices lie
     on the edge's moving line.
   - The vertex-trajectory formula takes the weights as factors.
@@ -255,7 +266,10 @@ different setbacks per edge.
   a typed blocker outside them. It must never return a non-tree as complete.
 
 **Acceptance.**
-- Equal weights reproduce the unweighted skeleton exactly.
+- Unit speeds reproduce the unweighted graph and times. Giving every edge
+  the same speed w preserves all spatial nodes and arcs and divides each
+  event time by w. For a square of side four at speed two, the center
+  event occurs at time one.
 - A rectangle with two slopes gives its analytic ridge.
 - Random convex footprints with weights in [1/2, 2] give trees whose node
   times equal weighted distances.
@@ -282,10 +296,10 @@ different setbacks per edge.
   second geometry kernel.
 
 **Acceptance.**
-- Face polygons tile the source polygon exactly: their exact areas sum to the
-  source area.
-- The offset at t equals the region offset with an infinite mitre limit for
-  every corpus shape where both complete.
+- Face interiors are pairwise disjoint and their regularized union equals
+  the source. Check shared-edge incidence and the exact area sum as well.
+- The offset at t equals the region offset where a finite mitre limit admits every
+  required join and both constructions complete.
 - Offsets across an event time match their limits from both sides.
 
 ### 5.5 Roofs
@@ -311,8 +325,8 @@ different setbacks per edge.
 **Rung: performance, memory.**
 
 - **Event scheduling.** Line paths recompute every candidate after each event,
-  which is quadratic in the event count. Use a priority queue keyed by exact
-  time and invalidate only the candidates next to changed vertices. Ties
+  including checks of reflex vertices against nonincident edges on the
+  general line path. Use a priority queue keyed by exact time and invalidate only the candidates next to changed vertices. Ties
   follow 5.1.
 - **Coordinate growth.** Each event time and point is built from earlier ones.
   Through the resource atlas, measure whether depth and bit size grow with
