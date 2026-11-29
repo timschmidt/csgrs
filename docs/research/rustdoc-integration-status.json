@@ -441,26 +441,38 @@
     {
       "path": "crates/hypersdf/CHANGELOG.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "fbee746b12da197539eca883a1c57bd684da4b250fe4e3c432eefc6a6d88b3be"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "fbee746b12da197539eca883a1c57bd684da4b250fe4e3c432eefc6a6d88b3be",
+      "review_base_revision": "00a90a896",
+      "reviewed_sha256": "18d4f594819d5640890b9770aa12ad2fa103264dba94c24d72dac7c122a52229",
+      "generated_scope": "Release descriptions reviewed against the current crate. Historical performance measurements were not repeated."
     },
     {
       "path": "crates/hypersdf/Cargo.toml",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "8fee66a35d82144d77391f9e04d9705cccccbca2eb169b292e9225ad268adb0e"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "8fee66a35d82144d77391f9e04d9705cccccbca2eb169b292e9225ad268adb0e",
+      "review_base_revision": "00a90a896",
+      "reviewed_sha256": "8fee66a35d82144d77391f9e04d9705cccccbca2eb169b292e9225ad268adb0e",
+      "generated_scope": "Manifest declarations, optional integrations and gated atlas targets reviewed. Default and all-feature library builds and the separate fuzz manifest checked."
     },
     {
       "path": "crates/hypersdf/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "a243d76d539411c6250a1a2ed6ab19876a87ffddbdf485fd0c887353d6110b94"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "a243d76d539411c6250a1a2ed6ab19876a87ffddbdf485fd0c887353d6110b94",
+      "review_base_revision": "00a90a896",
+      "reviewed_sha256": "bfd643a5d9f4e7722b11e37adf338b740e0dbd540c7d9db8c9958d8e6acb55dc",
+      "generated_scope": "All authored declarations and sweep bodies reviewed. Nightly all-feature private Rustdoc indexed 42/42 documented items. The near-surface classification sweep ran for four field families."
     },
     {
       "path": "crates/hypersdf/src/interval.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "214f1ee54c756dc7d3c45a061687b703805d06249ad5ecf1e4f4eacd6435869c"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "214f1ee54c756dc7d3c45a061687b703805d06249ad5ecf1e4f4eacd6435869c",
+      "review_base_revision": "00a90a896",
+      "reviewed_sha256": "9bb5dabc269ea1274955fd544123a605a6ee8367df3901eccee336a3b8ca60cd",
+      "generated_scope": "All authored declarations and interval arithmetic reviewed. Default and all-feature tests and private docs passed. Nightly all-feature private Rustdoc indexed 61/61 documented items. Some primitive range constructors return a fixed escalation stage."
     },
     {
       "path": "crates/hypersdf/tests/torus_enclosure.rs",

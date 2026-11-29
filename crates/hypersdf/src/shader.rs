@@ -49,6 +49,8 @@ impl SdfShaderExportReport {
     }
 }
 
+/// Emit a scalar function after checking the name’s lexical form and projecting its
+/// constants. Completion records source generation for preview use.
 pub(crate) fn export_expr_glsl_preview(
     expr: &SdfExpr,
     function_name: &str,
@@ -89,12 +91,18 @@ pub(crate) fn export_expr_glsl_preview(
     }
 }
 
+/// Accumulate diagnostics while recursively lowering one preview function.
 struct ShaderExportContext {
+    /// Host projection used for each literal.
     precision: SdfSamplingPrecision,
+    /// Failed finite projections encountered before emission stops.
     non_finite_constant_count: usize,
+    /// Diagnostics accumulated while constructing the function.
     unsupported_nodes: Vec<String>,
 }
 
+/// Recursively emit field arithmetic, CSG selection and inverse-coordinate substitution at
+/// the supplied point expression.
 fn emit_expr(
     expr: &SdfExpr,
     point_name: &str,
@@ -179,6 +187,8 @@ fn emit_expr(
     }
 }
 
+/// Emit each native primitive’s sign-equivalent field using lowered coordinates and
+/// parameters.
 fn emit_primitive(
     primitive: &SdfPrimitive,
     point_name: &str,
@@ -200,33 +210,12 @@ fn emit_primitive(
             c = emit_vec3(center, context)?,
             r2 = emit_real(radius_squared, context)?
         )),
-        SdfPrimitive::Aabb { min, max } => Some(format!(
-            "max(max(max({min_x} - {p}.x, {p}.x - {max_x}), max({min_y} - {p}.y, {p}.y - {max_y})), max({min_z} - {p}.z, {p}.z - {max_z}))",
-            p = point_name,
-            min_x = emit_real(&min.x, context)?,
-            min_y = emit_real(&min.y, context)?,
-            min_z = emit_real(&min.z, context)?,
-            max_x = emit_real(&max.x, context)?,
-            max_y = emit_real(&max.y, context)?,
-            max_z = emit_real(&max.z, context)?,
-        )),
+        SdfPrimitive::Aabb { min, max } => emit_box(point_name, min, max, None, context),
         SdfPrimitive::RoundedAabb {
             min,
             max,
             radius_squared,
-        } => {
-            let core = emit_aabb_core_value(point_name, min, max, context)?;
-            let outside = format!(
-                "dot(max(max({minv} - {p}, {p} - {maxv}), vec3(0.0)), max(max({minv} - {p}, {p} - {maxv}), vec3(0.0)))",
-                p = point_name,
-                minv = emit_vec3(min, context)?,
-                maxv = emit_vec3(max, context)?,
-            );
-            Some(format!(
-                "(({core}) <= 0.0 ? ({core}) - {r2} : ({outside}) - {r2})",
-                r2 = emit_real(radius_squared, context)?,
-            ))
-        }
+        } => emit_box(point_name, min, max, Some(radius_squared), context),
         SdfPrimitive::Cylinder {
             axis,
             center,
@@ -280,15 +269,16 @@ fn emit_primitive(
                 SdfCoordinate::Y => ("x", "z", &center.x, &center.z, "y", &center.y),
                 SdfCoordinate::Z => ("x", "y", &center.x, &center.y, "z", &center.z),
             };
-            Some(format!(
-                "pow(dot(vec2({p}.{a} - {ca}, {p}.{b} - {cb}), vec2({p}.{a} - {ca}, {p}.{b} - {cb})) + pow({p}.{axis_component} - {center_axis}, 2.0) + {major_r2} - {minor_r2}, 2.0) - 4.0 * {major_r2} * dot(vec2({p}.{a} - {ca}, {p}.{b} - {cb}), vec2({p}.{a} - {ca}, {p}.{b} - {cb}))",
-                p = point_name,
-                ca = emit_real(ca, context)?,
-                cb = emit_real(cb, context)?,
-                center_axis = emit_real(center_axis, context)?,
-                major_r2 = emit_real(major_radius_squared, context)?,
-                minor_r2 = emit_real(minor_radius_squared, context)?,
-            ))
+            let ca = emit_real(ca, context)?;
+            let cb = emit_real(cb, context)?;
+            let center_axis = emit_real(center_axis, context)?;
+            let major_r2 = emit_real(major_radius_squared, context)?;
+            let minor_r2 = emit_real(minor_radius_squared, context)?;
+            let radial = format!("vec2({point_name}.{a} - {ca}, {point_name}.{b} - {cb})");
+            let rho2 = format!("dot({radial}, {radial})");
+            let axial = format!("({point_name}.{axis_component} - {center_axis})");
+            let q = format!("({rho2} + {axial} * {axial} + {major_r2} - {minor_r2})");
+            Some(format!("{q} * {q} - 4.0 * {major_r2} * {rho2}"))
         }
         SdfPrimitive::Slab { plane, half_width } => Some(format!(
             "abs(dot({}, {}) + {}) - {}",
@@ -300,24 +290,39 @@ fn emit_primitive(
     }
 }
 
-fn emit_aabb_core_value(
-    point_name: &str,
-    min: &hyperlimit::Point3,
-    max: &hyperlimit::Point3,
+/// Emit the maximum face residual for a box, or the two branches of the
+/// rounded-box field. Order the lowered constants on each axis so the shader
+/// uses the same opposite-corner convention as native point evaluation.
+fn emit_box(
+    p: &str,
+    first: &hyperlimit::Point3,
+    second: &hyperlimit::Point3,
+    radius_squared: Option<&Real>,
     context: &mut ShaderExportContext,
 ) -> Option<String> {
+    let mut axis = |a: &Real, b: &Real| {
+        let a = lower_real(a, context)?;
+        let b = lower_real(b, context)?;
+        Some((format_float(a.min(b)), format_float(a.max(b))))
+    };
+    let (lx, hx) = axis(&first.x, &second.x)?;
+    let (ly, hy) = axis(&first.y, &second.y)?;
+    let (lz, hz) = axis(&first.z, &second.z)?;
+    let core = format!(
+        "max(max(max({lx} - {p}.x, {p}.x - {hx}), max({ly} - {p}.y, {p}.y - {hy})), max({lz} - {p}.z, {p}.z - {hz}))"
+    );
+    let Some(radius_squared) = radius_squared else {
+        return Some(core);
+    };
+    let r2 = emit_real(radius_squared, context)?;
+    let delta =
+        format!("max(max(vec3({lx}, {ly}, {lz}) - {p}, {p} - vec3({hx}, {hy}, {hz})), vec3(0.0))");
     Some(format!(
-        "max(max(max({min_x} - {p}.x, {p}.x - {max_x}), max({min_y} - {p}.y, {p}.y - {max_y})), max({min_z} - {p}.z, {p}.z - {max_z}))",
-        p = point_name,
-        min_x = emit_real(&min.x, context)?,
-        min_y = emit_real(&min.y, context)?,
-        min_z = emit_real(&min.z, context)?,
-        max_x = emit_real(&max.x, context)?,
-        max_y = emit_real(&max.y, context)?,
-        max_z = emit_real(&max.z, context)?,
+        "(({core}) <= 0.0 ? ({core}) - {r2} : dot({delta}, {delta}) - {r2})"
     ))
 }
 
+/// Lower three point coordinates in x, y, z order for a GLSL vector literal.
 fn emit_vec3(point: &hyperlimit::Point3, context: &mut ShaderExportContext) -> Option<String> {
     Some(format!(
         "vec3({}, {}, {})",
@@ -327,6 +332,7 @@ fn emit_vec3(point: &hyperlimit::Point3, context: &mut ShaderExportContext) -> O
     ))
 }
 
+/// Lower the three retained linear coefficients in storage order.
 fn emit_lattice_vec3(
     vector: &hyperlattice::Vector3,
     context: &mut ShaderExportContext,
@@ -339,6 +345,7 @@ fn emit_lattice_vec3(
     ))
 }
 
+/// Apply the first three rows of the retained inverse affine matrix to a shader point.
 fn emit_affine_point(
     matrix: &hyperlattice::Matrix4,
     point_name: &str,
@@ -362,7 +369,13 @@ fn emit_affine_point(
     ))
 }
 
+/// Format a finite preview projection as a scalar shader literal.
 fn emit_real(value: &Real, context: &mut ShaderExportContext) -> Option<String> {
+    lower_real(value, context).map(format_float)
+}
+
+/// Lower once at the requested host precision and count a failed projection.
+fn lower_real(value: &Real, context: &mut ShaderExportContext) -> Option<f64> {
     let lowered = match context.precision {
         SdfSamplingPrecision::F32 => value.to_f32_lossy().map(f64::from),
         SdfSamplingPrecision::F64 => value.to_f64_lossy(),
@@ -371,23 +384,17 @@ fn emit_real(value: &Real, context: &mut ShaderExportContext) -> Option<String> 
         context.non_finite_constant_count += 1;
         return None;
     };
-    Some(format_float(value))
+    Some(value)
 }
 
+/// Use a round-tripping floating literal, including exponential notation for
+/// small magnitudes and a decimal point for whole numbers without an exponent.
 fn format_float(value: f64) -> String {
-    let mut text = format!("{value:.9}");
-    while text.contains('.') && text.ends_with('0') {
-        text.pop();
-    }
-    if text.ends_with('.') {
-        text.push('0');
-    }
-    if !text.contains('.') {
-        text.push_str(".0");
-    }
-    text
+    format!("{value:?}")
 }
 
+/// Check the ASCII identifier spelling accepted by the exporter. The caller supplies a name
+/// available in its target shader.
 fn valid_glsl_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {

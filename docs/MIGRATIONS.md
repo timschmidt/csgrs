@@ -1,5 +1,18 @@
 # Migrations
 
+## HyperSDF box queries and shader literals (2026-11-29)
+
+Box and rounded-box queries accept either opposite corner first on each
+axis. The public `min` and `max` fields in query reports preserve the
+supplied corners. Read `interval.lower` and `interval.upper` for ordered
+bounds on the scalar. Point classification now forwards an undecided
+scalar branch's refinement request. Callers matching `Unsupported` should
+also handle the specific refinement need in the evidence.
+
+GLSL preview source may now use exponential notation. Numeric literals
+round-trip the requested host float projection. Both precision settings
+still emit a function with a GLSL `float` return type.
+
 ## Straight-skeleton input traversal and operation diagnostics (2026-11-29)
 
 A path edge reduced to its endpoint chord must cover that chord continuously

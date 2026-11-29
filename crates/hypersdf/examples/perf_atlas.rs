@@ -40,18 +40,22 @@ use perf_atlas::{Atlas, Outcome, Rng, Shape, Shaped, powers_of_two};
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// Embed a fixture integer directly in the scalar type.
 fn int(v: i64) -> Real {
     Real::from(v)
 }
 
+/// Construct an exact fixture ratio with nonzero signed denominator.
 fn ratio(n: i64, d: i64) -> Real {
     Real::new(Rational::new(n) / Rational::new(d))
 }
 
+/// Take ownership of three exact coordinates of a point.
 fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Embed an integer coordinate triple directly as a point.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     p(int(x), int(y), int(z))
 }
@@ -101,11 +105,14 @@ fn tree_shape(expr: &SdfExpr) -> Shape {
 
 /// A field plus the shape of its tree, measured once outside the timer.
 struct Field {
+    /// Retained field and its precomputed structural facts.
     sdf: Sdf,
+    /// Node count and longest root-to-leaf path of the input tree.
     shape: Shape,
 }
 
 impl Field {
+    /// Measure the input tree before constructing its retained field.
     fn new(expr: SdfExpr) -> Self {
         let shape = tree_shape(&expr);
         Self {
@@ -118,32 +125,39 @@ impl Field {
 /// A result carrying its field's tree shape for resource atlases; the shape
 /// was measured outside the timer and is only copied here.
 struct WithTree<T> {
+    /// Callback result supplying success or a failure reason.
     value: T,
+    /// Node count and longest root-to-leaf path of the input tree.
     shape: Shape,
 }
 
 impl<T: Outcome> Outcome for WithTree<T> {
+    /// Use the measured callback’s success criterion.
     fn succeeded(&self) -> bool {
         self.value.succeeded()
     }
+    /// Forward the measured callback’s failure reason when available.
     fn reason(&self) -> Option<String> {
         self.value.reason()
     }
+    /// Attach the precomputed input dimensions to the outcome.
     fn shape(&self) -> Option<Shape> {
         Some(self.shape)
     }
 }
 
+/// Pair the callback outcome with its input tree measurements.
 fn with_tree<T: Outcome>(value: T, shape: Shape) -> WithTree<T> {
     WithTree { value, shape }
 }
 
-/// Sphere `i` of a row of unit-radius-squared spheres along x.
+/// Sphere at x = 2i with small transverse offsets and squared radius from 1 through 4.
 fn ball(i: i64, rng: &mut Rng) -> SdfExpr {
     let c = pi(2 * i, rng.range(-1, 1), rng.range(-1, 1));
     SdfExpr::sphere(c, int(1 + rng.range(0, 3)))
 }
 
+/// Fixture families for tree-shape comparisons.
 const TREE_KINDS: [&str; 4] = [
     "left-deep union chain",
     "balanced union tree",
@@ -151,6 +165,8 @@ const TREE_KINDS: [&str; 4] = [
     "nested translations",
 ];
 
+/// Build a union of a nonempty list by pairing adjacent leaves at each level. Carry an odd
+/// final subtree forward.
 fn balanced(mut leaves: Vec<SdfExpr>) -> SdfExpr {
     while leaves.len() > 1 {
         let mut next = Vec::with_capacity(leaves.len().div_ceil(2));
@@ -189,7 +205,7 @@ fn tree(kind: &str, n: usize, rng: &mut Rng) -> SdfExpr {
     }
 }
 
-/// A query point inside the frame covered by the generated trees.
+/// A dyadic query drawn from a tree-size-dependent box, with no material-side constraint.
 fn query(n: usize, rng: &mut Rng) -> Point3 {
     p(
         ratio(rng.range(0, 2 * n as i64 * 16), 16),
@@ -198,7 +214,7 @@ fn query(n: usize, rng: &mut Rng) -> Point3 {
     )
 }
 
-/// A small query cell inside the frame covered by the generated trees.
+/// A cube of side 1/4 starting at a sampled dyadic point.
 fn query_cell(n: usize, rng: &mut Rng) -> (Point3, Point3) {
     let min = query(n, rng);
     let w = ratio(1, 4);
@@ -210,6 +226,7 @@ fn query_cell(n: usize, rng: &mut Rng) -> (Point3, Point3) {
     (min, max)
 }
 
+/// Fields with a known positive-x boundary point for gap-controlled queries.
 const SURFACE_KINDS: [&str; 4] = [
     "sphere",
     "irrational sphere",
@@ -239,6 +256,7 @@ fn surface_field(kind: &str) -> (SdfExpr, Real) {
     }
 }
 
+/// Primitive and composite fields for grid-based measurements.
 const SHAPES: [&str; 4] = [
     "sphere",
     "torus",
@@ -284,15 +302,18 @@ fn preview_grid(n: u32) -> SdfPreviewGrid {
     )
 }
 
+/// Divide the cube of side two into n cells per axis. The fixture supplies positive n.
 fn voxel_grid(n: u32) -> SdfVoxelCellGrid {
     let step = ratio(2, i64::from(n));
     SdfVoxelCellGrid::new(pi(-1, -1, -1), p(step.clone(), step.clone(), step), [n; 3])
 }
 
+/// Allow 2³⁰ graph entries and half the target usize range in work units per budget.
 fn graph_budget() -> ExpressionBudget {
     ExpressionBudget::new(1 << 30, usize::MAX / 2)
 }
 
+/// Allow 2¹⁶ dyadic bits and half the u64 work-unit range per budget.
 fn arithmetic_budget() -> DyadicBudget {
     DyadicBudget::new(1 << 16, u64::MAX / 2)
 }
@@ -301,6 +322,7 @@ fn arithmetic_budget() -> DyadicBudget {
 /// smooth arithmetic, no piecewise CSG).
 const PROGRAM_KINDS: [&str; 3] = ["sphere", "torus", "sine sheet"];
 
+/// Build a compilable sphere, torus or smooth sine sheet for enclosure workloads.
 fn program_field(kind: &str) -> SdfExpr {
     match kind {
         "sphere" | "torus" => mesh_field(kind),
@@ -315,21 +337,25 @@ fn program_field(kind: &str) -> SdfExpr {
     }
 }
 
+/// Read the current Hyperreal trace correlation summary for counter sampling.
 #[cfg(feature = "dispatch-trace")]
 fn correlation() -> hyperreal::dispatch_trace::TraceCorrelationSummary {
     hyperreal::dispatch_trace::snapshot_trace().correlation_summary()
 }
 
+/// Report dispatch events from the trace snapshot.
 #[cfg(feature = "dispatch-trace")]
 fn dispatch_events() -> u64 {
     correlation().dispatch_events
 }
 
+/// Report predicate events from the trace snapshot.
 #[cfg(feature = "dispatch-trace")]
 fn predicate_events() -> u64 {
     correlation().predicate_events
 }
 
+/// Report approximation events from the trace snapshot.
 #[cfg(feature = "dispatch-trace")]
 fn approximation_events() -> u64 {
     correlation().approximation_events
@@ -341,6 +367,8 @@ fn approximation_events() -> u64 {
 /// runs report the measured depth.
 const ATLAS_STACK: usize = 1 << 30;
 
+/// Run recursive workloads on the dedicated atlas thread, propagating spawn or worker
+/// failures.
 fn main() {
     std::thread::Builder::new()
         .name("perf-atlas".to_owned())
@@ -351,6 +379,7 @@ fn main() {
         .expect("atlas run");
 }
 
+/// Register requested counters, measure the three operation groups and finish the report.
 fn run() {
     let mut atlas = Atlas::from_args("hypersdf");
     // Recording dispatch labels allocates, so it runs only when asked for.
@@ -367,13 +396,15 @@ fn run() {
     atlas.finish();
 }
 
+/// Measure field construction, values, classification and gradients over tree shapes, then
+/// classify at shrinking exterior surface gaps.
 fn evaluation(atlas: &mut Atlas) {
     let sizes = powers_of_two(0, 13);
     atlas.operation(
         "evaluation",
         "evaluate point",
-        "CSG primitive count",
-        "Exact field value at a rational point, approximated to f64; sphere distances carry square roots.",
+        "primitive count (translation count for nested translations)",
+        "Evaluate the retained field at a rational point and project the result to f64. Sphere leaves use squared-distance residuals.",
     );
     for kind in TREE_KINDS {
         atlas.sweep(
@@ -399,7 +430,7 @@ fn evaluation(atlas: &mut Atlas) {
     atlas.operation(
         "evaluation",
         "classify point",
-        "CSG primitive count",
+        "primitive count (translation count for nested translations)",
         "Exact inside/boundary/outside classification of a rational point.",
     );
     for kind in TREE_KINDS {
@@ -422,7 +453,7 @@ fn evaluation(atlas: &mut Atlas) {
     atlas.operation(
         "evaluation",
         "gradient",
-        "CSG primitive count",
+        "primitive count (translation count for nested translations)",
         "Exact field gradient at a rational point (None at nonsmooth CSG ties).",
     );
     for kind in TREE_KINDS {
@@ -445,8 +476,8 @@ fn evaluation(atlas: &mut Atlas) {
     atlas.operation(
         "evaluation",
         "build field facts",
-        "CSG primitive count",
-        "Sdf::new: one pass of structural facts (metric, domain, gradient, Lipschitz status) over a cloned tree.",
+        "primitive count (translation count for nested translations)",
+        "Clone the tree, construct Sdf and read the node count from its structural facts.",
     );
     for kind in TREE_KINDS {
         atlas.sweep(
@@ -480,6 +511,8 @@ fn evaluation(atlas: &mut Atlas) {
     }
 }
 
+/// Sweep cell queries by tree size, near-surface classification by gap and native
+/// subdivision by depth.
 fn bounds(atlas: &mut Atlas) {
     let sizes = powers_of_two(0, 13);
     for (name, description) in [
@@ -496,7 +529,12 @@ fn bounds(atlas: &mut Atlas) {
             "Certified Lipschitz bound of the field over a 1/4-wide cell.",
         ),
     ] {
-        atlas.operation("bounds", name, "CSG primitive count", description);
+        atlas.operation(
+            "bounds",
+            name,
+            "primitive count (translation count for nested translations)",
+            description,
+        );
         for kind in TREE_KINDS {
             atlas.sweep(
                 kind,
@@ -596,6 +634,8 @@ fn bounds(atlas: &mut Atlas) {
     }
 }
 
+/// Measure previews, contour proposals, conservative voxel classification and native voxel
+/// enclosures as resolution increases.
 fn meshing(atlas: &mut Atlas) {
     let resolutions = [
         2.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0, 96.0, 128.0,

@@ -4,6 +4,15 @@
 
 Initial release.
 
+- Box fields use componentwise ordered bounds for both the authored box and
+  the query cell. A reversed cell could previously receive an inverted
+  certified interval. Rounded-box bounds now include the interior face
+  residual for every corner ordering.
+- Point classification preserves the refinement need and stage of an
+  undecided scalar construction, including one nested in a field offset.
+- Preview shaders preserve small projected constants, order projected box
+  corners and square signed torus terms by multiplication.
+
 - Torus cell intervals are the exact range of the field over the cell. They
   were bounds on its two terms evaluated separately, which lost the shared
   dependence on radial distance.

@@ -47,6 +47,7 @@ pub(crate) fn merge_outcome_provenance<T>(
     }
 }
 
+/// Rank predicate stages for recording the furthest stage reached by a chain.
 #[inline(always)]
 const fn stage_rank(stage: Escalation) -> u8 {
     match stage {
@@ -291,10 +292,12 @@ impl SdfCellLocation {
     }
 }
 
+/// Composed certainty and report consistency witnesses.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Check mixed certainty joins and manually inconsistent evidence.
     #[test]
     fn composed_certainty_never_upgrades_approximate_evidence() {
         assert_eq!(
@@ -376,9 +379,9 @@ impl SdfPointClassificationReport {
 /// Report returned by AABB/cell classification.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SdfCellClassificationReport {
-    /// Minimum corner of the closed query cell.
+    /// First query corner, retained in the supplied axis order.
     pub min: hyperlimit::Point3,
-    /// Maximum corner of the closed query cell.
+    /// Opposite query corner, retained in the supplied axis order.
     pub max: hyperlimit::Point3,
     /// Conservative cell location.
     pub location: SdfCellLocation,

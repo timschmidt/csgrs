@@ -4,7 +4,7 @@
 //! wider interval when their operands depend on the same coordinates.
 //! Sphere and torus intervals bound their sign-equivalent polynomial fields.
 //! A square root requires a nonnegative child interval throughout the cell.
-//! Classification consumes only certified sign decisions.
+//! Comparisons that select interval endpoints use the strict construction policy.
 
 use core::cmp::Ordering;
 
@@ -12,7 +12,9 @@ use hyperlimit::{Escalation, Point3, PredicateOutcome, RefinementNeed};
 use hyperreal::Real;
 
 use crate::expr::{SdfCoordinate, SdfExpr};
-use crate::policy::compare_reals_for_construction as compare_reals;
+use crate::policy::{
+    compare_reals_for_construction as compare_reals, ordered_box_corners, ordered_endpoints,
+};
 use crate::primitive::{
     SdfPrimitive, capsule_domain, cylinder_domain, farthest_squared_distance3_to_aabb,
     half_width_domain, radial_squared, radius_squared_domain, rounded_aabb_domain,
@@ -34,9 +36,9 @@ pub struct SdfInterval {
 /// Report returned by interval evaluation over a closed AABB.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SdfIntervalReport {
-    /// Minimum corner of the closed query cell.
+    /// First query corner as supplied by the caller.
     pub min: Point3,
-    /// Maximum corner of the closed query cell.
+    /// Opposite query corner as supplied by the caller.
     pub max: Point3,
     /// Certified interval, or `None` when unsupported or undecided.
     pub interval: Option<SdfInterval>,
@@ -108,6 +110,7 @@ pub(crate) fn interval_expr_cell(
     }
 }
 
+/// Enclose a constant by its singleton value over any query cell.
 fn constant_interval(value: &Real) -> PredicateOutcome<SdfInterval> {
     PredicateOutcome::decided(
         SdfInterval {
@@ -120,6 +123,7 @@ fn constant_interval(value: &Real) -> PredicateOutcome<SdfInterval> {
     )
 }
 
+/// Select one coordinate projection and strictly order its two endpoints.
 fn coordinate_interval(
     axis: SdfCoordinate,
     min: &Point3,
@@ -145,6 +149,7 @@ fn coordinate_interval(
     )
 }
 
+/// Bound the affine expression by summing the extrema of its independent coordinate terms.
 fn linear_interval(
     coefficients: &hyperlattice::Vector3,
     offset: &Real,
@@ -265,6 +270,8 @@ fn interval_primitive_cell(
     }
 }
 
+/// Apply the unnormalized plane equation to the cell, retaining the sign convention of its
+/// oriented normal.
 fn plane_interval(
     plane: &hyperlimit::Plane3,
     min: &Point3,
@@ -286,6 +293,8 @@ fn plane_interval(
     )
 }
 
+/// Subtract the squared radius from the nearest and farthest squared distances between the
+/// center and the cell. Both extremal points belong to the cell.
 fn sphere_interval(
     center: &Point3,
     radius_squared: &Real,
@@ -316,12 +325,22 @@ fn sphere_interval(
     )
 }
 
+/// Enclose the maximum of the six face residuals using ordered extents of both boxes. The
+/// individual residuals can attain their lower bounds at different points.
 fn aabb_interval(
     shape_min: &Point3,
     shape_max: &Point3,
     cell_min: &Point3,
     cell_max: &Point3,
 ) -> PredicateOutcome<SdfInterval> {
+    let (shape_min, shape_max) = match ordered_box_corners(shape_min, shape_max) {
+        Ok(corners) => corners,
+        Err((needed, stage)) => return PredicateOutcome::unknown(needed, stage),
+    };
+    let (cell_min, cell_max) = match ordered_box_corners(cell_min, cell_max) {
+        Ok(corners) => corners,
+        Err((needed, stage)) => return PredicateOutcome::unknown(needed, stage),
+    };
     let intervals = [
         (&shape_min.x - &cell_max.x, &shape_min.x - &cell_min.x),
         (&cell_min.x - &shape_max.x, &cell_max.x - &shape_max.x),
@@ -353,6 +372,8 @@ fn aabb_interval(
     )
 }
 
+/// Hull the core support and exterior squared-distance ranges after subtracting the squared
+/// radius. Inactive branches can widen the enclosure.
 fn rounded_aabb_interval(
     shape_min: &Point3,
     shape_max: &Point3,
@@ -390,6 +411,8 @@ fn rounded_aabb_interval(
     }
 }
 
+/// Bound the absolute plane residual minus the half-width in the authored plane’s
+/// coefficient scale.
 fn slab_interval(
     plane: &hyperlimit::Plane3,
     half_width: &Real,
@@ -414,6 +437,8 @@ fn slab_interval(
     }
 }
 
+/// Enclose the pointwise maximum of the transverse squared-radius residual and the axial
+/// cap residual.
 fn cylinder_interval(
     axis: SdfCoordinate,
     center: &Point3,
@@ -438,6 +463,8 @@ fn cylinder_interval(
     }
 }
 
+/// Add squared radial distance to squared axial overhang beyond the segment and subtract
+/// the squared radius.
 fn capsule_interval(
     axis: SdfCoordinate,
     center: &Point3,
@@ -511,7 +538,8 @@ fn torus_interval(
     }
 }
 
-/// Return true when either endpoint strictly separates this enclosure from zero.
+/// Return true only for a proved positive lower bound or negative upper bound.
+/// An unresolved comparison cannot establish separation.
 fn excludes_zero(interval: &SdfInterval) -> bool {
     let zero = Real::zero();
     match compare_reals(&interval.lower, &zero) {
@@ -630,6 +658,8 @@ fn torus_range(
     })
 }
 
+/// Use nearest and farthest transverse coordinates for the squared-distance extrema, then
+/// subtract the supplied squared radius.
 fn cylinder_radial_interval(
     axis: SdfCoordinate,
     center: &Point3,
@@ -660,6 +690,8 @@ fn cylinder_radial_interval(
     })
 }
 
+/// Bound absolute axial displacement from the center minus half-height. The query axis may
+/// be reversed.
 fn cylinder_axial_interval(
     axis: SdfCoordinate,
     center: &Point3,
@@ -686,6 +718,8 @@ fn cylinder_axial_interval(
     })
 }
 
+/// Square the positive part of axial displacement beyond the segment. Points projecting
+/// onto the segment have zero axial contribution.
 fn capsule_axial_squared_interval(
     axis: SdfCoordinate,
     center: &Point3,
@@ -722,6 +756,7 @@ fn capsule_axial_squared_interval(
     })
 }
 
+/// Shift the projected coordinate interval by the center and bound its square.
 fn axis_squared_interval(
     axis: SdfCoordinate,
     center: &Point3,
@@ -741,6 +776,8 @@ fn axis_squared_interval(
     })
 }
 
+/// Square endpoints in monotone order on either half-line. Crossing zero introduces a zero
+/// lower bound and uses the farther endpoint for the upper bound.
 fn square_interval(interval: SdfInterval) -> Result<SdfInterval, PredicateOutcome<SdfInterval>> {
     let zero = Real::zero();
     match compare_reals(&interval.lower, &zero) {
@@ -780,6 +817,8 @@ fn square_interval(interval: SdfInterval) -> Result<SdfInterval, PredicateOutcom
     }
 }
 
+/// Combine decided ranges and retain their weakest certainty and furthest stage. An
+/// unresolved operand or endpoint operation prevents publication of the combined range.
 fn combine_interval_pair<F>(
     left: PredicateOutcome<SdfInterval>,
     right: PredicateOutcome<SdfInterval>,
@@ -815,6 +854,7 @@ where
     }
 }
 
+/// Bound pointwise minimum using the two lower bounds and the two upper bounds separately.
 fn interval_min(
     left: SdfInterval,
     right: SdfInterval,
@@ -826,6 +866,7 @@ fn interval_min(
     })
 }
 
+/// Bound pointwise maximum using the two lower bounds and the two upper bounds separately.
 fn interval_max(
     left: SdfInterval,
     right: SdfInterval,
@@ -837,6 +878,7 @@ fn interval_max(
     })
 }
 
+/// Enclose both inputs with the least lower endpoint and greatest upper endpoint.
 fn interval_hull(
     left: SdfInterval,
     right: SdfInterval,
@@ -848,6 +890,7 @@ fn interval_hull(
     })
 }
 
+/// Add corresponding endpoints to cover all sums, including dependent operands.
 fn interval_add(
     left: SdfInterval,
     right: SdfInterval,
@@ -859,6 +902,7 @@ fn interval_add(
     })
 }
 
+/// Subtract opposite endpoints to cover all differences.
 fn interval_sub(
     left: SdfInterval,
     right: SdfInterval,
@@ -870,6 +914,7 @@ fn interval_sub(
     })
 }
 
+/// Select extrema from all four endpoint products by strict comparisons.
 fn interval_mul(
     left: SdfInterval,
     right: SdfInterval,
@@ -893,6 +938,7 @@ fn interval_mul(
     })
 }
 
+/// Reverse and negate the endpoints while transporting the child receipt.
 fn map_interval_complement(
     outcome: PredicateOutcome<SdfInterval>,
 ) -> PredicateOutcome<SdfInterval> {
@@ -914,6 +960,8 @@ fn map_interval_complement(
     }
 }
 
+/// Apply the absolute-value range rule to a completed child or propagate the unresolved
+/// outcome.
 fn map_interval_abs(outcome: PredicateOutcome<SdfInterval>) -> PredicateOutcome<SdfInterval> {
     match outcome {
         PredicateOutcome::Decided {
@@ -928,6 +976,8 @@ fn map_interval_abs(outcome: PredicateOutcome<SdfInterval>) -> PredicateOutcome<
     }
 }
 
+/// Apply the real square-root domain and range rules to a completed child or propagate
+/// uncertainty.
 fn map_interval_sqrt(outcome: PredicateOutcome<SdfInterval>) -> PredicateOutcome<SdfInterval> {
     match outcome {
         PredicateOutcome::Decided {
@@ -942,6 +992,8 @@ fn map_interval_sqrt(outcome: PredicateOutcome<SdfInterval>) -> PredicateOutcome
     }
 }
 
+/// Bound absolute value on the relevant half-lines. A range crossing zero contributes zero
+/// to the scalar enclosure.
 fn abs_interval(interval: SdfInterval) -> Result<SdfInterval, PredicateOutcome<SdfInterval>> {
     let zero = Real::zero();
     match compare_reals(&interval.lower, &zero) {
@@ -973,6 +1025,8 @@ fn abs_interval(interval: SdfInterval) -> Result<SdfInterval, PredicateOutcome<S
     }
 }
 
+/// Require a nonnegative lower endpoint before taking both square roots. A negative lower
+/// bound or failed scalar root produces an unsupported interval outcome.
 fn sqrt_interval(interval: SdfInterval) -> Result<SdfInterval, PredicateOutcome<SdfInterval>> {
     let zero = Real::zero();
     match compare_reals(&interval.lower, &zero) {
@@ -1002,6 +1056,7 @@ fn sqrt_interval(interval: SdfInterval) -> Result<SdfInterval, PredicateOutcome<
     }
 }
 
+/// Subtract the field offset from both endpoints in the source field’s scalar units.
 fn map_interval_offset(
     outcome: PredicateOutcome<SdfInterval>,
     amount: &Real,
@@ -1024,6 +1079,7 @@ fn map_interval_offset(
     }
 }
 
+/// Project each coordinate into its closed interval to construct a nearest cell point.
 fn closest_point_in_aabb(
     point: &Point3,
     min: &Point3,
@@ -1036,6 +1092,8 @@ fn closest_point_in_aabb(
     ))
 }
 
+/// Sum the nearest and farthest independent squared coordinate gaps to enclose squared
+/// distance to a box throughout the query.
 fn squared_distance_to_aabb_interval(
     shape_min: &Point3,
     shape_max: &Point3,
@@ -1057,6 +1115,7 @@ fn squared_distance_to_aabb_interval(
     })
 }
 
+/// Sum the three squared interval gaps for the minimum squared distance between boxes.
 fn squared_aabb_gap(
     shape_min: &Point3,
     shape_max: &Point3,
@@ -1069,6 +1128,8 @@ fn squared_aabb_gap(
     Ok(&(&dx + &dy) + &dz)
 }
 
+/// Order both endpoint pairs. Touching or overlapping projections have zero gap, and
+/// disjoint projections contribute their squared separation.
 fn interval_gap_squared(
     a_min: &Real,
     a_max: &Real,
@@ -1099,6 +1160,8 @@ fn interval_gap_squared(
     Ok(&gap * &gap)
 }
 
+/// Take the farther query endpoint’s squared distance to the target interval. Convexity
+/// guarantees a maximum at an endpoint.
 fn farthest_interval_distance_squared(
     interval_min: &Real,
     interval_max: &Real,
@@ -1110,6 +1173,7 @@ fn farthest_interval_distance_squared(
     max_real(from_min, from_max)
 }
 
+/// Clamp the coordinate to the target interval and square the displacement.
 fn squared_distance_to_interval_point(
     point: &Real,
     min: &Real,
@@ -1120,6 +1184,7 @@ fn squared_distance_to_interval_point(
     Ok(&delta * &delta)
 }
 
+/// Select the larger squared displacement from the center coordinate to either endpoint.
 fn farthest_axis_squared(
     point: &Real,
     min: &Real,
@@ -1130,6 +1195,8 @@ fn farthest_axis_squared(
     max_real(&min_delta * &min_delta, &max_delta * &max_delta)
 }
 
+/// Project onto the two transverse intervals, copying the axial coordinate unused by radial
+/// distance.
 fn closest_point_in_radial_aabb(
     axis: SdfCoordinate,
     point: &Point3,
@@ -1154,6 +1221,7 @@ fn closest_point_in_radial_aabb(
     Ok(closest)
 }
 
+/// Return the value or its nearest endpoint after strictly ordering the bounds.
 fn clamp_real(value: &Real, a: &Real, b: &Real) -> Result<Real, PredicateOutcome<SdfInterval>> {
     let (lo, hi) = ordered_pair(a, b)?;
     match compare_reals(value, &lo) {
@@ -1177,19 +1245,15 @@ fn clamp_real(value: &Real, a: &Real, b: &Real) -> Result<Real, PredicateOutcome
     }
 }
 
+/// Copy endpoints in increasing order or return the refinement request for their undecided
+/// order.
 fn ordered_pair(a: &Real, b: &Real) -> Result<(Real, Real), PredicateOutcome<SdfInterval>> {
-    match compare_reals(a, b) {
-        PredicateOutcome::Decided {
-            value: Ordering::Greater,
-            ..
-        } => Ok((b.clone(), a.clone())),
-        PredicateOutcome::Decided { .. } => Ok((a.clone(), b.clone())),
-        PredicateOutcome::Unknown { needed, stage } => {
-            Err(PredicateOutcome::unknown(needed, stage))
-        }
-    }
+    let (lo, hi) = ordered_endpoints(a, b)
+        .map_err(|(needed, stage)| PredicateOutcome::unknown(needed, stage))?;
+    Ok((lo.clone(), hi.clone()))
 }
 
+/// Choose the lesser by strict comparison. At equality retain the left operand.
 fn min_real(left: Real, right: Real) -> Result<Real, PredicateOutcome<SdfInterval>> {
     match compare_reals(&left, &right) {
         PredicateOutcome::Decided {
@@ -1203,6 +1267,7 @@ fn min_real(left: Real, right: Real) -> Result<Real, PredicateOutcome<SdfInterva
     }
 }
 
+/// Choose the greater by strict comparison. At equality retain the left operand.
 fn max_real(left: Real, right: Real) -> Result<Real, PredicateOutcome<SdfInterval>> {
     match compare_reals(&left, &right) {
         PredicateOutcome::Decided {
@@ -1216,6 +1281,8 @@ fn max_real(left: Real, right: Real) -> Result<Real, PredicateOutcome<SdfInterva
     }
 }
 
+/// Accumulate the lesser and greater endpoint products on each independent axis, starting
+/// at the offset. Either order of each endpoint pair yields the same range.
 fn affine_interval(
     coefficients: [&Real; 3],
     offset: &Real,

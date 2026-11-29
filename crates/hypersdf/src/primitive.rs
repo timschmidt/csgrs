@@ -18,6 +18,7 @@ use crate::expr::SdfCoordinate;
 use crate::policy::{
     CONSTRUCTION_PREDICATE_POLICY, FINAL_PREDICATE_POLICY,
     compare_reals_for_construction as compare_reals, compare_reals_for_final_decision,
+    ordered_box_corners,
 };
 use crate::status::{SdfMetricStatus, SdfPointLocation};
 
@@ -25,17 +26,27 @@ use crate::status::{SdfMetricStatus, SdfPointLocation};
 #[derive(Clone, Debug, PartialEq)]
 pub enum SdfPrimitive {
     /// Oriented half-space whose inside is the plane's `Below` side.
-    Plane { plane: Plane3 },
+    Plane {
+        /// Oriented normal and constant defining the plane residual.
+        plane: Plane3,
+    },
     /// Sphere or ball represented by center and squared radius.
     ///
     /// The squared radius keeps classification square-root-free, mirroring the
     /// exact squared-distance route used by `hyperlimit`.
     Sphere {
+        /// Center used for the squared-distance residual.
         center: Point3,
+        /// Squared radius, required to be nonnegative when evaluated.
         radius_squared: Real,
     },
     /// Closed axis-aligned box.
-    Aabb { min: Point3, max: Point3 },
+    Aabb {
+        /// First of two opposite corners. Axis order may differ.
+        min: Point3,
+        /// Opposite corner delimiting the closed box.
+        max: Point3,
+    },
     /// Rounded axis-aligned box represented as an AABB dilated by a radius.
     ///
     /// The retained field is sign-equivalent and square-root-free: points
@@ -45,9 +56,9 @@ pub enum SdfPrimitive {
     /// Minkowski sum without introducing a square root into topology
     /// predicates.
     RoundedAabb {
-        /// Minimum corner of the core box.
+        /// First of two opposite corners of the core box.
         min: Point3,
-        /// Maximum corner of the core box.
+        /// Opposite corner of the core box. Axis order may differ.
         max: Point3,
         /// Squared dilation radius.
         radius_squared: Real,
@@ -107,7 +118,12 @@ pub enum SdfPrimitive {
     /// two parallel planes. The half-width is retained and validated exactly,
     /// keeping the slab as a geometric object package rather than immediately
     /// lowering it into arithmetic nodes.
-    Slab { plane: Plane3, half_width: Real },
+    Slab {
+        /// Oriented plane defining the central zero level.
+        plane: Plane3,
+        /// Nonnegative bound on the absolute unnormalized plane residual.
+        half_width: Real,
+    },
 }
 
 impl SdfPrimitive {
@@ -229,7 +245,10 @@ impl SdfPrimitive {
                 )?;
                 Ok(&squared_distance3(center, point) - radius_squared)
             }
-            Self::Aabb { min, max } => aabb_value(min, max, point),
+            Self::Aabb { min, max } => {
+                let (lo, hi) = ordered_core(min, max)?;
+                aabb_value(&lo, &hi, point)
+            }
             Self::RoundedAabb {
                 min,
                 max,
@@ -289,11 +308,13 @@ impl SdfPrimitive {
                 point,
                 FINAL_PREDICATE_POLICY,
             )),
-            Self::RoundedAabb { .. } => classify_scalar_primitive_value(self.scalar_value(point)),
-            Self::Cylinder { .. } => classify_scalar_primitive_value(self.scalar_value(point)),
-            Self::Capsule { .. } => classify_scalar_primitive_value(self.scalar_value(point)),
-            Self::Torus { .. } => classify_scalar_primitive_value(self.scalar_value(point)),
-            Self::Slab { .. } => classify_scalar_primitive_value(self.scalar_value(point)),
+            Self::RoundedAabb { .. } => {
+                classify_scalar_value(self.try_scalar_value(point).as_ref())
+            }
+            Self::Cylinder { .. } => classify_scalar_value(self.try_scalar_value(point).as_ref()),
+            Self::Capsule { .. } => classify_scalar_value(self.try_scalar_value(point).as_ref()),
+            Self::Torus { .. } => classify_scalar_value(self.try_scalar_value(point).as_ref()),
+            Self::Slab { .. } => classify_scalar_value(self.try_scalar_value(point).as_ref()),
         }
     }
 }
@@ -361,6 +382,7 @@ pub(crate) fn torus_domain(
     }
 }
 
+/// Certify the sign restriction for a retained dimension using the construction policy.
 fn nonnegative_domain(value: &Real) -> PredicateOutcome<bool> {
     match compare_reals(value, &Real::zero()) {
         PredicateOutcome::Decided {
@@ -372,11 +394,21 @@ fn nonnegative_domain(value: &Real) -> PredicateOutcome<bool> {
     }
 }
 
-fn classify_scalar_primitive_value(value: Option<Real>) -> PredicateOutcome<SdfPointLocation> {
-    let Some(value) = value else {
-        return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
+/// Decide the sign of a constructed scalar under the final policy. Forward a
+/// strict branch's refinement request when construction stopped there.
+pub(crate) fn classify_scalar_value(
+    value: Result<&Real, &SdfEvaluationError>,
+) -> PredicateOutcome<SdfPointLocation> {
+    let value = match value {
+        Ok(value) => value,
+        Err(SdfEvaluationError::Undecided { needed, stage, .. }) => {
+            return PredicateOutcome::unknown(*needed, *stage);
+        }
+        Err(_) => {
+            return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
+        }
     };
-    match compare_reals_for_final_decision(&value, &Real::zero()) {
+    match compare_reals_for_final_decision(value, &Real::zero()) {
         PredicateOutcome::Decided {
             value,
             certainty,
@@ -393,6 +425,7 @@ fn classify_scalar_primitive_value(value: Option<Real>) -> PredicateOutcome<SdfP
     }
 }
 
+/// Translate oriented plane side to field location and retain the predicate receipt.
 fn map_plane_point(
     outcome: hyperlimit::PredicateOutcome<PlaneSide>,
 ) -> hyperlimit::PredicateOutcome<SdfPointLocation> {
@@ -415,6 +448,7 @@ fn map_plane_point(
     }
 }
 
+/// Translate radial relation to field location and retain the predicate receipt.
 fn map_sphere_point(
     outcome: hyperlimit::PredicateOutcome<SpherePointLocation>,
 ) -> hyperlimit::PredicateOutcome<SdfPointLocation> {
@@ -437,6 +471,7 @@ fn map_sphere_point(
     }
 }
 
+/// Translate box incidence to field location and retain the predicate receipt.
 fn map_aabb_point(
     outcome: hyperlimit::PredicateOutcome<Aabb3PointLocation>,
 ) -> hyperlimit::PredicateOutcome<SdfPointLocation> {
@@ -459,6 +494,7 @@ fn map_aabb_point(
     }
 }
 
+/// Evaluate the authored normal dot product plus plane offset.
 fn plane_value(plane: &Plane3, point: &Point3) -> Real {
     let nx = &plane.normal.x * &point.x;
     let ny = &plane.normal.y * &point.y;
@@ -466,6 +502,17 @@ fn plane_value(plane: &Plane3, point: &Point3) -> Real {
     &(&(&nx + &ny) + &nz) + &plane.offset
 }
 
+/// Resolve the authored box for scalar evaluation, preserving the failed axis
+/// comparison’s refinement request if the corners cannot be ordered.
+fn ordered_core(a: &Point3, b: &Point3) -> Result<(Point3, Point3), SdfEvaluationError> {
+    ordered_box_corners(a, b).map_err(|(needed, stage)| SdfEvaluationError::Undecided {
+        operation: "AABB corner order",
+        needed,
+        stage,
+    })
+}
+
+/// Maximum of the six signed face residuals for a componentwise ordered box.
 fn aabb_value(min: &Point3, max: &Point3, point: &Point3) -> Result<Real, SdfEvaluationError> {
     let candidates = [
         &min.x - &point.x,
@@ -484,6 +531,8 @@ fn aabb_value(min: &Point3, max: &Point3, point: &Point3) -> Result<Real, SdfEva
     Ok(value)
 }
 
+/// Classify against the ordered core, then use the support residual inside or squared
+/// distance outside, subtracting the squared radius in either branch.
 fn rounded_aabb_value(
     min: &Point3,
     max: &Point3,
@@ -494,19 +543,21 @@ fn rounded_aabb_value(
         rounded_aabb_domain(radius_squared),
         "rounded AABB radius squared",
     )?;
+    let (min, max) = ordered_core(min, max)?;
     match decide(
-        classify_point_aabb3(min, max, point, CONSTRUCTION_PREDICATE_POLICY),
+        classify_point_aabb3(&min, &max, point, CONSTRUCTION_PREDICATE_POLICY),
         "rounded AABB point location",
     )? {
         Aabb3PointLocation::Inside | Aabb3PointLocation::Boundary => {
-            aabb_value(min, max, point).map(|value| &value - radius_squared)
+            aabb_value(&min, &max, point).map(|value| &value - radius_squared)
         }
         Aabb3PointLocation::Outside => {
-            Ok(&squared_distance_to_aabb(point, min, max)? - radius_squared)
+            Ok(&squared_distance_to_aabb(point, &min, &max)? - radius_squared)
         }
     }
 }
 
+/// Compute the absolute plane value minus a certified nonnegative half-width.
 fn slab_value(
     plane: &Plane3,
     half_width: &Real,
@@ -520,6 +571,8 @@ fn slab_value(
     }
 }
 
+/// Return the larger of the radial squared-distance residual and axial cap residual after
+/// dimension validation.
 fn cylinder_value(
     axis: SdfCoordinate,
     center: &Point3,
@@ -546,6 +599,7 @@ fn cylinder_value(
     }
 }
 
+/// Subtract the squared radius from the squared distance to the capped axial segment.
 fn capsule_value(
     axis: SdfCoordinate,
     center: &Point3,
@@ -582,6 +636,7 @@ fn capsule_value(
     Ok(&(&radial + &(&outside_axis * &outside_axis)) - radius_squared)
 }
 
+/// Evaluate the square-root-free torus polynomial after admitting its two squared radii.
 fn torus_value(
     axis: SdfCoordinate,
     center: &Point3,
@@ -603,6 +658,7 @@ fn torus_value(
     Ok(&q_squared - &radial_term)
 }
 
+/// Sum the squared coordinate displacements perpendicular to the selected axis.
 pub(crate) fn radial_squared(axis: SdfCoordinate, center: &Point3, point: &Point3) -> Real {
     let (a0, a1, b0, b1) = match axis {
         SdfCoordinate::X => (&center.y, &center.z, &point.y, &point.z),
@@ -614,6 +670,7 @@ pub(crate) fn radial_squared(axis: SdfCoordinate, center: &Point3, point: &Point
     &(&d0 * &d0) + &(&d1 * &d1)
 }
 
+/// Borrow the axial coordinate used in the cap, segment or torus equation.
 fn axis_value(axis: SdfCoordinate, point: &Point3) -> &Real {
     match axis {
         SdfCoordinate::X => &point.x,
@@ -622,6 +679,7 @@ fn axis_value(axis: SdfCoordinate, point: &Point3) -> &Real {
     }
 }
 
+/// Return the sum of squared displacements without constructing a square root.
 pub(crate) fn squared_distance3(a: &Point3, b: &Point3) -> Real {
     let dx = &a.x - &b.x;
     let dy = &a.y - &b.y;
@@ -669,6 +727,7 @@ pub(crate) fn farthest_squared_distance3_to_aabb(
     PredicateOutcome::decided(distance_squared, Certainty::Exact, Escalation::Exact)
 }
 
+/// Project onto an ordered core box and compute squared distance to the nearest point.
 fn squared_distance_to_aabb(
     point: &Point3,
     min: &Point3,
@@ -682,6 +741,8 @@ fn squared_distance_to_aabb(
     Ok(squared_distance3(point, &closest))
 }
 
+/// Clamp to an already ordered closed interval. An unresolved branch retains its evaluation
+/// diagnostic.
 fn clamp_to_interval(value: &Real, min: &Real, max: &Real) -> Result<Real, SdfEvaluationError> {
     match decide(compare_reals(value, min), "AABB lower clamp")? {
         Ordering::Less => Ok(min.clone()),

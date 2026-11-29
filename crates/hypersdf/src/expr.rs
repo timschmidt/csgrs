@@ -137,12 +137,12 @@ impl SdfExpr {
         Self::Primitive(SdfPrimitive::sphere(center, radius_squared))
     }
 
-    /// Construct a closed AABB expression.
+    /// Construct a closed AABB from two opposite corners, in either order on each axis.
     pub fn aabb(min: hyperlimit::Point3, max: hyperlimit::Point3) -> Self {
         Self::Primitive(SdfPrimitive::aabb(min, max))
     }
 
-    /// Construct a rounded AABB expression from a core box and squared radius.
+    /// Construct a rounded AABB from opposite core corners and a squared radius.
     ///
     /// The squared radius keeps exact classification square-root-free; the
     /// primitive remains sign-equivalent rather than a metric-distance field.

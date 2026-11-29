@@ -25,11 +25,13 @@ use crate::lipschitz::{SdfLipschitzReport, lipschitz_expr_cell};
 use crate::mesh::SdfMeshPreviewReport;
 use crate::policy::{FINAL_PREDICATE_POLICY, compare_reals_for_final_decision as compare_reals};
 use crate::primitive::SdfPrimitive;
-use crate::primitive::{farthest_squared_distance3_to_aabb, radius_squared_domain};
+use crate::primitive::{
+    classify_scalar_value, farthest_squared_distance3_to_aabb, radius_squared_domain,
+};
 use crate::sampling::{
     SdfGridSamplingError, SdfGridSamplingReport, SdfPreviewGrid, SdfSamplingPrecision,
     SdfSamplingReport, choose_max, choose_min, sample_expr_grid_preview,
-    sample_expr_points_preview, scalar_expr_point,
+    sample_expr_points_preview,
 };
 use crate::shader::{SdfShaderExportReport, export_expr_glsl_preview};
 use crate::solver::{SdfProjectionProposal, SdfProjectionReplayReport};
@@ -42,7 +44,9 @@ use crate::voxel::{SdfVoxelBatch, SdfVoxelCellGrid, SdfVoxelGridError, voxel_cel
 /// Retained exact-aware signed-distance or implicit field.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sdf {
+    /// Retained expression evaluated at query points or over closed cells.
     expr: SdfExpr,
+    /// Structural qualifications computed when the expression is retained.
     facts: SdfFacts,
 }
 
@@ -190,7 +194,8 @@ impl Sdf {
 
     /// Compute a certified scalar interval over a closed AABB/cell when the
     /// retained expression has an exact interval route. Torus primitive endpoints
-    /// are attained extrema of its sign-equivalent polynomial. Arithmetic combinations
+    /// are attained extrema of its sign-equivalent polynomial. Box shapes and query
+    /// cells use opposite corners, which may be reversed independently on each axis. Arithmetic combinations
     /// can widen the enclosure when operands share coordinates.
     pub fn interval_cell(&self, min: &Point3, max: &Point3) -> SdfIntervalReport {
         let outcome = interval_expr_cell(&self.expr, min, max, IntervalUse::Report);
@@ -298,9 +303,12 @@ impl Sdf {
 
     /// Export a preview-only GLSL scalar function.
     ///
-    /// Constants are lowered through named lossy `Real` exports. The report
-    /// records unsupported nodes, failed lowerings, and preview-only topology
-    /// status instead of treating shader source as exact evidence.
+    /// Choose an available function name in the target shader. The exporter checks
+    /// its ASCII spelling. The shader compiler resolves reserved words and names
+    /// already in scope. Precision selects the host projection of each constant.
+    /// Both projections emit a GLSL `float` function whose arithmetic precision
+    /// depends on the target. The report records failed projections and marks
+    /// the result as preview-only.
     pub fn export_glsl_preview(
         &self,
         function_name: &str,
@@ -347,6 +355,8 @@ impl Sdf {
     }
 }
 
+/// Classify at a point and retain its scalar when available. A decisive CSG child
+/// can establish the sign even when the combined scalar is unavailable.
 fn classify_expr_point_with_scalar(
     expr: &SdfExpr,
     point: &Point3,
@@ -363,10 +373,10 @@ fn classify_expr_point_with_scalar(
         | SdfExpr::Sin(_)
         | SdfExpr::Cos(_)
         | SdfExpr::Tan(_)
-        | SdfExpr::Offset { .. } => classify_scalar_expr_point_with_value(expr, point),
-        SdfExpr::Primitive(primitive) => {
-            let scalar = primitive.scalar_value(point);
-            (classify_scalar_value(scalar.as_ref()), scalar)
+        | SdfExpr::Offset { .. }
+        | SdfExpr::Primitive(_) => {
+            let scalar = crate::evaluation::evaluate_expr(expr, point);
+            (classify_scalar_value(scalar.as_ref()), scalar.ok())
         }
         SdfExpr::Union(left, right) => {
             let (left_outcome, left_scalar) = classify_expr_point_with_scalar(left, point);
@@ -399,6 +409,8 @@ fn classify_expr_point_with_scalar(
     }
 }
 
+/// Dispatch a closed cell to its primitive predicate, interval bound or CSG rule.
+/// Transforms require a supported inverse enclosure for the entire cell.
 fn classify_expr_cell(
     expr: &SdfExpr,
     min: &Point3,
@@ -436,38 +448,7 @@ fn classify_expr_cell(
     }
 }
 
-fn classify_scalar_expr_point_with_value(
-    expr: &SdfExpr,
-    point: &Point3,
-) -> (PredicateOutcome<SdfPointLocation>, Option<hyperreal::Real>) {
-    let value = scalar_expr_point(expr, point);
-    (classify_scalar_value(value.as_ref()), value)
-}
-
-fn classify_scalar_value(value: Option<&hyperreal::Real>) -> PredicateOutcome<SdfPointLocation> {
-    let Some(value) = value else {
-        return PredicateOutcome::unknown(
-            hyperlimit::RefinementNeed::Unsupported,
-            Escalation::Undecided,
-        );
-    };
-    match compare_reals(value, &hyperreal::Real::zero()) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => {
-            let location = match value {
-                Ordering::Less => SdfPointLocation::Inside,
-                Ordering::Equal => SdfPointLocation::Boundary,
-                Ordering::Greater => SdfPointLocation::Outside,
-            };
-            PredicateOutcome::decided(location, certainty, stage)
-        }
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
-}
-
+/// Classify from a field enclosure, forwarding unresolved bound construction.
 fn classify_interval_cell(
     expr: &SdfExpr,
     min: &Point3,
@@ -483,6 +464,8 @@ fn classify_interval_cell(
     }
 }
 
+/// A negative upper bound certifies the whole cell inside. Otherwise pass the
+/// upper comparison receipt to the lower-bound decision.
 fn interval_to_cell(
     lower: hyperreal::Real,
     upper: hyperreal::Real,
@@ -513,6 +496,8 @@ fn interval_to_cell(
     }
 }
 
+/// Once the upper bound admits zero or positive values, a positive lower bound
+/// certifies outside. A range containing zero receives the boundary label.
 fn interval_lower_to_cell(
     lower: hyperreal::Real,
     certainty: Certainty,
@@ -542,6 +527,7 @@ fn interval_lower_to_cell(
     }
 }
 
+/// Use plane, sphere and box predicates directly, and field enclosures for the other primitives.
 fn classify_primitive_cell(
     primitive: &SdfPrimitive,
     min: &Point3,
@@ -605,6 +591,7 @@ fn classify_primitive_cell(
     }
 }
 
+/// Map the oriented plane side to cell occupancy with the predicate receipt.
 fn map_plane_aabb(
     outcome: PredicateOutcome<PlaneAabbRelation>,
 ) -> PredicateOutcome<SdfCellLocation> {
@@ -625,6 +612,8 @@ fn map_plane_aabb(
     }
 }
 
+/// For overlapping cells, strict inclusion requires even the farthest corner
+/// to lie inside the sphere. Tangency receives the boundary label.
 fn map_sphere_aabb(
     outcome: PredicateOutcome<AabbSphereIntersection>,
     min: &Point3,
@@ -691,6 +680,8 @@ fn map_sphere_aabb(
     }
 }
 
+/// For overlapping boxes, strict inclusion of both opposite cell corners
+/// certifies strict inclusion along all three axes.
 fn map_aabb_aabb(
     outcome: PredicateOutcome<Aabb3Intersection>,
     shape_min: &Point3,
@@ -747,6 +738,8 @@ fn map_aabb_aabb(
     }
 }
 
+/// Combine locations for minimum-field union. Either inside operand suffices
+/// when the other predicate is unresolved.
 fn combine_point_union(
     left: PredicateOutcome<SdfPointLocation>,
     right: PredicateOutcome<SdfPointLocation>,
@@ -781,6 +774,8 @@ fn combine_point_union(
     }
 }
 
+/// Combine locations for maximum-field intersection. Either outside operand
+/// suffices when the other predicate is unresolved.
 fn combine_point_intersection(
     left: PredicateOutcome<SdfPointLocation>,
     right: PredicateOutcome<SdfPointLocation>,
@@ -815,6 +810,8 @@ fn combine_point_intersection(
     }
 }
 
+/// A single wholly inside operand suffices for union inclusion. Both operands
+/// must exclude the cell to certify it outside.
 fn combine_cell_union(
     left: PredicateOutcome<SdfCellLocation>,
     right: PredicateOutcome<SdfCellLocation>,
@@ -851,6 +848,8 @@ fn combine_cell_union(
     }
 }
 
+/// A wholly outside operand suffices for intersection exclusion. Both operands
+/// must contain the cell to certify it inside.
 fn combine_cell_intersection(
     left: PredicateOutcome<SdfCellLocation>,
     right: PredicateOutcome<SdfCellLocation>,
@@ -886,6 +885,8 @@ fn combine_cell_intersection(
     }
 }
 
+/// Apply a binary rule to two decided point locations, merging certainty and
+/// escalation. Otherwise forward the first unresolved operand.
 fn combine_point<F>(
     left: PredicateOutcome<SdfPointLocation>,
     right: PredicateOutcome<SdfPointLocation>,
@@ -918,6 +919,8 @@ where
     }
 }
 
+/// Apply a binary rule to two decided cell locations, merging certainty and
+/// escalation. Otherwise forward the first unresolved operand.
 fn combine_cell<F>(
     left: PredicateOutcome<SdfCellLocation>,
     right: PredicateOutcome<SdfCellLocation>,
@@ -950,6 +953,7 @@ where
     }
 }
 
+/// Exchange inside and outside for a point and retain its decision evidence.
 fn map_point_complement(
     outcome: PredicateOutcome<SdfPointLocation>,
 ) -> PredicateOutcome<SdfPointLocation> {
@@ -963,6 +967,7 @@ fn map_point_complement(
     }
 }
 
+/// Exchange conservative inclusion and exclusion, retaining boundary and unknown evidence.
 fn map_cell_complement(
     outcome: PredicateOutcome<SdfCellLocation>,
 ) -> PredicateOutcome<SdfCellLocation> {
@@ -976,11 +981,13 @@ fn map_cell_complement(
     }
 }
 
+/// CSG receipt and decisive-child regression witnesses.
 #[cfg(test)]
 mod provenance_tests {
     use super::*;
     use hyperlimit::RefinementNeed;
 
+    /// A composed result carries the weaker of two consumed decisions.
     #[test]
     fn csg_composition_preserves_approximate_certainty() {
         let approximate = PredicateOutcome::decided(
@@ -1003,6 +1010,7 @@ mod provenance_tests {
         );
     }
 
+    /// One proved interior point suffices for union membership.
     #[test]
     fn decisive_csg_child_can_dominate_an_unknown_child() {
         let inside = PredicateOutcome::decided(

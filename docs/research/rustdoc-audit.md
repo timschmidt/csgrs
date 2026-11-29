@@ -31037,6 +31037,49 @@ paths, including 2,964 Rust files and 75 Cargo manifests. The workspace
 library check, focused Clippy with warnings denied, workspace formatting,
 and staged whitespace checks passed under the session’s full-check waiver.
 
+## HyperSDF box enclosures, point evidence and preview shaders (29 November 2026)
+
+At `00a90a896`, reversing the endpoints of the segment from the origin to
+`(3, 0, 0)` in the unit-box field produced certified bounds `[2, -1]`.
+Reversing the authored box corners could also move the center outside.
+The corrected ordinary field ranges from −1 to 2 on that segment. With
+squared rounding radius one, the interior residual and exterior squared
+distance give values −2, −1, 0 and 3 at integer x from 0 through 3.
+The regression checks the field through point, interval, offset and cell
+queries, including all eight authored corner orders. A separate strict
+branch witness checks the refinement reason and stage in the report.
+
+| Reviewed surface | Current evidence |
+| --- | --- |
+| Crate manifest and changelog | Matched feature and example declarations to their targets. The historical grid timing remains a historical measurement. |
+| `src/interval.rs`, `src/policy.rs`, `src/primitive.rs` | Reviewed enclosure, domain and scalar selection code. Both sets of opposite corners are ordered componentwise before face bounds are computed. The rounded field encloses both retained branches. |
+| `src/sdf.rs`, `src/status.rs`, `src/expr.rs` | Reviewed point and cell dispatch, strict scalar construction, terminal decisions, CSG evidence and the affected public constructors and report fields. A failed branch comparison previously became generic unsupported evidence on the public point route. |
+| `src/shader.rs` and the two new integration targets | Reviewed preview projection, scalar expressions, inverse transforms and box and torus emission. Tiny constants previously printed as zero. The spindle torus used GLSL `pow` on a negative base. |
+| `examples/perf_atlas.rs` | Reviewed all fixture generators, timed operations, output shapes, cutoffs and magnitude labels. The quick near-surface sweep certified outside in all 44 measured cases across four families. |
+
+Under all features, nightly private Rustdoc indexed 61/61 items in
+`interval.rs`, 7/7 in `policy.rs`, 69/69 in `primitive.rs`, 44/44 in
+`sdf.rs`, 72/72 in `status.rs`, 58/58 in `expr.rs`, 27/27 in `shader.rs`
+and 42/42 in the atlas example. Standalone test-target Rustdoc indexed
+3/3 in `box_fields.rs` and 1/1 in `shader_preview.rs`. All six test
+bodies ran in both feature configurations.
+
+Default and all-feature HyperSDF suites passed 133 and 197 tests. Both
+private library documentation builds passed with warnings denied. The
+all-target all-feature Clippy check, standalone fuzz build check and 19
+downstream csgrs SDF tests passed. A software OpenGL ES 3.1 compute
+shader compiled, linked and evaluated the actual emitted functions. The
+two box samples gave −1 and 2, the two rounded-box samples gave −2 and 3,
+the signed torus polynomial gave 4, and the constant gave exactly 2⁻⁴⁰.
+
+The interval code still has strict extrema selectors that return values
+without their successful comparison receipts. Some primitive enclosure
+reports therefore use a fixed escalation stage. Per-comparison provenance
+across these paths remains open. Shader completion covers source
+generation; embedding also requires a function name available in the
+target language and scope. The integration queue now has 89 whole-file
+reviews pending, in addition to the repository-wide audit.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
