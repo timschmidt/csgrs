@@ -32357,6 +32357,58 @@ both stationary-fillet-to-region-offset compositions. WASI Preview 1 ran
 tests. Hypercurve formatting, warnings-denied all-feature library Clippy
 and private Rustdoc passed under the session's focused-check waiver.
 
+## STEP atlas fixture identity and private documentation
+
+Reviewed every recipe, helper, resource reader, cache and outcome in
+`crates/hyperbrep-io/examples/perf_atlas.rs`, the conversion chain in
+`crates/hyperbrep-io/tests/support/mod.rs` and the package targets in
+`crates/hyperbrep-io/Cargo.toml`. The atlas owns the P35–P37 evidence
+for its declared input axes. Part 21 syntax workloads accept synthetic
+entity references. Geometry import uses text from a validated native
+model. The round trip checks the aggregate number of faces. The cuboid
+clearance, prism cardinality and numeric fixture regressions have
+independent exact expectations.
+
+On `1d6df4f20`, the four-vertex comb point had six profile vertices,
+giving twelve vertices across its two prism caps. Cuboid occurrences
+overlapped at the origin. Seed 9 reduced a nominal two-place decimal
+to an integer. Seed 11 cancelled the factor of three in every coordinate
+of the nonterminating series, allowing exact faceted export. The
+default-seed quick resource report also recorded success for the
+nonterminating case at exponent one. Numeric materialization computed
+the maximum rational width but omitted it from the resource report.
+
+The corrected comb axis runs from 6 to 1,026 vertices, preserving the
+original one-to-256-tooth solids. Unsupported counts decline construction.
+Convex prism magnitudes remain 4 through 1,024. Cuboids retain their
+dimensions and have one millimetre of clearance along Y. Changed decimal
+numerators preserve the requested fractional precision or the factor of
+three in the reduced denominator. The dyadic series still uses exactly
+one over a power of two. Literal width now reaches the resource report,
+including 17 bits for the exact fraction 3/20000. Historical timings at
+the old comb labels or using the old cuboid placements and decimal
+fixtures represent different inputs.
+
+Stable warnings-denied private Rustdoc built the example. Nightly JSON
+contained docs on all 44 emitted local items in the example and both
+items sourced from its shared unit fixture. The generated thread-local
+cache declarations carried their docs. The test expansion contained all
+seven fixture checks. Cargo's default package test graph now selects the
+example as a test harness. All seven passed, as did four STEP unit-graph
+tests, three writer-limit tests, focused formatting and warnings-denied
+Clippy on the example and the faceted benchmark. The integration ledger
+has 24 files pending whole-file review.
+
+The release example ran all 15 operations with `--quick --resources`.
+The report had 424 successful points, 22 writer refusals, 13 ceiling
+outcomes and 19 skipped points. All 12 nonterminating cases reported
+`NonTerminatingDecimal`. Both terminating series succeeded at all 12
+exponents. The ten remaining refusals were the stepped shaft's unsupported
+revolution surfaces. Every recorded comb axis matched its generated
+profile cardinalities, and every successful numeric materialization
+reported a positive rational width. These observations classify workload
+outcomes without establishing a timing improvement.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

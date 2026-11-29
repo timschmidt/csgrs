@@ -43,15 +43,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "bfeb15d00ede60fa469b3f60eba37db8ab9aa43073a192b19ea42844f642137d",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "4929f6ec745069b6910d17d1c8e052dbb04f915372bdd7a37c5e71e98756b22e",
-      "generated_scope": "Reviewed disabled dependency defaults, std predicate dependency, thirteen exchange benchmark declarations and the discovered atlas. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
+      "review_base_revision": "1d6df4f20",
+      "reviewed_sha256": "3f5c2e1458780cb9fff45b22e02f25ed562b4181abe8476a9fadea5596360c8f",
+      "generated_scope": "Reviewed the library dependencies, thirteen exchange benchmark declarations and the example target. Verified the locked Cargo metadata and the default package test unit graph. The perf-atlas development dependency provides the shared scalar shape reader. The STEP atlas fixture regressions run in the default package test command."
     },
     {
       "path": "crates/hyperbrep-io/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "545b255f207dcf6ae13d99c3a99426db6a4114080b609507268604463293eebd"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "545b255f207dcf6ae13d99c3a99426db6a4114080b609507268604463293eebd",
+      "review_base_revision": "1d6df4f20",
+      "reviewed_sha256": "a86ebcbfcf5aff8c18fea83b5a95990d5274230f1dd8c3d696ba0c2c7f95bfc2",
+      "generated_scope": "Reviewed every parser, model, writer, importer, unit-chain, cache and round-trip recipe, both macro-generated fixture caches and the resource readers. Checked the private Rustdoc inventory and expanded example tests. Verified profile cardinality, spatial separation, reduced coordinate denominators, typed writer refusals and the reported rational width. The resource and coverage results are recorded in rustdoc-audit.md."
     },
     {
       "path": "crates/hyperbrep/Cargo.toml",

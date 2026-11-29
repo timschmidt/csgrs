@@ -21,6 +21,10 @@ num = { version = "0.4.3", features = ["num-bigint"] }
 perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
 serde_json = "1.0.149"
 
+[[example]]
+name = "perf_atlas"
+test = true
+
 [[bench]]
 name = "part21"
 harness = false

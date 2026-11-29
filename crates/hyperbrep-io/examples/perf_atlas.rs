@@ -10,20 +10,21 @@
 //! - model complexity of native Hyperbrep solids: profile vertices of a
 //!   convex or comb (concave) prism, holes in a machined plate, bodies in an
 //!   assembly, and steps of a revolved shaft;
-//! - decimal digits of every coordinate, including non-terminating values
-//!   that the exact writer refuses;
-//! - depth of a conversion-based unit chain, with unit and inch factors.
+//! - denominator exponent in cuboid corner coordinates, including a series
+//!   with a factor of three that survives reduction;
+//! - depth of a conversion chain ending at the metre, with factors 1 and 25.4.
 //!
 //! Write operations serialize from a native model built outside the timer.
 //! Read operations start from STEP text written outside the timer by the same
-//! crate. Round trips do both and compare topology counts.
+//! crate. Round trips do both and compare the total face count across bodies.
 //!
 //! Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hyperbrep-io --example perf_atlas -- --out atlas.json [--quick] [--resources]`.
 //! With `--resources`, written files report their entity count; imported
-//! models report their vertices, edges and faces as `nodes` and their largest
-//! vertex coordinate in bits; traversed exchanges report their value-nesting
-//! depth; unit chains report the bits of the resolved exact scale.
+//! models report their vertices, edges and faces as `nodes`. Rational widths
+//! count numerator plus denominator bits. Imports inspect explicit vertex
+//! coordinates, numeric materialization inspects the parsed literals, and unit
+//! resolution inspects the exact scale. Traversal reports maximum value depth.
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -37,6 +38,7 @@ use hyperbrep_io::step::{
 };
 use perf_atlas::{Atlas, Rng, Shape, Shaped, powers_of_two};
 
+/// Share the metre-based unit fixture with the STEP unit conformance tests.
 #[path = "../tests/support/mod.rs"]
 mod support;
 
@@ -44,7 +46,7 @@ mod support;
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
-/// Syntax limits wide enough that the swept sizes, not admission, bound work.
+/// Syntax envelope for the generated DATA sections, including deeply nested aggregates.
 const SYNTAX: ReadLimits = ReadLimits {
     input_bytes: 1 << 30,
     tokens: usize::MAX,
@@ -56,6 +58,7 @@ const SYNTAX: ReadLimits = ReadLimits {
     sections: 256,
 };
 
+/// Accept the synthetic Part 21 sizes and permit up to 256 MiB of decoded header text.
 fn read_options() -> StepReadOptions {
     StepReadOptions {
         syntax: SYNTAX,
@@ -63,6 +66,8 @@ fn read_options() -> StepReadOptions {
     }
 }
 
+/// Lift the visit, scalar, text, edge-use and knot count limits for these sweeps.
+/// Keep the default numeric lexeme and unit-scale limits active.
 fn import_limits() -> ImportLimits {
     ImportLimits {
         entity_visits: usize::MAX,
@@ -74,6 +79,8 @@ fn import_limits() -> ImportLimits {
     }
 }
 
+/// Select metre output and a fixed file name and timestamp. Permit up to 1 GiB
+/// of output and keep the default numeric limits.
 fn write_options() -> StepWriteOptions<'static> {
     StepWriteOptions {
         limits: WriteLimits {
@@ -86,6 +93,7 @@ fn write_options() -> StepWriteOptions<'static> {
     }
 }
 
+/// Use strict decisions with ten million refinements and one million promotions per invocation.
 fn context() -> OperationContext {
     OperationContext::strict(WorkBudget {
         refinements: 10_000_000,
@@ -98,13 +106,14 @@ fn mm(n: i64) -> Real {
     (Real::from(n) / Real::from(1000)).expect("nonzero divisor")
 }
 
+/// Convert two integer millimetre coordinates to a planar point in metres.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(mm(x), mm(y))
 }
 
 /// `n` vertices on the convex parabola `y = x^2`, closed by its chord.
 fn convex_profile(n: usize) -> Vec<Point2> {
-    let n = n.max(3) as i64;
+    let n = n as i64;
     (0..n)
         .map(|i| point(i - n / 2, (i - n / 2).pow(2)))
         .collect()
@@ -112,7 +121,7 @@ fn convex_profile(n: usize) -> Vec<Point2> {
 
 /// A comb with `teeth` rectangular teeth: `4 * teeth + 2` vertices, concave.
 fn comb_profile(teeth: usize) -> Vec<Point2> {
-    let teeth = teeth.max(1) as i64;
+    let teeth = teeth as i64;
     let mut out = vec![point(0, 0), point(2 * teeth, 0)];
     for t in (0..teeth).rev() {
         out.extend([
@@ -162,28 +171,39 @@ fn shaft(steps: usize) -> Option<BodySet> {
     builder::revolve(&profile).ok()
 }
 
+/// Extrude the selected profile by seven millimetres. Comb axis values have
+/// four vertices per tooth plus two along the base. Return no model for a
+/// cardinality the selected recipe cannot represent.
 fn prism(kind: &str, n: usize) -> Option<BodySet> {
     let profile = match kind {
-        "convex prism" => convex_profile(n),
-        _ => comb_profile(n.div_ceil(4)),
+        "convex prism" if n >= 3 => convex_profile(n),
+        "comb prism" if n >= 6 && (n - 2).is_multiple_of(4) => comb_profile((n - 2) / 4),
+        "convex prism" | "comb prism" => return None,
+        other => unreachable!("unknown prism kind {other}"),
     };
     builder::extrude(&profile, Real::zero(), mm(7)).ok()
 }
 
-/// `count` disjoint cuboids, each its own model.
+/// Build separate body occurrences. Cuboids grow in X and have a millimetre
+/// of clearance in Y. Identical cylinders share placement in distinct models.
 fn assembly(count: usize, cylinders: bool) -> Option<Vec<BodySet>> {
     (0..count as i64)
         .map(|i| {
             let body = if cylinders {
                 builder::cylinder(mm(2), mm(5)).ok()?
             } else {
-                builder::cuboid(Point3::origin(), Point3::new(mm(1 + i), mm(2), mm(3))).ok()?
+                builder::cuboid(
+                    Point3::new(Real::zero(), mm(3 * i), Real::zero()),
+                    Point3::new(mm(1 + i), mm(3 * i + 2), mm(3)),
+                )
+                .ok()?
             };
             Some(body)
         })
         .collect()
 }
 
+/// Select every solid in model order, assigning each occurrence the same STEP name.
 fn step_bodies<'a>(sets: impl IntoIterator<Item = &'a BodySet>) -> Vec<StepBody<'a>> {
     sets.into_iter()
         .flat_map(|set| {
@@ -206,6 +226,8 @@ fn written(text: Result<String, String>) -> Shaped<Result<String, String>> {
     })
 }
 
+/// Write planar polygonal bodies and keep the representation ID for reimport.
+/// Convert operation and exchange errors to atlas failure messages.
 fn faceted(bodies: &[StepBody<'_>]) -> Result<(String, u64), String> {
     let output = write_faceted(bodies, &write_options(), &context())
         .result
@@ -215,6 +237,8 @@ fn faceted(bodies: &[StepBody<'_>]) -> Result<(String, u64), String> {
     Ok((output.into_text(), representation))
 }
 
+/// Write an advanced representation with explicit edge topology and retain its ID.
+/// Surface, numeric and operation failures are reported by the timing harness.
 fn advanced(bodies: &[StepBody<'_>]) -> Result<(String, u64), String> {
     let output = write_advanced(bodies, &write_options(), &context())
         .result
@@ -234,6 +258,7 @@ fn write_text(writer: &str, bodies: &[StepBody<'_>]) -> Shaped<Result<String, St
     written(output.map(|(text, _)| text))
 }
 
+/// Decode the file and import the selected representation under the strict geometry budget.
 fn import(text: &str, representation: u64) -> Result<ImportedRepresentation, String> {
     let file = StepFile::read(text.as_bytes(), &read_options()).map_err(|e| format!("{e:?}"))?;
     file.import_representation(representation, &import_limits(), &context())
@@ -270,14 +295,15 @@ fn imported(
     })
 }
 
+/// Shared native fixture for one series point. A failed construction has no body sets.
 type Models = Option<Rc<Vec<BodySet>>>;
+/// Cached STEP document and representation ID for one successfully written fixture.
 type Text = Option<Rc<(String, u64)>>;
 
 thread_local! {
-    // Native construction is superlinear in the swept sizes (a 1024-vertex
-    // prism takes seconds), so each model and its STEP text are built once
-    // and shared by every operation that sweeps them.
+    /// Native fixtures keyed by model kind and complexity, including failed builds.
     static MODELS: RefCell<HashMap<(&'static str, usize), Models>> = RefCell::default();
+    /// Prewritten inputs for read operations, including refusals on constructed models.
     static TEXTS: RefCell<HashMap<(&'static str, usize), Text>> = RefCell::default();
 }
 
@@ -291,6 +317,7 @@ fn model(kind: &'static str, n: usize) -> Models {
     models
 }
 
+/// Construct a prism, plate, shaft or assembly for a registered series. Propagate a builder refusal as missing input.
 fn build(kind: &str, n: usize) -> Option<Vec<BodySet>> {
     match kind {
         "convex prism" | "comb prism" => prism(kind, n).map(|b| vec![b]),
@@ -358,6 +385,7 @@ fn entity(kind: &str, id: usize, rng: &mut Rng, out: &mut String) {
     }
 }
 
+/// Wrap DATA records in a complete Part 21 exchange with a fixed automotive-design header.
 fn envelope(data: &str) -> String {
     format!(
         "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('atlas'),'2;1');\nFILE_NAME('atlas.step','2026-11-27T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n{data}ENDSEC;\nEND-ISO-10303-21;\n"
@@ -401,6 +429,7 @@ fn traverse(text: &str) -> Result<(usize, u64), String> {
     Ok((exchange.entities().len(), deepest))
 }
 
+/// Attach the entity count and maximum argument-tree depth to a successful traversal.
 fn traversed(result: Result<(usize, u64), String>) -> Shaped<Result<(usize, u64), String>> {
     Shaped::new(result, |result| {
         result.as_ref().ok().map(|&(nodes, depth)| Shape {
@@ -425,8 +454,9 @@ fn parse(text: &str) -> Shaped<Result<usize, String>> {
     })
 }
 
-/// Parse, then materialize every numeric lexeme as an exact rational.
-fn materialize(text: &str) -> Result<u64, String> {
+/// Return the largest materialized literal's stored rational width, or zero
+/// for an exchange without numeric arguments. Propagate parse and scalar errors.
+fn largest_literal_width(text: &str) -> Result<u64, String> {
     let exchange = part21::parse(text.as_bytes(), &SYNTAX).map_err(|e| format!("{e:?}"))?;
     let limits = part21::NumberLimits {
         digits: usize::MAX,
@@ -450,8 +480,55 @@ fn materialize(text: &str) -> Result<u64, String> {
     Ok(largest)
 }
 
+/// Parse and materialize every numeric argument, including nested literals.
+/// A resource report reuses the width computed during this measured operation.
+fn materialize(text: &str) -> Shaped<Result<u64, String>> {
+    Shaped::new(largest_literal_width(text), |width| {
+        Some(Shape {
+            bits: *width.as_ref().ok()?,
+            ..Shape::default()
+        })
+    })
+}
+
+/// Profile series used by both writers, the faceted reader and the round trip.
 const PRISMS: [&str; 2] = ["convex prism", "comb prism"];
 
+/// Profile cardinalities registered for the write, read and round-trip operations.
+fn profile_axis(kind: &str) -> Vec<f64> {
+    match kind {
+        "convex prism" => powers_of_two(2, 10),
+        "comb prism" => powers_of_two(0, 8)
+            .into_iter()
+            .map(|teeth| 4.0 * teeth + 2.0)
+            .collect(),
+        other => unreachable!("unknown prism kind {other}"),
+    }
+}
+
+/// Generate the exact cuboid used in the writer’s coordinate precision sweep.
+fn coordinate_cuboid(kind: &str, d: u32, rng: &mut Rng) -> Option<BodySet> {
+    let base = if kind == "1 / 2^d" { 2 } else { 10 };
+    let scale = Real::from(base).powi_i64(i64::from(d)).ok()?;
+    let mut value = || {
+        let k = rng.range(1, 999_999);
+        let result = match kind {
+            // Keep the last fractional digit nonzero after decimal reduction.
+            "k / 10^d" => Real::from(if k % 10 == 0 { k - 1 } else { k }) / &scale,
+            "1 / 2^d" => Real::one() / &scale,
+            // Every nonzero corner coordinate must retain the prime factor three.
+            "k / (3 * 10^d)" => {
+                Real::from(if k % 3 == 0 { k - 1 } else { k }) / (&scale * Real::from(3))
+            }
+            other => unreachable!("unknown coordinate recipe {other}"),
+        };
+        result.expect("positive denominator")
+    };
+    let max = Point3::new(value(), value(), value());
+    builder::cuboid(Point3::origin(), max).ok()
+}
+
+/// Register the syntax, exchange and round-trip sweeps with shared inputs and write the selected atlas report.
 fn main() {
     let mut atlas = Atlas::from_args("hyperbrep-io");
     // Inputs are STEP text or immutable native models, and building them
@@ -528,8 +605,8 @@ fn main() {
     atlas.operation(
         "part21",
         "materialize number by digits",
-        "significand digits",
-        "Parse one Cartesian point whose three coordinates have the given number of digits, then materialize each as an exact rational.",
+        "digits after the decimal point",
+        "Parse one Cartesian point whose three coordinates have a leading 1 and the given number of fractional digits, then materialize each as an exact rational.",
     );
     let digits = powers_of_two(0, 16);
     for (kind, exponent) in [("plain", false), ("with E-exponent", true)] {
@@ -574,10 +651,7 @@ fn main() {
         );
     }
 
-    // Native construction outside the timer grows superlinearly (about 6 s
-    // for a 1024-vertex prism and 6 s for a 512-hole plate), which bounds
-    // these axes; the exchange calls themselves stay far below the ceiling.
-    let complexity = powers_of_two(2, 10);
+    // Limit fixture sizes because validated native construction occurs during setup.
     let counts = powers_of_two(0, 9);
     atlas.operation(
         "step write",
@@ -588,7 +662,7 @@ fn main() {
     for kind in PRISMS {
         atlas.sweep(
             kind,
-            &complexity,
+            &profile_axis(kind),
             |n, _| model(kind, n as usize),
             |sets| match sets {
                 Some(sets) => write_text("faceted", &step_bodies(sets.iter())),
@@ -600,7 +674,7 @@ fn main() {
         "step write",
         "write by feature count",
         "holes, bodies or shoulders",
-        "Exact export as one feature count grows: through-holes in a machined plate (faceted), disjoint cuboids in an assembly (faceted), cylinders in an assembly (advanced), or shoulders on a turned shaft (advanced; refused, because the advanced writer does not support revolution surfaces).",
+        "Exact export as one feature count grows: through-holes in a machined plate (faceted), disjoint cuboids in an assembly (faceted), cylinders in an assembly (advanced), or shoulders on a turned shaft (advanced; the shaft’s revolution surfaces are refused).",
     );
     let features = [
         "machined plate",
@@ -608,8 +682,7 @@ fn main() {
         "cylinder assembly",
         "turned shaft",
     ];
-    // The advanced writer refuses revolution surfaces, so turned shafts are
-    // swept (and marked failed) only by the write operation.
+    // The shaft fixture is refused by the writer and supplies no read input.
     let readable = &features[..3];
     for kind in features {
         atlas.sweep(
@@ -631,7 +704,7 @@ fn main() {
     for kind in PRISMS {
         atlas.sweep(
             kind,
-            &complexity,
+            &profile_axis(kind),
             |n, _| model(kind, n as usize),
             |sets| match sets {
                 Some(sets) => write_text("advanced", &step_bodies(sets.iter())),
@@ -642,7 +715,7 @@ fn main() {
     atlas.operation(
         "step write",
         "write_faceted by coordinate digits",
-        "decimal digits per coordinate",
+        "denominator exponent d",
         "Faceted export of a cuboid whose corner coordinates are k / 10^d (terminating), 1 / 2^d (terminating, d digits) or k / (3 * 10^d) (non-terminating, refused).",
     );
     let coordinate_digits = powers_of_two(0, 11);
@@ -650,23 +723,7 @@ fn main() {
         atlas.sweep(
             kind,
             &coordinate_digits,
-            |d, rng| {
-                let d = d as u32;
-                let scale = |base: i64, power: u32| {
-                    (0..power).fold(Real::one(), |acc, _| acc * Real::from(base))
-                };
-                let value = |rng: &mut Rng| -> Real {
-                    let k = Real::from(rng.range(1, 999_999));
-                    let result = match kind {
-                        "k / 10^d" => k / scale(10, d),
-                        "1 / 2^d" => Real::one() / scale(2, d),
-                        _ => k / (scale(10, d) * Real::from(3)),
-                    };
-                    result.expect("nonzero divisor")
-                };
-                let max = Point3::new(value(rng), value(rng), value(rng));
-                builder::cuboid(Point3::origin(), max).ok()
-            },
+            |d, rng| coordinate_cuboid(kind, d as u32, rng),
             |set| match set {
                 Some(set) => write_text("faceted", &step_bodies([set])),
                 None => written(Err("model construction failed".into())),
@@ -683,7 +740,7 @@ fn main() {
     for kind in PRISMS {
         atlas.sweep(
             kind,
-            &complexity,
+            &profile_axis(kind),
             |n, _| step_text(kind, n as usize),
             |text| match text {
                 Some(entry) => imported(import(&entry.0, entry.1)),
@@ -694,7 +751,7 @@ fn main() {
     atlas.operation(
         "step read",
         "import by feature count",
-        "holes, bodies or shoulders",
+        "holes or bodies",
         "Read and import written plates and assemblies.",
     );
     for &kind in readable {
@@ -717,7 +774,7 @@ fn main() {
     for kind in PRISMS {
         atlas.sweep(
             kind,
-            &complexity,
+            &profile_axis(kind),
             |n, _| step_text(kind, n as usize),
             |text| {
                 let entry = text.as_ref().ok_or("model construction or write failed")?;
@@ -731,7 +788,7 @@ fn main() {
         "step read",
         "context_units by chain depth",
         "conversion-based unit chain depth",
-        "Resolve a chain of conversion-based length units to an exact SI scale; factor 1 keeps the scale at 1, factor 25.4 grows it (refused past the 65536-bit unit-scale limit).",
+        "Resolve a chain of conversion-based length units to an exact SI scale; factor 1 keeps the scale at 1, factor 25.4 grows it and can reach the conservative 65536-bit product limit.",
     );
     let chains = powers_of_two(0, 14);
     for (kind, factor) in [("factor 1", "1."), ("factor 25.4", "25.4")] {
@@ -766,7 +823,7 @@ fn main() {
     );
     for kind in PRISMS.into_iter().chain(readable.iter().copied()) {
         let axis = if PRISMS.contains(&kind) {
-            &complexity
+            &profile_axis(kind)
         } else {
             &counts
         };
@@ -804,4 +861,115 @@ fn main() {
         );
     }
     atlas.finish();
+}
+
+#[cfg(test)]
+/// Fixture contracts for the magnitudes and outcome classes reported by the atlas.
+mod tests {
+    use super::*;
+
+    /// Each exported prism has one vertex per profile point on each cap.
+    #[test]
+    fn advertised_prism_vertices_match_both_caps() {
+        for kind in PRISMS {
+            for magnitude in profile_axis(kind).into_iter().take(2) {
+                let n = magnitude as usize;
+                let body = prism(kind, n).unwrap();
+                assert_eq!(body.model().counts().vertices, 2 * n, "{kind} at {n}");
+            }
+        }
+    }
+
+    /// A nonrepresentable profile count cannot silently select a different prism.
+    #[test]
+    fn unrepresentable_vertex_counts_decline_construction() {
+        assert!(prism("convex prism", 2).is_none());
+        for n in [0, 2, 4, 7, 8] {
+            assert!(prism("comb prism", n).is_none(), "requested {n} vertices");
+        }
+        assert_eq!(
+            prism("convex prism", 3).unwrap().model().counts().vertices,
+            6
+        );
+        assert_eq!(
+            prism("comb prism", 6).unwrap().model().counts().vertices,
+            12
+        );
+    }
+
+    /// The advertised disjoint cuboids have a one-millimetre gap in the assembly.
+    #[test]
+    fn cuboid_assembly_has_separated_occurrences() {
+        let bodies = assembly(3, false).unwrap();
+        for pair in bodies.windows(2) {
+            let left = pair[0].model().bounds().unwrap().unwrap();
+            let right = pair[1].model().bounds().unwrap().unwrap();
+            assert_eq!(right.mins.y - left.maxs.y, mm(1));
+        }
+    }
+
+    /// The saved seed produced 582.00 in a series advertising two fractional places.
+    #[test]
+    fn terminating_cuboid_uses_its_advertised_decimal_places() {
+        let mut rng = Rng::new(9);
+        for kind in ["k / 10^d", "1 / 2^d"] {
+            let body = coordinate_cuboid(kind, 2, &mut rng).unwrap();
+            let max = body.model().bounds().unwrap().unwrap().maxs;
+            for coordinate in [max.x, max.y, max.z] {
+                assert!((&coordinate * Real::from(100)).is_integer());
+                assert!(!(&coordinate * Real::from(10)).is_integer());
+            }
+        }
+    }
+
+    /// 1.5E-4 reduces to 3/20000, costing two numerator and fifteen denominator bits.
+    #[test]
+    fn materialization_reports_the_largest_stored_rational_width() {
+        use perf_atlas::Outcome;
+        let text = envelope("#1=A((1,1.5E-4),0.);\n");
+        assert_eq!(
+            materialize(&text).shape(),
+            Some(Shape {
+                bits: 17,
+                ..Shape::default()
+            })
+        );
+        assert_eq!(materialize("invalid").shape(), None);
+    }
+
+    /// The shaft series exercises the writer's outcome on a validated native revolution.
+    #[test]
+    fn stepped_shaft_reports_unsupported_revolution() {
+        let shaft = shaft(1).unwrap();
+        let error = write_advanced(&step_bodies([&shaft]), &write_options(), &context())
+            .result
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(
+            error.kind,
+            hyperbrep_io::step::WriteErrorKind::UnsupportedSurface(
+                hyperbrep::SurfaceKind::Revolution
+            )
+        ));
+    }
+
+    /// Seed 11 used to cancel the factor three in all three coordinates.
+    #[test]
+    fn nonterminating_cuboid_is_rejected_by_the_exact_writer() {
+        let body = coordinate_cuboid("k / (3 * 10^d)", 2, &mut Rng::new(11)).unwrap();
+        let max = body.model().bounds().unwrap().unwrap().maxs;
+        for coordinate in [max.x, max.y, max.z] {
+            use num::Integer;
+            let reduced = coordinate.exact_rational_ref().unwrap();
+            assert!(reduced.denominator().is_multiple_of(&3_u8.into()));
+        }
+        let error = write_faceted(&step_bodies([&body]), &write_options(), &context())
+            .result
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(
+            error.kind,
+            hyperbrep_io::step::WriteErrorKind::NonTerminatingDecimal
+        ));
+    }
 }

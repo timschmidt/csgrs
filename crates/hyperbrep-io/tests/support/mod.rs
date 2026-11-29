@@ -1,6 +1,10 @@
+//! Shared Part 21 unit graph for STEP import tests, benchmarks and the atlas.
+
 use std::fmt::Write;
 
-/// Forward unit chain with a shared dimension record, authored independently of the mapper.
+/// Build a conversion chain of `depth` links ending at the SI metre. Context
+/// #1 refers directly to the metre at depth zero. Each link inserts `factor`
+/// verbatim as a STEP length measure, so tests can supply their own lexemes.
 pub fn unit_chain(depth: usize, factor: &str) -> String {
     let mut source = String::from(
         "ISO-10303-21;HEADER;FILE_DESCRIPTION(('unit graph'),'2;1');FILE_NAME('units.step','2026-10-15T00:00:00',('tests'),('tests'),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;\n#2=DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n#3=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT($,.METRE.));\n",
