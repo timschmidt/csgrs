@@ -3,11 +3,9 @@
 //! This command performs file I/O but runs no benchmarks. The destination is the
 //! crate directory compiled into CARGO_MANIFEST_DIR. Criterion input resolution
 //! prefers CRITERION_HOME, then CARGO_TARGET_DIR, then executable-path discovery.
-//! The shared writer replaces/appends its marked report section; a failed read of
-//! an existing report falls back to a fresh heading before writing. Writes are
-//! not atomic. This direct command does not honor the benchmark callback's
-//! HYPERREAL_SKIP_BENCHMARK_REPORTS switch. Counts describe discovered records and
-//! registered suites, not successful execution of every benchmark.
+//! The writer validates and atomically replaces one generated section. Read and
+//! publication errors propagate. The explicit command also runs when automatic
+//! benchmark reports are disabled.
 
 /// Share the benchmark-report implementation with timing targets.
 /// The included module owns input parsing, suite discovery, section replacement

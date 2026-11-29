@@ -6,7 +6,14 @@ license = "MIT"
 description = "Operation timing and resource measurements across input kinds, magnitudes and seeded samples"
 publish = false
 
+[features]
+benchmark-report = ["dep:tempfile", "dep:serde_json", "dep:toml"]
+
 [dependencies]
+serde_json = { version = "1", optional = true }
+toml = { version = "0.8", optional = true }
+# Same-directory temporary files for Markdown report publication.
+tempfile = { version = "3", default-features = false, optional = true }
 # Enabled by examples that measure exact scalar graphs.
 hyperreal = { path = "../hyperreal", default-features = false, optional = true }
 

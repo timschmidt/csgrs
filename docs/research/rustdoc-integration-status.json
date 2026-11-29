@@ -593,9 +593,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "ce9f112fbaa73e129eef9e12c66a7268f58419f74ac17822b8f14d301c689912",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "b5f790b9554728454b968644b047fb9f1ba7303daaa5a83cbf259329bd830599",
-      "generated_scope": "Reviewed layered expression/Taylor and serde features, target-specific WASI dev dependencies, package include list and example/benchmark gates. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
+      "review_base_revision": "47206476c",
+      "reviewed_sha256": "f686228fda632c6db5a06a4984fc784a79815420e9c8fdfad5f79d5b99a92d12",
+      "generated_scope": "Reviewed layered expression/Taylor and serde features, target-specific WASI dev dependencies, package include list and example/benchmark gates. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Verified the benchmark-report development feature in locked Cargo metadata and compiled the benchmark consumers."
     },
     {
       "path": "crates/hypersolve/README.md",
@@ -606,8 +606,11 @@
     {
       "path": "crates/hypersolve/benches/support/benchmark_report.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "6a3034427e07a2124a67ff8227403c82271ed700fcf3889f3b2a1fc6b47e473d"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "6a3034427e07a2124a67ff8227403c82271ed700fcf3889f3b2a1fc6b47e473d",
+      "review_base_revision": "47206476c",
+      "reviewed_sha256": "84beab21c55af9064e18e0e6c0f5d6b5f5a6acd13f50ef1795f870a0926e2986",
+      "generated_scope": "Reviewed all publication, collection, formatting, target registration and command-guard paths before and after extraction. Verified the adapter through both tests, private Rustdoc, the expanded test harness and isolated report regeneration."
     },
     {
       "path": "crates/hypersolve/benches/taylor_composition.rs",
@@ -639,8 +642,11 @@
     {
       "path": "crates/hypersolve/benchmarks.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "38282e3a649e1fd97025e002efe7fb0ad940ab858153281525bef78479b35dbd"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "38282e3a649e1fd97025e002efe7fb0ad940ab858153281525bef78479b35dbd",
+      "review_base_revision": "47206476c",
+      "reviewed_sha256": "4cb1d948bcf0e4f38ce025f122f3f06576131fd5315f2ea8dd33e1bddf7249f1",
+      "generated_scope": "Reviewed the score, catalog, comparisons, result rows and both generated sections. Verified all 534 distinct IDs and row shapes, 12 Cargo registrations and feature gates, four comparison means, ten score ranks, the score delta and local links. Recorded limitations of the earlier statistics writer. Historical timings were not remeasured."
     },
     {
       "path": "crates/hypersolve/examples/perf_atlas.rs",
@@ -803,18 +809,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "13abe55f3662845f145c0fe25f7782d64ee283b754cac2c785f234715de7172e",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "a85a1e7053fd62a83b8d7ace2edd8ba190222dd7852a6bc6b8838bc3e366fe01",
-      "generated_scope": "Package manifest. Linux target dependencies supply stack probing, serde_json is a test dependency. Reviewed the optional non-default scalar dependency and both harness configurations."
+      "review_base_revision": "47206476c",
+      "reviewed_sha256": "297a8e844d4dd35556424517e47525f70fa37fb6bd92371570199d626c87eb0f",
+      "generated_scope": "Package manifest. Linux target dependencies supply stack probing, serde_json is a test dependency. Reviewed the optional non-default scalar dependency and both harness configurations. Verified the benchmark-report feature and optional reporting dependencies against the locked graph. The feature is disabled by default."
     },
     {
       "path": "crates/perf-atlas/src/lib.rs",
       "overlaps_rustdoc_branch": true,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "5c2dbb0d606af702c021f9308a3ab6a3d0be295d0a5996d9b9c92a4f72a7fcfe",
-      "generated_scope": "Reconciled the whole-file review at 8770db430 with all subsequent changes to sampling, outcome composition, memory and stack measurement, ceilings, registration, serialization and scalar feature exposure. Exercised core and all-feature tests, macro-provided Outcome implementations, native private docs and integration consumers. Dedicated module and workload evidence is recorded in the audit ledger.",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "a88c65e54b548202444754eb9f1a064d59d7c7681150deaf26c4fb09854bc3ad"
+      "generated_scope": "Reconciled the whole-file review at 8770db430 with all subsequent changes to sampling, outcome composition, memory and stack measurement, ceilings, registration, serialization and scalar feature exposure. Exercised core and all-feature tests, macro-provided Outcome implementations, native private docs and integration consumers. Dedicated module and workload evidence is recorded in the audit ledger. Reviewed the benchmark-report module gate and checked feature-enabled private documentation and both WebAssembly builds.",
+      "review_base_revision": "47206476c",
+      "reviewed_sha256": "58b1cd61585e92a425401cef21d0d1bdf3b906d2a2b9816193696ea35a79aa2e"
     },
     {
       "path": "crates/perf-atlas/src/memory.rs",

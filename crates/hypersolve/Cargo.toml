@@ -37,7 +37,7 @@ nalgebra = { version = "0.35.0", default-features = false, features = ["std"] }
 roots = "0.0.8"
 serde_json = "1.0.149"
 # Performance atlas sweeps (examples/perf_atlas.rs).
-perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
+perf-atlas = { path = "../perf-atlas", features = ["hyperreal", "benchmark-report"] }
 
 # Use the in-process property runner on WASI. Criterion also requires its
 # single-threaded backend there.

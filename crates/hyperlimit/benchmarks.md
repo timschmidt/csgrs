@@ -43,7 +43,7 @@ This file is updated automatically by the benchmark binaries.
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report
 
-Every registered benchmark target is catalogued below. Every Criterion result found under `target/criterion` is included without a name or implementation filter; non-Criterion targets write their own linked reports. Each timing binary refreshes this section after it runs.
+The catalog lists the crate’s explicit Cargo benchmark targets. These historical tables came from stored Criterion results. The earlier writer substituted the mean for missing bounds or medians and labeled every interval 95%. The original confidence level and availability of each statistic cannot be recovered from the table alone.
 
 Run the complete non-instrumented timing set with:
 

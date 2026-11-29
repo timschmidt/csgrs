@@ -31855,6 +31855,42 @@ discovery. Both configurations passed all 11 integration tests and all 506
 benchmark smoke cases. Focused warnings-denied Clippy passed. This run
 measured no new timing ratios. The 38 incoming whole-file obligations remain.
 
+## Criterion report publication and stored statistics (29 November 2026)
+
+On `47206476c`, the Hypersolve report command deleted a hand-written appendix
+after an unmatched opening marker and returned success. A stored mean of
+10 ns without a median or confidence interval produced a 10 ns median and two
+10 ns bounds. A malformed throughput count appeared as zero elements.
+The five crate writers shared these behaviors.
+
+Reviewed `crates/hypersolve/benches/support/benchmark_report.rs` and the
+corresponding Hyperreal, Hyperlattice, Hyperlimit and Hypertri adapters. The
+optional development feature now centralizes publication in
+`crates/perf-atlas/src/benchmark_report.rs` and collection and rendering in
+`crates/perf-atlas/src/benchmark_report/criterion.rs`. P35–P37 regressions
+cover preservation of Markdown outside a valid section, malformed markers,
+invalid UTF-8, symlinks and file modes, incomplete statistics, duplicate
+measurement IDs, directory cycles and Cargo benchmark declarations.
+Regenerating through each adapter in an isolated fixture preserved the
+appendix byte for byte, including its line endings and indentation.
+
+Reviewed `crates/hypersolve/benchmarks.md` against the score producer, Cargo
+metadata and its stored rows. All 12 Cargo targets and feature lists matched.
+All four comparison means matched their full-ID rows. Checked all 534
+distinct result rows, ten score ranks, the recorded score delta and the
+local links. The five reports now disclose the earlier statistical
+substitutions. The original observations would be needed to establish which
+historical cells contained measured values. A shared Criterion output
+directory can hold records from several crates or invocations.
+
+All seven new shared regressions and ten adapter tests passed. Checked the
+five consumers' all-feature benchmarks, focused warnings-denied Clippy,
+formatting, stable private HTML and both WebAssembly library targets. In
+the all-feature test configuration, nightly private/hidden Rustdoc counted
+7/7 and 37/37 for the two new sources, and 9/9 and 2/2 for the Hypersolve
+adapter and command. Matched all nine test functions in those sources to
+their expanded harness entries. Thirty-six incoming whole-file reviews remain.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

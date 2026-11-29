@@ -1,7 +1,7 @@
 <!-- BEGIN promoted_slow_offender_score -->
 ## `promoted_slow_offender_score`
 
-Deterministic lexicase score for Hypersolve's retained fuzz offenders. The score is the average current best-of-five replay time; lower is better. Delta compares with the previous score, and derivative is the change in delta.
+Recorded wall-clock lexicase score for Hypersolve’s retained fuzz offenders. The score is the average current best-of-five replay time; lower is better. Delta compares with the previous score, and derivative is the change in delta.
 
 <!-- promoted_slow_score_nanos: 111387 -->
 <!-- promoted_slow_previous_score_nanos: 28867 -->
@@ -43,7 +43,7 @@ This file is updated automatically by the benchmark binaries.
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report
 
-Every registered benchmark target is catalogued below. Every Criterion result found under `target/criterion` is included without a name or implementation filter; non-Criterion targets write their own linked reports. Each timing binary refreshes this section after it runs.
+The catalog lists the crate’s explicit Cargo benchmark targets. These historical tables came from stored Criterion results. The earlier writer substituted the mean for missing bounds or medians and labeled every interval 95%. The original confidence level and availability of each statistic cannot be recovered from the table alone.
 
 Run the default timing suites and the retained-fuzz benchmark with:
 

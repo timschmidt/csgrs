@@ -522,7 +522,7 @@ fn read_previous_promoted_score(path: &Path) -> Option<PromotedScore> {
 fn promoted_score_section(config: Config, score: PromotedScore, timed: &[TimedCase]) -> String {
     let mut out = format!("{SCORE_SECTION_BEGIN}\n## `promoted_slow_offender_score`\n\n");
     out.push_str(&format!(
-        "Deterministic lexicase score for {}'s retained fuzz offenders. The score is the average current best-of-five replay time; lower is better. Delta compares with the previous score, and derivative is the change in delta.\n\n",
+        "Recorded wall-clock lexicase score for {}’s retained fuzz offenders. The score is the average current best-of-five replay time; lower is better. Delta compares with the previous score, and derivative is the change in delta.\n\n",
         config.crate_title
     ));
     out.push_str(&format!(

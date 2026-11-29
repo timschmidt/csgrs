@@ -4,7 +4,7 @@
 //! Does not execute timing workloads. Calls the writer directly, bypassing its
 //! automatic callback's environment/argv skip gate, including the skip variable.
 //! Destination is this crate's benchmarks.md. See the shared module for input
-//! selection, replacement, and non-atomic-write semantics. I/O errors propagate.
+//! selection, replacement, and publication semantics. I/O errors propagate.
 
 /// Shared writer also included by mathbench, regression_sentinels, and retained_fuzz.
 #[path = "../benches/support/benchmark_report.rs"]

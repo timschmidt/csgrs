@@ -32,6 +32,9 @@ use std::fmt::Write as _;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "benchmark-report")]
+pub mod benchmark_report;
+
 mod memory;
 #[cfg(feature = "hyperreal")]
 mod scalars;
