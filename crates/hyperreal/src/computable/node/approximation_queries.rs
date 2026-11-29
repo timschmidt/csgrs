@@ -956,58 +956,35 @@ impl Computable {
         }
     }
 
-    /// Return the cached integer's leading-bit exponent translated by its precision.
-    /// The caller must already have a cache separated from zero. This helper
-    /// computes `bit_length(abs(integer))-1+precision`, not a new exact-binade
-    /// proof for the represented real near a power-of-two boundary.
-    /// Panics when the cache is absent or the resulting exponent is outside i32.
-    fn known_msd(&self) -> Precision {
-        if let Some((prec, appr)) = self.cached() {
-            crate::verified::word::checked_bit_length_msd(appr.magnitude().bits(), 1, false, prec)
-                .expect("Cached magnitude is outside the precision range")
-        } else {
-            panic!("Expected valid cache state for known MSD but it's invalid")
-        }
-    }
-
-    /// Obtain an exact structural magnitude or an approximation-derived leading-bit estimate.
-    /// A known zero bound returns None immediately. Otherwise reuse a cache with
-    /// integer magnitude above one, or request p-1 once to separate it from zero;
-    /// an ambiguous result returns None. A cache-based exponent need not be the
-    /// exact binade at a boundary, unlike a bound marked exact. None combines known
-    /// zero and unresolved magnitude; it is not by itself a zero certificate.
-    /// Cache publication, signal handling and representable precision assumptions
-    /// are inherited from approximation; this helper has no typed failure receipt.
+    /// Return a proved binade when available, otherwise estimate the leading bit
+    /// from a separated cached integer or one completed sample at precision `p - 1`.
+    /// Near a power of two, the sampled exponent can differ from the exact binade.
+    /// A stopped root can still use existing evidence. Keep the stop asserted
+    /// until return to discard a sample interrupted during evaluation.
+    ///
+    /// `None` covers zero, a sample within one unit of zero, interrupted sampling,
+    /// and an unrepresentable guard precision or leading-bit exponent. Callers
+    /// that require a zero certificate must consult the value's zero evidence.
     pub(crate) fn msd(&self, p: Precision) -> Option<Precision> {
         if let Some(msd) = self.cheap_bound().known_msd() {
             return msd;
         }
 
-        let cache = self.cached();
-        let mut try_once = false;
-
-        if cache.is_none() {
-            try_once = true;
-        } else if let Some((_prec, appr)) = cache {
-            let one = signed::ONE.deref();
-            let minus_one = signed::MINUS_ONE.deref();
-
-            // Approximation results carry an absolute error of at most one at
-            // their scale. Magnitude one therefore does not prove a leading
-            // bit; refine until the approximation is separated from zero.
-            if appr >= *minus_one && appr <= *one {
-                try_once = true;
+        let (precision, sample) = match self.cached() {
+            Some(cached) if cached.1.magnitude().bits() > 1 => cached,
+            _ => {
+                if should_stop(&self.signal) {
+                    return None;
+                }
+                let precision = p.checked_sub(1)?;
+                let sample = self.approx(precision);
+                if should_stop(&self.signal) {
+                    return None;
+                }
+                (precision, sample)
             }
-        }
-
-        if try_once {
-            let appr = self.approx(p - 1);
-            if appr.magnitude() <= &BigUint::one() {
-                return None;
-            }
-        }
-
-        Some(self.known_msd())
+        };
+        Self::bound_from_approx(precision, &sample).planning_msd().flatten()
     }
 
     /// Default sentinel/floor for magnitude search, leaving headroom for its precision recurrence.
@@ -1019,8 +996,9 @@ impl Computable {
     /// Always start at zero, even if p is positive. Poll the attached signal between
     /// steps, but still perform the final msd(p) call after a stop or floor break.
     /// Each msd request can evaluate one bit finer and consume finer cached evidence.
-    /// None means unresolved or known zero; this is not a cancellation receipt or
-    /// total resource bound, and extreme caller floors are not uniformly checked.
+    /// The descending schedule saturates at the minimum precision. None combines
+    /// known zero and unresolved magnitude. Nested approximation has its own
+    /// precision and resource requirements.
     pub(crate) fn iter_msd_stop(&self, p: Precision) -> Option<Precision> {
         let mut prec = 0;
 
@@ -1029,7 +1007,7 @@ impl Computable {
             if msd.is_some() {
                 return msd;
             }
-            prec = (prec * 3) / 2 - 16;
+            prec = prec.saturating_add(prec / 2).saturating_sub(16);
             if prec <= p {
                 break;
             }

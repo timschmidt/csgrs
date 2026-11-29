@@ -3,6 +3,41 @@
 mod magnitude_boundary_tests {
     use super::*;
 
+    /// The exponential series puts this value between five and six, away from a binade boundary.
+    fn magnitude_probe() -> Computable {
+        Computable::rational(Rational::fraction(1, 4).unwrap())
+            .exp()
+            .multiply(Computable::rational(Rational::new(100)))
+            .add(Computable::rational(Rational::new(-123)))
+    }
+
+    /// A stopped probe may lack a cache. Retrying on the same node must recover its magnitude.
+    #[test]
+    fn stopped_magnitude_probe_allows_clean_retry() {
+        let clean = magnitude_probe();
+        let mut stopped = clean.clone();
+        stopped.abort(Arc::new(AtomicBool::new(true)));
+        assert_eq!(stopped.msd(-32), None);
+        assert_eq!(clean.msd(-32), Some(2));
+        assert_eq!(stopped.msd(-32), Some(2));
+    }
+
+    /// The minimum precision can consume an existing magnitude but cannot fund a fresh guard bit.
+    #[test]
+    fn minimum_precision_magnitude_probe() {
+        let value = magnitude_probe();
+        assert_eq!(value.msd(i32::MIN), None);
+        assert_eq!(value.msd(-32), Some(2));
+        assert_eq!(value.msd(i32::MIN), Some(2));
+        assert_eq!(Computable::one().msd(i32::MIN), Some(0));
+    }
+
+    /// Known zero has no leading bit even when the caller permits the full precision range.
+    #[test]
+    fn minimum_precision_magnitude_search_terminates_for_zero() {
+        assert_eq!(Computable::zero().iter_msd_stop(i32::MIN), None);
+    }
+
     #[test]
     /// Transport both known signs without an exponent through seven bound forms and require unresolved magnitude.
     /// Contrast known zero, whose nested Option is Some(None), with absence of any magnitude certificate.

@@ -30211,6 +30211,33 @@ These checks exercise attached root controls held until return. Cancellation
 of independently controlled children and general precision bounds remain
 outside the demonstrated scope.
 
+## Magnitude planning at cancellation and precision boundaries (29 November 2026)
+
+The private Hyperreal leading-bit query feeds multiplication, square root,
+formatting and primitive conversion. On 35d43fd11 it panicked when a stopped
+sample produced a separated integer and the expected cache entry was absent.
+It also panicked when asked to sample one bit below minimum precision. A
+third reproducer on exact zero overflowed the iterative precision schedule
+before reaching its caller's floor. All three original failures are now
+permanent unit tests in `crates/hyperreal/src/computable/node/magnitude_boundary_tests.rs`.
+
+Reviewed that entire fixture, including its existing bound transformations,
+and the magnitude-query section of
+`crates/hyperreal/src/computable/node/approximation_queries.rs`. The query
+now uses existing exact evidence first, then a separated cache entry or a
+completed sample. The shared bound constructor checks the sample's precision
+and bit count. An asserted root flag can still consume valid cached evidence.
+The search schedule uses saturating arithmetic. Known zero and an unresolved
+estimate both yield `None` in this private planning API.
+
+All six boundary cases pass with minimal and all features. Thirteen
+existing magnitude tests, the comparison and inverse integration suites,
+fourteen Hyperlimit predicate cases, all-feature Hyperreal library/test
+Clippy and both warning-denied private-doc builds pass. Formatting and diff
+checks pass. Reproduction logs are /tmp/csgrs-magnitude-before.log and
+/tmp/csgrs-magnitude-floor-before.log. The repair covers the query and its
+schedule. Nested kernel precision requirements remain a separate obligation.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
