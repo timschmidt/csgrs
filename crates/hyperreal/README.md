@@ -252,8 +252,10 @@ not be replaced with an epsilon comparison.
 `Computable::approx(p)` returns a scaled integer approximation at binary
 precision `p`; it does not promise a fixed decimal digit count.
 `Computable::sign_until` returns `None` when bounded refinement cannot prove a
-sign, and `compare_absolute` reports tolerance overlap as `Equal`; neither
-turns an unresolved comparison into an exact decision. Partial-function expression
+sign. Use `try_compare_to_until` for decisions that require a proved order.
+Its numerical path returns `None` on interruption. `compare_absolute` uses
+`Equal` for tolerance overlap, interrupted sampling, or an unrepresentable
+guard precision, so that value cannot certify equality. Partial-function expression
 constructors such as `inverse`, `sqrt`, and `ln` assume their mathematical
 domains. For a defined native operand, `inverse_until` checks the nonzero
 condition using retained evidence and, when necessary, sign refinement. It

@@ -1,5 +1,19 @@
 # Migrations
 
+## Hyperreal interrupted comparisons (2026-11-29)
+
+Use `Computable::try_compare_to_until` when the caller needs evidence of
+order or equality. An interrupted numerical probe yields `None`. An exact
+decision can still succeed while a root stop flag is set. The single-probe
+`compare_absolute` uses `Ordering::Equal` for an inconclusive result,
+including an interrupted sample or an unrepresentable guard precision.
+Keep the requested stop asserted until the comparison returns.
+
+`Real::qnorm` now propagates `Problem::Cancelled` when its numerical
+probability or seed-cap comparison observes cancellation. Callers can retry
+with a cleared control. An ordinary unresolved domain comparison can still
+return `Problem::Exhausted`.
+
 ## Hyperreal native reciprocal admission (2026-11-28)
 
 For a defined `Computable` whose nonzero condition still needs proof, call

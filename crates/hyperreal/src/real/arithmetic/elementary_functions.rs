@@ -1,45 +1,70 @@
 thread_local! {
+    /// Thread-local graph for Φ(10), the upper admission boundary for the native quantile kernel.
     static PNORM_CAP_HI_CACHE: Computable = Computable::integer(BigInt::from(10)).pnorm();
+    /// Thread-local graph for 1 − Φ(10), the lower admission boundary by symmetry.
     static PNORM_CAP_LO_CACHE: Computable =
         Computable::one().add(Computable::integer(BigInt::from(10)).pnorm().negate());
+    /// Shared per-thread value of √(π/2) for normal-function scaling.
     static SQRT_PI_OVER_TWO_CACHE: Real = (Real::pi() / Real::from(2_i32)).unwrap().sqrt().unwrap();
+    /// Shared per-thread value of √(2/π) for normal-function scaling.
     static SQRT_TWO_OVER_PI_CACHE: Real = (Real::from(2_i32) / Real::pi()).unwrap().sqrt().unwrap();
+    /// Shared per-thread reciprocal of √π for error-function scaling.
     static INV_SQRT_PI_CACHE: Real = Real::pi().sqrt().unwrap().inverse().unwrap();
 }
 
+/// Inclusive lower rational cutoff 10⁻²⁰ for direct admission inside the quantile kernel range.
 static NORMAL_QUANTILE_SAFE_LO: std::sync::LazyLock<Rational> =
     std::sync::LazyLock::new(|| {
         Rational::from_bigint_fraction(BigInt::from(1_u8), BigUint::from(10_u8).pow(20)).unwrap()
     });
+/// Inclusive upper rational cutoff 1 − 10⁻²⁰ for direct admission by symmetry.
 static NORMAL_QUANTILE_SAFE_HI: std::sync::LazyLock<Rational> =
     std::sync::LazyLock::new(|| Rational::one() - NORMAL_QUANTILE_SAFE_LO.clone());
 
+/// Reuse one normal interval mass and its endpoint densities in moment calculations.
 struct NormalIntervalComponents {
+    /// Probability mass supplied for the interval between the two endpoints.
     mass: Real,
+    /// Standard normal density evaluated at the lower endpoint.
     phi_lo: Real,
+    /// Standard normal density evaluated at the upper endpoint.
     phi_hi: Real,
 }
 
 impl Real {
+    /// Absolute magnitude ten used for direct normal-function range checks and seed clamping.
     const NORMAL_MAX_ABS: f64 = 10.0;
+    /// Binary tolerance exponent for normal-domain comparisons, including quantile tail admission.
     const NORMAL_COMPARE_TOLERANCE: Precision = -1000;
+    /// Binary exponent of the fixed-point integer used to seed quantile evaluation.
     const NORMAL_QUANTILE_SEED_PRECISION: Precision = -24;
+    /// Precision floor used to select the operand order for stable logarithmic combinations.
     const STABLE_LOG_COMPARE_TOLERANCE: Precision = -1000;
 
+    /// Clone the thread-local upper CDF cap so subsequent calls can reuse its graph.
     fn pnorm_cap_hi() -> Computable {
         PNORM_CAP_HI_CACHE.with(Clone::clone)
     }
 
+    /// Clone the thread-local lower CDF cap so subsequent calls can reuse its graph.
     fn pnorm_cap_lo() -> Computable {
         PNORM_CAP_LO_CACHE.with(Clone::clone)
     }
 
+    /// Recognize exact rational probabilities inside the inclusive direct-admission interval.
     fn normal_quantile_inside_safe_subwindow(cdf: &Self) -> bool {
         cdf.exact_rational_ref().is_some_and(|p| {
             p >= &*NORMAL_QUANTILE_SAFE_LO && p <= &*NORMAL_QUANTILE_SAFE_HI
         })
     }
 
+    /// Admit a positive CDF operand and retain its exact graph with a quantized solver seed.
+    /// Exact rational probabilities inside the direct-admission interval bypass the
+    /// cap probes. Other inputs must separate below one and strictly between the
+    /// CDF caps at ±10. A proved value above one returns NotANumber. A comparison
+    /// overlapping one or failing to separate inside the caps returns Exhausted.
+    /// An interrupted numerical cap probe returns Cancelled. The seed is clamped
+    /// to ±10 and rounded in units of 2⁻²⁴ for the native quantile recipe.
     fn normal_quantile_from_seeded_cdf(
         cdf: Self,
         seed: f64,
@@ -49,7 +74,7 @@ impl Real {
         let known_safe_subwindow = Self::normal_quantile_inside_safe_subwindow(&cdf);
         let folded = cdf.fold();
         if !known_safe_subwindow {
-            match folded.compare_absolute(&Computable::one(), Self::NORMAL_COMPARE_TOLERANCE) {
+            match folded.compare_at_tolerance(&Computable::one(), Self::NORMAL_COMPARE_TOLERANCE)? {
                 Ordering::Less => {}
                 Ordering::Greater => {
                     crate::trace_dispatch!("real", trace_name, "domain-computable-one-or-more");
@@ -60,13 +85,13 @@ impl Real {
                     return Err(Problem::Exhausted);
                 }
             }
-            if folded.compare_absolute(&Self::pnorm_cap_lo(), Self::NORMAL_COMPARE_TOLERANCE)
+            if folded.compare_at_tolerance(&Self::pnorm_cap_lo(), Self::NORMAL_COMPARE_TOLERANCE)?
                 != Ordering::Greater
             {
                 crate::trace_dispatch!("real", trace_name, "domain-low-tail-exhausted");
                 return Err(Problem::Exhausted);
             }
-            if folded.compare_absolute(&Self::pnorm_cap_hi(), Self::NORMAL_COMPARE_TOLERANCE)
+            if folded.compare_at_tolerance(&Self::pnorm_cap_hi(), Self::NORMAL_COMPARE_TOLERANCE)?
                 != Ordering::Less
             {
                 crate::trace_dispatch!("real", trace_name, "domain-high-tail-exhausted");
@@ -88,8 +113,10 @@ impl Real {
         )))
     }
 
+    /// Estimate a binary64 starting point from a probability in (0,1) using central and tail rational functions.
     #[allow(clippy::excessive_precision)]
     fn qnorm_seed_approx(p: f64) -> f64 {
+        /// Central numerator coefficients in descending powers of (p − 1/2)², before the factor p − 1/2.
         const A: [f64; 6] = [
             -3.969683028665376e+01,
             2.209460984245205e+02,
@@ -98,6 +125,7 @@ impl Real {
             -3.066479806614716e+01,
             2.506628277459239e+00,
         ];
+        /// Central denominator coefficients in descending order, followed by an implicit constant one.
         const B: [f64; 5] = [
             -5.447609879822406e+01,
             1.615858368580409e+02,
@@ -105,6 +133,7 @@ impl Real {
             6.680131188771972e+01,
             -1.328068155288572e+01,
         ];
+        /// Tail numerator coefficients in descending powers of the transformed tail argument.
         const C: [f64; 6] = [
             -7.784894002430293e-03,
             -3.223964580411365e-01,
@@ -113,12 +142,14 @@ impl Real {
             4.374664141464968e+00,
             2.938163982698783e+00,
         ];
+        /// Tail denominator coefficients in descending order, followed by an implicit constant one.
         const D: [f64; 4] = [
             7.784695709041462e-03,
             3.224671290700398e-01,
             2.445134137142996e+00,
             3.754408661907416e+00,
         ];
+        /// Lower probability breakpoint for the central approximation, reflected for the upper tail.
         const P_LOW: f64 = 0.02425;
 
         if p < P_LOW {
@@ -2281,7 +2312,12 @@ impl Real {
         Self::regularized_gamma_q(&shape, &half_x)
     }
 
-    /// Standard normal quantile, the inverse of [`Real::pnorm`].
+    /// Standard normal quantile, the inverse of [`Real::pnorm`] on the admitted central range.
+    /// Reject proved nonpositive probabilities and rational inputs at or above one.
+    /// One half gives exact zero. A binary64 estimate seeds the solver, while
+    /// the retained CDF operand defines the result. An inconclusive initial sign
+    /// or tail admission can return [`Problem::Exhausted`]. An interrupted
+    /// numerical domain comparison returns [`Problem::Cancelled`].
     pub fn qnorm(self) -> Result<Real, Problem> {
         if self.operation_sign()? != Sign::Plus {
             crate::trace_dispatch!("real", "qnorm", "domain-not-positive");

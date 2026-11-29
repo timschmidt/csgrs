@@ -30184,6 +30184,33 @@ and test Clippy passes with warnings denied. Both private-doc configurations
 build with warnings denied, and the rendered Computable method and Problem
 variant are present. Workspace formatting and diff checks pass.
 
+## Interrupted native order and quantile domain decisions (29 November 2026)
+
+On e6f2b66d0 an asserted root stop reversed the comparison between
+`100 exp(1/4) - 123` and one. The first two terms of the exponential series
+already put the expression strictly above two. The single-probe and bounded
+public queries both reported the opposite order. At minimum tolerance the
+same single probe panicked while subtracting its guard bit. On that revision,
+`qnorm(exp(1/4)/2)` with an asserted stop returned `Exhausted`. Its clean
+input lies strictly between one half and two thirds and has positive quantile.
+
+| File | Reviewed scope |
+| --- | --- |
+| `crates/hyperreal/src/computable/node/approximation_queries.rs` | One-shot ordering, bounded comparison and public adapters. Structural proofs retain precedence. The numerical fallback checks both root flags before and after sampling and checks its guard precision. |
+| `crates/hyperreal/src/real/arithmetic/elementary_functions.rs` | Normal-kernel limits, component fields, cap accessors, safe-window check, seeded quantile construction, seed coefficients and public quantile entry. Three numerical comparisons now propagate an observed cancellation. |
+| `crates/hyperreal/tests/interrupted_order.rs` | Entire fixture including its independent order witness, both operand positions, bounded and default entry points, uninterrupted retries, minimum tolerance, structural decisions and public quantile diagnostic. |
+
+The five regressions pass in minimal and all-feature Hyperreal builds. The
+all-feature inverse suite, ten existing native comparison cases, the normal
+reference corpus, fourteen downstream adversarial predicate cases and three
+point-equality cases pass. Library and test Clippy and both private Rustdoc
+builds pass with warnings denied. Both new or revised internal comparison
+and seeded-quantile method entries appear in the rendered docs. Workspace
+formatting passes. Reproduction logs are in /tmp/csgrs-computable-order/.
+These checks exercise attached root controls held until return. Cancellation
+of independently controlled children and general precision bounds remain
+outside the demonstrated scope.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

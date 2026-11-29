@@ -9,6 +9,16 @@
   an observed root cancellation. Numeric sign refinement now discards a
   sampled integer when it observes cancellation before publishing the sign.
 
+### Comparison fixes
+
+- Native ordering now checks both operands' root cancellation flags around
+  numerical sampling. A stopped sample can no longer reverse a comparison.
+  Exact ordering returns `None` when the probe is interrupted. The legacy
+  tolerance probe reports its existing no-separation value, `Ordering::Equal`.
+  Normal-quantile admission propagates an interrupted probe as `Problem::Cancelled`.
+- A numerical tolerance probe at `i32::MIN` declines when the guard precision
+  cannot fit. Exact structural comparisons at that tolerance remain available.
+
 ### Deprecated
 
 - `Real::best_sign` collapses an unresolved sign to `Sign::NoSign`.

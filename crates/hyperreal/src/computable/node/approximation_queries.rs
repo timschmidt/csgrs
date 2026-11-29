@@ -574,7 +574,7 @@ impl Computable {
     /// prefix and its predicate order are intentional. Cached finer evidence remains
     /// usable; the default floor is not a total-work, allocation or cancellation bound.
     /// Evaluation must complete within the underlying domains for numerical decisions
-    /// to be certified; interruption inherits approx_signal's unqualified return behavior.
+    /// to be certified. An interrupted numerical fallback yields None.
     pub fn try_compare_to(&self, other: &Self) -> Option<Ordering> {
         // Keep the default entry point's certified fast cascade in this
         // function. Routing these overwhelmingly common cases through the
@@ -636,8 +636,8 @@ impl Computable {
     ///
     /// The floor applies to comparison tolerance: compare_absolute may request an
     /// approximation at tolerance-1, and its kernels may need further guard bits.
-    /// This does not bound all nested precision, work or memory. There is no dedicated
-    /// stop poll in this loop or typed domain/overflow/cancellation result. Existing
+    /// This does not bound nested precision, work or memory. An interrupted numerical
+    /// probe or unrepresentable guard precision ends refinement with None. Existing
     /// proofs can decide beyond the precision of the current request; numerical
     /// guarantees require completed evaluation with valid intermediate exponents.
     pub fn try_compare_to_until(&self, other: &Self, min_precision: Precision) -> Option<Ordering> {
@@ -736,7 +736,7 @@ impl Computable {
         crate::trace_dispatch!("computable", "compare_to", "approx-refinement");
         let mut tolerance = (-20).max(min_precision);
         loop {
-            let order = self.compare_absolute(other, tolerance);
+            let order = self.compare_at_tolerance(other, tolerance).ok()?;
             if order != Ordering::Equal {
                 return Some(order);
             }
@@ -767,15 +767,28 @@ impl Computable {
     /// The numerical fallback requests both integers at tolerance-1 and returns
     /// order when their difference exceeds one integer unit, otherwise Equal.
     /// Tolerance is a binary exponent, not a work limit or a bound on all internal
-    /// precision. In particular, subtracting one from i32::MIN is unchecked here
-    /// and overflows on that fallback path; there is no typed error. Each operand
-    /// uses its own attached signal and interrupted kernel results carry no receipt.
-    /// Numerical order claims require valid, completed evaluation.
+    /// precision. Equal also denotes absence of a directional decision when a
+    /// root stop flag interrupts sampling or the guard precision cannot fit.
+    /// Keep an asserted flag set until the comparison returns. Structural proofs
+    /// can complete before sampling. Child kernel domains and precision
+    /// requirements still apply.
     pub fn compare_absolute(&self, other: &Self, tolerance: Precision) -> Ordering {
+        self.compare_at_tolerance(other, tolerance).unwrap_or(Ordering::Equal)
+    }
+
+    /// Probe the signed order once, preserving cancellation and guard-precision errors
+    /// for consumers that must distinguish them from an ordinary tolerance overlap.
+    /// Ok(Equal) can represent either exact equality or insufficient separation.
+    /// Numerical evidence requires defined graphs and uninterrupted child evaluations.
+    pub(crate) fn compare_at_tolerance(
+        &self,
+        other: &Self,
+        tolerance: Precision,
+    ) -> Result<Ordering, crate::Problem> {
         // Fast-path exact leafs before structural perturbation checks.
         if let Some(order) = self.exact_rational_leaf_cmp(other) {
             crate::trace_dispatch!("computable", "compare_absolute", "exact-rational");
-            return order;
+            return Ok(order);
         }
 
         if let Approximation::Add(left, right) = &self.internal.approximation
@@ -797,7 +810,7 @@ impl Computable {
                 None
             }
         {
-            return order;
+            return Ok(order);
         }
         if let Approximation::Add(left, right) = &other.internal.approximation
             && let Some(order) = if Self::internal_structural_eq(left, self) {
@@ -818,7 +831,7 @@ impl Computable {
                 None
             }
         {
-            return order.reverse();
+            return Ok(order.reverse());
         }
 
         if let (Some(left), Some(right)) = (self.exact_rational(), other.exact_rational()) {
@@ -827,7 +840,7 @@ impl Computable {
             // absolute values: opposite signs and comparisons with zero must
             // therefore be decided by signed order before comparing magnitudes.
             crate::trace_dispatch!("computable", "compare_absolute", "exact-rational");
-            return match (left.sign(), right.sign()) {
+            return Ok(match (left.sign(), right.sign()) {
                 (Sign::Minus, Sign::Minus) => right.compare_magnitude(&left),
                 (Sign::Minus, Sign::NoSign | Sign::Plus) => Ordering::Less,
                 (Sign::NoSign, Sign::Minus) => Ordering::Greater,
@@ -835,7 +848,7 @@ impl Computable {
                 (Sign::NoSign, Sign::Plus) => Ordering::Less,
                 (Sign::Plus, Sign::Minus | Sign::NoSign) => Ordering::Greater,
                 (Sign::Plus, Sign::Plus) => left.compare_magnitude(&right),
-            };
+            });
         }
 
         let self_sign = self.exact_sign();
@@ -843,10 +856,10 @@ impl Computable {
         match (self_sign, other_sign) {
             // Exact signs can order zero and opposite-signed values directly.
             (Some(Sign::Minus), Some(Sign::NoSign | Sign::Plus))
-            | (Some(Sign::NoSign), Some(Sign::Plus)) => return Ordering::Less,
+            | (Some(Sign::NoSign), Some(Sign::Plus)) => return Ok(Ordering::Less),
             (Some(Sign::Plus), Some(Sign::Minus | Sign::NoSign))
-            | (Some(Sign::NoSign), Some(Sign::Minus)) => return Ordering::Greater,
-            (Some(Sign::NoSign), Some(Sign::NoSign)) => return Ordering::Equal,
+            | (Some(Sign::NoSign), Some(Sign::Minus)) => return Ok(Ordering::Greater),
+            (Some(Sign::NoSign), Some(Sign::NoSign)) => return Ok(Ordering::Equal),
             _ => {}
         }
 
@@ -861,14 +874,14 @@ impl Computable {
             let other_msd = other_bound.known_msd();
 
             if let (BoundInfo::Zero, BoundInfo::Zero) = (&self_bound, &other_bound) {
-                return Ordering::Equal;
+                return Ok(Ordering::Equal);
             }
             match (self_structural_sign, other_structural_sign) {
                 (Some(Sign::Minus), Some(Sign::NoSign | Sign::Plus))
-                | (Some(Sign::NoSign), Some(Sign::Plus)) => return Ordering::Less,
+                | (Some(Sign::NoSign), Some(Sign::Plus)) => return Ok(Ordering::Less),
                 (Some(Sign::Plus), Some(Sign::Minus | Sign::NoSign))
-                | (Some(Sign::NoSign), Some(Sign::Minus)) => return Ordering::Greater,
-                (Some(Sign::NoSign), Some(Sign::NoSign)) => return Ordering::Equal,
+                | (Some(Sign::NoSign), Some(Sign::Minus)) => return Ok(Ordering::Greater),
+                (Some(Sign::NoSign), Some(Sign::NoSign)) => return Ok(Ordering::Equal),
                 _ => {}
             }
             if let (Some(left_sign), Some(right_sign), Some(left_msd), Some(right_msd)) = (
@@ -880,8 +893,8 @@ impl Computable {
             {
                 crate::trace_dispatch!("computable", "compare_absolute", "exact-sign-msd-gap");
                 match (left_sign, right_sign) {
-                    (Sign::Plus, Sign::Plus) => return left_msd.cmp(&right_msd),
-                    (Sign::Minus, Sign::Minus) => return right_msd.cmp(&left_msd),
+                    (Sign::Plus, Sign::Plus) => return Ok(left_msd.cmp(&right_msd)),
+                    (Sign::Minus, Sign::Minus) => return Ok(right_msd.cmp(&left_msd)),
                     _ => {}
                 }
             }
@@ -898,26 +911,34 @@ impl Computable {
                 && self_msd != other_msd
             {
                 crate::trace_dispatch!("computable", "compare_absolute", "exact-sign-msd-gap");
-                return match (left_sign, right_sign) {
+                return Ok(match (left_sign, right_sign) {
                     (Sign::Plus, Sign::Plus) => self_msd.cmp(&other_msd),
                     (Sign::Minus, Sign::Minus) => other_msd.cmp(&self_msd),
                     _ => Ordering::Equal,
-                };
+                });
             }
         }
         crate::trace_dispatch!("computable", "compare_absolute", "approx-refinement");
-        let needed = tolerance - 1;
+        let stopped = || should_stop(&self.signal) || should_stop(&other.signal);
+        if stopped() {
+            return Err(crate::Problem::Cancelled);
+        }
+        let needed = tolerance.checked_sub(1).ok_or(crate::Problem::OutOfRange)?;
         let this = self.approx(needed);
         let alt = other.approx(needed);
+        // Either kernel can return a partial integer after its root flag is set.
+        if stopped() {
+            return Err(crate::Problem::Cancelled);
+        }
         let max = alt.clone() + signed::ONE.deref();
         let min = alt.clone() - signed::ONE.deref();
-        if this > max {
+        Ok(if this > max {
             Ordering::Greater
         } else if this < min {
             Ordering::Less
         } else {
             Ordering::Equal
-        }
+        })
     }
 
     #[inline]
