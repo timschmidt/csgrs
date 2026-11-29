@@ -3,7 +3,7 @@ import copy
 from fractions import Fraction as Q
 import unittest
 
-from validate import CASES, horizon, oracle, series, sqrt_bounds, validate
+from validate import CASES, decode, horizon, oracle, series, sqrt_bounds, validate
 
 FIELDS = ("constant", "exponential", "riccati", "oscillator", "time_growth",
           "turnaround", "noncommuting", "two_rate", "oscillator_long", "riccati_long")
@@ -124,6 +124,31 @@ class OracleContract(unittest.TestCase):
         row["time_domains"] = [dyadic((Q(i, 8), Q(i, 8))) for i in range(5)]
         with self.assertRaises(AssertionError):
             validate(broken)
+
+    def test_decode_preserves_only_exact_encoded_endpoints(self):
+        """Coercing fractional mantissas or rounding hex strings changes the certificate."""
+        for pair in [[1.75, 1.75, 0], [True, True, 0], ["1", "1", False]]:
+            with self.subTest(pair=pair), self.assertRaises(AssertionError):
+                decode({"encoding": "dyadic"}, pair)
+        self.assertEqual(decode({"encoding": "dyadic"}, ["-3", 5, -2]), (Q(-3, 4), Q(5, 4)))
+        for pair in ["12", [1, 2], ["1", "2", "3"]]:
+            with self.subTest(pair=pair), self.assertRaises(AssertionError):
+                decode({"encoding": "ieee_hex"}, pair)
+        for text in ["0x1.00000000000001p+0", "0x1p-1075", "0x1p+1024"]:
+            with self.subTest(text=text), self.assertRaises(AssertionError):
+                decode({"encoding": "ieee_hex"}, [text, text])
+        for text, expected in [("-0x0p+0", Q(0)), ("0x.8p-1073", Q(1, 2**1074)),
+                               ("0x1.fffffffffffffp1023", Q(2**1024 - 2**971))]:
+            self.assertEqual(decode({"encoding": "ieee_hex"}, [text, text]), (expected, expected))
+
+    def test_solver_identity_and_integer_piece_count(self):
+        """A different adapter or a coerced piece count cannot certify this run."""
+        rows = synthetic_corpus()
+        with self.assertRaises(AssertionError):
+            validate(rows, "hyperdynamics")
+        rows[0]["pieces"] = float(rows[0]["pieces"])
+        with self.assertRaises(AssertionError):
+            validate(rows)
 
     def test_unknown_field_is_not_silently_an_oscillator(self):
         with self.assertRaises(ValueError):

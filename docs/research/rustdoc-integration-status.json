@@ -870,8 +870,11 @@
     {
       "path": "scripts/validated-dynamics/README.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "5f561a96c7dcc26c173eecaf16697208816223790c18e62ab6fb3912795ad44f"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "5f561a96c7dcc26c173eecaf16697208816223790c18e62ab6fb3912795ad44f",
+      "review_base_revision": "06ea78a86",
+      "reviewed_sha256": "e92d1f4d55986472212f3075103bcaefd4c5facae17f374292710af4a2d1069f",
+      "generated_scope": "Checked corpus equations, limits, configuration, timed evidence lifetime, rerun comparisons, runner flags and timeouts against both adapters, the analytic oracle and campaign record. Verified numerical decoding against archived preflight transcripts and exercised rejection tests. No timing campaign was repeated."
     }
   ],
   "priority_reproductions": [

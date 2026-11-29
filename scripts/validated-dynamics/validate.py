@@ -4,6 +4,7 @@ import argparse
 from fractions import Fraction as Q
 import json
 import math
+import re
 from pathlib import Path
 
 if not __debug__:
@@ -52,6 +53,7 @@ def series(kind, x):
 
 
 def sqrt_bounds(x):
+    """Enclose the nonnegative square root on the 180-bit dyadic grid."""
     scale = 1 << 180
     lower = math.isqrt(x.numerator * scale * scale // x.denominator)
     lo = Q(lower, scale)
@@ -59,6 +61,7 @@ def sqrt_bounds(x):
 
 
 def oracle(kind, box):
+    """Bound the initial set, terminal set and full-time coordinate ranges for one corpus IVP."""
     radius = Q(1, 1024) if box else Q(0)
     a, b, t = 1 - radius, 1 + radius, horizon(kind)[0]
     initial = [(a, b)]
@@ -123,28 +126,57 @@ def oracle(kind, box):
     return initial, end, tube
 
 
+def binary64_endpoint(text):
+    """Decode a finite hexadecimal binary64 exactly, including subnormals and signed zero."""
+    assert isinstance(text, str), "expected a hexadecimal string"
+    match = re.fullmatch(r"([+-]?)(?:0[xX])?([0-9a-fA-F]*)(?:\.([0-9a-fA-F]*))?(?:[pP]([+-]?[0-9]+))?",
+                         text.strip())
+    assert match, "invalid hexadecimal endpoint"
+    sign, whole, fraction, power = match.groups()
+    fraction = fraction or ""
+    assert whole or fraction, "missing hexadecimal significand"
+    significand = int(whole + fraction, 16)
+    if not significand:
+        return Q(0)
+    # Remove binary trailing zeros so representability depends only on the
+    # significant bits and their actual exponents. No intermediate float rounds.
+    trailing = (significand & -significand).bit_length() - 1
+    significand >>= trailing
+    exponent = int(power or 0) - 4 * len(fraction) + trailing
+    bits = significand.bit_length()
+    assert bits <= 53 and exponent >= -1074 and exponent + bits <= 1024, "not an exact finite binary64"
+    return (-significand if sign == "-" else significand) * Q(2) ** exponent
+
+
 def decode(row, pair):
+    """Return the ordered rational bounds of one dyadic triple or binary64 pair."""
+    assert isinstance(pair, (list, tuple)), "expected an endpoint array"
     if row["encoding"] == "dyadic":
         lo, hi, exponent = pair
-        assert isinstance(exponent, int) and -10000 <= exponent <= 10000
+        assert type(exponent) is int and -10000 <= exponent <= 10000
+        assert all(type(v) is int or (isinstance(v, str) and re.fullmatch(r"[+-]?[0-9]+", v))
+                   for v in (lo, hi)), "noninteger dyadic mantissa"
         scale = Q(2) ** exponent
         result = Q(int(lo)) * scale, Q(int(hi)) * scale
     else:
-        assert row["encoding"] == "ieee_hex"
-        result = tuple(Q.from_float(float.fromhex(v)) for v in pair)
+        assert row["encoding"] == "ieee_hex" and len(pair) == 2
+        result = tuple(binary64_endpoint(v) for v in pair)
     assert result[0] <= result[1]
     return result
 
 
-def validate(rows):
+def validate(rows, expected_solver=None):
+    """Check full corpus coverage, exact bounds and any required producer identity."""
     names = {f"{kind}_{'box' if box else 'point'}": (kind, box) for kind, box in CASES}
     assert len(rows) == len(names), "missing/duplicate corpus records"
     assert {row["case"] for row in rows} == set(names), "wrong corpus"
     result = []
     for row in rows:
         kind, box = names[row["case"]]
+        assert row.get("kind", "certificate") == "certificate"
+        assert expected_solver is None or row["solver"] == expected_solver
         assert row["status"] == "certified"
-        assert 0 < row["pieces"] <= 256
+        assert type(row["pieces"]) is int and 0 < row["pieces"] <= 256
         assert decode(row, row["start"]) == (0, 0)
         end_time, cap, tube_width = horizon(kind)
         assert decode(row, row["end_time"]) == (end_time, end_time)
@@ -170,6 +202,7 @@ def validate(rows):
 
 
 def main():
+    """Read certificate rows from each JSON-lines transcript and emit exact width summaries."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("records", type=Path, nargs="+")
     args = parser.parse_args()

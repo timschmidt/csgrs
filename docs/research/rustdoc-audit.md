@@ -31428,6 +31428,34 @@ The integration ledger now records five more whole-file reviews. Fifty-six
 incoming files still await whole-file review at this point. Changes to a
 workload’s scalar reader alone do not certify its remaining operations.
 
+## External dynamics comparison certificate decoding (2026-11-29)
+
+The comparison oracle owns interpretation of the evidence passed to its
+containment and width checks (P1, P6, P37). Reviewed
+`scripts/validated-dynamics/README.md` against the Rust and CAPD
+adapters, time-domain oracle, measurement loop and recorded long-tier
+campaign. The run instructions now include the historical 4,000-second
+block timeout and distinguish the long oscillator’s 1/8 step cap.
+Documented the exact post-mode comparisons performed by each adapter.
+
+On `06ea78a86`, `int(1.75)` accepted a fractional dyadic mantissa as 1,
+and the hexadecimal decoder rounded `0x1.00000000000001p+0` to 1.
+The decoder in `scripts/validated-dynamics/validate.py` now checks
+dyadic field types and binary64 representability before constructing the
+rational endpoints. The comparison runner checks the expected solver
+for the certificates as well as for the timings. The maintained tests
+cover mistyped mantissas, exponents and piece counts, solver identity,
+subnormal and upper range limits, negative zero, and excess significand
+bits. Twelve Python tests and all nineteen corpus mutation checks passed.
+The mutation run used the synthetic outward-rounded twenty-case corpus.
+
+Replayed both extended-campaign preflight logs from evidence revision
+`f706cf45b`. All 208 Hyperdynamics interval pairs and all 224 CAPD
+pairs preserved their rational endpoints across the decoder change. The
+archived campaign had sixteen cases per adapter. No external benchmark
+was rerun and this check supplies no new performance comparison.
+Fifty-five incoming whole-file reviews remained after this batch.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

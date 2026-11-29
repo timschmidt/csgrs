@@ -1,5 +1,14 @@
 # Migrations
 
+## Validated dynamics certificate inputs (2026-11-29)
+
+Supply integer dyadic mantissas (JSON integers or signed decimal strings)
+and a JSON integer exponent. CAPD hexadecimal endpoints must be exact
+finite binary64 values. Correct records retain their rational bounds.
+Regenerate malformed records from the source adapter if validation previously
+depended on mantissa truncation, floating-point rounding or a mismatched
+solver label.
+
 ## Performance atlas scalar measurements (2026-11-29)
 
 Resource reports now omit the shape of a scalar-based result when traversal

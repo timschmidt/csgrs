@@ -45,7 +45,8 @@ uses correlated affine-noise evolution with `FlowNoiseEvolutionOptions::default(
 up to 16 noise columns, policy-grid rounding and a 16-bit relative column cutoff.
 Each record states its `method`.
 CAPD uses order 12, `IOdeSolver`, `C0Rect2Set`, and an interval `SolutionCurve`.
-Both cap a step at `1/16`, or `1/64` for the two-rate case. These are explicit configurations, not a claim of
+Both cap a step at `1/16`, except for the two-rate case (`1/64`) and the long
+oscillator (`1/8`). These are explicit configurations, not a claim of
 optimal tuning or identical internal algorithms. Both must pass the same quality
 limits; stronger output is reported rather than rounded to the limit.
 CAPD's `TimeMap` replaces its solver's maximum-step setting, so its adapter
@@ -58,16 +59,22 @@ materialized endpoint/tube output, and destruction of that evidence/output.
 The full Hyperdynamics source and rejected-attempt receipts remain in the report;
 CAPD retains its native solution-curve certificate. These are different evidence
 and resource APIs. Serialization and the independent oracle run outside timed
-loops. Eight warmups precede each mode. Results must remain byte-identical across
-fresh/reused preparation and all measured blocks within each adapter.
+loops. Eight warmups precede each mode. After each mode, Hyperdynamics compares newly generated certificate records for
+fresh and reused preparation, and CAPD compares endpoint and tube bounds.
+The runner compares the parsed preflight certificate records with those from
+each measurement block. Individual timed iterations discard their outputs.
 
 The adapters emit exact dyadic triples or exact IEEE hexadecimal endpoints.
-The Python oracle converts both to rational numbers without decimal rounding.
+The Python oracle checks integer dyadic mantissas and exponents, including
+their JSON types. It decodes hexadecimal endpoints into exact rationals and
+requires each to be representable as a finite binary64 value. The comparison
+runner checks the solver identity of every certificate against its producing
+adapter.
 Graph/scalar work counters describe Hyperdynamics integration only; they exclude
 preparation and the separate tube-publication budget. CAPD has no equivalent
 counters in this adapter. Neither counters nor the runner timeout are a universal
-memory/total-work bound. Each runner process has a 600-second timeout, which `--block-timeout`
-raises for the measurement blocks; the long tier needs about 40 minutes per
+memory/total-work bound. Builds and preflight adapter processes have a 600-second timeout.
+`--block-timeout` sets the measurement-block timeout; the long tier needs about 40 minutes per
 Hyperdynamics block at 100 iterations and 5 samples. Failures are not
 included as successful timing samples. No allocation comparison is implied.
 
@@ -99,7 +106,7 @@ From the CSGRS root:
 python3 scripts/validated-dynamics/run.py \
   --capd-source "$CAPD_SOURCE" --capd-build "$CAPD_BUILD" \
   --cargo-target "$COMPARISON_TARGET" --output "$COMPARISON_OUTPUT" \
-  --iterations 100 --samples 5
+  --iterations 100 --samples 5 --block-timeout 4000
 python3 -m unittest discover -s scripts/validated-dynamics -p 'test_*.py'
 python3 scripts/validated-dynamics/check_rejections.py \
   "$COMPARISON_OUTPUT/hyperdynamics-preflight.log"

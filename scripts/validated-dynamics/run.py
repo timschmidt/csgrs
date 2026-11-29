@@ -30,6 +30,7 @@ def validate_samples(rows, solver, cases, iterations, samples):
 
 
 def main():
+    """Build pinned adapters, validate preflight and block outputs, then summarize accepted timings."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--capd-source", required=True, type=Path)
     parser.add_argument("--capd-build", required=True, type=Path)
@@ -51,6 +52,7 @@ def main():
     commands = []
 
     def run(label, command, env=None, timeout=600):
+        """Log one subprocess and record its exit code and elapsed time when it returns."""
         start = time.monotonic()
         with (output / f"{label}.log").open("w") as log:
             result = subprocess.run(command, cwd=repo, env=env, stdout=log,
@@ -96,7 +98,7 @@ def main():
         run(name + "-preflight", [str(binary)])
         rows = [json.loads(line) for line in (output / (name + "-preflight.log")).read_text().splitlines()]
         accepted[name] = rows
-        (output / (name + "-validation.json")).write_text(json.dumps(validate(rows), indent=2) + "\n")
+        (output / (name + "-validation.json")).write_text(json.dumps(validate(rows, name), indent=2) + "\n")
     for process in ("rustc", "cc1plus"):
         assert subprocess.run(["pgrep", "-x", process], stdout=subprocess.DEVNULL).returncode == 1
     timing = []
@@ -108,7 +110,7 @@ def main():
         rows = [json.loads(line) for line in (output / (label + ".log")).read_text().splitlines()]
         certificates = [row for row in rows if row["kind"] == "certificate"]
         assert certificates == accepted[name], "measurement changed certified outputs"
-        validate(certificates)
+        validate(certificates, name)
         samples = [row | {"block": block} for row in rows if row["kind"] == "timing"]
         validate_samples(samples, name, [r["case"] for r in accepted[name]], args.iterations, args.samples)
         timing.extend(samples)
