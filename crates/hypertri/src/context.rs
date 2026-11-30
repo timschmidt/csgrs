@@ -6,6 +6,7 @@ use hyperlimit::PredicatePolicy;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct TriangulationContext {
+    /// Decision policy consumed by every predicate in the operation.
     predicates: PredicatePolicy,
 }
 
@@ -41,6 +42,7 @@ pub struct TriangulationOutcome<T> {
 }
 
 impl<T> TriangulationOutcome<T> {
+    /// Pair a completed value with the weakest decision consumed by its producer.
     pub(crate) const fn new(value: T, certainty: TriangulationCertainty) -> Self {
         Self { value, certainty }
     }
@@ -50,16 +52,18 @@ impl<T> TriangulationOutcome<T> {
         TriangulationOutcome::new(map(self.value), self.certainty)
     }
 
-    /// Consume the outcome and return its value.
+    /// Consume the outcome and discard its certainty receipt.
     pub fn into_value(self) -> T {
         self.value
     }
 }
 
+/// Layout contracts for policy and certainty values passed through geometric operations.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Guard the one-byte storage contract for the policy and aggregate receipt.
     #[test]
     fn policy_context_and_certainty_remain_one_byte() {
         assert_eq!(core::mem::size_of::<TriangulationContext>(), 1);

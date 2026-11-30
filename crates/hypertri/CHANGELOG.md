@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- The D-dimensional flip oracle checks both affine circuit sides and the
+  incident star. Invalid cospherical exchanges now return a diagnostic.
+  Decoding a triangulation wrapper checks reciprocal links and cell shape.
+  Exhaustive Delaunay construction visits candidate index sets in place.
+
 - Collinearity acceptance tests reject references from an independently
   allocated equal point buffer, including mixed references, and preserve
   strict/qualified policy distinctions. Caller assertions remain trusted;

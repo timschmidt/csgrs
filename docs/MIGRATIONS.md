@@ -1,5 +1,18 @@
 # Migrations
 
+## Hypertri circuit flips and topology replay (2026-11-30)
+
+Recheck saved bistellar flip decisions before replay. Supply the complete
+set of cells sharing the disappearing face. The replacement face must be
+absent and the two sides must triangulate the same affine circuit. A
+cospherical tie still permits either valid triangulation of that circuit.
+
+Decoding a `TriangulationD` or its Delaunay-labelled wrapper now runs the
+same combinatorial validation as construction. To inspect malformed stored
+tables, decode the underlying `TriangulationDataStructureD` and call
+`validate_combinatorial_report`. Geometric validation remains a separate
+operation with an explicit predicate policy.
+
 ## Hyperpack one-bin search and replay (2026-11-30)
 
 Recompute stored infeasibility decisions from the face-origin search. A

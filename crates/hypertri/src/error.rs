@@ -1,6 +1,8 @@
+//! Typed input, predicate and construction failures shared by triangulation entry points.
+
 use std::fmt;
 
-/// Crate-local result type.
+/// Result returned by fallible triangulation operations.
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Errors returned by triangulation APIs.
@@ -28,6 +30,7 @@ pub enum Error {
 }
 
 impl fmt::Display for Error {
+    /// Include the failed predicate, input condition or unavailable feature in the message.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::PredicateUndecided { predicate } => {

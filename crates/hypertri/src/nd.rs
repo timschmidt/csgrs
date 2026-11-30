@@ -127,7 +127,10 @@ use std::collections::BTreeMap;
 /// before topology is mutated.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct VertexHandle(usize);
+pub struct VertexHandle(
+    /// Zero-based index into the owning vertex table.
+    usize,
+);
 
 impl VertexHandle {
     /// Constructs a vertex handle from a table index.
@@ -144,7 +147,10 @@ impl VertexHandle {
 /// Opaque stable handle for a full D-dimensional TDS cell.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct CellHandle(usize);
+pub struct CellHandle(
+    /// Zero-based index into the owning cell table.
+    usize,
+);
 
 impl CellHandle {
     /// Constructs a cell handle from a table index.
@@ -160,12 +166,28 @@ impl CellHandle {
 
 /// Canonical key for a D-dimensional TDS facet.
 ///
-/// A facet key is the sorted set of vertex handles incident to the facet,
+/// A facet key is the sorted sequence of vertex handles incident to the facet,
 /// independent of which adjacent cell names it. Validation can therefore reuse
 /// incidence without reconstructing it from coordinates.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct FacetKey(Vec<VertexHandle>);
+pub struct FacetKey(
+    /// Handles in canonical index order, retaining any repeated input handles.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "deserialize_facet_handles")
+    )]
+    Vec<VertexHandle>,
+);
+
+/// Apply the same canonical ordering to wire input as to a newly constructed facet key.
+#[cfg(feature = "serde")]
+fn deserialize_facet_handles<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<VertexHandle>, D::Error> {
+    let vertices = <Vec<VertexHandle> as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(FacetKey::new(vertices).0)
+}
 
 impl FacetKey {
     /// Constructs a canonical key from unsorted facet vertices.
@@ -184,6 +206,7 @@ impl FacetKey {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PointD {
+    /// Cartesian coordinates in axis order. Their count determines the ambient dimension.
     coordinates: Vec<Real>,
 }
 
@@ -208,7 +231,9 @@ impl PointD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct VertexD {
+    /// Coordinates of a finite site, absent on the hull sentinel.
     point: Option<PointD>,
+    /// Hull marker checked against the presence of coordinates during validation.
     infinite: bool,
 }
 
@@ -244,7 +269,9 @@ impl VertexD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Facet {
+    /// Cell whose local vertex order defines the opposite slot.
     cell: CellHandle,
+    /// Slot omitted from the owning cell to obtain this facet.
     opposite_vertex: usize,
 }
 
@@ -272,12 +299,14 @@ impl Facet {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Face {
+    /// Cell in which the slots are interpreted.
     cell: CellHandle,
+    /// Selected local vertex slots in caller order.
     vertex_slots: Vec<usize>,
 }
 
 impl Face {
-    /// Constructs a face from an owning cell and sorted vertex slots.
+    /// Store the owning cell and the supplied slot order. Bounds are caller-supplied.
     pub fn new(cell: CellHandle, vertex_slots: Vec<usize>) -> Self {
         Self { cell, vertex_slots }
     }
@@ -300,8 +329,11 @@ impl Face {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Cell {
+    /// Ordered vertex handles used to orient the simplex.
     vertices: Vec<VertexHandle>,
+    /// Across-facet links, indexed by the opposite vertex slot.
     neighbors: Vec<Option<CellHandle>>,
+    /// Hull-cell marker checked against the incident vertices.
     infinite: bool,
 }
 
@@ -353,8 +385,11 @@ impl Cell {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TdsCombinatorialViolationD {
+    /// Affected cell, absent for table-wide defects.
     cell: Option<CellHandle>,
+    /// Local slot when the defect is confined to one vertex or neighbor.
     slot: Option<usize>,
+    /// Diagnostic retained for presentation and fail-fast conversion.
     reason: String,
 }
 
@@ -392,12 +427,19 @@ impl TdsCombinatorialViolationD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TdsCombinatorialValidationReportD {
+    /// Declared dimension against which the tables were checked.
     dimension: usize,
+    /// Length of the input vertex table, including hull vertices.
     vertex_count: usize,
+    /// Length of the input cell table, including hull cells.
     cell_count: usize,
+    /// Number of distinct sorted facet keys encountered.
     facet_count: usize,
+    /// Number of unoccupied neighbor slots.
     boundary_facet_count: usize,
+    /// Number of occupied neighbor slots, counting both ends of a reciprocal link.
     interior_facet_count: usize,
+    /// All structural defects collected during this pass.
     violations: Vec<TdsCombinatorialViolationD>,
 }
 
@@ -435,12 +477,12 @@ impl TdsCombinatorialValidationReportD {
         self.facet_count
     }
 
-    /// Number of facets without a neighbor link.
+    /// Number of cell neighbor slots containing no link.
     pub const fn boundary_facet_count(&self) -> usize {
         self.boundary_facet_count
     }
 
-    /// Number of facets with at least one neighbor link.
+    /// Number of occupied neighbor slots. A reciprocal interior pair contributes two.
     pub const fn interior_facet_count(&self) -> usize {
         self.interior_facet_count
     }
@@ -455,6 +497,7 @@ impl TdsCombinatorialValidationReportD {
         self.violations.is_empty()
     }
 
+    /// Append a structural violation with its cell and slot when known.
     fn push(&mut self, cell: Option<CellHandle>, slot: Option<usize>, reason: &'static str) {
         self.violations
             .push(TdsCombinatorialViolationD::new(cell, slot, reason));
@@ -475,8 +518,11 @@ pub enum TdsBoundaryPolicyD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TdsManifoldViolationD {
+    /// Canonical facet when the failure is local to one face.
     facet: Option<FacetKey>,
+    /// Incident cells implicated by the facet-degree or orientation check.
     cells: Vec<CellHandle>,
+    /// Diagnostic explaining the failed local manifold condition.
     reason: String,
 }
 
@@ -515,14 +561,20 @@ impl TdsManifoldViolationD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TdsManifoldValidationReportD {
+    /// Rule governing admission of finite facets with one incident cell.
     boundary_policy: TdsBoundaryPolicyD,
+    /// Number of distinct finite facet keys inspected.
     finite_facet_count: usize,
+    /// Finite facets incident to exactly one cell.
     boundary_facet_count: usize,
+    /// Finite facets incident to exactly two cells.
     interior_facet_count: usize,
+    /// Local incidence, orientation or prerequisite failures.
     violations: Vec<TdsManifoldViolationD>,
 }
 
 impl TdsManifoldValidationReportD {
+    /// Begin an empty finite-facet census with the requested boundary rule.
     fn new(boundary_policy: TdsBoundaryPolicyD) -> Self {
         Self {
             boundary_policy,
@@ -563,6 +615,7 @@ impl TdsManifoldValidationReportD {
         self.violations.is_empty()
     }
 
+    /// Record a local degree or induced-orientation violation with the incident cells.
     fn push(&mut self, facet: Option<FacetKey>, cells: Vec<CellHandle>, reason: &'static str) {
         self.violations
             .push(TdsManifoldViolationD::new(facet, cells, reason));
@@ -573,9 +626,12 @@ impl TdsManifoldValidationReportD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TdsGeometricViolationD {
+    /// Finite cell under test, absent when table validation failed first.
     cell: Option<CellHandle>,
+    /// Geometric diagnostic or name of the undecided predicate.
     reason: String,
     #[cfg_attr(feature = "serde", serde(default))]
+    /// Predicate identity retained for typed failure when the decision was inconclusive.
     predicate_undecided: Option<String>,
 }
 
@@ -589,6 +645,7 @@ impl TdsGeometricViolationD {
         }
     }
 
+    /// Record the inconclusive predicate separately so clients can distinguish uncertainty from invalid geometry.
     fn predicate_undecided(cell: Option<CellHandle>, predicate: &'static str) -> Self {
         Self {
             cell,
@@ -622,14 +679,20 @@ impl TdsGeometricViolationD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TdsGeometricValidationReportD {
+    /// Finite cells visited after the topology prerequisite passed.
     finite_cell_count: usize,
+    /// Cells whose ordered orientation was positive under the selected policy.
     positive_orientation_count: usize,
+    /// Cells whose ordered orientation was negative under the selected policy.
     negative_orientation_count: usize,
+    /// Zero in-sphere decisions counted per cell and nonincident query vertex.
     cospherical_boundary_count: usize,
+    /// Prerequisite failures, degenerate or nonempty spheres, and inconclusive decisions.
     violations: Vec<TdsGeometricViolationD>,
 }
 
 impl TdsGeometricValidationReportD {
+    /// Begin a geometric census before checking the structural prerequisite.
     fn new() -> Self {
         Self {
             finite_cell_count: 0,
@@ -655,7 +718,7 @@ impl TdsGeometricValidationReportD {
         self.negative_orientation_count
     }
 
-    /// Number of exact cospherical boundary query cases observed.
+    /// Number of zero in-sphere decisions, interpreted with the enclosing outcome’s certainty.
     pub const fn cospherical_boundary_count(&self) -> usize {
         self.cospherical_boundary_count
     }
@@ -670,11 +733,13 @@ impl TdsGeometricValidationReportD {
         self.violations.is_empty()
     }
 
+    /// Append a decided validation failure or missing prerequisite.
     fn push(&mut self, cell: Option<CellHandle>, reason: &'static str) {
         self.violations
             .push(TdsGeometricViolationD::new(cell, reason));
     }
 
+    /// Attach a named undecided predicate to the affected cell.
     fn push_predicate_undecided(&mut self, cell: Option<CellHandle>, predicate: &'static str) {
         self.violations
             .push(TdsGeometricViolationD::predicate_undecided(cell, predicate));
@@ -691,8 +756,11 @@ impl TdsGeometricValidationReportD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct TriangulationDataStructureD {
+    /// Ambient dimension expected of every finite site.
     dimension: usize,
+    /// Append-only table addressed by vertex handles.
     vertices: Vec<VertexD>,
+    /// Full-cell table addressed by cell handles and opposite-slot neighbor links.
     cells: Vec<Cell>,
 }
 
@@ -857,7 +925,7 @@ impl TriangulationDataStructureD {
                 cell_handle,
                 &mut report,
             );
-            if cell.vertices.len() == self.dimension + 1 {
+            if cell.vertices.len().checked_sub(1) == Some(self.dimension) {
                 for slot in 0..cell.vertices.len() {
                     *facet_degrees
                         .entry(FacetKey::new(facet_vertex_set(cell, slot)))
@@ -983,6 +1051,7 @@ impl TriangulationDataStructureD {
         evaluator.finish(report)
     }
 
+    /// Require valid combinatorics before checking each finite simplex against every other finite site.
     fn validate_geometric_report_inner(
         &self,
         evaluator: &PredicateEvaluator,
@@ -1117,12 +1186,14 @@ impl TriangulationDataStructureD {
         Ok(())
     }
 
+    /// Test whether every handle in a checked facet names a vertex with coordinates.
     fn facet_key_is_finite(&self, key: &FacetKey) -> bool {
         key.vertices()
             .iter()
             .all(|vertex| self.vertices[vertex.index()].point().is_some())
     }
 
+    /// Compare induced parities for a two-cell incidence. Other degrees are handled by the caller.
     fn adjacent_facets_have_opposite_orientation(
         &self,
         key: &FacetKey,
@@ -1148,7 +1219,23 @@ impl TriangulationDataStructureD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct TriangulationD {
+    /// Combinatorially checked cell and vertex tables, also checked on deserialization.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "deserialize_validated_tds")
+    )]
     tds: TriangulationDataStructureD,
+}
+
+/// Recheck the combinatorial contract of a wrapped TDS after decoding its tables.
+#[cfg(feature = "serde")]
+fn deserialize_validated_tds<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<TriangulationDataStructureD, D::Error> {
+    let tds = <TriangulationDataStructureD as serde::Deserialize>::deserialize(deserializer)?;
+    tds.validate_combinatorial()
+        .map_err(serde::de::Error::custom)?;
+    Ok(tds)
 }
 
 impl TriangulationD {
@@ -1173,6 +1260,7 @@ impl TriangulationD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct DelaunayTriangulationD {
+    /// Combinatorially validated topology carrying the Delaunay label.
     triangulation: TriangulationD,
 }
 
@@ -1192,6 +1280,7 @@ impl DelaunayTriangulationD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Simplex {
+    /// Point indices in supplied order, used for oriented predicates.
     indices: Vec<usize>,
 }
 
@@ -1207,13 +1296,14 @@ impl Simplex {
     }
 }
 
+/// Reject the first arity, vertex bounds or repeated-handle defect before inserting a cell.
 fn validate_tds_cell_shape(cell: &Cell, vertex_count: usize, dimension: usize) -> Result<()> {
-    if cell.vertices.len() != dimension + 1 {
+    if cell.vertices.len().checked_sub(1) != Some(dimension) {
         return Err(Error::InvalidInput {
             reason: "TDS cell has wrong arity",
         });
     }
-    if cell.neighbors.len() != dimension + 1 {
+    if cell.neighbors.len().checked_sub(1) != Some(dimension) {
         return Err(Error::InvalidInput {
             reason: "TDS cell has wrong neighbor arity",
         });
@@ -1233,6 +1323,7 @@ fn validate_tds_cell_shape(cell: &Cell, vertex_count: usize, dimension: usize) -
     Ok(())
 }
 
+/// Collect all arity and vertex-index defects with their cell and optional slot.
 fn validate_tds_cell_shape_report(
     cell: &Cell,
     vertex_count: usize,
@@ -1240,10 +1331,10 @@ fn validate_tds_cell_shape_report(
     cell_handle: CellHandle,
     report: &mut TdsCombinatorialValidationReportD,
 ) {
-    if cell.vertices.len() != dimension + 1 {
+    if cell.vertices.len().checked_sub(1) != Some(dimension) {
         report.push(Some(cell_handle), None, "TDS cell has wrong arity");
     }
-    if cell.neighbors.len() != dimension + 1 {
+    if cell.neighbors.len().checked_sub(1) != Some(dimension) {
         report.push(Some(cell_handle), None, "TDS cell has wrong neighbor arity");
     }
     for (offset, vertex) in cell.vertices.iter().enumerate() {
@@ -1264,6 +1355,7 @@ fn validate_tds_cell_shape_report(
     }
 }
 
+/// Require a different adjacent cell with the same opposite facet and a link back across it.
 fn validate_reciprocal_neighbor(
     tds: &TriangulationDataStructureD,
     cell_handle: CellHandle,
@@ -1280,6 +1372,11 @@ fn validate_reciprocal_neighbor(
             reason: "TDS neighbor handle out of bounds",
         });
     };
+    if neighbor_handle == cell_handle {
+        return Err(Error::InvalidInput {
+            reason: "TDS neighbor references the same cell",
+        });
+    }
     let facet_vertices = facet_vertex_set(cell, slot);
     let Some(neighbor_slot) =
         neighbor
@@ -1295,7 +1392,7 @@ fn validate_reciprocal_neighbor(
             reason: "TDS neighbor does not share the referenced facet",
         });
     };
-    if neighbor.neighbors[neighbor_slot] != Some(cell_handle) {
+    if neighbor.neighbors.get(neighbor_slot) != Some(&Some(cell_handle)) {
         return Err(Error::InvalidInput {
             reason: "TDS neighbor link is not reciprocal",
         });
@@ -1303,6 +1400,7 @@ fn validate_reciprocal_neighbor(
     Ok(())
 }
 
+/// Return the sorted handles remaining after omitting the opposite slot.
 fn facet_vertex_set(cell: &Cell, opposite_slot: usize) -> Vec<VertexHandle> {
     let mut vertices = cell
         .vertices
@@ -1314,6 +1412,7 @@ fn facet_vertex_set(cell: &Cell, opposite_slot: usize) -> Vec<VertexHandle> {
     vertices
 }
 
+/// Combine the alternating boundary sign with the parity relative to the sorted facet key.
 fn induced_facet_orientation(cell: &Cell, opposite_slot: usize, key: &FacetKey) -> bool {
     let face_vertices = cell
         .vertices
@@ -1325,6 +1424,7 @@ fn induced_facet_orientation(cell: &Cell, opposite_slot: usize, key: &FacetKey) 
     parity ^ (opposite_slot % 2 == 1)
 }
 
+/// Return true for an odd permutation of the canonical facet handles.
 fn permutation_parity_to_key(vertices: &[VertexHandle], key: &FacetKey) -> bool {
     let positions = vertices
         .iter()
@@ -1335,30 +1435,34 @@ fn permutation_parity_to_key(vertices: &[VertexHandle], key: &FacetKey) -> bool 
                 .unwrap_or(usize::MAX)
         })
         .collect::<Vec<_>>();
-    let mut inversions = 0_usize;
+    let mut odd = false;
     for first in 0..positions.len() {
         for second in first + 1..positions.len() {
             if positions[first] > positions[second] {
-                inversions += 1;
+                odd = !odd;
             }
         }
     }
-    inversions % 2 == 1
+    odd
 }
 
 /// Exact D-dimensional Delaunay complex over finite input points.
 ///
-/// The cells are all affinely independent `dimension + 1` point subsets whose
+/// Under strict policy the exhaustive [`delaunay_complex`] builder returns all affinely independent
+/// `dimension + 1` point subsets whose
 /// circumsphere has no other input point strictly inside. Boundary and
 /// cospherical degeneracies are preserved as explicit cells instead of being
-/// hidden behind floating-point perturbation. The object reports exactly what
-/// the predicates certify, and callers can run [`Self::validate`] before
-/// consuming the complex.
+/// hidden behind a tie break. The builder returns the weakest predicate certainty with
+/// the value. Raw construction and deserialization store the supplied cells. Call
+/// [`Self::validate`] to check them under a chosen policy.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct DelaunayComplex {
+    /// Ambient dimension used for simplex arity and in-sphere sign.
     dimension: usize,
+    /// Finite sites indexed by the cells.
     points: Vec<PointD>,
+    /// Full-dimensional candidates. Cospherical sites can produce overlapping cells.
     cells: Vec<Simplex>,
 }
 
@@ -1372,11 +1476,17 @@ pub struct DelaunayComplex {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct DelaunayInsertionReportD {
+    /// Index assigned to the appended point in the rebuilt table.
     inserted_vertex: usize,
+    /// Input cell count before insertion.
     old_cell_count: usize,
+    /// Cell count after exhaustive reconstruction.
     new_cell_count: usize,
+    /// Old cells whose open circumsphere contained the inserted point.
     conflict_cells: Vec<Simplex>,
+    /// Sorted facets occurring exactly once among the conflict cells.
     boundary_facets: Vec<Vec<usize>>,
+    /// Exhaustively rebuilt complex including the inserted site.
     result: DelaunayComplex,
 }
 
@@ -1391,7 +1501,9 @@ pub struct DelaunayInsertionReportD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BistellarFlipD {
+    /// Point indices of the proposed circuit in caller order.
     vertices: Vec<usize>,
+    /// Circuit vertices whose deletion produces the cells to remove.
     removed_opposite_vertices: Vec<usize>,
 }
 
@@ -1405,7 +1517,7 @@ impl BistellarFlipD {
         }
     }
 
-    /// Sorted circuit vertices after validation.
+    /// Circuit vertices in caller order. Validation sorts a private copy.
     pub fn vertices(&self) -> &[usize] {
         &self.vertices
     }
@@ -1420,13 +1532,20 @@ impl BistellarFlipD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BistellarFlipReportD {
+    /// Requested number of deletion simplices on the removed side.
     p: usize,
+    /// Size of the complementary side, saturated at zero for malformed input.
     q: usize,
+    /// Incumbent cells certified by the local incidence and circuit checks when completed.
     removed_cells: Vec<Simplex>,
+    /// Proposed replacement cells when structural and predicate checks completed.
     inserted_cells: Vec<Simplex>,
+    /// Whether an inserted simplex has another site strictly inside its sphere.
     blocks_delaunay: bool,
+    /// Diagnostic when validation stopped before deciding Delaunay legality.
     reason: Option<String>,
     #[cfg_attr(feature = "serde", serde(default))]
+    /// Name of the predicate that the selected policy could not decide.
     predicate_undecided: Option<String>,
 }
 
@@ -1439,7 +1558,9 @@ pub struct BistellarFlipReportD {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct BistellarFlipApplyReportD {
+    /// Circuit and empty-sphere decisions used to authorize the exchange.
     validation: BistellarFlipReportD,
+    /// Rewritten complex after validating all retained and inserted cells.
     result: DelaunayComplex,
 }
 
@@ -1550,7 +1671,7 @@ impl DelaunayComplex {
         &self.points
     }
 
-    /// Borrow certified D-dimensional cells.
+    /// Borrow the stored cells, including unchecked cells supplied to [`Self::from_parts`].
     pub fn cells(&self) -> &[Simplex] {
         &self.cells
     }
@@ -1566,6 +1687,7 @@ impl DelaunayComplex {
         Ok(evaluator.finish(()))
     }
 
+    /// Check point distinctness, simplex shape, affine rank and empty spheres in one policy context.
     fn validate_inner(&self, evaluator: &PredicateEvaluator) -> Result<()> {
         validate_points(evaluator, &self.points, self.dimension)?;
         for cell in &self.cells {
@@ -1596,6 +1718,7 @@ impl DelaunayComplex {
         Ok(evaluator.finish(report))
     }
 
+    /// Validate the source, record strict sphere conflicts and rebuild all cells with the appended site.
     fn insert_point_oracle_inner(
         &self,
         evaluator: &PredicateEvaluator,
@@ -1633,9 +1756,12 @@ impl DelaunayComplex {
 
     /// Validates a raw bistellar flip without mutating the complex.
     ///
-    /// The report checks the bistellar circuit arity, verifies that the
-    /// removed cells are present, rejects affinely dependent replacement cells,
-    /// and runs the exact Delaunay empty-sphere predicate on the inserted side.
+    /// The removed cells must form the complete star of their shared face,
+    /// and the complementary face must be absent. Alternating orientation
+    /// minors certify the two sign classes of the affine dependence, so the
+    /// exchange preserves the circuit hull. The inserted cells must also
+    /// pass empty-sphere checks for Delaunay legality. On raw input these
+    /// are local checks; global coverage is a separate property.
     /// This gives algorithms a proof-bearing precondition surface before a
     /// future TDS mutation API is added.
     pub fn validate_bistellar_flip(
@@ -1672,8 +1798,8 @@ impl DelaunayComplex {
     /// The rewrite uses exact cell-set comparison, rejects Delaunay-blocked
     /// candidates, replaces the removed side with the inserted side, and
     /// validates the resulting complex before returning it. Topology-changing
-    /// decisions consume certified predicate facts rather than primitive-float
-    /// tie breaks.
+    /// decisions share the caller's evaluator. Inspect the returned certainty
+    /// to determine whether the approximate terminal was consumed.
     pub fn flip_oracle(
         &self,
         context: &TriangulationContext,
@@ -1684,6 +1810,7 @@ impl DelaunayComplex {
         Ok(evaluator.finish(report))
     }
 
+    /// Replace a legal circuit star and recheck every result cell using the same certainty accumulator.
     fn flip_oracle_inner(
         &self,
         evaluator: &PredicateEvaluator,
@@ -1714,6 +1841,7 @@ impl DelaunayComplex {
         Ok(BistellarFlipApplyReportD { validation, result })
     }
 
+    /// Verify local incidence and the affine sign partition, then report whether any replacement sphere is occupied.
     fn validate_bistellar_flip_inner(
         &self,
         evaluator: &PredicateEvaluator,
@@ -1726,7 +1854,7 @@ impl DelaunayComplex {
         }
         let mut vertices = flip.vertices.clone();
         vertices.sort_unstable();
-        if vertices.len() != self.dimension + 2 {
+        if vertices.len().checked_sub(2) != Some(self.dimension) {
             return Err(Error::InvalidInput {
                 reason: "D-dimensional flip circuit has wrong arity",
             });
@@ -1739,6 +1867,15 @@ impl DelaunayComplex {
         if vertices.iter().any(|&vertex| vertex >= self.points.len()) {
             return Err(Error::InvalidInput {
                 reason: "D-dimensional flip circuit vertex out of bounds",
+            });
+        }
+        if self
+            .points
+            .iter()
+            .any(|point| point.dimension() != self.dimension)
+        {
+            return Err(Error::InvalidInput {
+                reason: "D-dimensional points must share one ambient dimension",
             });
         }
         let mut removed_opposite = flip.removed_opposite_vertices.clone();
@@ -1769,24 +1906,53 @@ impl DelaunayComplex {
             .collect::<Vec<_>>();
         let removed_cells = cells_from_opposite_vertices(&vertices, &removed_opposite);
         let inserted_cells = cells_from_opposite_vertices(&vertices, &inserted_opposite);
-        for cell in &removed_cells {
-            if !self.has_cell(cell.indices()) {
-                return Err(Error::InvalidInput {
-                    reason: "D-dimensional flip removed cell is not present",
-                });
-            }
-        }
+        self.validate_flip_star(&removed_cells, &inserted_opposite, &removed_opposite)?;
 
+        // The unique affine dependence has coefficients proportional to
+        // (-1)^slot times the corresponding oriented deletion minor. Moving
+        // the inserted side to the other side of the relation makes every
+        // normalized coefficient have the same nonzero sign.
+        let mut common_sign = None;
         let mut blocks_delaunay = false;
-        for cell in &inserted_cells {
-            let orientation = simplex_orientation(evaluator, &self.points, cell.indices())?;
-            if orientation == Sign::Zero {
-                return Err(Error::InvalidInput {
-                    reason: "D-dimensional flip inserted cell is affinely dependent",
-                });
-            }
-            if !simplex_has_empty_sphere(evaluator, &self.points, cell.indices(), orientation)? {
-                blocks_delaunay = true;
+        for (inserted, opposite, cells) in [
+            (true, &inserted_opposite, &inserted_cells),
+            (false, &removed_opposite, &removed_cells),
+        ] {
+            for (&vertex, cell) in opposite.iter().zip(cells) {
+                let orientation = simplex_orientation(evaluator, &self.points, cell.indices())?;
+                if orientation == Sign::Zero {
+                    return Err(Error::InvalidInput {
+                        reason: if inserted {
+                            "D-dimensional flip inserted cell is affinely dependent"
+                        } else {
+                            "D-dimensional flip removed cell is affinely dependent"
+                        },
+                    });
+                }
+                let slot = vertices.partition_point(|&index| index < vertex);
+                let sign = if (slot % 2 == 1) ^ inserted {
+                    orientation.reversed()
+                } else {
+                    orientation
+                };
+                if common_sign
+                    .replace(sign)
+                    .is_some_and(|previous| previous != sign)
+                {
+                    return Err(Error::InvalidInput {
+                        reason: "D-dimensional flip sides do not partition the affine circuit",
+                    });
+                }
+                if inserted
+                    && !simplex_has_empty_sphere(
+                        evaluator,
+                        &self.points,
+                        cell.indices(),
+                        orientation,
+                    )?
+                {
+                    blocks_delaunay = true;
+                }
             }
         }
 
@@ -1801,6 +1967,7 @@ impl DelaunayComplex {
         })
     }
 
+    /// Collect input cells whose open circumsphere contains the new site under the evaluator's policy.
     fn conflict_cells_for_point(
         &self,
         evaluator: &PredicateEvaluator,
@@ -1817,26 +1984,52 @@ impl DelaunayComplex {
         Ok(conflicts)
     }
 
-    fn has_cell(&self, indices: &[usize]) -> bool {
-        let mut needle = indices.to_vec();
-        needle.sort_unstable();
-        self.cells.iter().any(|cell| {
-            let mut candidate = cell.indices().to_vec();
-            candidate.sort_unstable();
-            candidate == needle
-        })
+    /// Check that exactly the requested cells meet the old interior face,
+    /// each once, and that no retained simplex already contains the new face.
+    fn validate_flip_star(
+        &self,
+        removed: &[Simplex],
+        old_face: &[usize],
+        new_face: &[usize],
+    ) -> Result<()> {
+        let mut present = vec![false; removed.len()];
+        let mut extra_incidence = false;
+        let mut new_face_present = false;
+        for cell in &self.cells {
+            let indices = cell.indices();
+            if old_face.iter().all(|index| indices.contains(index)) {
+                match removed
+                    .iter()
+                    .position(|target| simplex_indices_equal(indices, target.indices()))
+                {
+                    Some(slot) => extra_incidence |= std::mem::replace(&mut present[slot], true),
+                    None => extra_incidence = true,
+                }
+            }
+            new_face_present |= new_face.iter().all(|index| indices.contains(index));
+        }
+        if present.contains(&false) {
+            return Err(Error::InvalidInput {
+                reason: "D-dimensional flip removed cell is not present",
+            });
+        }
+        if extra_incidence || new_face_present {
+            return Err(Error::InvalidInput {
+                reason: "D-dimensional flip conflicts with existing incident cells",
+            });
+        }
+        Ok(())
     }
 }
 
 /// Build an exact D-dimensional Delaunay complex by exhaustive predicates.
 ///
-/// This routine is deliberately small and exact. It enumerates all
-/// `dimension + 1` point subsets, rejects affinely dependent subsets with an
-/// exact orientation determinant, then applies the Delaunay empty-sphere test
-/// with an exact lifted determinant. It is appropriate for validation,
-/// regression tests, and small scientific inputs. Large production
-/// D-dimensional workloads should use a mutable TDS/flip pipeline and treat
-/// this exhaustive path as a semantic oracle.
+/// Enumerates all `dimension + 1` point subsets. Each candidate must pass the
+/// orientation and empty-sphere predicates under the caller's policy. Strict
+/// evaluation propagates undecided signs. An approximate terminal qualifies
+/// the entire result when consumed. Candidate indices occupy one reusable
+/// buffer of `dimension + 1` slots. Work and retained output can still grow
+/// with the number of subsets, for example on independent cospherical sites.
 pub fn delaunay_complex(
     context: &TriangulationContext,
     points: &[PointD],
@@ -1846,6 +2039,7 @@ pub fn delaunay_complex(
     Ok(evaluator.finish(complex))
 }
 
+/// Enumerate full-dimensional subsets lexicographically and retain every independent empty-sphere simplex.
 fn delaunay_complex_inner(
     evaluator: &PredicateEvaluator,
     points: &[PointD],
@@ -1853,7 +2047,7 @@ fn delaunay_complex_inner(
     let dimension = infer_dimension(points)?;
     validate_points(evaluator, points, dimension)?;
 
-    if points.len() < dimension + 1 {
+    if points.len() <= dimension {
         return Ok(DelaunayComplex::from_parts(
             dimension,
             points.to_vec(),
@@ -1862,13 +2056,16 @@ fn delaunay_complex_inner(
     }
 
     let mut cells = Vec::new();
-    for indices in combinations(points.len(), dimension + 1) {
+    let mut indices: Vec<_> = (0..=dimension).collect();
+    loop {
         let orientation = simplex_orientation(evaluator, points, &indices)?;
-        if orientation == Sign::Zero {
-            continue;
+        if orientation != Sign::Zero
+            && simplex_has_empty_sphere(evaluator, points, &indices, orientation)?
+        {
+            cells.push(Simplex::new(indices.clone()));
         }
-        if simplex_has_empty_sphere(evaluator, points, &indices, orientation)? {
-            cells.push(Simplex::new(indices));
+        if !advance_combination(&mut indices, points.len()) {
+            break;
         }
     }
 
@@ -1884,6 +2081,7 @@ fn delaunay_complex_inner(
     ))
 }
 
+/// Read the coordinate count of the first site, rejecting empty input and dimension zero.
 fn infer_dimension(points: &[PointD]) -> Result<usize> {
     let Some(first) = points.first() else {
         return Err(Error::InvalidInput {
@@ -1898,6 +2096,7 @@ fn infer_dimension(points: &[PointD]) -> Result<usize> {
     Ok(first.dimension())
 }
 
+/// Require one positive dimension and pairwise unequal sites, propagating undecided coordinate comparisons.
 fn validate_points(
     evaluator: &PredicateEvaluator,
     points: &[PointD],
@@ -1927,6 +2126,7 @@ fn validate_points(
     Ok(())
 }
 
+/// Compare coordinates in order, using rational or structural equality before asking the policy evaluator.
 #[inline]
 fn point_d_equal(evaluator: &PredicateEvaluator, left: &PointD, right: &PointD) -> Result<bool> {
     if left.dimension() != right.dimension() {
@@ -1955,8 +2155,9 @@ fn point_d_equal(evaluator: &PredicateEvaluator, left: &PointD, right: &PointD) 
     Ok(true)
 }
 
+/// Check simplex arity and require distinct indices into the point table.
 fn validate_simplex_shape(simplex: &Simplex, point_count: usize, dimension: usize) -> Result<()> {
-    if simplex.indices.len() != dimension + 1 {
+    if simplex.indices.len().checked_sub(1) != Some(dimension) {
         return Err(Error::InvalidInput {
             reason: "D-dimensional simplex has wrong arity",
         });
@@ -1976,6 +2177,7 @@ fn validate_simplex_shape(simplex: &Simplex, point_count: usize, dimension: usiz
     Ok(())
 }
 
+/// Return a validation error if a nonincident site lies strictly inside the oriented simplex sphere.
 fn validate_empty_sphere(
     evaluator: &PredicateEvaluator,
     points: &[PointD],
@@ -1990,6 +2192,7 @@ fn validate_empty_sphere(
     Ok(())
 }
 
+/// Check nonincident sites in input order, accepting boundary ties and stopping at the first interior point.
 fn simplex_has_empty_sphere(
     evaluator: &PredicateEvaluator,
     points: &[PointD],
@@ -2008,6 +2211,7 @@ fn simplex_has_empty_sphere(
     Ok(true)
 }
 
+/// Convert the orientation to the inside sign of the lifted determinant for this dimension.
 fn insphere_inside_sign(dimension: usize, orientation: Sign) -> Sign {
     // The lifted determinant's inside sign alternates with dimension under the
     // row layout `[x_0, ..., x_d, ||x||^2, 1]`. The 2D case matches the usual
@@ -2021,6 +2225,7 @@ fn insphere_inside_sign(dimension: usize, orientation: Sign) -> Sign {
     }
 }
 
+/// Gather coordinates in the supplied index order and consume the orientation decision.
 fn simplex_orientation(
     evaluator: &PredicateEvaluator,
     points: &[PointD],
@@ -2037,6 +2242,7 @@ fn simplex_orientation(
     )
 }
 
+/// Evaluate the lifted determinant for a query site addressed by its index.
 fn insphere_sign(
     evaluator: &PredicateEvaluator,
     points: &[PointD],
@@ -2046,6 +2252,7 @@ fn insphere_sign(
     insphere_sign_for_query(evaluator, points, simplex, &points[point_index])
 }
 
+/// Consume an in-sphere decision for a query which need not belong to the point table.
 fn insphere_sign_for_query(
     evaluator: &PredicateEvaluator,
     points: &[PointD],
@@ -2063,6 +2270,7 @@ fn insphere_sign_for_query(
     )
 }
 
+/// Count sorted facets by incidence and return those occurring just once in the conflict cells.
 fn conflict_boundary_facets(conflict_cells: &[Simplex]) -> Vec<Vec<usize>> {
     let mut counts = BTreeMap::<Vec<usize>, usize>::new();
     for cell in conflict_cells {
@@ -2083,6 +2291,7 @@ fn conflict_boundary_facets(conflict_cells: &[Simplex]) -> Vec<Vec<usize>> {
         .collect()
 }
 
+/// Form each deletion simplex in circuit order by omitting the specified opposite vertex.
 fn cells_from_opposite_vertices(vertices: &[usize], opposite_vertices: &[usize]) -> Vec<Simplex> {
     opposite_vertices
         .iter()
@@ -2098,6 +2307,7 @@ fn cells_from_opposite_vertices(vertices: &[usize], opposite_vertices: &[usize])
         .collect()
 }
 
+/// Compare vertex multiplicities irrespective of local ordering.
 fn simplex_indices_equal(left: &[usize], right: &[usize]) -> bool {
     let mut left = left.to_vec();
     let mut right = right.to_vec();
@@ -2106,14 +2316,15 @@ fn simplex_indices_equal(left: &[usize], right: &[usize]) -> bool {
     left == right
 }
 
-fn canonicalize_simplex_list(cells: &mut Vec<Simplex>) {
+/// Sort cells and their vertex indices for deterministic flip replay, preserving multiplicity.
+fn canonicalize_simplex_list(cells: &mut [Simplex]) {
     for cell in cells.iter_mut() {
         cell.indices.sort_unstable();
     }
     cells.sort_by(|left, right| left.indices.cmp(&right.indices));
-    cells.dedup();
 }
 
+/// Consume a Hyperlimit decision, retaining its certainty or the undecided predicate name.
 fn nd_sign(
     evaluator: &PredicateEvaluator,
     outcome: hyperlimit::PredicateOutcome<hyperlimit::Sign>,
@@ -2124,6 +2335,7 @@ fn nd_sign(
         .map(map_hyperlimit_nd_sign)
 }
 
+/// Translate the three decided determinant signs to the triangulation sign type.
 fn map_hyperlimit_nd_sign(sign: hyperlimit::Sign) -> Sign {
     match sign {
         hyperlimit::Sign::Negative => Sign::Negative,
@@ -2132,6 +2344,7 @@ fn map_hyperlimit_nd_sign(sign: hyperlimit::Sign) -> Sign {
     }
 }
 
+/// Extract a stable message for a report while its caller preserves any undecided predicate identity.
 fn error_reason(error: Error) -> &'static str {
     match error {
         Error::PredicateUndecided { predicate } => predicate,
@@ -2141,6 +2354,7 @@ fn error_reason(error: Error) -> &'static str {
     }
 }
 
+/// Map report text to the static messages exposed by the fail-fast interface, with a fallback for unknown text.
 fn tds_validation_reason(reason: &str) -> &'static str {
     match reason {
         "D-dimensional TDS dimension must be positive" => {
@@ -2163,6 +2377,7 @@ fn tds_validation_reason(reason: &str) -> &'static str {
         "TDS reciprocal check references missing cell" => {
             "TDS reciprocal check references missing cell"
         }
+        "TDS neighbor references the same cell" => "TDS neighbor references the same cell",
         "TDS neighbor handle out of bounds" => "TDS neighbor handle out of bounds",
         "TDS neighbor does not share the referenced facet" => {
             "TDS neighbor does not share the referenced facet"
@@ -2193,52 +2408,137 @@ fn tds_validation_reason(reason: &str) -> &'static str {
     }
 }
 
-fn combinations(n: usize, k: usize) -> Vec<Vec<usize>> {
-    let mut result = Vec::new();
-    let mut current = Vec::with_capacity(k);
-    push_combinations(0, n, k, &mut current, &mut result);
-    result
+/// Advance a sorted k-subset of 0..n in lexicographic order, reusing its
+/// slots. The next pivot is the rightmost index with room for its suffix.
+fn advance_combination(indices: &mut [usize], n: usize) -> bool {
+    let k = indices.len();
+    let Some(pivot) = (0..k).rfind(|&slot| indices[slot] < n - k + slot) else {
+        return false;
+    };
+    let first = indices[pivot] + 1;
+    for (offset, index) in indices[pivot..].iter_mut().enumerate() {
+        *index = first + offset;
+    }
+    true
 }
 
-fn push_combinations(
-    start: usize,
-    n: usize,
-    k: usize,
-    current: &mut Vec<usize>,
-    result: &mut Vec<Vec<usize>>,
-) {
-    if current.len() == k {
-        result.push(current.clone());
-        return;
-    }
-    let remaining = k - current.len();
-    for index in start..=n - remaining {
-        current.push(index);
-        push_combinations(index + 1, n, k, current, result);
-        current.pop();
-    }
-}
-
+/// Exact-site fixtures and malformed table regressions for the dynamic oracle.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Rational;
 
+    /// Policy used by ordinary geometric fixtures and explicit terminal tests.
     const APPROX: TriangulationContext =
         TriangulationContext::new(hyperlimit::PredicatePolicy::APPROXIMATE_512);
 
+    /// Build fixture cells under the approximate policy for tests that inspect geometry alone.
     fn approx_delaunay_complex(points: &[PointD]) -> Result<DelaunayComplex> {
         delaunay_complex(&APPROX, points).map(TriangulationOutcome::into_value)
     }
 
+    /// Lift integer fixture coordinates to exact scalar sites.
     fn p(coords: &[i64]) -> PointD {
         PointD::new(coords.iter().copied().map(Real::from).collect())
     }
 
+    /// Construct a rational fixture coordinate from an integer numerator and a nonzero denominator.
     fn q(numerator: i64, denominator: u64) -> Real {
         Real::from(Rational::fraction(numerator, denominator).unwrap())
     }
 
+    /// Reciprocal links require a distinct cell and an available reverse slot.
+    /// Raw tables can retain malformed entries so the report can explain them.
+    #[test]
+    fn reciprocal_links_require_distinct_cells_and_existing_slots() {
+        let vertices = [p(&[0, 0]), p(&[2, 0]), p(&[0, 2]), p(&[2, 2])]
+            .map(VertexD::finite)
+            .to_vec();
+        let first = Cell::new(
+            [0, 1, 2].map(VertexHandle::new).to_vec(),
+            vec![Some(CellHandle::new(1)), None, None],
+        );
+        let second = Cell::new([3, 1, 2].map(VertexHandle::new).to_vec(), vec![]);
+        let mut tds = TriangulationDataStructureD {
+            dimension: 2,
+            vertices,
+            cells: vec![first, second],
+        };
+        let report = tds.validate_combinatorial_report();
+        assert!(
+            report
+                .violations()
+                .iter()
+                .any(|e| e.reason() == "TDS neighbor link is not reciprocal")
+        );
+        tds.cells.truncate(1);
+        tds.cells[0].neighbors[0] = Some(CellHandle::new(0));
+        assert_eq!(
+            tds.validate_combinatorial(),
+            Err(Error::InvalidInput {
+                reason: "TDS neighbor references the same cell"
+            })
+        );
+        tds.dimension = usize::MAX;
+        assert!(tds.add_cell(Cell::new(vec![], vec![])).is_err());
+        assert!(!tds.validate_combinatorial_report().is_valid());
+    }
+
+    /// Round-trip valid checked wrappers, reject invalid raw tables on wrapper replay,
+    /// and preserve facet identity under reordered handle input.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serde_checks_wrapped_incidence_and_canonical_facet_order() {
+        let tds = TriangulationD::new(TriangulationDataStructureD::new(2).unwrap()).unwrap();
+        let encoded = serde_json::to_value(&tds).unwrap();
+        assert_eq!(
+            serde_json::from_value::<TriangulationD>(encoded.clone()).unwrap(),
+            tds
+        );
+        let mut malformed = encoded;
+        malformed["tds"]["dimension"] = 0.into();
+        assert!(serde_json::from_value::<TriangulationD>(malformed.clone()).is_err());
+        assert!(
+            serde_json::from_value::<DelaunayTriangulationD>(
+                serde_json::json!({"triangulation":malformed})
+            )
+            .is_err()
+        );
+        let key = serde_json::from_value::<FacetKey>(serde_json::json!([2, 0, 1])).unwrap();
+        assert_eq!(
+            key,
+            FacetKey::new([0, 1, 2].map(VertexHandle::new).to_vec())
+        );
+        assert_eq!(
+            serde_json::to_value(key).unwrap(),
+            serde_json::json!([0, 1, 2])
+        );
+    }
+
+    /// Compare the streaming oracle cursor to independently enumerated bit masks,
+    /// including the empty subset and a prefix of a space too large to materialize.
+    #[test]
+    fn oracle_subset_order_matches_sorted_masks() {
+        for n in 0usize..=8 {
+            for k in 0..=n {
+                let mut expected: Vec<Vec<_>> = (0..1usize << n)
+                    .filter(|mask| mask.count_ones() as usize == k)
+                    .map(|mask| (0..n).filter(|&i| mask & (1 << i) != 0).collect())
+                    .collect();
+                expected.sort();
+                let mut subset: Vec<_> = (0..k).collect();
+                for (i, want) in expected.iter().enumerate() {
+                    assert_eq!(&subset, want);
+                    assert_eq!(advance_combination(&mut subset, n), i + 1 < expected.len());
+                }
+            }
+        }
+        let mut first = [0, 1, 2, 3, 4];
+        assert!(advance_combination(&mut first, usize::MAX));
+        assert_eq!(first, [0, 1, 2, 3, 5]);
+    }
+
+    /// Check the four vertices of a tetrahedron determine one full cell.
     #[test]
     fn tetrahedron_forms_one_exact_3d_cell() {
         let points = vec![p(&[0, 0, 0]), p(&[1, 0, 0]), p(&[0, 1, 0]), p(&[0, 0, 1])];
@@ -2251,6 +2551,7 @@ mod tests {
         complex.validate(&APPROX).unwrap();
     }
 
+    /// Check the five independent sites of a four-simplex survive enumeration.
     #[test]
     fn four_dimensional_simplex_forms_one_cell() {
         let points = vec![
@@ -2268,6 +2569,7 @@ mod tests {
         complex.validate(&APPROX).unwrap();
     }
 
+    /// Check that the inserted interior site appears in all four tetrahedra of its star.
     #[test]
     fn tetrahedron_with_exact_interior_point_forms_four_star_cells() {
         let points = vec![
@@ -2292,6 +2594,7 @@ mod tests {
         complex.validate(&APPROX).unwrap();
     }
 
+    /// Verify that repeated sites fail point admission before sphere enumeration.
     #[test]
     fn duplicate_nd_points_are_rejected() {
         let error = approx_delaunay_complex(&[p(&[0, 0, 0]), p(&[0, 0, 0])]).unwrap_err();
@@ -2304,6 +2607,7 @@ mod tests {
         );
     }
 
+    /// Exercise numeric equality for coincident sites with different scalar expressions.
     #[test]
     fn numeric_duplicate_nd_points_with_distinct_representations_are_rejected() {
         let left = Real::pi() + Real::e();
@@ -2325,6 +2629,7 @@ mod tests {
         );
     }
 
+    /// Reject a site with the wrong coordinate count before evaluating determinants.
     #[test]
     fn mixed_dimension_points_are_rejected() {
         let error = approx_delaunay_complex(&[p(&[0, 0]), p(&[1, 0, 0])]).unwrap_err();
@@ -2337,6 +2642,7 @@ mod tests {
         );
     }
 
+    /// Check table, arity, handle and finite-status diagnostics on inconsistent raw snapshots.
     #[test]
     fn malformed_tds_snapshots_report_every_structural_contract() {
         let metadata_invalid = TriangulationDataStructureD {
@@ -2441,6 +2747,7 @@ mod tests {
         }
     }
 
+    /// Distinguish missing handles, mismatched facets and missing reverse links.
     #[test]
     fn reciprocal_neighbor_validation_distinguishes_all_malformed_links() {
         let vertices = (0..6)
@@ -2523,6 +2830,7 @@ mod tests {
         );
     }
 
+    /// Exercise the finite-facet degree and induced-orientation rules on manually assembled incidences.
     #[test]
     fn manifold_reports_infinite_same_orientation_and_overfull_facets() {
         let vertices = vec![
@@ -2600,6 +2908,7 @@ mod tests {
         );
     }
 
+    /// Distinguish reversed orientation, affine dependence, a sphere tie and a strictly interior query.
     #[test]
     fn geometric_reports_cover_negative_degenerate_cospherical_and_inside_cells() {
         let negative = TriangulationDataStructureD {
@@ -2662,6 +2971,7 @@ mod tests {
         }));
     }
 
+    /// Require the strict report and fail-fast error to retain an undecided orientation.
     #[test]
     fn strict_geometric_report_retains_undecided_predicate_identity() {
         let sine = Real::e().sin();
@@ -2697,6 +3007,7 @@ mod tests {
         ));
     }
 
+    /// Verify that a proposed collinear replacement fails before its in-sphere verdict.
     #[test]
     fn flip_validation_rejects_affinely_dependent_inserted_side() {
         let complex = DelaunayComplex::from_parts(
@@ -2713,6 +3024,7 @@ mod tests {
         );
     }
 
+    /// Check dimension mismatches and the fallback for unrecognized validation messages.
     #[test]
     fn private_validation_utilities_cover_dimension_and_reason_boundaries() {
         let evaluator = PredicateEvaluator::new(&APPROX);

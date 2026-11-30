@@ -1,3 +1,4 @@
+//! Exact geometry, topology, replay and policy regressions for the triangulation entry points.
 #![cfg(any(feature = "earcut", feature = "cdt", feature = "nd"))]
 
 #[cfg(feature = "cdt")]
@@ -6,12 +7,19 @@ use hypertri::{ExactPoint, Point2, PredicatePolicy, Rational, Real, Triangulatio
 #[cfg(feature = "earcut")]
 use proptest::prelude::*;
 
+/// Require certified predicates when checking circuit partitions and replaying flips.
+#[cfg(feature = "nd")]
+const STRICT: TriangulationContext = TriangulationContext::new(PredicatePolicy::STRICT);
+
+/// Allow the 512-bit terminal in fixtures that deliberately exercise that policy.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
+/// Lift integer pairs to exact planar sites without a floating conversion.
 fn p(x: i32, y: i32) -> ExactPoint {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Check two integer circle rings yield hull triangulations using every site.
 #[test]
 #[cfg(feature = "cdt")]
 fn exactcore_cocircular_rings_produce_complete_valid_delaunay_topology() {
@@ -60,6 +68,7 @@ fn exactcore_cocircular_rings_produce_complete_valid_delaunay_topology() {
     }
 }
 
+/// Form planar fixture coordinates from two separately specified exact ratios.
 #[cfg(any(feature = "earcut", feature = "cdt"))]
 fn q(xn: i64, xd: u64, yn: i64, yd: u64) -> ExactPoint {
     Point2::new(
@@ -68,6 +77,7 @@ fn q(xn: i64, xd: u64, yn: i64, yd: u64) -> ExactPoint {
     )
 }
 
+/// Check both Delaunay builders under both policies for the expected face count, complete site coverage and successful validation.
 #[cfg(feature = "cdt")]
 fn assert_complete_valid_delaunay(points: &[ExactPoint], expected_triangles: usize) {
     for context in [TriangulationContext::new(PredicatePolicy::STRICT), APPROX] {
@@ -88,6 +98,7 @@ fn assert_complete_valid_delaunay(points: &[ExactPoint], expected_triangles: usi
     }
 }
 
+/// Use successive rational rotations to exercise 24 cocircular sites with growing denominators.
 #[test]
 #[cfg(feature = "cdt")]
 fn exactcore_pythagorean_circle_prefix_produces_complete_valid_delaunay_topology() {
@@ -127,6 +138,7 @@ fn exactcore_pythagorean_circle_prefix_produces_complete_valid_delaunay_topology
     assert_complete_valid_delaunay(&points, points.len() - 2);
 }
 
+/// Require eight triangles, including boundary midpoint sites, on decimal and scaled integer grids.
 #[test]
 #[cfg(feature = "cdt")]
 fn exactcore_three_by_three_lattices_produce_complete_valid_delaunay_topology() {
@@ -150,9 +162,11 @@ fn exactcore_three_by_three_lattices_produce_complete_valid_delaunay_topology() 
     }
 }
 
+/// Preserve all four exact decimal sites across a separation below a binary64 ulp.
 #[test]
 #[cfg(feature = "cdt")]
 fn exactcore_sub_ulp_decimal_quadrilateral_retains_all_sites() {
+    /// Decimal scale placing the last two y coordinates one unit above their diagonals.
     const DENOMINATOR: u64 = 10_000_000_000_000_000;
     let points = vec![
         q(0, 1, 0, 1),
@@ -168,21 +182,25 @@ fn exactcore_sub_ulp_decimal_quadrilateral_retains_all_sites() {
     assert_complete_valid_delaunay(&points, 2);
 }
 
+/// Copy the supplied exact coordinates into an arbitrary-dimensional test site.
 #[cfg(feature = "nd")]
 fn point_d(values: &[Real]) -> hypertri::nd::PointD {
     hypertri::nd::PointD::new(values.to_vec())
 }
 
+/// Lift a signed integer fixture value into the kernel scalar.
 #[cfg(feature = "nd")]
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Lift an exact ratio with nonzero denominator into the kernel scalar.
 #[cfg(feature = "nd")]
 fn rq(numerator: i64, denominator: u64) -> Real {
     Real::from(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Check cached structural facts for a polygon and its supplied ring boundaries.
 #[test]
 fn polygon_input_retains_ring_structural_facts() {
     let input = hypertri::PolygonInput::new(
@@ -219,6 +237,7 @@ fn polygon_input_retains_ring_structural_facts() {
     assert_eq!(facts.unknown_edge_zero_status_count(), 0);
 }
 
+/// Require an interior rational point to subdivide a tetrahedron into its four incident cells.
 #[test]
 #[cfg(feature = "nd")]
 fn exact_nd_delaunay_stars_3d_simplex_around_rational_interior_point() {
@@ -245,6 +264,7 @@ fn exact_nd_delaunay_stars_3d_simplex_around_rational_interior_point() {
     complex.validate(&APPROX).unwrap();
 }
 
+/// Require a site in a boundary face to appear in the subdivision of the original tetrahedron.
 #[test]
 #[cfg(feature = "nd")]
 fn exactcore_face_interior_site_subdivides_boundary_tetrahedron() {
@@ -274,6 +294,7 @@ fn exactcore_face_interior_site_subdivides_boundary_tetrahedron() {
     }
 }
 
+/// Check the removed conflict cells and exposed facets against the insertion oracle's rebuilt complex.
 #[test]
 #[cfg(feature = "nd")]
 fn exact_nd_delaunay_oracle_insertion_reports_conflict_boundary() {
@@ -307,6 +328,7 @@ fn exact_nd_delaunay_oracle_insertion_reports_conflict_boundary() {
     report.result().validate(&APPROX).unwrap();
 }
 
+/// Exercise cospherical ties in the exhaustive oracle, which retains every empty-sphere simplex.
 #[test]
 #[cfg(feature = "nd")]
 fn exact_nd_delaunay_preserves_cospherical_cells_as_complex() {
@@ -330,6 +352,7 @@ fn exact_nd_delaunay_preserves_cospherical_cells_as_complex() {
     complex.validate(&APPROX).unwrap();
 }
 
+/// Check candidate cardinalities, replacement cells and the Delaunay verdict on a planar exchange.
 #[test]
 #[cfg(feature = "nd")]
 fn exact_nd_bistellar_flip_report_validates_circuit_and_delaunay_legality() {
@@ -386,6 +409,7 @@ fn exact_nd_bistellar_flip_report_validates_circuit_and_delaunay_legality() {
     );
 }
 
+/// Link two cells across their shared facet and verify the opposite slots are reciprocal.
 #[test]
 #[cfg(feature = "nd")]
 fn exact_nd_tds_validates_reciprocal_neighbor_facets() {
@@ -442,6 +466,7 @@ fn exact_nd_tds_validates_reciprocal_neighbor_facets() {
     hypertri::TriangulationD::new(tds).unwrap();
 }
 
+/// Keep affine dependence as a geometric violation on structurally admissible topology.
 #[test]
 #[cfg(feature = "nd")]
 fn exact_nd_tds_geometric_report_rejects_affinely_dependent_cell() {
@@ -468,6 +493,7 @@ fn exact_nd_tds_geometric_report_rejects_affinely_dependent_cell() {
     );
 }
 
+/// Reject a degree-two finite facet whose incident cells induce matching orientations.
 #[test]
 #[cfg(feature = "nd")]
 fn exact_nd_tds_manifold_report_rejects_same_induced_facet_orientation() {
@@ -501,6 +527,7 @@ fn exact_nd_tds_manifold_report_rejects_same_induced_facet_orientation() {
     );
 }
 
+/// Report a missing reverse link between cells sharing a facet.
 #[test]
 #[cfg(feature = "nd")]
 fn exact_nd_tds_rejects_nonreciprocal_neighbor_links() {
@@ -537,6 +564,7 @@ fn exact_nd_tds_rejects_nonreciprocal_neighbor_links() {
     );
 }
 
+/// Reject repeated vertex handles and a hull marker inconsistent with its vertices.
 #[test]
 #[cfg(feature = "nd")]
 fn exact_nd_tds_rejects_repeated_vertices_and_bad_infinite_status() {
@@ -574,6 +602,7 @@ fn exact_nd_tds_rejects_repeated_vertices_and_bad_infinite_status() {
     tds.validate_combinatorial().unwrap();
 }
 
+/// Exercise a rational spike small enough to disappear under coarse coordinate rounding.
 #[test]
 #[cfg(feature = "earcut")]
 fn exact_earcut_keeps_tiny_rational_spike() {
@@ -590,6 +619,7 @@ fn exact_earcut_keeps_tiny_rational_spike() {
     assert_eq!(triangles.len(), 9);
 }
 
+/// Verify nonfinite binary coordinates fail at the exact input boundary.
 #[test]
 #[cfg(all(feature = "f64-interop", feature = "earcut"))]
 fn f64_boundary_rejects_infinity_before_exact_lift() {
@@ -605,6 +635,7 @@ fn f64_boundary_rejects_infinity_before_exact_lift() {
     );
 }
 
+/// Exercise exact lifting and triangulation on a larger collection of finite binary sites.
 #[test]
 #[cfg(all(feature = "f64-interop", feature = "cdt"))]
 fn f64_delaunay_lifts_larger_point_set_to_exact_path() {
@@ -629,6 +660,7 @@ fn f64_delaunay_lifts_larger_point_set_to_exact_path() {
     );
 }
 
+/// Check index bounds and validity after spatial insertion of lifted binary coordinates.
 #[test]
 #[cfg(all(feature = "f64-interop", feature = "cdt"))]
 fn f64_spatial_delaunay_lifts_and_preserves_input_indices() {
@@ -658,6 +690,7 @@ fn f64_spatial_delaunay_lifts_and_preserves_input_indices() {
     );
 }
 
+/// Check crossing constraints produce the exact intersection and four split edges.
 #[test]
 #[cfg(all(feature = "f64-interop", feature = "cdt"))]
 fn f64_cdt_returns_inserted_intersection_point() {
@@ -689,6 +722,7 @@ fn f64_cdt_returns_inserted_intersection_point() {
     );
 }
 
+/// Allow an unoriented constraint ring with one edge listed in reverse order.
 #[test]
 #[cfg(all(feature = "cdt", feature = "earcut"))]
 fn cdt_closed_ring_accepts_reversed_constraint_edge() {
@@ -707,6 +741,7 @@ fn cdt_closed_ring_accepts_reversed_constraint_edge() {
     assert_eq!(triangulation.triangles().len(), 2);
 }
 
+/// Require an interior vertex at the crossing of two nearly horizontal rational constraints.
 #[test]
 #[cfg(feature = "cdt")]
 fn cdt_splits_tiny_exact_rational_constraint_crossing() {
@@ -749,6 +784,7 @@ fn cdt_splits_tiny_exact_rational_constraint_crossing() {
     }
 }
 
+/// Round-trip public topology and check the reconstructed polygon's derived ring facts.
 #[test]
 #[cfg(all(feature = "serde", feature = "cdt"))]
 fn serde_roundtrips_public_topology_and_rebuilds_polygon_facts() {
@@ -773,6 +809,7 @@ fn serde_roundtrips_public_topology_and_rebuilds_polygon_facts() {
     assert_eq!(decoded.triangles(), triangulation.triangles());
 }
 
+/// Exercise the exact hole-bridge visibility test before ear clipping.
 #[test]
 #[cfg(feature = "earcut")]
 fn exact_earcut_hole_bridge_uses_exact_visibility() {
@@ -793,6 +830,7 @@ fn exact_earcut_hole_bridge_uses_exact_visibility() {
     assert!(triangles.iter().all(|&index| index < vertices.len()));
 }
 
+/// Check automatic polygon dispatch reports its chosen algorithm and retained input facts.
 #[cfg(all(feature = "runtime-select", feature = "earcut"))]
 #[test]
 fn runtime_auto_uses_compiled_boundary_preserving_path() {
@@ -815,6 +853,7 @@ fn runtime_auto_uses_compiled_boundary_preserving_path() {
     assert_eq!(triangles.len(), 6);
 }
 
+/// Check explicit constrained Delaunay selection preserves the requested quality policy in the report.
 #[cfg(all(feature = "runtime-select", feature = "cdt", feature = "earcut"))]
 #[test]
 fn runtime_can_choose_cdt_polygon_path_explicitly() {
@@ -836,6 +875,7 @@ fn runtime_can_choose_cdt_polygon_path_explicitly() {
     assert_eq!(triangles.len(), 6);
 }
 
+/// Use a degenerate ring edge to exercise automatic dispatch away from the constrained path.
 #[cfg(all(feature = "runtime-select", feature = "cdt", feature = "earcut"))]
 #[test]
 fn runtime_auto_uses_polygon_facts_to_avoid_cdt_on_degenerate_ring_edges() {
@@ -858,6 +898,7 @@ fn runtime_auto_uses_polygon_facts_to_avoid_cdt_on_degenerate_ring_edges() {
     assert_eq!(&report.facts, input.facts());
 }
 
+/// Check a polygon with a hole yields bounded indices on the explicitly selected constrained path.
 #[cfg(all(feature = "runtime-select", feature = "cdt", feature = "earcut"))]
 #[test]
 fn runtime_cdt_polygon_path_supports_holes() {
@@ -898,6 +939,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
+    /// Generate translated rectangles and check triangle indices and containment-stage accounting.
     #[test]
     fn exact_earcut_rectangles_keep_valid_index_topology(
         x in -1_000i32..1_000,
@@ -939,6 +981,7 @@ proptest! {
         }
     }
 
+    /// Generate rectangular holes and check eight triangles and containment diagnostics for every case.
     #[test]
     fn exact_earcut_rectangular_holes_keep_valid_index_topology(
         width in 5i32..100,
@@ -985,6 +1028,7 @@ proptest! {
     }
 }
 
+/// Retain the unknown edge count when a trigonometric identity lacks a structural zero decision.
 #[test]
 fn polygon_input_counts_edges_with_unknown_zero_status() {
     // sin(2e) - 2 sin(e) cos(e) + 1 is exactly one, but no structural fact
@@ -1002,6 +1046,7 @@ fn polygon_input_counts_edges_with_unknown_zero_status() {
     assert_eq!(facts.unknown_edge_zero_status_count(), 2);
 }
 
+/// Reject an initial repeated site before triangulating the remaining simple ring.
 #[test]
 #[cfg(feature = "earcut")]
 fn simple_ring_rejects_a_zero_length_first_edge() {
@@ -1019,6 +1064,7 @@ fn simple_ring_rejects_a_zero_length_first_edge() {
     );
 }
 
+/// Require a typed collinearity error when a convex-hull triangulation has no full-dimensional cell.
 #[test]
 #[cfg(feature = "cdt")]
 fn topological_triangulation_rejects_collinear_point_sets() {
@@ -1031,4 +1077,122 @@ fn topological_triangulation_rejects_collinear_point_sets() {
             reason: "point set is collinear"
         })
     ));
+}
+
+/// All four points have the same circumcircle. Only opposite diagonals partition
+/// the same square. A one-to-three replacement would extend a triangle's image.
+#[test]
+#[cfg(feature = "nd")]
+fn cocircular_flip_preserves_the_selected_region() {
+    use hypertri::{BistellarFlipD, DelaunayComplex, Simplex};
+    let points = [(0, 0), (2, 0), (2, 2), (0, 2)].map(|(x, y)| point_d(&[r(x), r(y)]));
+    for mask in 1u8..15 {
+        let omitted: Vec<_> = (0..4).filter(|&i| mask & (1 << i) != 0).collect();
+        let cells = omitted
+            .iter()
+            .map(|i| Simplex::new((0..4).filter(|j| j != i).collect()))
+            .collect();
+        let complex = DelaunayComplex::from_parts(2, points.to_vec(), cells);
+        let flip = BistellarFlipD::new(vec![3, 1, 2, 0], omitted);
+        for policy in [STRICT, APPROX] {
+            let valid = matches!(mask, 0b0101 | 0b1010);
+            let report = complex.validate_bistellar_flip(&policy, &flip);
+            assert_eq!(report.value.is_valid(), valid, "partition {mask:04b}");
+            let applied = complex.flip_oracle(&policy, &flip);
+            assert_eq!(applied.is_ok(), valid, "partition {mask:04b}");
+            if let Ok(applied) = applied {
+                let reverse = BistellarFlipD::new(
+                    vec![0, 1, 2, 3],
+                    (0..4).filter(|&i| mask & (1 << i) == 0).collect(),
+                );
+                let restored = applied
+                    .value
+                    .result()
+                    .flip_oracle(&policy, &reverse)
+                    .unwrap();
+                assert_eq!(restored.value.result().cells().len(), 2);
+                for cell in complex.cells() {
+                    assert!(restored.value.result().cells().contains(cell));
+                }
+            }
+        }
+    }
+}
+
+/// In a cospherical triangular bipyramid the two tetrahedra on the equator
+/// exchange with the three tetrahedra on the polar edge in either direction.
+#[test]
+#[cfg(feature = "nd")]
+fn cospherical_bipyramid_has_two_complementary_tetrahedralizations() {
+    use hypertri::{BistellarFlipD, DelaunayComplex, Simplex};
+    let points =
+        [[0, 0, 5], [5, 0, 0], [-3, 4, 0], [0, 0, -5], [-3, -4, 0]].map(|xyz| point_d(&xyz.map(r)));
+    let poles = [0, 3];
+    let tetra = |i| Simplex::new((0..5).filter(|&j| i != j).collect());
+    let complex = DelaunayComplex::from_parts(3, points.to_vec(), poles.map(tetra).to_vec());
+    let circuit = vec![4, 0, 2, 3, 1];
+    let flipped = complex
+        .flip_oracle(
+            &STRICT,
+            &BistellarFlipD::new(circuit.clone(), poles.to_vec()),
+        )
+        .unwrap()
+        .value;
+    let equator = [1, 2, 4];
+    assert_eq!(flipped.result().cells().len(), 3);
+    for cell in equator.map(tetra) {
+        assert!(flipped.result().cells().contains(&cell));
+    }
+    let restored = flipped
+        .result()
+        .flip_oracle(
+            &STRICT,
+            &BistellarFlipD::new(circuit.clone(), equator.to_vec()),
+        )
+        .unwrap();
+    for cell in complex.cells() {
+        assert!(restored.value.result().cells().contains(cell));
+    }
+    assert!(
+        !complex
+            .validate_bistellar_flip(&STRICT, &BistellarFlipD::new(circuit, vec![0]))
+            .value
+            .is_valid()
+    );
+}
+
+/// A local diagonal exchange requires the complete star and an absent replacement edge,
+/// including on complexes assembled directly from public buffers.
+#[cfg(feature = "nd")]
+#[test]
+fn flip_rejects_conflicting_incidence_and_unrepresentable_arity() {
+    use hypertri::{BistellarFlipD, DelaunayComplex, Error, Simplex};
+    let points = [(0, 0), (2, 0), (2, 2), (0, 2), (4, 4)].map(|(x, y)| point_d(&[r(x), r(y)]));
+    let flip = BistellarFlipD::new(vec![0, 1, 2, 3], vec![1, 3]);
+    for conflict in [[0, 2, 4], [1, 3, 4], [2, 1, 0]] {
+        let complex = DelaunayComplex::from_parts(
+            2,
+            points.to_vec(),
+            [[0, 1, 2], [2, 3, 0], conflict]
+                .map(|v| Simplex::new(v.to_vec()))
+                .to_vec(),
+        );
+        let report = complex.validate_bistellar_flip(&STRICT, &flip);
+        assert_eq!(
+            report.value.reason(),
+            Some("D-dimensional flip conflicts with existing incident cells")
+        );
+        assert!(matches!(
+            complex.flip_oracle(&STRICT, &flip),
+            Err(Error::InvalidInput { .. })
+        ));
+    }
+    let malformed = DelaunayComplex::from_parts(usize::MAX, points.to_vec(), vec![]);
+    assert_eq!(
+        malformed
+            .validate_bistellar_flip(&STRICT, &flip)
+            .value
+            .reason(),
+        Some("D-dimensional flip circuit has wrong arity")
+    );
 }

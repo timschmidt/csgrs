@@ -33228,6 +33228,57 @@ ten integration-register checks passed. The integrated-file register now
 has 98 matching current reviews out of 115. Other Hyperpack sources and
 the remaining repository-wide review obligations retain their prior scope.
 
+## Hypertri circuit flips, topology replay and performance atlas (30 November 2026)
+
+Reviewed the Hypertri atlas generators, operations, policy lanes and resource
+observations, the dynamic-dimensional oracle and TDS, the context and error
+modules and their public and private declarations. Documented the geometric
+intent of the adversarial fixtures, the two generated property tests and
+the function-local decimal scale. The example manifest registers its four
+regressions with the normal crate suite.
+
+At `9b508a1f7` a triangle on three square corners could be replaced by three
+triangles using all four corners. Both sides passed empty-circle tests,
+but the replacement covered a different region. The signed deletion minors
+of a minimally dependent circuit give its affine dependence coefficients.
+For the proposed exchange to preserve the circuit hull, all coefficients
+must be nonzero and the two proposed sides must match their sign classes.
+The oracle now checks these signs plus the complete incident star and the
+absence of the replacement face. An already selected global triangulation
+is a separate precondition for a global triangulation claim.
+
+The square regression exercises all 14 nonempty proper partitions with
+both policies. The triangular bipyramid exercises a legal two-to-three
+move and its inverse. Further fixtures cover duplicate incidence, other
+cells meeting either face, an unrepresentable arity, a self-neighbor and
+a missing reverse slot. Decoding a validated wrapper reruns combinatorial
+checks. Raw TDS snapshots remain available for collecting violations.
+Lexicographic candidate enumeration agrees with independently sorted
+bit masks for up to eight sites. Its release measurements are in the
+[feature tradeoff ledger](feature-tradeoffs.md#hypertri-circuit-validation-and-candidate-storage-30-november-2026).
+
+The flip atlas now checks the reported Delaunay verdict against the
+geometric fixture. All eight legal and eight blocked quick resource
+points passed. The policy sweep observed certified rational cases,
+strict errors on the hidden-zero input and qualified approximate results
+before the respective ceilings. Other regressions cover attainable
+constraint counts and boundary fixture cardinality.
+
+Private Rustdoc JSON covered all 244 authored dynamic-module items,
+14 context items, 11 error items and 75 example items emitted under all
+features. The library inventories also contained 143 derived members for
+these three sources. The ND-only inventory covered 267 authored items
+and 95 derived members. Test expansion registered 36 adversarial tests
+and four example tests. These counts are scoped to the listed sources.
+
+The all-feature crate passed 224 tests and the ND-only build passed 44.
+All-target all-feature Clippy and private HTML and JSON ran with warnings
+denied. The downstream triangulation comparison passed all five enabled
+tests using NYU exactCorelib `e9b4e4a`. Its existing ignored duplicate-site
+case records different input preconditions. The repository format check
+and the integration-register tests passed. The register now records 99
+current file reviews out of 115 integrated files.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

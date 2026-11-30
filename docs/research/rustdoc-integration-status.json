@@ -820,8 +820,11 @@
     {
       "path": "crates/hypertri/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "91f590ddc5bd3e58720c10f7487fe565331ff7c529436de3bb7b50b315771ed1"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "91f590ddc5bd3e58720c10f7487fe565331ff7c529436de3bb7b50b315771ed1",
+      "generated_scope": "Reviewed all generators, sweep and grid registrations, finite representable counts, predicate policies, cached topology inputs, measured verdicts, resource shapes and retained output. Private Rustdoc covers 75 authored items. Four expanded atlas tests run from the normal all-feature crate suite. Exercised both flip verdicts and the predicate-policy CLI.",
+      "review_base_revision": "9b508a1f7",
+      "reviewed_sha256": "335daa0362ebe06cf34dd7d620952ba29d3c529b0ab31652961153995809775b"
     },
     {
       "path": "crates/hypertri/scripts/coverage.sh",
@@ -933,9 +936,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "c8f8f2fe197d8a882c252b870139b70e03f09c916a0c288eb2814c5cc0bbc958",
-      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical. Reviewed the subsequent Hyperspatial inverse and Hypercurve junction entries against their recorded release measurements. The finite similarity and SVG entry records a fresh matched client comparison. Reviewed the bounded cuboid search entry against matched release-client outcomes, node counts, heap, stack and development image measurements.",
-      "review_base_revision": "d6017d541",
-      "reviewed_sha256": "bfb86ca34e4155ab97d2f3ab853b8323086e9ba5c846015f81075d062ba9f392"
+      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical. Reviewed the subsequent Hyperspatial inverse and Hypercurve junction entries against their recorded release measurements. The finite similarity and SVG entry records a fresh matched client comparison. Reviewed the bounded cuboid search entry against matched release-client outcomes, node counts, heap, stack and development image measurements. Checked the Hypertri circuit and candidate-storage entry against four alternating release trials and warm allocation measurements.",
+      "review_base_revision": "9b508a1f7",
+      "reviewed_sha256": "f4c083cbb05f72132b7b7e02fa62be948b65cee7ebd3f8d5779cbaae4a9e979c"
     },
     {
       "path": "examples/perf_atlas.rs",

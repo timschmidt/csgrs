@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypertri circuit validation and candidate storage (30 November 2026)
+
+Compared with `9b508a1f7` on x86-64 Linux, rustc 1.100.0, release mode.
+The client retained the strict verdict or complete oracle complex. Times
+are medians of four alternating trials per revision, seven batches per
+trial. Peak heap was measured in separate warm resource runs.
+
+| Workload | Previous | Revised | Peak heap bytes before / after |
+| --- | --- | --- | --- |
+| Legal square diagonal, certified flip report | 7.39 µs | 8.40 µs | 872 / 872 |
+| One triangle replaced by three on a square | Incorrectly accepted | Rejected, 4.27 µs | 864 / 864 |
+| 18 collinear sites in 3D, 3,060 candidates, certified empty cell list | 8.08 ms | 7.91 ms | 197,096 / 3,056 |
+
+The valid flip gained 20 allocations to check the additional incidence
+and affine minors. The collinear oracle removed 3,061 allocations and ten
+reallocations, retaining the same 3,024 bytes of point data. The linked
+development probe grew from 2,735,592 to 2,738,064 bytes. Retain the
+additional local proof and the reusable index buffer. All candidate
+predicates still run on the collinear fixture. Cospherical accepted cells
+can still require combinatorial output storage.
+
 ### Hyperpack bounded cuboid feasibility (30 November 2026)
 
 The face-origin search at `d6017d541` rejected a feasible arrangement of

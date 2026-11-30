@@ -100,4 +100,5 @@ required-features = ["all-algorithms", "runtime-select"]
 
 [[example]]
 name = "perf_atlas"
+test = true
 required-features = ["all-algorithms", "runtime-select", "f64-interop"]

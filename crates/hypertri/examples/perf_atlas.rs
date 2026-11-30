@@ -6,19 +6,14 @@
 //! Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hypertri --all-features --example perf_atlas -- --out atlas.json`.
 //!
-//! Every generated input lives in an integer frame `[0, 2^20)^2` unless an
-//! axis says otherwise, so kinds differ by structure rather than by scale.
-//! Input kinds:
-//! - uniform: distinct uniformly random integer points;
-//! - clustered: tight integer clusters around random centres;
-//! - lattice: a square integer lattice (every unit cell is cocircular and
-//!   every row, column and diagonal is collinear);
-//! - circle: exactly cocircular rational points (rational parametrisation).
-//!
-//! Resource runs (`--resources`) report result shapes: `nodes` counts
-//! triangles (cells for the D-dimensional complex), `depth` and `bits` the
-//! largest output vertex coordinate expression, which covers inserted
-//! constraint-intersection vertices.
+//! Integer point clouds use a frame of side 2^20. Other fixtures include
+//! rational circles, a near-unit circle in binary64, translated lattices,
+//! dyadics in [0, 1), and D-dimensional integer coordinates up to 2^16.
+//! A polygon returns indices into the input. Its shape counts triangles and
+//! leaves coordinate depth and width at zero. Meshes that own output points
+//! measure the maximum scalar depth and width, including Steiner vertices.
+//! A truncated scalar traversal suppresses the shape. The policy sweep checks
+//! its requested certainty and keeps strict predicate errors visible.
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 
@@ -29,7 +24,7 @@ use hypertri::{
     PredicatePolicy, QualityPolicy, Rational, Real, TdsBoundaryPolicyD, TriangulationCertainty,
     TriangulationContext, TriangulationD, TriangulationDataStructureD, TriangulationOptions,
 };
-use perf_atlas::{Atlas, Rng, Shaped, ladder, powers_of_two};
+use perf_atlas::{Atlas, Checked, Rng, Shaped, ladder, powers_of_two};
 
 /// Heap accounting for `--resources` runs; only this atlas binary installs it.
 #[global_allocator]
@@ -38,8 +33,7 @@ static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 // ---------------------------------------------------------------------------
 // Result shapes for resource atlases. Readers run after the measured call.
 
-/// Largest stored expression over exact coordinates, as the hyperreal atlas
-/// reads it.
+/// Independent maxima of scalar graph size, depth and stored width, absent if a traversal exceeds 2^20 nodes.
 fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<perf_atlas::Shape> {
     perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Maximum)
 }
@@ -68,22 +62,26 @@ fn indices_shape(indices: &hypertri::TriangleIndices) -> perf_atlas::Shape {
 }
 
 impl Mesh for hypertri::TriangleIndices {
+    /// Count flat index triples into caller-owned points.
     fn mesh(&self) -> Option<perf_atlas::Shape> {
         Some(indices_shape(self))
     }
 }
 impl Mesh for hypertri::EarcutReport {
+    /// Count the output triangles alongside the retained ear-clipping diagnostics.
     fn mesh(&self) -> Option<perf_atlas::Shape> {
         Some(indices_shape(&self.triangles))
     }
 }
 impl Mesh for hypertri::SimpleRingTriangulation {
+    /// Count the winding-preserving index triangles selected for the ring.
     fn mesh(&self) -> Option<perf_atlas::Shape> {
         Some(indices_shape(&self.triangles))
     }
 }
 /// Triangles as index triples (vertices are the input points).
 impl Mesh for Vec<[usize; 3]> {
+    /// Count index triples produced by the binary64 adapter.
     fn mesh(&self) -> Option<perf_atlas::Shape> {
         Some(perf_atlas::Shape {
             nodes: self.len() as u64,
@@ -92,21 +90,25 @@ impl Mesh for Vec<[usize; 3]> {
     }
 }
 impl<R> Mesh for (hypertri::TriangleIndices, R) {
+    /// Measure the index buffer accompanying a runtime selection report.
     fn mesh(&self) -> Option<perf_atlas::Shape> {
         Some(indices_shape(&self.0))
     }
 }
 impl Mesh for DelaunayTriangulation {
+    /// Measure finite Delaunay triangles and their retained exact coordinates.
     fn mesh(&self) -> Option<perf_atlas::Shape> {
         mesh_of(self.triangles().len(), self.points())
     }
 }
 impl Mesh for ConstrainedTriangulation {
+    /// Include planarized constraint intersections among the measured vertices.
     fn mesh(&self) -> Option<perf_atlas::Shape> {
         mesh_of(self.triangles().len(), self.points())
     }
 }
 impl Mesh for DelaunayComplex {
+    /// Count simplices and inspect every coordinate in the ambient dimension.
     fn mesh(&self) -> Option<perf_atlas::Shape> {
         Some(perf_atlas::Shape {
             nodes: self.cells().len() as u64,
@@ -115,32 +117,79 @@ impl Mesh for DelaunayComplex {
     }
 }
 
-type Meshed<T> = Shaped<hypertri::Result<hypertri::TriangulationOutcome<T>>>;
-
-/// A triangulation result kept for its shape.
-fn meshed<T: Mesh>(result: hypertri::Result<hypertri::TriangulationOutcome<T>>) -> Meshed<T> {
-    Shaped::new(result, |r| r.as_ref().ok().and_then(|o| o.value.mesh()))
+impl Mesh for hypertri::DelaunayInsertionReportD {
+    /// Count cells and coordinates of the rebuilt complex retained by the insertion receipt.
+    fn mesh(&self) -> Option<perf_atlas::Shape> {
+        self.result().mesh()
+    }
+}
+impl Mesh for hypertri::BistellarFlipApplyReportD {
+    /// Count cells and coordinates after replacing the selected side of the circuit.
+    fn mesh(&self) -> Option<perf_atlas::Shape> {
+        self.result().mesh()
+    }
 }
 
+/// Own the completed triangulation and defer its structural measurement until after timing.
+type Meshed<T> = Shaped<Checked<hypertri::TriangulationOutcome<T>>>;
+
+/// Check the receipt consumed in producing the value, including the hidden-zero policy workload.
+fn require_certainty<T>(
+    result: hypertri::Result<hypertri::TriangulationOutcome<T>>,
+    expected: TriangulationCertainty,
+) -> Checked<hypertri::TriangulationOutcome<T>> {
+    let outcome = result.map_err(|error| error.to_string())?;
+    if outcome.certainty != expected {
+        return Err(format!(
+            "expected {expected:?}, consumed {:?}",
+            outcome.certainty
+        ));
+    }
+    Ok(outcome)
+}
+
+/// Attach a resource reader to a triangulation with the requested certainty.
+fn measured_mesh<T: Mesh>(
+    result: hypertri::Result<hypertri::TriangulationOutcome<T>>,
+    expected: TriangulationCertainty,
+) -> Meshed<T> {
+    Shaped::new(require_certainty(result, expected), |r| {
+        r.as_ref().ok().and_then(|o| o.value.mesh())
+    })
+}
+
+/// Measure a completed mesh whose decisions were all certified.
+fn meshed<T: Mesh>(result: hypertri::Result<hypertri::TriangulationOutcome<T>>) -> Meshed<T> {
+    measured_mesh(result, TriangulationCertainty::Certified)
+}
+
+/// Permit the 512-bit terminal on workloads that monitor the resulting receipt.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
+/// Require every consumed geometric decision to be certified.
 const STRICT: TriangulationContext = TriangulationContext::new(PredicatePolicy::STRICT);
 
 /// Side of the integer coordinate frame.
 const FRAME: i64 = 1 << 20;
 
+/// Planar point-cloud families sharing the part-count axis.
 const POINT_KINDS: [&str; 4] = ["uniform", "clustered", "lattice", "circle"];
+/// Ordered ring families exercising convexity, reflex vertices and collinear boundary sites.
 const POLYGON_KINDS: [&str; 4] = ["convex (cocircular)", "star", "comb", "collinear square"];
 
+/// Rational fixture coordinates before lifting into exact geometric points.
 type Xy = (Rational, Rational);
 
+/// Embed a signed fixture integer as a rational with unit denominator.
 fn int(v: i64) -> Rational {
     Rational::new(v)
 }
 
+/// Lift the two integer coordinates without changing grid position.
 fn xy((x, y): (i64, i64)) -> Xy {
     (int(x), int(y))
 }
 
+/// Construct owned exact 2D points in source order from rational coordinates.
 fn lift(points: &[Xy]) -> Vec<Point2> {
     points
         .iter()
@@ -148,6 +197,7 @@ fn lift(points: &[Xy]) -> Vec<Point2> {
         .collect()
 }
 
+/// Convert fixture integers in the 20-bit frame exactly to binary64 for adapter benchmarks.
 fn to_f64(points: &[(i64, i64)]) -> Vec<[f64; 2]> {
     points.iter().map(|&(x, y)| [x as f64, y as f64]).collect()
 }
@@ -164,12 +214,12 @@ fn pow2(k: u32) -> Rational {
     out
 }
 
-/// A random integer with exactly `bits` bits.
+/// Draw a positive integer with the requested magnitude width (at least one bit).
 fn big(bits: u32, rng: &mut Rng) -> Rational {
     rng.decimal(bits).parse().expect("decimal digits")
 }
 
-/// Distinct integer points drawn from `sample`.
+/// Draw unique sites, failing fixture setup if the retry allowance cannot realize the stated count.
 fn distinct(
     n: usize,
     rng: &mut Rng,
@@ -185,13 +235,16 @@ fn distinct(
             out.push(p);
         }
     }
+    assert_eq!(out.len(), n, "insufficient distinct fixture points");
     out
 }
 
+/// Sample distinct grid sites across the frame with the supplied seed.
 fn uniform_ints(n: usize, rng: &mut Rng) -> Vec<(i64, i64)> {
     distinct(n, rng, |r| (r.range(0, FRAME - 1), r.range(0, FRAME - 1)))
 }
 
+/// Draw distinct points around seeded centers, summing two bounded offsets per axis.
 fn clustered_ints(n: usize, rng: &mut Rng) -> Vec<(i64, i64)> {
     let clusters = (n / 64).max(1);
     let centres: Vec<(i64, i64)> = (0..clusters)
@@ -232,9 +285,7 @@ fn circle(n: usize) -> Vec<Xy> {
     for i in 0..n {
         let theta = -PI + TAU * (i as f64 + 0.5) / n as f64;
         let m = (d as f64 * (theta / 2.0).tan()).round() as i64;
-        if !seen.insert(m) {
-            continue;
-        }
+        assert!(seen.insert(m), "circle chart resolution exhausted");
         let den = int(d * d + m * m);
         let x = &centre + &(&(&radius * &int(d * d - m * m)) / &den);
         let y = &centre + &(&(&radius * &int(2 * d * m)) / &den);
@@ -243,6 +294,7 @@ fn circle(n: usize) -> Vec<Xy> {
     out
 }
 
+/// Select the named rational point cloud for the requested count.
 fn points_of(kind: &str, n: usize, rng: &mut Rng) -> Vec<Xy> {
     match kind {
         "uniform" => uniform_ints(n, rng).into_iter().map(xy).collect(),
@@ -294,6 +346,7 @@ fn collinear(n: usize) -> Vec<Xy> {
     out
 }
 
+/// Apply dyadic jitter to a cocircular, lattice or predominantly collinear seed.
 fn degenerate_of(kind: &str, n: usize, k: u32, rng: &mut Rng) -> Vec<Point2> {
     let base = match kind {
         "circle + 2^-k" => circle(n),
@@ -304,9 +357,7 @@ fn degenerate_of(kind: &str, n: usize, k: u32, rng: &mut Rng) -> Vec<Point2> {
     lift(&perturb(&base, k, rng))
 }
 
-/// A Real equal to zero that no symbolic or certified path can prove zero:
-/// `sin(e + 1) - sin(e) cos(1) - cos(e) sin(1)`. Deciding its sign needs the
-/// approximate 512-bit terminal.
+/// Exact zero by angle addition, used to exercise the current strict resolver frontier.
 fn hidden_zero() -> Real {
     (Real::e() + Real::one()).sin()
         - Real::e().sin() * Real::one().cos()
@@ -345,7 +396,8 @@ fn represented(kind: &str, n: usize, rng: &mut Rng) -> Vec<Point2> {
     }
 }
 
-/// Distinct points whose coordinates have `bits` bits in one representation.
+/// Draw distinct coordinate pairs from exact-width positive integers. Dividing
+/// by 2^bits or another draw can reduce the stored numerator and denominator.
 fn with_bits(kind: &str, n: usize, bits: u32, rng: &mut Rng) -> Vec<Point2> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(n);
@@ -365,6 +417,7 @@ fn with_bits(kind: &str, n: usize, bits: u32, rng: &mut Rng) -> Vec<Point2> {
         }
         out.push(Point2::new(Real::new(x), Real::new(y)));
     }
+    assert_eq!(out.len(), n, "insufficient distinct bit-width points");
     out
 }
 
@@ -405,13 +458,19 @@ fn polygon_ints(kind: &str, n: usize, rng: &mut Rng) -> Vec<(i64, i64)> {
             out
         }
         "collinear square" => {
-            let per_side = (n / 4).max(1) as i64;
-            let step = FRAME / per_side;
             let mut out = Vec::with_capacity(n);
-            out.extend((0..per_side).map(|i| (i * step, 0)));
-            out.extend((0..per_side).map(|i| (FRAME, i * step)));
-            out.extend((0..per_side).map(|i| (FRAME - i * step, FRAME)));
-            out.extend((0..per_side).map(|i| (0, FRAME - i * step)));
+            for side in 0..4 {
+                let count = n / 4 + usize::from(side < n % 4);
+                for i in 0..count {
+                    let along = i as i64 * FRAME / count as i64;
+                    out.push(match side {
+                        0 => (along, 0),
+                        1 => (FRAME, along),
+                        2 => (FRAME - along, FRAME),
+                        _ => (0, FRAME - along),
+                    });
+                }
+            }
             out
         }
         other => unreachable!("unknown polygon kind {other}"),
@@ -441,6 +500,7 @@ fn with_holes(mut exterior: Vec<Xy>, holes: usize, lo: i64, hi: i64) -> (Vec<Xy>
     (exterior, starts)
 }
 
+/// Place four-corner clockwise holes inside a square or the central portion of the star.
 fn holed(kind: &str, vertices: usize, holes: usize, rng: &mut Rng) -> (Vec<Point2>, Vec<usize>) {
     let (points, starts) = match kind {
         "square exterior" => with_holes(
@@ -464,13 +524,18 @@ fn holed(kind: &str, vertices: usize, holes: usize, rng: &mut Rng) -> (Vec<Point
 
 // ------------------------------------------------------------- constraints
 
+/// Integer source geometry, its exact lift, and undirected segment endpoint indices.
 struct Pslg {
+    /// Source coordinates used by the finite binary64 adapter.
     ints: Vec<(i64, i64)>,
+    /// Exact planar points in the same order as the integer coordinates.
     points: Vec<Point2>,
+    /// Pairs indexing the two point buffers.
     constraints: Vec<Constraint>,
 }
 
 impl Pslg {
+    /// Derive the exact point buffer once while retaining the integer adapter inputs.
     fn new(ints: Vec<(i64, i64)>, constraints: Vec<Constraint>) -> Self {
         let points = lift(&ints.iter().copied().map(xy).collect::<Vec<_>>());
         Self {
@@ -481,8 +546,10 @@ impl Pslg {
     }
 }
 
-/// Points and up to `c` constraints of one kind. `n` is the point count for
-/// every kind except `nested squares`, whose points are the ring corners.
+/// Build a chain, seeded sample of unique random edges, closed square rings,
+/// or horizontal lattice edges. Open chains and rows stop at their last edge.
+/// Rings use four edges and four points apiece. The nesting sweep requests
+/// multiples of four. A complete graph bounds the number of random edges.
 fn pslg(kind: &str, n: usize, c: usize, rng: &mut Rng) -> Pslg {
     match kind {
         "chain" => {
@@ -509,6 +576,19 @@ fn pslg(kind: &str, n: usize, c: usize, rng: &mut Rng) -> Pslg {
                 );
                 if a != b && seen.insert((a.min(b), a.max(b))) {
                     constraints.push(Constraint::new(a, b));
+                }
+            }
+            // Finish dense requests without repeatedly drawing occupied pairs.
+            if constraints.len() < c {
+                'pairs: for a in 0..n {
+                    for b in a + 1..n {
+                        if seen.insert((a, b)) {
+                            constraints.push(Constraint::new(a, b));
+                        }
+                        if constraints.len() == c {
+                            break 'pairs;
+                        }
+                    }
                 }
             }
             Pslg::new(ints, constraints)
@@ -574,10 +654,12 @@ fn lattice_facts(n: usize) -> CollinearPointFacts {
 
 // -------------------------------------------------------------- nd / TDS
 
+/// Copy planar coordinates in x, y order into the dynamic-dimension point carrier.
 fn point_d(p: &Point2) -> PointD {
     PointD::new(vec![p.x.clone(), p.y.clone()])
 }
 
+/// Draw distinct vectors from the inclusive 16-bit grid for the 2D through 4D workloads.
 fn uniform_d(dimension: usize, n: usize, rng: &mut Rng) -> Vec<PointD> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(n);
@@ -592,6 +674,7 @@ fn uniform_d(dimension: usize, n: usize, rng: &mut Rng) -> Vec<PointD> {
     out
 }
 
+/// Build the chosen integer cloud or lift the exact rational circle into two dimensions.
 fn nd_points(kind: &str, n: usize, rng: &mut Rng) -> Vec<PointD> {
     match kind {
         "2D uniform" => uniform_d(2, n, rng),
@@ -602,34 +685,39 @@ fn nd_points(kind: &str, n: usize, rng: &mut Rng) -> Vec<PointD> {
     }
 }
 
+/// Require a strict triangulation of the rational fixture for downstream validation.
 fn delaunay_2d(points: &[Point2]) -> DelaunayTriangulation {
-    cdt::delaunay(&APPROX, points)
+    cdt::delaunay(&STRICT, points)
         .expect("delaunay input")
         .value
 }
 
 /// A 2D Delaunay complex from the fast incremental triangulator.
 fn complex_2d(points: &[Point2]) -> DelaunayComplex {
-    let triangulation = delaunay_2d(points);
+    complex_from_triangulation(delaunay_2d(points))
+}
+
+/// Preserve the selected planar cells and point order when moving into the D-dimensional carrier.
+fn complex_from_triangulation(triangulation: DelaunayTriangulation) -> DelaunayComplex {
+    let (points, triangles) = triangulation.into_parts();
     DelaunayComplex::from_parts(
         2,
         points.iter().map(point_d).collect(),
-        triangulation
-            .triangles()
-            .iter()
+        triangles
+            .into_iter()
             .map(|t| Simplex::new(t.to_vec()))
             .collect(),
     )
 }
 
-/// A flip of the first interior edge found, preferring an edge whose
-/// endpoints differ by exactly `diagonal` in both coordinates (a lattice
-/// cell diagonal, whose flip keeps the complex Delaunay).
+/// Find a convex interior quadrilateral in canonical edge order. A lattice
+/// diagonal must span one cell. The uniform workload requires a nonzero
+/// incircle sign so exchanging its Delaunay diagonal must be blocked.
 fn interior_flip(
     triangles: &[[usize; 3]],
-    ints: Option<&[(i64, i64)]>,
-    diagonal: i64,
-) -> BistellarFlipD {
+    points: &[Point2],
+    lattice: Option<(&[(i64, i64)], i64)>,
+) -> hypertri::Result<BistellarFlipD> {
     let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     for t in triangles {
         for k in 0..3 {
@@ -642,18 +730,87 @@ fn interior_flip(
     }
     let mut keys: Vec<_> = edges.keys().copied().collect();
     keys.sort_unstable();
-    let pick = keys
-        .iter()
-        .copied()
-        .filter(|key| edges[key].len() == 2)
-        .find(|&(a, b)| {
-            ints.is_none_or(|p| {
-                (p[a].0 - p[b].0).abs() == diagonal && (p[a].1 - p[b].1).abs() == diagonal
-            })
-        })
-        .expect("an interior edge");
-    let apexes = &edges[&pick];
-    BistellarFlipD::new(vec![pick.0, pick.1, apexes[0], apexes[1]], apexes.clone())
+    for (a, b) in keys {
+        let [c, d] = edges[&(a, b)][..] else { continue };
+        if let Some((ints, diagonal)) = lattice {
+            if (ints[a].0 - ints[b].0).abs() != diagonal
+                || (ints[a].1 - ints[b].1).abs() != diagonal
+            {
+                continue;
+            }
+        } else {
+            let orientation = |v: usize| {
+                hyperlimit::orient2(&points[c], &points[d], &points[v], PredicatePolicy::STRICT)
+                    .value()
+            };
+            let (Some(left), Some(right)) = (orientation(a), orientation(b)) else {
+                continue;
+            };
+            if left == hyperlimit::Sign::Zero || right != left.reversed() {
+                continue;
+            }
+            if !matches!(
+                hyperlimit::incircle2(
+                    &points[a],
+                    &points[b],
+                    &points[c],
+                    &points[d],
+                    PredicatePolicy::STRICT
+                )
+                .value(),
+                Some(hyperlimit::Sign::Positive | hyperlimit::Sign::Negative)
+            ) {
+                continue;
+            }
+        }
+        return Ok(BistellarFlipD::new(vec![a, b, c, d], vec![c, d]));
+    }
+    Err(hypertri::Error::InvalidInput {
+        reason: "no interior edge with the requested flip geometry",
+    })
+}
+
+/// Construct a selected 2D triangulation and choose the legal lattice or blocked convex flip before timing.
+fn flip_fixture(
+    lattice: bool,
+    n: usize,
+    rng: &mut Rng,
+) -> hypertri::Result<(DelaunayComplex, BistellarFlipD)> {
+    let (ints, spacing) = if lattice {
+        let (pts, step, _) = lattice_ints(n);
+        (pts, Some(step))
+    } else {
+        (uniform_ints(n, rng), None)
+    };
+    let points = lift(&ints.iter().copied().map(xy).collect::<Vec<_>>());
+    let triangulation = cdt::delaunay(&STRICT, &points)?.value;
+    let flip = interior_flip(
+        triangulation.triangles(),
+        &points,
+        spacing.map(|step| (ints.as_slice(), step)),
+    )?;
+    Ok((complex_from_triangulation(triangulation), flip))
+}
+
+/// Require the expected certified verdict, distinguishing a Delaunay block from a malformed move.
+fn check_flip(
+    input: &hypertri::Result<(DelaunayComplex, BistellarFlipD)>,
+    blocked: bool,
+) -> Checked<hypertri::BistellarFlipReportD> {
+    let (complex, flip) = input.as_ref().map_err(ToString::to_string)?;
+    let outcome = complex.validate_bistellar_flip(&STRICT, flip);
+    let report = outcome.value;
+    if let Some(reason) = report.reason() {
+        return Err(reason.into());
+    }
+    if outcome.certainty != TriangulationCertainty::Certified || report.blocks_delaunay() != blocked
+    {
+        return Err(format!(
+            "expected blocked={blocked}, received {report:?} with {:?}",
+            outcome.certainty
+        ));
+    }
+    Ok(report)
 }
 
 /// A 2D TDS with reciprocal neighbours from a Delaunay triangulation.
@@ -705,6 +862,7 @@ fn build_cap(atlas: &Atlas, kind: &str) -> i32 {
     }
 }
 
+/// Pair an algorithm request with the quality preference consumed by runtime selection.
 fn options(
     algorithm: PolygonTriangulationAlgorithm,
     quality: QualityPolicy,
@@ -712,6 +870,7 @@ fn options(
     TriangulationOptions { algorithm, quality }
 }
 
+/// Run the CLI-selected sweeps, grids and seeded samples, then emit the atlas.
 fn main() {
     let mut atlas = Atlas::from_args("hypertri");
     polygons(&mut atlas);
@@ -721,6 +880,7 @@ fn main() {
     atlas.finish();
 }
 
+/// Measure ring triangulation, bridging holes, binary64 lifting and runtime polygon selection.
 fn polygons(atlas: &mut Atlas) {
     let vertices = powers_of_two(2, 14);
     let ring_vertices = powers_of_two(2, 12);
@@ -954,6 +1114,7 @@ fn polygons(atlas: &mut Atlas) {
     }
 }
 
+/// Measure incremental and spatial insertion, representation and policy costs, and replay.
 fn delaunay(atlas: &mut Atlas) {
     let counts = powers_of_two(3, 14);
     let perturbations: Vec<f64> = [
@@ -1012,7 +1173,7 @@ fn delaunay(atlas: &mut Atlas) {
         "delaunay",
         "delaunay by representation",
         "points",
-        "Delaunay triangulation of uniform points in one coordinate representation: integers, f64 values lifted to dyadics, rationals with random 16-bit denominators, and integers translated by pi.",
+        "Delaunay triangulation of uniform points in one coordinate representation: integers, f64 values lifted to dyadics, rationals with denominators from 2^15 through 2^16, and integers translated by pi.",
     );
     for kind in ["integer", "f64 dyadic", "rational", "irrational (+pi)"] {
         atlas.sweep(
@@ -1050,7 +1211,7 @@ fn delaunay(atlas: &mut Atlas) {
         "delaunay",
         "delaunay near degeneracy",
         "perturbation exponent k (jitter j * 2^-k, |j| <= 8)",
-        "Delaunay triangulation of 256 points that are exactly degenerate (cocircular rational circle, lattice, or collinear diagonal plus two anchors) after a jitter of size 2^-k: as k grows, cheap filters stop deciding and predicates escalate to exact big-rational arithmetic.",
+        "Delaunay triangulation of 256 points obtained by jittering a cocircular rational circle, lattice, or collinear diagonal plus two anchors: as k grows, cheap filters stop deciding and predicates escalate to exact big-rational arithmetic.",
     );
     for kind in ["circle + 2^-k", "lattice + 2^-k", "collinear + 2^-k"] {
         atlas.sweep(
@@ -1084,7 +1245,7 @@ fn delaunay(atlas: &mut Atlas) {
         "delaunay",
         "delaunay by predicate policy",
         "points",
-        "Delaunay triangulation under STRICT and APPROXIMATE_512 policies, for a rational lattice and for a lattice whose every 8th point is shifted by a zero no certified path can prove (sin(e+1) - sin e cos 1 - cos e sin 1). STRICT refuses that input (error points are expected); APPROXIMATE_512 decides it with the 512-bit terminal.",
+        "Delaunay triangulation under STRICT and APPROXIMATE_512 policies, for a rational lattice and for a lattice whose every 8th point is shifted by a trigonometric identity unresolved by the current certified paths (sin(e+1) - sin e cos 1 - cos e sin 1). STRICT refuses that input (error points are expected); APPROXIMATE_512 decides it with the 512-bit terminal.",
     );
     for (kind, context, hidden) in [
         ("STRICT, rational lattice", STRICT, false),
@@ -1105,7 +1266,16 @@ fn delaunay(atlas: &mut Atlas) {
                 }
                 points
             },
-            |p| meshed(cdt::delaunay(&context, p)),
+            |p| {
+                measured_mesh(
+                    cdt::delaunay(&context, p),
+                    if hidden && context == APPROX {
+                        TriangulationCertainty::Approximate512Consumed
+                    } else {
+                        TriangulationCertainty::Certified
+                    },
+                )
+            },
         );
     }
 
@@ -1161,13 +1331,14 @@ fn delaunay(atlas: &mut Atlas) {
             kind,
             &powers_of_two(3, build_cap(atlas, kind)),
             |m, rng| delaunay_2d(&lift(&points_of(kind, m as usize, rng))),
-            |t| t.validate(&APPROX).map(|_| t.triangles().len()),
+            |t| t.validate(&STRICT).map(|_| t.triangles().len()),
         );
     }
 }
 
+/// Measure segment planarization, hull construction, reusable collinearity facts and validation.
 fn constrained(atlas: &mut Atlas) {
-    let constraint_counts = powers_of_two(0, 10);
+    let fixed_points = 1024;
     let point_counts = powers_of_two(3, 12);
     let kinds = [
         "chain",
@@ -1181,20 +1352,28 @@ fn constrained(atlas: &mut Atlas) {
         "constrained",
         "constrained_delaunay by constraints",
         "constraints",
-        "Constrained Delaunay triangulation of 1024 points with c constraints: an x-monotone chain, random crossing segments (exact intersection vertices are inserted), nested closed squares (routed through the polygon-with-holes path; its points are just the c ring corners), and collinear lattice-row edges.",
+        "Constrained Delaunay triangulation of 1024 points with c constraints: an x-monotone chain, random crossing segments (exact intersection vertices are inserted), nested closed squares (the closed-ring workload consists of c ring corners), and collinear lattice-row edges.",
     );
     for kind in kinds {
         // Random crossing segments grow intersection vertices quadratically;
         // past 128 segments a single call takes tens of seconds.
-        let counts = if kind == "crossing segments" {
-            powers_of_two(0, 7)
-        } else {
-            constraint_counts.clone()
+        let counts = match kind {
+            "crossing segments" => powers_of_two(0, 7),
+            "nested squares" => powers_of_two(2, 10),
+            _ => {
+                let mut counts = powers_of_two(0, 9);
+                counts.push(if kind == "chain" {
+                    fixed_points - 1
+                } else {
+                    fixed_points - 32
+                } as f64);
+                counts
+            }
         };
         atlas.sweep(
             kind,
             &counts,
-            |c, rng| pslg(kind, 1024, c as usize, rng),
+            |c, rng| pslg(kind, fixed_points, c as usize, rng),
             |g| {
                 meshed(cdt::constrained_delaunay(
                     &APPROX,
@@ -1208,7 +1387,7 @@ fn constrained(atlas: &mut Atlas) {
         "crossing segments",
         &powers_of_two(0, 7),
         |c, rng| {
-            let n = rng.range(16, 512) as usize;
+            let n = rng.range(17, 512) as usize;
             pslg("crossing segments", n, c as usize, rng)
         },
         |g| {
@@ -1223,8 +1402,18 @@ fn constrained(atlas: &mut Atlas) {
         "crossing segments",
         ("constraints", &powers_of_two(0, 8)),
         ("points", &powers_of_two(4, 11)),
-        |c, n, rng| pslg("crossing segments", n as usize, c as usize, rng),
-        |g| {
+        |c, n, rng| {
+            (
+                pslg("crossing segments", n as usize, c as usize, rng),
+                c as usize,
+            )
+        },
+        |(g, count)| {
+            if g.constraints.len() != *count {
+                return meshed(Err(hypertri::Error::InvalidInput {
+                    reason: "requested more distinct edges than the complete graph",
+                }));
+            }
             meshed(cdt::constrained_delaunay(
                 &APPROX,
                 &g.points,
@@ -1358,15 +1547,15 @@ fn constrained(atlas: &mut Atlas) {
             |n, rng| {
                 let n = n as usize;
                 let g = pslg(shape, n, tied_constraints(shape, n), rng);
-                cdt::constrained_delaunay(&APPROX, &g.points, &g.constraints)
+                cdt::constrained_delaunay(&STRICT, &g.points, &g.constraints)
                     .expect("constrained input")
                     .value
             },
             |t| {
                 if unconstrained {
-                    t.validate_unconstrained_edges_are_delaunay(&APPROX)
+                    t.validate_unconstrained_edges_are_delaunay(&STRICT)
                 } else {
-                    t.validate(&APPROX)
+                    t.validate(&STRICT)
                 }
                 .map(|_| t.triangles().len())
             },
@@ -1393,6 +1582,7 @@ fn constrained(atlas: &mut Atlas) {
     }
 }
 
+/// Measure exhaustive simplex decisions, circuit rewrites and validation of prebuilt cell data.
 fn dimensional(atlas: &mut Atlas) {
     let small = ladder(4, 96, 12);
 
@@ -1424,7 +1614,7 @@ fn dimensional(atlas: &mut Atlas) {
         "nd",
         "DelaunayComplex::validate",
         "points",
-        "Validate a Delaunay complex (affine independence and empty sphere for every cell against every point, O(cells * n)). 2D complexes come from the incremental triangulator, 3D from the oracle; both are built outside the timer.",
+        "Validate a Delaunay complex (affine independence and empty sphere for every cell against every point, plus pairwise duplicate checks). 2D complexes come from the incremental triangulator, 3D from the oracle; both are built outside the timer.",
     );
     for kind in ["2D uniform", "2D lattice", "3D uniform"] {
         let sizes = if kind == "3D uniform" {
@@ -1441,13 +1631,13 @@ fn dimensional(atlas: &mut Atlas) {
                     "2D uniform" => complex_2d(&lift(&points_of("uniform", n, rng))),
                     "2D lattice" => complex_2d(&lift(&points_of("lattice", n, rng))),
                     _ => {
-                        nd::delaunay_complex(&APPROX, &uniform_d(3, n, rng))
+                        nd::delaunay_complex(&STRICT, &uniform_d(3, n, rng))
                             .unwrap()
                             .value
                     }
                 }
             },
-            |c| c.validate(&APPROX).map(|_| c.cells().len()),
+            |c| c.validate(&STRICT).map(|_| c.cells().len()),
         );
     }
 
@@ -1465,58 +1655,28 @@ fn dimensional(atlas: &mut Atlas) {
                 let dimension = if kind == "2D uniform" { 2 } else { 3 };
                 let mut points = uniform_d(dimension, n as usize + 1, rng);
                 let extra = points.pop().unwrap();
-                let complex = nd::delaunay_complex(&APPROX, &points).unwrap().value;
+                let complex = nd::delaunay_complex(&STRICT, &points).unwrap().value;
                 (complex, extra)
             },
-            |(complex, extra)| {
-                complex
-                    .insert_point_oracle(&APPROX, extra.clone())
-                    .map(|o| o.value.new_cell_count())
-            },
+            |(complex, extra)| meshed(complex.insert_point_oracle(&STRICT, extra.clone())),
         );
     }
-
-    let flips = |kind: &str, n: usize, rng: &mut Rng| {
-        let (complex, flip) = if kind == "2D lattice (legal flip)" {
-            let (ints, spacing, _) = lattice_ints(n);
-            let points = lift(&ints.iter().copied().map(xy).collect::<Vec<_>>());
-            let complex = complex_2d(&points);
-            let triangles: Vec<[usize; 3]> = complex
-                .cells()
-                .iter()
-                .map(|c| [c.indices()[0], c.indices()[1], c.indices()[2]])
-                .collect();
-            let flip = interior_flip(&triangles, Some(&ints), spacing);
-            (complex, flip)
-        } else {
-            let points = lift(&points_of("uniform", n, rng));
-            let complex = complex_2d(&points);
-            let triangles: Vec<[usize; 3]> = complex
-                .cells()
-                .iter()
-                .map(|c| [c.indices()[0], c.indices()[1], c.indices()[2]])
-                .collect();
-            let flip = interior_flip(&triangles, None, 0);
-            (complex, flip)
-        };
-        (complex, flip)
-    };
 
     atlas.operation(
         "nd",
         "DelaunayComplex::validate_bistellar_flip",
         "points in the complex",
-        "Validate a 2-2 flip: cell lookup, inserted-cell orientation and empty-circle tests. On a lattice the flipped cell is cocircular (legal); on uniform points the flip is blocked by Delaunay legality (a successful 'blocked' report).",
+        "Validate the local star, affine circuit partition and replacement empty circles for a 2-2 flip. On a lattice the flipped cell is cocircular (legal); on uniform points a convex noncocircular quadrilateral is selected and the flip is blocked by Delaunay legality (a successful 'blocked' report).",
     );
-    for kind in ["2D lattice (legal flip)", "2D uniform (blocked flip)"] {
+    for (kind, lattice) in [
+        ("2D lattice (legal flip)", true),
+        ("2D uniform (blocked flip)", false),
+    ] {
         atlas.sweep(
             kind,
             &powers_of_two(3, build_cap(atlas, kind)),
-            |n, rng| flips(kind, n as usize, rng),
-            |(complex, flip)| {
-                let report = complex.validate_bistellar_flip(&APPROX, flip).value;
-                report.reason().is_none()
-            },
+            |n, rng| flip_fixture(lattice, n as usize, rng),
+            |input| check_flip(input, !lattice),
         );
     }
 
@@ -1529,21 +1689,31 @@ fn dimensional(atlas: &mut Atlas) {
     atlas.sweep(
         "2D lattice (legal flip)",
         &powers_of_two(3, build_cap(atlas, "lattice")),
-        |n, rng| flips("2D lattice (legal flip)", n as usize, rng),
-        |(complex, flip)| {
-            complex
-                .flip_oracle(&APPROX, flip)
-                .map(|o| o.value.result().cells().len())
+        |n, rng| flip_fixture(true, n as usize, rng),
+        |input| {
+            meshed(
+                input
+                    .as_ref()
+                    .map_err(Clone::clone)
+                    .and_then(|(complex, flip)| complex.flip_oracle(&STRICT, flip)),
+            )
         },
     );
 
     let tds_kinds = ["uniform", "lattice", "circle"];
     // The same TDS inputs serve every TDS operation; build each once.
     let mut tds_cache: HashMap<(&str, u64), TriangulationDataStructureD> = HashMap::new();
-    let mut tds = |kind: &'static str, n: f64, rng: &mut Rng| {
+    let tds_seed = atlas.rng("TDS input", "point count").next_u64();
+    let mut tds = |kind: &'static str, n: f64| {
         tds_cache
             .entry((kind, n as u64))
-            .or_insert_with(|| tds_2d(&lift(&points_of(kind, n as usize, rng))))
+            .or_insert_with(|| {
+                tds_2d(&lift(&points_of(
+                    kind,
+                    n as usize,
+                    &mut Rng::new(tds_seed ^ n.to_bits()),
+                )))
+            })
             .clone()
     };
     atlas.operation(
@@ -1556,7 +1726,7 @@ fn dimensional(atlas: &mut Atlas) {
         atlas.sweep(
             kind,
             &powers_of_two(3, build_cap(atlas, kind)),
-            |n, rng| tds(kind, n, rng),
+            |n, _| tds(kind, n),
             |tds| tds.validate_combinatorial_report().is_valid(),
         );
     }
@@ -1570,7 +1740,7 @@ fn dimensional(atlas: &mut Atlas) {
         atlas.sweep(
             kind,
             &powers_of_two(3, build_cap(atlas, kind)),
-            |n, rng| tds(kind, n, rng),
+            |n, _| tds(kind, n),
             |tds| {
                 tds.validate_manifold_report(TdsBoundaryPolicyD::AllowBoundary)
                     .is_valid()
@@ -1587,8 +1757,8 @@ fn dimensional(atlas: &mut Atlas) {
         atlas.sweep(
             kind,
             &powers_of_two(3, build_cap(atlas, kind)),
-            |n, rng| tds(kind, n, rng),
-            |tds| tds.validate_geometric_report(&APPROX).value.is_valid(),
+            |n, _| tds(kind, n),
+            |tds| tds.validate_geometric_report(&STRICT).value.is_valid(),
         );
     }
     atlas.operation(
@@ -1600,7 +1770,78 @@ fn dimensional(atlas: &mut Atlas) {
     atlas.sweep(
         "uniform",
         &powers_of_two(3, build_cap(atlas, "uniform")),
-        |n, rng| tds("uniform", n, rng),
+        |n, _| tds("uniform", n),
         |tds| TriangulationD::new(tds.clone()).map(|t| t.tds().cells().len()),
     );
+}
+
+/// Check measured outcomes and fixture cardinalities independently of adaptive timing.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use perf_atlas::Outcome;
+
+    /// Both expected verdicts must be observed; a structural failure is a third outcome.
+    #[test]
+    fn flip_series_require_the_named_decision() {
+        for lattice in [false, true] {
+            let fixture = flip_fixture(lattice, 16, &mut Rng::new(7));
+            let report = check_flip(&fixture, !lattice).unwrap();
+            assert_eq!(report.is_valid(), lattice);
+            assert_eq!(report.blocks_delaunay(), !lattice);
+            assert!(check_flip(&fixture, lattice).is_err());
+            let (complex, _) = fixture.unwrap();
+            assert!(check_flip(&Ok((complex, BistellarFlipD::new(vec![], vec![]))), true).is_err());
+        }
+    }
+
+    /// Exact rational coordinates stay certified; the unresolved angle identity requires
+    /// the configured terminal. A mismatched receipt must fail even if triangles exist.
+    #[test]
+    fn mesh_outcomes_check_consumed_policy() {
+        let mut points = lift(&points_of("lattice", 8, &mut Rng::new(1)));
+        let exact = cdt::delaunay(&APPROX, &points);
+        assert!(meshed(exact.clone()).succeeded());
+        assert!(!measured_mesh(exact, TriangulationCertainty::Approximate512Consumed).succeeded());
+        points[0].x = &points[0].x + &hidden_zero();
+        assert!(matches!(
+            cdt::delaunay(&STRICT, &points),
+            Err(hypertri::Error::PredicateUndecided { .. })
+        ));
+        let approximate = cdt::delaunay(&APPROX, &points);
+        assert!(!meshed(approximate.clone()).succeeded());
+        assert!(
+            measured_mesh(approximate, TriangulationCertainty::Approximate512Consumed).succeeded()
+        );
+    }
+
+    /// Every square-ring site is on the promised boundary even when four does not divide n.
+    #[test]
+    fn boundary_fixture_retains_requested_count() {
+        for n in 4..24 {
+            let sites = polygon_ints("collinear square", n, &mut Rng::new(1));
+            assert_eq!(sites.len(), n);
+            assert_eq!(sites.iter().collect::<HashSet<_>>().len(), n);
+            for (x, y) in sites {
+                assert!(x == 0 || x == FRAME || y == 0 || y == FRAME);
+            }
+        }
+    }
+
+    /// The densest feasible sample includes every pair once; oversized requests
+    /// cannot produce measurements labeled with the unattainable edge count.
+    #[test]
+    fn edge_counts_match_graph_capacity() {
+        let mut rng = Rng::new(7);
+        for request in [119, 120, 121, 256] {
+            let g = pslg("crossing segments", 16, request, &mut rng);
+            assert_eq!(g.constraints.len(), request.min(120));
+            let edges = g
+                .constraints
+                .iter()
+                .map(|c| (c.from.min(c.to), c.from.max(c.to)))
+                .collect::<HashSet<_>>();
+            assert_eq!(edges.len(), g.constraints.len());
+        }
+    }
 }
