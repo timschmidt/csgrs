@@ -34797,6 +34797,19 @@ and 15 point replay cases passed in the debug profile. A fresh process
 replayed the selected polynomial query fiber and used it in a further
 operation.
 
+All nine existing selected SVG replay cases passed in debug. The extension
+retry also passed in release in 142.73 seconds
+within the catalog’s 300-second limit. Its two refusals cover distinct
+limits. The display path currently checks the segment limit after projecting
+a retained curve, and the native extension has a separate byte limit.
+Review of `crates/hypercurve/src/svg.rs` found that the public field
+description called segments points. The additional boundary test in
+`crates/hypercurve/tests/svg_selected_replay.rs` checks eight line segments
+and nine vertices at the limit, then checks the typed rejection of a ninth
+segment. The regression passed, and the rendered private HTML for
+`SvgOptions` includes the segment-count and projection-work distinction.
+These are partial file reviews (P6, P29, P37).
+
 ## Hyperinterval exponential and logarithm enclosures (30 November 2026)
 
 Reviewed both admissions between square root and arctangent in

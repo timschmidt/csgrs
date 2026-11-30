@@ -528,6 +528,35 @@ fn malformed_graph_references_and_chart_poles_are_explicit_failures() {
     ));
 }
 
+/// An open path may emit its initial move plus exactly the allowed number of line segments.
+#[test]
+fn svg_segment_limit_counts_edges_after_the_initial_move() {
+    let options = SvgOptions {
+        max_curve_segments: 8,
+        ..SvgOptions::default()
+    };
+    let path = |count| {
+        geometry(
+            (0..count)
+                .map(|i| {
+                    hypercurve::LineSeg2::try_new(point(i, 0), point(i + 1, 0))
+                        .unwrap()
+                        .into()
+                })
+                .collect(),
+        )
+    };
+    let document = export_svg_document_with_options(&path(8), options).unwrap();
+    assert_eq!(document.matches(" L ").count(), 8);
+    assert!(matches!(
+        export_svg_document_with_options(&path(9), options),
+        Err(SvgError::SizeOverflow {
+            limit: "configured curve-segment count"
+        })
+    ));
+}
+
+/// Exercise independent display-segment and native-byte caps, then replay the selected endpoint on retry.
 #[test]
 fn exact_extension_byte_exhaustion_does_not_poison_retry() {
     let trimmed = restrict(&source(), Real::zero().into(), beta().into());

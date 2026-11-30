@@ -146,7 +146,10 @@ pub type SvgResult<T> = Result<T, SvgError>;
 pub struct SvgOptions {
     /// Maximum allowed geometric error at finite SVG output boundaries.
     pub curve_tolerance: f64,
-    /// Maximum points admitted for one sampled primitive or projected path.
+    /// Maximum segment count for a sampled primitive or an exported display path.
+    /// An open polyline with eight segments has nine vertices. The minimum
+    /// setting is eight. A retained path is projected before its segment
+    /// count is checked, so this limit does not bound projection work.
     pub max_curve_segments: usize,
     /// Maximum decoded byte length of one exact Hypercurve path extension.
     pub max_extension_bytes: usize,
