@@ -1,13 +1,17 @@
+//! Source-germ transport and fresh-process replay of exact spatial preimages.
+
 use hyperbrep::{
     ArchiveLimits, Curve3, CurveParameterLocation, GeometricPoint3, Matrix4, ModelBuilder, Point3,
     RawModel, Real, Surface, Vector3,
 };
 use hypercurve::{Curve2, NurbsCurve2, Point2 as Uv};
 
+/// Construct an exact rational probe with nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Lift a partly constant spline to a bilinear patch and construct an independent selected origin.
 fn fixture() -> (Curve3, GeometricPoint3) {
     let tensor = Surface::rational_bezier(
         vec![
@@ -52,6 +56,7 @@ fn fixture() -> (Curve3, GeometricPoint3) {
     (curve, query)
 }
 
+/// Check the complete preimage on [0, 1/3] and the isolated visit at one.
 #[test]
 fn proper_mixed_spatial_preimage_retains_its_continuum() {
     let (curve, query) = fixture();
@@ -142,6 +147,7 @@ fn proper_mixed_spatial_preimage_retains_its_continuum() {
     }
 }
 
+/// Compare inverse membership and direct point evaluation to independent expected values.
 fn assert_members(curve: &Curve3, query: &GeometricPoint3, probes: &[(Real, bool)]) {
     let locations = curve.parameters_of(query).unwrap();
     for (t, expected) in probes {
@@ -162,6 +168,7 @@ fn assert_members(curve: &Curve3, query: &GeometricPoint3, probes: &[(Real, bool
     }
 }
 
+/// Probe the selected point after reversal, trimming, an affine transform and complete collapse to a constant span.
 #[test]
 fn mixed_inverse_reversal_restriction_and_affine_continuation() {
     let (curve, query) = fixture();
@@ -217,6 +224,7 @@ fn mixed_inverse_reversal_restriction_and_affine_continuation() {
     );
 }
 
+/// Verify membership on the embedded plane and reject the off-plane query in both image families.
 #[test]
 fn planar_images_reuse_complete_source_components_and_reject_other_planes() {
     let (tensor, query) = fixture();
@@ -245,6 +253,7 @@ fn planar_images_reuse_complete_source_components_and_reject_other_planes() {
     ));
 }
 
+/// Validate serialized bytes and reevaluate the reconstructed source in a fresh native test process.
 #[test]
 fn mixed_components_recompute_after_cold_native_geometry_replay() {
     if let Some(path) = std::env::var_os("HYPERBREP_COMPONENT_REPLAY") {
@@ -277,8 +286,13 @@ fn mixed_components_recompute_after_cold_native_geometry_replay() {
             .unwrap()
             .as_nanos()
     ));
-    struct Remove(std::path::PathBuf);
+    /// Best-effort cleanup for the exclusive archive file passed to the child.
+    struct Remove(
+        /// Owned path allocated by the parent test.
+        std::path::PathBuf,
+    );
     impl Drop for Remove {
+        /// Unlink the fixture on return or unwind.
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
         }
@@ -303,6 +317,7 @@ fn mixed_components_recompute_after_cold_native_geometry_replay() {
     assert!(status.success(), "fresh-process exact component replay");
 }
 
+/// Retain both source germs when a folded surface identifies the opposite sides of a discontinuous UV knot.
 #[test]
 fn coincident_spatial_endpoints_retain_distinct_one_sided_source_germs() {
     // S(u,v)=(u(u-1),v,0). The first source span is constant at u=0;
@@ -446,6 +461,7 @@ fn coincident_spatial_endpoints_retain_distinct_one_sided_source_germs() {
     );
 }
 
+/// Check original and reversed-trimmed preimages against fixed probes after replay.
 fn check_replayed_geometry(replay: &hyperbrep::Model) {
     let curve = replay.curves().next().unwrap().geometry();
     let query = replay.vertices().next().unwrap().point();

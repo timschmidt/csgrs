@@ -530,7 +530,9 @@ struct CurvePathData2 {
 /// ascend; a reversed retained span can have a descending chart.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveSpanRange2 {
+    /// Authored parameter at local zero.
     start: Real,
+    /// Authored parameter at local one.
     end: Real,
 }
 
@@ -3510,6 +3512,12 @@ impl From<crate::bezier_split::BezierSelectedFiberFragment2> for Curve2 {
 }
 
 impl CurveSpanRange2 {
+    /// Keep independently supplied endpoint expressions in traversal order.
+    pub(crate) fn from_endpoints(start: Real, end: Real) -> Self {
+        Self { start, end }
+    }
+
+    /// Construct the endpoint images when the source supplies an affine map.
     pub(crate) fn from_affine_chart(scale: &Real, offset: &Real) -> Self {
         Self {
             start: offset.clone(),

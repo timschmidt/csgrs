@@ -57,6 +57,10 @@ comparative-benchmarks = [
 ]
 
 [[example]]
+name = "perf_atlas"
+test = true
+
+[[example]]
 name = "interval_ranges"
 required-features = ["interval-ranges"]
 

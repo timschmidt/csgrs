@@ -229,6 +229,8 @@ impl CurveParameter2 {
     }
 
     /// Returns a stored chart scalar without reconstructing selected evidence.
+    /// For a cusp cut this is the coordinate on its selected semicircle.
+    /// The other half of the support has its own local chart.
     /// Absence of this view does not limit the parameter's exact meaning.
     pub fn scalar(&self) -> Option<&Real> {
         match &self.data {

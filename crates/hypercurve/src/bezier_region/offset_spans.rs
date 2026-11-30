@@ -1650,7 +1650,8 @@ pub(crate) struct CornerCarrierPreparation2<'a> {
     pub(super) fragment: Option<&'a BezierSplitFragment2>,
     pub(super) evidence: CornerCarrierEvidence2,
     pub(super) source_endpoint_is_end: bool,
-    pub(super) source_chart: Option<(&'a Real, &'a Real)>,
+    /// Derived scale and borrowed origin for a prepared restricted source.
+    source_chart: Option<(Real, &'a Real)>,
 }
 
 pub(super) enum CornerCarrierEvidence2 {
@@ -1723,7 +1724,7 @@ impl<'a> CornerCarrierPreparation2<'a> {
             }
             .expect("a source restriction contains a span");
             *self = Self::admit(&span.fragment);
-            self.source_chart = Some((&span.source_scale, &span.source_offset));
+            self.source_chart = Some(span.source_affine());
         }
         if let Some(curve) = self.top_level.as_ref() {
             if let Some(crate::curve::ExactCornerCarrier2::RetainedRationalArc(arc)) =
@@ -1845,8 +1846,11 @@ impl<'a> CornerCarrierPreparation2<'a> {
         }
     }
 
+    /// Borrow the prepared affine coefficients for publication in the authored chart.
     pub(crate) fn source_chart(&self) -> Option<(&Real, &Real)> {
         self.source_chart
+            .as_ref()
+            .map(|(scale, offset)| (scale, *offset))
     }
 }
 

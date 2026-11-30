@@ -7,33 +7,30 @@
 //! `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hypercurve --all-features --example perf_atlas -- --out atlas.json`.
 //!
-//! Conventions used by every operation below:
+//! Placement axes specify the bit width of generated integer inputs before
+//! arithmetic and reduction. Rational and irrational frames are unit rotations
+//! with rational translations. Integer frames also scale lengths by the sum of
+//! two squares, so curvature scales inversely. Rational template coordinates
+//! can remain rational under an integer frame.
 //!
-//! - Coordinate size is introduced by an exact similarity applied to a fixed
-//!   template shape (rotation by a Pythagorean-triple angle plus a translation
-//!   whose parts have the requested bit length), so the geometry, its
-//!   tangencies and its curvature are identical at every size. "integer"
-//!   uses an integer similarity (distances scale with it), "rational" a unit
-//!   rational rotation and rational translation, and "irrational" a rotation
-//!   by an angle whose cosine and sine are square roots of `bits`-bit
-//!   rationals.
-//! - "cold" operations rebuild their curves, paths or regions from exact
-//!   rationals inside the timed call, so no cache retained by an earlier call
-//!   is reused; the construction cost is included and measured separately
-//!   under `construction`. "warm" queries run on a prebuilt object, as
-//!   repeated queries would, so retained caches are reused after the first call.
-//! - Heavy exact operations run under a cancellable, unlimited work budget
-//!   (`evaluate_with_cancellable_budget`) with a wall-clock watchdog at twice
-//!   the harness ceiling, so a pathological input ends its series instead of
-//!   hanging the atlas. Cancellation is cooperative: uninstrumented exact
-//!   arithmetic can still overrun the watchdog (single calls of several
-//!   seconds were observed). Incomplete intersection results (typed blockers),
-//!   uncertain or failed exact results are reported as errors.
+//! Cold callbacks include construction. Prebuilt recipes construct operands
+//! outside the timed callback. The harness regenerates these inputs for each
+//! call, so reuse of a prior query's object-local cache is not assured.
 //!
-//! Resource runs (`--resources`) report result shapes: contacts plus overlaps
-//! and the largest contact coordinate expression for intersections, boundary
-//! fragments for regions, control points and their largest stored scalar for
-//! splines, and the produced counts (points, events, subpaths) elsewhere.
+//! Guarded callbacks use strict predicates and unlimited instrumented work
+//! counts. A worker requests cancellation at twice the single-call ceiling.
+//! Cancellation takes effect at a checked stage. Setup and unguarded operations
+//! can overrun the ceiling. If a host cannot start the worker, guarded calls
+//! report that limitation. A failed probe can still have a timing.
+//!
+//! Resource runs count contact, overlap and collapsed-image records, region
+//! boundary fragments, spline controls, or the explicitly named output count.
+//! Scalar depth and bit width concern stored coordinates available to the reader.
+//! A finite display probe of a selected point can use its enclosure.
+#[cfg(feature = "svg")]
+#[path = "perf_atlas/svg.rs"]
+mod svg;
+
 use std::f64::consts::PI;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -57,70 +54,104 @@ static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 // ---------------------------------------------------------------------------
 // Watchdog and budgeted evaluation.
 
+/// Current serial callback deadline and cooperative cancellation flag.
 static WATCH: Mutex<Option<(Instant, CancellationToken)>> = Mutex::new(None);
-static LIMIT: OnceLock<Duration> = OnceLock::new();
+/// Startup result of the watchdog used by guarded geometry callbacks.
+static LIMIT: OnceLock<Result<Duration, std::io::Error>> = OnceLock::new();
 
-fn start_watchdog(limit: Duration) {
-    let _ = LIMIT.set(limit);
-    std::thread::spawn(|| {
-        loop {
-            std::thread::sleep(Duration::from_millis(2));
-            if let Ok(guard) = WATCH.lock()
-                && let Some((deadline, token)) = guard.as_ref()
-                && Instant::now() > *deadline
+/// Atlas completion or the kernel, setup or workload diagnostic that prevented it.
+type Sample<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// Run the atlas with a polling worker. Dropping its channel on return or unwind
+/// wakes it for the scoped join. Threadless hosts can still run unguarded series.
+fn with_watchdog(run: impl FnOnce(std::io::Result<()>)) {
+    std::thread::scope(|scope| {
+        let (stop, running) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                running.recv_timeout(Duration::from_millis(2))
             {
-                token.cancel();
+                if let Some((deadline, token)) = WATCH.lock().unwrap().as_ref()
+                    && Instant::now() >= *deadline
+                {
+                    token.cancel();
+                }
             }
-        }
+        });
+        run(worker.map(|_| ()));
+        drop(stop);
     });
 }
 
-/// Run an exact operation under STRICT with an unlimited work budget that a
-/// watchdog cancels after twice the harness ceiling. Resource exhaustion,
-/// uncertainty and domain errors all yield `None`.
-fn guarded<T, E>(work: impl FnOnce() -> Result<T, E>) -> Option<T> {
+/// Disarm the token on normal completion and when the harness catches a panic.
+struct WatchRegistration;
+impl Drop for WatchRegistration {
+    /// Release the shared token before the next serial measurement.
+    fn drop(&mut self) {
+        *WATCH.lock().unwrap() = None;
+    }
+}
+
+/// Run with strict predicate certification and no instrumented unit ceiling.
+/// A registered watchdog requests cancellation at the next checked stage.
+/// Setup, uninstrumented arithmetic and elapsed time have no hard limit.
+fn guarded<T, E: Into<Box<dyn std::error::Error>>>(
+    work: impl FnOnce() -> Result<T, E>,
+) -> Sample<T> {
     let token = CancellationToken::new();
-    let limit = LIMIT.get().copied().unwrap_or(Duration::from_secs(10));
-    if let Ok(mut watch) = WATCH.lock() {
-        *watch = Some((Instant::now() + limit, token.clone()));
-    }
-    let outcome = evaluate_with_cancellable_budget(
-        PredicatePolicy::STRICT,
-        WorkBudget::UNLIMITED,
-        &token,
-        work,
-    );
-    if let Ok(mut watch) = WATCH.lock() {
-        *watch = None;
-    }
-    outcome.result.ok()?.certified()?.ok()
+    let _registration = if let Some(limit) = LIMIT.get() {
+        let limit = limit
+            .as_ref()
+            .map_err(|e| format!("watchdog unavailable: {e}"))?;
+        *WATCH.lock().unwrap() = Some((Instant::now() + *limit, token.clone()));
+        Some(WatchRegistration)
+    } else {
+        None
+    };
+    evaluate_with_cancellable_budget(PredicatePolicy::STRICT, WorkBudget::UNLIMITED, &token, work)
+        .result?
+        .certified()
+        .ok_or("uncertified predicate outcome")?
+        .map_err(Into::into)
+}
+
+/// Borrow a validated prebuilt operand or report its construction failure.
+fn prebuilt<T>(input: &Sample<T>) -> Sample<&T> {
+    input
+        .as_ref()
+        .map_err(|e| format!("fixture construction: {e:?}").into())
 }
 
 // ---------------------------------------------------------------------------
 // Exact numbers.
 
+/// Draw a positive exact integer with max(bits,1) bits directly from little-endian limbs.
 fn big(rng: &mut Rng, bits: u32) -> BigInt {
-    BigInt::parse_bytes(rng.decimal(bits.max(1)).as_bytes(), 10).expect("decimal digits")
+    BigInt::from(BigUint::new(rng.limbs(bits)))
 }
 
+/// Choose a sign for the sampled magnitude using the fixture RNG.
 fn signed(rng: &mut Rng, value: BigInt) -> BigInt {
     if rng.coin() { -value } else { value }
 }
 
+/// Lift a signed machine integer to an exact rational template coordinate.
 fn int(value: i64) -> Rational {
     Rational::new(value)
 }
 
+/// Construct an exact small ratio. Fixture denominators must be positive.
 fn ratio(numerator: i64, denominator: u64) -> Rational {
     Rational::fraction(numerator, denominator).expect("nonzero denominator")
 }
 
+/// Divide a signed integer by the nonzero denominator magnitude used in a placement.
 fn fraction(numerator: BigInt, denominator: &BigInt) -> Rational {
     Rational::from_bigint_fraction(numerator, denominator.magnitude().clone())
         .expect("nonzero denominator")
 }
 
-/// A signed rational whose numerator and denominator both have `bits` bits.
+/// Divide independent signed-numerator and positive-denominator draws of the requested width. Reduction can shorten both.
 fn random_rational(rng: &mut Rng, bits: u32) -> Rational {
     let numerator = big(rng, bits);
     let numerator = signed(rng, numerator);
@@ -143,42 +174,55 @@ fn unit_parameter(rng: &mut Rng) -> Rational {
     ratio(1 + rng.below(1_000_000_006) as i64, 1_000_000_007)
 }
 
+/// Lift an exact fixture rational into the scalar kernel without changing its value.
 fn real(value: &Rational) -> Real {
     Real::new(value.clone())
 }
 
+/// Lift ordered knot or weight coefficients to exact real scalars.
 fn reals(values: &[Rational]) -> Vec<Real> {
     values.iter().map(real).collect()
 }
 
-/// Force a numeric approximation of an exact point, so lazily represented
-/// coordinates are actually evaluated.
-fn force(point: &CurvePoint2) -> Option<f64> {
+/// Probe both explicit coordinates or two enclosure extrema for a selected point.
+/// The returned binary64 pair is only an evaluation sink.
+fn force(point: &CurvePoint2) -> Sample<[f64; 2]> {
     if let Some(p) = point.coordinates() {
-        return Some(approximate(p.x())? + approximate(p.y())?);
+        return Ok([approximate(p.x())?, approximate(p.y())?]);
     }
-    let bounds = point.bounds().ok()?;
-    Some(approximate(bounds.min_x())? + approximate(bounds.max_y())?)
+    let bounds = point.bounds()?;
+    Ok([approximate(bounds.min_x())?, approximate(bounds.max_y())?])
 }
 
-/// f64 approximation, rescaled by 2^-1200 when the value exceeds f64 range
-/// (1024-bit integer placements).
-fn approximate(value: &Real) -> Option<f64> {
+/// Request a finite display probe, retrying after exact downscaling of a
+/// large value. These two scale conventions are used only to exercise evaluation.
+fn approximate(value: &Real) -> Sample<f64> {
     value
         .to_f64_lossy()
-        .or_else(|| (value * &real(&pow2(-1200))).to_f64_lossy())
+        .filter(|v| v.is_finite())
+        .or_else(|| {
+            (value * &real(&pow2(-1200)))
+                .to_f64_lossy()
+                .filter(|v| v.is_finite())
+        })
+        .ok_or_else(|| "finite scalar probe unavailable".into())
 }
 
 // ---------------------------------------------------------------------------
 // Coordinate representations.
 
+/// Select the algebraic form of the placement coefficients.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Num {
+    /// Scaled Pythagorean pair and integer translation.
     Integer,
+    /// Unit Pythagorean pair and rational translation.
     Rational,
+    /// Positive irrational sine and cosine and rational translation.
     Irrational,
 }
 
+/// Series labels paired with their exact placement constructions.
 const NUMS: [(&str, Num); 3] = [
     ("integer", Num::Integer),
     ("rational", Num::Rational),
@@ -189,16 +233,22 @@ const NUMS: [(&str, Num); 3] = [
 /// [`Num::Irrational`], `c` and `s` hold the squares of the rotation entries.
 #[derive(Clone, Debug)]
 struct Embed {
+    /// Interpretation of the two stored rotation entries.
     num: Num,
+    /// Cosine times scale, or its square in a radical placement.
     c: Rational,
+    /// Sine times scale, or its square in a radical placement.
     s: Rational,
+    /// Horizontal translation after rotation.
     tx: Rational,
+    /// Vertical translation after rotation.
     ty: Rational,
     /// Factor by which the similarity scales lengths.
     scale: Rational,
 }
 
 impl Embed {
+    /// Preserve template coordinates, directions and distances.
     fn identity() -> Self {
         Self {
             num: Num::Rational,
@@ -210,6 +260,7 @@ impl Embed {
         }
     }
 
+    /// Build a positive-scale orientation-preserving similarity from the requested random input widths.
     fn random(num: Num, bits: u32, rng: &mut Rng) -> Self {
         let half = (bits / 2).max(1);
         match num {
@@ -244,8 +295,17 @@ impl Embed {
                 }
             }
             Num::Irrational => {
-                let p = big(rng, bits);
-                let r = big(rng, bits);
+                // For widths >= 2, p is odd and r is 2 modulo 4. Then
+                // p/(p+r) is 3 modulo 4 in the odd-denominator rationals,
+                // and r/(p+r) has odd 2-adic valuation. Neither is a square.
+                // Width one gives the two radicands 1/2.
+                let p = big(rng, bits) | BigInt::from(1u8);
+                let raw = big(rng, bits);
+                let r = if bits < 2 {
+                    raw
+                } else {
+                    ((raw >> 2usize) << 2usize) + 2u8
+                };
                 let norm = &p + &r;
                 Self {
                     num,
@@ -259,10 +319,12 @@ impl Embed {
         }
     }
 
+    /// Choose a unit Pythagorean rotation with rational translation.
     fn rational(bits: u32, rng: &mut Rng) -> Self {
         Self::random(Num::Rational, bits, rng)
     }
 
+    /// Materialize the placement coefficients, taking positive square roots for the radical frame.
     fn frame(&self) -> Frame {
         let (c, s) = if self.num == Num::Irrational {
             (
@@ -280,21 +342,26 @@ impl Embed {
         }
     }
 
+    /// Apply the positive similarity scale to a template distance.
     fn length(&self, length: &Rational) -> Rational {
         length * &self.scale
     }
 }
 
-/// Exact reals of an [`Embed`], built inside timed calls so irrational
-/// approximation caches start cold.
+/// Real-valued rotation/scale and translation coefficients for one fixture placement.
 struct Frame {
+    /// First column horizontal component of the scaled rotation.
     c: Real,
+    /// First column vertical component of the scaled rotation.
     s: Real,
+    /// Horizontal translation in output coordinates.
     tx: Real,
+    /// Vertical translation in output coordinates.
     ty: Real,
 }
 
 impl Frame {
+    /// Apply the exact linear map (cx−sy, sx+cy) and add the translation.
     fn point(&self, p: &P) -> Point2 {
         let (x, y) = (real(&p.0), real(&p.1));
         let cx = &self.c * &x;
@@ -306,6 +373,7 @@ impl Frame {
         Point2::new(px, py)
     }
 
+    /// Transform a control net in its original order.
     fn points(&self, points: &[P]) -> Vec<Point2> {
         points.iter().map(|p| self.point(p)).collect()
     }
@@ -314,41 +382,107 @@ impl Frame {
 // ---------------------------------------------------------------------------
 // Template shapes.
 
+/// Two exact rational coordinates in the template frame.
 type P = (Rational, Rational);
 
+/// Create a rational template point from integer coordinates.
 fn pt(x: i64, y: i64) -> P {
     (int(x), int(y))
 }
 
+/// Translate a template point by the two supplied exact rational offsets.
 fn shift(p: &P, dx: &Rational, dy: &Rational) -> P {
     (&p.0 + dx, &p.1 + dy)
 }
 
+/// Authored control data for rebuilding one native curve in a selected frame.
 #[derive(Clone, Debug)]
 enum Shape {
-    Line(P, P),
-    Arc(P, P, Rational),
-    ArcCenter(P, P, P, bool),
-    Quadratic([P; 3]),
-    Cubic([P; 4]),
-    Conic([P; 3], [Rational; 3]),
-    RationalBezier(Vec<P>, Vec<Rational>),
-    Spline(usize, Vec<P>, Vec<Rational>),
-    Nurbs(usize, Vec<P>, Vec<Rational>, Vec<Rational>),
+    /// Straight segment.
+    Line(
+        /// Start point.
+        P,
+        /// End point.
+        P,
+    ),
+    /// Circular arc from signed chord bulge.
+    Arc(
+        /// Start point.
+        P,
+        /// End point.
+        P,
+        /// Signed bulge.
+        Rational,
+    ),
+    /// Circular arc selected by center and direction.
+    ArcCenter(
+        /// Start point.
+        P,
+        /// End point.
+        P,
+        /// Circle center.
+        P,
+        /// Clockwise traversal flag.
+        bool,
+    ),
+    /// Polynomial quadratic Bézier.
+    Quadratic(
+        /// Three ordered Bernstein controls.
+        [P; 3],
+    ),
+    /// Polynomial cubic Bézier.
+    Cubic(
+        /// Four ordered Bernstein controls.
+        [P; 4],
+    ),
+    /// Rational quadratic Bézier.
+    Conic(
+        /// Three affine controls.
+        [P; 3],
+        /// Corresponding homogeneous weights.
+        [Rational; 3],
+    ),
+    /// Arbitrary-degree rational Bézier.
+    RationalBezier(
+        /// Ordered affine controls.
+        Vec<P>,
+        /// Weight per control.
+        Vec<Rational>,
+    ),
+    /// Polynomial B-spline.
+    Spline(
+        /// Polynomial degree.
+        usize,
+        /// Ordered de Boor controls.
+        Vec<P>,
+        /// Expanded knot vector.
+        Vec<Rational>,
+    ),
+    /// Nonuniform rational B-spline.
+    Nurbs(
+        /// Rational span degree.
+        usize,
+        /// Ordered affine de Boor controls.
+        Vec<P>,
+        /// Weight per control.
+        Vec<Rational>,
+        /// Expanded knot vector.
+        Vec<Rational>,
+    ),
 }
 
 impl Shape {
-    fn geometry(&self, f: &Frame) -> Option<CurveGeometry2> {
-        Some(match self {
-            Shape::Line(a, b) => {
-                CurveGeometry2::Line(LineSeg2::try_new(f.point(a), f.point(b)).ok()?)
-            }
-            Shape::Arc(a, b, bulge) => CurveGeometry2::CircularArc(
-                CircularArc2::from_bulge(f.point(a), f.point(b), real(bulge)).ok()?,
-            ),
+    /// Construct the selected native family and preserve any validation failure.
+    fn geometry(&self, f: &Frame) -> Sample<CurveGeometry2> {
+        Ok(match self {
+            Shape::Line(a, b) => CurveGeometry2::Line(LineSeg2::try_new(f.point(a), f.point(b))?),
+            Shape::Arc(a, b, bulge) => CurveGeometry2::CircularArc(CircularArc2::from_bulge(
+                f.point(a),
+                f.point(b),
+                real(bulge),
+            )?),
             Shape::ArcCenter(a, b, c, clockwise) => CurveGeometry2::CircularArc(
-                CircularArc2::try_from_center(f.point(a), f.point(b), f.point(c), *clockwise)
-                    .ok()?,
+                CircularArc2::try_from_center(f.point(a), f.point(b), f.point(c), *clockwise)?,
             ),
             Shape::Quadratic([a, b, c]) => CurveGeometry2::QuadraticBezier(QuadraticBezier2::new(
                 f.point(a),
@@ -361,50 +495,52 @@ impl Shape {
                 f.point(c),
                 f.point(d),
             )),
-            Shape::Conic([a, b, c], [wa, wb, wc]) => CurveGeometry2::RationalQuadraticBezier(
-                RationalQuadraticBezier2::try_new(
+            Shape::Conic([a, b, c], [wa, wb, wc]) => {
+                CurveGeometry2::RationalQuadraticBezier(RationalQuadraticBezier2::try_new(
                     f.point(a),
                     f.point(b),
                     f.point(c),
                     real(wa),
                     real(wb),
                     real(wc),
-                )
-                .ok()?,
-            ),
+                )?)
+            }
             Shape::RationalBezier(points, weights) => CurveGeometry2::RationalBezier(
-                RationalBezier2::try_new(f.points(points), reals(weights)).ok()?,
+                RationalBezier2::try_new(f.points(points), reals(weights))?,
             ),
             Shape::Spline(degree, points, knots) => CurveGeometry2::PolynomialBSpline(
-                PolynomialSplineCurve2::try_new(*degree, f.points(points), reals(knots)).ok()?,
+                PolynomialSplineCurve2::try_new(*degree, f.points(points), reals(knots))?,
             ),
             Shape::Nurbs(degree, points, weights, knots) => CurveGeometry2::Nurbs(
-                NurbsCurve2::try_new(*degree, f.points(points), reals(weights), reals(knots))
-                    .ok()?,
+                NurbsCurve2::try_new(*degree, f.points(points), reals(weights), reals(knots))?,
             ),
         })
     }
 
-    fn curve(&self, f: &Frame) -> Option<Curve2> {
+    /// Wrap validated geometry as an exact curve for public operations.
+    fn curve(&self, f: &Frame) -> Sample<Curve2> {
         self.geometry(f).map(Curve2::new)
     }
 
-    fn segment(&self, f: &Frame) -> Option<Segment2> {
+    /// Construct a straight or circular contour segment and reject other templates.
+    fn segment(&self, f: &Frame) -> Sample<Segment2> {
         match self.geometry(f)? {
-            CurveGeometry2::Line(line) => Some(Segment2::Line(line)),
-            CurveGeometry2::CircularArc(arc) => Some(Segment2::Arc(arc)),
-            _ => None,
+            CurveGeometry2::Line(line) => Ok(Segment2::Line(line)),
+            CurveGeometry2::CircularArc(arc) => Ok(Segment2::Arc(arc)),
+            _ => Err("template is neither a line nor an arc".into()),
         }
     }
 
-    fn nurbs(&self, f: &Frame) -> Option<NurbsCurve2> {
+    /// Return a validated NURBS for the degree-elevation series.
+    fn nurbs(&self, f: &Frame) -> Sample<NurbsCurve2> {
         match self.geometry(f)? {
-            CurveGeometry2::Nurbs(nurbs) => Some(nurbs),
-            _ => None,
+            CurveGeometry2::Nurbs(nurbs) => Ok(nurbs),
+            _ => Err("template is not a NURBS".into()),
         }
     }
 }
 
+/// Construct a unit knot vector with equally spaced spans and degree+1 copies of each end.
 fn clamped(degree: usize, spans: usize) -> Vec<Rational> {
     let mut knots = vec![int(0); degree + 1];
     knots.extend((1..spans).map(|i| ratio(i as i64, spans as u64)));
@@ -412,18 +548,22 @@ fn clamped(degree: usize, spans: usize) -> Vec<Rational> {
     knots
 }
 
+/// An x-monotone cubic with controls on opposite sides of the endpoint chord.
 fn s_cubic() -> Shape {
     Shape::Cubic([pt(-4, 0), pt(-1, 8), pt(1, -8), pt(4, 0)])
 }
 
+/// A second x-monotone cubic that crosses the S-shaped template.
 fn wave_cubic() -> Shape {
     Shape::Cubic([pt(-4, 1), pt(-1, -3), pt(1, 3), pt(4, -1)])
 }
 
+/// A cubic with two distinct parameters at a self-intersection.
 fn loop_cubic() -> Shape {
     Shape::Cubic([pt(-2, 0), pt(4, 4), pt(-4, 4), pt(2, 0)])
 }
 
+/// Weight the four S-shaped controls by 1, 2, 3 and 1.
 fn rational_cubic() -> Shape {
     Shape::RationalBezier(
         vec![pt(-4, 0), pt(-1, 8), pt(1, -8), pt(4, 0)],
@@ -431,6 +571,7 @@ fn rational_cubic() -> Shape {
     )
 }
 
+/// Return the circular arc authored with bulge one half between opposite quadrant endpoints.
 fn arc_family() -> Shape {
     Shape::Arc(pt(-4, -1), pt(4, 1), ratio(1, 2))
 }
@@ -448,13 +589,14 @@ fn nurbs_zigzag(spans: usize, sign: i64) -> Shape {
     Shape::Nurbs(3, points, weights, clamped(3, spans))
 }
 
-/// Degree-`degree` zigzag with `spans` spans (`degree + spans` controls).
+/// Draw the requested number of integer controls at x spacing two, alternating y = ±2.
 fn zigzag_points(count: usize) -> Vec<P> {
     (0..count)
         .map(|i| pt(2 * i as i64 - count as i64, if i % 2 == 0 { 2 } else { -2 }))
         .collect()
 }
 
+/// Build a clamped one-span polynomial, weighted Bézier or four-span NURBS with the requested degree.
 fn degree_shape(kind: &str, degree: usize) -> Shape {
     match kind {
         "Bézier (polynomial)" => {
@@ -464,7 +606,7 @@ fn degree_shape(kind: &str, degree: usize) -> Shape {
             zigzag_points(degree + 1),
             (0..=degree).map(|i| int(1 + (i % 3) as i64)).collect(),
         ),
-        _ => {
+        "NURBS" | "NURBS (4 spans)" => {
             let count = degree + 4;
             Shape::Nurbs(
                 degree,
@@ -473,21 +615,26 @@ fn degree_shape(kind: &str, degree: usize) -> Shape {
                 clamped(degree, 4),
             )
         }
+        _ => unreachable!("unregistered degree family {kind}"),
     }
 }
 
+/// Registered families for the degree axis.
 const DEGREE_KINDS: [&str; 3] = ["Bézier (polynomial)", "rational Bézier", "NURBS (4 spans)"];
 
+/// Resolve a registered family to its fixed low-degree geometry.
 fn family_shape(kind: &str) -> Shape {
     match kind {
         "line" => Shape::Line(pt(-4, -1), pt(4, 1)),
         "arc" => arc_family(),
         "cubic Bézier" => s_cubic(),
         "rational cubic" => rational_cubic(),
-        _ => nurbs_zigzag(4, 1),
+        "NURBS" => nurbs_zigzag(4, 1),
+        _ => unreachable!("unregistered curve family {kind}"),
     }
 }
 
+/// Nonlinear families used for evaluation, location and finite projection.
 const FAMILIES: [&str; 4] = ["arc", "cubic Bézier", "rational cubic", "NURBS"];
 
 /// Cubic with a single minimum at the origin, y = x²/6 + x³/72 on [-6, 6];
@@ -511,7 +658,7 @@ fn power_controls(m: usize, sign: i64) -> Vec<P> {
         .collect()
 }
 
-/// Vertices of a regular `n`-gon of radius 2^24 rounded to integers, with
+/// Vertices sampled at the given binary64 radius and rounded to integers, with
 /// angular phase `phase` (in steps).
 fn polygon(n: usize, phase: f64, radius: f64) -> Vec<P> {
     (0..n)
@@ -525,10 +672,11 @@ fn polygon(n: usize, phase: f64, radius: f64) -> Vec<P> {
         .collect()
 }
 
+/// Radius of the unrounded polygon templates in coordinate units.
 const RADIUS: f64 = 16_777_216.0;
 
-/// Closed loop of `kind` curves through regular polygon vertices: line
-/// edges, outward arcs, tangent-continuous quadratics or circle-like cubics.
+/// Close rounded polygon vertices with lines, fixed-bulge arcs, or rounded
+/// quadratic/cubic controls. Rounding can change tangent continuity.
 fn closed_loop(kind: &str, n: usize, phase: f64) -> Vec<Shape> {
     let vertices = polygon(n, phase, RADIUS);
     let half = PI / n as f64;
@@ -567,23 +715,24 @@ fn closed_loop(kind: &str, n: usize, phase: f64) -> Vec<Shape> {
         .collect()
 }
 
+/// Closed-loop boundary families generated from the same rounded vertex recipe.
 const LOOP_KINDS: [&str; 4] = ["lines", "arcs", "quadratic Béziers", "cubic Béziers"];
 
-fn region_from(shapes: &[Shape], f: &Frame) -> Option<CurveRegion2> {
-    let curves = shapes
-        .iter()
-        .map(|s| s.curve(f))
-        .collect::<Option<Vec<_>>>()?;
-    let path = CurvePath2::try_new(curves).ok()?;
-    CurveRegion2::try_from_boundary_paths(&[path], FillRule::NonZero).ok()
+/// Admit a closed template path under the nonzero fill rule, retaining arrangement failures.
+fn region_from(shapes: &[Shape], f: &Frame) -> Sample<CurveRegion2> {
+    Ok(CurveRegion2::try_from_boundary_paths(
+        &[path_from(shapes, f)?],
+        FillRule::NonZero,
+    )?)
 }
 
-fn path_from(shapes: &[Shape], f: &Frame) -> Option<CurvePath2> {
+/// Construct an ordered path of validated curves, checking connectivity at adjoining ends.
+fn path_from(shapes: &[Shape], f: &Frame) -> Sample<CurvePath2> {
     let curves = shapes
         .iter()
         .map(|s| s.curve(f))
-        .collect::<Option<Vec<_>>>()?;
-    CurvePath2::try_new(curves).ok()
+        .collect::<Sample<Vec<_>>>()?;
+    Ok(CurvePath2::try_new(curves)?)
 }
 
 /// Star polygon {n/k} with k = n/2 - 1, whose edges cross O(n²) times.
@@ -617,7 +766,8 @@ fn random_polygon(n: usize, rng: &mut Rng, dx: i64) -> Vec<Shape> {
         .collect()
 }
 
-fn zigzag_string(n: usize, inverted: bool, dy: i64, bulge: &Rational) -> Option<CurveString2> {
+/// Create an open string of n alternating slopes with the given bulge on each segment.
+fn zigzag_string(n: usize, inverted: bool, dy: i64, bulge: &Rational) -> Sample<CurveString2> {
     let vertices: Vec<BulgeVertex2> = (0..=n)
         .map(|i| {
             let up = (i % 2 == 1) != inverted;
@@ -627,53 +777,71 @@ fn zigzag_string(n: usize, inverted: bool, dy: i64, bulge: &Rational) -> Option<
             )
         })
         .collect();
-    CurveString2::from_bulge_vertices(&vertices).ok()
+    Ok(CurveString2::from_bulge_vertices(&vertices)?)
 }
 
 // ---------------------------------------------------------------------------
 // Result shapes for resource atlases. Readers run after the measured call.
 
-/// Largest stored expression over exact values, as the hyperreal atlas reads
-/// it: `nodes` and `depth` of the largest expression DAG, `bits` of the
-/// largest stored rational.
+/// Take independent maxima of scalar node count, depth and stored payload bits.
+/// Decline shape when any individual traversal exceeds its node cap.
 fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<perf_atlas::Shape> {
     perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Maximum)
 }
 
 /// Coordinates of a point given by coordinates (none for implicit points).
-fn point_reals(point: &CurvePoint2) -> Vec<&Real> {
-    point
-        .coordinates()
-        .map_or_else(Vec::new, |p| vec![p.x(), p.y()])
+fn point_reals(point: &CurvePoint2) -> impl Iterator<Item = &Real> {
+    point.coordinates().into_iter().flat_map(|p| [p.x(), p.y()])
 }
 
 /// An evaluated point, forced inside the call: its coordinates' expression size.
-fn point_shaped(point: Option<CurvePoint2>) -> Shaped<Option<CurvePoint2>> {
-    let point = point.filter(|p| std::hint::black_box(force(p)).is_some());
+fn point_shaped(point: Sample<CurvePoint2>) -> Shaped<Sample<CurvePoint2>> {
+    let point = point.and_then(|p| {
+        std::hint::black_box(force(&p)?);
+        Ok(p)
+    });
     Shaped::new(point, |p| {
-        p.as_ref().and_then(|p| reals_shape(point_reals(p)))
+        let coordinates = p.as_ref().ok()?.coordinates()?;
+        reals_shape([coordinates.x(), coordinates.y()])
     })
 }
 
-/// `nodes`: contacts plus overlaps; `depth`, `bits`: the largest contact
-/// coordinate expression.
+/// Count isolated contacts, overlaps and collapsed-image parameter components.
+/// Measure explicit point coordinates of the isolated and collapsed images.
 fn intersection_shaped(
-    result: Option<CurveIntersectionResult2>,
-) -> Shaped<Option<CurveIntersectionResult2>> {
-    let result = result.filter(|r| r.is_complete());
+    result: Sample<CurveIntersectionResult2>,
+) -> Shaped<Sample<CurveIntersectionResult2>> {
+    let result = result.and_then(|r| {
+        if let Some(blocker) = r.blockers().first() {
+            Err(format!(
+                "{} blocked span pairs; first {blocker:?}",
+                r.blockers().len()
+            )
+            .into())
+        } else {
+            Ok(r)
+        }
+    });
     Shaped::new(result, |r| {
-        let r = r.as_ref()?;
+        let r = r.as_ref().ok()?;
         Some(perf_atlas::Shape {
-            nodes: (r.contacts().len() + r.overlaps().len()) as u64,
-            ..reals_shape(r.contacts().iter().flat_map(|c| point_reals(c.point())))?
+            nodes: (r.contacts().len() + r.overlaps().len() + r.parameter_components().len())
+                as u64,
+            ..reals_shape(
+                r.contacts()
+                    .iter()
+                    .map(|c| c.point())
+                    .chain(r.parameter_components().iter().map(|c| c.point()))
+                    .flat_map(point_reals),
+            )?
         })
     })
 }
 
 /// `nodes`: boundary fragments over every loop of the region.
-fn region_shaped(region: Option<CurveRegion2>) -> Shaped<Option<CurveRegion2>> {
+fn region_shaped(region: Sample<CurveRegion2>) -> Shaped<Sample<CurveRegion2>> {
     Shaped::new(region, |r| {
-        r.as_ref().map(|r| perf_atlas::Shape {
+        r.as_ref().ok().map(|r| perf_atlas::Shape {
             nodes: r.boundary_loops().iter().map(|l| l.len() as u64).sum(),
             ..perf_atlas::Shape::default()
         })
@@ -681,9 +849,9 @@ fn region_shaped(region: Option<CurveRegion2>) -> Shaped<Option<CurveRegion2>> {
 }
 
 /// A count already computed by the call (pieces, events, points): `nodes`.
-fn counted(count: Option<usize>) -> Shaped<Option<usize>> {
+fn counted(count: Sample<usize>) -> Shaped<Sample<usize>> {
     Shaped::new(count, |c| {
-        c.map(|n| perf_atlas::Shape {
+        c.as_ref().ok().map(|&n| perf_atlas::Shape {
             nodes: n as u64,
             ..perf_atlas::Shape::default()
         })
@@ -691,16 +859,17 @@ fn counted(count: Option<usize>) -> Shaped<Option<usize>> {
 }
 
 /// `nodes`: control points; `depth`, `bits`: the largest stored weight, knot
-/// or affine control coordinate.
+/// or affine or homogeneous control coordinate.
 fn nurbs_shape(n: &NurbsCurve2) -> Option<perf_atlas::Shape> {
-    let controls = n.affine_control_points().unwrap_or(&[]);
+    let affine = n.affine_control_points().unwrap_or(&[]);
     Some(perf_atlas::Shape {
         nodes: n.weights().len() as u64,
         ..reals_shape(
-            n.weights()
+            n.homogeneous_controls()
                 .iter()
+                .flat_map(|p| [p.x(), p.y(), p.weight()])
                 .chain(n.knots())
-                .chain(controls.iter().flat_map(|p| [p.x(), p.y()])),
+                .chain(affine.iter().flat_map(|p| [p.x(), p.y()])),
         )?
     })
 }
@@ -719,80 +888,125 @@ fn spline_shape(s: &PolynomialSplineCurve2) -> Option<perf_atlas::Shape> {
 
 /// A spline result of either family, kept for its shape.
 enum Spline {
-    Nurbs(NurbsCurve2),
-    Polynomial(PolynomialSplineCurve2),
+    /// Rational spline after knot insertion, elevation or interpolation.
+    Nurbs(
+        /// Retained curve for the deferred control-net reader.
+        NurbsCurve2,
+    ),
+    /// Polynomial spline after exact knot insertion.
+    Polynomial(
+        /// Retained curve for the deferred control-net reader.
+        PolynomialSplineCurve2,
+    ),
 }
 
 /// Defer measurement of the retained spline until the resource reader runs.
-fn spline_shaped(spline: Option<Spline>) -> Shaped<Option<Spline>> {
+fn spline_shaped(spline: Sample<Spline>) -> Shaped<Sample<Spline>> {
     Shaped::new(spline, |s| {
-        s.as_ref().and_then(|s| match s {
+        s.as_ref().ok().and_then(|s| match s {
             Spline::Nurbs(n) => nurbs_shape(n),
             Spline::Polynomial(p) => spline_shape(p),
         })
     })
 }
 
-fn intersect(a: &Shape, b: &Shape, embed: &Embed) -> Shaped<Option<CurveIntersectionResult2>> {
+/// Intersect both authored templates in one exact frame under the strict measurement guard.
+fn intersect(a: &Shape, b: &Shape, embed: &Embed) -> Shaped<Sample<CurveIntersectionResult2>> {
     let f = embed.frame();
-    let curves = a.curve(&f).and_then(|a| Some((a, b.curve(&f)?)));
-    intersection_shaped(curves.and_then(|(a, b)| guarded(|| a.intersect_curve(&b))))
+    intersection_shaped(guarded(|| -> Sample<_> {
+        Ok(a.curve(&f)?.intersect_curve(&b.curve(&f)?)?)
+    }))
 }
 
-fn locations(curve: &Curve2, point: &CurvePoint2) -> Option<usize> {
-    match curve.point_locations(point).ok()? {
-        CurvePointLocations2::EntireCurve => Some(usize::MAX),
-        CurvePointLocations2::Locations(found) => Some(found.len()),
-        CurvePointLocations2::Components(found) => Some(found.len()),
+/// Fixed isolated-contact recipes must return the advertised count, with no
+/// overlaps or continuous parameter components. Preserve any prior kernel error.
+fn expect_isolated(
+    mut report: Shaped<Sample<CurveIntersectionResult2>>,
+    count: usize,
+) -> Shaped<Sample<CurveIntersectionResult2>> {
+    if let Ok(r) = &report.value
+        && (r.contacts().len() != count
+            || !r.overlaps().is_empty()
+            || !r.parameter_components().is_empty())
+    {
+        report.value = Err(format!("expected {count} isolated contacts; got {} contacts, {} overlaps and {} collapsed components",
+            r.contacts().len(), r.overlaps().len(), r.parameter_components().len()).into());
+    }
+    report
+}
+
+/// Keep the complete parameter locus, requiring presence or absence as specified by the fixture.
+fn locations(
+    curve: &Curve2,
+    point: &CurvePoint2,
+    expect_present: bool,
+) -> Sample<CurvePointLocations2> {
+    let locus = curve.point_locations(point)?;
+    let present = match &locus {
+        CurvePointLocations2::EntireCurve => true,
+        CurvePointLocations2::Locations(found) => !found.is_empty(),
+        CurvePointLocations2::Components(found) => !found.is_empty(),
+    };
+    if present == expect_present {
+        Ok(locus)
+    } else {
+        Err("point preimage disagrees with fixture membership".into())
     }
 }
 
-/// An on-curve point at `t`, detached from the curve's own evaluation evidence.
-fn on_curve(curve: &Curve2, t: &Rational) -> Option<CurvePoint2> {
-    let point = curve.point_at(&CurveParameter2::from(real(t))).ok()?;
-    Some(match point.coordinates() {
+/// Evaluate at t. Copy explicit coordinates into a new point when available,
+/// otherwise retain the selected point and its construction evidence.
+fn on_curve(curve: &Curve2, t: &Rational) -> Sample<CurvePoint2> {
+    let point = curve.point_at(&CurveParameter2::from(real(t)))?;
+    Ok(match point.coordinates() {
         Some(p) => CurvePoint2::from(p.clone()),
         None => point,
     })
 }
 
+/// Use the exact unrounded rational as the source parameter.
 fn parameter(t: &Rational) -> CurveParameter2 {
     CurveParameter2::from(real(t))
 }
 
 // ---------------------------------------------------------------------------
 
+/// Register the CLI-selected atlas workloads and write the timing or resource report.
 fn main() {
     let mut atlas = Atlas::from_args("hypercurve");
-    start_watchdog(atlas.config().single_ceiling * 2);
+    with_watchdog(|worker| {
+        LIMIT
+            .set(worker.map(|()| atlas.config().single_ceiling * 2))
+            .expect("one atlas run");
+        let bits = powers_of_two(0, 10);
+        let few_bits = powers_of_two(0, 8);
+        let degrees: Vec<f64> = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32]
+            .map(f64::from)
+            .to_vec();
+        let segments = powers_of_two(2, 10);
 
-    let bits = powers_of_two(0, 10);
-    let few_bits = powers_of_two(0, 8);
-    let degrees: Vec<f64> = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32]
-        .map(f64::from)
-        .to_vec();
-    let segments = powers_of_two(2, 10);
-
-    construction(&mut atlas, &bits, &degrees);
-    evaluation(&mut atlas, &bits, &degrees);
-    intersection(&mut atlas, &bits, &few_bits);
-    location(&mut atlas, &bits, &degrees);
-    offsets(&mut atlas, &segments);
-    regions(&mut atlas, &segments);
-    weights(&mut atlas);
-    splines(&mut atlas, &degrees);
-    projection(&mut atlas);
-    #[cfg(feature = "svg")]
-    svg(&mut atlas, &segments);
-    atlas.finish();
+        construction(&mut atlas, &bits, &degrees);
+        evaluation(&mut atlas, &bits, &degrees);
+        intersection(&mut atlas, &bits, &few_bits);
+        location(&mut atlas, &bits, &degrees);
+        offsets(&mut atlas, &segments);
+        regions(&mut atlas, &segments);
+        weights(&mut atlas);
+        splines(&mut atlas, &degrees);
+        projection(&mut atlas);
+        #[cfg(feature = "svg")]
+        svg::register(&mut atlas, &segments);
+        atlas.finish();
+    });
 }
 
+/// Benchmark native construction as placement input width and polynomial degree vary.
 fn construction(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
     atlas.operation(
         "construction",
         "construct and validate",
         "coordinate bits",
-        "Build exact points from rationals and construct a validated Curve2 (cold); the baseline included in every cold operation.",
+        "Build exact points from rationals and construct a validated Curve2 (cold); these series time representative constructors.",
     );
     for kind in ["line", "arc", "cubic Bézier", "NURBS"] {
         let shape = family_shape(kind);
@@ -800,7 +1014,7 @@ fn construction(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
             kind,
             bits,
             |m, rng| Embed::rational(m as u32, rng),
-            |embed| shape.curve(&embed.frame()).map(|c| c.is_periodic()),
+            |embed| shape.curve(&embed.frame()),
         );
     }
     atlas.fuzz(
@@ -813,7 +1027,7 @@ fn construction(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
             let size = rng.range(1, m as i64) as u32;
             (family_shape(kind), Embed::random(num, size, rng))
         },
-        |(shape, embed)| shape.curve(&embed.frame()).map(|c| c.is_periodic()),
+        |(shape, embed)| shape.curve(&embed.frame()),
     );
 
     atlas.operation(
@@ -827,14 +1041,15 @@ fn construction(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
             kind,
             degrees,
             |d, rng| (degree_shape(kind, d as usize), Embed::rational(16, rng)),
-            |(shape, embed)| shape.curve(&embed.frame()).map(|c| c.is_periodic()),
+            |(shape, embed)| shape.curve(&embed.frame()),
         );
     }
 }
 
+/// Measure evaluation, derivatives, bounds and subdivision of authored curves.
 fn evaluation(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
-    let warm_point = |shape: &Shape, embed: &Embed, rng: &mut Rng| {
-        let curve = shape.curve(&embed.frame()).expect("template curve");
+    let prebuilt_point = |shape: &Shape, embed: &Embed, rng: &mut Rng| {
+        let curve = shape.curve(&embed.frame());
         (curve, parameter(&unit_parameter(rng)))
     };
 
@@ -842,14 +1057,14 @@ fn evaluation(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
         "evaluation",
         "point_at by representation",
         "coordinate bits",
-        "Evaluate a prebuilt cubic Bézier (warm) at a 30-bit rational parameter and approximate the exact point to f64.",
+        "Evaluate a prebuilt cubic Bézier at a 30-bit rational parameter and probe its coordinates or selected enclosure in binary64.",
     );
     for (kind, num) in NUMS {
         atlas.sweep(
             kind,
             bits,
-            |m, rng| warm_point(&s_cubic(), &Embed::random(num, m as u32, rng), rng),
-            |(curve, t)| point_shaped(curve.point_at(t).ok()),
+            |m, rng| prebuilt_point(&s_cubic(), &Embed::random(num, m as u32, rng), rng),
+            |(curve, t)| point_shaped(prebuilt(curve).and_then(|curve| Ok(curve.point_at(t)?))),
         );
     }
 
@@ -857,14 +1072,14 @@ fn evaluation(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
         "evaluation",
         "point_at by family",
         "coordinate bits",
-        "Evaluate a prebuilt curve (warm, rational coordinates) at a 30-bit rational parameter and approximate the point to f64.",
+        "Evaluate a prebuilt curve with rational placements at a 30-bit rational parameter and approximate the point to f64.",
     );
     for kind in FAMILIES {
         atlas.sweep(
             kind,
             bits,
-            |m, rng| warm_point(&family_shape(kind), &Embed::rational(m as u32, rng), rng),
-            |(curve, t)| point_shaped(curve.point_at(t).ok()),
+            |m, rng| prebuilt_point(&family_shape(kind), &Embed::rational(m as u32, rng), rng),
+            |(curve, t)| point_shaped(prebuilt(curve).and_then(|curve| Ok(curve.point_at(t)?))),
         );
     }
     atlas.fuzz(
@@ -874,29 +1089,29 @@ fn evaluation(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
             let kind = FAMILIES[rng.below(4) as usize];
             let num = NUMS[rng.below(3) as usize].1;
             let size = rng.range(1, m as i64) as u32;
-            warm_point(&family_shape(kind), &Embed::random(num, size, rng), rng)
+            prebuilt_point(&family_shape(kind), &Embed::random(num, size, rng), rng)
         },
-        |(curve, t)| point_shaped(curve.point_at(t).ok()),
+        |(curve, t)| point_shaped(prebuilt(curve).and_then(|curve| Ok(curve.point_at(t)?))),
     );
 
     atlas.operation(
         "evaluation",
         "point_at by degree",
         "curve degree",
-        "Evaluate a prebuilt zigzag curve of growing degree (warm, 16-bit rational coordinates) and approximate the point.",
+        "Evaluate a prebuilt zigzag curve of growing degree (16-bit rational placement inputs) and approximate the point.",
     );
     for kind in DEGREE_KINDS {
         atlas.sweep(
             kind,
             degrees,
             |d, rng| {
-                warm_point(
+                prebuilt_point(
                     &degree_shape(kind, d as usize),
                     &Embed::rational(16, rng),
                     rng,
                 )
             },
-            |(curve, t)| point_shaped(curve.point_at(t).ok()),
+            |(curve, t)| point_shaped(prebuilt(curve).and_then(|curve| Ok(curve.point_at(t)?))),
         );
     }
     atlas.grid(
@@ -904,36 +1119,38 @@ fn evaluation(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
         ("curve degree", &[1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0]),
         ("coordinate bits", &[1.0, 4.0, 16.0, 64.0, 256.0, 1024.0]),
         |d, b, rng| {
-            warm_point(
+            prebuilt_point(
                 &degree_shape("NURBS", d as usize),
                 &Embed::rational(b as u32, rng),
                 rng,
             )
         },
-        |(curve, t)| point_shaped(curve.point_at(t).ok()),
+        |(curve, t)| point_shaped(prebuilt(curve).and_then(|curve| Ok(curve.point_at(t)?))),
     );
 
     atlas.operation(
         "evaluation",
         "derivative_at by degree",
         "curve degree",
-        "First derivative of a prebuilt zigzag curve of growing degree (warm) at a 30-bit rational parameter, approximated to f64.",
+        "First derivative of a prebuilt zigzag curve of growing degree at a 30-bit rational parameter, approximated to f64.",
     );
     for kind in DEGREE_KINDS {
         atlas.sweep(
             kind,
             degrees,
             |d, rng| {
-                warm_point(
+                prebuilt_point(
                     &degree_shape(kind, d as usize),
                     &Embed::rational(16, rng),
                     rng,
                 )
             },
             |(curve, t)| {
-                let v = curve.derivative_at(t).ok()?;
-                let (dx, dy) = v.represented_coordinates()?;
-                Some(approximate(dx)? + approximate(dy)?)
+                let v = prebuilt(curve)?.derivative_at(t)?;
+                let (dx, dy) = v
+                    .represented_coordinates()
+                    .ok_or("derivative has no represented coordinates")?;
+                Ok::<_, Box<dyn std::error::Error>>([approximate(dx)?, approximate(dy)?])
             },
         );
     }
@@ -942,7 +1159,7 @@ fn evaluation(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
         "bounds",
         "bounds (cold)",
         "coordinate bits",
-        "Rebuild the curve and compute its cached conservative enclosure (control hull for polynomial spans, exact extrema for arcs and rational spans).",
+        "Rebuild the curve and compute its cached conservative enclosure (the enclosure depends on the source family).",
     );
     for kind in FAMILIES {
         let shape = family_shape(kind);
@@ -952,8 +1169,11 @@ fn evaluation(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
             |m, rng| Embed::rational(m as u32, rng),
             |embed| {
                 let curve = shape.curve(&embed.frame())?;
-                let b = curve.bounds().ok()?;
-                Some(b.min_x().to_f64_lossy()? + b.max_y().to_f64_lossy()?)
+                let b = curve.bounds()?;
+                Ok::<_, Box<dyn std::error::Error>>([
+                    approximate(b.min_x())?,
+                    approximate(b.max_y())?,
+                ])
             },
         );
     }
@@ -963,8 +1183,8 @@ fn evaluation(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
         |m, rng| Embed::random(Num::Irrational, m as u32, rng),
         |embed| {
             let curve = s_cubic().curve(&embed.frame())?;
-            let b = curve.bounds().ok()?;
-            Some(b.min_x().to_f64_lossy()? + b.max_y().to_f64_lossy()?)
+            let b = curve.bounds()?;
+            Ok::<_, Box<dyn std::error::Error>>([approximate(b.min_x())?, approximate(b.max_y())?])
         },
     );
 
@@ -987,12 +1207,15 @@ fn evaluation(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
             },
             |(embed, t)| {
                 let curve = shape.curve(&embed.frame())?;
-                curve.split_at(t.clone()).ok().map(|(a, _)| a.is_periodic())
+                curve
+                    .split_at(t.clone())
+                    .map_err(Box::<dyn std::error::Error>::from)
             },
         );
     }
 }
 
+/// Exercise family dispatch, small separations, contact order, self-contact and line/arc strings.
 fn intersection(atlas: &mut Atlas, bits: &[f64], few_bits: &[f64]) {
     let pairs: [(&str, Shape, Shape); 4] = [
         ("line × cubic", Shape::Line(pt(-5, -1), pt(5, 1)), s_cubic()),
@@ -1044,12 +1267,12 @@ fn intersection(atlas: &mut Atlas, bits: &[f64], few_bits: &[f64]) {
         );
     }
 
-    // Near tangency: separations of 2^-k around a curvature-3 valley.
+    // Near tangency: separations of 2^-k around a valley of curvature 1/3 at x=0.
     let valley = valley_cubic();
-    let near = move |kind: &str, k: i32| -> (Shape, Shape) {
+    let near = move |kind: &str, k: i32| {
         let eps = pow2(-k);
         let zero = int(0);
-        match kind {
+        let pair = match kind {
             "line × cubic, crossing (+2^-k)" => (
                 Shape::Line((int(-7), eps.clone()), (int(7), eps)),
                 Shape::Cubic(valley.clone()),
@@ -1076,8 +1299,14 @@ fn intersection(atlas: &mut Atlas, bits: &[f64], few_bits: &[f64]) {
                     ),
                 )
             }
-        }
+        };
+        let count = match kind {
+            "line × cubic, near miss (−2^-k)" | "arc × arc, gap 2^-k" => 0,
+            _ => 2,
+        };
+        (pair, count)
     };
+    /// Crossing and separated pairs used around a nominal tangency.
     const NEAR_KINDS: [&str; 4] = [
         "line × cubic, crossing (+2^-k)",
         "line × cubic, near miss (−2^-k)",
@@ -1096,7 +1325,7 @@ fn intersection(atlas: &mut Atlas, bits: &[f64], few_bits: &[f64]) {
             kind,
             &separations,
             |k, _| (near(kind, k as i32), Embed::identity()),
-            |((a, b), embed)| intersect(a, b, embed),
+            |(((a, b), count), embed)| expect_isolated(intersect(a, b, embed), *count),
         );
     }
     atlas.fuzz(
@@ -1107,7 +1336,7 @@ fn intersection(atlas: &mut Atlas, bits: &[f64], few_bits: &[f64]) {
             let k = (k * (0.75 + rng.unit() / 2.0)).round() as i32;
             (near(kind, k), Embed::identity())
         },
-        |((a, b), embed)| intersect(a, b, embed),
+        |(((a, b), count), embed)| expect_isolated(intersect(a, b, embed), *count),
     );
     atlas.grid(
         "line × cubic, crossing (+2^-k)",
@@ -1122,7 +1351,7 @@ fn intersection(atlas: &mut Atlas, bits: &[f64], few_bits: &[f64]) {
                 Embed::rational(b as u32, rng),
             )
         },
-        |((a, b), embed)| intersect(a, b, embed),
+        |(((a, b), count), embed)| expect_isolated(intersect(a, b, embed), *count),
     );
 
     atlas.operation(
@@ -1143,13 +1372,13 @@ fn intersection(atlas: &mut Atlas, bits: &[f64], few_bits: &[f64]) {
                 clamped(m as usize, 1),
             )
         },
-        |curve| intersect(&axis, curve, &Embed::identity()),
+        |curve| expect_isolated(intersect(&axis, curve, &Embed::identity()), 1),
     );
     atlas.sweep(
         "line × x^m (rational Bézier, unit weights)",
         &multiplicities,
         |m, _| Shape::RationalBezier(power_controls(m as usize, 1), vec![int(1); m as usize + 1]),
-        |curve| intersect(&axis, curve, &Embed::identity()),
+        |curve| expect_isolated(intersect(&axis, curve, &Embed::identity()), 1),
     );
     atlas.sweep(
         "x^m × −x^m (polynomial Béziers)",
@@ -1161,7 +1390,7 @@ fn intersection(atlas: &mut Atlas, bits: &[f64], few_bits: &[f64]) {
                 Shape::Spline(m, power_controls(m, -1), clamped(m, 1)),
             )
         },
-        |(a, b)| intersect(a, b, &Embed::identity()),
+        |(a, b)| expect_isolated(intersect(a, b, &Embed::identity()), 1),
     );
 
     atlas.operation(
@@ -1223,20 +1452,23 @@ fn intersection(atlas: &mut Atlas, bits: &[f64], few_bits: &[f64]) {
     }
 }
 
+/// Query full parameter preimages of source points and displaced points on x-monotone fixtures.
 fn location(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
-    let make = |shape: &Shape, embed: &Embed, rng: &mut Rng| {
-        let curve = shape.curve(&embed.frame()).expect("template curve");
-        let point = on_curve(&curve, &unit_parameter(rng)).expect("on-curve point");
-        (curve, point)
+    let make = |shape: &Shape, embed: &Embed, rng: &mut Rng| -> Sample<_> {
+        let curve = shape.curve(&embed.frame())?;
+        let point = on_curve(&curve, &unit_parameter(rng))?;
+        Ok((curve, point))
     };
-    let found =
-        |(curve, point): &(Curve2, CurvePoint2)| locations(curve, point).filter(|&count| count > 0);
+    let found = |input: &Sample<(Curve2, CurvePoint2)>| {
+        let (curve, point) = prebuilt(input)?;
+        locations(curve, point, true)
+    };
 
     atlas.operation(
         "parameter location",
         "point_locations by family",
         "coordinate bits",
-        "Every exact parameter at which a prebuilt curve (warm, rational coordinates) passes through one of its points given by coordinates. An empty answer is an error.",
+        "Every exact parameter at which a prebuilt curve with rational placements passes through one of its points given by coordinates. An empty answer is an error.",
     );
     for kind in FAMILIES {
         atlas.sweep(
@@ -1262,7 +1494,7 @@ fn location(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
         "parameter location",
         "point_locations by representation",
         "coordinate bits",
-        "Locate an on-curve point of a prebuilt cubic Bézier (warm) under integer, rational and irrational placements.",
+        "Locate an on-curve point of a prebuilt cubic Bézier under integer, rational and irrational placements.",
     );
     for (kind, num) in NUMS {
         atlas.sweep(
@@ -1277,7 +1509,7 @@ fn location(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
         "parameter location",
         "point_locations by degree",
         "curve degree",
-        "Locate an on-curve point of a prebuilt zigzag curve of growing degree (warm, 16-bit rational coordinates).",
+        "Locate an on-curve point of a prebuilt zigzag curve of growing degree (16-bit rational placement inputs).",
     );
     for kind in DEGREE_KINDS {
         atlas.sweep(
@@ -1298,46 +1530,57 @@ fn location(atlas: &mut Atlas, bits: &[f64], degrees: &[f64]) {
         "parameter location",
         "point_locations near miss",
         "offset exponent k (point 2^-k off the curve)",
-        "Locate a point displaced vertically by 2^-k from a prebuilt curve (warm, rational coordinates); the exact answer is empty.",
+        "Locate a point displaced vertically by 2^-k from a prebuilt curve with rational placements; the exact answer is empty.",
     );
     for kind in ["cubic Bézier", "rational cubic", "NURBS"] {
         atlas.sweep(
             kind,
             &powers_of_two(0, 11),
-            |k, rng| {
-                let curve = family_shape(kind)
-                    .curve(&Embed::identity().frame())
-                    .unwrap();
-                let point = on_curve(&curve, &unit_parameter(rng)).unwrap();
-                let p = point.coordinates().unwrap();
+            |k, rng| -> Sample<_> {
+                let curve = family_shape(kind).curve(&Embed::identity().frame())?;
+                let point = on_curve(&curve, &unit_parameter(rng))?;
+                let p = point
+                    .coordinates()
+                    .ok_or("expected explicit fixture coordinates")?;
                 let moved = Point2::new(p.x().clone(), p.y() + &real(&pow2(-(k as i32))));
-                (curve, CurvePoint2::from(moved))
+                Ok((curve, CurvePoint2::from(moved)))
             },
-            |(curve, point)| locations(curve, point),
+            |input| {
+                let (curve, point) = prebuilt(input)?;
+                locations(curve, point, false)
+            },
         );
     }
 }
 
-fn offsets(atlas: &mut Atlas, segments: &[f64]) {
-    // Distance ratios d/ρ from 2^-6 to 2^2 in half-octave steps.
-    let ratios: Vec<f64> = (-12..=4).map(|h| 2f64.powf(f64::from(h) / 2.0)).collect();
-    let exact_ratio = |r: f64| -> Rational {
-        // Dyadic with 16 fractional bits; exact for every ladder value below.
-        ratio((r * 65_536.0).round() as i64, 65_536)
-    };
+/// Round half-octave samples onto a 16-fractional-bit lattice before publishing
+/// the axis. Every reported coordinate is exactly representable in binary64.
+fn offset_ratios() -> Vec<f64> {
+    (-12..=4)
+        .map(|h| (2f64.powf(f64::from(h) / 2.0) * 65_536.0).round() / 65_536.0)
+        .collect()
+}
 
+/// Use the nearest 2^-16 lattice point for a positive ratio or jittered fuzz input.
+fn exact_ratio(r: f64) -> Rational {
+    ratio((r * 65_536.0).round() as i64, 65_536)
+}
+
+/// Measure stationary parallels, regularized region offsets and strokes with explicit cap/join conventions.
+fn offsets(atlas: &mut Atlas, segments: &[f64]) {
+    let ratios = offset_ratios();
     atlas.operation(
         "offset",
         "Bézier parallel and cusp analysis",
-        "offset distance / radius of curvature",
-        "Exact procedural parallel of a Bézier at distance d, then certified cusp isolation over the unit range. Concave-side parallels develop cusps once d exceeds the minimum radius of curvature ρ (ratio 1).",
+        "offset distance / radius at the vertex",
+        "Exact procedural parallel of a Bézier at distance d, then certified cusp isolation over the unit range. Distances use the radius at x=0. The quadratic has its minimum radius there. The cubic changes curvature sign at x=−4, so either normal side can have stationary offsets.",
     );
     let parabola = [pt(-2, 4), pt(0, -4), pt(2, 4)];
     let valley = valley_cubic();
     for (kind, rho, left) in [
         ("quadratic, concave side (ρ=1/2)", ratio(1, 2), true),
-        ("cubic, concave side (ρ=3)", int(3), true),
-        ("cubic, convex side (no cusps)", int(3), false),
+        ("cubic, left normal (ρ at x=0 is 3)", int(3), true),
+        ("cubic, right normal (ρ at x=0 is 3)", int(3), false),
     ] {
         let parabola = parabola.clone();
         let valley = valley.clone();
@@ -1349,7 +1592,7 @@ fn offsets(atlas: &mut Atlas, segments: &[f64]) {
                 let f = Embed::identity().frame();
                 let unit = CurveParameterRange2::unit();
                 let distance = real(d);
-                let cusps = guarded(|| {
+                let cusps = guarded(|| -> Sample<_> {
                     let parallel = if kind.starts_with("quadratic") {
                         let [a, b, c] = &parabola;
                         QuadraticBezier2::new(f.point(a), f.point(b), f.point(c))
@@ -1363,9 +1606,8 @@ fn offsets(atlas: &mut Atlas, segments: &[f64]) {
                         } else {
                             cubic.parallel_right(distance)
                         }
-                    }
-                    .map_err(drop)?;
-                    parallel.singularity_analysis(&unit).map_err(drop)
+                    }?;
+                    Ok(parallel.singularity_analysis(&unit)?)
                 })
                 .map(|analysis| analysis.parallel_cusps().len());
                 counted(cusps)
@@ -1389,10 +1631,12 @@ fn offsets(atlas: &mut Atlas, segments: &[f64]) {
         Shape::Line(pt(1, 1), pt(-1, 1)),
         Shape::Line(pt(-1, 1), pt(-1, -1)),
     ];
-    let offset = |region: Option<&CurveRegion2>,
+    let offset = |region: &Sample<CurveRegion2>,
                   distance: &Rational,
                   style: &OffsetCornerStyle2| {
-        region_shaped(region.and_then(|region| guarded(|| region.offset(real(distance), style))))
+        region_shaped(
+            prebuilt(region).and_then(|region| guarded(|| region.offset(real(distance), style))),
+        )
     };
     atlas.operation(
         "offset",
@@ -1438,7 +1682,7 @@ fn offsets(atlas: &mut Atlas, segments: &[f64]) {
             kind,
             &ratios,
             |r, _| &(&exact_ratio(r) * &size) * &int(sign),
-            |d| offset(region.as_ref(), d, &style),
+            |d| offset(&region, d, &style),
         );
     }
     atlas.fuzz(
@@ -1451,7 +1695,7 @@ fn offsets(atlas: &mut Atlas, segments: &[f64]) {
         },
         {
             let region = region_from(&cap, &identity.frame());
-            move |d| offset(region.as_ref(), d, &OffsetCornerStyle2::Round)
+            move |d| offset(&region, d, &OffsetCornerStyle2::Round)
         },
     );
 
@@ -1471,7 +1715,7 @@ fn offsets(atlas: &mut Atlas, segments: &[f64]) {
                 let d = &int(0) - &embed.length(&ratio(1, 8));
                 (region, d)
             },
-            |(region, d)| offset(region.as_ref(), d, &OffsetCornerStyle2::Round),
+            |(region, d)| offset(region, d, &OffsetCornerStyle2::Round),
         );
     }
     atlas.grid(
@@ -1487,14 +1731,14 @@ fn offsets(atlas: &mut Atlas, segments: &[f64]) {
             let d = &int(0) - &embed.length(&(&exact_ratio(r) * &ratio(1, 2)));
             (region, d)
         },
-        |(region, d)| offset(region.as_ref(), d, &OffsetCornerStyle2::Round),
+        |(region, d)| offset(region, d, &OffsetCornerStyle2::Round),
     );
 
     atlas.operation(
         "offset",
         "stroke_path",
         "segments in the path",
-        "Exact stroke region (half-width 1/4) of a prebuilt open zigzag line path with n right-angle corners; overlapping joins go through the authoritative arrangement.",
+        "Exact stroke region (half-width 1/4) of a prebuilt open zigzag line path with n segments and n−1 right-angle corners; overlapping joins go through the authoritative arrangement.",
     );
     for (kind, style, cap) in [
         (
@@ -1531,7 +1775,7 @@ fn offsets(atlas: &mut Atlas, segments: &[f64]) {
                 path_from(&shapes, &Embed::identity().frame())
             },
             |path| {
-                region_shaped(path.as_ref().and_then(|path| {
+                region_shaped(prebuilt(path).and_then(|path| {
                     guarded(|| CurveRegion2::stroke_path(path, real(&ratio(1, 4)), &style, cap))
                 }))
             },
@@ -1539,13 +1783,14 @@ fn offsets(atlas: &mut Atlas, segments: &[f64]) {
     }
 }
 
+/// Register arrangement, regularized Boolean, classification, skeleton and sampled-field workloads.
 fn regions(atlas: &mut Atlas, segments: &[f64]) {
     let identity = Embed::identity();
     atlas.operation(
         "regions",
         "region from boundary path",
         "boundary segments",
-        "Arrange and regularize one closed boundary path (cold) into a CurveRegion2 under NonZero: convex polygons, a self-crossing {n/(n/2−1)} star with O(n²) crossings, arc polygons and tangent-continuous quadratic loops (25-bit integer vertices).",
+        "Arrange and regularize one closed boundary path (cold) into a CurveRegion2 under NonZero: convex polygons, a {n/(n/2−1)} star (a square at n=4) with O(n²) crossings, arc polygons and quadratic loops with rounded controls (vertex coordinates bounded by 2^24).",
     );
     for (kind, shapes) in [
         ("convex polygon (lines)", None),
@@ -1568,7 +1813,7 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
                     let curves = shapes
                         .iter()
                         .map(|s| s.curve(&f))
-                        .collect::<Option<Vec<_>>>()?;
+                        .collect::<Sample<Vec<_>>>()?;
                     guarded(|| {
                         let path = CurvePath2::try_new(curves)?;
                         CurveRegion2::try_from_boundary_paths(&[path], FillRule::NonZero)
@@ -1589,7 +1834,7 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
         "regions",
         "boolean union",
         "boundary segments per operand",
-        "Regularized union of two prebuilt regions: an n-segment loop and the same loop rotated by half a step, whose boundaries cross 2n times.",
+        "Regularized union of two prebuilt regions: an n-segment loop and a second loop built from independently rounded vertices at a half-step phase.",
     );
     for kind in LOOP_KINDS {
         atlas.sweep(
@@ -1597,11 +1842,9 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
             segments,
             |n, _| pair(kind, n as usize),
             |(a, b)| {
-                region_shaped(
-                    a.as_ref()
-                        .zip(b.as_ref())
-                        .and_then(|(a, b)| guarded(|| a.boolean_region(b, BooleanOp::Union))),
-                )
+                region_shaped(guarded(|| -> Sample<_> {
+                    Ok(prebuilt(a)?.boolean_region(prebuilt(b)?, BooleanOp::Union)?)
+                }))
             },
         );
     }
@@ -1617,11 +1860,9 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
             )
         },
         |(a, b)| {
-            region_shaped(
-                a.as_ref()
-                    .zip(b.as_ref())
-                    .and_then(|(a, b)| guarded(|| a.boolean_region(b, BooleanOp::Union))),
-            )
+            region_shaped(guarded(|| -> Sample<_> {
+                Ok(prebuilt(a)?.boolean_region(prebuilt(b)?, BooleanOp::Union)?)
+            }))
         },
     );
     atlas.grid(
@@ -1636,11 +1877,9 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
             )
         },
         |(a, b)| {
-            region_shaped(
-                a.as_ref()
-                    .zip(b.as_ref())
-                    .and_then(|(a, b)| guarded(|| a.boolean_region(b, BooleanOp::Union))),
-            )
+            region_shaped(guarded(|| -> Sample<_> {
+                Ok(prebuilt(a)?.boolean_region(prebuilt(b)?, BooleanOp::Union)?)
+            }))
         },
     );
 
@@ -1656,13 +1895,11 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
             segments,
             |n, _| pair(kind, n as usize),
             |(a, b)| {
-                let results = a
-                    .as_ref()
-                    .zip(b.as_ref())
-                    .and_then(|(a, b)| guarded(|| a.boolean_regions(b)));
+                let results =
+                    guarded(|| -> Sample<_> { Ok(prebuilt(a)?.boolean_regions(prebuilt(b)?)?) });
                 // `nodes`: boundary fragments of the largest of the four regions.
                 Shaped::new(results, |r| {
-                    r.as_ref().map(|r| perf_atlas::Shape {
+                    r.as_ref().ok().map(|r| perf_atlas::Shape {
                         nodes: [r.union(), r.intersection(), r.difference(), r.xor()]
                             .iter()
                             .map(|region| {
@@ -1685,7 +1922,7 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
         "regions",
         "classify_point",
         "boundary segments",
-        "Classify a random point against a prebuilt n-segment region (warm: query indexes are reused).",
+        "Classify a random point against a prebuilt n-segment region.",
     );
     for kind in LOOP_KINDS {
         atlas.sweep(
@@ -1697,7 +1934,7 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
                 let point = Point2::new(real(&int(rng.range(-r, r))), real(&int(rng.range(-r, r))));
                 (region, CurvePoint2::from(point))
             },
-            |(region, point)| region.as_ref()?.classify_point(point).ok().map(|_| ()),
+            |(region, point)| prebuilt(region).and_then(|r| Ok(r.classify_point(point)?)),
         );
     }
 
@@ -1705,7 +1942,7 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
         "regions",
         "straight skeleton",
         "polygon edges",
-        "Staged exact straight skeleton of a line contour (cold). Vertex trajectories and global contact events of an orthogonal comb (many reflex vertices), and the full skeleton of the comb and of a rounded regular polygon. A blocked stage is an error: on this revision the comb's global contact events block on an undecided predicate, its full skeleton with InvalidSplitTopology, and near-regular polygons (n ≥ 16) with UncertainWavefrontRelation.",
+        "Staged exact straight skeleton of a line contour (cold). Vertex trajectories and global contact events of an orthogonal comb (many reflex vertices), and the full skeleton of the comb and of a rounded regular polygon. The report retains a stage error or the blocker from an incomplete skeleton.",
     );
     let comb = |teeth: i64| -> Vec<P> {
         let width = 4 * teeth + 2;
@@ -1725,19 +1962,24 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
         points.push(pt(0, height));
         points
     };
-    fn contour(points: &[P]) -> Option<Contour2> {
+    /// Close the ordered polygon using validated straight segments for the skeleton stages.
+    fn contour(points: &[P]) -> Sample<Contour2> {
         let f = Embed::identity().frame();
         let n = points.len();
         let segments = (0..n)
             .map(|i| Shape::Line(points[i].clone(), points[(i + 1) % n].clone()).segment(&f))
-            .collect::<Option<Vec<_>>>()?;
-        Contour2::try_new(segments).ok()
+            .collect::<Sample<Vec<_>>>()?;
+        Ok(Contour2::try_new(segments)?)
     }
     let full = |points: &Vec<P>| {
         counted(contour(points).and_then(|contour| {
-            guarded(|| contour.straight_skeleton())
-                .filter(|r| r.skeleton().is_some())
-                .map(|r| r.event_count())
+            guarded(|| contour.straight_skeleton()).and_then(|r| {
+                if let Some(blocker) = r.blocker() {
+                    Err(format!("straight skeleton blocked: {blocker:?}").into())
+                } else {
+                    Ok(r.event_count())
+                }
+            })
         }))
     };
     let edges = powers_of_two(3, 9);
@@ -1778,7 +2020,7 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
         "regions",
         "marching_squares",
         "grid samples per axis",
-        "Exact marching-squares region from an n×n grid of a disk field (prebuilt samples): integer samples, and rational samples on a 1/3-scaled grid.",
+        "Piecewise-linear marching-squares region from n×n samples of x²+y²−r² (prebuilt samples): integer samples, and rational samples on a 1/3-scaled grid.",
     );
     for (kind, scale) in [
         ("disk, integer samples", int(1)),
@@ -1788,7 +2030,7 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
             kind,
             &powers_of_two(2, 9),
             |n, _| {
-                // Odd integers symmetric about 0; the disk of radius n-1 keeps
+                // Odd integers symmetric about 0; the disk of radius n-2 keeps
                 // every boundary sample (|coordinate| = n-1, corner farther) outside.
                 let n = n as i64;
                 let at = |i: i64| &int(2 * i - (n - 1)) * &scale;
@@ -1804,12 +2046,15 @@ fn regions(atlas: &mut Atlas, segments: &[f64]) {
                 (axis.clone(), axis, values)
             },
             |(x, y, values)| {
-                region_shaped(marching_squares(&MarchingSquaresGrid { x, y, values }).ok())
+                region_shaped(
+                    marching_squares(&MarchingSquaresGrid { x, y, values }).map_err(Into::into),
+                )
             },
         );
     }
 }
 
+/// Vary the positive interior or alternating weights of curves with fixed controls.
 fn weights(atlas: &mut Atlas) {
     let exponents: Vec<f64> = (-32..=32).step_by(4).map(f64::from).collect();
     let weighted = |kind: &str, k: i32| -> Shape {
@@ -1832,13 +2077,14 @@ fn weights(atlas: &mut Atlas) {
             ),
         }
     };
+    /// Positive weight patterns for conic, cubic and spline inputs.
     const WEIGHT_KINDS: [&str; 3] = [
         "conic (1, w, 1)",
         "rational cubic (1, w, w, 1)",
         "NURBS (alternating 1, w)",
     ];
     let make = |kind: &str, k: i32, rng: &mut Rng| {
-        let curve = weighted(kind, k).curve(&Embed::identity().frame()).unwrap();
+        let curve = weighted(kind, k).curve(&Embed::identity().frame());
         (curve, unit_parameter(rng))
     };
 
@@ -1846,14 +2092,14 @@ fn weights(atlas: &mut Atlas) {
         "rational weights",
         "point_at by weight",
         "weight exponent k (w = 2^k)",
-        "Evaluate a prebuilt rational curve (warm) whose interior weights are 2^k, approximated to f64; w → 0 hugs the chord, w → ∞ the control polygon.",
+        "Evaluate a prebuilt rational curve with a weight pattern selected by the series and w = 2^k; probe the resulting point in binary64.",
     );
     for kind in WEIGHT_KINDS {
         atlas.sweep(
             kind,
             &exponents,
             |k, rng| make(kind, k as i32, rng),
-            |(curve, t)| point_shaped(curve.point_at(&parameter(t)).ok()),
+            |(curve, t)| point_shaped(prebuilt(curve).and_then(|c| Ok(c.point_at(&parameter(t))?))),
         );
     }
 
@@ -1870,8 +2116,11 @@ fn weights(atlas: &mut Atlas) {
             |k, _| weighted(kind, k as i32),
             |shape| {
                 let curve = shape.curve(&Embed::identity().frame())?;
-                let b = curve.bounds().ok()?;
-                Some(b.min_y().to_f64_lossy()? + b.max_y().to_f64_lossy()?)
+                let b = curve.bounds()?;
+                Ok::<_, Box<dyn std::error::Error>>([
+                    approximate(b.min_y())?,
+                    approximate(b.max_y())?,
+                ])
             },
         );
     }
@@ -1896,7 +2145,7 @@ fn weights(atlas: &mut Atlas) {
         "rational weights",
         "point_locations by weight",
         "weight exponent k (w = 2^k)",
-        "Locate an on-curve point of a prebuilt rational curve with interior weights 2^k (warm). An empty answer is an error.",
+        "Locate an on-curve point of a prebuilt rational curve with interior weights 2^k. An empty answer is an error.",
     );
     for kind in WEIGHT_KINDS {
         atlas.sweep(
@@ -1904,14 +2153,19 @@ fn weights(atlas: &mut Atlas) {
             &exponents,
             |k, rng| {
                 let (curve, t) = make(kind, k as i32, rng);
-                let point = on_curve(&curve, &t).unwrap();
-                (curve, point)
+                let curve = curve?;
+                let point = on_curve(&curve, &t)?;
+                Ok((curve, point))
             },
-            |(curve, point)| locations(curve, point).filter(|&count| count > 0),
+            |input| {
+                let (curve, point) = prebuilt(input)?;
+                locations(curve, point, true)
+            },
         );
     }
 }
 
+/// Measure exact knot insertion, degree elevation, interpolation and native span extraction.
 fn splines(atlas: &mut Atlas, degrees: &[f64]) {
     atlas.operation(
         "splines",
@@ -1935,13 +2189,16 @@ fn splines(atlas: &mut Atlas, degrees: &[f64]) {
             },
             |(shape, embed, knot)| {
                 spline_shaped(match shape.geometry(&embed.frame()) {
-                    Some(CurveGeometry2::Nurbs(n)) => {
-                        n.insert_knot(real(knot)).ok().map(Spline::Nurbs)
-                    }
-                    Some(CurveGeometry2::PolynomialBSpline(s)) => {
-                        s.insert_knot(real(knot)).ok().map(Spline::Polynomial)
-                    }
-                    _ => None,
+                    Ok(CurveGeometry2::Nurbs(n)) => n
+                        .insert_knot(real(knot))
+                        .map_err(Into::into)
+                        .map(Spline::Nurbs),
+                    Ok(CurveGeometry2::PolynomialBSpline(s)) => s
+                        .insert_knot(real(knot))
+                        .map_err(Into::into)
+                        .map(Spline::Polynomial),
+                    Err(error) => Err(error),
+                    Ok(_) => Err("expected a spline".into()),
                 })
             },
         );
@@ -1972,7 +2229,7 @@ fn splines(atlas: &mut Atlas, degrees: &[f64]) {
                 spline_shaped(
                     shape
                         .nurbs(&embed.frame())
-                        .and_then(|nurbs| nurbs.elevated_to_degree(d + 1).ok())
+                        .and_then(|nurbs| Ok(nurbs.elevated_to_degree(d + 1)?))
                         .map(Spline::Nurbs),
                 )
             },
@@ -2025,13 +2282,14 @@ fn splines(atlas: &mut Atlas, degrees: &[f64]) {
                 counted(
                     shape
                         .curve(&embed.frame())
-                        .and_then(|curve| curve.native_bezier_fragments().ok().map(|f| f.len())),
+                        .and_then(|curve| Ok(curve.native_bezier_fragments()?.len())),
                 )
             },
         );
     }
 }
 
+/// Count vertices produced by certified polynomial flattening and finite display projections.
 fn projection(atlas: &mut Atlas) {
     let tolerances: Vec<f64> = (0..=40).step_by(2).map(f64::from).collect();
     atlas.operation(
@@ -2047,7 +2305,7 @@ fn projection(atlas: &mut Atlas) {
             |k, rng| (pow2(-(k as i32)), Embed::rational(16, rng)),
             |(tolerance, embed)| {
                 counted((|| {
-                    let options = BezierFlatteningOptions::try_new(real(tolerance), 64).ok()?;
+                    let options = BezierFlatteningOptions::try_new(real(tolerance), 64)?;
                     let f = embed.frame();
                     if kind.starts_with("quadratic") {
                         QuadraticBezier2::new(
@@ -2056,15 +2314,15 @@ fn projection(atlas: &mut Atlas) {
                             f.point(&pt(2, 4)),
                         )
                         .flatten_certified(&options)
-                        .ok()
+                        .map_err(Into::into)
                         .map(|p| p.points().len())
                     } else {
                         let Shape::Cubic([a, b, c, d]) = s_cubic() else {
-                            return None;
+                            return Err("expected a cubic".into());
                         };
                         CubicBezier2::new(f.point(&a), f.point(&b), f.point(&c), f.point(&d))
                             .flatten_certified(&options)
-                            .ok()
+                            .map_err(Into::into)
                             .map(|p| p.points().len())
                     }
                 })())
@@ -2086,10 +2344,10 @@ fn projection(atlas: &mut Atlas) {
             |k, rng| (2f64.powi(-(k as i32)), Embed::rational(16, rng)),
             |(tolerance, embed)| {
                 counted((|| {
-                    let options = FiniteProjectionOptions::try_new(*tolerance).ok()?;
+                    let options = FiniteProjectionOptions::try_new(*tolerance)?;
                     let path = path_from(std::slice::from_ref(&shape), &embed.frame())?;
                     path.project_to_finite_polyline(&options)
-                        .ok()
+                        .map_err(Into::into)
                         .map(|p| p.points().len())
                 })())
             },
@@ -2097,198 +2355,117 @@ fn projection(atlas: &mut Atlas) {
     }
 }
 
-#[cfg(feature = "svg")]
-fn svg(atlas: &mut Atlas, segments: &[f64]) {
-    use hypercurve::{
-        SvgOptions, export_svg_document_with_options, import_svg_document, parse_svg_path_data,
-    };
-    use std::fmt::Write as _;
+/// Acceptance witnesses for the geometry and evidence published by atlas callbacks.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use perf_atlas::Outcome;
 
-    /// Path data of n commands of one kind along a zigzag, with coordinates
-    /// of `digits` significant decimal digits when nonzero.
-    fn path_data(kind: char, n: usize, digits: u32, rng: &mut Rng) -> String {
-        let mut number = |value: f64| -> String {
-            if digits == 0 {
-                format!("{value}")
-            } else {
-                let mantissa: String = (0..digits)
-                    .map(|_| char::from(b'0' + rng.below(10) as u8))
-                    .collect();
-                format!("{}.{mantissa}", value as i64)
+    /// Seed 1087 formerly chose the rational direction (4/5, 3/5).
+    #[test]
+    fn irrational_placement_has_two_irrational_rotation_entries() {
+        let placement = Embed::random(Num::Irrational, 8, &mut Rng::new(1087));
+        assert_eq!(&placement.c + &placement.s, int(1));
+        let frame = placement.frame();
+        assert!(frame.c.exact_rational_ref().is_none());
+        assert!(frame.s.exact_rational_ref().is_none());
+    }
+
+    /// A whole interval of parameters at one point contributes one intersection record.
+    #[test]
+    fn constant_curve_contact_is_visible_in_the_resource_shape() {
+        let constant = Shape::Quadratic([pt(0, 0), pt(0, 0), pt(0, 0)]);
+        let line = Shape::Line(pt(-1, 0), pt(1, 0));
+        for (a, b) in [(&constant, &line), (&line, &constant)] {
+            let report = intersect(a, b, &Embed::identity());
+            assert!(report.succeeded());
+            assert_eq!(report.shape().unwrap().nodes, 1);
+        }
+    }
+    /// A constant span has a whole-domain preimage, and cannot satisfy an isolated-contact recipe.
+    #[test]
+    fn fixture_mismatches_report_errors_and_whole_curve_locations_survive() {
+        let constant = Shape::Quadratic([pt(0, 0), pt(0, 0), pt(0, 0)]);
+        let curve = constant.curve(&Embed::identity().frame()).unwrap();
+        let point = Point2::from_values(0, 0).into();
+        assert!(matches!(
+            locations(&curve, &point, true).unwrap(),
+            CurvePointLocations2::EntireCurve
+        ));
+        assert!(locations(&curve, &point, false).is_err());
+        let contact = intersect(
+            &constant,
+            &Shape::Line(pt(-1, 0), pt(1, 0)),
+            &Embed::identity(),
+        );
+        assert!(expect_isolated(contact, 0).value.is_err());
+    }
+
+    /// On the right at distance 12, 1+12k changes sign between x=-6 and the inflection x=-4.
+    #[test]
+    fn offset_axis_matches_submitted_distances_and_includes_right_cusp() {
+        for r in offset_ratios() {
+            assert_eq!((r * 65_536.0).fract(), 0.0);
+            assert_eq!(exact_ratio(r), ratio((r * 65_536.0) as i64, 65_536));
+        }
+        let [a, b, c, d] = valley_cubic().map(|p| Embed::identity().frame().point(&p));
+        let parallel = CubicBezier2::new(a, b, c, d)
+            .parallel_right(12.into())
+            .unwrap();
+        assert_eq!(
+            parallel
+                .singularity_analysis(&CurveParameterRange2::unit())
+                .unwrap()
+                .parallel_cusps()
+                .len(),
+            1
+        );
+    }
+    /// A control at infinity still carries measurable homogeneous coordinates.
+    #[test]
+    fn nurbs_shape_includes_nonprojectable_homogeneous_controls() {
+        use hypercurve::{HomogeneousControl2, SplinePeriodicity2};
+        let curve = NurbsCurve2::from_homogeneous_controls(
+            2,
+            vec![
+                HomogeneousControl2::new(0.into(), 0.into(), 1.into()),
+                HomogeneousControl2::new(real(&pow2(200)), 0.into(), 0.into()),
+                HomogeneousControl2::new(2.into(), 0.into(), 1.into()),
+            ],
+            reals(&clamped(2, 1)),
+            SplinePeriodicity2::NonPeriodic,
+        )
+        .unwrap();
+        let shape = nurbs_shape(&curve).unwrap();
+        assert_eq!(shape.nodes, 3);
+        assert!(shape.bits >= 201);
+    }
+    /// Run the callback even on a WASI Preview 1 host that cannot start the worker.
+    #[test]
+    fn watchdog_reports_startup_and_runs_the_callback() {
+        let mut reached = false;
+        with_watchdog(|worker| {
+            if cfg!(all(
+                target_arch = "wasm32",
+                target_os = "wasi",
+                target_env = "p1",
+                not(target_feature = "atomics")
+            )) {
+                assert!(worker.is_err());
             }
-        };
-        let mut d = String::from("M0 0");
-        for i in 0..n {
-            let x = i as f64 + 1.0;
-            let y = if i % 2 == 0 { 1.0 } else { 0.0 };
-            let _ = match kind {
-                'L' => write!(d, " L{} {}", number(x), number(y)),
-                'Q' => write!(
-                    d,
-                    " Q{} {} {} {}",
-                    number(x - 0.5),
-                    number(2.0 * y - 0.5),
-                    number(x),
-                    number(y)
-                ),
-                'C' => write!(
-                    d,
-                    " C{} {} {} {} {} {}",
-                    number(x - 0.75),
-                    number(y + 1.0),
-                    number(x - 0.25),
-                    number(y - 1.0),
-                    number(x),
-                    number(y)
-                ),
-                _ => write!(d, " A1 1 0 0 1 {} {}", number(x), number(y)),
-            };
-        }
-        d
+            reached = true;
+        });
+        assert!(reached);
     }
 
-    /// A closed regular-polygon-based path of n commands of one kind. `A`
-    /// arcs have radius R (nearly co-circular with the vertex circle), `B`
-    /// arcs radius 2R; both have irrational centers after SVG's endpoint
-    /// parameterization.
-    fn closed_document(kind: char, n: usize) -> String {
-        let r = 1_000_000.0;
-        let vertex = |i: usize| {
-            let theta = 2.0 * PI * i as f64 / n as f64;
-            ((r * theta.cos()).round(), (r * theta.sin()).round())
-        };
-        let (x0, y0) = vertex(0);
-        let mut d = format!("M{x0} {y0}");
-        let h = 4.0 / 3.0 * (PI / n as f64 / 2.0).tan() * r;
-        for i in 1..=n {
-            let (x, y) = vertex(i % n);
-            let _ = match kind {
-                'L' => write!(d, " L{x} {y}"),
-                'C' => {
-                    let ta = 2.0 * PI * (i - 1) as f64 / n as f64;
-                    let tb = 2.0 * PI * i as f64 / n as f64;
-                    write!(
-                        d,
-                        " C{} {} {} {} {x} {y}",
-                        (r * ta.cos() - h * ta.sin()).round(),
-                        (r * ta.sin() + h * ta.cos()).round(),
-                        (r * tb.cos() + h * tb.sin()).round(),
-                        (r * tb.sin() - h * tb.cos()).round()
-                    )
-                }
-                'A' => write!(d, " A{r} {r} 0 0 1 {x} {y}"),
-                _ => write!(d, " A{} {} 0 0 1 {x} {y}", 2.0 * r, 2.0 * r),
-            };
-        }
-        d.push_str(" Z");
-        format!(r#"<svg xmlns="http://www.w3.org/2000/svg"><path d="{d}"/></svg>"#)
-    }
-
-    atlas.operation(
-        "svg",
-        "parse_svg_path_data by commands",
-        "path commands",
-        "Parse SVG path data of n commands into exact native subpaths (decimal coordinates become exact rationals).",
-    );
-    for (kind, command) in [
-        ("L (lines)", 'L'),
-        ("Q (quadratics)", 'Q'),
-        ("C (cubics)", 'C'),
-        ("A (arcs)", 'A'),
-    ] {
-        atlas.sweep(
-            kind,
-            segments,
-            |n, rng| path_data(command, n as usize, 0, rng),
-            |d| counted(parse_svg_path_data(d).ok().map(|s| s.len())),
-        );
-    }
-    atlas.fuzz(
-        "random commands and digits",
-        &powers_of_two(2, 8),
-        |n, rng| {
-            let command = ['L', 'Q', 'C', 'A'][rng.below(4) as usize];
-            let digits = rng.below(24) as u32;
-            path_data(command, n as usize, digits, rng)
-        },
-        |d| counted(parse_svg_path_data(d).ok().map(|s| s.len())),
-    );
-
-    atlas.operation(
-        "svg",
-        "parse_svg_path_data by digits",
-        "decimal digits per coordinate",
-        "Parse 16 path commands whose coordinates carry growing numbers of decimal fraction digits.",
-    );
-    for (kind, command) in [("L (lines)", 'L'), ("C (cubics)", 'C')] {
-        atlas.sweep(
-            kind,
-            &powers_of_two(0, 8),
-            |digits, rng| path_data(command, 16, digits as u32, rng),
-            |d| counted(parse_svg_path_data(d).ok().map(|s| s.len())),
-        );
-    }
-
-    const SVG_LOOPS: [(&str, char); 4] = [
-        ("polygon (L)", 'L'),
-        ("cubic loop (C)", 'C'),
-        ("arc polygon, radius 2R (A)", 'B'),
-        ("near-co-circular arcs, radius R (A)", 'A'),
-    ];
-    atlas.operation(
-        "svg",
-        "import_svg_document",
-        "path commands",
-        "Import a filled SVG document with one closed path of n commands, including exact arrangement into a CurveRegion2.",
-    );
-    for (kind, command) in SVG_LOOPS {
-        atlas.sweep(
-            kind,
-            segments,
-            |n, _| closed_document(command, n as usize),
-            |doc| {
-                let geometry = guarded(|| import_svg_document(doc));
-                Shaped::new(geometry, |g| {
-                    g.as_ref().map(|g| perf_atlas::Shape {
-                        nodes: g
-                            .region()
-                            .boundary_loops()
-                            .iter()
-                            .map(|l| l.len() as u64)
-                            .sum(),
-                        ..perf_atlas::Shape::default()
-                    })
-                })
-            },
-        );
-    }
-
-    atlas.operation(
-        "svg",
-        "export_svg_document",
-        "path commands",
-        "Export a prebuilt imported region (exact data-hypercurve-path plus finite display path) to an SVG document. The display tolerance is 100 units (1e-4 of the 1e6 radius): the default absolute 0.1 needs about 7000 segments per curved loop and fails with SizeOverflow on the 4096-segment cap.",
-    );
-    // Arc documents above 64 commands take seconds to import (untimed setup).
-    let arc_segments = powers_of_two(2, 6);
-    for (kind, command) in SVG_LOOPS {
-        atlas.sweep(
-            kind,
-            if matches!(command, 'A' | 'B') {
-                &arc_segments
-            } else {
-                segments
-            },
-            |n, _| import_svg_document(&closed_document(command, n as usize)).ok(),
-            |geometry| {
-                let options = SvgOptions {
-                    curve_tolerance: 100.0,
-                    ..SvgOptions::default()
-                };
-                export_svg_document_with_options(geometry.as_ref()?, options)
-                    .ok()
-                    .map(|s| s.len())
-            },
-        );
+    /// A guarded kernel failure keeps its typed source through atlas reporting.
+    #[test]
+    fn guard_preserves_the_geometry_error() {
+        let error =
+            guarded(|| Err::<(), _>(hypercurve::CurveError::InvalidBezierRange)).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<hypercurve::CurveError>(),
+            Some(hypercurve::CurveError::InvalidBezierRange)
+        ));
     }
 }

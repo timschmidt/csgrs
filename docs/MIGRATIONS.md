@@ -1,5 +1,22 @@
 # Migrations
 
+## Hypercurve span endpoints and performance atlas results (2026-11-30)
+
+Promoted spans and parameter components retain the authored values at local
+zero and one, including descending charts and independently supplied radical
+knots. Endpoint queries and affine transport can reuse those expressions.
+Affine restriction and same-chart preimage intersection reuse surviving local
+cuts. A newly introduced clipping bound can still require an inverse affine
+map and certified ordering decisions.
+
+Regenerate Hypercurve atlas reports before comparing seeded placements or
+offset distances. The irrational series now guarantees irrational sine and
+cosine. Offset ratios record the actual dyadic inputs and refer to the radius
+at the vertex. Intersection resource counts include collapsed-image parameter
+components. Fixed-contact and point-location recipes report a fixture error
+when the geometry disagrees with the expected answer. On threadless hosts,
+guarded recipes report the unavailable cancellation worker.
+
 ## Hyperinterval membership and atlas reports (2026-11-30)
 
 `RealBall::classify_point` checks both source cancellation flags around

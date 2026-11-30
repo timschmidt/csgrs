@@ -562,7 +562,10 @@ impl Curve2 {
                     .iter()
                     .map(|span| FilletSourceChart2 {
                         curve: Cow::Owned(Curve2::from_retained_fragment(span.fragment.clone())),
-                        source_map: Some((span.source_scale.clone(), span.source_offset.clone())),
+                        source_map: Some({
+                            let (scale, offset) = span.source_affine();
+                            (scale, offset.clone())
+                        }),
                         circular_domain: OnceLock::new(),
                     })
                     .collect());

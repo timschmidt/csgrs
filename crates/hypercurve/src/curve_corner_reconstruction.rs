@@ -79,10 +79,11 @@ impl CornerSourceFragments2 {
             } else {
                 let mut selected = None;
                 for (index, span) in spans.iter().enumerate() {
+                    let (scale, offset) = span.source_affine();
                     let local = local_parameter(
                         &cut.parameter,
-                        &span.source_scale,
-                        &span.source_offset,
+                        &scale,
+                        offset,
                         operation,
                         curve.family(),
                         policy,
@@ -122,10 +123,11 @@ impl CornerSourceFragments2 {
                 })?
             };
             let span = &spans[cut_index];
+            let (scale, offset) = span.source_affine();
             cut.parameter = local_parameter(
                 &cut.parameter,
-                &span.source_scale,
-                &span.source_offset,
+                &scale,
+                offset,
                 operation,
                 curve.family(),
                 policy,

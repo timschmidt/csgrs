@@ -29,13 +29,16 @@ impl PartialEq for CurveSourceRange2 {
 /// complete authored source chart. A selected endpoint does not redefine it.
 #[derive(Clone, Debug)]
 pub(crate) struct CurveSourceSpan2 {
+    /// The surviving support and its possibly restricted local domain.
     pub(crate) fragment: BezierSplitFragment2,
-    pub(crate) source_scale: Real,
-    pub(crate) source_offset: Real,
+    /// Authored images of local zero and one, including independent knot expressions.
+    source_chart: CurveSpanRange2,
+    /// Exact provenance of a promoted materialized span, when available.
     native_lineage: Option<CurveParameterLineage2>,
 }
 
 impl CurveSourceSpan2 {
+    /// Rebuild the curve with native lineage or its retained fragment evidence.
     pub(crate) fn curve(&self) -> Curve2 {
         match (&self.fragment, &self.native_lineage) {
             (BezierSplitFragment2::Materialized { curve, .. }, Some(lineage)) => {
@@ -138,8 +141,15 @@ impl CurveSourceSpan2 {
         decided(result, family)
     }
 
+    /// Keep both authored endpoint expressions when publishing a span location.
     pub(crate) fn chart(&self) -> CurveSpanRange2 {
-        CurveSpanRange2::from_affine_chart(&self.source_scale, &self.source_offset)
+        self.source_chart.clone()
+    }
+
+    /// Derive coefficients for consumers that apply the local-to-authored affine map.
+    pub(crate) fn source_affine(&self) -> (Real, &Real) {
+        let (start, end) = self.source_chart.endpoints();
+        (end - start, start)
     }
 }
 
@@ -331,8 +341,7 @@ impl Curve2 {
         if let Some(branch) = self.polynomial_branch() {
             return Ok(std::borrow::Cow::Owned(vec![CurveSourceSpan2 {
                 fragment: BezierSplitFragment2::Polynomial(Box::new(branch.clone())),
-                source_scale: Real::one(),
-                source_offset: Real::zero(),
+                source_chart: CurveSpanRange2::from_endpoints(Real::zero(), Real::one()),
                 native_lineage: None,
             }]));
         }
@@ -342,26 +351,21 @@ impl Curve2 {
         if let Some(fragment) = self.retained_fragment() {
             return Ok(std::borrow::Cow::Owned(vec![CurveSourceSpan2 {
                 fragment: fragment.clone(),
-                source_scale: Real::one(),
-                source_offset: Real::zero(),
+                source_chart: CurveSpanRange2::from_endpoints(Real::zero(), Real::one()),
                 native_lineage: None,
             }]));
         }
         Ok(std::borrow::Cow::Owned(
             self.native_bezier_fragments_for_operation(policy, operation)?
                 .iter()
-                .map(|span| {
-                    let (start, end) = span.parameter_range();
-                    CurveSourceSpan2 {
-                        fragment: BezierSplitFragment2::Materialized {
-                            start: BezierParameter2::Exact(Real::zero()),
-                            end: BezierParameter2::Exact(Real::one()),
-                            curve: span.native_curve().clone(),
-                        },
-                        source_scale: end - start,
-                        source_offset: start.clone(),
-                        native_lineage: Some(span.lineage.clone()),
-                    }
+                .map(|span| CurveSourceSpan2 {
+                    fragment: BezierSplitFragment2::Materialized {
+                        start: BezierParameter2::Exact(Real::zero()),
+                        end: BezierParameter2::Exact(Real::one()),
+                        curve: span.native_curve().clone(),
+                    },
+                    source_chart: span.span_range.clone(),
+                    native_lineage: Some(span.lineage.clone()),
                 })
                 .collect(),
         ))
@@ -773,7 +777,6 @@ impl CurveSourceRange2 {
             let cuts_start =
                 compare(self.range.start(), &chart_start_parameter, family, policy)?.is_gt();
             let cuts_end = compare(self.range.end(), &chart_end_parameter, family, policy)?.is_lt();
-            let width = chart_end - chart_start;
             let mut span = if !cuts_start && !cuts_end {
                 CurveSourceSpan2 {
                     fragment: BezierSplitFragment2::Materialized {
@@ -781,12 +784,11 @@ impl CurveSourceRange2 {
                         end: BezierParameter2::Exact(Real::one()),
                         curve: native.native_curve().clone(),
                     },
-                    source_scale: width.clone(),
-                    source_offset: chart_start.clone(),
+                    source_chart: native.span_range.clone(),
                     native_lineage: Some(native.lineage.clone()),
                 }
             } else {
-                let inverse = (Real::one() / &width)
+                let inverse = (Real::one() / (chart_end - chart_start))
                     .map_err(|cause| subdivision_error(family, cause.into()))?;
                 let local = |parameter: &CurveParameter2| {
                     decided(
@@ -816,15 +818,13 @@ impl CurveSourceRange2 {
                             policy,
                         )
                         .map_err(|cause| subdivision_error(family, cause))?,
-                    source_scale: width.clone(),
-                    source_offset: chart_start.clone(),
+                    source_chart: native.span_range.clone(),
                     native_lineage: None,
                 }
             };
             if self.reversed {
                 if matches!(span.fragment, BezierSplitFragment2::Materialized { .. }) {
-                    span.source_scale = -span.source_scale;
-                    span.source_offset = chart_end.clone();
+                    std::mem::swap(&mut span.source_chart.start, &mut span.source_chart.end);
                     span.native_lineage = span.native_lineage.map(|lineage| lineage.reversed());
                 }
                 span.fragment = span
@@ -1241,7 +1241,8 @@ mod tests {
                             source.family(),
                         )
                         .unwrap();
-                        let authored = &span.source_scale * &local + &span.source_offset;
+                        let (scale, offset) = span.source_affine();
+                        let authored = scale * &local + offset;
                         let actual = curve
                             .point_at_with_policy(&local.into(), &policy)
                             .unwrap()

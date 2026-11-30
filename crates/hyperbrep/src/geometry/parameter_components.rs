@@ -6,8 +6,8 @@ impl Curve3 {
     ///
     /// Native NURBS, retained planar/tensor sources and their affine images accept component
     /// parameters without losing one-sided knot identity. The current source
-    /// chart and parameter membership are checked; the result is recomputed,
-    /// rather than trusted as incidence with an earlier query point. Ordinary
+    /// chart and parameter membership are checked before evaluating the current
+    /// geometry. Other carrier families return a typed unsupported evaluation. Ordinary
     /// [`Self::point_at`] retains its ambiguous-knot behavior.
     pub fn point_at_component(
         &self,
@@ -73,6 +73,8 @@ impl Curve3 {
     }
 }
 
+/// Pull the spatial parameter and its component back into the active planar domain,
+/// then evaluate the selected source germ for planar or tensor lifting.
 fn source_component_point(
     source: &Curve2,
     scale: &Real,
@@ -109,6 +111,8 @@ impl CurveParameterLocation {
     }
 }
 
+/// Transport and clip ordered planar components to the spatial domain. Negative
+/// scale reverses their order. Return the empty locus when no component survives.
 pub(super) fn spatial_components(
     components: &[hypercurve::CurveLocationComponent2],
     scale: &Real,
@@ -140,6 +144,8 @@ pub(super) fn spatial_components(
     })
 }
 
+/// A proved member settles an existential query. Otherwise return the first
+/// unresolved error, or false when every candidate was ruled out.
 fn any_proved(candidates: impl IntoIterator<Item = GeometryResult<bool>>) -> GeometryResult<bool> {
     let mut unresolved = None;
     for candidate in candidates {

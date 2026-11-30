@@ -1,15 +1,20 @@
+//! Native spatial NURBS preimages, chart validation, budgets and archive replay.
+
 use hyperbrep::{
     ArchiveLimits, Curve3, CurveParameterLocation, GeometricPoint3, GeometryError, Matrix4,
     ModelBuilder, OperationContext, Parameter, Point3, RawModel, Real, WorkBudget,
 };
 use hypercurve::{CurveLocationComponent2, CurveParameterRange2, CurveParameterSet2};
 use std::cmp::Ordering;
+/// Construct an exact rational fixture coordinate.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Embed an exact abscissa on the spatial x axis.
 fn point(x: Real) -> Point3 {
     Point3::new(x, 0.into(), 0.into())
 }
+/// Build three linear knot spans, beginning with a constant span at the given offset.
 fn source(offset: i64) -> Curve3 {
     Curve3::nurbs(
         1,
@@ -21,6 +26,7 @@ fn source(offset: i64) -> Curve3 {
     )
     .unwrap()
 }
+/// Evaluate an independent polynomial at its selected zero without materializing coordinates.
 fn selected_zero() -> GeometricPoint3 {
     let selector = Curve3::rational_bezier(
         [-5, -7, -9, -11, -13, 145].map(|n| point(q(n, 5))).to_vec(),
@@ -36,6 +42,7 @@ fn selected_zero() -> GeometricPoint3 {
     assert!(query.try_coordinates().is_none());
     query
 }
+/// Check the complete mixed preimage, knot visits and evaluation of a selected interior parameter.
 fn assert_locus(curve: &Curve3, query: &GeometricPoint3) {
     let locus = curve.parameters_of(query).unwrap();
     let CurveParameterLocation::Components(components) = &locus else {
@@ -107,6 +114,7 @@ fn assert_locus(curve: &Curve3, query: &GeometricPoint3) {
             .unwrap()
     );
 }
+/// Compare the inverse query to the explicit piecewise-linear abscissa on all three spans.
 #[test]
 fn native_mixed_inverse_keeps_all_spans_and_selected_parameters() {
     let curve = source(0);
@@ -146,6 +154,7 @@ fn native_mixed_inverse_keeps_all_spans_and_selected_parameters() {
         CurveParameterLocation::None
     ));
 }
+/// Reject invalid chart metadata and evaluate changed controls on a still-valid chart.
 #[test]
 fn native_components_validate_charts_and_recompute_changed_geometry() {
     let curve = source(0);
@@ -189,6 +198,7 @@ fn native_components_validate_charts_and_recompute_changed_geometry() {
     );
     assert_eq!(invalid.unwrap_err(), GeometryError::InvalidKnotMultiplicity);
 }
+/// Exercise reversal, restriction and affine images, then decode and validate in the same process.
 #[test]
 fn native_components_feed_reversal_restriction_affine_and_cold_replay() {
     let curve = source(0);
@@ -233,6 +243,7 @@ fn native_components_feed_reversal_restriction_affine_and_cold_replay() {
         replay.vertices().next().unwrap().point(),
     );
 }
+/// Allow zero-cost proofs, check any exhaustion receipt, and retry under a larger budget.
 #[test]
 fn native_component_queries_share_actual_solver_budget_and_retry() {
     let curve = source(0);
@@ -263,6 +274,7 @@ fn native_component_queries_share_actual_solver_budget_and_retry() {
     assert!(!hypersolve::work_budget::is_active());
 }
 
+/// Positive weights leave a constant span and the two zero endpoints of the adjacent span.
 #[test]
 fn rational_quadratic_constant_span_retains_its_endpoint_visits() {
     // Local numerator on the second span is 10s(1-s); all weights
@@ -312,6 +324,7 @@ fn rational_quadratic_constant_span_retains_its_endpoint_visits() {
     }
 }
 
+/// Retain the isolated root of a quintic alongside the full constant span.
 #[test]
 fn mixed_native_inverse_retains_an_isolated_quintic_parameter() {
     // f(s)=s^5+s-1 has exactly one unit root alpha, since f'>0.
@@ -400,6 +413,7 @@ fn mixed_native_inverse_retains_an_isolated_quintic_parameter() {
     }
 }
 
+/// Verify original NURBS knots and the selected global parameter after native archive validation.
 #[test]
 fn component_point_retains_original_native_source_and_global_parameter_after_replay() {
     let curve = source(0);

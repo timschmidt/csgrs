@@ -137,8 +137,11 @@
     {
       "path": "crates/hypercurve/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "406dcdcb79b2a2b27e336120a43e6bea32c2dbf0bd0ac81334fcd026ece286ad"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "406dcdcb79b2a2b27e336120a43e6bea32c2dbf0bd0ac81334fcd026ece286ad",
+      "review_base_revision": "0476e5938",
+      "reviewed_sha256": "2b9b83ae0cd7c2b5f0d45e48217068043791b8c84e6796da9139d9154e969951",
+      "generated_scope": "Reviewed all authored declarations, geometry recipes, axis generators, guards, output readers and optional SVG callbacks. Native and WASI regression targets exercise irrational rotations, collapsed and entire-curve preimages, fixture mismatches, right-normal cusps, dyadic axes, homogeneous controls signed SVG fractions, watchdog startup and typed kernel errors. The private example inventory found 145 documented items and seven derived methods without attached documentation."
     },
     {
       "path": "crates/hypercurve/src/interval_ranges/tests.rs",

@@ -33855,6 +33855,77 @@ completed, four reported scalar exhaustion, one reached the sampling ceiling
 and one was skipped. These development-profile runs verify report semantics.
 They establish no comparative performance claim.
 
+## Hypercurve atlas and exact span endpoint evidence (30 November 2026)
+
+Reviewed the entire Hypercurve atlas in `crates/hypercurve/examples/perf_atlas.rs`,
+its target in `crates/hypercurve/Cargo.toml`, and the extracted optional
+`crates/hypercurve/examples/perf_atlas/svg.rs`. Traced its exact inputs,
+prebuilt and measured stages, cancellation, shape readers, failure diagnostics,
+and finite display sinks. The integration register records 108 reviewed files
+out of the 115 changed by the earlier main integration.
+
+At `0476e5938`, seed 1087 produced the rational rotation (4/5, 3/5) in
+the eight-bit irrational series. Both new radicands are provably nonsquare.
+A constant quadratic intersecting a line reported zero output records even
+though the kernel returned a continuous component in parameter space. The
+maintained example tests both operand orders. Other regressions cover the
+whole-domain preimage, incorrect fixture membership and contact counts,
+the homogeneous coordinate at a zero-weight control, signed fractional SVG
+controls, typed errors, and the callback on a threadless watchdog host.
+The offset axis now publishes the exact dyadic supplied to the kernel. At
+distance 12 the right parallel of the cubic has one cusp. Its signed
+curvature gives opposite signs of 1 + 12k at x = −6 and x = −4.
+
+Reviewed the complete `crates/hypercurve/src/curve_point_components.rs`,
+`crates/hypercurve/tests/parameter_component_construction.rs`, and
+`crates/hypercurve/tests/parameter_component_transport.rs`. Traced their
+consumers in native span preparation, subdivision, corner solving and
+reconstruction. With independent knots √2 and √3, constructing a component
+and promoting a NURBS span each replaced the supplied end with
+√2 + (√3 − √2). Reversal and intersection also rebuilt a surviving local
+midpoint through an inverse chart. Four regression tests exposed the separate
+paths. They now exercise both orientations, open ends, singleton clipping,
+point lookup, self-intersection of the preimage, and subsequent evaluation.
+Prepared spans keep both authored endpoints and derive affine coefficients
+where consumers need them. The local selection travels with its ordered bound.
+A cusp semicircle cut's stored scalar belongs to the selected half-circle chart.
+
+Private Rustdoc JSON documented all 25 named items in the component module.
+The example and SVG module together had 145 documented named items and seven
+derived methods without individually attached docs. The standalone construction
+and transport test sources had one and three emitted items respectively.
+Harness-only test bodies were reviewed separately. The larger owning files
+retain their partial-review status.
+
+Downstream review covered all of
+`crates/hyperbrep/src/geometry/parameter_components.rs`,
+`crates/hyperbrep/tests/native_nurbs_components.rs` and
+`crates/hyperbrep/tests/spatial_parameter_components.rs`. The scalar
+membership query can succeed when an earlier candidate was unresolved.
+Without a proved member it propagates the first error. The spatial image
+tests cover separate one-sided UV values, native chart rejection, solver
+budgets, selected quintic parameters and replay. The native NURBS archive
+test decodes within its own process. A separate spatial test starts a fresh
+process. Private JSON documented all six emitted items in the owner and all
+six and five emitted items in the two standalone test sources.
+
+The focused native all-feature Hypercurve targets ran 55 tests covering
+the atlas, component construction and transport, and polynomial and rational
+point locations. A further 28 subdivision tests exercised restrictions,
+lineage, and downstream fillets and chamfers. HyperBRep passed all 12 native
+component tests with default and all features, including child-process replay.
+The no-default-feature Hypercurve atlas and two component targets ran
+17 tests. WASI Preview 1 with SVG ran 18. The quick native reports
+completed all 51 cusp and 36 near-miss queries. The WASI CLI returned 44
+unguarded construction timings and reported an unavailable watchdog on all
+33 guarded representation points. These reports check geometry and output
+semantics without establishing a comparative performance result.
+
+Workspace formatting, the ten scope tests, warning-denied targeted Clippy
+and warning-denied all-feature private library HTML passed. The complete
+metadata scan found 4,579 tracked paths including 2,989 Rust sources at
+this point. Full workflow checks remain waived for this session.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

@@ -1,3 +1,5 @@
+//! Affine restriction of exact point preimages and one-sided source evaluation.
+
 use hypercurve::{
     Curve2, CurveParameterRange2, CurveParameterSet2, CurvePointLocations2, LineSeg2, NurbsCurve2,
     Point2, RationalMap2,
@@ -5,9 +7,11 @@ use hypercurve::{
 use hyperreal::Real;
 use hypersolve::BivariatePolynomial;
 use std::cmp::Ordering;
+/// Form a rational coordinate with a nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Lift integer coefficients indexed first by x degree and then y degree.
 fn p(rows: Vec<Vec<i32>>) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.into_iter()
@@ -16,6 +20,7 @@ fn p(rows: Vec<Vec<i32>>) -> BivariatePolynomial {
     )
 }
 
+/// Clip an interval from a mixed preimage after reversing and scaling its source chart.
 #[test]
 fn mixed_components_transport_original_charts_and_exact_restrictions() {
     let source = Curve2::from(
@@ -81,6 +86,7 @@ fn mixed_components_transport_original_charts_and_exact_restrictions() {
     );
 }
 
+/// The excluded pole of a removable factor stays excluded after reversal and clipping.
 #[test]
 fn original_guard_punctures_survive_chart_reversal_and_boundary_clipping() {
     let source = Curve2::from(
@@ -122,6 +128,7 @@ fn original_guard_punctures_survive_chart_reversal_and_boundary_clipping() {
     );
 }
 
+/// Clipping at an isolated polynomial root preserves its exact order and membership.
 #[test]
 fn selected_clipping_endpoint_retains_its_original_root() {
     let source = Curve2::from(
@@ -170,6 +177,7 @@ fn selected_clipping_endpoint_retains_its_original_root() {
     assert!(!clipped.contains_parameter(&q(1, 2).into()).unwrap());
 }
 
+/// Two germs at a discontinuous knot yield distinct values in their respective charts.
 #[test]
 fn source_components_select_distinct_one_sided_values_and_reject_changed_charts() {
     let source = Curve2::from(
@@ -222,4 +230,60 @@ fn source_components_select_distinct_one_sided_values_and_reject_changed_charts(
     assert!(
         matches!(source.point_at(&Real::one().into()),Err(hypercurve::ExactCurveError::Blocked(cause)) if cause.reason()==hypercurve::UncertaintyReason::Boundary)
     );
+}
+
+/// A surviving interior cut keeps its local parameter even when its global chart has radical width.
+#[test]
+fn uncut_interior_endpoint_keeps_its_local_parameter_evidence() {
+    let midpoint = q(1, 2);
+    let source = hypercurve::CurveLocationComponent2::from_span_parameters(
+        0,
+        Real::from(2).sqrt().unwrap(),
+        Real::from(3).sqrt().unwrap(),
+        CurveParameterSet2::Range(
+            CurveParameterRange2::try_new(midpoint.clone().into(), Real::one().into()).unwrap(),
+        ),
+        [true, false],
+    )
+    .unwrap();
+    let domain =
+        CurveParameterRange2::try_new(Real::from(-4).into(), Real::from(4).into()).unwrap();
+    let reversed = source
+        .affine_image_restricted(&(-1).into(), &Real::zero(), &domain)
+        .unwrap()
+        .unwrap();
+    let CurveParameterSet2::Range(local) = reversed.local_parameters() else {
+        panic!("surviving range")
+    };
+    assert_eq!(local.end().scalar(), Some(&midpoint));
+    assert_eq!(reversed.endpoint_inclusion(), [false, true]);
+}
+
+/// Intersecting the midpoint preimage with itself preserves its certified local coordinate.
+#[test]
+fn common_point_preimage_retains_the_local_cut_on_a_radical_knot_span() {
+    let a = Real::from(2).sqrt().unwrap();
+    let b = Real::from(3).sqrt().unwrap();
+    let source = Curve2::from(
+        NurbsCurve2::try_new(
+            1,
+            vec![Point2::from_values(0, 0), Point2::from_values(2, 0)],
+            vec![Real::one(); 2],
+            vec![a.clone(), a, b.clone(), b],
+        )
+        .unwrap(),
+    );
+    let locus = source
+        .point_locations(&Point2::from_values(1, 0).into())
+        .unwrap();
+    let CurvePointLocations2::Locations(visits) = &locus else {
+        panic!("isolated visit")
+    };
+    assert_eq!(visits.len(), 1);
+    let CurvePointLocations2::Locations(common) =
+        source.intersect_point_locations(&locus, &locus).unwrap()
+    else {
+        panic!("isolated common visit")
+    };
+    assert_eq!(common, *visits);
 }

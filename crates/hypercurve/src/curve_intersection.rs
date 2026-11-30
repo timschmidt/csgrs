@@ -44,8 +44,11 @@ use crate::{
 /// span chart maps it into the authored curve parameter only when requested.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveLocation2 {
+    /// Index of the promoted span in the authored curve.
     span_index: usize,
+    /// Oriented chart retained by this source span.
     span_range: CurveSpanRange2,
+    /// Exact local parameter with its selection evidence.
     local_parameter: CurveParameter2,
 }
 
@@ -70,9 +73,13 @@ pub enum CurvePointLocations2 {
 /// one-sided source charts at a discontinuous knot remain distinct.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveLocationComponent2 {
+    /// Index of the promoted span in the authored curve.
     span_index: usize,
+    /// Oriented chart retained by this source span.
     span_range: CurveSpanRange2,
+    /// Local closure of the component in traversal order.
     parameters: CurveParameterSet2,
+    /// Membership of the first and last local bounds, respectively.
     endpoint_inclusion: [bool; 2],
 }
 
@@ -3152,6 +3159,7 @@ impl Curve2 {
 }
 
 impl CurveLocation2 {
+    /// Pair an established local parameter with its source chart.
     pub(crate) fn new(
         span_index: usize,
         span_range: CurveSpanRange2,
@@ -3205,6 +3213,13 @@ impl CurveLocation2 {
         let (start, end) = self.span_range.endpoints();
         if start == &Real::zero() && end == &Real::one() {
             return Ok(Classification::Decided(self.local_parameter.clone()));
+        }
+        if let Some(BezierParameter2::Exact(value)) = self.local_parameter.as_bezier_parameter()
+            && let Some(at_end) = value.zero_or_one()
+        {
+            return Ok(Classification::Decided(
+                if at_end { end } else { start }.clone().into(),
+            ));
         }
         self.local_parameter
             .affine_image_unbounded(&(end - start), start, policy)
