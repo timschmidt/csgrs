@@ -1,3 +1,5 @@
+//! Cooperative checks for spatial predicates, evidence construction and atomic batches.
+
 use std::{
     cmp::Ordering,
     sync::{
@@ -23,6 +25,7 @@ pub struct Limits {
 }
 
 impl Default for Limits {
+    /// Allow one million checkpoints, 100,000 elements per native batch and 128 evidence levels.
     fn default() -> Self {
         Self {
             max_steps: 1_000_000,
@@ -36,13 +39,18 @@ impl Default for Limits {
 ///
 /// A step counts a Hyperspatial checkpoint, not every scalar instruction.
 /// Hyperlimit currently owns its fixed certified-refinement precision limit.
-/// Cancellation is observed before/after native calls and never attached to
-/// retained Real values. Individual scalar calls have no new time/heap bound.
+/// Checkpoints observe cancellation between stages, including on both sides
+/// of a scalar comparison. A running scalar operation has its own resource
+/// behavior. Retained coordinates can be consumed with a fresh context.
 #[derive(Debug)]
 pub struct Context {
+    /// Policy forwarded to scalar order comparisons that establish local claims.
     policy: PredicatePolicy,
+    /// Independent caps for charged checkpoints, batch cardinality and receipt depth.
     limits: Limits,
+    /// Charged checkpoints across calls, including work spent before an operation failed.
     steps: u64,
+    /// Shared level-triggered signal polled at checkpoints before charging work.
     cancelled: Arc<AtomicBool>,
 }
 
@@ -73,6 +81,7 @@ impl Context {
         self.cancelled.clone()
     }
 
+    /// Observe cancellation, then charge one work unit if capacity remains. A refused checkpoint consumes zero units.
     pub(crate) fn checkpoint(&mut self) -> Result<()> {
         if self.cancelled.load(AtomicOrdering::Relaxed) {
             return Err(Error::Cancelled);
@@ -84,6 +93,7 @@ impl Context {
         Ok(())
     }
 
+    /// Charge checkpoints before and after comparing the exact operands. Append evidence only after both checks and a decided ordering.
     pub(crate) fn compare(
         &mut self,
         claim: &'static str,
@@ -112,6 +122,7 @@ impl Context {
         }
     }
 
+    /// Charge one checkpoint and admit a node one level deeper than its deepest parent. A root requires a depth allowance of at least one.
     pub(crate) fn receipt(
         &mut self,
         operation: &'static str,
@@ -127,6 +138,7 @@ impl Context {
         Ok(Receipt::build(operation, parents, decisions, input))
     }
 
+    /// Check admission and reserve space before visiting inputs in order. Return the complete vector only after the final checkpoint, including for an empty batch. Any error drops the provisional output.
     pub(crate) fn batch<I, O>(
         &mut self,
         inputs: &[I],

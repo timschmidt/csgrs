@@ -1,3 +1,5 @@
+//! Typed failures surfaced by exact coordinate construction and transformation.
+
 use hyperlimit::{Escalation, RefinementNeed};
 use hyperreal::Problem;
 
@@ -6,9 +8,15 @@ use hyperreal::Problem;
 #[non_exhaustive]
 pub enum Error {
     /// Input violates a stated domain precondition.
-    InvalidInput(&'static str),
+    InvalidInput(
+        /// Domain constraint violated by this input.
+        &'static str,
+    ),
     /// A native scalar operation failed.
-    Scalar(Problem),
+    Scalar(
+        /// Original Hyperreal failure, also exposed as the error source.
+        Problem,
+    ),
     /// A domain/branch decision could not be established under the policy.
     Unknown {
         /// The unresolved domain claim.
@@ -18,8 +26,11 @@ pub enum Error {
         /// Stage at which the predicate stopped.
         stage: Escalation,
     },
-    /// A named Hyperspatial resource limit was reached.
-    ResourceExhausted(&'static str),
+    /// A spatial resource limit was reached or the batch output could not be reserved.
+    ResourceExhausted(
+        /// Name of the exhausted limit or failed batch allocation.
+        &'static str,
+    ),
     /// Cooperative cancellation was requested.
     Cancelled,
     /// Coordinates and operation use different reference frames or epochs.
@@ -31,24 +42,33 @@ pub enum Error {
     /// Projected coordinates belong to another prepared projection.
     ProjectionMismatch,
     /// The projection has no finite value at this location.
-    ProjectionSingularity(&'static str),
+    ProjectionSingularity(
+        /// Projection condition that prevents a finite result.
+        &'static str,
+    ),
     /// The selected inverse has multiple solutions or needs a pole convention.
-    AmbiguousInverse(&'static str),
+    AmbiguousInverse(
+        /// Degenerate locus or missing selection convention.
+        &'static str,
+    ),
 }
 
 impl From<Problem> for Error {
+    /// Wrap a scalar failure while retaining its concrete cause.
     fn from(value: Problem) -> Self {
         Self::Scalar(value)
     }
 }
 
 impl std::fmt::Display for Error {
+    /// Display the variant and diagnostic fields using their debug representation.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")
     }
 }
 
 impl std::error::Error for Error {
+    /// Expose the underlying Hyperreal problem for scalar failures.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Scalar(problem) => Some(problem),

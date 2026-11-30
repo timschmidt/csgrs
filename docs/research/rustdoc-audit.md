@@ -32900,6 +32900,61 @@ file-list check passed. The downstream no-default-feature solid expression
 suite passed 11 tests with one ignored. Twenty files from the main
 integration still await whole-file review.
 
+## Hyperspatial atlas, local frames and coordinate evidence (29 November 2026)
+
+Reviewed all factories, measurements and result readers in
+`crates/hyperspatial/examples/perf_atlas.rs` against the geodetic inverse,
+local transforms, projection laws, UTM domain and shared resource runner.
+At base `79194307a`, an ENU batch returned only its length. The single-point
+grid, near-pole and chart-edge projections and mixed coordinate-bit samples
+discarded the result and diagnostic in a Boolean. The callbacks now retain
+the exact positions, defining frame or projection, source and receipt.
+The pole and coordinate-bit workloads prepare the reference model outside
+the measured operation. Single inverses return their native position directly.
+
+The coordinate-bit fixture previously allowed reduction to change the
+advertised fractional width. The regression checks positive proper fractions
+in lowest terms at nine widths from 1 to 1,024, preserving the denominator
+after integer translation. Dyadic inputs have denominator 2^b and general
+rational inputs have an odd (b+1)-bit denominator and a b-bit numerator.
+Independent squared-distance checks preserve the diagonal centre and rim
+cases at displacement 2^-128 m. Two other example tests verify the ENU basis,
+source identity, projection reentry, height, diagnostics and absence of a
+partial batch after a mismatched frame. The four tests run through
+`crates/hyperspatial/Cargo.toml` in the normal package test commands.
+
+In the native debug quick resource run with default seed 6840307140498817025,
+one binary64-angle ENU result retained 4,088 bytes, including 656 bytes still
+live after dropping it. Previously both figures were 656 bytes. Its three
+coordinate graphs now report 37 nodes, depth 6 and maximum rational width
+106 bits. The first near-pole spherical result retained 2,008 bytes with
+7 nodes, up from 360 bytes and no graph measurement. Across all 16 operations
+627 sweep and seeded sample points succeeded, 36 hit a time ceiling and 95
+were skipped. All 81 ENU grid cells returned successful resource records.
+These figures describe this host run under P36 and P37.
+
+Reviewed the complete authored files `crates/hyperspatial/src/context.rs`,
+`crates/hyperspatial/src/error.rs`, `crates/hyperspatial/src/evidence.rs`,
+`crates/hyperspatial/src/local.rs` and `crates/hyperspatial/src/units.rs`.
+The docs now identify the accepted checkpoints, batch publication boundary,
+meaning of cached receipt depth and certainty, source and anchor identity,
+and the axis-ratio, latitude and meridian conditions on reuse of inverse
+relations. Reviewed `crates/hyperspatial/tests/units.rs` and added a public
+empty-batch witness for admission, cancellation precedence and accounting
+at zero, one and two available checkpoints.
+
+Warnings-denied private HTML and private/hidden JSON built with default and
+all features. The atlas has docs on 45/45 emitted named items. The five
+library files have docs on 169/169 authored items in both builds. The other
+41 emitted methods come from standard derives. The units integration-test
+inventory includes the module and helper. The expanded harnesses include
+the five units tests and four example tests. Both feature configurations
+passed 70 focused tests across the library, example and ten integration
+targets, including projection oracles. All-target all-feature Clippy and
+workspace formatting passed. The broader unoptimized package run was stopped
+during the unrelated complex Jacobi corpus under the session waiver. Nineteen
+files from the main integration still await whole-file review.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

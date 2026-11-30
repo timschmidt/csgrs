@@ -17,11 +17,16 @@ pub enum LocalAxes {
     Ned,
 }
 
+/// Shared transformation from a terrestrial frame to one particular ENU or NED anchor.
 #[derive(Debug)]
 struct Definition {
+    /// ECEF position subtracted before rotating points into this anchor.
     origin: EcefPosition,
+    /// Order and sense of the basis stored in the rotation rows.
     axes: LocalAxes,
+    /// Rows of the local unit basis in ECEF coordinates. Its transpose maps free vectors back to ECEF.
     rotation: Matrix3,
+    /// Preparation evidence inherited by all coordinates in this anchor.
     receipt: Receipt,
 }
 
@@ -31,7 +36,10 @@ struct Definition {
 /// Convert through ECEF to move between them. At a pole, the origin's explicitly
 /// supplied longitude selects the local meridian; it is retained in the source.
 #[derive(Clone, Debug)]
-pub struct LocalFrame(Arc<Definition>);
+pub struct LocalFrame(
+    /// Immutable definition shared with coordinates produced in this frame.
+    Arc<Definition>,
+);
 
 impl LocalFrame {
     /// Prepares the surface-normal basis at a geodetic origin.
@@ -129,7 +137,8 @@ impl LocalFrame {
             source: None,
         })
     }
-    /// Translates from the anchor and then rotates an ECEF position.
+    /// Check terrestrial frame and epoch compatibility, subtract the anchor origin,
+    /// and rotate the displacement. The result retains the original ECEF point.
     pub fn to_local_position(
         &self,
         position: &EcefPosition,
@@ -181,7 +190,8 @@ impl LocalFrame {
             source: EcefSource::Local(Arc::new(position.clone())),
         })
     }
-    /// Rotates a free ECEF displacement without origin translation.
+    /// Check terrestrial frame and epoch compatibility, then rotate the free displacement.
+    /// The result retains the ECEF vector and its evidence.
     pub fn to_local_vector(
         &self,
         vector: &EcefVector,
@@ -236,9 +246,13 @@ impl LocalFrame {
 /// Local position in metres, bound to one prepared anchor.
 #[derive(Clone, Debug)]
 pub struct LocalPosition {
+    /// Displacement from the anchor origin expressed in local axes, in metres.
     coordinates: Point3,
+    /// Prepared frame required to interpret this local point.
     frame: LocalFrame,
+    /// Evidence for coordinate ingress or the transformation from ECEF.
     receipt: Receipt,
+    /// Original ECEF position for a forward transformation. Direct local ingress leaves this empty.
     source: Option<Arc<EcefPosition>>,
 }
 
@@ -264,9 +278,13 @@ impl LocalPosition {
 /// Local free displacement in metres, bound to a prepared orientation.
 #[derive(Clone, Debug)]
 pub struct LocalVector {
+    /// Free displacement resolved along the local axes, in metres.
     coordinates: Vector3,
+    /// Prepared frame whose basis gives the vector components their meaning.
     frame: LocalFrame,
+    /// Evidence for vector ingress or rotation from ECEF.
     receipt: Receipt,
+    /// Original ECEF displacement for a forward transformation. Direct local ingress leaves this empty.
     source: Option<Arc<EcefVector>>,
 }
 

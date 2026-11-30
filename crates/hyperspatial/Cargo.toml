@@ -58,3 +58,7 @@ harness = false
 [[bench]]
 name = "transverse_mercator"
 harness = false
+
+[[example]]
+name = "perf_atlas"
+test = true

@@ -798,15 +798,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "c43cdc9c5ac6701c4fa4328a2118ef0ba2f23d67111e178029f760515d901ac5",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "7c501d814372fb8bec3c7550065dfb2b378536c591016d567b83efe31571ca7f",
-      "generated_scope": "Reviewed unpublished package, diagnostic feature forwarding, comparison dependencies, gated probe and projection benchmarks. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
+      "review_base_revision": "79194307a",
+      "reviewed_sha256": "ea583a07ef3a44d3769821a9224f501a5ce664e0866e29b5ff48749b57708c0b",
+      "generated_scope": "Reviewed unpublished package, diagnostic feature forwarding, comparison dependencies, gated probe and projection benchmarks. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Cargo registers the atlas example as a tested target in the package test commands used by checks.sh."
     },
     {
       "path": "crates/hyperspatial/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "193db6a252e1e23cfb6f50f5b5c075d5799e556f74228f2472af024847422046"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "193db6a252e1e23cfb6f50f5b5c075d5799e556f74228f2472af024847422046",
+      "review_base_revision": "79194307a",
+      "reviewed_sha256": "710810c604d76c55fbec758ee2fa54ff97b5a4d3cdffe184f8a214328c78ede9",
+      "generated_scope": "Reviewed all sixteen registered operations, both seeded-sample recipes, ENU grid, coordinate and surface generation, retained results and deferred resource readers. Verified all 45 emitted named items in both feature configurations, four example tests, expanded harness and a native quick resource run. Detailed evidence and ceilings are recorded in rustdoc-audit.md."
     },
     {
       "path": "crates/hypertri/examples/perf_atlas.rs",

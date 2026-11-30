@@ -1,10 +1,15 @@
+//! Exact coordinate units and the domain evidence carried by angular coordinates.
+
 use crate::{Context, Error, Receipt, Result};
 use hyperreal::Real;
 use std::{cmp::Ordering, sync::Arc};
 
 /// An exact represented angle, stored in radians without implicit wrapping.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Angle(Real);
+pub struct Angle(
+    /// Represented radian value, including any unrolled turns.
+    Real,
+);
 
 impl Angle {
     /// Constructs an angle in radians.
@@ -27,7 +32,10 @@ impl Angle {
 
 /// An exact represented length, stored in metres; signed heights are permitted.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Length(Real);
+pub struct Length(
+    /// Signed length in metres, including negative ellipsoidal heights.
+    Real,
+);
 
 impl Length {
     /// Constructs a length in metres.
@@ -47,16 +55,20 @@ impl Length {
 /// Geodetic latitude in the closed interval [-pi/2, pi/2].
 #[derive(Clone, Debug)]
 pub struct Latitude {
+    /// Represented surface-normal latitude in radians.
     angle: Angle,
+    /// Domain validation or construction history inherited by positions.
     receipt: Receipt,
-    // Only the native inverse constructor creates this relation. Its equation
-    // proves the open range even when a bounded comparison cannot resolve a pole.
+    /// Isometric latitude and polar/equatorial axis ratio of a native inverse.
+    /// Their defining relation proves the returned angle lies strictly between the poles.
     isometric: Option<(Real, Real)>,
-    // Created only by the finite-tangent constructor below.
+    /// Finite tangent whose principal arctangent establishes an open-domain latitude.
     atan_tangent: Option<Real>,
 }
 
 impl Latitude {
+    /// Invert a finite isometric latitude on the surface with the given positive axis ratio.
+    /// Retain both operands so projection on the same surface ratio can recover the original value.
     pub(crate) fn inverse_isometric(
         psi: Real,
         axis_ratio: Real,
@@ -79,6 +91,7 @@ impl Latitude {
         })
     }
 
+    /// Form the principal arctangent and retain the finite tangent as evidence that this latitude is interior.
     pub(crate) fn from_tangent(
         tangent: Real,
         parent: Receipt,
@@ -100,16 +113,19 @@ impl Latitude {
         })
     }
 
+    /// Report whether the construction itself certifies strict exclusion of both poles.
     pub(crate) fn has_open_domain(&self) -> bool {
         self.isometric.is_some() || self.atan_tangent.is_some()
     }
 
+    /// Borrow the defining isometric latitude when the requested ratio structurally matches the stored ratio.
     pub(crate) fn isometric_for(&self, axis_ratio: &Real) -> Option<&Real> {
         self.isometric
             .as_ref()
             .and_then(|(psi, ratio)| (ratio == axis_ratio).then_some(psi))
     }
 
+    /// Preserve the angle and its defining relations while linking the new operation and original receipt.
     pub(crate) fn retained(
         original: &Self,
         parent: Receipt,
@@ -125,6 +141,7 @@ impl Latitude {
         Ok(latitude)
     }
 
+    /// Validate the supplied angle against the closed latitude bounds and link the parent transformation.
     pub(crate) fn derived(angle: Angle, parent: Receipt, context: &mut Context) -> Result<Self> {
         let mut latitude = Self::new(angle, context)?;
         latitude.receipt = context.receipt(
@@ -136,7 +153,8 @@ impl Latitude {
         Ok(latitude)
     }
 
-    /// Validates the latitude under an explicit predicate policy.
+    /// Validate both inclusive endpoints under the context policy, retaining the comparisons.
+    /// Return a domain error for a proved out-of-range value or propagate an unresolved decision.
     pub fn new(angle: Angle, context: &mut Context) -> Result<Self> {
         context.checkpoint()?;
         let half_pi = (Real::pi() / Real::from(2))?;
@@ -177,18 +195,26 @@ impl Latitude {
 /// Longitude with an explicit unrolled or normalized interpretation.
 #[derive(Clone, Debug)]
 pub struct Longitude {
+    /// Represented meridian, including retained turns on unrolled input.
     angle: Angle,
+    /// Records whether signed wrapping was applied when constructing this value.
     wrapped: bool,
+    /// Shared chart and coordinate relation produced by the transverse inverse.
     transverse: Option<Arc<TransverseRelation>>,
 }
 
 /// Private joint inverse relation. Only a validated inverse can construct it.
 #[derive(Clone, Debug)]
 struct TransverseRelation {
+    /// Radian longitude defining the chart used for this inverse.
     central_meridian: Real,
+    /// Companion latitude in radians used to validate joint coordinate reuse.
     latitude: Real,
+    /// Dimensionless transverse easting before scale and false easting are applied.
     eta: Real,
+    /// Dimensionless transverse northing before scale and northing-origin adjustments.
     xi: Real,
+    /// Inverse evidence that qualifies reuse of the chart range and coordinates.
     receipt: Receipt,
 }
 
@@ -214,6 +240,7 @@ impl Longitude {
         })
     }
 
+    /// Attach the joint inverse relation to an unrolled chart longitude, binding it to the meridian and latitude.
     pub(crate) fn transverse_inverse(
         angle: Angle,
         central_meridian: Real,
@@ -235,6 +262,7 @@ impl Longitude {
         }
     }
 
+    /// Accept the stored chart-range proof only for the same represented meridian and a nonapproximate receipt.
     pub(crate) fn transverse_range(&self, central_meridian: &Real) -> bool {
         self.transverse.as_ref().is_some_and(|proof| {
             proof.central_meridian == *central_meridian
@@ -242,6 +270,7 @@ impl Longitude {
         })
     }
 
+    /// Borrow the normalized easting and northing when the range proof applies and the latitude also matches.
     pub(crate) fn transverse_coordinates(
         &self,
         central_meridian: &Real,

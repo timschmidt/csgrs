@@ -1,10 +1,14 @@
+//! Exact angular and length conversions, latitude domains and context admission boundaries.
+
 use hyperreal::Real;
 use hyperspatial::{Angle, Context, Error, Latitude, Length, Limits, Longitude, PredicatePolicy};
 
+/// Use strict ordering and the default spatial work limits.
 fn context() -> Context {
     Context::new(PredicatePolicy::STRICT, Limits::default())
 }
 
+/// Decimal degrees round-trip exactly, and kilometre scaling preserves an exact metre.
 #[test]
 fn angular_and_linear_units_preserve_exact_input() {
     let degrees: Real = "0.000000000000000000000000000001".parse().unwrap();
@@ -20,6 +24,7 @@ fn angular_and_linear_units_preserve_exact_input() {
     );
 }
 
+/// Both poles are admitted and values beyond either pole are rejected.
 #[test]
 fn latitude_endpoints_and_invalid_domain_are_distinct() {
     let mut context = context();
@@ -34,6 +39,7 @@ fn latitude_endpoints_and_invalid_domain_are_distinct() {
     }
 }
 
+/// Explicit wrapping maps 540 degrees to the signed lower endpoint and preserves the original input.
 #[test]
 fn longitude_wrap_is_explicit_and_preserves_unrolled_input() {
     let mut context = context();
@@ -45,6 +51,7 @@ fn longitude_wrap_is_explicit_and_preserves_unrolled_input() {
     assert!(!longitude.is_wrapped());
 }
 
+/// Zero available checkpoints prevents latitude validation even at the equator.
 #[test]
 fn exhausted_context_does_not_publish_a_validated_latitude() {
     let mut context = Context::new(
@@ -58,4 +65,41 @@ fn exhausted_context_does_not_publish_a_validated_latitude() {
         Latitude::new(Angle::degrees(0.into()), &mut context),
         Err(Error::ResourceExhausted(_))
     ));
+}
+
+/// Even an empty native batch needs entry and exit checkpoints. A cancelled
+/// or refused checkpoint consumes no unit, including when the budget is empty.
+#[test]
+fn empty_batch_charges_only_admitted_checkpoints() {
+    use hyperspatial::geodetic_to_ecef_batch;
+    use std::sync::atomic::Ordering;
+
+    for (budget, completes) in [(0, false), (1, false), (2, true)] {
+        let mut ctx = Context::new(
+            PredicatePolicy::STRICT,
+            Limits {
+                max_steps: budget,
+                max_batch_len: 0,
+                ..Limits::default()
+            },
+        );
+        let signal = ctx.cancellation_signal();
+        signal.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            geodetic_to_ecef_batch(&[], &mut ctx),
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(ctx.steps_used(), 0);
+        signal.store(false, Ordering::Relaxed);
+        let result = geodetic_to_ecef_batch(&[], &mut ctx);
+        if completes {
+            assert!(result.unwrap().is_empty());
+        } else {
+            assert!(matches!(
+                result,
+                Err(Error::ResourceExhausted("work checkpoints"))
+            ));
+        }
+        assert_eq!(ctx.steps_used(), budget);
+    }
 }
