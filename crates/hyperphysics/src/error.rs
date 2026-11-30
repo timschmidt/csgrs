@@ -42,7 +42,7 @@ pub enum PhysicsError {
     NegativeAbsorptionCoefficient,
     /// A ray/interface classification could not certify a sign.
     UnknownOpticalClassification,
-    /// A box bound had `min > max` or could not certify `min <= max`.
+    /// A strict comparison proved that a minimum box coordinate exceeds its maximum.
     InvalidAxisAlignedBox,
     /// A shape query could not certify a sign.
     UnknownShapeQuery,

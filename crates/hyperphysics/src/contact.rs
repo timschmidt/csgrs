@@ -46,9 +46,11 @@ pub enum ContactClassification {
 pub struct AabbContactReport3 {
     /// Contact classification.
     pub classification: ContactClassification,
-    /// Per-axis overlap/penetration interval lengths.
+    /// For boxes that meet, the smaller of the two translations along each axis
+    /// that align opposing faces. For a contained box this can exceed the length
+    /// of the common interval. A separated pair stores three zeros.
     pub overlaps: [Real; 3],
-    /// Axis with minimum positive overlap when intersecting.
+    /// First axis in XYZ order attaining the minimum penetration for positive-volume intersection.
     pub minimum_overlap_axis: Option<usize>,
 }
 
@@ -70,8 +72,13 @@ impl ContactMaterial {
 }
 
 impl AabbContactReport3 {
-    /// Classifies exact AABB/AABB contact without tolerance inflation.
+    /// Classify the current closed boxes under strict predicates. Both corner
+    /// pairs must be componentwise ordered. Reversed bounds and undecided
+    /// comparisons propagate as distinct physics errors. A collapsed axis is
+    /// permitted and an intersection of zero volume is touching.
     pub fn classify(left: &AxisAlignedBox3, right: &AxisAlignedBox3) -> PhysicsResult<Self> {
+        left.validate_bounds()?;
+        right.validate_bounds()?;
         let mut overlaps = [Real::zero(), Real::zero(), Real::zero()];
         let relation = decide(hyperlimit::classify_aabb3_intersection(
             &point3_from_vector(&left.min),
@@ -110,6 +117,7 @@ impl AabbContactReport3 {
     }
 }
 
+/// Select the first least penetration in XYZ order by strict comparisons, propagating uncertainty.
 fn minimum_overlap_axis(overlaps: &[Real; 3]) -> PhysicsResult<Option<usize>> {
     let mut best = 0_usize;
     for axis in 1..3 {
@@ -120,6 +128,7 @@ fn minimum_overlap_axis(overlaps: &[Real; 3]) -> PhysicsResult<Option<usize>> {
     Ok(Some(best))
 }
 
+/// Choose the smaller operand under strict ordering, keeping the right operand on equality.
 fn min_real(left: Real, right: Real) -> PhysicsResult<Real> {
     if less(&left, &right)? {
         Ok(left)
@@ -128,6 +137,7 @@ fn min_real(left: Real, right: Real) -> PhysicsResult<Real> {
     }
 }
 
+/// Reject a proved negative coefficient with the caller’s error and propagate an undecided sign.
 fn require_nonnegative(value: &Real, error: PhysicsError) -> PhysicsResult<()> {
     match sign(value)? {
         RealSign::Positive | RealSign::Zero => Ok(()),
@@ -135,6 +145,7 @@ fn require_nonnegative(value: &Real, error: PhysicsError) -> PhysicsResult<()> {
     }
 }
 
+/// Require a restitution coefficient between zero and one inclusive using strict comparisons.
 fn require_fraction(value: &Real) -> PhysicsResult<()> {
     let lower = sign(value)?;
     let upper = compare(value, &Real::one())?;
@@ -147,10 +158,12 @@ fn require_fraction(value: &Real) -> PhysicsResult<()> {
     }
 }
 
+/// Decide strict inequality or propagate an unknown shape query.
 fn less(left: &Real, right: &Real) -> PhysicsResult<bool> {
     Ok(compare(left, right)? == core::cmp::Ordering::Less)
 }
 
+/// Classify the scalar by its strict ordering against zero.
 fn sign(value: &Real) -> PhysicsResult<RealSign> {
     match compare(value, &Real::zero())? {
         core::cmp::Ordering::Less => Ok(RealSign::Negative),
@@ -159,16 +172,19 @@ fn sign(value: &Real) -> PhysicsResult<RealSign> {
     }
 }
 
+/// Extract a strict scalar comparison, translating an unresolved decision to the physics error.
 fn compare(left: &Real, right: &Real) -> PhysicsResult<core::cmp::Ordering> {
     hyperlimit::compare_reals(left, right, crate::STRICT_PREDICATE_POLICY)
         .value()
         .ok_or(PhysicsError::UnknownShapeQuery)
 }
 
+/// Extract the value of a strict shape predicate or return an unknown shape query.
 fn decide<T>(outcome: PredicateOutcome<T>) -> PhysicsResult<T> {
     outcome.value().ok_or(PhysicsError::UnknownShapeQuery)
 }
 
+/// Copy the three exact coordinate handles into the predicate layer’s point carrier.
 fn point3_from_vector(vector: &Vector3) -> hyperlimit::Point3 {
     hyperlimit::Point3::new(vector[0].clone(), vector[1].clone(), vector[2].clone())
 }

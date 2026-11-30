@@ -40,7 +40,8 @@ pub struct ClosedTriangleMesh3 {
     triangles: Vec<Triangle3>,
 }
 
-/// Exact axis-aligned box by inclusive min/max corners.
+/// Exact axis-aligned box with inclusive, componentwise ordered bounds.
+/// Queries recheck that order because either public corner can be edited.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AxisAlignedBox3 {
     /// Minimum corner.
@@ -321,18 +322,27 @@ impl ClosedTriangleMesh3 {
 }
 
 impl AxisAlignedBox3 {
-    /// Creates an exact axis-aligned box after certifying `min <= max` on every axis.
+    /// Creates an inclusive box after certifying componentwise order. Equal endpoints are valid.
     pub fn new(min: Vector3, max: Vector3) -> PhysicsResult<Self> {
+        let bounds = Self { min, max };
+        bounds.validate_bounds()?;
+        Ok(bounds)
+    }
+
+    /// Certify the current public bounds before a query. A proved reversal is invalid,
+    /// while an undecided comparison propagates as an unknown shape query.
+    pub(crate) fn validate_bounds(&self) -> PhysicsResult<()> {
         for axis in 0..3 {
-            if !leq(&min[axis], &max[axis])? {
+            if !leq(&self.min[axis], &self.max[axis])? {
                 return Err(PhysicsError::InvalidAxisAlignedBox);
             }
         }
-        Ok(Self { min, max })
+        Ok(())
     }
 
     /// Classifies a point against the inclusive box.
     pub fn classify_point(&self, point: &Vector3) -> PhysicsResult<BoxPointClassification> {
+        self.validate_bounds()?;
         match decide(hyperlimit::classify_point_aabb3(
             &point3_from_vector(&self.min),
             &point3_from_vector(&self.max),
@@ -347,6 +357,8 @@ impl AxisAlignedBox3 {
 
     /// Returns true when two inclusive AABBs are certified disjoint.
     pub fn certified_disjoint(&self, other: &Self) -> PhysicsResult<bool> {
+        self.validate_bounds()?;
+        other.validate_bounds()?;
         Ok(matches!(
             decide(hyperlimit::classify_aabb3_intersection(
                 &point3_from_vector(&self.min),
@@ -365,6 +377,7 @@ impl AxisAlignedBox3 {
     /// `zero_direction` so GJK-style callers cannot mistake the point for a
     /// unique support witness.
     pub fn support_map(&self, direction: Vector3) -> PhysicsResult<SupportMapReport3> {
+        self.validate_bounds()?;
         let mut zero_direction = true;
         let support_point = Vector3::new([
             choose_support_axis(
