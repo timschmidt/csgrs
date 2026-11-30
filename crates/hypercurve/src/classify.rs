@@ -1,11 +1,9 @@
 //! Classification helpers for curve topology.
 //!
-//! These helpers centralize the "branch only after the sign/order relation is
-//! known" rule that keeps geometry algorithms robust. The exact-predicate
-//! discipline follows adaptive robust predicates. `EdgePreview` is the named exception for UI and IO
-//! boundaries where lossy finite-precision output is already part of the
-//! contract; finite-precision intersection output and degeneracy issues are
-//! handled by the finite-output segment-intersection adapter.
+//! A decided result has the certainty permitted by the curve context. Strict
+//! topology callers propagate an unresolved sign or order. A context permitting
+//! a provisional terminal records its consumption. Edge preview can compare
+//! finite approximations at the display boundary.
 
 use std::cmp::Ordering;
 
@@ -27,6 +25,7 @@ pub enum LineSide {
 }
 
 impl LineSide {
+    /// Interpret the sign of the signed area determinant in traversal order.
     pub(crate) const fn from_real_sign(sign: RealSign) -> Self {
         match sign {
             RealSign::Positive => Self::Left,
@@ -35,6 +34,7 @@ impl LineSide {
         }
     }
 
+    /// Convert a consumed orientation predicate to the corresponding side of the directed line.
     pub(crate) const fn from_predicate_sign(sign: hypersolve::PredicateSign) -> Self {
         match sign {
             hypersolve::PredicateSign::Positive => Self::Left,
@@ -44,6 +44,9 @@ impl LineSide {
     }
 }
 
+/// Locate a point relative to the line from `from` to `to`. A zero determinant gives
+/// `On`, including for a degenerate defining pair. Preview consumes the scalar sign
+/// directly. Other contexts try the orientation predicate before the scalar fallback.
 pub(crate) fn classify_oriented_line(
     from: &Point2,
     to: &Point2,
@@ -88,6 +91,8 @@ pub(crate) fn classify_oriented_line(
     }
 }
 
+/// Form the exact determinant of the vectors from `from` to `to` and to `point`.
+/// Its sign gives orientation and its magnitude is twice the triangle area.
 pub(crate) fn orient2_real_expr(from: &Point2, to: &Point2, point: &Point2) -> Real {
     let abx = to.x() - from.x();
     let aby = to.y() - from.y();
@@ -98,6 +103,8 @@ pub(crate) fn orient2_real_expr(from: &Point2, to: &Point2, point: &Point2) -> R
 
 pub(crate) use hypersolve::classification::product_sign;
 
+/// Use known zero evidence first. Edge preview can use a finite binary64 value.
+/// Otherwise consume the policy-controlled sign predicate, returning `None` if undecided.
 pub(crate) fn real_sign(value: &Real, policy: &CurveContext) -> Option<RealSign> {
     if value.zero_status() == ZeroKnowledge::Zero {
         return Some(RealSign::Zero);
@@ -132,6 +139,8 @@ pub(crate) fn real_sign(value: &Real, policy: &CurveContext) -> Option<RealSign>
         })
 }
 
+/// Use known zero or nonzero evidence without refinement, then ask for the sign
+/// under the supplied context if zero knowledge is incomplete.
 pub(crate) fn is_zero(value: &Real, policy: &CurveContext) -> Option<bool> {
     match value.zero_status() {
         ZeroKnowledge::Zero => Some(true),
@@ -140,6 +149,9 @@ pub(crate) fn is_zero(value: &Real, policy: &CurveContext) -> Option<bool> {
     }
 }
 
+/// Order shared references and exact rational pairs directly. Other pairs use
+/// the comparison predicate outside preview, then the sign of the difference
+/// if needed. An unresolved sign leaves the ordering unknown.
 #[track_caller]
 pub(crate) fn compare_reals(left: &Real, right: &Real, policy: &CurveContext) -> Option<Ordering> {
     if std::ptr::eq(left, right) {
@@ -174,6 +186,8 @@ pub(crate) fn compare_reals(left: &Real, right: &Real, policy: &CurveContext) ->
     })
 }
 
+/// In edge preview, order two finite rendered parameters by their binary64 values.
+/// Otherwise use the context’s scalar comparison for the split markers.
 pub(crate) fn compare_reals_for_split_ordering(
     left: &Real,
     right: &Real,
@@ -196,6 +210,7 @@ pub(crate) fn compare_reals_for_split_ordering(
     compare_reals(left, right, policy)
 }
 
+/// Return the inputs in ascending order, preserving ties, or `None` if the order is undecided.
 pub(crate) fn sort_pair(a: Real, b: Real, policy: &CurveContext) -> Option<(Real, Real)> {
     match compare_reals(&a, &b, policy)? {
         Ordering::Greater => Some((b, a)),
@@ -203,6 +218,7 @@ pub(crate) fn sort_pair(a: Real, b: Real, policy: &CurveContext) -> Option<(Real
     }
 }
 
+/// Select the greater input, keeping the first on equality. An unresolved comparison yields `None`.
 pub(crate) fn max_real(a: Real, b: Real, policy: &CurveContext) -> Option<Real> {
     match compare_reals(&a, &b, policy)? {
         Ordering::Less => Some(b),
@@ -210,6 +226,7 @@ pub(crate) fn max_real(a: Real, b: Real, policy: &CurveContext) -> Option<Real> 
     }
 }
 
+/// Select the lesser input, keeping the first on equality. An unresolved comparison yields `None`.
 pub(crate) fn min_real(a: Real, b: Real, policy: &CurveContext) -> Option<Real> {
     match compare_reals(&a, &b, policy)? {
         Ordering::Greater => Some(b),
@@ -217,21 +234,29 @@ pub(crate) fn min_real(a: Real, b: Real, policy: &CurveContext) -> Option<Real> 
     }
 }
 
+/// Position of a parameter relative to the closed source interval from zero to one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ClosedUnitIntervalLocation {
+    /// Below zero or above one.
     Outside,
+    /// Equal to zero, the first source parameter.
     Start,
+    /// Strictly between the endpoints.
     Interior,
+    /// Equal to one, the last source parameter.
     End,
 }
 
+/// Classify a parameter against zero and one. Edge preview first rejects finite
+/// values beyond its tolerance band. Remaining values use the context’s two
+/// endpoint comparisons, either of which can leave the location undecided.
 pub(crate) fn closed_unit_interval_location(
     value: &Real,
     policy: &CurveContext,
 ) -> Option<ClosedUnitIntervalLocation> {
     // Edge-preview f64 parameters are candidate filters only: decisively
     // out-of-range values cannot represent finite segment hits, while
-    // near-boundary values still fall through to exact comparison.
+    // near-boundary values still use the comparison policy of this context.
     if policy.is_edge_preview()
         && let Some(approx) = value.to_f64_lossy()
     {
@@ -260,11 +285,13 @@ pub(crate) fn closed_unit_interval_location(
     )
 }
 
+/// Include both endpoints when testing the parameter domain, propagating an unknown location.
 pub(crate) fn in_closed_unit_interval(value: &Real, policy: &CurveContext) -> Option<bool> {
     closed_unit_interval_location(value, policy)
         .map(|location| location != ClosedUnitIntervalLocation::Outside)
 }
 
+/// Recognize either endpoint of the unit parameter domain, propagating an unknown location.
 pub(crate) fn at_unit_interval_endpoint(value: &Real, policy: &CurveContext) -> Option<bool> {
     closed_unit_interval_location(value, policy).map(|location| {
         matches!(
@@ -274,6 +301,7 @@ pub(crate) fn at_unit_interval_endpoint(value: &Real, policy: &CurveContext) -> 
     })
 }
 
+/// Clone the exact coordinate handles into the orientation predicate’s input type.
 fn predicate_point(point: &Point2) -> hyperlimit::Point2 {
     hyperlimit::Point2::new(point.x().clone(), point.y().clone())
 }

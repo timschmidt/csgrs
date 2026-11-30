@@ -2004,11 +2004,13 @@ impl Segment2 {
     /// Constructs a native segment from a bulge value.
     ///
     /// Zero bulge maps to a line. Nonzero bulge maps to a circular arc.
+    /// If structural facts leave the choice open, try the strict predicate.
+    /// An unresolved choice returns [`CurveError::AmbiguousBulge`].
     pub fn from_bulge(start: Point2, end: Point2, bulge: Real) -> CurveResult<Self> {
-        match bulge.zero_status() {
-            ZeroKnowledge::Zero => LineSeg2::try_new(start, end).map(Self::Line),
-            ZeroKnowledge::NonZero => CircularArc2::from_bulge(start, end, bulge).map(Self::Arc),
-            ZeroKnowledge::Unknown => Err(CurveError::AmbiguousBulge),
+        match is_zero(&bulge, &CurveContext::STRICT) {
+            Some(true) => LineSeg2::try_new(start, end).map(Self::Line),
+            Some(false) => CircularArc2::from_bulge(start, end, bulge).map(Self::Arc),
+            None => Err(CurveError::AmbiguousBulge),
         }
     }
 

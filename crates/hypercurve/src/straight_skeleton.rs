@@ -1160,6 +1160,32 @@ struct ShapePreservingSupportRecord2 {
     provenance: StraightSkeletonSupportProvenance2,
 }
 
+/// A directed circular sweep or tangent at a fixed time needs a nonzero
+/// signed radius. An original edge at its apex needs its collapse event;
+/// a newborn splice at zero radius has no finite arc to classify yet.
+fn live_circle_clockwise(
+    moved_radius: &Real,
+    provenance: &StraightSkeletonSupportProvenance2,
+    policy: &CurveContext,
+) -> Result<bool, StraightSkeletonBlocker2> {
+    match real_sign(moved_radius, policy) {
+        Some(RealSign::Negative) => Ok(true),
+        Some(RealSign::Positive) => Ok(false),
+        Some(RealSign::Zero) => Err(match provenance {
+            StraightSkeletonSupportProvenance2::SourceEdge { source_edge } => {
+                StraightSkeletonBlocker2::CircularRadiusCollapseRequired {
+                    source_edge: *source_edge,
+                }
+            }
+            StraightSkeletonSupportProvenance2::SpliceArc { .. }
+            | StraightSkeletonSupportProvenance2::SupportSpliceArc { .. } => {
+                StraightSkeletonBlocker2::DegenerateSimultaneousEvents
+            }
+        }),
+        None => Err(StraightSkeletonBlocker2::UncertainWavefrontRelation),
+    }
+}
+
 /// A live cyclic sequence of moving supports and evidence for the tracked intersections
 /// at its vertices.
 #[derive(Clone, Debug)]
@@ -5918,8 +5944,8 @@ fn active_shape_preserving_edge_contains_point_at_time_impl(
     }) else {
         return Ok(Ok(false));
     };
-    let support = &support_records[active.supports[active_index]].geometry;
-    match support {
+    let record = &support_records[active.supports[active_index]];
+    match &record.geometry {
         ShapePreservingSupport2::Line {
             normal_x,
             normal_y,
@@ -5953,39 +5979,23 @@ fn active_shape_preserving_edge_contains_point_at_time_impl(
             center,
             signed_radius,
         } => {
-            if start == end {
-                return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
-            }
             let orientation_scalar = match orientation {
                 RealSign::Positive => Real::one(),
                 RealSign::Negative => -Real::one(),
                 RealSign::Zero => unreachable!(),
             };
             let moved_radius = signed_radius - orientation_scalar * time;
-            let clockwise = match real_sign(&moved_radius, policy) {
-                Some(RealSign::Negative) => true,
-                Some(RealSign::Positive) => false,
-                Some(RealSign::Zero) => {
-                    return Ok(Err(
-                        StraightSkeletonBlocker2::CircularRadiusCollapseRequired {
-                            source_edge: match support_records[active.supports[active_index]]
-                                .provenance
-                            {
-                                StraightSkeletonSupportProvenance2::SourceEdge { source_edge } => {
-                                    source_edge
-                                }
-                                StraightSkeletonSupportProvenance2::SpliceArc { .. }
-                                | StraightSkeletonSupportProvenance2::SupportSpliceArc { .. } => {
-                                    return Ok(Err(
-                                        StraightSkeletonBlocker2::DegenerateSimultaneousEvents,
-                                    ));
-                                }
-                            },
-                        },
-                    ));
+            let clockwise = match live_circle_clockwise(&moved_radius, &record.provenance, policy) {
+                Ok(clockwise) => clockwise,
+                Err(blocker) => return Ok(Err(blocker)),
+            };
+            match crate::segment::points_equal(&start, &end, policy) {
+                Some(false) => {}
+                Some(true) => {
+                    return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
                 }
                 None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
-            };
+            }
             if !carrier_is_certified {
                 let radial_residual =
                     point.distance_squared(center) - &moved_radius * &moved_radius;
@@ -6079,15 +6089,16 @@ fn active_shape_preserving_edge_strictly_contains_point_at_time(
 }
 
 /// Return the directed tangent of a moved support. A circular tangent requires a nonzero
-/// radial vector and a decided sign for the moved radius.
+/// radial vector and a decided sign for the moved radius. A recorded junction
+/// at the center of a nonzero circle has invalid incidence.
 fn shape_preserving_support_tangent_at_point(
-    support: &ShapePreservingSupport2,
+    record: &ShapePreservingSupportRecord2,
     point: &Point2,
     time: &Real,
     orientation: RealSign,
     policy: &CurveContext,
 ) -> Result<(Real, Real), StraightSkeletonBlocker2> {
-    match support {
+    match &record.geometry {
         ShapePreservingSupport2::Line {
             normal_x, normal_y, ..
         } => Ok(match orientation {
@@ -6105,20 +6116,16 @@ fn shape_preserving_support_tangent_at_point(
                 RealSign::Zero => unreachable!(),
             };
             let moved_radius = signed_radius - orientation_scalar * time;
-            let direction = real_sign(&moved_radius, policy)
-                .filter(|sign| *sign != RealSign::Zero)
-                .ok_or(StraightSkeletonBlocker2::UncertainWavefrontRelation)?;
+            let clockwise = live_circle_clockwise(&moved_radius, &record.provenance, policy)?;
             let (radial_x, radial_y) = point.delta_from(center);
-            if real_sign(&(&radial_x * &radial_x + &radial_y * &radial_y), policy)
-                != Some(RealSign::Positive)
-            {
-                return Err(StraightSkeletonBlocker2::UncertainWavefrontRelation);
+            match real_sign(&(&radial_x * &radial_x + &radial_y * &radial_y), policy) {
+                Some(RealSign::Positive) if clockwise => Ok((radial_y, -radial_x)),
+                Some(RealSign::Positive) => Ok((-radial_y, radial_x)),
+                Some(RealSign::Zero) => Err(StraightSkeletonBlocker2::InvalidSplitTopology),
+                Some(RealSign::Negative) | None => {
+                    Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)
+                }
             }
-            Ok(match direction {
-                RealSign::Positive => (-radial_y, radial_x),
-                RealSign::Negative => (radial_y, -radial_x),
-                RealSign::Zero => unreachable!(),
-            })
         }
     }
 }
@@ -6181,7 +6188,7 @@ fn active_shape_preserving_vertex_is_reflex(
         None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
     };
     let incoming = match shape_preserving_support_tangent_at_point(
-        &support_records[left].geometry,
+        &support_records[left],
         &point,
         current_time,
         orientation,
@@ -6191,7 +6198,7 @@ fn active_shape_preserving_vertex_is_reflex(
         Err(blocker) => return Ok(Err(blocker)),
     };
     let outgoing = match shape_preserving_support_tangent_at_point(
-        &support_records[right].geometry,
+        &support_records[right],
         &point,
         current_time,
         orientation,

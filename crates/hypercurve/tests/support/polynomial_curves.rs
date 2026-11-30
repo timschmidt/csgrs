@@ -1,3 +1,5 @@
+//! Selected polynomial graph fixtures for restriction, ordering, singular incidence and checked point replay.
+
 use hypercurve::{
     Axis2, BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, CurveFamily2, CurveParameter2, CurveParameterRange2, CurvePoint2,
@@ -9,12 +11,15 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial, work_budget};
 use std::cmp::Ordering;
 
+/// Construct an exact fixture ratio with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Wrap two exact Cartesian coordinates as a point for comparison with a selected fiber.
 fn p(x: Real, y: Real) -> CurvePoint2 {
     Point2::new(x, y).into()
 }
+/// Decompose a bivariate polynomial over its supplied coordinate rectangle and admit its selected curves and isolated points.
 fn set(coefficients: Vec<Vec<Real>>, first: [Real; 2], second: [Real; 2]) -> PolynomialCurveSet2 {
     let topology = decompose_bivariate_curve(
         &BivariatePolynomial::new(coefficients),
@@ -25,6 +30,7 @@ fn set(coefficients: Vec<Vec<Real>>, first: [Real; 2], second: [Real; 2]) -> Pol
     PolynomialCurveSet2::from_topology(topology, AlgebraicFiberRootIsolationConfig::default())
         .unwrap()
 }
+/// Select both graph branches of the radius-quarter circle centered at (1/2, 1/2) inside the unit square.
 fn circle() -> PolynomialCurveSet2 {
     // The original BRep patch pullback: (u-1/2)^2+(v-1/2)^2-1/16=0.
     set(
@@ -37,6 +43,7 @@ fn circle() -> PolynomialCurveSet2 {
         [0.into(), 1.into()],
     )
 }
+/// Select the positive root of t² − 2 with its rational isolating interval [1, 2].
 fn square_root_two() -> CurveParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -49,6 +56,7 @@ fn square_root_two() -> CurveParameter2 {
     .into()
 }
 
+/// Check both circle branches at their shared endpoints and horizontal tangencies, including source reuse through split and reversal.
 pub fn closed_loop_evaluation_split_reverse_and_source_identity() {
     let set = circle();
     assert_eq!(set.curves().len(), 2);
@@ -120,6 +128,7 @@ pub fn closed_loop_evaluation_split_reverse_and_source_identity() {
     );
 }
 
+/// Evaluate y³ = x at the selected positive square root of two and reuse the correlated point in splitting, affine queries and checked replay.
 pub fn algebraic_slice_keeps_correlated_noncircular_fiber() {
     // y^3=x, evaluated at x=sqrt(2): x and y are selected, not plain reals.
     let set = set(
@@ -183,6 +192,7 @@ pub fn algebraic_slice_keeps_correlated_noncircular_fiber() {
     point.bounds().unwrap();
 }
 
+/// Apply a rational similarity to the lower circle branch and replay its midpoint in the original abscissa chart.
 pub fn similarity_and_point_replay_keep_source_chart() {
     let set = circle();
     let transform = Similarity2::try_from_real_affine(
@@ -224,6 +234,7 @@ pub fn similarity_and_point_replay_keep_source_chart() {
     }
 }
 
+/// Compare both transformed circle midpoints with their independent rational images and neighbors displaced by 10⁻¹² across policy changes.
 pub fn every_similarity_branch_keeps_exact_coordinate_comparisons() {
     let set = circle();
     let transform = Similarity2::try_from_real_affine(
@@ -282,6 +293,7 @@ pub fn every_similarity_branch_keeps_exact_coordinate_comparisons() {
     }
 }
 
+/// Restrict both semicircles and the cubic graph in forward and reverse traversal. Check source identity, selected ends, bounds and domain rejection.
 pub fn public_source_restrictions_keep_polynomial_bounds_and_traversal() {
     let circle = circle();
     let cubic = set(
@@ -333,6 +345,7 @@ pub fn public_source_restrictions_keep_polynomial_bounds_and_traversal() {
     }
 }
 
+/// Distinguish empty zero sets, an isolated origin, four incident node ends and two incident cusp ends.
 pub fn isolated_empty_and_singular_contacts_remain_distinct() {
     assert!(
         set(
@@ -407,6 +420,7 @@ pub fn isolated_empty_and_singular_contacts_remain_distinct() {
     }
 }
 
+/// Reject a two-root interval and a false exact root on the circle. Check isolation limits and a successful evaluation after counted budget denial.
 pub fn forged_selector_rejection_and_budget_recovery() {
     let topology = circle().topology().clone();
     let limited = PolynomialCurveSet2::from_topology(
@@ -440,30 +454,32 @@ pub fn forged_selector_rejection_and_budget_recovery() {
     both.upper = 1.into();
     both.exact_root = None;
     both.distinct_root_count = 1;
-    assert!(
-        CurvePointDefinition2::PolynomialFiber {
-            equation: equation.clone(),
-            parameter: parameter.clone(),
-            root: both
-        }
-        .into_point()
-        .is_err()
-    );
     let mut forged = root;
     forged.exact_root = Some(0.into());
-    assert!(
-        CurvePointDefinition2::PolynomialFiber {
-            equation,
-            parameter,
-            root: forged
+    for selector in [both, forged] {
+        let replay = CurvePointDefinition2::PolynomialFiber {
+            equation: equation.clone(),
+            parameter: parameter.clone(),
+            root: selector,
         }
-        .into_point()
-        .is_err()
-    );
+        .into_point();
+        assert!(
+            matches!(
+                replay,
+                Err(hypercurve::ExactCurveError::Invalid {
+                    cause: hypercurve::CurveError::InvalidBezierAlgebraicParameter,
+                    ..
+                })
+            ),
+            "{replay:?}"
+        );
+    }
     let denied = work_budget::with_budget(work_budget::WorkBudget::ZERO, || {
         set.curves()[0].point_at(&q(3, 8).into())
     });
-    assert!(denied.result.is_err());
+    let reached = denied.result.unwrap_err();
+    assert_eq!((reached.limit(), reached.used()), (0, 0));
+    assert!(reached.requested() > 0);
     let recovered = set.curves()[0].point_at(&q(3, 8).into()).unwrap();
     assert_eq!(
         recovered
@@ -482,6 +498,7 @@ pub fn forged_selector_rejection_and_budget_recovery() {
     );
 }
 
+/// Check both branches of the radius-√2 circle under a similarity and the distinct extremities of a radius-10⁻¹² loop. Reject replay over the zero equation.
 pub fn algebraic_events_and_tiny_loops_preserve_selected_endpoints() {
     let algebraic = set(
         vec![

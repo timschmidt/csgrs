@@ -2660,6 +2660,130 @@ fn active_circular_edge_validation_uses_its_finite_evolved_sweep() {
     );
 }
 
+/// The radius-two circle shrinks between x = t and x = 2 − t. At time
+/// one the two tracked endpoints coincide at (1, 0). Rewriting the left
+/// line constant using the unit-circle identity must preserve the collapse.
+#[test]
+fn circular_edge_collapse_preserves_geometric_endpoint_identity() {
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    let equivalent_zero = &sine * &sine + &cosine * &cosine - r(1);
+    assert_ne!(equivalent_zero, r(0));
+    let p = Point2::from_values;
+    let source = Contour2::try_new(vec![
+        Segment2::Arc(CircularArc2::try_from_center(p(2, 0), p(0, 2), p(0, 0), false).unwrap()),
+        Segment2::Line(LineSeg2::try_new(p(0, 2), p(0, -5)).unwrap()),
+        Segment2::Line(LineSeg2::try_new(p(0, -5), p(2, -5)).unwrap()),
+        Segment2::Line(LineSeg2::try_new(p(2, -5), p(2, 0)).unwrap()),
+    ])
+    .unwrap();
+    let (mut records, nodes, active) = initial_shape_preserving_state(&source, RealSign::Positive);
+    for offset in [r(0), equivalent_zero] {
+        let ShapePreservingSupport2::Line { constant, .. } = &mut records[1].geometry else {
+            panic!("the left side is a line")
+        };
+        *constant = offset;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let before = Real::one() - (Real::one() / Real::from(1_u64 << 40)).unwrap();
+            let radius = r(2) - &before;
+            for (x, included) in [(radius.clone(), true), (-radius, false)] {
+                assert_eq!(
+                    active_shape_preserving_edge_contains_point_at_time(
+                        &active,
+                        &records,
+                        &nodes,
+                        0,
+                        &Point2::new(x, r(0)),
+                        &before,
+                        RealSign::Positive,
+                        &policy,
+                    )
+                    .unwrap(),
+                    Ok(included)
+                );
+            }
+            let expected = Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents);
+            let closed = active_shape_preserving_edge_contains_point_at_time(
+                &active,
+                &records,
+                &nodes,
+                0,
+                &p(1, 0),
+                &r(1),
+                RealSign::Positive,
+                &policy,
+            )
+            .unwrap();
+            assert_eq!(closed, expected);
+            let interior = active_shape_preserving_edge_strictly_contains_point_at_time(
+                &active,
+                &records,
+                &nodes,
+                0,
+                &p(-1, 0),
+                &r(1),
+                RealSign::Positive,
+                &policy,
+            )
+            .unwrap();
+            assert_eq!(interior, expected);
+        }
+    }
+}
+
+/// An original circle reaching its apex needs a collapse. A recorded center
+/// on a nonzero circle is invalid incidence. Either differs from an open
+/// radius sign when classifying a junction at the current event time.
+#[test]
+fn circular_edge_turn_preserves_radius_and_incidence_evidence() {
+    let source = contour(&[(0, 0), (1, 0), (0, 1)]);
+    let (mut records, mut nodes, active) =
+        initial_shape_preserving_state(&source, RealSign::Positive);
+    records[2].geometry = ShapePreservingSupport2::Line {
+        normal_x: r(0),
+        normal_y: r(1),
+        constant: r(-1),
+    };
+    nodes[0].time = r(1);
+    for (radius, x, expected) in [
+        (
+            r(1),
+            0,
+            Err(StraightSkeletonBlocker2::CircularRadiusCollapseRequired { source_edge: 17 }),
+        ),
+        (r(3), 0, Err(StraightSkeletonBlocker2::InvalidSplitTopology)),
+        (
+            r(1) + crate::test_support::terminally_unresolved_zero(),
+            0,
+            Err(StraightSkeletonBlocker2::UncertainWavefrontRelation),
+        ),
+        (r(3), 2, Ok(false)),
+        (r(-1), 2, Ok(true)),
+    ] {
+        records[0] = source_support(
+            17,
+            ShapePreservingSupport2::Circle {
+                center: Point2::from_values(0, 0),
+                signed_radius: radius,
+            },
+        );
+        nodes[0].point = Point2::from_values(x, 0);
+        assert_eq!(
+            active_shape_preserving_vertex_is_reflex(
+                &active,
+                &records,
+                &nodes,
+                0,
+                &r(1),
+                RealSign::Positive,
+                &CurveContext::STRICT,
+            )
+            .unwrap(),
+            expected
+        );
+    }
+}
+
 /// Pin the square's equal-time collapse to its center and inspect the resulting graph.
 #[test]
 fn square_collapses_to_one_exact_center_event() {

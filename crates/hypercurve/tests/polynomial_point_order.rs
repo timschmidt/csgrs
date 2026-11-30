@@ -1,5 +1,6 @@
 //! Point identity across independently retained polynomial event fibers.
 
+/// Exact rational literals shared with the library's unit tests.
 #[macro_use]
 #[path = "../src/test_macros.rs"]
 mod test_macros;
@@ -11,6 +12,8 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 use std::cmp::Ordering;
 
+/// Build selected branches in [−1, 1] × [−2, 2]. Row indices are powers
+/// of the abscissa and column indices are powers of the ordinate.
 fn curves(rows: &[&[i64]]) -> PolynomialCurveSet2 {
     let polynomial = BivariatePolynomial::new(
         rows.iter()
@@ -30,6 +33,8 @@ fn curves(rows: &[&[i64]]) -> PolynomialCurveSet2 {
         .unwrap()
 }
 
+/// Select (1/2, 1/2) in two constructions, once inside the positive
+/// diagonal branch and once at its crossing with the horizontal line y = 1/2.
 fn interior_and_event() -> (CurvePoint2, CurvePoint2) {
     let first = curves(&[&[0, 0, 1], &[0], &[-1]]);
     let second = curves(&[&[0, -1, 2], &[1, -2]]);
@@ -40,6 +45,8 @@ fn interior_and_event() -> (CurvePoint2, CurvePoint2) {
     )
 }
 
+/// Compare independently selected points in both argument orders, retaining
+/// certified equality across strict, provisional and strict policy scopes.
 #[test]
 fn interior_and_event_points_compare_with_retained_base_relations() {
     // y=x in F=(y-x)(y+x), and the event (1/2,1/2) of
@@ -73,6 +80,10 @@ fn interior_and_event_points_compare_with_retained_base_relations() {
                     first.compare_coordinate(&second, Axis2::Y).unwrap(),
                     Ordering::Equal
                 );
+                let expected = CurvePoint2::from(hypercurve::Point2::new(r!(1 / 2), r!(1 / 2)));
+                for point in [&first, &second] {
+                    assert!(point.coincides_with(&expected).unwrap());
+                }
             });
             assert_eq!(outcome.certainty(), hypercurve::CurveCertainty::Certified);
             outcome.certified().unwrap();
@@ -80,6 +91,8 @@ fn interior_and_event_points_compare_with_retained_base_relations() {
     }
 }
 
+/// Replay the selected event and singleton ordinates displaced by ±2⁻¹⁰⁰
+/// on its original base. Check both order directions and the other diagonal.
 #[test]
 fn replayed_event_points_keep_singleton_order_and_distinct_neighbors() {
     let half = r!(1 / 2);
@@ -142,6 +155,8 @@ fn replayed_event_points_keep_singleton_order_and_distinct_neighbors() {
     assert!(!opposite.coincides_with(&replay).unwrap());
 }
 
+/// A zero counted budget denies the first ordinate comparison. Retrying
+/// the same retained points with a larger allowance must prove equality.
 #[test]
 fn singleton_point_order_retries_after_counted_exhaustion() {
     let (first, second) = interior_and_event();

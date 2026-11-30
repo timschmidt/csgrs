@@ -1,3 +1,6 @@
+//! Exact chart parameters, directed angular fractions and retained evidence for circular arcs.
+
+/// Policy-scoped query and certainty assertions shared by the integration suite.
 mod support;
 use hypercurve::{
     CircularArc2, Classification, Curve2, CurveGeometry2, CurvePath2, LineSeg2, Point2,
@@ -7,26 +10,32 @@ use hypercurve::{CurveCertainty, CurveFamily2, CurveOperation2, ExactCurveError}
 use hyperreal::RealSign;
 use std::cmp::Ordering;
 
+/// Embed a signed integer as an exact scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Build a Cartesian fixture point with integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Return the shared join parameter of the two semicircle charts.
 fn half() -> Real {
     (r(1) / r(2)).unwrap()
 }
 
+/// Construct an exact ratio with a nonzero fixture denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (r(numerator) / r(denominator)).unwrap()
 }
 
+/// Require an affirmative containment decision under the policy used for replay.
 fn assert_replayed_containment(classification: Classification<bool>) {
     assert_eq!(classification, Classification::Decided(true));
 }
 
+/// Check the control, projective weights and evaluated 3–4–5 point of the unit quarter circle.
 #[test]
 fn quarter_arc_decomposes_to_one_exact_conic() {
     let arc = CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap();
@@ -43,11 +52,13 @@ fn quarter_arc_decomposes_to_one_exact_conic() {
     assert_eq!(span.curve().weights(), [&r(1), &r(1), &r(2)]);
     let third = (r(1) / r(3)).unwrap();
     let point = decomposition.point_at(&third).unwrap();
+    assert_eq!(point, Point2::new(q(4, 5), q(3, 5)));
     assert_eq!(point.x().partial_cmp(point.y()), Some(Ordering::Greater));
     assert_eq!(point.x().partial_cmp(&r(1)), Some(Ordering::Less));
     assert_eq!(point.y().partial_cmp(&r(0)), Some(Ordering::Greater));
 }
 
+/// The upper semicircle joins its two equal parameter intervals at the north pole.
 #[test]
 fn semicircle_uses_two_quarter_spans_with_exact_join() {
     let arc = CircularArc2::try_from_center(p(1, 0), p(-1, 0), p(0, 0), false).unwrap();
@@ -70,6 +81,7 @@ fn semicircle_uses_two_quarter_spans_with_exact_join() {
     );
 }
 
+/// Trim the lower semicircle at two rational chart parameters and recover both selected endpoints after promotion.
 #[test]
 fn rationally_trimmed_semicircle_redecomposes_exactly() {
     let source = Curve2::from(CircularArc2::from_bulge(p(0, 0), p(2, 0), r(1)).unwrap());
@@ -84,6 +96,8 @@ fn rationally_trimmed_semicircle_redecomposes_exactly() {
 
     let decomposition = arc.rational_bezier_decomposition().unwrap();
     assert!(!decomposition.spans().is_empty());
+    assert_eq!(arc.start(), &Point2::new(q(2, 5), -q(4, 5)));
+    assert_eq!(arc.end(), &Point2::new(q(9, 5), -q(3, 5)));
     assert_eq!(
         crate::support::under(&PredicatePolicy::STRICT, || decomposition.point_at(&r(0)))
             .unwrap()
@@ -98,6 +112,7 @@ fn rationally_trimmed_semicircle_redecomposes_exactly() {
     );
 }
 
+/// Trace three clockwise charts in order, including their rational controls, weights and interior witness.
 #[test]
 fn major_arc_preserves_rational_charts_and_requested_orientation() {
     let arc = CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), true).unwrap();
@@ -152,6 +167,7 @@ fn major_arc_preserves_rational_charts_and_requested_orientation() {
     );
 }
 
+/// Invert the angular fractions of three axis crossings for a major sweep with unequal chart angles in either traversal.
 #[test]
 fn angular_inverse_selects_unequal_major_arc_charts() {
     for clockwise in [false, true] {
@@ -186,6 +202,7 @@ fn angular_inverse_selects_unequal_major_arc_charts() {
     }
 }
 
+/// A clockwise three-quarter turn reaches the south and west poles at angular thirds.
 #[test]
 fn sweep_fraction_orders_major_arc_cardinal_points_exactly() {
     let arc = CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), true).unwrap();
@@ -209,6 +226,7 @@ fn sweep_fraction_orders_major_arc_cardinal_points_exactly() {
     );
 }
 
+/// Replay angular fractions through Cartesian evaluation and rational chart inversion at minor, major and full-circle witnesses.
 #[test]
 fn directed_sweep_evaluation_round_trips_minor_major_and_full_arcs() {
     let policy = PredicatePolicy::APPROXIMATE_512;
@@ -328,6 +346,7 @@ fn directed_sweep_evaluation_round_trips_minor_major_and_full_arcs() {
     );
 }
 
+/// An arc clone made before inverse evaluation reuses the selected interior point under strict replay.
 #[test]
 fn inverse_sweep_witness_replays_exact_point_across_existing_clone() {
     let center = Point2::new(r(3), q(13, 6));
@@ -353,6 +372,7 @@ fn inverse_sweep_witness_replays_exact_point_across_existing_clone() {
     );
 }
 
+/// A coincident endpoint on an authored circle closes four consecutive charts and admits every angular direction.
 #[test]
 fn full_circle_uses_four_quarter_spans() {
     let arc = CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap();
@@ -405,6 +425,7 @@ fn full_circle_uses_four_quarter_spans() {
     );
 }
 
+/// Check the three interior cardinal points against successive counterclockwise quarter turns.
 #[test]
 fn sweep_fraction_orders_full_circle_cardinal_points_exactly() {
     let arc = CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap();
@@ -424,6 +445,7 @@ fn sweep_fraction_orders_full_circle_cardinal_points_exactly() {
     );
 }
 
+/// A shared semicircle promotion and a closing diameter retain the lower arc junction and directed boundary endpoints.
 #[test]
 fn top_level_arc_reuses_promotion_and_builds_mixed_boundary() {
     let arc = Curve2::new(CurveGeometry2::CircularArc(
@@ -455,9 +477,18 @@ fn top_level_arc_reuses_promotion_and_builds_mixed_boundary() {
     let path = CurvePath2::try_new(vec![arc, closing]).unwrap();
     let boundary = path.boundary_loop().unwrap();
     assert_eq!(boundary.len(), 3);
-    assert_eq!(boundary.len(), 3);
+    let expected = [
+        (p(-1, 0), p(0, -1)),
+        (p(0, -1), p(1, 0)),
+        (p(1, 0), p(-1, 0)),
+    ];
+    for (piece, (start, end)) in boundary.curves().iter().zip(expected) {
+        assert_eq!(piece.start().coordinates(), Some(&start));
+        assert_eq!(piece.end().coordinates(), Some(&end));
+    }
 }
 
+/// Check approximate receipts, repeated cache use and subsequent strict blockers for sweep, promotion, path and join ordering.
 #[test]
 fn public_arc_native_topology_obeys_terminal_policy_once() {
     let undecidable_zero = support::terminally_unresolved_zero();

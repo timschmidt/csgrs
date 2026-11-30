@@ -34633,6 +34633,88 @@ passed under the owner's full-matrix waiver. The scope scanner found 4,587
 tracked files, including 2,997 Rust sources. Whole-file review of the
 integration register remains at 112 of 115.
 
+## Hypercurve finite circular sweeps, bulges and polynomial section witnesses (30 November 2026)
+
+On `dc3b9b310`, a finite moving arc could become a full-turn membership
+test when its tracked endpoints met. In the regression the two vertical
+supports reach x = 1 at time one. The test constructs the same endpoint
+with a literal zero and with sin²(e) + cos²(e) − 1. Only the literal
+produced the expected degeneracy on the baseline. Membership now uses
+point equality under the caller's policy. The test also selects the east
+pole and excludes the west pole at time 1 − 2⁻⁴⁰, while the arc is live.
+
+At its known apex an authored circle lost its source index in tangent
+classification. The active-vertex regression requires the collapse of
+source edge 17, distinguishes a center erroneously supplied as a junction
+on a nonzero circle, and exercises both ordinary turns and an undecided
+radius. The finite sweep and tangent consumers now share the provenance
+and sign decision for the moved radius. The membership regression runs
+under both strict and provisional policies. The tangent fixture requires
+the strict diagnostics.
+
+The public bulge constructor rejected 1 and −1 perturbed by an expression
+whose zero status remains unknown, although strict arithmetic proves the
+signs of the sums. The new regression checks the sense and retained bulge
+of each resulting arc, the typed failure for the unresolved bulge alone
+and a straight segment for a provable trigonometric zero. The constructor
+uses the existing zero predicate. These corrections concern typed failure,
+certainty, exact curve construction, incidence and source retention
+(P6, P8, P12, P15, P18, P19).
+
+| Whole file reviewed | Scope and evidence |
+| --- | --- |
+| `crates/hypercurve/src/bulge.rs` | Both private fields, construction, accessors, outgoing traversal, the new unit test and an executable semicircle/chord example. |
+| `crates/hypercurve/src/classify.rs` | Oriented-line determinants, scalar predicates, certainty consumption, finite preview comparisons, split ordering and endpoint classification. Checked the policy consumer and segment, split and parameter validation callers. |
+| `crates/hypercurve/tests/hypercurve_arc_bezier.rs` | Twelve public integration cases. The chart value at one third, both quarter-trim endpoints and the oriented endpoints of every reconstructed piece have independent exact expectations. |
+| `crates/hypercurve/tests/polynomial_point_order.rs` | Independently selected graph contacts at (½, ½), coordinate reversal, 2⁻¹⁰⁰ separation, policy changes and counted retry. |
+| `crates/hypercurve/tests/polynomial_curves.rs` | Twenty harness registrations and both support modules, checked against the called fixtures. |
+| `crates/hypercurve/tests/support/polynomial_curves.rs` | Selected circular and cubic fibers, event incidence, singularities, transformed coordinate order, restrictions, invalid selectors and reached work denial. Forged selectors now require the specific invalid-parameter cause. |
+| `crates/hypercurve/tests/support/polynomial_sections.rs` | Finite rational line sections, zero and unknown tangent signs, singular events, mapped quintic fibers, overlaps, region admission, split/requery, budget and policy changes. The horizontal circle section requires both distinct retained endpoints and replays both chord parameters. |
+
+Applying the shared parameter assertion to the parabola's horizontal
+tangent reproduced a test-oracle error. It classified every available cross
+sign as transverse, including zero. Both operand orders now exercise the
+same assertion as transverse cuts and events with an unknown tangent.
+The selected branch parameter, finite line parameter, span indices, signed
+cross product and transversality remain independently checked.
+
+In section 8 of `crates/hypercurve/FUTURE_WORK.md`, checked the six archive
+digests from rational similarities through generated polynomial lines
+against the evidence index. Corrected the historical scope of distinct
+charts and filled-region admission against the later qualification and the
+original closed-parabola fixture. Selected polynomial abscissas onward
+remain to review. The parent skeleton implementation, its unit tests and
+`segment.rs` have partial records. The integration register remains at 112
+of 115 whole files.
+
+Native all-feature checks passed 69 skeleton and 11 bulge unit tests, the
+bulge doctest, 36 public circle/arc/skeleton cases and four dispatch-trace
+cases. Both native and WASI Preview 1 passed the 20 polynomial-curve and
+three selected-point order cases. The WASI no-default-feature run also
+passed 69 skeleton, ten bulge and 33 public circle/arc/skeleton tests. On
+the native host, 19 algebraic line, similarity and component cases, one
+distinct-chart case and 23 polynomial-pair and generated-line cases passed.
+Seven skeleton benchmark groups completed one smoke iteration each.
+The measurements establish execution only.
+
+The warning-denied private HTML build rendered the bulge example, segment
+family choice, moved-radius classification and unit parameter bounds.
+Native all-feature private library JSON attached documentation to eight
+items in `bulge.rs`, 174 in `segment.rs` and 400 in `straight_skeleton.rs`.
+The same files emitted three, 24 and 103 derived members without individual
+prose, respectively. The source review includes the unit-test bodies which
+the library inventory omits.
+
+The classification module contributed 25 documented items and six derived
+members without prose. Its segment cache and policy suites passed 11 and
+12 tests. Private test JSON included six documented items from the arc
+harness, one from the polynomial harness, 14 and 35 from its support files,
+and three from the point-order harness. The expanded test registrations
+matched all 12, 20 and three authored test names respectively. Focused
+warning-denied Clippy, workspace formatting, diff checks and all ten scope
+scanner regressions passed under the owner's full-matrix waiver. The
+scanner inventories 4,587 tracked files including 2,997 Rust sources.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

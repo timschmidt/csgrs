@@ -371,9 +371,9 @@ accounting and fresh-process replay are not established by these rows.
 | A: original CPArti overlap | Native and retained views | Exact area bounds | — | Certified | Intersection, next XOR | — | — | Next XOR empty | — |
 | O: original arc-corner composition | Generated mixed boundary | — | Earlier contacts complete | Certified before erosion | Rebuild XOR and fillet set differences | Blocked: Offset/Line/RealSign | Both fillets complete | Reversal and rebuild complete | — |
 
-Witnesses: L is `support_line_identity_survives_independent_maps_and_reversal`
-and `transforming_a_straight_fragment_keeps_its_exact_line_support`
-in `src/bezier.rs`; C is
+The L witnesses are `support_line_identity_survives_independent_maps_and_reversal`
+in `src/segment.rs` and `transforming_a_straight_fragment_keeps_its_exact_line_support`
+in `src/bezier.rs`. The C witnesses are
 `similarity_preserves_retained_circle_and_selected_chart` and
 `circle_incidence_preserves_subranges_reversal_elevation_and_certainty`;
 N is `native_arc_reconstruction_preserves_circle_tangent_contacts` in
@@ -647,7 +647,7 @@ open. Counted refinement exhaustion is not a bound on all computation.
 
 ## 8. Polynomial-branch sections and filled arrangements
 
-**Admitted.** A graph branch and its retained invertible rational similarities
+**Initial graph-branch qualification (October 2026).** A graph branch and its retained invertible rational similarities
 meet authored native lines with exact algebraic coordinates, or returned restrictions of them,
 in both intersection APIs and both operand orders. Parameters remain in their
 original source charts. Both operands split and the pieces re-enter the same
@@ -665,7 +665,10 @@ the shared region arrangement. The bounded region witnesses cover exact
 classification, Booleans, reconstruction, open clipping, rational similarities,
 mixed circular boundaries and cusp/node incidence. Broader algebraic
 similarities, different pair images, nonlinear maps, general unrelated selected
-chord supports and completion of the full algebraic region domain remain gaps.
+chord supports and completion of the full algebraic region domain were outside
+that qualification. Later increments in this section exercise algebraic
+similarities and rational maps. The [distinct-chart qualification](#distinct-polynomial-charts-r07-2026-11-04)
+records which contacts, overlaps and subsequent operations consume independent charts.
 
 **Rational-similarity section increment (2026-10-26).** Against `b1af6465b3`,
 the original translated quintic fixture reproduced `Unsupported`. Pulling the
@@ -824,9 +827,12 @@ shared rational transforms, actual reached counted exhaustion and retry, policy
 changes, in-memory point replay and split/requery. A regular `y=x^37` section
 explicitly exceeds the ordinary bounded resultant degree schedule, then
 completes through the existing continuation. This one degree-37 case is not an
-arbitrary-degree completion proof. Different image transforms retain their
-explicit `Unsupported` control; filled polynomial region admission remains
-blocked in the unchanged original fixture.
+arbitrary-degree completion proof. At this revision different image transforms
+returned `Unsupported` and the original filled polynomial fixture was blocked.
+The later [distinct-chart qualification](#distinct-polynomial-charts-r07-2026-11-04)
+covers rational relative similarities. The original two parabola branches and
+their closing chord now form a region in
+[`polynomial_pair_sections_and_region_admission`](tests/support/polynomial_sections.rs).
 
 The final release suite passes 2,690 tests (76 suites, 34 existing ignored),
 all 43 root downstream tests and 3,009 tests across six direct dependent

@@ -17,14 +17,17 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial, work_budget};
 use std::cmp::Ordering;
 
+/// Construct an exact ratio for a nonzero fixture denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Make a Cartesian point for an independently computed contact.
 fn p(x: Real, y: Real) -> CurvePoint2 {
     Point2::new(x, y).into()
 }
 
+/// Expand distinct integer monomials (x degree, y degree, coefficient) into coefficient rows.
 fn equation(coefficients: &[(usize, usize, i64)]) -> BivariatePolynomial {
     let mut rows = Vec::<Vec<Real>>::new();
     for &(i, j, value) in coefficients {
@@ -39,6 +42,7 @@ fn equation(coefficients: &[(usize, usize, i64)]) -> BivariatePolynomial {
     BivariatePolynomial::new(rows)
 }
 
+/// Decompose the fixture on the closed box [−1, 1] × [−2, 2] and retain its selected real branches.
 fn set(coefficients: &[(usize, usize, i64)]) -> PolynomialCurveSet2 {
     let topology = decompose_bivariate_curve(
         &equation(coefficients),
@@ -61,17 +65,20 @@ const PARABOLA: &[(usize, usize, i64)] = &[(0, 2, 1), (1, 0, -1)];
 /// `y^2 - x^3`, with a cusp at the event `x = 0`.
 const CUSP: &[(usize, usize, i64)] = &[(0, 2, 1), (3, 0, -1)];
 
+/// Orient a finite vertical segment from y0 to y1 at the given abscissa.
 fn vertical(x: Real, y0: Real, y1: Real) -> Curve2 {
     LineSeg2::try_new(Point2::new(x.clone(), y0), Point2::new(x, y1))
         .unwrap()
         .into()
 }
 
+/// Return the exact separation 2⁻⁸⁰ used near branch events and trim boundaries.
 fn tiny() -> Real {
     let half = (Real::one() / Real::from(1_u64 << 40)).unwrap();
     &half * &half
 }
 
+/// Require a complete section containing exactly one isolated contact and no common component.
 fn one_contact(first: &Curve2, second: &Curve2) -> CurveIntersectionContact2 {
     let result = first.intersect_curve(second).unwrap();
     assert!(result.is_complete());
@@ -80,6 +87,7 @@ fn one_contact(first: &Curve2, second: &Curve2) -> CurveIntersectionContact2 {
     result.contacts()[0].clone()
 }
 
+/// Require a disjoint result and unchanged whole pieces in both operand orders.
 fn assert_disjoint(first: &Curve2, second: &Curve2) {
     for (a, b) in [(first, second), (second, first)] {
         assert!(a.intersect_curve(b).unwrap().is_disjoint());
@@ -90,6 +98,7 @@ fn assert_disjoint(first: &Curve2, second: &Curve2) {
     }
 }
 
+/// Compare a homogeneous linear form of a selected point with an exact scalar.
 fn order(point: &CurvePoint2, [a, b]: [i64; 2], value: Real) -> Ordering {
     point
         .affine_form(a.into(), b.into(), Real::zero())
@@ -135,11 +144,12 @@ fn assert_line_replays(line: &Curve2, parameter: &CurveParameter2, point: &Curve
     }
 }
 
-fn check_contact(
+/// Check both span indices and the oriented tangent cross product, then return
+/// the parameters in branch and line order. A certified zero denotes tangency.
+fn checked_contact_parameters(
     contact: &CurveIntersectionContact2,
     branch_first: bool,
-    branch_parameter: &Real,
-    transverse: Option<RealSign>,
+    cross: Option<RealSign>,
 ) -> (CurveParameter2, CurveParameter2) {
     let (branch, line) = if branch_first {
         (contact.first(), contact.second())
@@ -147,18 +157,32 @@ fn check_contact(
         (contact.second(), contact.first())
     };
     assert_eq!((branch.span_index(), line.span_index()), (0, 0));
-    let branch_value = branch.parameter().unwrap();
+    assert_eq!(
+        contact.is_certified_transverse(),
+        cross.is_some_and(|sign| sign != RealSign::Zero)
+    );
+    assert_eq!(contact.tangent_cross_sign(), cross);
+    (branch.parameter().unwrap(), line.parameter().unwrap())
+}
+
+/// Additionally require the branch parameter to equal the independently specified abscissa.
+fn check_contact_at_abscissa(
+    contact: &CurveIntersectionContact2,
+    branch_first: bool,
+    branch_parameter: &Real,
+    cross: Option<RealSign>,
+) -> (CurveParameter2, CurveParameter2) {
+    let (branch_value, line_value) = checked_contact_parameters(contact, branch_first, cross);
     assert_eq!(
         branch_value
             .compare(&branch_parameter.clone().into())
             .unwrap(),
         Ordering::Equal
     );
-    assert_eq!(contact.is_certified_transverse(), transverse.is_some());
-    assert_eq!(contact.tangent_cross_sign(), transverse);
-    (branch_value, line.parameter().unwrap())
+    (branch_value, line_value)
 }
 
+/// Reverse the oriented cross sign when exactly one traversal or the operand order changes.
 fn opposite(sign: RealSign) -> RealSign {
     match sign {
         RealSign::Positive => RealSign::Negative,
@@ -167,6 +191,7 @@ fn opposite(sign: RealSign) -> RealSign {
     }
 }
 
+/// Section the monotone quintic at x = 0, split both operands, then recut their restrictions.
 pub fn quintic_section_splits_both_operands_and_continues() {
     let quintic = set(QUINTIC);
     assert_eq!(quintic.curves().len(), 1);
@@ -191,7 +216,8 @@ pub fn quintic_section_splits_both_operands_and_continues() {
         } else {
             RealSign::Negative
         };
-        let (_, t) = check_contact(&contact, branch_first, &Real::zero(), Some(expected));
+        let (_, t) =
+            check_contact_at_abscissa(&contact, branch_first, &Real::zero(), Some(expected));
         let contact_point = contact.point();
         assert_fiber_point(contact_point, &equation, &Real::zero());
         assert!(contact_point.coordinates().is_none());
@@ -282,7 +308,8 @@ pub fn quintic_section_splits_both_operands_and_continues() {
                 one_contact(&line, branch)
             };
             let expected = if branch_first { sign } else { opposite(sign) };
-            let (_, t) = check_contact(&contact, branch_first, &q(1, 2), Some(expected));
+            let (_, t) =
+                check_contact_at_abscissa(&contact, branch_first, &q(1, 2), Some(expected));
             assert_fiber_point(contact.point(), &equation, &q(1, 2));
             // y^5 + 5y + 9/2 changes sign on (-83/100, -82/100).
             assert_eq!(
@@ -325,7 +352,8 @@ pub fn quintic_section_splits_both_operands_and_continues() {
                     RealSign::Positive
                 };
                 let sign = if branch_first { sign } else { opposite(sign) };
-                let (s, t) = check_contact(&contact, branch_first, &Real::zero(), Some(sign));
+                let (s, t) =
+                    check_contact_at_abscissa(&contact, branch_first, &Real::zero(), Some(sign));
                 let domain = branch.parameter_domain();
                 let boundary = if branch_end {
                     domain.end()
@@ -351,6 +379,7 @@ pub fn quintic_section_splits_both_operands_and_continues() {
     }
 }
 
+/// Check endpoint inclusion, cuts outside either finite operand and a second cut 2⁻⁸⁰ from the first.
 pub fn quintic_sections_respect_both_active_domains() {
     let quintic = set(QUINTIC);
     let curve = &quintic.curves()[0];
@@ -361,7 +390,7 @@ pub fn quintic_sections_respect_both_active_domains() {
     // A short line containing the root, and one just above it.
     let short = vertical(Real::zero(), q(-89, 100), q(-88, 100));
     let contact = one_contact(curve, &short);
-    check_contact(&contact, true, &Real::zero(), Some(RealSign::Positive));
+    check_contact_at_abscissa(&contact, true, &Real::zero(), Some(RealSign::Positive));
     assert_line_replays(
         &short,
         &contact.second().parameter().unwrap(),
@@ -383,7 +412,7 @@ pub fn quintic_sections_respect_both_active_domains() {
         } else {
             RealSign::Negative
         };
-        let (s, t) = check_contact(&contact, branch_first, &(-1).into(), Some(sign));
+        let (s, t) = check_contact_at_abscissa(&contact, branch_first, &(-1).into(), Some(sign));
         assert_eq!(s, *curve.parameter_domain().start());
         assert_eq!(t.scalar(), Some(&Real::zero()));
         assert!(
@@ -405,7 +434,7 @@ pub fn quintic_sections_respect_both_active_domains() {
     let x = q(2101, 3125);
     let line = vertical(x.clone(), q(-4, 5), 1.into());
     let contact = one_contact(curve, &line);
-    let (_, t) = check_contact(&contact, true, &x, Some(RealSign::Positive));
+    let (_, t) = check_contact_at_abscissa(&contact, true, &x, Some(RealSign::Positive));
     assert_eq!(t, *line.parameter_domain().start());
     assert!(
         contact
@@ -426,7 +455,7 @@ pub fn quintic_sections_respect_both_active_domains() {
         .clone();
     let near = vertical(tiny.clone(), (-3).into(), 3.into());
     let contact = one_contact(&right, &near);
-    check_contact(&contact, true, &tiny, Some(RealSign::Positive));
+    check_contact_at_abscissa(&contact, true, &tiny, Some(RealSign::Positive));
     assert!(!contact.point().coincides_with(&right.start()).unwrap());
     let pieces = right.intersection_topology(&near).unwrap();
     let sliver = &pieces.first()[0];
@@ -436,6 +465,7 @@ pub fn quintic_sections_respect_both_active_domains() {
     assert_eq!(order(contact.point(), [1, 0], half_tiny), Ordering::Equal);
 }
 
+/// Check the missing cross sign at each event and the exact, signed intersections on adjacent branches.
 pub fn vertical_tangent_and_cusp_events_are_not_transverse() {
     for (coefficients, quarter) in [(PARABOLA, q(1, 2)), (CUSP, q(1, 8))] {
         let set = set(coefficients);
@@ -451,7 +481,7 @@ pub fn vertical_tangent_and_cusp_events_are_not_transverse() {
                 } else {
                     one_contact(&line, curve)
                 };
-                let (s, t) = check_contact(&contact, branch_first, &Real::zero(), None);
+                let (s, t) = check_contact_at_abscissa(&contact, branch_first, &Real::zero(), None);
                 assert_eq!(s, *curve.parameter_domain().start());
                 assert_eq!(t.compare(&q(1, 2).into()).unwrap(), Ordering::Equal);
                 assert_line_replays(&line, &t, contact.point());
@@ -468,7 +498,7 @@ pub fn vertical_tangent_and_cusp_events_are_not_transverse() {
                 quarter.clone()
             };
             let contact = one_contact(curve, &vertical(q(1, 4), (-1).into(), 1.into()));
-            check_contact(&contact, true, &q(1, 4), Some(RealSign::Positive));
+            check_contact_at_abscissa(&contact, true, &q(1, 4), Some(RealSign::Positive));
             assert!(contact.point().coincides_with(&p(q(1, 4), y)).unwrap());
         }
     }
@@ -481,7 +511,7 @@ pub fn vertical_tangent_and_cusp_events_are_not_transverse() {
     for (index, curve) in parabola.curves().iter().enumerate() {
         let y = if index == 0 { -&root } else { root.clone() };
         let contact = one_contact(curve, &near);
-        check_contact(&contact, true, &tiny, Some(RealSign::Positive));
+        check_contact_at_abscissa(&contact, true, &tiny, Some(RealSign::Positive));
         assert!(contact.point().coincides_with(&p(tiny.clone(), y)).unwrap());
         assert!(!contact.point().coincides_with(&curve.start()).unwrap());
         let topology = curve.intersection_topology(&near).unwrap();
@@ -489,7 +519,7 @@ pub fn vertical_tangent_and_cusp_events_are_not_transverse() {
         assert_eq!(sliver.parameter_domain().end().scalar(), Some(&tiny));
         // The sliver's event endpoint keeps its non-transverse classification.
         let contact = one_contact(sliver, &vertical(Real::zero(), (-1).into(), 1.into()));
-        check_contact(&contact, true, &Real::zero(), None);
+        check_contact_at_abscissa(&contact, true, &Real::zero(), None);
     }
     // A line ending 2^-80 short of the upper root misses it; one 2^-80 past
     // the root contains it.
@@ -504,6 +534,7 @@ pub fn vertical_tangent_and_cusp_events_are_not_transverse() {
     assert_disjoint(&parabola.curves()[0], &short);
 }
 
+/// Use a parameter selected on the source quintic to evaluate a translated line and distinguish a nearby image.
 pub fn selected_line_parameters_replay_their_transformed_fiber() {
     let set = set(QUINTIC);
     let source = &set.curves()[0];
@@ -563,6 +594,7 @@ pub fn selected_line_parameters_replay_their_transformed_fiber() {
     ));
 }
 
+/// Recover source parameters, branch selection and tangent orientation after rational similarities and further cuts.
 pub fn mapped_quintic_line_sections_keep_source_parameters() {
     let quintic = set(QUINTIC);
     let source = &quintic.curves()[0];
@@ -901,6 +933,7 @@ pub fn mapped_quintic_line_sections_keep_source_parameters() {
     }
 }
 
+/// Rotate or reflect singular events, regular tangencies, secants and a continuous diagonal overlap.
 pub fn mapped_sections_preserve_singular_and_tangent_contacts() {
     for [a, b, d, e, tx, ty] in [[0, -1, 1, 0, 3, 4], [-3, 4, 4, 3, -2, 1]] {
         let transform = Similarity2::try_from_real_affine(
@@ -1020,6 +1053,7 @@ pub fn mapped_sections_preserve_singular_and_tangent_contacts() {
     }
 }
 
+/// Measure a denied section and successful retry, then consume the split pieces after their operands drop.
 pub fn mapped_sections_survive_budget_retry_and_policy_changes() {
     let transform = Similarity2::try_from_real_affine(
         (-3).into(),
@@ -1090,6 +1124,7 @@ pub fn mapped_sections_survive_budget_retry_and_policy_changes() {
     }
 }
 
+/// Exclude a disjoint parabola branch and classify a point inside a loop closed by a finite vertical chord.
 pub fn polynomial_pair_sections_and_region_admission() {
     let quintic = set(QUINTIC);
     let curve = &quintic.curves()[0];
@@ -1140,6 +1175,7 @@ pub fn polynomial_pair_sections_and_region_admission() {
     );
 }
 
+/// Reuse split pieces after source drop, exhausted work and policy transitions, including the path consumer.
 pub fn sections_survive_context_drop_budgets_and_policies() {
     let (pieces, lines, point) = {
         let quintic = set(QUINTIC);
@@ -1162,7 +1198,9 @@ pub fn sections_survive_context_drop_budgets_and_policies() {
     let denied = work_budget::with_budget(work_budget::WorkBudget::ZERO, || {
         pieces[1].intersect_curve(&vertical(q(1, 2), (-3).into(), 3.into()))
     });
-    assert!(denied.result.is_err());
+    let reached = denied.result.unwrap_err();
+    assert_eq!((reached.limit(), reached.used()), (0, 0));
+    assert!(reached.requested() > 0);
     // Two parabola roots in one fiber need subdivision to separate.
     let limited = PolynomialCurveSet2::from_topology(
         set(PARABOLA).topology().clone(),
@@ -1213,6 +1251,7 @@ pub fn sections_survive_context_drop_budgets_and_policies() {
     ));
 }
 
+/// Construct the oriented finite chord between two distinct Cartesian endpoints.
 fn segment(start: [Real; 2], end: [Real; 2]) -> Curve2 {
     let [x0, y0] = start;
     let [x1, y1] = end;
@@ -1229,6 +1268,7 @@ const GRAPH_PARABOLA: &[(usize, usize, i64)] = &[(0, 1, 1), (2, 0, -1)];
 /// `y - x`, which contains the line `y = x`.
 const DIAGONAL: &[(usize, usize, i64)] = &[(0, 1, 1), (1, 0, -1)];
 
+/// Require the contact to satisfy the original line equation ax + by + c = 0.
 fn assert_on_line(point: &CurvePoint2, [a, b, c]: [i64; 3]) {
     assert_eq!(
         point
@@ -1239,26 +1279,7 @@ fn assert_on_line(point: &CurvePoint2, [a, b, c]: [i64; 3]) {
     );
 }
 
-/// Returns the branch abscissa and line parameter of a contact.
-fn check_contact_at(
-    contact: &CurveIntersectionContact2,
-    branch_first: bool,
-    cross: Option<RealSign>,
-) -> (CurveParameter2, CurveParameter2) {
-    let (branch, line) = if branch_first {
-        (contact.first(), contact.second())
-    } else {
-        (contact.second(), contact.first())
-    };
-    assert_eq!((branch.span_index(), line.span_index()), (0, 0));
-    assert_eq!(
-        contact.is_certified_transverse(),
-        cross.is_some_and(|sign| sign != RealSign::Zero)
-    );
-    assert_eq!(contact.tangent_cross_sign(), cross);
-    (branch.parameter().unwrap(), line.parameter().unwrap())
-}
-
+/// Isolate the quintic crossing with y = 3x and recut the retained right subarc with a different line.
 pub fn sloped_section_splits_both_operands_and_continues() {
     let quintic = set(QUINTIC);
     let equation = quintic.topology().equation().clone();
@@ -1273,7 +1294,7 @@ pub fn sloped_section_splits_both_operands_and_continues() {
         } else {
             RealSign::Negative
         };
-        let (x, t) = check_contact_at(&contact, branch_first, Some(sign));
+        let (x, t) = checked_contact_parameters(&contact, branch_first, Some(sign));
         let contact_point = contact.point();
         assert!(contact_point.coordinates().is_none());
         assert_on_line(contact_point, [3, -1, 0]);
@@ -1377,6 +1398,7 @@ pub fn sloped_section_splits_both_operands_and_continues() {
     assert!(left.intersect_curve(&second).unwrap().is_disjoint());
 }
 
+/// Select both intersections of y = 3/5 on the upper circle branch and replay their paired parameters.
 pub fn horizontal_section_keeps_only_its_own_branch_roots() {
     let circle = set(CIRCLE);
     assert_eq!(circle.curves().len(), 2);
@@ -1393,7 +1415,7 @@ pub fn horizontal_section_keeps_only_its_own_branch_roots() {
         (RealSign::Negative, (q(27, 100), q(28, 100))),
         (RealSign::Positive, (q(72, 100), q(73, 100))),
     ]) {
-        let (x, t) = check_contact_at(contact, true, Some(sign));
+        let (x, t) = checked_contact_parameters(contact, true, Some(sign));
         assert_on_line(contact.point(), [0, 5, -3]);
         assert_eq!(order(contact.point(), [1, 0], bounds.0), Ordering::Greater);
         assert_eq!(order(contact.point(), [1, 0], bounds.1), Ordering::Less);
@@ -1412,15 +1434,32 @@ pub fn horizontal_section_keeps_only_its_own_branch_roots() {
     let (arc, chord) = (&topology.first()[1], &topology.second()[1]);
     let result = arc.intersect_curve(chord).unwrap();
     assert_eq!(result.contacts().len(), 2);
-    for contact in result.contacts() {
-        let s = contact.first().parameter().unwrap();
-        let domain = arc.parameter_domain();
-        assert!(s == *domain.start() || s == *domain.end());
+    let domain = arc.parameter_domain();
+    for (contact, boundary) in result.contacts().iter().zip([domain.start(), domain.end()]) {
+        assert_eq!(
+            contact
+                .first()
+                .parameter()
+                .unwrap()
+                .compare(boundary)
+                .unwrap(),
+            Ordering::Equal
+        );
+        let line_parameter = contact.second().parameter().unwrap();
+        assert_eq!(line_parameter.compare(boundary).unwrap(), Ordering::Equal);
+        assert!(
+            chord
+                .point_at(&line_parameter)
+                .unwrap()
+                .coincides_with(contact.point())
+                .unwrap()
+        );
     }
     let pieces = arc.intersection_topology(chord).unwrap();
     assert_eq!((pieces.first().len(), pieces.second().len()), (1, 1));
 }
 
+/// Distinguish an isolated parabola tangency from a secant, a miss, an endpoint and a whole shared line.
 pub fn tangent_lines_and_line_components_keep_their_meaning() {
     let parabola = set(GRAPH_PARABOLA);
     assert_eq!(parabola.curves().len(), 1);
@@ -1434,8 +1473,8 @@ pub fn tangent_lines_and_line_components_keep_their_meaning() {
         } else {
             one_contact(&tangent, curve)
         };
-        let (x, t) = check_contact_at(&contact, branch_first, Some(RealSign::Zero));
-        assert_eq!(x.compare(&Real::zero().into()).unwrap(), Ordering::Equal);
+        let (_, t) =
+            check_contact_at_abscissa(&contact, branch_first, &Real::zero(), Some(RealSign::Zero));
         assert_eq!(t.compare(&q(1, 2).into()).unwrap(), Ordering::Equal);
         assert!(
             contact
@@ -1454,7 +1493,7 @@ pub fn tangent_lines_and_line_components_keep_their_meaning() {
         (q(-1, 2), RealSign::Positive),
         (q(1, 2), RealSign::Negative),
     ]) {
-        check_contact_at(contact, true, Some(sign));
+        checked_contact_parameters(contact, true, Some(sign));
         assert!(contact.point().coincides_with(&p(x, q(1, 4))).unwrap());
     }
     assert_disjoint(
@@ -1465,7 +1504,7 @@ pub fn tangent_lines_and_line_components_keep_their_meaning() {
     let quintic = set(QUINTIC);
     let corner = segment([(-1).into(), (-1).into()], [1.into(), 1.into()]);
     let contact = one_contact(&quintic.curves()[0], &corner);
-    let (x, t) = check_contact_at(&contact, true, Some(RealSign::Positive));
+    let (x, t) = checked_contact_parameters(&contact, true, Some(RealSign::Positive));
     assert_eq!(x, *quintic.curves()[0].parameter_domain().start());
     assert_eq!(t, *corner.parameter_domain().start());
     // The original shared-component fixture now retains a complete overlap.
