@@ -66,6 +66,8 @@ pub(crate) fn represented_native_subcurve(
         .map(|curve| Some(if reversed { curve.reversed() } else { curve })))
 }
 
+/// Recover a native primitive from retained endpoints, supporting geometry and traversal.
+/// Consumers requiring a simple directed segment must also certify injectivity.
 pub(crate) fn retained_native_fragment_segment(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
@@ -183,7 +185,9 @@ pub(crate) fn retained_native_fragment_segment(
     }
 }
 
-fn native_endpoint(
+/// Resolve a selected point into exact Cartesian coordinates when its retained
+/// witness permits it. Preserve uncertainty while following deferred endpoints.
+pub(crate) fn native_endpoint(
     point: &CurvePoint2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Point2>> {
@@ -208,6 +212,8 @@ fn native_endpoint(
     }
 }
 
+/// Recover a primitive image from a materialized Bézier, consulting retained
+/// line or circle evidence and then the supported line and conic recognizers.
 pub(crate) fn materialized_native_subcurve_segment(
     curve: &BezierSubcurve2,
     policy: &CurveContext,

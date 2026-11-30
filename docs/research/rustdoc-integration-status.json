@@ -167,9 +167,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "265dff40bd0143a94bd365e6178cc66e5832fc5fc5bc987afb55c11e38f5b1bb",
-      "review_base_revision": "62beca5c4",
-      "reviewed_sha256": "1c301bd2436935a3d30c43cb039a43ccea0c087ae4b83110e35e48eecf772ab8",
-      "generated_scope": "All authored fixtures, including the new spline and weighted cubic traversal cases, the square helper and the nested graph component lookup reviewed. Standalone private inventory 7/7. Expanded harness contains eight tests. The ninth test checks both traversals of a translated rectangle with independently represented unit coordinates. It requires certified completion, exact ridge endpoint queries, terminal times and source indices. The eleven-test harness now also exercises unchecked contour admission, failed closure versus unresolved junctions, and a valid triangle through checked and unchecked construction. The expanded harness and WASI runner include both new regressions."
+      "review_base_revision": "fd8e75eaf",
+      "reviewed_sha256": "b380bebc8d303ea7ea71e353c7fedb2fa921ed650733992539732a732238fd50",
+      "generated_scope": "All authored fixtures, including the new spline and weighted cubic traversal cases, the square helper and the nested graph component lookup reviewed. Standalone private inventory 7/7. Expanded harness contains eight tests. The ninth test checks both traversals of a translated rectangle with independently represented unit coordinates. It requires certified completion, exact ridge endpoint queries, terminal times and source indices. The eleven-test harness now also exercises unchecked contour admission, failed closure versus unresolved junctions, and a valid triangle through checked and unchecked construction. The expanded harness and WASI runner include both new regressions. Three additional Cargo regressions cover retained straight sides, reversed circular trims and rejection of a curved edge after a proved chord. Source indices, oriented images and independent collapse times are checked."
     },
     {
       "path": "crates/hyperdrc/Cargo.toml",

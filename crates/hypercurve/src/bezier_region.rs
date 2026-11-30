@@ -28,9 +28,9 @@ mod point_ray;
 #[cfg(test)]
 mod retained_circular_tests;
 use corner_edit::*;
-pub(crate) use native_fragments::materialized_native_subcurve_segment;
 pub(crate) use native_fragments::represented_native_subcurve;
 pub(crate) use native_fragments::retained_native_fragment_segment;
+pub(crate) use native_fragments::{materialized_native_subcurve_segment, native_endpoint};
 use offset_joins::*;
 pub(crate) use offset_spans::*;
 use point_location::*;

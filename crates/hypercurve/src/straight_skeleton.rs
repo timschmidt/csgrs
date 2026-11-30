@@ -18,6 +18,11 @@
 mod event_nodes;
 use event_nodes::*;
 
+mod pair_tracking;
+use pair_tracking::*;
+
+mod path;
+
 mod line_builders;
 use line_builders::*;
 
@@ -29,12 +34,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hyperreal::{Real, RealSign};
 
-use crate::arc_bezier::{rational_bezier_circular_arc, rational_quadratic_circular_arc};
 use crate::classify::{compare_reals, is_zero, real_sign};
-use crate::{
-    BezierLineImageFitRelation, Classification, Contour2, CurveContext, CurveFamily2,
-    CurveGeometry2, CurvePath2, CurveResult, Point2, Segment2,
-};
+use crate::{Classification, Contour2, CurveContext, CurveFamily2, CurveResult, Point2, Segment2};
 
 /// How the skeleton dispatcher admits an input family. Each contour still
 /// requires topology validation and decidable event ordering.
@@ -51,7 +52,9 @@ pub enum StraightSkeletonCurveFamilySupport2 {
 }
 
 impl CurveFamily2 {
-    /// Return the available straight-skeleton support for this curve family.
+    /// Classify the support recognized by the path dispatcher. Retained
+    /// images require a proof for the complete oriented edge, including its
+    /// selected range. Family membership alone cannot admit a trim.
     pub const fn straight_skeleton_support(self) -> StraightSkeletonCurveFamilySupport2 {
         match self {
             Self::Line | Self::CircularArc => StraightSkeletonCurveFamilySupport2::NativeExact,
@@ -61,10 +64,10 @@ impl CurveFamily2 {
             Self::RationalQuadraticBezier | Self::RationalBezier | Self::Nurbs => {
                 StraightSkeletonCurveFamilySupport2::CertifiedLineOrCircularArc
             }
-            Self::PolynomialBSpline => StraightSkeletonCurveFamilySupport2::CertifiedLineImage,
-            Self::AnalyticParallel | Self::ImplicitPolynomial => {
-                StraightSkeletonCurveFamilySupport2::Unsupported
+            Self::PolynomialBSpline | Self::AnalyticParallel => {
+                StraightSkeletonCurveFamilySupport2::CertifiedLineImage
             }
+            Self::ImplicitPolynomial => StraightSkeletonCurveFamilySupport2::Unsupported,
         }
     }
 }
@@ -396,6 +399,8 @@ pub enum StraightSkeletonBlocker2 {
         curve_index: usize,
         /// Family of the curve at that index.
         family: CurveFamily2,
+        /// Predicate, boundary or resource condition that stopped the proof.
+        reason: crate::UncertaintyReason,
     },
     /// The source contour has a self-contact or self-intersection.
     SelfContact,
@@ -430,6 +435,8 @@ pub enum StraightSkeletonBlocker2 {
         /// Second support index involved in the blocked transition.
         second_source_edge: usize,
     },
+    /// The recorded junction lacks the side or radial direction needed to select a departing branch.
+    AmbiguousWavefrontBranch,
     /// A wavefront relation could not be decided exactly.
     UncertainWavefrontRelation,
     /// Candidate collapse times could not be totally ordered.
@@ -1935,8 +1942,8 @@ impl Contour2 {
                 continue;
             };
             let collapse_time = (signed_radius / &orientation_scalar)?;
-            if compare_reals(&collapse_time, &Real::zero(), policy) == Some(Ordering::Greater)
-                && !update_minimum_real(&mut local_bound, &collapse_time, policy)
+            if let Some(time) = decided!(positive_collapse_time(&collapse_time, policy), Ok)
+                && !update_minimum_real(&mut local_bound, time, policy)
             {
                 return Ok(Classification::Uncertain(
                     crate::UncertaintyReason::RealSign,
@@ -2474,23 +2481,23 @@ impl Contour2 {
             }
         }
         let radius_collapse_time = (signed_radius / &orientation_scalar)?;
-        if real_sign(&radius_collapse_time, policy) == Some(RealSign::Positive) {
-            match compare_reals(&radius_collapse_time, &event_time, policy) {
-                Some(Ordering::Less) => return Ok(None),
-                Some(Ordering::Equal | Ordering::Greater) => {}
-                None => {
-                    return Ok(Some(StraightSkeletonResult2 {
-                        stage: StraightSkeletonStage2::EventScheduling,
-                        source_edge_count: 2,
-                        event_count: 0,
-                        simultaneous_event_count: 0,
-                        split_event_count: 0,
-                        vertex_event_count: 0,
-                        skeleton: None,
-                        blocker: Some(StraightSkeletonBlocker2::UncertainEventOrdering),
-                    }));
+        let uncertain_order = || {
+            Some(blocked_shape_preserving_evidence(
+                2,
+                StraightSkeletonStage2::EventScheduling,
+                StraightSkeletonBlocker2::UncertainEventOrdering,
+            ))
+        };
+        match positive_collapse_time(&radius_collapse_time, policy) {
+            Classification::Decided(Some(collapse)) => {
+                match compare_reals(collapse, &event_time, policy) {
+                    Some(Ordering::Less) => return Ok(None),
+                    Some(Ordering::Equal | Ordering::Greater) => {}
+                    None => return Ok(uncertain_order()),
                 }
             }
+            Classification::Decided(None) => {}
+            Classification::Uncertain(_) => return Ok(uncertain_order()),
         }
         let moved_constant = constant + &event_time;
         let signed_distance = normal_x * center.x() + normal_y * center.y() - moved_constant;
@@ -2841,359 +2848,6 @@ fn general_shape_preserving_straight_skeleton_evidence(
             blocker: Some(blocker),
         },
     })
-}
-
-impl CurvePath2 {
-    /// Construct a straight skeleton through the native family dispatcher.
-    ///
-    /// Line and circular-arc carriers preserve their exact source geometry.
-    /// A higher-order line image must trace its chord continuously in one
-    /// direction. Retracing yields a self-contact blocker and a jump between
-    /// adjacent spans is a disconnected-path error. Supported circular-conic
-    /// reductions retain the selected arc. Failure to establish a required
-    /// reduction yields a blocker identifying the input curve.
-    pub fn straight_skeleton(&self) -> crate::ExactCurveResult<StraightSkeletonResult2> {
-        self.straight_skeleton_with_policy(&crate::policy::principal_context())
-            .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(
-                    crate::CurveOperation2::StraightSkeleton,
-                    cause,
-                )
-            })
-    }
-
-    /// [`Self::straight_skeleton`] under an explicit predicate policy.
-    pub(crate) fn straight_skeleton_with_policy(
-        &self,
-        policy: &CurveContext,
-    ) -> CurveResult<StraightSkeletonResult2> {
-        let source_edge_count = self.curves().len();
-        let mut segments = Vec::with_capacity(source_edge_count);
-        for (curve_index, curve) in self.curves().iter().enumerate() {
-            let segment = match curve.geometry() {
-                None => {
-                    return Ok(unsupported_curve_family_evidence(
-                        source_edge_count,
-                        curve_index,
-                        curve.family(),
-                    ));
-                }
-                Some(CurveGeometry2::Line(line)) => Segment2::Line(line.clone()),
-                Some(CurveGeometry2::CircularArc(arc)) => Segment2::Arc(arc.clone()),
-                Some(CurveGeometry2::QuadraticBezier(curve)) => {
-                    match curve.fit_exact_line_image_with_policy(policy)? {
-                        Classification::Decided(BezierLineImageFitRelation::Fit(fit)) => {
-                            Segment2::Line(fit.line().clone())
-                        }
-                        Classification::Decided(BezierLineImageFitRelation::NotLine) => {
-                            return Ok(unsupported_curve_family_evidence(
-                                source_edge_count,
-                                curve_index,
-                                CurveFamily2::QuadraticBezier,
-                            ));
-                        }
-                        Classification::Uncertain(_) => {
-                            return Ok(uncertain_curve_family_evidence(
-                                source_edge_count,
-                                curve_index,
-                                CurveFamily2::QuadraticBezier,
-                            ));
-                        }
-                    }
-                }
-                Some(CurveGeometry2::CubicBezier(curve)) => {
-                    match curve.fit_exact_line_image_with_policy(policy)? {
-                        Classification::Decided(BezierLineImageFitRelation::Fit(fit)) => {
-                            Segment2::Line(fit.line().clone())
-                        }
-                        Classification::Decided(BezierLineImageFitRelation::NotLine) => {
-                            return Ok(unsupported_curve_family_evidence(
-                                source_edge_count,
-                                curve_index,
-                                CurveFamily2::CubicBezier,
-                            ));
-                        }
-                        Classification::Uncertain(_) => {
-                            return Ok(uncertain_curve_family_evidence(
-                                source_edge_count,
-                                curve_index,
-                                CurveFamily2::CubicBezier,
-                            ));
-                        }
-                    }
-                }
-                Some(CurveGeometry2::RationalQuadraticBezier(curve)) => {
-                    match curve.fit_exact_line_image_with_policy(policy)? {
-                        Classification::Decided(BezierLineImageFitRelation::Fit(fit)) => {
-                            Segment2::Line(fit.line().clone())
-                        }
-                        Classification::Decided(BezierLineImageFitRelation::NotLine) => {
-                            match rational_quadratic_circular_arc(curve, policy)? {
-                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
-                                Classification::Decided(None) => {
-                                    return Ok(unsupported_curve_family_evidence(
-                                        source_edge_count,
-                                        curve_index,
-                                        CurveFamily2::RationalQuadraticBezier,
-                                    ));
-                                }
-                                Classification::Uncertain(_) => {
-                                    return Ok(uncertain_curve_family_evidence(
-                                        source_edge_count,
-                                        curve_index,
-                                        CurveFamily2::RationalQuadraticBezier,
-                                    ));
-                                }
-                            }
-                        }
-                        Classification::Uncertain(_) => {
-                            match rational_quadratic_circular_arc(curve, policy)? {
-                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
-                                Classification::Decided(None) | Classification::Uncertain(_) => {
-                                    return Ok(uncertain_curve_family_evidence(
-                                        source_edge_count,
-                                        curve_index,
-                                        CurveFamily2::RationalQuadraticBezier,
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-                Some(CurveGeometry2::RationalBezier(curve)) => {
-                    match curve.fit_exact_line_image_with_policy(policy)? {
-                        Classification::Decided(BezierLineImageFitRelation::Fit(fit)) => {
-                            Segment2::Line(fit.line().clone())
-                        }
-                        Classification::Decided(BezierLineImageFitRelation::NotLine) => {
-                            match rational_bezier_circular_arc(curve, policy)? {
-                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
-                                Classification::Decided(None) => {
-                                    return Ok(unsupported_curve_family_evidence(
-                                        source_edge_count,
-                                        curve_index,
-                                        CurveFamily2::RationalBezier,
-                                    ));
-                                }
-                                Classification::Uncertain(_) => {
-                                    return Ok(uncertain_curve_family_evidence(
-                                        source_edge_count,
-                                        curve_index,
-                                        CurveFamily2::RationalBezier,
-                                    ));
-                                }
-                            }
-                        }
-                        Classification::Uncertain(_) => {
-                            match rational_bezier_circular_arc(curve, policy)? {
-                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
-                                Classification::Decided(None) | Classification::Uncertain(_) => {
-                                    return Ok(uncertain_curve_family_evidence(
-                                        source_edge_count,
-                                        curve_index,
-                                        CurveFamily2::RationalBezier,
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-                Some(CurveGeometry2::PolynomialBSpline(spline)) => {
-                    match control_net_line_image(
-                        spline.start(),
-                        spline.end(),
-                        spline.control_points(),
-                        None,
-                        policy,
-                    )? {
-                        Classification::Decided(Some(line)) => Segment2::Line(line),
-                        Classification::Decided(None) => {
-                            return Ok(unsupported_curve_family_evidence(
-                                source_edge_count,
-                                curve_index,
-                                CurveFamily2::PolynomialBSpline,
-                            ));
-                        }
-                        Classification::Uncertain(_) => {
-                            return Ok(uncertain_curve_family_evidence(
-                                source_edge_count,
-                                curve_index,
-                                CurveFamily2::PolynomialBSpline,
-                            ));
-                        }
-                    }
-                }
-                Some(CurveGeometry2::Nurbs(spline)) => {
-                    let line_image = if let Some(controls) = spline.affine_control_points() {
-                        control_net_line_image(
-                            spline.start(),
-                            spline.end(),
-                            controls,
-                            Some(spline.weights()),
-                            policy,
-                        )?
-                    } else {
-                        Classification::Decided(None)
-                    };
-                    match line_image {
-                        Classification::Decided(Some(line)) => Segment2::Line(line),
-                        Classification::Decided(None) => {
-                            match nurbs_single_span_circular_arc(spline, policy)? {
-                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
-                                Classification::Decided(None) => {
-                                    return Ok(unsupported_curve_family_evidence(
-                                        source_edge_count,
-                                        curve_index,
-                                        CurveFamily2::Nurbs,
-                                    ));
-                                }
-                                Classification::Uncertain(_) => {
-                                    return Ok(uncertain_curve_family_evidence(
-                                        source_edge_count,
-                                        curve_index,
-                                        CurveFamily2::Nurbs,
-                                    ));
-                                }
-                            }
-                        }
-                        Classification::Uncertain(_) => {
-                            match nurbs_single_span_circular_arc(spline, policy)? {
-                                Classification::Decided(Some(arc)) => Segment2::Arc(arc),
-                                Classification::Decided(None) | Classification::Uncertain(_) => {
-                                    return Ok(uncertain_curve_family_evidence(
-                                        source_edge_count,
-                                        curve_index,
-                                        CurveFamily2::Nurbs,
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-            };
-            if let Segment2::Line(line) = &segment
-                && curve.family() != CurveFamily2::Line
-            {
-                match curve.fitted_line_has_simple_traversal(line, policy)? {
-                    Classification::Decided(true) => {}
-                    Classification::Decided(false) => {
-                        return Ok(blocked_shape_preserving_evidence(
-                            source_edge_count,
-                            StraightSkeletonStage2::InputValidation,
-                            StraightSkeletonBlocker2::SelfContact,
-                        ));
-                    }
-                    Classification::Uncertain(_) => {
-                        return Ok(uncertain_curve_family_evidence(
-                            source_edge_count,
-                            curve_index,
-                            curve.family(),
-                        ));
-                    }
-                }
-            }
-            segments.push(segment);
-        }
-        Contour2::try_new(segments)?.straight_skeleton_with_policy(policy)
-    }
-}
-
-/// Try circular-conic recovery on a NURBS with exactly one extracted Bézier span.
-/// Multiple spans give no single-span certificate. Failed decomposition retains its cause.
-fn nurbs_single_span_circular_arc(
-    curve: &crate::NurbsCurve2,
-    policy: &CurveContext,
-) -> CurveResult<Classification<Option<crate::CircularArc2>>> {
-    let decomposition = match curve.bezier_decomposition_with_policy(policy) {
-        Ok(Classification::Decided(decomposition)) => decomposition,
-        Ok(Classification::Uncertain(reason)) => {
-            return Ok(Classification::Uncertain(reason));
-        }
-        Err(crate::ExactCurveError::Invalid { cause, .. }) => return Err(cause.clone()),
-        Err(crate::ExactCurveError::Blocked(blocker)) => {
-            return Ok(Classification::Uncertain(blocker.reason()));
-        }
-    };
-    let [span] = decomposition.spans() else {
-        return Ok(Classification::Decided(None));
-    };
-    rational_bezier_circular_arc(span.curve(), policy)
-}
-
-/// Test the affine control hull against the closed endpoint segment. Rational controls
-/// require weights of one nonzero sign. This geometric screen alone permits retracing
-/// and gaps at full-multiplicity knots.
-fn control_net_line_image(
-    start: &Point2,
-    end: &Point2,
-    controls: &[Point2],
-    weights: Option<&[Real]>,
-    policy: &CurveContext,
-) -> CurveResult<Classification<Option<crate::LineSeg2>>> {
-    if let Some(weights) = weights {
-        let mut common_sign = None;
-        for weight in weights {
-            let sign = match real_sign(weight, policy) {
-                Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-                Some(RealSign::Zero) => return Ok(Classification::Decided(None)),
-                None => {
-                    return Ok(Classification::Uncertain(
-                        crate::UncertaintyReason::RealSign,
-                    ));
-                }
-            };
-            match common_sign {
-                Some(common) if common != sign => return Ok(Classification::Decided(None)),
-                Some(_) => {}
-                None => common_sign = Some(sign),
-            }
-        }
-    }
-    let line = match crate::LineSeg2::try_new(start.clone(), end.clone()) {
-        Ok(line) => line,
-        Err(crate::CurveError::ZeroLengthLine) => return Ok(Classification::Decided(None)),
-        Err(cause) => return Err(cause),
-    };
-    for control in controls {
-        match line.contains_point_with_policy(control, policy) {
-            Classification::Decided(true) => {}
-            Classification::Decided(false) => return Ok(Classification::Decided(None)),
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        }
-    }
-    Ok(Classification::Decided(Some(line)))
-}
-
-/// Record which path element lacked a supported reduction during input validation.
-fn unsupported_curve_family_evidence(
-    source_edge_count: usize,
-    curve_index: usize,
-    family: CurveFamily2,
-) -> StraightSkeletonResult2 {
-    blocked_shape_preserving_evidence(
-        source_edge_count,
-        StraightSkeletonStage2::InputValidation,
-        StraightSkeletonBlocker2::UnsupportedCurveFamily {
-            curve_index,
-            family,
-        },
-    )
-}
-
-/// Record a path element whose required line or circle reduction could not be decided.
-fn uncertain_curve_family_evidence(
-    source_edge_count: usize,
-    curve_index: usize,
-    family: CurveFamily2,
-) -> StraightSkeletonResult2 {
-    blocked_shape_preserving_evidence(
-        source_edge_count,
-        StraightSkeletonStage2::InputValidation,
-        StraightSkeletonBlocker2::UncertainCurveFamilyReduction {
-            curve_index,
-            family,
-        },
-    )
 }
 
 /// Construct blocker evidence with the supplied stage and input count, zero event
@@ -3567,7 +3221,7 @@ fn certified_single_bubble_reduction(
                     orientation,
                     None,
                     policy,
-                ) {
+                )? {
                     Ok(matches) => matches,
                     Err(blocker) => return Ok(Err(blocker)),
                 };
@@ -4821,7 +4475,7 @@ fn tracked_recorded_three_support_event(
                 orientation,
                 *branch_hint,
                 policy,
-            ) {
+            )? {
                 Ok(true) => {}
                 Ok(false) => {
                     all_match = false;
@@ -5010,7 +4664,7 @@ fn shape_preserving_three_edge_terminal_candidates(
                 orientation,
                 active.pair_branch.get(&(first, second)).copied(),
                 policy,
-            ) {
+            )? {
                 Ok(matches) => matches,
                 Err(blocker) => return Ok(Err(blocker)),
             };
@@ -6493,6 +6147,19 @@ fn sort_splice_events(events: &mut [StraightSkeletonSpliceEvent2], policy: &Curv
     true
 }
 
+/// A circle bounds the future event window only if its collapse follows time zero.
+/// An unresolved sign leaves the lifetime unresolved for both schedulers.
+fn positive_collapse_time<'a>(
+    time: &'a Real,
+    policy: &CurveContext,
+) -> Classification<Option<&'a Real>> {
+    match real_sign(time, policy) {
+        Some(RealSign::Positive) => Classification::Decided(Some(time)),
+        Some(RealSign::Zero | RealSign::Negative) => Classification::Decided(None),
+        None => Classification::Uncertain(crate::UncertaintyReason::RealSign),
+    }
+}
+
 /// Keep the earliest proved candidate. An undecided comparison leaves the minimum intact.
 fn update_minimum_real(
     minimum: &mut Option<Real>,
@@ -6571,7 +6238,7 @@ fn tracked_three_support_event(
                 orientation,
                 None,
                 policy,
-            ) {
+            )? {
                 Ok(matches) => matches,
                 Err(blocker) => return Ok(Err(blocker)),
             };
@@ -6618,368 +6285,6 @@ fn three_support_candidate_is_live(
         }
     }
     Ok(Ok(true))
-}
-
-/// Require forward time and compare the signed sides of the curved intersection branches. A
-/// proved tangency is a common endpoint. A departing branch at tangency needs a selector.
-fn tracked_support_pair_branch_matches(
-    first: &ShapePreservingSupport2,
-    second: &ShapePreservingSupport2,
-    start: &Point2,
-    start_time: &Real,
-    candidate: &Point2,
-    candidate_time: &Real,
-    orientation: RealSign,
-    branch_hint: Option<RealSign>,
-    policy: &CurveContext,
-) -> Result<bool, StraightSkeletonBlocker2> {
-    match compare_reals(candidate_time, start_time, policy) {
-        Some(Ordering::Greater) => {}
-        Some(Ordering::Equal | Ordering::Less) => return Ok(false),
-        None => return Err(StraightSkeletonBlocker2::UncertainEventOrdering),
-    }
-    let Some(start_measure) = support_pair_branch_measure(first, second, start) else {
-        return Ok(true);
-    };
-    let candidate_measure = support_pair_branch_measure(first, second, candidate)
-        .expect("curved pair has a branch measure");
-    let branch_sign = |measure: &Real| {
-        if is_zero(measure, policy) == Some(true) {
-            Some(RealSign::Zero)
-        } else {
-            real_sign(measure, policy)
-        }
-    };
-    let candidate_sign = match branch_sign(&candidate_measure) {
-        Some(sign) => sign,
-        None if support_pair_is_tangent_at_time(
-            first,
-            second,
-            candidate_time,
-            orientation,
-            policy,
-        ) =>
-        {
-            RealSign::Zero
-        }
-        None => return Err(StraightSkeletonBlocker2::UncertainWavefrontRelation),
-    };
-    if let Some(branch_hint) = branch_hint {
-        return Ok(candidate_sign == RealSign::Zero || candidate_sign == branch_hint);
-    }
-    let start_sign =
-        branch_sign(&start_measure).ok_or(StraightSkeletonBlocker2::UncertainWavefrontRelation)?;
-    Ok(match (start_sign, candidate_sign) {
-        (_, RealSign::Zero) => true,
-        (RealSign::Zero, candidate) => branch_hint == Some(candidate),
-        (left, right) => left == right,
-    })
-}
-
-/// Test whether the moved carrier equations certify tangency at the supplied time, for use
-/// when a candidate’s branch sign is unresolved.
-fn support_pair_is_tangent_at_time(
-    first: &ShapePreservingSupport2,
-    second: &ShapePreservingSupport2,
-    time: &Real,
-    orientation: RealSign,
-    policy: &CurveContext,
-) -> bool {
-    let orientation = match orientation {
-        RealSign::Positive => Real::one(),
-        RealSign::Negative => -Real::one(),
-        RealSign::Zero => unreachable!(),
-    };
-    let residual = match (first, second) {
-        (ShapePreservingSupport2::Line { .. }, ShapePreservingSupport2::Line { .. }) => {
-            return false;
-        }
-        (
-            ShapePreservingSupport2::Line {
-                normal_x,
-                normal_y,
-                constant,
-            },
-            ShapePreservingSupport2::Circle {
-                center,
-                signed_radius,
-            },
-        )
-        | (
-            ShapePreservingSupport2::Circle {
-                center,
-                signed_radius,
-            },
-            ShapePreservingSupport2::Line {
-                normal_x,
-                normal_y,
-                constant,
-            },
-        ) => {
-            let moved_radius = signed_radius - &orientation * time;
-            let distance = normal_x * center.x() + normal_y * center.y() - constant - time;
-            &moved_radius * &moved_radius - &distance * &distance
-        }
-        (
-            ShapePreservingSupport2::Circle {
-                center: first_center,
-                signed_radius: first_radius,
-            },
-            ShapePreservingSupport2::Circle {
-                center: second_center,
-                signed_radius: second_radius,
-            },
-        ) => {
-            let (dx, dy) = second_center.delta_from(first_center);
-            let distance_squared = &dx * &dx + &dy * &dy;
-            let first_radius = first_radius - &orientation * time;
-            let second_radius = second_radius - &orientation * time;
-            let sum = &first_radius + &second_radius;
-            let difference = first_radius - second_radius;
-            (&distance_squared - &sum * &sum) * (&distance_squared - &difference * &difference)
-        }
-    };
-    is_zero(&residual, policy) == Some(true)
-}
-
-/// Distinguish the two intersection points by signed displacement along the line or by side
-/// of the directed line of centers. A line pair needs no branch coordinate.
-fn support_pair_branch_measure(
-    first: &ShapePreservingSupport2,
-    second: &ShapePreservingSupport2,
-    point: &Point2,
-) -> Option<Real> {
-    match (first, second) {
-        (ShapePreservingSupport2::Line { .. }, ShapePreservingSupport2::Line { .. }) => None,
-        (
-            ShapePreservingSupport2::Line {
-                normal_x, normal_y, ..
-            },
-            ShapePreservingSupport2::Circle { center, .. },
-        )
-        | (
-            ShapePreservingSupport2::Circle { center, .. },
-            ShapePreservingSupport2::Line {
-                normal_x, normal_y, ..
-            },
-        ) => Some(-normal_y * (point.x() - center.x()) + normal_x * (point.y() - center.y())),
-        (
-            ShapePreservingSupport2::Circle {
-                center: first_center,
-                ..
-            },
-            ShapePreservingSupport2::Circle {
-                center: second_center,
-                ..
-            },
-        ) => {
-            let (center_x, center_y) = second_center.delta_from(first_center);
-            let (point_x, point_y) = point.delta_from(first_center);
-            Some(&center_x * point_y - &center_y * point_x)
-        }
-    }
-}
-
-/// Intersect the two full moving carriers at a fixed time. Return the isolated points for
-/// subsequent trajectory selection and propagate undecided predicates.
-fn support_pair_points_at_time(
-    first: &ShapePreservingSupport2,
-    second: &ShapePreservingSupport2,
-    orientation: RealSign,
-    time: &Real,
-    policy: &CurveContext,
-) -> CurveResult<Result<Vec<Point2>, StraightSkeletonBlocker2>> {
-    let orientation_scalar = match orientation {
-        RealSign::Positive => Real::one(),
-        RealSign::Negative => -Real::one(),
-        RealSign::Zero => unreachable!(),
-    };
-    let mut points = match (first, second) {
-        (
-            ShapePreservingSupport2::Line {
-                normal_x: first_x,
-                normal_y: first_y,
-                constant: first_constant,
-            },
-            ShapePreservingSupport2::Line {
-                normal_x: second_x,
-                normal_y: second_y,
-                constant: second_constant,
-            },
-        ) => {
-            let determinant = first_x * second_y - first_y * second_x;
-            match real_sign(&determinant, policy) {
-                Some(RealSign::Positive | RealSign::Negative) => {}
-                Some(RealSign::Zero) => return Ok(Ok(Vec::new())),
-                None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
-            }
-            let first_offset = first_constant + time;
-            let second_offset = second_constant + time;
-            vec![Point2::new(
-                ((&first_offset * second_y - first_y * &second_offset) / &determinant)?,
-                ((first_x * second_offset - first_offset * second_x) / determinant)?,
-            )]
-        }
-        (
-            line @ ShapePreservingSupport2::Line { .. },
-            circle @ ShapePreservingSupport2::Circle { .. },
-        )
-        | (
-            circle @ ShapePreservingSupport2::Circle { .. },
-            line @ ShapePreservingSupport2::Line { .. },
-        ) => {
-            let ShapePreservingSupport2::Line {
-                normal_x,
-                normal_y,
-                constant,
-            } = line
-            else {
-                unreachable!();
-            };
-            let ShapePreservingSupport2::Circle {
-                center,
-                signed_radius,
-            } = circle
-            else {
-                unreachable!();
-            };
-            let moved_constant = constant + time;
-            let signed_distance = normal_x * center.x() + normal_y * center.y() - moved_constant;
-            let moved_radius = signed_radius - &orientation_scalar * time;
-            let half_chord_squared =
-                &moved_radius * &moved_radius - &signed_distance * &signed_distance;
-            let half_chord = match real_sign(&half_chord_squared, policy) {
-                Some(RealSign::Negative) => return Ok(Ok(Vec::new())),
-                Some(RealSign::Zero) => Real::zero(),
-                Some(RealSign::Positive) => half_chord_squared.sqrt()?,
-                None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
-            };
-            let foot_x = center.x() - normal_x * &signed_distance;
-            let foot_y = center.y() - normal_y * signed_distance;
-            if half_chord == Real::zero() {
-                vec![Point2::new(foot_x, foot_y)]
-            } else {
-                vec![
-                    Point2::new(
-                        &foot_x - normal_y * &half_chord,
-                        &foot_y + normal_x * &half_chord,
-                    ),
-                    Point2::new(
-                        foot_x + normal_y * &half_chord,
-                        foot_y - normal_x * half_chord,
-                    ),
-                ]
-            }
-        }
-        (
-            ShapePreservingSupport2::Circle {
-                center: first_center,
-                signed_radius: first_signed_radius,
-            },
-            ShapePreservingSupport2::Circle {
-                center: second_center,
-                signed_radius: second_signed_radius,
-            },
-        ) => {
-            let (center_x, center_y) = second_center.delta_from(first_center);
-            let center_distance_squared = &center_x * &center_x + &center_y * &center_y;
-            match real_sign(&center_distance_squared, policy) {
-                Some(RealSign::Positive) => {}
-                Some(RealSign::Negative | RealSign::Zero) => {
-                    return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
-                }
-                None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
-            }
-            let first_radius = first_signed_radius - &orientation_scalar * time;
-            let second_radius = second_signed_radius - &orientation_scalar * time;
-            let radius_difference = first_signed_radius - second_signed_radius;
-            let persistent_tangency =
-                &center_distance_squared - &radius_difference * &radius_difference;
-            if is_zero(&persistent_tangency, policy) == Some(true)
-                && real_sign(&radius_difference, policy).is_some_and(|sign| sign != RealSign::Zero)
-            {
-                let scale = (&first_radius / &radius_difference)?;
-                return Ok(Ok(vec![Point2::new(
-                    first_center.x() + &center_x * &scale,
-                    first_center.y() + &center_y * scale,
-                )]));
-            }
-            let first_radius_squared = &first_radius * &first_radius;
-            let second_radius_squared = &second_radius * &second_radius;
-            let two_distance_squared = Real::from(2_i8) * &center_distance_squared;
-            let along = ((&first_radius_squared - &second_radius_squared
-                + &center_distance_squared)
-                / &two_distance_squared)?;
-            let base_x = first_center.x() + &center_x * &along;
-            let base_y = first_center.y() + &center_y * &along;
-            let perpendicular_squared =
-                (&first_radius_squared / &center_distance_squared)? - &along * &along;
-            let perpendicular = match real_sign(&perpendicular_squared, policy) {
-                Some(RealSign::Negative) => return Ok(Ok(Vec::new())),
-                Some(RealSign::Zero) => Real::zero(),
-                Some(RealSign::Positive) => perpendicular_squared.sqrt()?,
-                None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
-            };
-            if perpendicular == Real::zero() {
-                vec![Point2::new(base_x, base_y)]
-            } else {
-                vec![
-                    Point2::new(
-                        &base_x - &center_y * &perpendicular,
-                        &base_y + &center_x * &perpendicular,
-                    ),
-                    Point2::new(
-                        base_x + center_y * &perpendicular,
-                        base_y - center_x * perpendicular,
-                    ),
-                ]
-            }
-        }
-    };
-    points.dedup();
-    Ok(Ok(points))
-}
-
-/// Select a unique moved carrier intersection using its previous point, time and optional
-/// branch sign. Multiple selected points block as a degenerate event.
-#[cfg_attr(not(test), allow(dead_code))]
-fn tracked_support_pair_point_at_time(
-    first: &ShapePreservingSupport2,
-    second: &ShapePreservingSupport2,
-    start: &Point2,
-    start_time: &Real,
-    time: &Real,
-    orientation: RealSign,
-    branch_hint: Option<RealSign>,
-    policy: &CurveContext,
-) -> CurveResult<Result<Option<Point2>, StraightSkeletonBlocker2>> {
-    let points = match support_pair_points_at_time(first, second, orientation, time, policy)? {
-        Ok(points) => points,
-        Err(blocker) => return Ok(Err(blocker)),
-    };
-    let mut selected = Vec::new();
-    for point in points {
-        match tracked_support_pair_branch_matches(
-            first,
-            second,
-            start,
-            start_time,
-            &point,
-            time,
-            orientation,
-            branch_hint,
-            policy,
-        ) {
-            Ok(true) => selected.push(point),
-            Ok(false) => {}
-            Err(blocker) => return Ok(Err(blocker)),
-        }
-    }
-    Ok(match selected.as_slice() {
-        [] => Ok(None),
-        [point] => Ok(Some(point.clone())),
-        _ => Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents),
-    })
 }
 
 /// Evaluate both endpoint trajectories from their recorded start nodes and branch hints.
@@ -7559,7 +6864,7 @@ fn next_shape_preserving_cycle_splice_before_or_at(
                 orientation,
                 None,
                 policy,
-            ) {
+            )? {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(blocker) => return Ok(Err(blocker)),
@@ -7742,7 +7047,7 @@ fn tracked_vertex_target_events(
             orientation,
             None,
             policy,
-        ) {
+        )? {
             Ok(true) => events.push((time, point)),
             Ok(false) => {}
             Err(blocker) => return Ok(Err(blocker)),
@@ -8008,24 +7313,18 @@ fn shape_preserving_vertex_trajectory(
                     if coincident {
                         // At the selected join the moving radius is R(t) = R(0) − orientation*t.
                         // The direction (start − center)/R(start_time) stays fixed.
-                        let radius = first_radius - &orientation_scalar * start_time;
-                        match is_zero(&radius, policy) {
-                            Some(false) => {}
-                            Some(true) => {
-                                return Ok(Classification::Uncertain(
-                                    crate::UncertaintyReason::Boundary,
-                                ));
-                            }
-                            None => {
-                                return Ok(Classification::Uncertain(
-                                    crate::UncertaintyReason::RealSign,
-                                ));
-                            }
-                        }
                         let (dx, dy) = start.delta_from(first_center);
-                        let scale = (-&orientation_scalar / radius)?;
-                        let time_x = &scale * &dx;
-                        let time_y = &scale * &dy;
+                        let (time_x, time_y) = decided!(
+                            radial_seam_velocity(
+                                &dx,
+                                &dy,
+                                first_radius,
+                                &orientation_scalar,
+                                start_time,
+                                policy,
+                            )?,
+                            Ok
+                        );
                         let time = StraightSkeletonAffineTime2 {
                             constant: start_time - (&time_x * start.x() + &time_y * start.y()),
                             x: time_x,

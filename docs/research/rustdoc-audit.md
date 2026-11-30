@@ -33676,6 +33676,70 @@ Hypercircuit consumer libraries compiled. The WASI and fuzz checks were
 compile-only. The integration register passed its ten tests. Validation
 used a disposable target directory under the owner's full-check waiver.
 
+## Hypercurve retained wavefront edges and selected junctions (30 November 2026)
+
+At `fd8e75eaf` the path dispatcher rejected retained square sides and a
+selected quarter circle. It also reported the first generated chord as
+unsupported before reaching a genuinely curved edge. The owning contracts
+are complete oriented image admission, source-index provenance and explicit
+failure in Hypercurve (P12–P20, P37). Three public regressions reproduce
+those cases. A fourth exercises a 270-degree source trim across rational
+charts, including membership on both sides of the chord, reversed traversal
+and the exact collapse time. The quarter and major segments have unit radius
+and respective inradii (2 − √2)/4 and (2 + √2)/4.
+
+Reviewed the following complete implementation files, including endpoint
+materialization, original chart authority, traversal checks, resource stops,
+normal and radial seam motion, and propagation of undecided predicates.
+
+- `crates/hypercurve/src/bezier_region/native_fragments.rs`
+- `crates/hypercurve/src/curve_native_image.rs`
+- `crates/hypercurve/src/curve_native_segment.rs`
+- `crates/hypercurve/src/straight_skeleton/path.rs`
+- `crates/hypercurve/src/straight_skeleton/pair_tracking.rs`
+
+Reviewed the witnesses in `crates/hypercurve/tests/native_curve_images.rs`,
+`crates/hypercurve/tests/retained_bezier_images.rs` and
+`crates/hypercurve/tests/support/retained_bezier_images.rs`. Rechecked the
+source-index, shape and graph expectations in
+`crates/hypercurve/tests/straight_skeleton_radicals.rs` against the existing
+whole-file review. The parent `crates/hypercurve/src/straight_skeleton.rs`,
+`crates/hypercurve/src/straight_skeleton/tests.rs` and
+`crates/hypercurve/src/bezier_region.rs` received targeted review of the
+changed paths. The integration register remains at 105 of 115 complete
+current-file reviews.
+
+The prior fixed-time solver returned an empty list for coincident lines and
+reported no selected vertex for two expanding circles departing a tangency.
+Tests distinguish a shared carrier, a singleton, disjoint circles and
+underconstrained branch selection. The tangent fixture has exact departures
+at (0, 4) and (0, −4). Further negative controls reproduced acceptance of an
+off-trajectory point on a persistent seam. Forward time and the original
+junction determine the normal or radial motion of the mark. The existing
+squeeze fixture still completes at its exact contact. An unresolved circular
+lifetime now blocks both initial time-window consumers. Tests also check that
+a primitive reduction stops at a work or storage failure.
+
+Private Rustdoc JSON for the five implementation files contained 44 of 44
+documented authored declarations with all features and with defaults disabled.
+Four generated Clone/Debug methods have no individually attached docs.
+Standalone all-feature private test-target inventories cover five declarations
+in the native image target, ten across the retained Bézier wrapper and its
+support module, and ten across the radical target and scalar helpers. All
+have attached docs. Those inventories omit harness-only functions, which were
+reviewed in source and exercised through Cargo.
+
+All 54 straight-skeleton unit tests and 31 all-feature integration tests
+passed on the native host, including the dispatch-trace suite. All 27 image
+and skeleton integration tests passed with package defaults disabled on WASI
+Preview 1. Warning-denied private HTML and targeted Clippy passed. Inspected
+rendered private seam tracking, resource-failure dispatch and public blocker
+and segment pages. Workspace formatting, the ten scope tests and the staged
+diff passed. The benchmark skip regression passed and all seven benchmark
+workloads ran with one iteration. The three comb workloads return stage
+evidence and can include a blocker. These executions provide no timing or
+general completion bound.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

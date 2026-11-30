@@ -85,6 +85,144 @@ fn line_image_skeleton_preserves_traversal() {
     );
 }
 
+/// Reuse rigorously oriented generated edges. Both the middle of a longer
+/// line and a left parallel of a line at y=-1 bound the same four-unit square.
+#[test]
+fn retained_square_edges_keep_source_indices_and_collapse_time() {
+    use hypercurve::{
+        BezierParameter2, BezierParameterRange2, CurveParameterRange2, QuadraticBezier2,
+    };
+    let point = Point2::from_values;
+    let whole = Curve2::from(LineSeg2::try_new(point(-2, 0), point(6, 0)).unwrap());
+    let quarter = (Real::one() / Real::from(4)).unwrap();
+    let trim = whole
+        .restrict_source(
+            CurveParameterRange2::try_new(
+                quarter.clone().into(),
+                (Real::from(3) * &quarter).into(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let source = QuadraticBezier2::new(point(0, -1), point(2, -1), point(4, -1));
+    let parallel = Curve2::try_analytic_parallel(
+        source.parallel_left(Real::one()).unwrap(),
+        BezierParameterRange2::try_new(
+            BezierParameter2::Exact(Real::zero()),
+            BezierParameter2::Exact(Real::one()),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    for edge in [trim, parallel] {
+        assert!(edge.geometry().is_none());
+        let path = square_with_bottom(edge);
+        for path in [path.clone(), path.reversed().unwrap()] {
+            for result in [
+                path.straight_skeleton(),
+                provisional(|| path.straight_skeleton())
+                    .certified()
+                    .unwrap(),
+            ] {
+                let evidence = result.unwrap();
+                let graph = evidence
+                    .skeleton()
+                    .expect("a certified complete line image bounds the square");
+                assert_eq!(graph.maximum_time(), &Real::from(2));
+                assert_eq!(graph.source_edge_count(), 4);
+                assert_eq!(graph.arcs().len(), 4);
+                assert_eq!(graph.nodes().len(), 5);
+                for node in graph.nodes() {
+                    if let StraightSkeletonNodeKind2::SourceVertex { source_vertex } = node.kind() {
+                        assert_eq!(node.time(), &Real::zero());
+                        assert!(
+                            path.curves()[*source_vertex]
+                                .start()
+                                .coincides_with(&node.point().clone().into())
+                                .unwrap()
+                        );
+                    } else {
+                        assert_eq!(node.point(), &point(2, 2));
+                        assert_eq!(node.time(), &Real::from(2));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Select the first quarter of a disk rim and close it by its chord.
+/// A circle segment of radius one and chord distance 1/sqrt(2) from the
+/// center has inradius (1 - 1/sqrt(2))/2.
+#[test]
+fn retained_quarter_arc_keeps_the_selected_sweep() {
+    use hypercurve::CurveParameterRange2;
+    let east = Point2::from_values(1, 0);
+    let north = Point2::from_values(0, 1);
+    let center = Point2::from_values(0, 0);
+    let circle = Curve2::from(
+        CircularArc2::try_from_center(east.clone(), east.clone(), center, false).unwrap(),
+    );
+    let trim = circle
+        .restrict_source(
+            CurveParameterRange2::try_new(
+                Real::zero().into(),
+                (Real::one() / Real::from(4)).unwrap().into(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert!(trim.geometry().is_none());
+    let path =
+        CurvePath2::try_new(vec![trim, LineSeg2::try_new(north, east).unwrap().into()]).unwrap();
+    let expected = ((Real::from(2) - Real::from(2).sqrt().unwrap()) / Real::from(4)).unwrap();
+    for path in [path.clone(), path.reversed().unwrap()] {
+        let evidence = path.straight_skeleton().unwrap();
+        let graph = evidence
+            .skeleton()
+            .expect("strictly proved quarter-circle image");
+        assert_eq!(
+            hyperlimit::compare_reals(
+                graph.maximum_time(),
+                &expected,
+                hypercurve::PredicatePolicy::STRICT
+            )
+            .value(),
+            Some(std::cmp::Ordering::Equal)
+        );
+        assert_eq!(graph.source_edge_count(), 2);
+        assert_eq!(graph.arcs().len(), 2);
+    }
+}
+
+/// A source restriction of a bowed edge cannot use the line between its endpoints.
+#[test]
+fn retained_bowed_span_identifies_the_unavailable_wavefront() {
+    use hypercurve::{CurveFamily2, CurveParameterRange2, QuadraticBezier2};
+    let source = Curve2::from(QuadraticBezier2::new(
+        Point2::from_values(0, 0),
+        Point2::from_values(2, 4),
+        Point2::from_values(4, 0),
+    ));
+    let quarter = (Real::one() / Real::from(4)).unwrap();
+    let trim = source
+        .restrict_source(
+            CurveParameterRange2::try_new(quarter.clone().into(), (Real::from(3) * quarter).into())
+                .unwrap(),
+        )
+        .unwrap();
+    let chord = Curve2::try_line(trim.start(), trim.end()).unwrap();
+    let path = CurvePath2::try_new(vec![chord, trim.reversed().unwrap()]).unwrap();
+    let evidence = path.straight_skeleton().unwrap();
+    assert_eq!(
+        evidence.blocker(),
+        Some(&StraightSkeletonBlocker2::UnsupportedCurveFamily {
+            curve_index: 1,
+            family: CurveFamily2::QuadraticBezier
+        })
+    );
+    assert!(evidence.skeleton().is_none());
+}
 /// A full-multiplicity knot may separate two closed spans. A gap from 1
 /// to 3 on the fitted chord makes the source unsuitable as one contour edge.
 #[test]

@@ -1,3 +1,4 @@
+//! Exercise full oriented primitive views of stored and generated curves, including source charts and unsupported reductions.
 use hypercurve::{
     BezierLineImageFitRelation, BezierParameter2, BezierParameterRange2, CircularArc2,
     CubicBezier2, Curve2, CurveCertainty, CurveFamily2, CurveGeometry2, CurveParameterRange2,
@@ -5,14 +6,17 @@ use hypercurve::{
     QuadraticBezier2, RationalBezier2, Real, Segment2, UncertaintyReason,
 };
 
+/// Construct an exact integer fixture point.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::from_values(x, y)
 }
 
+/// Construct a rational fixture parameter with nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Repeat the proof on one source and verify both ordered endpoints by exact coincidence.
 fn line_image(curve: &Curve2, start: Point2, end: Point2) {
     for _ in 0..2 {
         let image = curve.native_segment().unwrap();
@@ -33,6 +37,7 @@ fn line_image(curve: &Curve2, start: Point2, end: Point2) {
     }
 }
 
+/// Require a typed missing native image on this source.
 fn unsupported(curve: &Curve2) {
     assert!(matches!(
         curve.native_segment(),
@@ -41,6 +46,7 @@ fn unsupported(curve: &Curve2) {
     ));
 }
 
+/// Select the middle half of an eight-unit segment and compare its forward and reversed images.
 #[test]
 fn native_and_source_restricted_lines_keep_source_charts_and_reversal() {
     let curve = Curve2::from(LineSeg2::try_new(p(-2, 3), p(6, 3)).unwrap());
@@ -57,6 +63,7 @@ fn native_and_source_restricted_lines_keep_source_charts_and_reversal() {
     assert_eq!(end.scalar(), Some(&q(3, 4)));
 }
 
+/// Recover the directed chord emitted by region construction while retaining selected endpoint parameters.
 #[test]
 fn mixed_region_chord_retains_its_source_and_exact_orientation() {
     let path = CurvePath2::try_new(vec![
@@ -82,6 +89,7 @@ fn mixed_region_chord_retains_its_source_and_exact_orientation() {
     );
 }
 
+/// Distinguish one full turn from either traversal of its first quarter.
 #[test]
 fn native_circle_and_restricted_conic_keep_complete_arc_traversal() {
     let curve =
@@ -115,6 +123,48 @@ fn native_circle_and_restricted_conic_keep_complete_arc_traversal() {
     }
 }
 
+/// A 270-degree selection crosses two chart seams. Both traversals cover
+/// north and west and exclude the interior of the missing fourth quadrant.
+#[test]
+fn retained_major_arc_crosses_rational_chart_seams() {
+    let circle =
+        Curve2::from(CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap());
+    let major = circle
+        .restrict_source(
+            CurveParameterRange2::try_new(Real::zero().into(), q(3, 4).into()).unwrap(),
+        )
+        .unwrap();
+    for (edge, reversed) in [(major.clone(), false), (major.reversed().unwrap(), true)] {
+        let image = edge.native_segment().unwrap().into_segment();
+        let Segment2::Arc(arc) = image else {
+            panic!("expected a selected circular arc")
+        };
+        let (start, end) = if reversed {
+            (p(0, -1), p(1, 0))
+        } else {
+            (p(1, 0), p(0, -1))
+        };
+        assert_eq!(arc.start(), &start);
+        assert_eq!(arc.end(), &end);
+        assert_eq!(arc.is_clockwise(), reversed);
+        assert!(arc.contains_point(&p(0, 1)).unwrap());
+        assert!(arc.contains_point(&p(-1, 0)).unwrap());
+        assert!(!arc.contains_point(&Point2::new(q(3, 5), q(-4, 5))).unwrap());
+        let chord = Curve2::from(LineSeg2::try_new(end, start).unwrap());
+        let path = CurvePath2::try_new(vec![edge, chord]).unwrap();
+        let result = path.straight_skeleton().unwrap();
+        let graph = result.skeleton().unwrap();
+        let expected = ((Real::from(2) + Real::from(2).sqrt().unwrap()) / Real::from(4)).unwrap();
+        assert_eq!(
+            hyperlimit::compare_reals(graph.maximum_time(), &expected, PredicatePolicy::STRICT)
+                .value(),
+            Some(std::cmp::Ordering::Equal)
+        );
+        assert_eq!(graph.arcs().len(), 2);
+    }
+}
+
+/// Check a translated chord and the exact certainty of its native proof under a permissive policy.
 #[test]
 fn represented_chord_offsets_stay_distinct_in_approximate_ambient_scope() {
     let gap: Real = "1e-12".parse().unwrap();
@@ -130,6 +180,7 @@ fn represented_chord_offsets_stay_distinct_in_approximate_ambient_scope() {
     line_image(&curve, start, end);
 }
 
+/// Compare the forward and reversed regular parallel with its known unit-displaced endpoints.
 #[test]
 fn regular_line_parallel_reuses_the_complete_source_proof() {
     let source = QuadraticBezier2::new(p(0, 0), p(2, 0), p(4, 0));
@@ -145,6 +196,7 @@ fn regular_line_parallel_reuses_the_complete_source_proof() {
     line_image(&curve.reversed().unwrap(), p(4, 1), p(0, 1));
 }
 
+/// Use an exact interior overshoot and an exterior quadratic chart to reject unsafe endpoint fits.
 #[test]
 fn source_line_fit_cannot_certify_a_nonmonotone_trim() {
     // x(t) = 4t(1-t)^3 + t^4 has all controls in [0,1], but reverses
@@ -182,6 +234,7 @@ fn source_line_fit_cannot_certify_a_nonmonotone_trim() {
     unsupported(&exterior);
 }
 
+/// Retain both native NURBS spans unless a whole-source primitive proof covers the interval.
 #[test]
 fn multiple_spans_are_not_silently_merged() {
     let curve = Curve2::try_nurbs(
@@ -195,6 +248,7 @@ fn multiple_spans_are_not_silently_merged() {
     unsupported(&curve);
 }
 
+/// Check directed line images for nonuniform polynomial and rational parameterizations.
 #[test]
 fn native_monotone_polynomial_and_single_span_nurbs_images_remain_oriented() {
     for curve in [

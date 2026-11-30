@@ -1,7 +1,8 @@
 use super::*;
+use crate::arc_bezier::rational_bezier_circular_arc;
 use crate::{
-    CircularArc2, CubicBezier2, Curve2, LineSeg2, QuadraticBezier2, RationalBezier2,
-    RationalQuadraticBezier2, Segment2,
+    CircularArc2, CubicBezier2, Curve2, CurveGeometry2, CurvePath2, LineSeg2, QuadraticBezier2,
+    RationalBezier2, RationalQuadraticBezier2, Segment2,
 };
 
 /// A straight seam moves along the common normal only when both unit-speed
@@ -132,6 +133,7 @@ fn curve_path_dispatch_preserves_native_families_and_evidence_capabilities() {
         CurveFamily2::QuadraticBezier,
         CurveFamily2::CubicBezier,
         CurveFamily2::PolynomialBSpline,
+        CurveFamily2::AnalyticParallel,
     ] {
         assert_eq!(
             family.straight_skeleton_support(),
@@ -3078,4 +3080,178 @@ fn equivalent_moving_lines_keep_the_circle_tangency() {
         .unwrap()
         .unwrap();
     assert_eq!(events, [(r(2), Point2::new(r(2), r(0)))]);
+}
+
+/// Two radius-three disks touch at time zero. Expansion by two produces
+/// exactly (0,4) and (0,-4); the touching start is common to both branches.
+#[test]
+fn tangent_start_needs_a_branch_for_two_departing_vertices() {
+    let circle = |x| ShapePreservingSupport2::Circle {
+        center: Point2::new(r(x), r(0)),
+        signed_radius: r(-3),
+    };
+    let point = |hint| {
+        tracked_support_pair_point_at_time(
+            &circle(-3),
+            &circle(3),
+            &Point2::new(r(0), r(0)),
+            &r(0),
+            &r(2),
+            RealSign::Positive,
+            hint,
+            &CurveContext::STRICT,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        point(None),
+        Err(StraightSkeletonBlocker2::AmbiguousWavefrontBranch)
+    );
+    let upper = point(Some(RealSign::Positive)).unwrap().unwrap();
+    let lower = point(Some(RealSign::Negative)).unwrap().unwrap();
+    assert_eq!(upper, Point2::new(r(0), r(4)));
+    assert_eq!(lower, Point2::new(r(0), r(-4)));
+}
+
+/// Parallel lines and concentric circles can be disjoint or share a whole
+/// support. Two zero-radius circles instead share just their center.
+#[test]
+fn fixed_time_pairs_distinguish_disjoint_coincident_and_collapsed_supports() {
+    let line = |normal, constant| ShapePreservingSupport2::Line {
+        normal_x: r(normal),
+        normal_y: r(0),
+        constant: r(constant),
+    };
+    let circle = |radius| ShapePreservingSupport2::Circle {
+        center: Point2::new(r(2), r(3)),
+        signed_radius: r(radius),
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let at = |first, second, time| {
+            support_pair_points_at_time(&first, &second, RealSign::Positive, &r(time), &policy)
+                .unwrap()
+        };
+        assert!(at(line(1, 0), line(-1, -4), 1).unwrap().is_empty());
+        for (first, second) in [
+            (line(1, 0), line(-1, -4)),
+            (line(1, 0), line(1, 0)),
+            (circle(3), circle(1)),
+        ] {
+            assert_eq!(
+                at(first, second, 2),
+                Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents)
+            );
+        }
+        assert!(at(circle(3), circle(1), 1).unwrap().is_empty());
+        assert_eq!(
+            at(circle(2), circle(2), 2).unwrap(),
+            vec![Point2::new(r(2), r(3))]
+        );
+    }
+}
+
+/// A circle with an undecided lifetime cannot be dropped from the event window.
+#[test]
+fn circle_lifetime_requires_a_decided_future_time() {
+    let policy = &CurveContext::STRICT;
+    let hidden = crate::test_support::terminally_unresolved_zero();
+    assert_eq!(
+        positive_collapse_time(&hidden, policy),
+        Classification::Uncertain(crate::UncertaintyReason::RealSign)
+    );
+    for time in [r(-1), r(0)] {
+        assert_eq!(
+            positive_collapse_time(&time, policy),
+            Classification::Decided(None)
+        );
+    }
+    let time = r(2);
+    assert_eq!(
+        positive_collapse_time(&time, policy),
+        Classification::Decided(Some(&time))
+    );
+}
+
+/// At the birth instant the two antiparallel carriers coincide along a line.
+/// A request for forward evolution at that instant has no advancing vertex.
+#[test]
+fn newborn_coincident_pair_has_no_forward_event_at_its_start_time() {
+    let line = |normal, constant| ShapePreservingSupport2::Line {
+        normal_x: r(normal),
+        normal_y: r(0),
+        constant: r(constant),
+    };
+    assert_eq!(
+        tracked_support_pair_point_at_time(
+            &line(1, 0),
+            &line(-1, -4),
+            &Point2::new(r(2), r(3)),
+            &r(2),
+            &r(2),
+            RealSign::Positive,
+            None,
+            &CurveContext::STRICT
+        )
+        .unwrap(),
+        Ok(None)
+    );
+}
+
+/// On identical moving supports the recorded junction selects one normal or
+/// radial trajectory, even though the full carrier has infinitely many points.
+#[test]
+fn persistent_seam_tracks_the_start_and_excludes_other_carrier_points() {
+    let line = ShapePreservingSupport2::Line {
+        normal_x: r(1),
+        normal_y: r(0),
+        constant: r(2),
+    };
+    let circle = ShapePreservingSupport2::Circle {
+        center: Point2::new(r(4), r(5)),
+        signed_radius: r(7),
+    };
+    for (support, start, expected, other) in [
+        (
+            line,
+            Point2::new(r(3), r(6)),
+            Point2::new(r(5), r(6)),
+            Point2::new(r(5), r(7)),
+        ),
+        (
+            circle,
+            Point2::new(r(4), r(11)),
+            Point2::new(r(4), r(9)),
+            Point2::new(r(8), r(5)),
+        ),
+    ] {
+        let matches = |point| {
+            tracked_support_pair_branch_matches(
+                &support,
+                &support,
+                &start,
+                &r(1),
+                point,
+                &r(3),
+                RealSign::Positive,
+                None,
+                &CurveContext::STRICT,
+            )
+        };
+        assert_eq!(matches(&other).unwrap(), Ok(false));
+        assert_eq!(matches(&expected).unwrap(), Ok(true));
+        assert_eq!(
+            tracked_support_pair_point_at_time(
+                &support,
+                &support,
+                &start,
+                &r(1),
+                &r(3),
+                RealSign::Positive,
+                None,
+                &CurveContext::STRICT
+            )
+            .unwrap(),
+            Ok(Some(expected))
+        );
+    }
 }

@@ -19,7 +19,9 @@ use crate::{
 /// It does not certify the intent of an earlier approximate construction.
 #[derive(Clone, Debug)]
 pub struct CurveNativeImage2<'a> {
+    /// Curve supplying the selected domain and source parameter correspondence.
     source: &'a Curve2,
+    /// Borrowed stored geometry or an owned, exactly recovered oriented image.
     geometry: Cow<'a, CurveGeometry2>,
 }
 
@@ -48,11 +50,12 @@ impl Curve2 {
     /// retained single Bezier span can also supply its exact native subcurve
     /// when its endpoints have represented scalar views. Selected quadratic
     /// roots replay their defining polynomial and isolator; no approximation
-    /// or persistent root-cache mutation is used.
+    /// or persistent root-cache mutation is used. A restriction of one native
+    /// circular arc can span several rational charts of that arc.
     ///
     /// A nonlinear or nonmonotone Bezier keeps its entire parameterized image,
-    /// rather than a chord between its endpoints. Multiple retained spans are
-    /// not combined. Unsupported views and unresolved proof work remain typed;
+    /// including any interior turns. A multi-span spline needs a separate
+    /// whole-image proof. Unsupported views and unresolved proof work remain typed;
     /// the query is strict even inside an approximate ambient scope.
     pub fn native_image(&self) -> ExactCurveResult<CurveNativeImage2<'_>> {
         if let Some(geometry) = self.geometry() {
@@ -64,9 +67,9 @@ impl Curve2 {
         let geometry = resolve_certified_operation(&CurveContext::STRICT, |policy| {
             match self.native_segment() {
                 Ok(image) => {
-                    return Ok(match image.segment() {
-                        Segment2::Line(line) => CurveGeometry2::Line(line.clone()),
-                        Segment2::Arc(arc) => CurveGeometry2::CircularArc(arc.clone()),
+                    return Ok(match image.into_segment() {
+                        Segment2::Line(line) => CurveGeometry2::Line(line),
+                        Segment2::Arc(arc) => CurveGeometry2::CircularArc(arc),
                     });
                 }
                 Err(ExactCurveError::Blocked(blocker))
@@ -102,6 +105,7 @@ impl Curve2 {
         })
     }
 
+    /// Attribute a missing or undecided image certificate to this curve family.
     fn native_image_blocker(&self, reason: UncertaintyReason) -> ExactCurveError {
         ExactCurveError::blocked(CurveOperation2::NativeTopology, self.family(), reason)
     }

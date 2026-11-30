@@ -1,3 +1,4 @@
+//! Exact selected-root and full-polynomial witnesses shared by native-image acceptance targets.
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, Curve2, CurveCertainty, CurveGeometry2, CurveParameterRange2,
@@ -5,10 +6,12 @@ use hypercurve::{
     UncertaintyReason,
 };
 
+/// Build a rational coefficient or chart sample with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Isolate the selected real root inside the supplied closed rational interval.
 fn root(coefficients: &[i32], start: Real, end: Real) -> BezierAlgebraicParameter2 {
     BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(
@@ -20,6 +23,7 @@ fn root(coefficients: &[i32], start: Real, end: Real) -> BezierAlgebraicParamete
     .unwrap()
 }
 
+/// Require a strict scalar equality decision across different exact expression forms.
 fn equal(a: &Real, b: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(a, b, PredicatePolicy::STRICT).value(),
@@ -27,10 +31,12 @@ fn equal(a: &Real, b: &Real) {
     );
 }
 
+/// Inspect the selected parameter’s existing scalar view without requesting promotion.
 fn scalar(root: &BezierAlgebraicParameter2) -> Option<Real> {
     BezierParameter2::Algebraic(root.clone()).scalar().cloned()
 }
 
+/// Replay both roots of the parabola trim and compare its controls and oriented chart against x².
 pub fn selected_quadratic_image_keeps_the_complete_curve_and_original_roots() {
     let roots = [
         root(&[1, -8, 8], 0.into(), q(1, 2)),
@@ -102,6 +108,7 @@ pub fn selected_quadratic_image_keeps_the_complete_curve_and_original_roots() {
     assert_eq!(roots.each_ref().map(|r| r.interval().clone()), intervals);
 }
 
+/// Evaluate a reversing quartic on its restricted chart against its expanded source parameterization.
 pub fn nonmonotone_native_image_preserves_its_entire_parameterized_polynomial() {
     let source = RationalBezier2::try_new(
         [0, 1, 0, 0, 1]
@@ -137,6 +144,7 @@ pub fn nonmonotone_native_image_preserves_its_entire_parameterized_polynomial() 
     }
 }
 
+/// Require an unsupported image for an unmaterialized cubic root and preserve its source range.
 pub fn unavailable_higher_degree_views_do_not_replace_selected_evidence() {
     let selected = root(&[-1, 0, 0, 2], q(1, 2), 1.into());
     assert!(scalar(&selected).is_none());
@@ -163,6 +171,7 @@ pub fn unavailable_higher_degree_views_do_not_replace_selected_evidence() {
     assert!(trim.source_restriction().is_some());
 }
 
+/// Check both orientations of a selected rational cubic against its homogeneous power polynomials.
 pub fn selected_weighted_curve_images_preserve_exact_quotients() {
     let roots = [
         root(&[1, -8, 8], 0.into(), q(1, 2)),

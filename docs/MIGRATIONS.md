@@ -1,5 +1,22 @@
 # Migrations
 
+## Hypercurve retained wavefront edges and branch selection (2026-11-30)
+
+A closed `CurvePath2` can now pass a generated edge to `straight_skeleton`
+when its complete traversal has a certified line or circular-arc image.
+Graph indices refer to the input path order. A restriction of one native
+circle can cross internal rational chart boundaries. Its major or minor
+sweep and its direction survive `native_segment` and `native_image`.
+Use the source curve for queries in the original parameter chart.
+
+Update exhaustive matches on `StraightSkeletonBlocker2`.
+`UncertainCurveFamilyReduction` carries the original `reason` alongside
+`curve_index` and `family`. `AmbiguousWavefrontBranch` means two moving
+intersections depart from a common tangency without a selected side.
+The same blocker applies when a circle starts at zero radius and the
+recorded point supplies no radial direction. A graph that requires either
+choice has no completed skeleton.
+
 ## Hyperpath directed offsets and atlas inputs (2026-11-30)
 
 Recompute circular offsets made with `offset_cardinal_arc` or

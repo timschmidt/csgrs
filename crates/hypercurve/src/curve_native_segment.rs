@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 
 use crate::bezier_region::{
-    materialized_native_subcurve_segment, retained_native_fragment_segment,
+    materialized_native_subcurve_segment, native_endpoint, retained_native_fragment_segment,
 };
 use crate::policy::resolve_certified_operation;
 use crate::{
@@ -22,7 +22,9 @@ use crate::{
 /// construction's fidelity. It contains no persistent cache.
 #[derive(Clone, Debug)]
 pub struct CurveNativeSegment2<'a> {
+    /// Original parameter chart, traversal and construction evidence.
     source: &'a Curve2,
+    /// Complete oriented primitive in its native chart.
     segment: Segment2,
 }
 
@@ -35,6 +37,12 @@ impl<'a> CurveNativeSegment2<'a> {
     /// Borrows the proved native line or circular arc in its own parameter chart.
     pub const fn segment(&self) -> &Segment2 {
         &self.segment
+    }
+
+    /// Move the primitive into an owning consumer. The original chart and
+    /// parameter selections remain on the borrowed [`Curve2`].
+    pub fn into_segment(self) -> Segment2 {
+        self.segment
     }
 }
 
@@ -51,7 +59,8 @@ impl Curve2 {
     /// Proof search is strict even inside an ambient approximate scope. A
     /// missing representation or sufficient traversal proof is an unsupported
     /// blocker, not evidence that the curve is nonlinear. Unresolved decisions
-    /// remain typed errors. Multiple native spans are not merged by this query.
+    /// remain typed errors. A validated restriction of one native circular arc
+    /// can cross rational chart seams. Other multi-span fits remain unsupported.
     pub fn native_segment(&self) -> ExactCurveResult<CurveNativeSegment2<'_>> {
         let segment = resolve_certified_operation(&CurveContext::STRICT, |policy| {
             self.native_segment_raw(policy)
@@ -63,6 +72,7 @@ impl Curve2 {
         })
     }
 
+    /// Resolve stored primitives, replay selected source ranges, or prove one span.
     fn native_segment_raw(&self, policy: &CurveContext) -> ExactCurveResult<Segment2> {
         match self.geometry() {
             Some(CurveGeometry2::Line(line)) => return Ok(Segment2::Line(line.clone())),
@@ -74,10 +84,22 @@ impl Curve2 {
         } else if let Some(spans) =
             self.restricted_source_spans(policy, CurveOperation2::NativeTopology)?
         {
-            let [span] = spans else {
+            if let [span] = spans {
+                certified_fragment_segment(&span.fragment, policy)
+            } else if let Some((source, _, reversed)) = self.source_restriction()
+                && let Some(CurveGeometry2::CircularArc(arc)) = source.geometry()
+            {
+                // restricted_source_spans has validated a nonempty interval and
+                // both endpoint identities in this one directed circle chart sequence.
+                arc.validate_circle_support(
+                    CurveOperation2::NativeTopology,
+                    self.family(),
+                    policy,
+                )?;
+                self.restricted_circle_segment(arc, reversed, policy)
+            } else {
                 return Err(self.native_segment_blocker(UncertaintyReason::Unsupported));
-            };
-            certified_fragment_segment(&span.fragment, policy)
+            }
         } else {
             let spans = self
                 .native_bezier_fragments_for_operation(policy, CurveOperation2::NativeTopology)?;
@@ -94,11 +116,36 @@ impl Curve2 {
         }
     }
 
+    /// After validating the parent circle and its selected interval, transport
+    /// its radius, orientation and conic evidence across internal chart seams.
+    /// Public arc parameters on the source follow piecewise rational charts.
+    fn restricted_circle_segment(
+        &self,
+        arc: &crate::CircularArc2,
+        reversed: bool,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Segment2>> {
+        let start = decided!(native_endpoint(&self.start(), policy)?, Ok);
+        let end = decided!(native_endpoint(&self.end(), policy)?, Ok);
+        let image = crate::CircularArc2::new_with_certified_radius(
+            start,
+            end,
+            arc.center().clone(),
+            arc.radius_squared(),
+            arc.is_clockwise() ^ reversed,
+            None,
+        )
+        .with_retained_circular_conic(arc.retained_circular_conic().cloned());
+        Ok(Classification::Decided(Segment2::Arc(image)))
+    }
+
+    /// Attach the source family and native-topology operation to an unmet proof.
     fn native_segment_blocker(&self, reason: UncertaintyReason) -> ExactCurveError {
         ExactCurveError::blocked(CurveOperation2::NativeTopology, self.family(), reason)
     }
 }
 
+/// Prove injectivity before fitting a complete span to a primitive.
 fn certified_native_span_segment(
     source: &BezierSubcurve2,
     policy: &CurveContext,
@@ -112,6 +159,7 @@ fn certified_native_span_segment(
     }
 }
 
+/// Check the selected endpoints against the unit chart before reusing its injectivity certificate.
 fn source_interval_certificate(
     source: &BezierSubcurve2,
     start: &BezierParameter2,
@@ -137,6 +185,8 @@ fn source_interval_certificate(
     })
 }
 
+/// Rebuild an oriented segment from the fragment and its endpoint evidence.
+/// Each retained family supplies its own range or traversal checks.
 fn certified_fragment_segment(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
