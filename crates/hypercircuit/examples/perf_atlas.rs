@@ -3,7 +3,7 @@
 //! transient and AC simulation, event agendas, hierarchy flattening, ERC,
 //! schematics and KiCad schematic exchange, and the PCB layout workflow
 //! (validation, placement, negotiated autorouting, KiCad PCB round trip and,
-//! with `geometry`, copper/drill materialization).
+//! with `geometry`, substrate, pad and layer-image materialization).
 //!
 //! Axes:
 //! - **node and element count** for assembly, solving, simulation and
@@ -11,8 +11,8 @@
 //! - **scalar kind**: integer, rational and irrational (`sqrt`) element
 //!   values, which drive exact-arithmetic growth in the eliminations;
 //! - **horizon** (accepted timestep count) for transient runs, with
-//!   non-stiff RC ladders (equal time constants) against stiff ones
-//!   (alternating capacitances 1 and 10^-6, a 10^6 time-constant spread),
+//!   uniform RC ladders (equal per-stage RC products) against alternating ones
+//!   (alternating capacitances 1 and 10^-6, a 10^6 spread of local RC products),
 //!   under trapezoidal and first-order Gear (backward Euler) companions,
 //!   fixed and step-doubling adaptive;
 //! - **device count** for Newton and piecewise-linear region search;
@@ -23,8 +23,10 @@
 //! In resource runs, solutions report their size: `nodes` is the unknown,
 //! sample, instance or feature count, `depth` the largest expression depth of
 //! a solved value (Newton iteration count for nonlinear solves; scope depth
-//! for flattening), and `bits` the largest stored rational in any solved
-//! value.
+//! for flattening), and `bits` the largest counted scalar payload width. Each
+//! scalar walk is limited to 4,096 nodes. A truncated walk omits the shape.
+//! Transient runs measure only the final sample’s values and count every step
+//! decision. The resource ceiling is observed after a callback returns.
 //!
 //! Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hypercircuit --all-features --example perf_atlas -- --out atlas.json [--quick] [--resources]`.
@@ -50,17 +52,21 @@ use hyperlattice::Point2;
 use hyperpath::TraceLayer;
 use perf_atlas::{Atlas, Checked, Rng, Shape, Shaped, ladder, powers_of_two};
 
+/// Count allocations made while the atlas samples a callback.
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// Represent a signed fixture integer exactly.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct a rational fixture value with a known nonzero denominator.
 fn q(numerator: i64, denominator: i64) -> Real {
     (r(numerator) / r(denominator)).expect("nonzero denominator")
 }
 
+/// Create a nonempty stable identifier for a fixture net.
 fn net(name: impl Into<String>) -> NetId {
     NetId::new(name).expect("valid net id")
 }
@@ -76,6 +82,7 @@ fn solve_shape(report: &Checked<LinearSolveReport>) -> Option<Shape> {
     value_shape(&report.candidate)
 }
 
+/// Keep a successful report or record the original diagnostic in the atlas row.
 fn checked<T, E: std::fmt::Debug>(result: Result<T, E>) -> Checked<T> {
     result.map_err(|error| format!("{error:?}"))
 }
@@ -84,6 +91,7 @@ fn checked<T, E: std::fmt::Debug>(result: Result<T, E>) -> Checked<T> {
 // Netlist construction
 // ---------------------------------------------------------------------------
 
+/// Build a required passive model pin for the named terminal.
 fn pin(name: &str) -> DevicePin {
     DevicePin {
         pin: PinRef::new(name).unwrap(),
@@ -92,6 +100,7 @@ fn pin(name: &str) -> DevicePin {
     }
 }
 
+/// Retain an exact fixture parameter with atlas provenance and an empty unit label.
 fn parameter(name: &str, value: Real) -> CircuitParameter {
     CircuitParameter {
         name: name.into(),
@@ -104,11 +113,14 @@ fn parameter(name: &str, value: Real) -> CircuitParameter {
 /// A circuit under construction with shared two-terminal models
 /// (`R`, `C`, `L`, `V`, `I`, `D`) and an n-channel square-law MOSFET (`M`).
 struct Netlist {
+    /// Logical nets, models and instances accumulated so far.
     circuit: Circuit,
+    /// Monotone counter for instance and component identifiers across all models.
     instances: usize,
 }
 
 impl Netlist {
+    /// Create a grounded circuit with shared device definitions and no instances.
     fn new(name: &str, policy: TransientPolicy, adapter: AdapterKind) -> Self {
         let two = || vec![pin("+"), pin("-")];
         let model = |id: &str, kind: DeviceModelKind, pins, parameters| DeviceModel {
@@ -182,6 +194,7 @@ impl Netlist {
         }
     }
 
+    /// Declare a new non-ground net and return its stable identifier.
     fn node(&mut self, name: impl Into<String>) -> NetId {
         let id = net(name);
         self.circuit.nets.push(Net {
@@ -221,6 +234,7 @@ impl Netlist {
         component
     }
 
+    /// Bind the two named model terminals and retain any instance overrides.
     fn two(&mut self, model: &str, pos: &NetId, neg: &NetId, parameters: Vec<(&str, Real)>) {
         self.add(model, &[("+", pos), ("-", neg)], parameters);
     }
@@ -229,66 +243,74 @@ impl Netlist {
 /// Element values: the scalar kind of a netlist.
 #[derive(Clone, Copy)]
 enum Scalar {
+    /// Integer from one through nine.
     Integer,
+    /// Ratio of independent integers from one through 97. Reduction can yield an integer.
     Rational,
+    /// Positive square root of a non-square integer from two through eight.
     Irrational,
 }
 
+/// Series labels and sampling recipes for the positive coefficients of the MNA fixtures.
 const SCALARS: [(&str, Scalar); 3] = [
     ("integer values", Scalar::Integer),
     ("rational values", Scalar::Rational),
     ("irrational values", Scalar::Irrational),
 ];
 
+/// Draw an integer, a ratio of positive integers, or an exact non-square radical.
 fn value(kind: Scalar, rng: &mut Rng) -> Real {
     match kind {
         Scalar::Integer => r(rng.range(1, 9)),
         Scalar::Rational => q(rng.range(1, 97), rng.range(1, 97)),
-        Scalar::Irrational => r(rng.range(2, 9)).sqrt().expect("positive square root"),
+        Scalar::Irrational => r([2, 3, 5, 6, 7, 8][rng.below(6) as usize])
+            .sqrt()
+            .expect("positive square root"),
     }
 }
 
 /// Topologies for linear netlists, as a function of the node count `n`.
 const TOPOLOGIES: [&str; 3] = ["ladder", "2D mesh", "star"];
 
-/// A driven resistor network of about `n` non-ground nodes.
+/// A driven network of exactly `n` non-ground nodes, including the source.
+/// The atlas starts at two nodes. A mesh can end in a partial row.
 fn resistor_network(topology: &str, n: usize, scalar: Scalar, rng: &mut Rng) -> Circuit {
+    assert!(n >= 2, "a driven network needs source and load nodes");
+    let loads = n - 1;
     let mut list = Netlist::new("network", TransientPolicy::Static, AdapterKind::Dc);
     let gnd = net("GND");
     let source = list.node("in");
     list.two("V", &source, &gnd, vec![("voltage", r(5))]);
     match topology {
         "2D mesh" => {
-            let side = (n as f64).sqrt().ceil().max(1.0) as usize;
-            let nodes: Vec<NetId> = (0..side * side)
-                .map(|i| list.node(format!("m{i}")))
-                .collect();
+            let side = (loads - 1).isqrt() + 1;
+            let nodes: Vec<NetId> = (0..loads).map(|i| list.node(format!("m{i}"))).collect();
             list.two(
                 "R",
                 &source,
                 &nodes[0],
                 vec![("resistance", value(scalar, rng))],
             );
-            for row in 0..side {
-                for col in 0..side {
-                    let here = &nodes[row * side + col];
-                    if col + 1 < side {
-                        let right = nodes[row * side + col + 1].clone();
-                        list.two("R", here, &right, vec![("resistance", value(scalar, rng))]);
-                    }
-                    if row + 1 < side {
-                        let down = nodes[(row + 1) * side + col].clone();
-                        list.two("R", here, &down, vec![("resistance", value(scalar, rng))]);
-                    }
+            for (index, here) in nodes.iter().enumerate() {
+                if !(index + 1).is_multiple_of(side)
+                    && let Some(right) = nodes.get(index + 1)
+                {
+                    list.two("R", here, right, vec![("resistance", value(scalar, rng))]);
+                }
+                if let Some(down) = nodes.get(index + side) {
+                    list.two("R", here, down, vec![("resistance", value(scalar, rng))]);
                 }
             }
-            let last = nodes[side * side - 1].clone();
-            list.two("R", &last, &gnd, vec![("resistance", value(scalar, rng))]);
+            let last = &nodes[loads - 1];
+            list.two("R", last, &gnd, vec![("resistance", value(scalar, rng))]);
         }
         "star" => {
             let hub = list.node("hub");
             list.two("R", &source, &hub, vec![("resistance", value(scalar, rng))]);
-            for i in 0..n.saturating_sub(1).max(1) {
+            if loads == 1 {
+                list.two("R", &hub, &gnd, vec![("resistance", value(scalar, rng))]);
+            }
+            for i in 1..loads {
                 let leaf = list.node(format!("leaf{i}"));
                 list.two("R", &hub, &leaf, vec![("resistance", value(scalar, rng))]);
                 list.two("R", &leaf, &gnd, vec![("resistance", value(scalar, rng))]);
@@ -296,7 +318,7 @@ fn resistor_network(topology: &str, n: usize, scalar: Scalar, rng: &mut Rng) -> 
         }
         _ => {
             let mut previous = source;
-            for i in 0..n.max(1) {
+            for i in 0..loads {
                 let node = list.node(format!("n{i}"));
                 list.two(
                     "R",
@@ -352,7 +374,7 @@ fn stamps(
             }
         }
         "2D mesh" => {
-            let side = (n as f64).sqrt().ceil() as usize;
+            let side = (n - 1).isqrt() + 1;
             for i in 0..n {
                 if (i + 1) % side != 0 && i + 1 < n {
                     stamps.push(conductance(Some(&nets[i]), Some(&nets[i + 1]), rng));
@@ -376,7 +398,7 @@ fn stamps(
 enum Stiffness {
     /// Every stage has R = C = 1.
     NonStiff,
-    /// Alternating C = 1 and C = 10^-6: a 10^6 spread of time constants.
+    /// Alternating C = 1 and C = 10^-6: a 10^6 spread of local RC products on ladders of at least two stages.
     Stiff,
 }
 
@@ -494,6 +516,7 @@ fn piecewise_problem(count: usize) -> (Vec<NetId>, Vec<LinearStamp>, Vec<Piecewi
     (nets, stamps, devices)
 }
 
+/// Request exactly the given number of equal positive timesteps from time zero.
 fn fixed_policy(steps: usize, timestep: Real) -> TransientRunPolicy {
     TransientRunPolicy {
         start_time: r(0),
@@ -507,6 +530,7 @@ fn fixed_policy(steps: usize, timestep: Real) -> TransientRunPolicy {
     }
 }
 
+/// Limit an adaptive run from zero to the supplied integer stop time, with explicit step and rejection budgets.
 fn adaptive_policy(stop: i64) -> TransientRunPolicy {
     TransientRunPolicy {
         start_time: r(0),
@@ -525,6 +549,7 @@ fn adaptive_policy(stop: i64) -> TransientRunPolicy {
     }
 }
 
+/// Accept a completed transient and measure all attempts and the last accepted state. Preserve the terminal status on an incomplete run.
 fn transient_checked(
     report: Result<TransientRunReport, impl std::fmt::Debug>,
 ) -> Shaped<Checked<TransientRunReport>> {
@@ -548,6 +573,7 @@ fn transient_checked(
     })
 }
 
+/// Pair capacitance distributions with the integration methods compared by the transient workloads.
 const STIFF_KINDS: [(&str, Stiffness, TransientPolicy); 3] = [
     (
         "non-stiff, trapezoidal",
@@ -570,6 +596,7 @@ const STIFF_KINDS: [(&str, Stiffness, TransientPolicy); 3] = [
 // Operation groups
 // ---------------------------------------------------------------------------
 
+/// Register structural, hierarchy, schematic exchange and event-agenda workloads.
 fn netlist_ops(atlas: &mut Atlas) {
     let counts = powers_of_two(1, 12);
     atlas.operation(
@@ -628,6 +655,8 @@ fn netlist_ops(atlas: &mut Atlas) {
     );
     for kind in ["flat fan-out", "binary tree", "chain"] {
         let range = if kind == "chain" {
+            atlas.operation("netlist", "CircuitLibrary::flatten (chain)", "leaf scope depth",
+                "A unary chain ending in one resistor divider. The deepest path has the requested number of instances.");
             powers_of_two(0, 9)
         } else {
             powers_of_two(0, 11)
@@ -698,7 +727,7 @@ fn netlist_ops(atlas: &mut Atlas) {
         "schematic",
         "KiCadSchematicImportReport::from_str",
         "node count",
-        "Parse and bind an exported KiCad schematic back against circuit truth.",
+        "Parse the drawing and bind it to the supplied circuit. The importer may report identity changes.",
     );
     for topology in TOPOLOGIES {
         atlas.sweep(
@@ -739,33 +768,38 @@ fn netlist_ops(atlas: &mut Atlas) {
                 }
                 times
             },
-            |times| {
-                let mut agenda = CircuitEventAgenda::new(r(0));
-                let requests = times.iter().map(|&t| event(t));
-                let scheduled = if times.windows(2).all(|w| w[0] <= w[1]) {
-                    agenda.schedule_preordered(requests).map(|ids| ids.len())
-                } else {
-                    requests
-                        .map(|request| agenda.schedule(request))
-                        .try_fold(0, |n, id| id.map(|_| n + 1))
-                };
-                let mut delivered = 0;
-                while agenda.deliver_next().is_some() {
-                    delivered += 1;
-                }
-                checked(scheduled).and_then(|scheduled| {
-                    (scheduled == delivered)
-                        .then_some(delivered)
-                        .ok_or_else(|| format!("{delivered} of {scheduled} delivered"))
-                })
-            },
+            move |times| schedule_and_deliver(times, kind == "preordered bulk"),
         );
     }
 }
 
+/// Use the series-selected insertion API even if a short shuffle happens to stay ordered.
+/// Drain the agenda and require the number delivered to equal the number scheduled.
+fn schedule_and_deliver(times: &[u64], bulk: bool) -> Checked<usize> {
+    let mut agenda = CircuitEventAgenda::new(r(0));
+    let requests = times.iter().map(|&t| event(t));
+    let scheduled = if bulk {
+        agenda.schedule_preordered(requests).map(|ids| ids.len())
+    } else {
+        requests
+            .map(|request| agenda.schedule(request))
+            .try_fold(0, |n, id| id.map(|_| n + 1))
+    };
+    let mut delivered = 0;
+    while agenda.deliver_next().is_some() {
+        delivered += 1;
+    }
+    checked(scheduled).and_then(|scheduled| {
+        (scheduled == delivered)
+            .then_some(delivered)
+            .ok_or_else(|| format!("{delivered} of {scheduled} delivered"))
+    })
+}
+
+/// Make an authored stimulus-phase timer request at an exact unsigned time.
 fn event(time: u64) -> CircuitEventRequest {
     CircuitEventRequest {
-        time: r(time as i64),
+        time: Real::from(time),
         phase: CircuitEventPhase::Stimulus,
         source: None,
         target: CircuitEventTarget::Circuit(CircuitId::new("atlas").unwrap()),
@@ -778,7 +812,8 @@ fn event(time: u64) -> CircuitEventRequest {
     }
 }
 
-/// A library whose root elaborates `leaves` resistor-divider leaf modules.
+/// A flat or balanced binary hierarchy has the requested power-of-two leaf count.
+/// The unary chain instead uses the argument as its depth and has one divider.
 fn hierarchy(kind: &str, leaves: usize) -> CircuitLibrary {
     let port = |circuit: Circuit, name: &str, net_id: &NetId| {
         circuit.with_port(CircuitPort {
@@ -863,6 +898,7 @@ fn hierarchy(kind: &str, leaves: usize) -> CircuitLibrary {
     }
 }
 
+/// Register dense assembly, exact solves and separate residual replay for prepared candidates.
 fn mna_ops(atlas: &mut Atlas) {
     let counts = powers_of_two(1, 10);
     atlas.operation(
@@ -899,8 +935,8 @@ fn mna_ops(atlas: &mut Atlas) {
     atlas.operation(
         "mna",
         "solve_exact (ladder)",
-        "unknowns",
-        "Exact-aware Gauss-Jordan solve with certified pivots and residual replay, on a ladder (tridiagonal) system; series by element value kind.",
+        "non-ground nets",
+        "Exact-aware Gauss-Jordan solve with certified pivots and residual replay, on a ladder with a tridiagonal conductance block and one source-current unknown; series by element value kind.",
     );
     for (kind, scalar) in SCALARS {
         atlas.sweep(
@@ -917,7 +953,7 @@ fn mna_ops(atlas: &mut Atlas) {
         atlas.operation(
             "mna",
             &format!("solve_exact ({topology})"),
-            "unknowns",
+            "non-ground nets",
             "Exact-aware Gauss-Jordan solve with residual replay; series by element value kind.",
         );
         for (kind, scalar) in SCALARS {
@@ -935,7 +971,7 @@ fn mna_ops(atlas: &mut Atlas) {
     atlas.operation(
         "mna",
         "solve_exact fuzz",
-        "unknowns",
+        "non-ground nets",
         "Random rational 2D-mesh systems: spread of exact elimination cost.",
     );
     atlas.fuzz(
@@ -950,8 +986,8 @@ fn mna_ops(atlas: &mut Atlas) {
     atlas.operation(
         "mna",
         "replay_candidate",
-        "unknowns",
-        "Exact residual replay of the solved candidate on a 2D mesh (solve outside the timer, so sizes stop where the exact solve becomes slow; irrational meshes are omitted because their solve is refused).",
+        "non-ground nets",
+        "Exact residual replay of the solved candidate on a 2D mesh with one additional source-current unknown. Setup solves the integer and rational series outside the timer and preserves any solve failure.",
     );
     for (kind, scalar, top) in [
         ("integer values", Scalar::Integer, 6),
@@ -963,24 +999,31 @@ fn mna_ops(atlas: &mut Atlas) {
             |n, rng| {
                 let (nets, stamps) = stamps("2D mesh", n as usize, scalar, rng);
                 let system = LinearMnaSystem::from_stamps(nets, &stamps).expect("assembly");
-                let candidate = system
+                system
                     .solve_exact()
-                    .map(|report| report.candidate)
-                    .unwrap_or_default();
-                (system, candidate)
+                    .map(|report| (system, report.candidate))
             },
-            |(system, candidate)| {
-                checked(system.replay_candidate(candidate)).and_then(|replay| {
-                    replay
-                        .accepted
-                        .then_some(())
-                        .ok_or_else(|| "not accepted".to_owned())
-                })
-            },
+            replay_prepared,
         );
     }
 }
 
+/// Replay the prepared candidate, retaining a failed setup solve as the cause.
+fn replay_prepared(
+    prepared: &hypercircuit::CircuitResult<(LinearMnaSystem, Vec<Real>)>,
+) -> Checked<()> {
+    let (system, candidate) = prepared
+        .as_ref()
+        .map_err(|cause| format!("setup solve: {cause}"))?;
+    checked(system.replay_candidate(candidate)).and_then(|replay| {
+        replay
+            .accepted
+            .then_some(())
+            .ok_or_else(|| "residual replay rejected candidate".to_owned())
+    })
+}
+
+/// Measure converged transistor and diode solves and certified piecewise-linear region enumeration.
 fn nonlinear_ops(atlas: &mut Atlas) {
     atlas.operation(
         "nonlinear dc",
@@ -1046,7 +1089,7 @@ fn nonlinear_ops(atlas: &mut Atlas) {
         "nonlinear dc",
         "solve_piecewise_linear",
         "device count",
-        "Exact active-region enumeration for two-segment piecewise-linear devices on a ladder (2^devices combinations, each an exact solve).",
+        "Enumerate all two-segment combinations on a ladder and replay each nonsingular linear solve. The selected region is the first certified consistent state.",
     );
     atlas.sweep(
         "breakdown devices",
@@ -1064,6 +1107,7 @@ fn nonlinear_ops(atlas: &mut Atlas) {
     );
 }
 
+/// Measure fixed and adaptive histories and one-step solves. Nonlinear run rows require a complete run.
 fn transient_ops(atlas: &mut Atlas) {
     let steps = powers_of_two(0, 10);
     atlas.operation(
@@ -1223,6 +1267,7 @@ fn transient_ops(atlas: &mut Atlas) {
     }
 }
 
+/// Drive the first voltage source with a real unit phasor for angular-frequency sweeps and single-frequency MNA.
 fn ac_ops(atlas: &mut Atlas) {
     let excitation = [AcExcitation::new(
         ComponentId::new("V1").unwrap(),
@@ -1284,10 +1329,12 @@ fn ac_ops(atlas: &mut Atlas) {
 // Layout
 // ---------------------------------------------------------------------------
 
+/// Express a board-space integer coordinate pair exactly.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Make an undrilled unit-diameter front copper pad at local (x,0).
 fn pad(name: &str, x: i64) -> LandPatternPad {
     LandPatternPad {
         id: PadId::new(name).unwrap(),
@@ -1302,7 +1349,9 @@ fn pad(name: &str, x: i64) -> LandPatternPad {
     }
 }
 
+/// Bind each fixture pad to its corresponding model pin in order.
 fn land_pattern(id: &str, pads: Vec<LandPatternPad>, pins: &[&str]) -> LandPattern {
+    assert_eq!(pins.len(), pads.len(), "one pin per fixture pad");
     LandPattern {
         id: LandPatternId::new(id).unwrap(),
         pin_map: pins
@@ -1320,24 +1369,22 @@ fn land_pattern(id: &str, pads: Vec<LandPatternPad>, pins: &[&str]) -> LandPatte
     }
 }
 
-/// A resistor-ladder board of `n` components on a grid of 4-unit cells.
-/// `stacked` places every component at the same origin, so placement must
-/// resolve every collision.
+/// Pair the logical netlist and physical land-pattern placement consumed together.
 #[derive(Clone)]
 struct Board {
+    /// Logical terminal identities used by placement, exchange and routing.
     circuit: Circuit,
+    /// Physical board, layer stack and placements associated with the netlist.
     layout: PcbLayout,
 }
 
+/// Place one source and two resistors per stage on four-unit cells. Supply an odd
+/// component count of at least three. Stacked placements all start at (4,4).
 fn ladder_board(n: usize, stacked: bool) -> Board {
-    let circuit = resistor_network(
-        "ladder",
-        n.div_ceil(2).max(1),
-        Scalar::Integer,
-        &mut Rng::new(3),
-    );
+    assert!(n >= 3 && n % 2 == 1);
+    let circuit = resistor_network("ladder", n.div_ceil(2), Scalar::Integer, &mut Rng::new(3));
     let count = circuit.instances.len();
-    let columns = (count as f64).sqrt().ceil() as i64;
+    let columns = ((count - 1).isqrt() + 1) as i64;
     let rows = (count as i64 + columns - 1) / columns;
     let mut layout = PcbLayout::new(
         BoardId::new("atlas").unwrap(),
@@ -1461,6 +1508,7 @@ fn routing_board(
     (Board { circuit, layout }, policy)
 }
 
+/// Require a completed route and count its expanded states. A stopped search retains its status and pass count.
 fn route(board: &Board, policy: &NegotiatedRoutePolicy) -> Shaped<Checked<usize>> {
     let report = checked(
         board
@@ -1483,15 +1531,72 @@ fn route(board: &Board, policy: &NegotiatedRoutePolicy) -> Shaped<Checked<usize>
     })
 }
 
+/// Preserve the complete materialization result for resource measurement. For a
+/// requested aggregate, expose a blocked layer or missing source-feature coverage.
+#[cfg(feature = "geometry")]
+fn completed_board_images(
+    report: hypercircuit::PcbMaterializationReport,
+    aggregate: bool,
+) -> Checked<hypercircuit::PcbMaterializationReport> {
+    if aggregate {
+        if !report.layer_images_aggregated {
+            return Err("layer images were not requested during materialization".into());
+        }
+        for layer in &report.copper_layers {
+            if layer.blocker.is_some() || layer.copper.is_none() {
+                return Err(format!(
+                    "copper {:?}: {}",
+                    layer.layer,
+                    layer.blocker.as_deref().unwrap_or("missing image")
+                ));
+            }
+        }
+        for layer in &report.process_layers {
+            if layer.blocker.is_some() || layer.image.is_none() {
+                return Err(format!(
+                    "process {:?}: {}",
+                    layer.role,
+                    layer.blocker.as_deref().unwrap_or("missing image")
+                ));
+            }
+        }
+        if report
+            .copper_layers
+            .iter()
+            .map(|l| l.source_feature_count)
+            .sum::<usize>()
+            != report.copper_features.len()
+            || report
+                .process_layers
+                .iter()
+                .map(|l| l.source_feature_count)
+                .sum::<usize>()
+                != report.process_features.len()
+        {
+            return Err("layer images do not account for every source feature".into());
+        }
+    }
+    Ok(report)
+}
+
+/// Odd component counts for ladders with a power-of-two number of resistor pairs.
+fn board_component_counts(top: i32) -> Vec<f64> {
+    powers_of_two(1, top)
+        .into_iter()
+        .map(|resistors| resistors + 1.0)
+        .collect()
+}
+
+/// Register board validation, placement, routing, PCB exchange and feature-gated materialization.
 fn layout_ops(atlas: &mut Atlas) {
-    let counts = powers_of_two(1, 10);
+    let counts = board_component_counts(10);
     atlas.operation(
         "layout",
         "PcbLayout::validate",
         "component count",
         "Structural layout validation (identities, land patterns, pin maps, placements) against the circuit.",
     );
-    for (kind, stacked) in [("grid placement", false), ("stacked at origin", true)] {
+    for (kind, stacked) in [("grid placement", false), ("stacked at (4,4)", true)] {
         atlas.sweep(
             kind,
             &counts,
@@ -1505,13 +1610,10 @@ fn layout_ops(atlas: &mut Atlas) {
         "component count",
         "Exact collision-free row-major placement repair (default policy); stacked boards must move every component but one.",
     );
-    for (kind, stacked) in [
-        ("legal grid (no moves)", false),
-        ("stacked at origin", true),
-    ] {
+    for (kind, stacked) in [("legal grid (no moves)", false), ("stacked at (4,4)", true)] {
         atlas.sweep(
             kind,
-            &powers_of_two(1, 8),
+            &board_component_counts(8),
             |n, _| ladder_board(n as usize, stacked),
             |b| {
                 let report = b
@@ -1563,7 +1665,7 @@ fn layout_ops(atlas: &mut Atlas) {
         "routing",
         "negotiated_autoroute (resolution)",
         "grid cells per unit",
-        "Four parallel nets, or one crossing pair, routed with grid pitch, trace, clearance and via sizes scaled by 1/k: grid states grow with k^2.",
+        "Four parallel nets, or one crossing pair, routed with grid pitch, trace, clearance and via sizes scaled by 1/k: the available planar grid grows quadratically. Nodes count the states actually expanded.",
     );
     for (kind, crossing, nets) in [
         ("parallel bus (4 nets), 1 layer", false, 4),
@@ -1598,7 +1700,7 @@ fn layout_ops(atlas: &mut Atlas) {
         "exchange",
         "KiCadImportReport::from_str",
         "component count",
-        "Parse an exported .kicad_pcb back into an editable circuit and layout.",
+        "Parse an exported .kicad_pcb into generic passive footprint models and an editable layout. Completion allows the importer’s documented omissions.",
     );
     atlas.sweep(
         "grid placement",
@@ -1637,12 +1739,12 @@ fn layout_ops(atlas: &mut Atlas) {
             "geometry",
             "PcbLayout::materialize",
             "component count",
-            "Exact substrate, pad copper and drill geometry through csgrs; with layer images, copper is also boolean-unioned per layer.",
+            "Materialize a substrate and undrilled circular pads. The layer-image series also requires completed copper and process images for the emitted features.",
         );
         for (kind, aggregate) in [("features only", false), ("with layer images", true)] {
             atlas.sweep(
                 kind,
-                &powers_of_two(1, 8),
+                &board_component_counts(8),
                 |n, _| ladder_board(n as usize, false),
                 |b| {
                     let report = checked(b.layout.materialize(
@@ -1653,7 +1755,8 @@ fn layout_ops(atlas: &mut Atlas) {
                             circular_segments: 16,
                             ..MaterializationOptions::default()
                         },
-                    ));
+                    ))
+                    .and_then(|report| completed_board_images(report, aggregate));
                     Shaped::new(report, |report| {
                         report.as_ref().ok().map(|report| Shape {
                             nodes: report.copper_features.len() as u64,
@@ -1667,6 +1770,7 @@ fn layout_ops(atlas: &mut Atlas) {
     }
 }
 
+/// Build the selected operation groups and finish the requested timing or resource report.
 fn main() {
     let mut atlas = Atlas::from_args("hypercircuit");
     netlist_ops(&mut atlas);
@@ -1676,4 +1780,125 @@ fn main() {
     ac_ops(&mut atlas);
     layout_ops(&mut atlas);
     atlas.finish();
+}
+
+/// Check workload coordinates against the circuit and board actually passed to each operation.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The non-ground net count includes the source and the last partial mesh row.
+    #[test]
+    fn network_size_counts_non_ground_nodes() {
+        for n in [2, 3, 5, 8, 17] {
+            for kind in TOPOLOGIES {
+                let c = resistor_network(kind, n, Scalar::Integer, &mut Rng::new(5));
+                assert_eq!(
+                    c.nets.iter().filter(|net| !net.is_ground).count(),
+                    n,
+                    "{kind}"
+                );
+                assert!(c.validate().is_valid());
+                let system = c.linear_mna_from_devices().unwrap();
+                assert_eq!(system.unknowns.len(), n + 1);
+                assert!(system.solve_exact().unwrap().replay.accepted);
+            }
+        }
+    }
+
+    /// Every value in the irrational series has a non-square radicand.
+    #[test]
+    fn irrational_series_excludes_rational_coefficients() {
+        let mut rng = Rng::new(23);
+        for _ in 0..100 {
+            let coefficient = value(Scalar::Irrational, &mut rng);
+            assert!(
+                coefficient.exact_rational_normal_form().is_none(),
+                "{coefficient:?}"
+            );
+        }
+    }
+
+    /// A divider contributes two resistors. Only its depth grows in a unary chain.
+    #[test]
+    fn hierarchy_axes_distinguish_depth_from_leaf_count() {
+        for (kind, instances, depth) in [
+            ("flat fan-out", 10, 1),
+            ("binary tree", 10, 3),
+            ("chain", 4, 4),
+        ] {
+            let report = hierarchy(kind, 4).flatten_with_scopes().unwrap();
+            assert_eq!(report.circuit.instances.len(), instances);
+            assert_eq!(
+                report.scopes.iter().map(|s| s.path.len()).max(),
+                Some(depth)
+            );
+        }
+    }
+
+    /// Both physical placements cover the advertised number of source and resistor instances.
+    #[test]
+    fn board_axis_counts_every_placed_component() {
+        for n in board_component_counts(4) {
+            for stacked in [false, true] {
+                let board = ladder_board(n as usize, stacked);
+                assert_eq!(board.circuit.instances.len(), n as usize);
+                assert_eq!(board.layout.placements.len(), n as usize);
+                assert!(board.layout.validate(&board.circuit).is_valid());
+            }
+        }
+    }
+
+    /// The bulk path requires ordered requests. Shuffled insertion supports either order.
+    #[test]
+    fn event_series_uses_its_declared_scheduling_method() {
+        assert_eq!(schedule_and_deliver(&[1, 2], true), Ok(2));
+        assert!(schedule_and_deliver(&[2, 1], true).is_err());
+        for times in [[1, 2], [2, 1]] {
+            assert_eq!(schedule_and_deliver(&times, false), Ok(2));
+        }
+        assert_eq!(event(u64::MAX).time, Real::from(u64::MAX));
+    }
+
+    /// Missing or rejected candidates and failed setup solves retain distinct diagnoses.
+    #[test]
+    fn setup_solve_failure_survives_the_replay_series() {
+        let (nets, stamps) = stamps("ladder", 2, Scalar::Integer, &mut Rng::new(1));
+        let system = LinearMnaSystem::from_stamps(nets, &stamps).unwrap();
+        let solution = system.solve_exact().unwrap();
+        assert!(replay_prepared(&Ok((system.clone(), solution.candidate))).is_ok());
+        let bad = vec![Real::zero(); system.unknowns.len()];
+        assert_eq!(
+            replay_prepared(&Ok((system, bad))).unwrap_err(),
+            "residual replay rejected candidate"
+        );
+        assert_eq!(
+            replay_prepared(&Err(hypercircuit::CircuitError::SingularLinearSystem)).unwrap_err(),
+            "setup solve: linear MNA system is singular"
+        );
+    }
+
+    /// A successful outer geometry report can still contain a failed aggregate union.
+    #[cfg(feature = "geometry")]
+    #[test]
+    fn aggregate_series_requires_the_requested_images() {
+        let board = ladder_board(3, false);
+        let result = board
+            .layout
+            .materialize(
+                &board.circuit,
+                &hypercircuit::MaterializationContext::STRICT,
+                hypercircuit::MaterializationOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(result.copper_features.len(), 6);
+        let mut result = completed_board_images(result, true).unwrap();
+        result.copper_layers[0].copper = None;
+        result.copper_layers[0].blocker = Some("fixture union unresolved".into());
+        assert!(
+            completed_board_images(result, true)
+                .unwrap_err()
+                .contains("fixture union unresolved")
+        );
+    }
 }

@@ -79,15 +79,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "c399b4726d78bcc2aea86d612caa44a978d9953470e39044d18a3a7d52a1cc18",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "46d4111dcf5f124da7f6e2fa7878e070c92f9594c5fae29c18d33e4e0adedfb3",
-      "generated_scope": "Reviewed layout, geometry, DRC, interchange and residual dependencies and required features for the CLI, examples and benches. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
+      "review_base_revision": "8333d5ef8",
+      "reviewed_sha256": "6105de26f07517218cfe3f9e83f1ac3a704d78a5df9c41c58b88af8baf2b459d",
+      "generated_scope": "Reviewed layout, geometry, DRC, interchange and residual dependencies and required features for the CLI, examples and benches. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Rechecked test-only target selection for the WASI in-process property runner and native default backends."
     },
     {
       "path": "crates/hypercircuit/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "73b7e6fb33ee607c2a313779e7399e4ba83500304a824b20f4fc8e5c5bde2238"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "73b7e6fb33ee607c2a313779e7399e4ba83500304a824b20f4fc8e5c5bde2238",
+      "review_base_revision": "8333d5ef8",
+      "reviewed_sha256": "b80df515d115534be1bbbe390abd287313c1923bbeaaf29bbd1275ac1b547308",
+      "generated_scope": "Reviewed every workload, fixture builder and status or shape callback. Checked private Rustdoc at the layout feature floor and with geometry enabled, plus native and WASI execution of the applicable fixture tests. The geometry-gated negative control requires requested copper and process layers to carry their images. Focused resource runs are recorded in the audit ledger."
     },
     {
       "path": "crates/hypercurve/BLOCKER_REGRESSIONS.md",

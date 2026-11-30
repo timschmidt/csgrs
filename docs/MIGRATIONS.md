@@ -1,5 +1,34 @@
 # Migrations
 
+## Hypercircuit nonlinear solves and atlas coordinates (2026-11-30)
+
+`solve_piecewise_linear` still selects the first certified, uniquely solved
+region in enumeration order. `alternative_regions` now counts additional
+regions with that same complete voltage and branch-current vector.
+Use `distinct_state_regions` for regions yielding another equilibrium and
+`singular_regions` for systems the linear solver could not classify.
+`candidates_tried` is the one-based position of the selected region.
+
+Update exhaustive matches on `PiecewiseLinearSolveError` for
+`LinearRegion`, `IndeterminateInterval`, `IndeterminateStateEquality` and
+`CombinationCountOverflow`. A linear failure retains its region index and
+underlying `CircuitError`. A singular region can admit a continuum. When
+every nonsingular candidate is excluded and a singular region remains, the
+solver reports the first singular system. `NoConsistentRegion` now requires
+a proved exclusion in every region.
+
+A retained Shockley instance must bind its model's first two pins as anode
+and cathode, with exactly two bound pins. Supply distinct component IDs when
+calling the raw Newton solver. Undecided parameter signs use
+`IndeterminateComparison`. Recompute stored binary64 tangent coefficients
+when comparing replay history across versions. Small forward and reverse
+currents now use the cancellation-resistant exponential difference.
+
+Regenerate Hypercircuit atlas baselines for node and component counts and
+irrational coefficient series. The unary hierarchy series now has a separate
+scope-depth axis. The replay series records setup failures, and the aggregate
+board series requires the requested layer images to complete.
+
 ## Hypercurve retained wavefront edges and branch selection (2026-11-30)
 
 A closed `CurvePath2` can now pass a generated edge to `straight_skeleton`

@@ -1,3 +1,4 @@
+//! Exact MNA region selection, shared-boundary evidence and Shockley proposal replay.
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -10,12 +11,14 @@ use hypercircuit::{
 };
 use hyperlimit::compare_reals;
 
+/// Require a decided numerical comparison under the circuit’s strict policy.
 fn real_order(left: &Real, right: &Real) -> Ordering {
     compare_reals(left, right, hyperlimit::PredicatePolicy::STRICT)
         .value()
         .expect("test comparison must be decided by the centralized predicate policy")
 }
 
+/// Drive a grounded two-segment device with an exact integer current.
 fn fixture(current: i64) -> (NetId, Vec<LinearStamp>, PiecewiseLinearDevice) {
     let output = NetId::new("OUT").unwrap();
     let source = LinearStamp::CurrentSource {
@@ -46,6 +49,7 @@ fn fixture(current: i64) -> (NetId, Vec<LinearStamp>, PiecewiseLinearDevice) {
     (output, vec![source], device)
 }
 
+/// Inject three units of current and require the unique admissible v=2 region.
 #[test]
 fn exact_piecewise_linear_solver_enumerates_to_the_consistent_region() {
     let (output, stamps, device) = fixture(3);
@@ -56,6 +60,7 @@ fn exact_piecewise_linear_solver_enumerates_to_the_consistent_region() {
     assert!(report.solution.replay.accepted);
 }
 
+/// Both closed segments contain the same v=1 boundary equilibrium.
 #[test]
 fn exact_piecewise_linear_solver_reports_shared_boundary_regions() {
     let (output, stamps, device) = fixture(1);
@@ -64,6 +69,7 @@ fn exact_piecewise_linear_solver_reports_shared_boundary_regions() {
     assert_eq!(report.alternative_regions, 1);
 }
 
+/// Reject both segment choices when the caller permits only one combination.
 #[test]
 fn exact_piecewise_linear_solver_enforces_enumeration_limit() {
     let (output, stamps, device) = fixture(3);
@@ -76,6 +82,7 @@ fn exact_piecewise_linear_solver_enforces_enumeration_limit() {
     ));
 }
 
+/// Create two required passive pins in terminal order.
 fn two_terminal_pins(first: &str, second: &str) -> Vec<DevicePin> {
     [first, second]
         .into_iter()
@@ -87,6 +94,7 @@ fn two_terminal_pins(first: &str, second: &str) -> Vec<DevicePin> {
         .collect()
 }
 
+/// Retain an exact test value with the declared units and test provenance.
 fn parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     CircuitParameter {
         name: name.into(),
@@ -96,6 +104,7 @@ fn parameter(name: &str, value: Real, unit: &str) -> CircuitParameter {
     }
 }
 
+/// Build a 1 V resistor-fed Shockley diode for true-law current replay.
 fn shockley_dc_fixture() -> Circuit {
     let ground = NetId::new("GND").unwrap();
     let supply = NetId::new("SUPPLY").unwrap();
@@ -202,6 +211,7 @@ fn shockley_dc_fixture() -> Circuit {
     })
 }
 
+/// Check each linear proposal and convergence against the retained diode law.
 #[test]
 fn shockley_newton_uses_lossy_proposals_but_exact_true_law_replay() {
     let circuit = shockley_dc_fixture();
@@ -232,8 +242,16 @@ fn shockley_newton_uses_lossy_proposals_but_exact_true_law_replay() {
     assert_eq!(real_order(output, &Real::zero()), Ordering::Greater);
     assert_eq!(real_order(output, &Real::one()), Ordering::Less);
     assert!(output.to_f64_lossy().is_some());
+    let mut incomplete = report;
+    incomplete.candidate.clear();
+    assert!(
+        incomplete
+            .net_voltage(&NetId::new("OUT").unwrap())
+            .is_none()
+    );
 }
 
+/// Keep the accepted linear proposal when one step cannot certify nonlinear convergence.
 #[test]
 fn shockley_newton_returns_an_audited_iteration_limit() {
     let tiny = (Real::one() / Real::from(1_000_000_000_000_u64)).unwrap();
@@ -253,6 +271,7 @@ fn shockley_newton_returns_an_audited_iteration_limit() {
     assert!(report.iterations[0].linear_proposal_replay_accepted);
 }
 
+/// Round-trip the retained diode model through the interchange schema.
 #[cfg(feature = "interchange")]
 #[test]
 fn retained_diode_model_round_trips_through_semantic_json() {
@@ -262,5 +281,249 @@ fn retained_diode_model_round_trips_through_semantic_json() {
     assert_eq!(
         hypercircuit::SemanticDocument::from_json(&json).unwrap(),
         document
+    );
+}
+
+/// At injected current 1, i=v gives v=1 and i=4-v gives v=3.
+/// Each voltage lies strictly inside its own segment.
+#[test]
+fn different_equilibria_are_not_shared_boundary_regions() {
+    let (node, stamps, mut device) = fixture(1);
+    device.segments[0].upper = Real::from(2);
+    device.segments[1] = PiecewiseLinearSegment {
+        lower: Real::from(2),
+        upper: Real::from(4),
+        slope: Real::from(-1),
+        intercept: Real::from(4),
+    };
+    for expected in [1, 3] {
+        let report =
+            solve_piecewise_linear(vec![node.clone()], &stamps, &[device.clone()], 2).unwrap();
+        assert_eq!(report.solution.candidate, vec![Real::from(expected)]);
+        assert_eq!(report.alternative_regions, 0);
+        assert_eq!(report.distinct_state_regions, 1);
+        assert_eq!(report.singular_regions, 0);
+        device.segments.reverse();
+    }
+}
+
+/// A stamp on an undeclared net fails at assembly before a region voltage exists.
+#[test]
+fn absent_terminal_preserves_the_assembly_cause() {
+    let (_, stamps, device) = fixture(1);
+    let err = solve_piecewise_linear(vec![], &stamps, &[device], 2).unwrap_err();
+    assert_eq!(
+        std::error::Error::source(&err)
+            .and_then(|cause| cause.downcast_ref::<hypercircuit::CircuitError>()),
+        Some(&hypercircuit::CircuitError::MissingNet)
+    );
+}
+
+/// Singular region equations cannot prove absence. The first uniquely solvable
+/// region remains eligible when another region has a free voltage.
+#[test]
+fn singular_regions_and_proved_exclusions_are_distinct() {
+    let (node, stamps, mut device) = fixture(1);
+    device.segments[0].slope = Real::zero();
+    device.segments[0].intercept = Real::one();
+    let run = |device| solve_piecewise_linear(vec![node.clone()], &stamps, &[device], 2);
+    let result = run(device.clone()).unwrap();
+    assert_eq!((result.candidates_tried, result.singular_regions), (2, 1));
+    device.segments.truncate(1);
+    assert_eq!(
+        run(device.clone()).unwrap_err(),
+        PiecewiseLinearSolveError::LinearRegion {
+            ordinal: 0,
+            cause: hypercircuit::CircuitError::SingularLinearSystem
+        }
+    );
+    device.segments[0].slope = Real::one();
+    device.segments[0].intercept = Real::from(3);
+    assert_eq!(
+        run(device).unwrap_err(),
+        PiecewiseLinearSolveError::NoConsistentRegion
+    );
+}
+
+/// Two regions per device can exceed the platform's representable product,
+/// even when each individual segment table is small.
+#[test]
+fn region_count_overflow_terminates_before_enumeration() {
+    let (_, _, device) = fixture(1);
+    let devices = vec![device; usize::BITS as usize];
+    assert_eq!(
+        solve_piecewise_linear(vec![], &[], &devices, usize::MAX).unwrap_err(),
+        PiecewiseLinearSolveError::CombinationCountOverflow
+    );
+}
+
+/// Exact angle-addition identity whose zero sign remains undecided by the strict policy.
+fn angle_addition_zero() -> Real {
+    let x = Real::e();
+    let one = Real::one();
+    (&x + &one).sin() - x.clone().sin() * one.clone().cos() - x.cos() * one.sin()
+}
+
+/// A strict comparison of the angle-addition zero is undecided. A second
+/// device outside its interval can nevertheless exclude the same region.
+#[test]
+fn uncertain_region_membership_needs_an_independent_exclusion() {
+    let hidden = angle_addition_zero();
+    assert!(
+        compare_reals(&hidden, &Real::zero(), hyperlimit::PredicatePolicy::STRICT)
+            .value()
+            .is_none()
+    );
+    let (node, stamps, mut device) = fixture(0);
+    device.segments.truncate(1);
+    device.segments[0].lower = hidden.clone();
+    let err = PiecewiseLinearSolveError::IndeterminateInterval(device.component.clone());
+    assert_eq!(
+        solve_piecewise_linear(vec![node.clone()], &stamps, &[device.clone()], 1).unwrap_err(),
+        err
+    );
+    let mut outside = device.clone();
+    outside.component = ComponentId::new("other").unwrap();
+    outside.segments[0].lower = Real::one();
+    for devices in [[device.clone(), outside.clone()], [outside, device.clone()]] {
+        assert_eq!(
+            solve_piecewise_linear(vec![node.clone()], &stamps, &devices, 1).unwrap_err(),
+            PiecewiseLinearSolveError::NoConsistentRegion
+        );
+    }
+    device.segments[0].upper = Real::zero();
+    assert_eq!(
+        solve_piecewise_linear(vec![node], &stamps, &[device], 1).unwrap_err(),
+        err
+    );
+}
+
+/// The raw diode solver keys voltages by component identity and must retain
+/// a separate diagnostic for undecided physical or policy parameters.
+#[test]
+fn diode_input_preserves_identity_and_undecided_comparisons() {
+    use hypercircuit::{DiodeNewtonSolveError, ShockleyDiode, solve_shockley_diode_newton};
+    let id = ComponentId::new("D").unwrap();
+    let diode = ShockleyDiode {
+        component: id.clone(),
+        anode: None,
+        cathode: None,
+        saturation_current: Real::one(),
+        thermal_voltage: Real::one(),
+    };
+    let cause = hypercircuit::CircuitError::UnknownResidual;
+    let err = DiodeNewtonSolveError::Mna(cause.clone());
+    assert_eq!(
+        std::error::Error::source(&err).and_then(|e| e.downcast_ref()),
+        Some(&cause)
+    );
+    let policy = DiodeNewtonPolicy::default();
+    assert!(matches!(
+        solve_shockley_diode_newton(
+            vec![],
+            &[],
+            &[diode.clone(), diode.clone()],
+            &policy,
+            &BTreeMap::new()
+        ),
+        Err(DiodeNewtonSolveError::InvalidDiode(_))
+    ));
+    let mut uncertain = diode.clone();
+    uncertain.thermal_voltage = angle_addition_zero();
+    assert_eq!(
+        uncertain.linearize_at(&Real::zero()).unwrap_err(),
+        DiodeNewtonSolveError::IndeterminateComparison
+    );
+    let policy = DiodeNewtonPolicy {
+        damping: angle_addition_zero(),
+        ..policy
+    };
+    assert_eq!(
+        solve_shockley_diode_newton(vec![], &[], &[diode], &policy, &BTreeMap::new()).unwrap_err(),
+        DiodeNewtonSolveError::IndeterminateComparison
+    );
+}
+
+/// An optional missing anode must never shift the cathode and an auxiliary pin
+/// into the two-terminal law. A bound third pin also needs its own model.
+#[test]
+fn diode_pins_cannot_change_role_when_an_optional_binding_is_missing() {
+    let mut circuit = shockley_dc_fixture();
+    let model = circuit
+        .device_models
+        .iter_mut()
+        .find(|m| m.kind == DeviceModelKind::Diode)
+        .unwrap();
+    model.pins[0].optional = true;
+    model.pins.push(DevicePin {
+        pin: PinRef::new("aux").unwrap(),
+        kind: PinElectricalKind::Passive,
+        optional: true,
+    });
+    let instance = circuit
+        .instances
+        .iter_mut()
+        .find(|i| i.model == model.id)
+        .unwrap();
+    instance.pins.push(PinBinding {
+        pin: PinRef::new("aux").unwrap(),
+        net: NetId::new("GND").unwrap(),
+    });
+    let component = instance.component.clone();
+    for remove_anode in [false, true] {
+        if remove_anode {
+            circuit
+                .instances
+                .iter_mut()
+                .find(|i| i.component == component)
+                .unwrap()
+                .pins
+                .remove(0);
+        }
+        assert!(circuit.validate().is_valid());
+        assert_eq!(
+            circuit.shockley_diodes().unwrap_err(),
+            hypercircuit::DiodeNewtonSolveError::InvalidDiode(component.clone())
+        );
+    }
+}
+
+/// At normalized voltage 2^-54, exp(u) rounds to one but exp(u)-1 rounds
+/// to u. The imported tangent must still carry the small nonzero current.
+#[test]
+fn diode_proposal_retains_small_signal_current_at_its_anchor() {
+    let diode = hypercircuit::ShockleyDiode {
+        component: ComponentId::new("D").unwrap(),
+        anode: None,
+        cathode: None,
+        saturation_current: Real::one(),
+        thermal_voltage: Real::one(),
+    };
+    let u = (Real::one() / Real::from(1_u64 << 54)).unwrap();
+    for voltage in [u.clone(), -u] {
+        let tangent = diode.linearize_at(&voltage).unwrap();
+        assert_eq!(
+            &tangent.conductance * &voltage + tangent.current_intercept,
+            voltage
+        );
+    }
+}
+
+/// Both affine laws admit a solution strictly between -1 and 1. Classifying
+/// the overlapping regions requires equality of the solutions themselves.
+#[test]
+fn overlapping_regions_require_decided_state_equality() {
+    let (node, stamps, mut device) = fixture(0);
+    let segment = PiecewiseLinearSegment {
+        lower: Real::from(-1),
+        upper: Real::one(),
+        slope: Real::one(),
+        intercept: Real::zero(),
+    };
+    device.segments = vec![segment.clone(), segment];
+    device.segments[1].intercept = angle_addition_zero();
+    assert_eq!(
+        solve_piecewise_linear(vec![node], &stamps, &[device], 2).unwrap_err(),
+        PiecewiseLinearSolveError::IndeterminateStateEquality
     );
 }

@@ -10,6 +10,12 @@
 //! three-terminal MOSFETs use exact square-law derivatives and true-region
 //! replay, so neither device family is accepted from a linear proposal alone.
 
+mod piecewise;
+pub use piecewise::{
+    PiecewiseLinearDevice, PiecewiseLinearSegment, PiecewiseLinearSolveError,
+    PiecewiseLinearSolveReport, solve_piecewise_linear,
+};
+
 use crate::predicate::RealPredicateExt as _;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +25,7 @@ use hyperreal::{Real, RealSign};
 
 use crate::{
     BranchId, Circuit, CircuitParameter, ComponentId, DeviceLoweringIssue, DeviceModelKind,
-    LinearMnaSystem, LinearSolveReport, LinearStamp, MnaUnknown, NetId,
+    LinearMnaSystem, LinearStamp, MnaUnknown, NetId,
 };
 
 /// Nonlinear device family.
@@ -60,19 +66,6 @@ pub enum SwitchState {
     Proposed,
 }
 
-/// Exact piecewise-linear segment.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PiecewiseLinearSegment {
-    /// Lower domain bound.
-    pub lower: Real,
-    /// Upper domain bound.
-    pub upper: Real,
-    /// Exact slope.
-    pub slope: Real,
-    /// Exact intercept.
-    pub intercept: Real,
-}
-
 /// Nonlinear device report before Newton or event lowering.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NonlinearDeviceReport {
@@ -105,7 +98,7 @@ impl NonlinearDeviceReport {
                 "diode exponential model; Newton proposal requires residual replay".into(),
             ],
             slope_facts: vec![
-                "forward branch monotone under positive saturation-current assumptions".into(),
+                "Shockley current increases with voltage for positive saturation current and thermal voltage".into(),
             ],
             event_policy: None,
             switch_state: None,
@@ -113,7 +106,7 @@ impl NonlinearDeviceReport {
         }
     }
 
-    /// Creates an executable square-law MOSFET domain report.
+    /// Describe the square-law MOSFET domain and retain the supplied parameters.
     pub fn mosfet(component: ComponentId, parameters: Vec<CircuitParameter>) -> Self {
         Self {
             component,
@@ -132,7 +125,7 @@ impl NonlinearDeviceReport {
         }
     }
 
-    /// Creates a piecewise-linear report from exact segments.
+    /// Describe the supplied segments, in order. Enumeration validates their bounds.
     pub fn piecewise_linear(component: ComponentId, segments: Vec<PiecewiseLinearSegment>) -> Self {
         let slope_facts = segments
             .iter()
@@ -166,64 +159,6 @@ impl NonlinearDeviceReport {
     }
 }
 
-/// Executable exact two-terminal piecewise-linear current law.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PiecewiseLinearDevice {
-    /// Stable component identity.
-    pub component: ComponentId,
-    /// Positive voltage/current terminal; `None` means ground.
-    pub pos: Option<NetId>,
-    /// Negative voltage/current terminal; `None` means ground.
-    pub neg: Option<NetId>,
-    /// Exact current-law regions, where `i = slope * v + intercept`.
-    pub segments: Vec<PiecewiseLinearSegment>,
-}
-
-/// Certified active-region solution of a piecewise-linear circuit.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PiecewiseLinearSolveReport {
-    /// Exact linear solution for the selected active regions.
-    pub solution: LinearSolveReport,
-    /// Selected segment index for each device in input order.
-    pub active_segments: Vec<usize>,
-    /// Region combinations attempted before the accepted solution.
-    pub candidates_tried: usize,
-    /// Additional exact region combinations that represent the same boundary state.
-    pub alternative_regions: usize,
-}
-
-/// Failure to enumerate and certify piecewise-linear active regions.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum PiecewiseLinearSolveError {
-    /// A device has no segment or has an unordered/indeterminate interval.
-    InvalidSegments(ComponentId),
-    /// The requested enumeration bound is zero or below the region product.
-    CombinationLimit { required: usize, maximum: usize },
-    /// No solvable region produced voltages inside every selected exact interval.
-    NoConsistentRegion,
-}
-
-impl Display for PiecewiseLinearSolveError {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::InvalidSegments(component) => write!(
-                formatter,
-                "piecewise-linear component {} has invalid segments",
-                component.as_str()
-            ),
-            Self::CombinationLimit { required, maximum } => write!(
-                formatter,
-                "piecewise-linear solve needs {required} regions, above limit {maximum}"
-            ),
-            Self::NoConsistentRegion => {
-                formatter.write_str("no consistent piecewise-linear region was found")
-            }
-        }
-    }
-}
-
-impl std::error::Error for PiecewiseLinearSolveError {}
-
 /// Retained executable two-terminal Shockley diode law.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShockleyDiode {
@@ -233,9 +168,9 @@ pub struct ShockleyDiode {
     pub anode: Option<NetId>,
     /// Cathode terminal; `None` means ground.
     pub cathode: Option<NetId>,
-    /// Strictly positive reverse saturation current.
+    /// Reverse saturation current, required to be strictly positive for execution.
     pub saturation_current: Real,
-    /// Strictly positive effective thermal voltage, including emission factor.
+    /// Effective thermal voltage including emission factor, required positive for execution.
     pub thermal_voltage: Real,
 }
 
@@ -250,11 +185,7 @@ impl ShockleyDiode {
         &self,
         voltage: &Real,
     ) -> Result<DiodeLinearizationEvidence, DiodeNewtonSolveError> {
-        if self.saturation_current.predicate_sign() != Some(RealSign::Positive)
-            || self.thermal_voltage.predicate_sign() != Some(RealSign::Positive)
-        {
-            return Err(DiodeNewtonSolveError::InvalidDiode(self.component.clone()));
-        }
+        self.validate_parameters()?;
         let (conductance, current_intercept) = lossy_diode_linearization(self, voltage)?;
         Ok(DiodeLinearizationEvidence {
             component: self.component.clone(),
@@ -262,6 +193,13 @@ impl ShockleyDiode {
             conductance,
             current_intercept,
         })
+    }
+
+    /// Require certified positive current and thermal scales before forming a float proposal.
+    fn validate_parameters(&self) -> Result<(), DiodeNewtonSolveError> {
+        let invalid = || DiodeNewtonSolveError::InvalidDiode(self.component.clone());
+        require_positive(&self.saturation_current, invalid)?;
+        require_positive(&self.thermal_voltage, invalid)
     }
 }
 
@@ -279,6 +217,7 @@ pub struct DiodeNewtonPolicy {
 }
 
 impl Default for DiodeNewtonPolicy {
+    /// Allow 64 full Newton steps with current and voltage tolerances of one billionth.
     fn default() -> Self {
         let billion = Real::from(1_000_000_000);
         Self {
@@ -368,12 +307,13 @@ pub struct DiodeNewtonSolveReport {
 }
 
 impl DiodeNewtonSolveReport {
-    /// Returns one solved non-ground node voltage.
+    /// Borrow the final candidate for a named node, including on iteration-limit reports.
+    /// An absent node or missing candidate entry returns `None`.
     pub fn net_voltage(&self, net: &NetId) -> Option<&Real> {
         self.unknowns
             .iter()
             .position(|unknown| matches!(unknown, MnaUnknown::NetVoltage(id) if id == net))
-            .map(|index| &self.candidate[index])
+            .and_then(|index| self.candidate.get(index))
     }
 }
 
@@ -384,25 +324,38 @@ pub enum DiodeNewtonSolveError {
     InvalidCircuit,
     /// No retained diode was available to solve.
     NoDiodes,
-    /// A diode lacks terminals or strictly positive model parameters.
-    InvalidDiode(ComponentId),
+    /// The diode identity is duplicated, its two terminals are invalid, or a model scale is nonpositive.
+    InvalidDiode(
+        /// Identity of the offending diode.
+        ComponentId,
+    ),
     /// Linear devices could not be lowered beside the diode set.
-    LinearLowering(Vec<DeviceLoweringIssue>),
+    LinearLowering(
+        /// All retained lowering diagnostics for the non-diode network.
+        Vec<DeviceLoweringIssue>,
+    ),
     /// Iteration count, tolerances, or damping are invalid.
     InvalidPolicy,
     /// An initial voltage names a net outside the solved non-ground set.
-    UnknownInitialNet(NetId),
+    UnknownInitialNet(
+        /// Initial-voltage key absent from the solved non-ground nets.
+        NetId,
+    ),
     /// A lossy proposal overflowed or could not become an exact dyadic value.
     ProposalArithmetic,
     /// Exact Shockley-law construction failed.
     ExactLawArithmetic,
-    /// Exact ordering against a convergence tolerance remained undecidable.
+    /// A strict domain, sign, magnitude, or convergence comparison remained undecidable.
     IndeterminateComparison,
     /// Exact MNA assembly, solve, or residual replay failed.
-    Mna(crate::CircuitError),
+    Mna(
+        /// Original exact linear-system failure.
+        crate::CircuitError,
+    ),
 }
 
 impl Display for DiodeNewtonSolveError {
+    /// Format the device, policy, lowering or arithmetic diagnostic.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidCircuit => formatter.write_str("invalid circuit for diode Newton solve"),
@@ -428,14 +381,22 @@ impl Display for DiodeNewtonSolveError {
                 formatter.write_str("exact Shockley-law construction failed")
             }
             Self::IndeterminateComparison => {
-                formatter.write_str("nonlinear convergence comparison is indeterminate")
+                formatter.write_str("nonlinear scalar comparison is indeterminate")
             }
             Self::Mna(error) => write!(formatter, "nonlinear MNA failed: {error}"),
         }
     }
 }
 
-impl std::error::Error for DiodeNewtonSolveError {}
+impl std::error::Error for DiodeNewtonSolveError {
+    /// Expose an original MNA assembly, solve or replay diagnostic.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Mna(cause) => Some(cause),
+            _ => None,
+        }
+    }
+}
 
 /// Solves retained Shockley diodes using lossy Newton proposals and exact replay.
 ///
@@ -458,9 +419,10 @@ pub fn solve_shockley_diode_newton(
     if let Some(net) = initial_voltages.keys().find(|net| !net_set.contains(*net)) {
         return Err(DiodeNewtonSolveError::UnknownInitialNet(net.clone()));
     }
+    let mut components = BTreeSet::new();
     for diode in diodes {
-        if diode.saturation_current.predicate_sign() != Some(RealSign::Positive)
-            || diode.thermal_voltage.predicate_sign() != Some(RealSign::Positive)
+        diode.validate_parameters()?;
+        if !components.insert(&diode.component)
             || diode
                 .anode
                 .as_ref()
@@ -494,7 +456,7 @@ pub fn solve_shockley_diode_newton(
         let mut linearization_voltages = BTreeMap::new();
         let mut linearizations = Vec::new();
         for diode in diodes {
-            let voltage = diode_voltage_from_unknowns(diode, &previous);
+            let voltage = diode_voltage_from_unknowns(diode, &previous)?;
             linearization_voltages.insert(diode.component.clone(), voltage.clone());
             let linearization = diode.linearize_at(&voltage)?;
             stamps.push(LinearStamp::Conductance {
@@ -585,7 +547,9 @@ pub fn solve_shockley_diode_newton(
 }
 
 impl Circuit {
-    /// Extracts executable diode laws from retained model/instance parameters.
+    /// Bind anode and cathode in declared model pin order, mapping ground to `None`.
+    /// Each instance must bind exactly these two pins. Instance parameters override
+    /// model values. Positivity is checked when the law is linearized or solved.
     pub fn shockley_diodes(&self) -> Result<Vec<ShockleyDiode>, DiodeNewtonSolveError> {
         if !self.validate().is_valid() {
             return Err(DiodeNewtonSolveError::InvalidCircuit);
@@ -601,23 +565,27 @@ impl Circuit {
                 (model.kind == DeviceModelKind::Diode).then_some((instance, model))
             })
             .map(|(instance, model)| {
-                let terminals = model
-                    .pins
-                    .iter()
-                    .filter_map(|pin| {
-                        instance
+                let invalid = || DiodeNewtonSolveError::InvalidDiode(instance.component.clone());
+                let [anode, cathode, ..] = model.pins.as_slice() else {
+                    return Err(invalid());
+                };
+                if instance.pins.len() != 2 {
+                    return Err(invalid());
+                }
+                let terminal =
+                    |pin: &crate::DevicePin| -> Result<Option<NetId>, DiodeNewtonSolveError> {
+                        let binding = instance
                             .pins
                             .iter()
                             .find(|binding| binding.pin == pin.pin)
-                            .map(|binding| {
-                                self.nets
-                                    .iter()
-                                    .find(|net| net.id == binding.net)
-                                    .filter(|net| !net.is_ground)
-                                    .map(|net| net.id.clone())
-                            })
-                    })
-                    .collect::<Vec<_>>();
+                            .ok_or_else(invalid)?;
+                        let net = self
+                            .nets
+                            .iter()
+                            .find(|net| net.id == binding.net)
+                            .ok_or_else(invalid)?;
+                        Ok((!net.is_ground).then(|| net.id.clone()))
+                    };
                 let saturation_current = diode_parameter(instance, model, "saturation_current");
                 let thermal_voltage = diode_parameter(instance, model, "thermal_voltage");
                 let (Some(saturation_current), Some(thermal_voltage)) =
@@ -627,15 +595,10 @@ impl Circuit {
                         instance.component.clone(),
                     ));
                 };
-                if terminals.len() < 2 {
-                    return Err(DiodeNewtonSolveError::InvalidDiode(
-                        instance.component.clone(),
-                    ));
-                }
                 Ok(ShockleyDiode {
                     component: instance.component.clone(),
-                    anode: terminals[0].clone(),
-                    cathode: terminals[1].clone(),
+                    anode: terminal(anode)?,
+                    cathode: terminal(cathode)?,
                     saturation_current,
                     thermal_voltage,
                 })
@@ -682,21 +645,38 @@ impl Circuit {
     }
 }
 
+/// Require a positive iteration count and tolerances and a damping factor in (0,1].
 fn validate_diode_policy(policy: &DiodeNewtonPolicy) -> Result<(), DiodeNewtonSolveError> {
-    if policy.maximum_iterations == 0
-        || policy.voltage_tolerance.predicate_sign() != Some(RealSign::Positive)
-        || policy.current_tolerance.predicate_sign() != Some(RealSign::Positive)
-        || policy.damping.predicate_sign() != Some(RealSign::Positive)
-        || !matches!(
-            policy.damping.predicate_cmp(&Real::one()),
-            Some(Ordering::Less | Ordering::Equal)
-        )
-    {
+    if policy.maximum_iterations == 0 {
         return Err(DiodeNewtonSolveError::InvalidPolicy);
     }
-    Ok(())
+    for value in [
+        &policy.voltage_tolerance,
+        &policy.current_tolerance,
+        &policy.damping,
+    ] {
+        require_positive(value, || DiodeNewtonSolveError::InvalidPolicy)?;
+    }
+    if exact_le(&policy.damping, &Real::one())? {
+        Ok(())
+    } else {
+        Err(DiodeNewtonSolveError::InvalidPolicy)
+    }
 }
 
+/// Distinguish a proved domain violation from an undecided scalar sign.
+fn require_positive(
+    value: &Real,
+    invalid: impl FnOnce() -> DiodeNewtonSolveError,
+) -> Result<(), DiodeNewtonSolveError> {
+    match value.predicate_sign() {
+        Some(RealSign::Positive) => Ok(()),
+        Some(_) => Err(invalid()),
+        None => Err(DiodeNewtonSolveError::IndeterminateComparison),
+    }
+}
+
+/// Form a binary64 Shockley tangent and import both finite coefficients as exact dyadics.
 fn lossy_diode_linearization(
     diode: &ShockleyDiode,
     voltage: &Real,
@@ -712,9 +692,9 @@ fn lossy_diode_linearization(
         .thermal_voltage
         .to_f64_lossy()
         .ok_or(DiodeNewtonSolveError::ProposalArithmetic)?;
-    let exponential = (voltage / thermal).exp();
-    let conductance = saturation / thermal * exponential;
-    let current = saturation * (exponential - 1.0);
+    let normalized = voltage / thermal;
+    let conductance = saturation / thermal * normalized.exp();
+    let current = saturation * normalized.exp_m1();
     let intercept = current - conductance * voltage;
     if !conductance.is_finite() || !intercept.is_finite() {
         return Err(DiodeNewtonSolveError::ProposalArithmetic);
@@ -725,6 +705,7 @@ fn lossy_diode_linearization(
     ))
 }
 
+/// Stamp the true diode currents at the damped candidate, then compare KCL and branch residuals with their separate tolerances.
 fn replay_shockley_candidate(
     nets: Vec<NetId>,
     linear_stamps: &[LinearStamp],
@@ -744,7 +725,7 @@ fn replay_shockley_candidate(
             component: diode.component.clone(),
             pos: diode.anode.clone(),
             neg: diode.cathode.clone(),
-            current: exact_diode_current(diode, &diode_voltage_from_unknowns(diode, &values))?,
+            current: exact_diode_current(diode, &diode_voltage_from_unknowns(diode, &values)?)?,
         });
     }
     let system = LinearMnaSystem::from_stamps(nets, &stamps).map_err(DiodeNewtonSolveError::Mna)?;
@@ -786,6 +767,7 @@ fn replay_shockley_candidate(
     })
 }
 
+/// Evaluate the retained current law using exact scalars for normalized voltage and the exponential.
 fn exact_diode_current(
     diode: &ShockleyDiode,
     voltage: &Real,
@@ -798,18 +780,22 @@ fn exact_diode_current(
     Ok(diode.saturation_current.clone() * (exponential - Real::one()))
 }
 
-fn diode_voltage_from_unknowns(diode: &ShockleyDiode, values: &BTreeMap<MnaUnknown, Real>) -> Real {
-    terminal_value(&diode.anode, values) - terminal_value(&diode.cathode, values)
+/// Read the exact anode-to-cathode voltage from a validated solver state.
+fn diode_voltage_from_unknowns(
+    diode: &ShockleyDiode,
+    values: &BTreeMap<MnaUnknown, Real>,
+) -> Result<Real, DiodeNewtonSolveError> {
+    let terminal = |net: &Option<NetId>| match net {
+        None => Ok(Real::zero()),
+        Some(net) => values
+            .get(&MnaUnknown::NetVoltage(net.clone()))
+            .cloned()
+            .ok_or(DiodeNewtonSolveError::Mna(crate::CircuitError::MissingNet)),
+    };
+    Ok(terminal(&diode.anode)? - terminal(&diode.cathode)?)
 }
 
-fn terminal_value(terminal: &Option<NetId>, values: &BTreeMap<MnaUnknown, Real>) -> Real {
-    terminal
-        .as_ref()
-        .and_then(|net| values.get(&MnaUnknown::NetVoltage(net.clone())))
-        .cloned()
-        .unwrap_or_else(Real::zero)
-}
-
+/// Resolve the first instance override, falling back to the first named model parameter.
 fn diode_parameter(
     instance: &crate::CircuitInstance,
     model: &crate::DeviceModel,
@@ -828,6 +814,7 @@ fn diode_parameter(
         .map(|parameter| parameter.value.clone())
 }
 
+/// Choose the larger residual magnitude when strict comparison decides.
 fn exact_max_result(current: Real, candidate: Real) -> Result<Real, DiodeNewtonSolveError> {
     match current.predicate_cmp(&candidate) {
         Some(Ordering::Less) => Ok(candidate),
@@ -836,6 +823,7 @@ fn exact_max_result(current: Real, candidate: Real) -> Result<Real, DiodeNewtonS
     }
 }
 
+/// Test an inclusive exact tolerance and retain an undecided comparison.
 fn exact_le(left: &Real, right: &Real) -> Result<bool, DiodeNewtonSolveError> {
     match left.predicate_cmp(right) {
         Some(Ordering::Less | Ordering::Equal) => Ok(true),
@@ -844,139 +832,11 @@ fn exact_le(left: &Real, right: &Real) -> Result<bool, DiodeNewtonSolveError> {
     }
 }
 
+/// Form a magnitude only after a decided strict sign comparison.
 fn exact_abs(value: &Real) -> Result<Real, DiodeNewtonSolveError> {
     match value.predicate_cmp(&Real::zero()) {
         Some(Ordering::Less) => Ok(-value.clone()),
         Some(Ordering::Equal | Ordering::Greater) => Ok(value.clone()),
         None => Err(DiodeNewtonSolveError::IndeterminateComparison),
     }
-}
-
-/// Enumerates exact active regions and replays every accepted linear solution.
-///
-/// This is a deterministic small-circuit path rather than a scalable Newton
-/// implementation. Singular or inconsistent candidate regions are skipped;
-/// a result is returned only when every device voltage is certified inside its
-/// selected exact interval.
-pub fn solve_piecewise_linear(
-    nets: Vec<NetId>,
-    linear_stamps: &[LinearStamp],
-    devices: &[PiecewiseLinearDevice],
-    maximum_combinations: usize,
-) -> Result<PiecewiseLinearSolveReport, PiecewiseLinearSolveError> {
-    let mut combinations = 1_usize;
-    for device in devices {
-        if device.segments.is_empty()
-            || device.segments.iter().any(|segment| {
-                !matches!(
-                    segment.lower.predicate_cmp(&segment.upper),
-                    Some(Ordering::Less | Ordering::Equal)
-                )
-            })
-        {
-            return Err(PiecewiseLinearSolveError::InvalidSegments(
-                device.component.clone(),
-            ));
-        }
-        combinations = combinations.saturating_mul(device.segments.len());
-    }
-    if maximum_combinations == 0 || combinations > maximum_combinations {
-        return Err(PiecewiseLinearSolveError::CombinationLimit {
-            required: combinations,
-            maximum: maximum_combinations,
-        });
-    }
-
-    let mut accepted = None;
-    let mut alternative_regions = 0;
-    let mut candidates_tried = 0;
-    for ordinal in 0..combinations {
-        candidates_tried += 1;
-        let active_segments = decode_region(ordinal, devices);
-        let mut stamps = linear_stamps.to_vec();
-        for (device, active) in devices.iter().zip(&active_segments) {
-            let segment = &device.segments[*active];
-            stamps.push(LinearStamp::Conductance {
-                component: device.component.clone(),
-                part: None,
-                pos: device.pos.clone(),
-                neg: device.neg.clone(),
-                conductance: segment.slope.clone(),
-            });
-            stamps.push(LinearStamp::CurrentSource {
-                component: device.component.clone(),
-                pos: device.pos.clone(),
-                neg: device.neg.clone(),
-                current: segment.intercept.clone(),
-            });
-        }
-        let Ok(system) = LinearMnaSystem::from_stamps(nets.clone(), &stamps) else {
-            continue;
-        };
-        let Ok(solution) = system.solve_exact() else {
-            continue;
-        };
-        let consistent = devices
-            .iter()
-            .zip(&active_segments)
-            .all(|(device, active)| {
-                let voltage = terminal_voltage(&system, &solution, &device.pos)
-                    - terminal_voltage(&system, &solution, &device.neg);
-                interval_contains(&device.segments[*active], &voltage)
-            });
-        if !consistent {
-            continue;
-        }
-        if accepted.is_none() {
-            accepted = Some((solution, active_segments, candidates_tried));
-        } else {
-            alternative_regions += 1;
-        }
-    }
-    let Some((solution, active_segments, candidates_tried)) = accepted else {
-        return Err(PiecewiseLinearSolveError::NoConsistentRegion);
-    };
-    Ok(PiecewiseLinearSolveReport {
-        solution,
-        active_segments,
-        candidates_tried,
-        alternative_regions,
-    })
-}
-
-fn decode_region(mut ordinal: usize, devices: &[PiecewiseLinearDevice]) -> Vec<usize> {
-    let mut active = vec![0; devices.len()];
-    for (slot, device) in devices.iter().enumerate().rev() {
-        active[slot] = ordinal % device.segments.len();
-        ordinal /= device.segments.len();
-    }
-    active
-}
-
-fn interval_contains(segment: &PiecewiseLinearSegment, value: &Real) -> bool {
-    matches!(
-        segment.lower.predicate_cmp(value),
-        Some(Ordering::Less | Ordering::Equal)
-    ) && matches!(
-        value.predicate_cmp(&segment.upper),
-        Some(Ordering::Less | Ordering::Equal)
-    )
-}
-
-fn terminal_voltage(
-    system: &LinearMnaSystem,
-    solution: &LinearSolveReport,
-    terminal: &Option<NetId>,
-) -> Real {
-    let Some(net) = terminal else {
-        return Real::zero();
-    };
-    system
-        .unknowns
-        .iter()
-        .position(
-            |unknown| matches!(unknown, MnaUnknown::NetVoltage(candidate) if candidate == net),
-        )
-        .map(|index| solution.candidate[index].clone())
-        .expect("assembled piecewise-linear terminal must have a voltage unknown")
 }

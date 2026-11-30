@@ -33740,6 +33740,69 @@ workloads ran with one iteration. The three comb workloads return stage
 evidence and can include a blocker. These executions provide no timing or
 general completion bound.
 
+## Hypercircuit active-region solves, diode proposals and atlas (30 November 2026)
+
+Reviewed every declaration and body in `crates/hypercircuit/examples/perf_atlas.rs`,
+`crates/hypercircuit/src/nonlinear.rs`, the extracted
+`crates/hypercircuit/src/nonlinear/piecewise.rs`, and
+`crates/hypercircuit/tests/nonlinear.rs`. Rechecked
+`crates/hypercircuit/Cargo.toml`, including the example’s required layout
+feature, optional geometry workload, development dependencies and WASI
+runner configuration. The integration register now records 106 complete
+current-file reviews among the 115 incoming files.
+
+At `8333d5ef8`, the circuit solver counted the 1 V and 3 V equilibria of
+two affine device segments as descriptions of the same solution. The
+regression sets injected current to one and reverses segment order to
+check deterministic selection. A separate fixture retains both descriptions
+of one shared boundary. A stamp on an absent net previously reported no
+consistent region. The solver now preserves the underlying MNA diagnostic,
+compares whole states under strict policy, records singular systems, and
+checks the region product before enumeration. Regressions cover an
+unrepresentable product, singular systems alongside valid regions, both
+orders of an undecided and a proved-false membership condition, and
+undecided equality between two admissible states. Singular affine systems
+still receive no feasible-set analysis. A region-count cap bounds the number
+of solves only.
+
+Diode regressions reproduced overwritten component-keyed evidence and a
+third pin silently accepted by the two-terminal law. Additional checks cover
+optional pin binding, undecided model and damping inputs, a shortened public
+candidate vector and the original MNA error source. The old binary64
+linearization lost the entire forward current at normalized voltage 2^-54.
+The regression checks both signs at the anchor. Proposals still cross a
+declared binary64 boundary. Convergence checks the retained nonlinear law and
+authored tolerances.
+
+Atlas red controls found three non-ground nodes at magnitude two and an
+integer coefficient in the irrational series. The corrected source and
+ladder fixtures include the source in the node and board component counts.
+The unary hierarchy uses a depth axis. Additional witnesses exercise both
+event insertion methods, setup-solve errors in residual replay, and a blocked
+union inside an otherwise successful board report. The single-layer fixture
+has undrilled circular pads. Import workloads measure reconstruction of the
+supported editable subset. In targeted quick native resource runs, 30 MNA
+assembly, 30 hierarchy, 25 agenda, six board-materialization and six
+piecewise-linear points completed. Seven points reached sampling ceilings
+and 19 later points were skipped. No timing comparison follows from these
+development-profile runs.
+
+The private Rustdoc inventories covered all 136 authored declarations and five
+authored trait members across the two implementation files under both feature
+configurations. Derived methods without individual docs numbered 49 with
+layout and 51 with all features. The atlas had 60 documented declarations
+with layout and 61 with all features, plus four generated methods. Both
+standalone nonlinear test inventories had seven of seven documented
+declarations. Harness-only tests were reviewed in source and run separately.
+The all-feature focused native suite passed 95 tests and the no-default-feature
+nonlinear target passed 14. Ordinary WASI Preview 1 Cargo tests passed 17
+MNA tests, 14 nonlinear tests and six atlas tests with layout enabled. The
+previous dev-dependency configuration failed compiling the host-only
+`wait-timeout` backend. WASI now uses the same in-process property runner
+as Hypercurve and Hypersolve. Native fork and timeout support is retained.
+Private HTML, warning-denied targeted Clippy, workspace formatting and all
+ten integration-register and scope tests passed under the owner’s waiver.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
