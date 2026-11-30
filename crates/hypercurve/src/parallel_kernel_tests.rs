@@ -8,44 +8,27 @@ use crate::{
 
 use crate::bezier_offset::{
     BezierParallelIncidence2, BezierParallelIntersectionContact2, BezierParallelIntersectionSet2,
-    BezierParallelPairIntersectionContact2, BezierParallelPairIntersectionSet2,
+    BezierParallelPairIntersectionContact2,
 };
 
-#[path = "../tests/support/scalars.rs"]
-mod support;
+use crate::test_support::{decided, terminally_unresolved_zero};
 
+/// Lift a signed integer directly into the exact scalar domain.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Construct planar fixture coordinates from two signed integers.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Build an exact rational fixture value. Every caller supplies a nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (r(numerator) / r(denominator)).unwrap()
 }
 
-fn decided_parallel_set(
-    result: Classification<BezierParallelIntersectionSet2>,
-) -> BezierParallelIntersectionSet2 {
-    let Classification::Decided(result) = result else {
-        panic!("parallel intersections remained uncertain");
-    };
-    result
-}
-
-fn decided_parallel_pair_set(
-    result: Classification<BezierParallelPairIntersectionSet2>,
-) -> BezierParallelPairIntersectionSet2 {
-    match result {
-        Classification::Decided(result) => result,
-        Classification::Uncertain(reason) => {
-            panic!("parallel/parallel intersections remained uncertain: {reason:?}")
-        }
-    }
-}
-
+/// Find a contact whose two stored scalar parameters match the supplied ordered pair.
 fn pair_has_exact_parameters(
     contacts: &[BezierParallelPairIntersectionContact2],
     first: Real,
@@ -57,19 +40,25 @@ fn pair_has_exact_parameters(
     })
 }
 
+/// Require a complete intersection with no overlap or free parameter, then borrow the
+/// isolated contacts.
 fn only_parallel_contacts(
     intersections: &BezierParallelIntersectionSet2,
 ) -> &[BezierParallelIntersectionContact2] {
     assert!(intersections.is_complete());
     assert!(intersections.overlaps().is_empty());
+    assert!(intersections.parameter_components().is_empty());
     intersections.contacts()
 }
 
+/// Borrow the unique overlap after checking completeness and excluding isolated contacts
+/// and parameter fibers.
 fn only_parallel_overlap(
     intersections: &BezierParallelIntersectionSet2,
 ) -> &RationalBezierIntersectionOverlap2 {
     assert!(intersections.is_complete());
     assert!(intersections.contacts().is_empty());
+    assert!(intersections.parameter_components().is_empty());
     let [overlap] = intersections.overlaps() else {
         panic!(
             "expected one parallel overlap, found {}",
@@ -79,6 +68,8 @@ fn only_parallel_overlap(
     overlap
 }
 
+/// Represent the unit parabola span with a common homogeneous factor whose zero lies at t
+/// = −2.
 fn rootless_homogeneous_factor_parabola() -> RationalBezier2 {
     // Homogeneous power basis
     //   (X, Y, W) = (t(t + 2), t^2(t + 2), t + 2)
@@ -96,6 +87,8 @@ fn rootless_homogeneous_factor_parabola() -> RationalBezier2 {
     .unwrap()
 }
 
+/// Encode the vertical segment from (0, 0) to (0, 2) with an extra homogeneous factor u +
+/// 2.
 fn rootless_homogeneous_factor_vertical() -> RationalBezier2 {
     // (0, 2u(u + 2), u + 2) represents the same finite segment as (0, 2u).
     RationalBezier2::try_new(
@@ -105,6 +98,7 @@ fn rootless_homogeneous_factor_vertical() -> RationalBezier2 {
     .unwrap()
 }
 
+/// Encode the same vertical segment with an authored base point at u = 1/3.
 fn rootful_homogeneous_factor_vertical() -> RationalBezier2 {
     // (0, 2u(u - 1/3), u - 1/3) has a removable projective base point at
     // u=1/3. Hypercurve deliberately retains that authored domain boundary.
@@ -115,6 +109,7 @@ fn rootful_homogeneous_factor_vertical() -> RationalBezier2 {
     .unwrap()
 }
 
+/// Construct a degree-six rational chart of the unit left offset of the scaled parabola.
 fn rationally_reparameterized_parabola_parallel() -> RationalBezier2 {
     // This degree-six rational curve is the exact unit left parallel of
     // P(t)=(3t/8, 9t^2/64). Its parameter u rationalizes
@@ -147,6 +142,8 @@ fn rationally_reparameterized_parabola_parallel() -> RationalBezier2 {
     .unwrap()
 }
 
+/// Compose the scaled parabola with the strictly increasing map v = (t² + t)/2 to give
+/// its offset a different source parameter.
 fn nonlinearly_reparameterized_parabola() -> RationalBezier2 {
     // P(v)=(3v/8,9v^2/64) authored through v=(t^2+t)/2. The derivative of
     // the reparameterization is strictly positive on [0,1], while the unit
@@ -169,6 +166,8 @@ fn nonlinearly_reparameterized_parabola() -> RationalBezier2 {
     .unwrap()
 }
 
+/// Check the two signed unit offsets of a horizontal span at their midpoints, including
+/// exclusion of the opposite sheet.
 #[test]
 fn exact_parallel_point_incidence_rejects_the_opposite_normal_branch() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0));
@@ -219,9 +218,11 @@ fn exact_parallel_point_incidence_rejects_the_opposite_normal_branch() {
     }
 }
 
+/// An offset equal to zero through the angle-addition identity leaves strict incidence
+/// unresolved. Terminal equality locates the midpoint on the source segment.
 #[test]
 fn parallel_point_incidence_uses_approximate_512_only_as_a_terminal_decision() {
-    let undecidable_zero = support::terminally_unresolved_zero();
+    let undecidable_zero = terminally_unresolved_zero();
     let source = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0));
     let parallel = source.parallel_left(undecidable_zero).unwrap();
 
@@ -247,6 +248,8 @@ fn parallel_point_incidence_uses_approximate_512_only_as_a_terminal_decision() {
     );
 }
 
+/// Query the exterior range `[2, 3]` in both traversals. A remote pole and stationary
+/// parameter leave the retained regular points admissible.
 #[test]
 fn finite_parallel_point_incidence_owns_poles_roots_and_normal_sheets() {
     let source =
@@ -313,6 +316,7 @@ fn finite_parallel_point_incidence_owns_poles_roots_and_normal_sheets() {
     }
 }
 
+/// Select the unit-domain quadratic root of t² + t = 1 on the upper sheet.
 #[test]
 fn exact_parallel_point_incidence_retains_algebraic_parameters() {
     // `x(t)=t+t^2` reaches x=1 at the nonrepresented root
@@ -341,6 +345,8 @@ fn exact_parallel_point_incidence_retains_algebraic_parameters() {
     }
 }
 
+/// The weighted horizontal span reaches x = 5/4 at t = 1/2. Its positive offset selects y
+/// = 2.
 #[test]
 fn rational_parallel_point_incidence_preserves_projective_parameterization() {
     let source =
@@ -373,6 +379,7 @@ fn rational_parallel_point_incidence_preserves_projective_parameterization() {
     }
 }
 
+/// A unit arc offset inward by its radius maps every parameter to its center.
 #[test]
 fn collapsed_circular_parallel_reports_entire_curve_point_incidence() {
     let source =
@@ -395,6 +402,8 @@ fn collapsed_circular_parallel_reports_entire_curve_point_incidence() {
     }
 }
 
+/// Check boundary uncertainty at a pole or undefined normal and exact incidence for
+/// stationary and constant zero-distance sources.
 #[test]
 fn parallel_point_incidence_rejects_projective_poles_and_source_singularities() {
     let projective =
@@ -442,6 +451,8 @@ fn parallel_point_incidence_rejects_projective_poles_and_source_singularities() 
     }
 }
 
+/// Retain the common starting point of two non-PH parallels with perpendicular tangents
+/// and positive oriented crossing.
 #[test]
 fn parallel_pair_replays_a_general_non_ph_contact_under_both_policies() {
     let first = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1))
@@ -459,8 +470,7 @@ fn parallel_pair_replays_a_general_non_ph_contact_under_both_policies() {
             candidates,
             Classification::Decided(CurveIntersectionCandidates2::Candidates { .. })
         ));
-        let intersections =
-            decided_parallel_pair_set(first.parallel_intersections(&second, &policy).unwrap());
+        let intersections = decided(first.parallel_intersections(&second, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert!(pair_has_exact_parameters(
             intersections.contacts(),
@@ -481,6 +491,7 @@ fn parallel_pair_replays_a_general_non_ph_contact_under_both_policies() {
     }
 }
 
+/// Exclude the starting parameter pair introduced by squaring the second normal equation.
 #[test]
 fn parallel_pair_rejects_the_opposite_normal_square_branch() {
     let first = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1))
@@ -493,8 +504,7 @@ fn parallel_pair_rejects_the_opposite_normal_square_branch() {
         .unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_pair_set(first.parallel_intersections(&second, &policy).unwrap());
+        let intersections = decided(first.parallel_intersections(&second, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert!(!pair_has_exact_parameters(
             intersections.contacts(),
@@ -504,6 +514,7 @@ fn parallel_pair_rejects_the_opposite_normal_square_branch() {
     }
 }
 
+/// Check the forward and reversed unit-range correspondences of an offset with itself.
 #[test]
 fn parallel_pair_structural_overlap_preserves_relative_orientation() {
     let first = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1))
@@ -511,7 +522,7 @@ fn parallel_pair_structural_overlap_preserves_relative_orientation() {
         .unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let same = decided_parallel_pair_set(
+        let same = decided(
             first
                 .parallel_intersections(&first.clone(), &policy)
                 .unwrap(),
@@ -525,7 +536,7 @@ fn parallel_pair_structural_overlap_preserves_relative_orientation() {
             Some((&r(0), &r(1)))
         );
 
-        let reversed = decided_parallel_pair_set(
+        let reversed = decided(
             first
                 .parallel_intersections(&first.reversed(), &policy)
                 .unwrap(),
@@ -544,6 +555,8 @@ fn parallel_pair_structural_overlap_preserves_relative_orientation() {
     }
 }
 
+/// Transport the closed source interval `[1/4, 3/4]` to the full parameter interval of its
+/// forward and reversed subcurves.
 #[test]
 fn parallel_pair_certifies_partial_source_overlap_and_reparameterization() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1));
@@ -570,8 +583,7 @@ fn parallel_pair_certifies_partial_source_overlap_and_reparameterization() {
                     .unwrap(),
                 Classification::Decided(CurveIntersectionCandidates2::DegenerateResultant)
             );
-            let intersections =
-                decided_parallel_pair_set(first.parallel_intersections(second, &policy).unwrap());
+            let intersections = decided(first.parallel_intersections(second, &policy).unwrap());
             assert!(intersections.is_complete(), "{intersections:?}");
             assert!(intersections.contacts().is_empty());
             let [overlap] = intersections.overlaps() else {
@@ -592,6 +604,8 @@ fn parallel_pair_certifies_partial_source_overlap_and_reparameterization() {
     }
 }
 
+/// Preserve both transverse self-contact parameter pairs alongside the diagonal overlap
+/// of a non-PH offset.
 #[test]
 fn parallel_pair_overlap_retains_off_correspondence_contacts() {
     let source = CubicBezier2::new(p(0, 0), p(1, 4), p(3, -4), p(4, 0));
@@ -605,8 +619,7 @@ fn parallel_pair_overlap_retains_off_correspondence_contacts() {
     ));
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_pair_set(first.parallel_intersections(&second, &policy).unwrap());
+        let intersections = decided(first.parallel_intersections(&second, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert_eq!(intersections.overlaps().len(), 1, "{intersections:?}");
         assert_eq!(intersections.contacts().len(), 2, "{intersections:?}");
@@ -619,6 +632,8 @@ fn parallel_pair_overlap_retains_off_correspondence_contacts() {
     }
 }
 
+/// Adjacent parabola spans share the offset endpoint at parameters (1, 0) with no
+/// positive-length overlap.
 #[test]
 fn parallel_pair_retains_an_isolated_boundary_of_a_source_component() {
     let first = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), r(0)), p(1, 1))
@@ -629,8 +644,7 @@ fn parallel_pair_retains_an_isolated_boundary_of_a_source_component() {
         .unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_pair_set(first.parallel_intersections(&second, &policy).unwrap());
+        let intersections = decided(first.parallel_intersections(&second, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert!(intersections.overlaps().is_empty());
         assert!(pair_has_exact_parameters(
@@ -641,6 +655,8 @@ fn parallel_pair_retains_an_isolated_boundary_of_a_source_component() {
     }
 }
 
+/// Eliminate the common squared-equation factor for different signed offsets of the same
+/// parabola.
 #[test]
 fn parallel_pair_removes_a_false_same_source_component() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1));
@@ -656,14 +672,15 @@ fn parallel_pair_removes_a_false_same_source_component() {
                     .unwrap(),
                 Classification::Decided(CurveIntersectionCandidates2::DegenerateResultant)
             );
-            let intersections =
-                decided_parallel_pair_set(first.parallel_intersections(second, &policy).unwrap());
+            let intersections = decided(first.parallel_intersections(second, &policy).unwrap());
             assert!(intersections.is_complete(), "{intersections:?}");
             assert!(intersections.is_empty(), "{intersections:?}");
         }
     }
 }
 
+/// Keep one isolated contact with two non-scalar parameters after removing a shared
+/// factor of unequal cubic offsets.
 #[test]
 fn parallel_pair_component_saturation_retains_residual_isolated_contact() {
     let source = CubicBezier2::new(p(0, 0), p(1, 2), p(2, -2), p(3, 0));
@@ -677,8 +694,7 @@ fn parallel_pair_component_saturation_retains_residual_isolated_contact() {
                 .unwrap(),
             Classification::Decided(CurveIntersectionCandidates2::DegenerateResultant)
         );
-        let intersections =
-            decided_parallel_pair_set(first.parallel_intersections(&second, &policy).unwrap());
+        let intersections = decided(first.parallel_intersections(&second, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert!(intersections.overlaps().is_empty());
         assert_eq!(intersections.contacts().len(), 1, "{intersections:?}");
@@ -697,6 +713,8 @@ fn parallel_pair_component_saturation_retains_residual_isolated_contact() {
     }
 }
 
+/// A speed factor vanishes outside the unit interval. Removing it must preserve the
+/// endpoint contact of the selected offsets.
 #[test]
 fn parallel_pair_replays_a_non_source_speed_component_residual() {
     // The first source derivative is
@@ -734,8 +752,7 @@ fn parallel_pair_replays_a_non_source_speed_component_residual() {
                 .unwrap(),
             Classification::Decided(None)
         ));
-        let intersections =
-            decided_parallel_pair_set(first.parallel_intersections(&second, &policy).unwrap());
+        let intersections = decided(first.parallel_intersections(&second, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert!(pair_has_exact_parameters(
             intersections.contacts(),
@@ -745,6 +762,8 @@ fn parallel_pair_replays_a_non_source_speed_component_residual() {
     }
 }
 
+/// Swap the rational and non-PH operands and check that the retained parameter order and
+/// tangent cross sign follow the call.
 #[test]
 fn parallel_pair_rational_delegate_preserves_operand_parameter_order() {
     let rational_first = QuadraticBezier2::new(p(0, 1), p(0, 2), p(1, 3))
@@ -754,51 +773,66 @@ fn parallel_pair_rational_delegate_preserves_operand_parameter_order() {
         .parallel_left(r(1))
         .unwrap();
 
-    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let forward = decided_parallel_pair_set(
-            rational_first
-                .parallel_intersections(&general_second, &policy)
-                .unwrap(),
-        );
-        assert!(forward.is_complete(), "{forward:?}");
-        assert!(pair_has_exact_parameters(forward.contacts(), r(0), r(0)));
-        let forward_contact = forward
-            .contacts()
-            .iter()
-            .find(|contact| {
-                contact.first_parameter().scalar() == Some(&r(0))
-                    && contact.second_parameter().scalar() == Some(&r(0))
-            })
-            .unwrap();
-        assert_eq!(
-            forward_contact.tangent_cross_sign(),
-            Some(RealSign::Negative)
-        );
-        assert_eq!(forward_contact.tangent_dot_sign(), Some(RealSign::Zero));
+    let vertical = QuadraticBezier2::new(p(0, -1), p(0, 1), p(0, 3))
+        .parallel_left(r(0))
+        .unwrap();
+    for (rational_first, rational_parameter) in [(&rational_first, r(0)), (&vertical, q(1, 2))] {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let forward = decided(
+                rational_first
+                    .parallel_intersections(&general_second, &policy)
+                    .unwrap(),
+            );
+            assert!(forward.is_complete(), "{forward:?}");
+            assert!(pair_has_exact_parameters(
+                forward.contacts(),
+                rational_parameter.clone(),
+                r(0)
+            ));
+            let forward_contact = forward
+                .contacts()
+                .iter()
+                .find(|contact| {
+                    contact.first_parameter().scalar() == Some(&rational_parameter)
+                        && contact.second_parameter().scalar() == Some(&r(0))
+                })
+                .unwrap();
+            assert_eq!(
+                forward_contact.tangent_cross_sign(),
+                Some(RealSign::Negative)
+            );
+            assert_eq!(forward_contact.tangent_dot_sign(), Some(RealSign::Zero));
 
-        let reverse = decided_parallel_pair_set(
-            general_second
-                .parallel_intersections(&rational_first, &policy)
-                .unwrap(),
-        );
-        assert!(reverse.is_complete(), "{reverse:?}");
-        assert!(pair_has_exact_parameters(reverse.contacts(), r(0), r(0)));
-        let reverse_contact = reverse
-            .contacts()
-            .iter()
-            .find(|contact| {
-                contact.first_parameter().scalar() == Some(&r(0))
-                    && contact.second_parameter().scalar() == Some(&r(0))
-            })
-            .unwrap();
-        assert_eq!(
-            reverse_contact.tangent_cross_sign(),
-            Some(RealSign::Positive)
-        );
-        assert_eq!(reverse_contact.tangent_dot_sign(), Some(RealSign::Zero));
+            let reverse = decided(
+                general_second
+                    .parallel_intersections(rational_first, &policy)
+                    .unwrap(),
+            );
+            assert!(reverse.is_complete(), "{reverse:?}");
+            assert!(pair_has_exact_parameters(
+                reverse.contacts(),
+                r(0),
+                rational_parameter.clone()
+            ));
+            let reverse_contact = reverse
+                .contacts()
+                .iter()
+                .find(|contact| {
+                    contact.first_parameter().scalar() == Some(&r(0))
+                        && contact.second_parameter().scalar() == Some(&rational_parameter)
+                })
+                .unwrap();
+            assert_eq!(
+                reverse_contact.tangent_cross_sign(),
+                Some(RealSign::Positive)
+            );
+            assert_eq!(reverse_contact.tangent_dot_sign(), Some(RealSign::Zero));
+        }
     }
 }
 
+/// A vertical segment crossing a horizontal offset at its midpoint supplies two exact
+/// half parameters.
 #[test]
 fn parallel_rational_intersection_candidates_retain_both_finite_parameters() {
     let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
@@ -819,6 +853,8 @@ fn parallel_rational_intersection_candidates_retain_both_finite_parameters() {
     }
 }
 
+/// Preserve the nonlinear horizontal parameter as an algebraic root alongside the
+/// vertical half parameter.
 #[test]
 fn parallel_rational_intersection_candidates_retain_algebraic_projection() {
     let parallel = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), r(0)), p(2, 0))
@@ -844,6 +880,8 @@ fn parallel_rational_intersection_candidates_retain_algebraic_projection() {
     }
 }
 
+/// Distinguish the empty projection of a separated segment from the degenerate resultant
+/// of coincident segments.
 #[test]
 fn parallel_rational_intersection_candidates_report_disjoint_and_shared_components() {
     let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
@@ -868,6 +906,7 @@ fn parallel_rational_intersection_candidates_report_disjoint_and_shared_componen
     }
 }
 
+/// A constant target at one offset endpoint leaves its whole parameter interval free.
 #[test]
 fn parallel_rational_intersections_retain_a_boundary_parameter_fiber() {
     let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
@@ -886,8 +925,7 @@ fn parallel_rational_intersections_retain_a_boundary_parameter_fiber() {
             ),
             "{candidates:?}"
         );
-        let intersections =
-            decided_parallel_set(parallel.intersections(&constant, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&constant, &policy).unwrap());
         assert!(intersections.is_complete());
         assert!(intersections.contacts().is_empty());
         assert!(intersections.overlaps().is_empty());
@@ -905,6 +943,8 @@ fn parallel_rational_intersections_retain_a_boundary_parameter_fiber() {
     }
 }
 
+/// A collapsed unit arc meets the crossing at its midpoint while every arc parameter maps
+/// to the center.
 #[test]
 fn collapsed_parallel_retain_a_fixed_other_parameter_fiber() {
     let source =
@@ -913,8 +953,7 @@ fn collapsed_parallel_retain_a_fixed_other_parameter_fiber() {
     let crossing = RationalBezier2::try_new(vec![p(-1, 0), p(1, 0)], vec![r(1), r(1)]).unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_set(parallel.intersections(&crossing, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&crossing, &policy).unwrap());
         assert!(intersections.is_complete());
         assert!(intersections.contacts().is_empty());
         assert!(intersections.overlaps().is_empty());
@@ -931,6 +970,7 @@ fn collapsed_parallel_retain_a_fixed_other_parameter_fiber() {
     }
 }
 
+/// The common point (3, 4) of two constant maps has a two-dimensional parameter fiber.
 #[test]
 fn coincident_constant_curves_retain_the_entire_parameter_square() {
     let parallel = QuadraticBezier2::new(p(3, 4), p(3, 4), p(3, 4))
@@ -939,8 +979,7 @@ fn coincident_constant_curves_retain_the_entire_parameter_square() {
     let constant = RationalBezier2::try_new(vec![p(3, 4); 3], vec![r(1); 3]).unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_set(parallel.intersections(&constant, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&constant, &policy).unwrap());
         assert!(intersections.is_complete());
         assert!(intersections.contacts().is_empty());
         assert!(intersections.overlaps().is_empty());
@@ -954,6 +993,8 @@ fn coincident_constant_curves_retain_the_entire_parameter_square() {
     }
 }
 
+/// Pin the inline result size to two shared slice handles and one optional thin handle on
+/// the current target.
 #[test]
 fn parallel_intersection_parameter_components_reuse_the_supplement_pointer() {
     assert_eq!(
@@ -963,6 +1004,8 @@ fn parallel_intersection_parameter_components_reuse_the_supplement_pointer() {
     );
 }
 
+/// Retain both vertical crossings at heights 1 and 5/4 after cancelling a rootless factor
+/// from either operand.
 #[test]
 fn parallel_rational_intersections_saturate_rootless_homogeneous_axis_content() {
     let factored_parallel = rootless_homogeneous_factor_parabola()
@@ -993,8 +1036,7 @@ fn parallel_rational_intersections_saturate_rootless_homogeneous_axis_content() 
             assert!(other_parameters.contains(&BezierParameter2::Exact(q(1, 2))));
             assert!(other_parameters.contains(&BezierParameter2::Exact(q(5, 8))));
 
-            let intersections =
-                decided_parallel_set(parallel.intersections(vertical, &policy).unwrap());
+            let intersections = decided(parallel.intersections(vertical, &policy).unwrap());
             let contacts = only_parallel_contacts(&intersections);
             assert_eq!(contacts.len(), 2);
             assert!(
@@ -1009,6 +1051,8 @@ fn parallel_rational_intersections_saturate_rootless_homogeneous_axis_content() 
     }
 }
 
+/// A removable target factor at u = 1/3 keeps its authored denominator guard and yields
+/// boundary uncertainty.
 #[test]
 fn parallel_rational_axis_saturation_retains_in_domain_projective_base_points() {
     let parallel = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), r(0)), p(1, 1))
@@ -1024,9 +1068,11 @@ fn parallel_rational_axis_saturation_retains_in_domain_projective_base_points() 
     }
 }
 
+/// Intersect a vertical span with the horizontal segment offset by an unresolved zero.
+/// The terminal policy returns the midpoint parameter on both spans.
 #[test]
 fn parallel_rational_candidates_use_approximate_512_only_as_a_terminal_decision() {
-    let undecidable_zero = support::terminally_unresolved_zero();
+    let undecidable_zero = terminally_unresolved_zero();
     let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
         .parallel_left(undecidable_zero)
         .unwrap();
@@ -1049,6 +1095,8 @@ fn parallel_rational_candidates_use_approximate_512_only_as_a_terminal_decision(
     );
 }
 
+/// A pole of either span or a stationary source requiring a unit normal leaves candidate
+/// generation unresolved.
 #[test]
 fn parallel_rational_candidates_reject_projective_poles_and_source_singularities() {
     let projective_source =
@@ -1087,6 +1135,8 @@ fn parallel_rational_candidates_reject_projective_poles_and_source_singularities
     }
 }
 
+/// At zero distance the stationary source endpoint still projects to the midpoint of the
+/// vertical segment.
 #[test]
 fn zero_distance_parallel_candidates_keep_stationary_source_intersection() {
     let parallel = QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))
@@ -1107,6 +1157,7 @@ fn zero_distance_parallel_candidates_keep_stationary_source_intersection() {
     }
 }
 
+/// Materialize the transverse crossing (1, 1) with both midpoint parameters.
 #[test]
 fn parallel_rational_contacts_replay_exact_pair_and_transversality() {
     let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
@@ -1115,8 +1166,7 @@ fn parallel_rational_contacts_replay_exact_pair_and_transversality() {
     let vertical = RationalBezier2::try_new(vec![p(1, 0), p(1, 2)], vec![r(1), r(1)]).unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_set(parallel.intersections(&vertical, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&vertical, &policy).unwrap());
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 1);
         assert_eq!(
@@ -1132,6 +1182,8 @@ fn parallel_rational_contacts_replay_exact_pair_and_transversality() {
     }
 }
 
+/// Only the upper crossing of the signed unit offset survives, at three quarters of the
+/// vertical segment.
 #[test]
 fn parallel_rational_contacts_reject_the_squared_opposite_branch() {
     let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
@@ -1140,8 +1192,7 @@ fn parallel_rational_contacts_reject_the_squared_opposite_branch() {
     let vertical = RationalBezier2::try_new(vec![p(1, -2), p(1, 2)], vec![r(1), r(1)]).unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_set(parallel.intersections(&vertical, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&vertical, &policy).unwrap());
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 1);
         assert_eq!(
@@ -1156,6 +1207,8 @@ fn parallel_rational_contacts_reject_the_squared_opposite_branch() {
     }
 }
 
+/// Negative distance selects the lower sheet. Negating all homogeneous weights preserves
+/// the chosen side.
 #[test]
 fn parallel_rational_contacts_preserve_negative_distance_and_weight_orientation() {
     let right_parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
@@ -1170,8 +1223,7 @@ fn parallel_rational_contacts_preserve_negative_distance_and_weight_orientation(
         RationalBezier2::try_new(vec![p(1, -2), p(1, 2)], vec![r(1), r(1)]).unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_set(right_parallel.intersections(&vertical, &policy).unwrap());
+        let intersections = decided(right_parallel.intersections(&vertical, &policy).unwrap());
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 1);
         assert_eq!(
@@ -1180,7 +1232,7 @@ fn parallel_rational_contacts_preserve_negative_distance_and_weight_orientation(
         );
         assert_eq!(contacts[0].point(), &CurvePoint2::from(p(1, -1)));
 
-        let intersections = decided_parallel_set(
+        let intersections = decided(
             rational_source
                 .intersections(&positive_vertical, &policy)
                 .unwrap(),
@@ -1195,6 +1247,8 @@ fn parallel_rational_contacts_preserve_negative_distance_and_weight_orientation(
     }
 }
 
+/// Recover (1, 1) from the algebraic horizontal parameter and the rational vertical
+/// midpoint.
 #[test]
 fn parallel_rational_contacts_replay_one_algebraic_parameter_exactly() {
     let parallel = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), r(0)), p(2, 0))
@@ -1203,8 +1257,7 @@ fn parallel_rational_contacts_replay_one_algebraic_parameter_exactly() {
     let vertical = RationalBezier2::try_new(vec![p(1, 0), p(1, 2)], vec![r(1), r(1)]).unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_set(parallel.intersections(&vertical, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&vertical, &policy).unwrap());
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 1);
         assert!(matches!(
@@ -1219,6 +1272,8 @@ fn parallel_rational_contacts_replay_one_algebraic_parameter_exactly() {
     }
 }
 
+/// Use the same quadratic coordinate map on perpendicular spans and preserve their
+/// contact as a selected point.
 #[test]
 fn parallel_rational_contacts_replay_identical_algebraic_parameters() {
     let parallel = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), r(0)), p(2, 0))
@@ -1231,7 +1286,7 @@ fn parallel_rational_contacts_replay_identical_algebraic_parameters() {
     .unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections = decided_parallel_set(parallel.intersections(&target, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&target, &policy).unwrap());
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 1);
         assert!(matches!(
@@ -1244,10 +1299,19 @@ fn parallel_rational_contacts_replay_identical_algebraic_parameters() {
                 BezierParameter2::Algebraic(_)
             )
         ));
+        assert_eq!(
+            contacts[0]
+                .parallel_parameter()
+                .cmp_by_refinement_with_policy(contacts[0].other_parameter(), &policy,)
+                .unwrap(),
+            Classification::Decided(std::cmp::Ordering::Equal),
+        );
         assert!((contacts[0].point()).coordinates().is_none());
     }
 }
 
+/// Intersect the unit parabola with the line from (0, 1) to (2, 0) and retain the
+/// distinct but coupled parameters.
 #[test]
 fn parallel_rational_contacts_lift_coupled_distinct_algebraic_parameters() {
     let source = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), r(0)), p(1, 1));
@@ -1256,7 +1320,7 @@ fn parallel_rational_contacts_lift_coupled_distinct_algebraic_parameters() {
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let replay = parallel.intersections(&target, &policy).unwrap();
-        let intersections = decided_parallel_set(replay.clone());
+        let intersections = decided(replay.clone());
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 1);
         assert!(matches!(
@@ -1275,6 +1339,8 @@ fn parallel_rational_contacts_lift_coupled_distinct_algebraic_parameters() {
     }
 }
 
+/// The line y = x − 1/5 meets the parabola twice. Pair the two projections at each
+/// contact.
 #[test]
 fn parallel_rational_lift_pairs_multiple_algebraic_projections_without_cross_product() {
     let source = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), r(0)), p(1, 1));
@@ -1287,7 +1353,7 @@ fn parallel_rational_lift_pairs_multiple_algebraic_projections_without_cross_pro
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let replay = parallel.intersections(&target, &policy).unwrap();
-        let intersections = decided_parallel_set(replay.clone());
+        let intersections = decided(replay.clone());
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 2);
         assert!(contacts.iter().all(|contact| {
@@ -1298,6 +1364,8 @@ fn parallel_rational_lift_pairs_multiple_algebraic_projections_without_cross_pro
     }
 }
 
+/// The unit left parabola offset meets y = 1 at its start and at a second contact with
+/// two algebraic parameters.
 #[test]
 fn parallel_rational_contacts_replay_selected_branch_at_a_coupled_algebraic_pair() {
     let source = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), r(0)), p(1, 1));
@@ -1306,7 +1374,7 @@ fn parallel_rational_contacts_replay_selected_branch_at_a_coupled_algebraic_pair
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let replay = parallel.intersections(&target, &policy).unwrap();
-        let intersections = decided_parallel_set(replay.clone());
+        let intersections = decided(replay.clone());
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 2);
         assert!(contacts.iter().any(|contact| {
@@ -1320,6 +1388,8 @@ fn parallel_rational_contacts_replay_selected_branch_at_a_coupled_algebraic_pair
     }
 }
 
+/// A quadratic vertical parameter y = 2u² and horizontal parameter x = t + t² give one
+/// selected contact.
 #[test]
 fn parallel_rational_contacts_handle_higher_nullity_algebraic_fibers() {
     let parallel = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), r(0)), p(2, 0))
@@ -1330,7 +1400,7 @@ fn parallel_rational_contacts_handle_higher_nullity_algebraic_fibers() {
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let replay = parallel.intersections(&target, &policy).unwrap();
-        let intersections = decided_parallel_set(replay);
+        let intersections = decided(replay);
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 1);
         assert!(matches!(
@@ -1345,6 +1415,8 @@ fn parallel_rational_contacts_handle_higher_nullity_algebraic_fibers() {
     }
 }
 
+/// Preserve the origin on a stationary source at zero distance, including its lack of a
+/// transverse certificate.
 #[test]
 fn zero_distance_parallel_contacts_keep_stationary_source_contact() {
     let parallel = QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))
@@ -1353,8 +1425,7 @@ fn zero_distance_parallel_contacts_keep_stationary_source_contact() {
     let vertical = RationalBezier2::try_new(vec![p(0, -1), p(0, 1)], vec![r(1), r(1)]).unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_set(parallel.intersections(&vertical, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&vertical, &policy).unwrap());
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 1);
         assert_eq!(
@@ -1366,6 +1437,8 @@ fn zero_distance_parallel_contacts_keep_stationary_source_contact() {
     }
 }
 
+/// Report a full oriented overlap at y = 1 and an empty intersection on the opposite
+/// sheet or beyond the domain.
 #[test]
 fn parallel_rational_contacts_resolve_selected_and_opposite_shared_components() {
     let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
@@ -1376,11 +1449,9 @@ fn parallel_rational_contacts_resolve_selected_and_opposite_shared_components() 
     let opposite = RationalBezier2::try_new(vec![p(0, -1), p(2, -1)], vec![r(1), r(1)]).unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let disjoint_intersections =
-            decided_parallel_set(parallel.intersections(&disjoint, &policy).unwrap());
+        let disjoint_intersections = decided(parallel.intersections(&disjoint, &policy).unwrap());
         assert!(disjoint_intersections.is_empty());
-        let intersections =
-            decided_parallel_set(parallel.intersections(&coincident, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&coincident, &policy).unwrap());
         let overlap = only_parallel_overlap(&intersections);
         assert_eq!(
             overlap.first_range().scalar_endpoints(),
@@ -1391,12 +1462,13 @@ fn parallel_rational_contacts_resolve_selected_and_opposite_shared_components() 
             Some((&Real::zero(), &Real::one()))
         );
         assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Same);
-        let opposite_intersections =
-            decided_parallel_set(parallel.intersections(&opposite, &policy).unwrap());
+        let opposite_intersections = decided(parallel.intersections(&opposite, &policy).unwrap());
         assert!(opposite_intersections.is_empty());
     }
 }
 
+/// Clip the selected horizontal offset to its second half and preserve the change of
+/// traversal when the target reverses.
 #[test]
 fn parallel_rational_contacts_retain_partial_and_reversed_overlap_ranges() {
     let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
@@ -1405,8 +1477,7 @@ fn parallel_rational_contacts_retain_partial_and_reversed_overlap_ranges() {
     let partial = RationalBezier2::try_new(vec![p(1, 1), p(3, 1)], vec![r(1), r(1)]).unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_set(parallel.intersections(&partial, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&partial, &policy).unwrap());
         let overlap = only_parallel_overlap(&intersections);
         assert_eq!(
             overlap.first_range().scalar_endpoints(),
@@ -1418,7 +1489,7 @@ fn parallel_rational_contacts_retain_partial_and_reversed_overlap_ranges() {
         );
         assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Same);
 
-        let reversed_intersections = decided_parallel_set(
+        let reversed_intersections = decided(
             parallel
                 .intersections(&partial.reversed(), &policy)
                 .unwrap(),
@@ -1432,6 +1503,8 @@ fn parallel_rational_contacts_retain_partial_and_reversed_overlap_ranges() {
     }
 }
 
+/// Check full, trimmed and reversed charts of the rationalized parabola offset, including
+/// the transported endpoints 5/28 and 13/20.
 #[test]
 fn parallel_rational_contacts_transport_a_nonlinear_rational_parameter_component() {
     let parallel = QuadraticBezier2::new(
@@ -1455,7 +1528,7 @@ fn parallel_rational_contacts_transport_a_nonlinear_rational_parameter_component
             Classification::Decided(CurveIntersectionCandidates2::DegenerateResultant)
         );
 
-        let intersections = decided_parallel_set(parallel.intersections(&target, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&target, &policy).unwrap());
         let overlap = only_parallel_overlap(&intersections);
         assert_eq!(
             overlap.first_range().scalar_endpoints(),
@@ -1473,8 +1546,7 @@ fn parallel_rational_contacts_transport_a_nonlinear_rational_parameter_component
         else {
             panic!("rationalized parallel subcurve was not decided");
         };
-        let partial_intersections =
-            decided_parallel_set(parallel.intersections(&partial, &policy).unwrap());
+        let partial_intersections = decided(parallel.intersections(&partial, &policy).unwrap());
         let partial = only_parallel_overlap(&partial_intersections);
         assert_eq!(
             partial.first_range().scalar_endpoints(),
@@ -1487,7 +1559,7 @@ fn parallel_rational_contacts_transport_a_nonlinear_rational_parameter_component
         assert_eq!(partial.orientation(), CurveOverlapOrientation2::Same);
 
         let reversed_intersections =
-            decided_parallel_set(parallel.intersections(&target.reversed(), &policy).unwrap());
+            decided(parallel.intersections(&target.reversed(), &policy).unwrap());
         let reversed = only_parallel_overlap(&reversed_intersections);
         assert_eq!(
             reversed.first_range().scalar_endpoints(),
@@ -1501,6 +1573,8 @@ fn parallel_rational_contacts_transport_a_nonlinear_rational_parameter_component
     }
 }
 
+/// Recover the same-direction full overlap when the source reparameterization makes the
+/// correspondence nonlinear in both variables.
 #[test]
 fn parallel_rational_contacts_transport_an_implicit_parameter_component() {
     let parallel = nonlinearly_reparameterized_parabola()
@@ -1519,7 +1593,7 @@ fn parallel_rational_contacts_transport_an_implicit_parameter_component() {
             parallel.intersection_candidates(&target, &policy).unwrap(),
             Classification::Decided(CurveIntersectionCandidates2::DegenerateResultant)
         ));
-        let intersections = decided_parallel_set(parallel.intersections(&target, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&target, &policy).unwrap());
         let overlap = only_parallel_overlap(&intersections);
         assert_eq!(
             overlap.first_range().scalar_endpoints(),
@@ -1533,6 +1607,8 @@ fn parallel_rational_contacts_transport_an_implicit_parameter_component() {
     }
 }
 
+/// Split each target branch at the source turning point and preserve the shared endpoint
+/// and orientation of each cell.
 #[test]
 fn parallel_rational_contacts_partition_two_turning_implicit_graphs() {
     // P(v)=(v,v^2), source v=1/16+(t-1/2)^2/32, and target
@@ -1564,7 +1640,7 @@ fn parallel_rational_contacts_partition_two_turning_implicit_graphs() {
     let half = q(1, 2);
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections = decided_parallel_set(parallel.intersections(&target, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&target, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert!(intersections.contacts().is_empty());
         let [lower_left, lower_right, upper_left, upper_right] = intersections.overlaps() else {
@@ -1598,6 +1674,8 @@ fn parallel_rational_contacts_partition_two_turning_implicit_graphs() {
     }
 }
 
+/// Decompose the parameter circle of radius 1/4 into four oriented cells at its
+/// projection folds.
 #[test]
 fn parallel_rational_contacts_partition_a_closed_implicit_oval() {
     // P(v)=(v,v^2), source v=(t-1/2)^2, and target
@@ -1633,7 +1711,7 @@ fn parallel_rational_contacts_partition_a_closed_implicit_oval() {
     let three_quarters = q(3, 4);
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections = decided_parallel_set(parallel.intersections(&target, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&target, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert!(intersections.contacts().is_empty());
         let [lower_left, lower_right, upper_left, upper_right] = intersections.overlaps() else {
@@ -1668,6 +1746,8 @@ fn parallel_rational_contacts_partition_a_closed_implicit_oval() {
     }
 }
 
+/// Retain both oriented cusp branches starting at the parameter pair (1/2, 1/2), with
+/// algebraic outer target endpoints.
 #[test]
 fn parallel_rational_contacts_partition_an_implicit_cusp() {
     // P(v)=(v,v^2), source v=(t-1/2)^3, and target
@@ -1702,7 +1782,7 @@ fn parallel_rational_contacts_partition_an_implicit_cusp() {
     let half = q(1, 2);
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections = decided_parallel_set(parallel.intersections(&target, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&target, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert!(intersections.contacts().is_empty());
         assert_eq!(intersections.overlaps().len(), 2);
@@ -1725,6 +1805,8 @@ fn parallel_rational_contacts_partition_an_implicit_cusp() {
     }
 }
 
+/// Split a double traversal of the line at the stationary target midpoint and retain both
+/// parameter correspondences.
 #[test]
 fn parallel_rational_contacts_partition_a_noninjective_parameter_component() {
     let parallel = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), Real::zero()), p(1, 0))
@@ -1749,7 +1831,7 @@ fn parallel_rational_contacts_partition_a_noninjective_parameter_component() {
             parallel.intersection_candidates(&target, &policy).unwrap(),
             Classification::Decided(CurveIntersectionCandidates2::DegenerateResultant)
         ));
-        let intersections = decided_parallel_set(parallel.intersections(&target, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&target, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert!(intersections.contacts().is_empty());
         assert_eq!(intersections.overlaps().len(), 2);
@@ -1782,6 +1864,7 @@ fn parallel_rational_contacts_partition_a_noninjective_parameter_component() {
     }
 }
 
+/// Clip a shared algebraic component to its sole admissible parameter pair (0, 1/2).
 #[test]
 fn parallel_rational_contacts_retain_an_isolated_component_domain_touch() {
     let parallel = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), Real::zero()), p(1, 0))
@@ -1804,7 +1887,7 @@ fn parallel_rational_contacts_retain_an_isolated_component_domain_touch() {
     .unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections = decided_parallel_set(parallel.intersections(&target, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&target, &policy).unwrap());
         let contacts = only_parallel_contacts(&intersections);
         assert_eq!(contacts.len(), 1);
         assert_eq!(
@@ -1820,6 +1903,8 @@ fn parallel_rational_contacts_retain_an_isolated_component_domain_touch() {
     }
 }
 
+/// Retain both traversals of a short overlap and the separate double-root contact at u =
+/// 3/4.
 #[test]
 fn parallel_rational_component_can_yield_overlaps_and_an_isolated_contact() {
     let parallel = QuadraticBezier2::new(p(0, 0), Point2::new(q(1, 2), Real::zero()), p(1, 0))
@@ -1841,7 +1926,7 @@ fn parallel_rational_component_can_yield_overlaps_and_an_isolated_contact() {
     .unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections = decided_parallel_set(parallel.intersections(&target, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&target, &policy).unwrap());
         assert!(intersections.is_complete(), "{intersections:?}");
         assert_eq!(intersections.overlaps().len(), 2);
         let [contact] = intersections.contacts() else {
@@ -1868,6 +1953,8 @@ fn parallel_rational_component_can_yield_overlaps_and_an_isolated_contact() {
     }
 }
 
+/// Intersect two exact trims of the rationalized offset and bound the algebraic target
+/// endpoint between 4/5 and 9/10.
 #[test]
 fn parallel_rational_contacts_clip_a_component_at_both_curve_domains() {
     let source = QuadraticBezier2::new(
@@ -1889,7 +1976,7 @@ fn parallel_rational_contacts_clip_a_component_at_both_curve_domains() {
         else {
             panic!("rationalized target subcurve was not decided");
         };
-        let intersections = decided_parallel_set(parallel.intersections(&target, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&target, &policy).unwrap());
         let overlap = only_parallel_overlap(&intersections);
 
         assert_eq!(
@@ -1924,6 +2011,8 @@ fn parallel_rational_contacts_clip_a_component_at_both_curve_domains() {
     }
 }
 
+/// At zero distance a non-PH quadratic overlaps its independently encoded rational source
+/// over both unit domains.
 #[test]
 fn zero_distance_non_ph_parallel_reuses_the_exact_source_overlap() {
     let source = QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0));
@@ -1935,8 +2024,7 @@ fn zero_distance_non_ph_parallel_reuses_the_exact_source_overlap() {
     .unwrap();
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections =
-            decided_parallel_set(parallel.intersections(&same_source, &policy).unwrap());
+        let intersections = decided(parallel.intersections(&same_source, &policy).unwrap());
         let overlap = only_parallel_overlap(&intersections);
         assert_eq!(
             overlap.first_range().scalar_endpoints(),
@@ -1949,6 +2037,8 @@ fn zero_distance_non_ph_parallel_reuses_the_exact_source_overlap() {
     }
 }
 
+/// Rebuild the rational PH offset from homogeneous controls and check full overlap with
+/// its source-preserving representation.
 #[test]
 fn independently_constructed_ph_parallel_reuses_rational_overlap_authority() {
     let source = CubicBezier2::new(
@@ -1975,7 +2065,7 @@ fn independently_constructed_ph_parallel_reuses_rational_overlap_authority() {
     };
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let intersections = decided_parallel_set(
+        let intersections = decided(
             parallel
                 .intersections(&independently_constructed, &policy)
                 .unwrap(),
@@ -1992,9 +2082,11 @@ fn independently_constructed_ph_parallel_reuses_rational_overlap_authority() {
     }
 }
 
+/// Materialize the crossing of the two spans at (1, 0) under terminal equality.
+/// Strict construction preserves the unresolved sign of the offset.
 #[test]
 fn parallel_rational_contacts_inherit_the_approximate_512_terminal() {
-    let undecidable_zero = support::terminally_unresolved_zero();
+    let undecidable_zero = terminally_unresolved_zero();
     let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
         .parallel_left(undecidable_zero)
         .unwrap();
@@ -2006,7 +2098,7 @@ fn parallel_rational_contacts_inherit_the_approximate_512_terminal() {
             crate::UncertaintyReason::RealSign
         ))
     );
-    let intersections = decided_parallel_set(
+    let intersections = decided(
         parallel
             .intersections(&vertical, &CurveContext::APPROXIMATE_512)
             .unwrap(),
@@ -2016,14 +2108,12 @@ fn parallel_rational_contacts_inherit_the_approximate_512_terminal() {
     assert_eq!(contacts[0].point(), &CurvePoint2::from(p(1, 0)));
 }
 
-fn circle_point(x: i64, y: i64) -> Point2 {
-    Point2::new(Real::from(x), Real::from(y))
-}
-
+/// Check signed offsets of a quadratic against the selected minor and major circular
+/// charts, including separated and contacting cases.
 #[test]
 fn analytic_parallel_intersects_independently_parameterized_circles_exactly() {
-    let center = circle_point(1, 2);
-    let source = QuadraticBezier2::new(circle_point(0, 0), circle_point(1, 0), circle_point(1, 1));
+    let center = p(1, 2);
+    let source = QuadraticBezier2::new(p(0, 0), p(1, 0), p(1, 1));
     let quarter = r!(1 / 4);
     let half_sqrt_two = (Real::from(2_i8).sqrt().unwrap() / Real::from(2_i8)).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2041,9 +2131,9 @@ fn analytic_parallel_intersects_independently_parameterized_circles_exactly() {
                     continue;
                 }
                 let circle: RationalBezier2 = RationalQuadraticBezier2::try_unit_end_weights(
-                    scaled(circle_point(1, 1)),
-                    scaled(circle_point(2, 1)),
-                    scaled(circle_point(2, 2)),
+                    scaled(p(1, 1)),
+                    scaled(p(2, 1)),
+                    scaled(p(2, 2)),
                     if major {
                         -&half_sqrt_two
                     } else {
@@ -2069,24 +2159,22 @@ fn analytic_parallel_intersects_independently_parameterized_circles_exactly() {
     }
 }
 
+/// Preserve the tangent contact at the transformed (0, 1), its endpoint parameter and the
+/// dot sign under reflection and either reversal.
 #[test]
 fn analytic_parallel_circle_tangency_retains_zero_cross_evidence() {
     let half = r!(1 / 2);
     let half_sqrt_two = (Real::from(2_i8).sqrt().unwrap() / Real::from(2_i8)).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for swap_axes in [false, true] {
-            let p = |x, y| {
-                if swap_axes {
-                    circle_point(y, x)
-                } else {
-                    circle_point(x, y)
-                }
+            let oriented = |x, y| {
+                if swap_axes { p(y, x) } else { p(x, y) }
             };
             for reverse_source in [false, true] {
                 let source = if reverse_source {
-                    QuadraticBezier2::new(p(2, 0), p(0, 0), p(-2, 0))
+                    QuadraticBezier2::new(oriented(2, 0), oriented(0, 0), oriented(-2, 0))
                 } else {
-                    QuadraticBezier2::new(p(-2, 0), p(0, 0), p(2, 0))
+                    QuadraticBezier2::new(oriented(-2, 0), oriented(0, 0), oriented(2, 0))
                 };
                 // Reflection or source reversal changes the selected left
                 // normal; negating the distance preserves the same offset set.
@@ -2097,7 +2185,7 @@ fn analytic_parallel_circle_tangency_retains_zero_cross_evidence() {
                 };
                 let parallel = source.parallel_left(distance).unwrap();
                 for reverse_circle in [false, true] {
-                    let mut controls = [p(1, 0), p(1, 1), p(0, 1)];
+                    let mut controls = [oriented(1, 0), oriented(1, 1), oriented(0, 1)];
                     if reverse_circle {
                         controls.reverse();
                     }
@@ -2122,7 +2210,7 @@ fn analytic_parallel_circle_tangency_retains_zero_cross_evidence() {
                     assert_eq!(
                         contact
                             .point()
-                            .coincides_with_with_policy(&p(0, 1).into(), &policy)
+                            .coincides_with_with_policy(&oriented(0, 1).into(), &policy)
                             .value,
                         Classification::Decided(true)
                     );
@@ -2163,22 +2251,16 @@ fn analytic_parallel_circle_tangency_retains_zero_cross_evidence() {
     }
 }
 
+/// Only one of the two supporting-circle crossings survives restriction to the retained
+/// quarter arc.
 #[test]
 fn analytic_parallel_circle_fast_path_excludes_other_support_contacts() {
-    let source = QuadraticBezier2::new(
-        circle_point(-2, -1),
-        circle_point(0, -1),
-        circle_point(2, -1),
-    );
+    let source = QuadraticBezier2::new(p(-2, -1), p(0, -1), p(2, -1));
     let half_sqrt_two = (Real::from(2_i8).sqrt().unwrap() / Real::from(2_i8)).unwrap();
-    let circle: RationalBezier2 = RationalQuadraticBezier2::try_unit_end_weights(
-        circle_point(1, 0),
-        circle_point(1, 1),
-        circle_point(0, 1),
-        half_sqrt_two,
-    )
-    .unwrap()
-    .into();
+    let circle: RationalBezier2 =
+        RationalQuadraticBezier2::try_unit_end_weights(p(1, 0), p(1, 1), p(0, 1), half_sqrt_two)
+            .unwrap()
+            .into();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let parallel = source.parallel_left(Real::one()).unwrap();
         let intersections = match parallel.intersections(&circle, &policy).unwrap() {

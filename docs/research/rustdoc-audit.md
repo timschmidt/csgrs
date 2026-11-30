@@ -34128,6 +34128,72 @@ Whole-file review now covers 112 of the 115 integration entries. Historical
 counts and results in the preceding four Hyperlimit atlas records apply to
 their stated revisions.
 
+## Hypercurve detached-disk events and analytic parallel fixtures (30 November 2026)
+
+Reviewed the straight-skeleton graph carriers, event multiplicity, the single
+bubble reduction, convex event scheduling, propagation of junction starts,
+splice ancestry and reconstruction of child cycles. The owning layer is
+Hypercurve's wavefront scheduler and graph assembly (P6, P15 and P19).
+The parent module and its unit test module still have sections awaiting
+line-by-line review.
+
+On `fd1185880`, a detached disk disappeared at the same time as three
+residual triangle edges. The graph gave the correct terminal point (0, 2)
+and time 3, but counted the simultaneous time group twice. The scheduler
+now counts all collapsed source edges at that time before reclassifying
+the bubble node. A single concurrent edge promotes its time group to
+simultaneous. Two or more already occupy a simultaneous group. Without
+a concurrent edge, disk disappearance adds a distinct time.
+
+The public contour fixture uses sides with normal of length 13 before
+normalization. On the symmetry axis their intersection has ordinate
+(13t − 15)/12. It meets the shrinking circle at (0, 24/25), time 51/25.
+The three choices of the remaining straight boundary give zero, one or
+three edge collapses at the disk's disappearance. The regression checks
+both traversals and policies, terminal time, the bubble node and all
+nodes at time 3.
+
+A second regression reproduced a junction inheriting node 9 across two
+removed supports when only one had recorded that node. The search now
+walks the old cycle at most once and requires a common collapse node
+throughout the intervening range. The fixture checks a surviving original
+pair, a wrapped range, missing incidence, conflicting nodes and absent
+support IDs. This is an internal reconstruction witness.
+
+Reviewed all of `crates/hypercurve/src/parallel_kernel_tests.rs`, including
+the scalar and parameter comparisons, rational charts of parabola offsets,
+signed normal conditions, denominator guards, point fibers and overlap
+correspondences with folds and cusps. All 56 tests and 11 fixture helpers
+have individual Rustdoc. A Clippy run of the library tests found that this
+module loaded the shared angle-addition fixture a second time. It now uses
+the unit-test import and the existing decided-classification helper.
+
+The asymmetric operand-order witness keeps the original endpoint case and
+adds a midpoint on the rational operand paired with the start of the
+non-PH offset. Swapping operands must exchange the two parameters and
+reverse the tangent cross sign. The identical algebraic parameter fixture
+now checks equality under the active policy. Isolated-contact and single-
+overlap fixture helpers also exclude free parameter fibers.
+
+The 60 skeleton unit tests and 56 analytic-parallel tests passed natively
+with all features and on WASI Preview 1 without default features. The 17
+public skeleton integration tests passed with all features. The seven
+benchmark groups each ran one iteration. These runs check execution only.
+Warning-denied library and test Clippy, workspace formatting and all ten
+scope tests passed.
+
+The private HTML build passed with warnings denied. Checked the rendered
+conic, terminal-time and simultaneous-group accessors. Nightly private JSON
+attached documentation to all 399 authored items in the skeleton parent.
+Its other 103 named items are derived methods without their own attached
+docs. For test configuration, Rustdoc needed the checked `proptest`
+dependency and an unambiguous function link in
+`crates/hypercurve/src/test_support.rs`. The final warning-denied build
+documented all 12 emitted items in the analytic-parallel module and all
+three in the unit-test support module. It omits the 56 test bodies, which
+were reviewed separately. The integration register remains at 112 of 115
+whole files.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

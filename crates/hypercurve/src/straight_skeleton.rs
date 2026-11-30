@@ -425,7 +425,8 @@ pub enum StraightSkeletonBlocker2 {
     /// Examples include a continuum of carrier intersections and incompatible
     /// event classes at one time. Some simultaneous collapses can be grouped.
     DegenerateSimultaneousEvents,
-    /// A certified split did not yield two valid wavefront cycles.
+    /// The recorded event cannot reconstruct the required wavefront incidence,
+    /// such as the two child cycles of a split or the start node of a new junction.
     InvalidSplitTopology,
     /// A source vertex is collinear or otherwise locally degenerate.
     DegenerateVertex {
@@ -500,8 +501,8 @@ pub enum StraightSkeletonNodeKind2 {
         /// Original support leaving the moving junction.
         right_source_edge: usize,
     },
-    /// A reflex vertex incident to event-generated geometry was replaced by
-    /// an expanding semicircular support.
+    /// A reflex junction created by an earlier event was replaced by an
+    /// expanding semicircle. Its incident supports can both be original edges.
     SupportSpliceEvent {
         /// Retained provenance of the entering support.
         left: StraightSkeletonSupportProvenance2,
@@ -865,12 +866,14 @@ impl StraightSkeletonConicBranch2 {
         self.kind
     }
 
-    /// Return the exact implicit conic equation.
+    /// Return the equation of the entire supporting conic. Its zero set can
+    /// include points outside this graph arc or on the opposite branch.
     pub const fn equation(&self) -> &StraightSkeletonImplicitConic2 {
         &self.equation
     }
 
-    /// Return the affine time coordinate when one exists.
+    /// Return the affine time coordinate when one exists. The endpoint nodes
+    /// supply the time interval over which the wavefront traced this arc.
     pub const fn affine_time(&self) -> Option<&StraightSkeletonAffineTime2> {
         self.affine_time.as_ref()
     }
@@ -952,7 +955,8 @@ impl StraightSkeleton2 {
         self.source_edge_count
     }
 
-    /// Return the last exact wavefront event time.
+    /// Return the last wavefront event time, including disappearance of a detached
+    /// disk. A smooth circle can disappear without a vertex trajectory ending there.
     pub const fn maximum_time(&self) -> &Real {
         &self.maximum_time
     }
@@ -996,7 +1000,9 @@ impl StraightSkeletonResult2 {
         self.event_count
     }
 
-    /// Return the number of recorded time groups with more than one participating event.
+    /// Return the number of recorded times with multiple participating events. Several
+    /// edges collapsing at one node count as one simultaneous group. A detached disk
+    /// disappearing at that time belongs to the same group.
     pub const fn simultaneous_event_count(&self) -> usize {
         self.simultaneous_event_count
     }
@@ -2760,23 +2766,21 @@ impl Contour2 {
                             StraightSkeletonBlocker2::InvalidSplitTopology,
                         )));
                     };
-                    if !replace_source_collapse_with_bubble(
-                        &mut skeleton.nodes[*bubble_node].kind,
-                        reduction.source_edge,
-                    ) {
-                        return Ok(Some(blocked_shape_preserving_evidence(
-                            self.segments().len(),
-                            StraightSkeletonStage2::WavefrontPreparation,
-                            StraightSkeletonBlocker2::InvalidSplitTopology,
-                        )));
-                    }
+                    // At this point the convex builder has only source vertices and
+                    // edge events. A single node may already record several collapses.
                     let collapse = reduction.collapse_time;
-                    let mut shares_active_event = false;
-                    for node in skeleton.nodes.iter().filter(|node| {
-                        !matches!(node.kind, StraightSkeletonNodeKind2::SourceVertex { .. })
-                    }) {
+                    let mut concurrent_edges = 0;
+                    for node in &skeleton.nodes {
+                        let StraightSkeletonNodeKind2::EdgeEvent {
+                            collapsed_source_edges,
+                        } = &node.kind
+                        else {
+                            continue;
+                        };
                         match compare_reals(&collapse, &node.time, policy) {
-                            Some(Ordering::Equal) => shares_active_event = true,
+                            Some(Ordering::Equal) => {
+                                concurrent_edges += collapsed_source_edges.len()
+                            }
                             Some(Ordering::Less | Ordering::Greater) => {}
                             None => {
                                 return Ok(Some(blocked_shape_preserving_evidence(
@@ -2787,10 +2791,20 @@ impl Contour2 {
                             }
                         }
                     }
-                    if shares_active_event {
-                        simultaneous_event_count += 1;
-                    } else {
-                        event_count += 1;
+                    match concurrent_edges {
+                        0 => event_count += 1,
+                        1 => simultaneous_event_count += 1,
+                        _ => {}
+                    }
+                    if !replace_source_collapse_with_bubble(
+                        &mut skeleton.nodes[*bubble_node].kind,
+                        reduction.source_edge,
+                    ) {
+                        return Ok(Some(blocked_shape_preserving_evidence(
+                            self.segments().len(),
+                            StraightSkeletonStage2::WavefrontPreparation,
+                            StraightSkeletonBlocker2::InvalidSplitTopology,
+                        )));
                     }
                     match compare_reals(&collapse, &skeleton.maximum_time, policy) {
                         Some(Ordering::Greater) => skeleton.maximum_time = collapse,
@@ -3715,7 +3729,8 @@ fn build_convex_shape_preserving_straight_skeleton(
 }
 
 /// Reuse the old start node for a surviving pair. A newly adjacent pair inherits the common
-/// event node of the removed supports between its two members.
+/// event node of every intervening removed support. Missing cycle incidence
+/// blocks reconstruction. Distinct event nodes cannot start one junction.
 fn propagated_pair_start_node(
     active: &[usize],
     pair: (usize, usize),
@@ -3728,22 +3743,24 @@ fn propagated_pair_start_node(
     let previous_position = active
         .iter()
         .position(|support| *support == pair.0)
-        .expect("surviving support belongs to prior cycle");
-    let mut cursor = (previous_position + 1) % active.len();
+        .ok_or(StraightSkeletonBlocker2::InvalidSplitTopology)?;
+    let (before, after) = active.split_at(previous_position + 1);
     let mut bridge_node = None;
-    while active[cursor] != pair.1 {
-        if let Some(node) = event_node_by_support.get(&active[cursor]).copied() {
-            match bridge_node {
-                Some(existing) if existing != node => {
-                    return Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents);
-                }
-                Some(_) => {}
-                None => bridge_node = Some(node),
-            }
+    for support in after.iter().chain(before) {
+        if *support == pair.1 {
+            return bridge_node.ok_or(StraightSkeletonBlocker2::InvalidSplitTopology);
         }
-        cursor = (cursor + 1) % active.len();
+        let node = *event_node_by_support
+            .get(support)
+            .ok_or(StraightSkeletonBlocker2::InvalidSplitTopology)?;
+        if bridge_node
+            .replace(node)
+            .is_some_and(|previous| previous != node)
+        {
+            return Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents);
+        }
     }
-    bridge_node.ok_or(StraightSkeletonBlocker2::UncertainWavefrontRelation)
+    Err(StraightSkeletonBlocker2::InvalidSplitTopology)
 }
 
 /// Connect distinct nodes along the original support pair’s trajectory. Duplicate endpoint

@@ -157,7 +157,7 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "full-current-file-review-pending",
       "merged_sha256": "fb2fbc86bb501b45005963151bbceda43267df04f0fa9772e9731be2dfeb004a",
-      "generated_scope": "The three-carrier space-time solver and event-node identity are reviewed in straight_skeleton/support_events.rs and straight_skeleton/event_nodes.rs. Reviewed graph reuse, terminal source incidence, simultaneous-event grouping, bubble lookup, moving line equations, and public regression consumers. Other sections of the parent still require whole-file review. The extracted tangency and trajectory modules, circular input validation and two-arc terminal graph consumers have now also been reviewed. The remaining parent is still pending."
+      "generated_scope": "The three-carrier space-time solver and event-node identity are reviewed in straight_skeleton/support_events.rs and straight_skeleton/event_nodes.rs. Reviewed graph reuse, terminal source incidence, simultaneous-event grouping, bubble lookup, moving line equations, and public regression consumers. Other sections of the parent still require whole-file review. The extracted tangency and trajectory modules, circular input validation and two-arc terminal graph consumers have now also been reviewed. Reviewed the single-bubble reduction, time-group counters, junction propagation across collapsed supports and split/splice graph assembly. The remaining parent is still pending."
     },
     {
       "path": "crates/hypercurve/src/straight_skeleton/line_builders.rs",

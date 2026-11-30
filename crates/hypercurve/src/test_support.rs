@@ -14,7 +14,8 @@ pub(crate) fn decided<T>(classification: crate::Classification<T>) -> T {
     }
 }
 
-/// [`decided`] of a successful result; an error fails the test at the caller.
+/// Unwrap a successful result and recover its [decided value](fn@decided).
+/// An error or an uncertain classification fails the test at the caller.
 #[track_caller]
 pub(crate) fn decided_ok<T, E: std::fmt::Debug>(result: Result<crate::Classification<T>, E>) -> T {
     match result {

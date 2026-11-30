@@ -816,6 +816,101 @@ fn local_arc_queue_distinguishes_vanish_and_bubble_candidates() {
     );
 }
 
+/// The side lines meet the shrinking radius-three circle on the symmetry axis at
+/// t = 51/25. Its detached disk disappears at t = 3. Vary the remaining boundary
+/// so that zero, one, or three original edges vanish at that time.
+#[test]
+fn detached_disk_collapse_counts_each_wavefront_time_once() {
+    // On the axis the sides meet at y = (13t - 15)/12. The top of the
+    // shrinking disk is at y = 3 - t and a horizontal top moves to y = h - t.
+    let triangle = &[(15, 5), (-15, 5)][..];
+    let clipped = &[(15, 5), (15, 10), (-27, 10)][..];
+    let tall = &[(27, 10), (-27, 10)][..];
+    for (corners, groups, simultaneous, last_time, contact) in [
+        (triangle, 2, 1, r(3), Some((0, 2))),
+        (clipped, 3, 2, (r(27) / r(5)).unwrap(), Some((12, 7))),
+        (tall, 3, 1, (r(27) / r(5)).unwrap(), None),
+    ] {
+        let left = Point2::from_values(-3, 0);
+        let right = Point2::from_values(3, 0);
+        let mut segments = vec![Segment2::Arc(
+            CircularArc2::try_from_center(
+                left.clone(),
+                right.clone(),
+                Point2::from_values(0, 0),
+                false,
+            )
+            .unwrap(),
+        )];
+        let mut start = right;
+        for end in corners
+            .iter()
+            .map(|&(x, y)| Point2::from_values(x, y))
+            .chain([left])
+        {
+            segments.push(Segment2::Line(
+                LineSeg2::try_new(start, end.clone()).unwrap(),
+            ));
+            start = end;
+        }
+        let reversed = segments.iter().rev().map(Segment2::reversed).collect();
+        for edges in [segments, reversed] {
+            let contour = Contour2::try_new(edges).unwrap();
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                let evidence = contour.straight_skeleton_with_policy(&policy).unwrap();
+                assert_eq!(evidence.blocker(), None);
+                let graph = evidence.skeleton().unwrap();
+                assert_eq!(graph.maximum_time(), &last_time);
+                let bubble = graph
+                    .nodes()
+                    .iter()
+                    .find(|node| {
+                        matches!(node.kind(), StraightSkeletonNodeKind2::BubbleEvent { .. })
+                    })
+                    .unwrap();
+                assert_eq!(bubble.time(), &(r(51) / r(25)).unwrap());
+                assert_eq!(bubble.point(), &Point2::new(r(0), (r(24) / r(25)).unwrap()));
+                let mut at_disk_collapse = graph.nodes().iter().filter(|node| node.time() == &r(3));
+                assert_eq!(
+                    at_disk_collapse.next().map(|node| node.point().clone()),
+                    contact.map(|(x, y)| Point2::from_values(x, y))
+                );
+                assert!(at_disk_collapse.next().is_none());
+                assert_eq!(evidence.event_count(), groups);
+                assert_eq!(evidence.simultaneous_event_count(), simultaneous);
+            }
+        }
+    }
+}
+
+/// A new junction across the cycle seam needs the same collapse node for each
+/// removed support. Missing incidence and conflicting nodes have distinct blockers.
+#[test]
+fn surviving_pair_requires_a_complete_collapse_chain() {
+    let cycle = [2, 3, 4, 5];
+    let starts = BTreeMap::from([((2, 3), 8)]);
+    let propagate = |pair, collapses| propagated_pair_start_node(&cycle, pair, &starts, &collapses);
+    assert_eq!(propagate((2, 3), BTreeMap::new()), Ok(8));
+    assert_eq!(propagate((4, 3), BTreeMap::from([(5, 9), (2, 9)])), Ok(9));
+    assert_eq!(
+        propagate((4, 3), BTreeMap::from([(5, 9), (2, 10)])),
+        Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents)
+    );
+    for pair in [(4, 3), (7, 3), (4, 7)] {
+        assert_eq!(
+            propagate(pair, BTreeMap::from([(5, 9)])),
+            Err(StraightSkeletonBlocker2::InvalidSplitTopology)
+        );
+    }
+    assert_eq!(
+        propagate(
+            (4, 7),
+            cycle.into_iter().map(|support| (support, 9)).collect()
+        ),
+        Err(StraightSkeletonBlocker2::InvalidSplitTopology)
+    );
+}
+
 /// Require the local event queue to discard a cone intersection outside the moving arc's
 /// selected sheet.
 #[test]
