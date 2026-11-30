@@ -1,3 +1,6 @@
+//! Verify selected-root identity, certified chart changes and authored restriction traversal.
+
+/// Exact ratio literals for the chart witnesses.
 #[macro_use]
 #[path = "../src/test_macros.rs"]
 mod test_macros;
@@ -10,6 +13,7 @@ use hypercurve::{
 };
 use hyperreal::Real;
 
+/// Select the root of 32t⁵ − 2t − 1 in the unit interval.
 fn root() -> BezierParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -23,6 +27,7 @@ fn root() -> BezierParameter2 {
     )
 }
 
+/// Repeatedly reverse and restore the chart, keeping the same selected nonscalar root.
 #[test]
 fn affine_charts_retain_selected_root_identity_and_orientation() {
     let original = root();
@@ -54,6 +59,7 @@ fn affine_charts_retain_selected_root_identity_and_orientation() {
     }
 }
 
+/// Reject zero or unproved nonzero scale under both decision policies.
 #[test]
 fn affine_charts_require_certified_nonzero_scale_even_in_a_provisional_scope() {
     let parameter = root();
@@ -67,6 +73,7 @@ fn affine_charts_require_certified_nonzero_scale_even_in_a_provisional_scope() {
     assert!(attempted.into_unverified().is_err());
 }
 
+/// Transport the known rational value of a linear root through an affine map.
 #[test]
 fn affine_charts_preserve_an_already_learned_scalar_witness() {
     let root = BezierAlgebraicParameter2::try_isolate(
@@ -82,6 +89,7 @@ fn affine_charts_preserve_an_already_learned_scalar_witness() {
     assert_eq!(mapped.scalar(), Some(&Real::from(3)));
 }
 
+/// Rebuild a projective image from its root and chart, and reject an identically zero denominator.
 #[test]
 fn projective_source_evidence_replays_without_refinement_history() {
     let original = root();
@@ -121,6 +129,7 @@ fn projective_source_evidence_replays_without_refinement_history() {
     assert!(pole.into_unverified().is_err());
 }
 
+/// Recover the authored source and ascending interval from a reversed trimmed line.
 #[test]
 fn authored_restrictions_preserve_scalar_charts_and_reversed_traversal() {
     use hypercurve::{Curve2, CurveParameter2, CurveParameterRange2, LineSeg2, Point2};
@@ -131,6 +140,7 @@ fn authored_restrictions_preserve_scalar_charts_and_reversed_traversal() {
         )
         .unwrap(),
     );
+    assert!(source.source_restriction().is_none());
     let quarter = r!(1 / 4);
     let half = r!(1 / 2);
     let restricted = source
@@ -143,6 +153,14 @@ fn authored_restrictions_preserve_scalar_charts_and_reversed_traversal() {
         )
         .unwrap();
     assert!(restricted.geometry().is_none());
+    let (forward_source, forward_range, reverse) = restricted.source_restriction().unwrap();
+    assert_eq!(forward_source, &source);
+    assert!(!reverse);
+    assert_eq!(forward_range.start().scalar(), Some(&quarter));
+    assert_eq!(forward_range.end().scalar(), Some(&half));
+    assert!(
+        matches!(restricted.native_bezier_fragments(), Err(hypercurve::ExactCurveError::Blocked(blocker)) if blocker.reason() == hypercurve::UncertaintyReason::Unsupported)
+    );
     assert_eq!(
         restricted
             .parameter_domain()

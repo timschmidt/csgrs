@@ -33,13 +33,13 @@ linked ledger records resource units, qualification and the then-failing
 transverse solid graph; continuous components and scalar-only BRep trim/contact
 plumbing remain open.
 
-The selected-trim follow-on consumes foreign selected points through the same
-coordinate-level resultant, including vertical-level fallback and exact finite
-range exclusion. HyperBRep now retains selected clipping/contact parameters and
-point images, and supplies plane pcurves on selected tensor sections without
-requiring an injective ambient plane projection. The linked ledger separates
-the passing line-cut/replay and dual-chart consumers from the full solid recut,
-which still reaches a scalar-only topology blocker.
+At the selected-trim milestone, Hypercurve consumed foreign selected points
+through the same coordinate-level resultant, including vertical-level fallback
+and exact finite range exclusion. HyperBRep retained selected clipping/contact
+parameters and point images and supplied plane pcurves on selected tensor
+sections without requiring an injective ambient plane projection. Line-cut
+replay and dual-chart consumers passed at that revision. The full solid recut
+reached a scalar-only topology blocker.
 
 The retained-boundary bridge increment also consumes certified
 parameter-preserving rational line views in sections of mapped polynomial
@@ -48,8 +48,11 @@ and tangent recipes. A shared affine-form proof lookup replays selected line
 points without an evaluator fallback cycle; the selected rational-overlap
 policy regression guards that distinction. BRep now exercises outer/hole
 bridges, partition winding, shared-edge ownership and fresh-process partition
-replay. The full solid recut remains open at selected endpoints without boundary
-contacts; the same ledger records the executed failure and affected checks.
+replay. At that revision, selected endpoints without boundary contacts still
+blocked the full solid recut. The later transverse-recut regression checks
+reconstruction, fresh-process replay and a further cut against a rectangular
+prism.
+[HyperBRep support matrix](../hyperbrep/docs/SUPPORT_MATRIX.md#booleans).
 
 The initial [executable capability matrix](qualification/README.md) ties named
 public fixtures to separate operation stages and asserted outcomes. Its bounded
@@ -139,12 +142,12 @@ strokes; capture their leaves before implementing it.
 - concentric-arc frames;
 - any `LineSeg2::translated` by a unit normal.
 
-**Degree-214 fillet centre in `round_stroke_of_a_filleted_nurbs_pair`.**
-- The fillet centre's parameter (`anchor_evidence.center_parallel`, built in `curve_fillet_centers.rs` and reconstructed through `curve_corner_chain.rs` `RetainedFilletRadialFrame2::ParallelNormal`) is a degree-214 global algebraic root of the offset-offset intersection resultant.
-- It is square-free but not irreducible (H15, 2026-10-23). Over Q it factors as degrees 2, 8, 40 and 164, and the selected root belongs to the degree-164 factor, which is irreducible (`PERFORMANCE.md` gives the certificate). The intrinsic degree of the centre is 164.
-- Every later kernel (`selected_parallel_normal_parallel_intersections` → selected-fiber isolation over a degree-214 field) pays for it.
+**Selecting a fillet-centre parameter in `round_stroke_of_a_filleted_nurbs_pair`.**
+- The fillet centre's parameter (`anchor_evidence.center_parallel`, built in `curve_fillet_centers.rs` and reconstructed through `curve_corner_chain.rs` `RetainedFilletRadialFrame2::ParallelNormal`) is a selected root of the degree-214 offset-offset intersection resultant.
+- It is square-free but not irreducible (H15, 2026-10-23). Over Q it factors as degrees 2, 8, 40 and 164, and the selected root belongs to the degree-164 factor, which is irreducible (`PERFORMANCE.md` gives the certificate). This establishes degree 164 over Q for the selected parameter. The degrees of the two Cartesian coordinates require separate evidence.
+- Every later kernel (`selected_parallel_normal_parallel_intersections` → selected-fiber isolation using the degree-214 carrier) pays for it.
 - Substituting the degree-164 factor, at the kernel or at the resultant, did not complete the round stroke and made three of its first four kernel calls slower; the stack has no factorization over Q to obtain the factor cheaply. The longest call now spends its time in the bivariate subresultant pseudo-remainders of `local_sturm_sequence`, after local-field reduction moved to integer arithmetic.
-- **Direction:** keep that centre as a selected fiber over the other offset's parameter, with low-degree field arithmetic, instead of publishing a global `BezierParameter2::Algebraic`. This means changing how fillet centres are authored, not adding a local fast path. A selected fiber does not lower the degree-164 intrinsic degree; it can only avoid the 50 extraneous degrees and the global arithmetic.
+- **Direction:** keep that centre as a selected fiber over the other offset's parameter, with low-degree field arithmetic, instead of publishing a global `BezierParameter2::Algebraic`. This means changing how fillet centres are authored, not adding a local fast path. A selected fiber can avoid arithmetic with the three extraneous factors while retaining the same selected parameter.
 
 ## 3. Selected-fiber common-root counting
 
@@ -211,20 +214,20 @@ bounds remain open.
 **Group D.**
 - These need a `parallel_normal_center_field(frame)` returning the centre's own field: a Bezier root, a selected fiber's retained parameter, or a projective scalar's denominator field extended by the speed radical.
 - The selected-fiber kernels then need porting to the recursive line-kernel form. chord_kernel already owns the smaller exact construction, so start there.
-- In the measured stall the centre was already a degree-214 Bezier parameter, so group D alone will not speed it up; see section 2.
+- In the measured stall the centre already used a Bezier parameter with a degree-214 defining polynomial, so group D alone will not speed it up; see section 2.
 
 ## 5. S5 and S7
 
 **S5: one comparison ladder.** Embed, then join base fields, then return `Uncertain`, with no global promotion.
 
-**S7: collapse duplicated cusp chart variants.** The duplicated variants are `SelectedFiberRational` and `SelectedFiberParallel`, and the corresponding `*ParameterMap2` pairs: about 106 references, concentrated in `cusp_semicircle/parameters.rs`. This is structure and code size, with no performance effect.
+**S7: collapse duplicated cusp chart variants.** The duplicated variants are `SelectedFiberRational` and `SelectedFiberParallel`, and the corresponding `*ParameterMap2` pairs: about 106 references, concentrated in `cusp_semicircle/parameters.rs`. The intended gains are in structure and code size. Runtime effects require measurement.
 
 ## 6. Public geometry for restricted boolean fragments
 
-Boolean results can carry Bezier and conic fragments that cut their source at algebraic, non-rational parameters. Such a fragment is a `CurveCarrier2::Restricted` or `CurveCarrier2::SourceRange` carrier, and the public API cannot describe it:
+Boolean results can carry Bezier and conic fragments that cut their source at algebraic, non-rational parameters. The original demo failure concerned direct access to native controls on a retained carrier. For the affected fragments:
 - `Curve2::geometry()` returns `None`.
 - `Curve2::native_bezier_fragments()` returns `Blocked(ExactCurveBlocker { operation: NativeTopology, family: Some(QuadraticBezier), reason: Unsupported, .. })`.
-- `source_range()` and `retained_fragment()`, which hold the source curve and its exact parameter interval, are `pub(crate)`.
+- For an authored source range, the public `Curve2::source_restriction()` now borrows the original native curve, its ascending interval and the traversal flag. Reversing traversal preserves the interval. Generated support fragments retain separate internal construction evidence.
 
 **Observed failure, now repaired in the demo.** Two `hypercurve_ui` tests previously failed with "the demo cannot yet edit a QuadraticBezier boolean fragment" (likewise for `CubicBezier` and `RationalQuadraticBezier`):
 - `scenes::tests::multi_boolean_defaults_resolve_all_boolean_modes`;
@@ -241,7 +244,7 @@ access for these carriers. Finite JSON/URL editor serialization and legacy
 sampled/Geo adapters remain separate boundaries requiring further work.
 
 **Options:**
-- A public accessor for the source curve plus its exact parameter interval as `CurveParameter2` endpoints. The consumer subdivides itself, or approximates for display.
+- Use the existing `source_restriction()` accessor for authored ranges. General selected fragments still need a public view that preserves their own support and parameter evidence.
 - Promotion of a restricted fragment to a native Bezier whose control points are exact algebraic `Real`s, so that `native_bezier_fragments` succeeds.
 - An explicit display-only approximation, named as such, that cannot re-enter exact operations.
 

@@ -10,16 +10,22 @@ use std::cmp::Ordering;
 /// that source, its span preparation and the surviving endpoint witnesses.
 #[derive(Debug)]
 pub(super) struct CurveSourceRange2 {
+    /// Untrimmed native source shared across nested restrictions.
     pub(super) source: Curve2,
+    /// Selected ascending interval in the native source chart.
     pub(super) range: CurveParameterRange2,
     /// Ascending source order, independent of traversal.
     pub(super) endpoints: [CurvePoint2; 2],
+    /// Traverse from the upper endpoint to the lower one when set.
     pub(super) reversed: bool,
+    /// Evidence of range containment and one-sided endpoint agreement.
     validation: PolicyClassificationCache<()>,
+    /// Reusable lowering of the selected interval to supported source spans.
     spans: PolicyEvaluationCache<Vec<CurveSourceSpan2>>,
 }
 
 impl PartialEq for CurveSourceRange2 {
+    /// Compare source, selected interval and traversal. Endpoint and span caches are derived.
     fn eq(&self, other: &Self) -> bool {
         self.source == other.source && self.range == other.range && self.reversed == other.reversed
     }
@@ -153,10 +159,12 @@ impl CurveSourceSpan2 {
     }
 }
 
+/// Attribute an invalid source or parameter to subdivision of the given family.
 fn subdivision_error(family: CurveFamily2, cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(CurveOperation2::Subdivision, family, cause)
 }
 
+/// Publish a decided value or preserve the reason that subdivision was blocked.
 fn decided<T>(value: Classification<T>, family: CurveFamily2) -> ExactCurveResult<T> {
     match value {
         Classification::Decided(value) => Ok(value),
@@ -168,6 +176,7 @@ fn decided<T>(value: Classification<T>, family: CurveFamily2) -> ExactCurveResul
     }
 }
 
+/// Order parameters by certified refinement and retain failures with their subdivision context.
 fn compare(
     first: &CurveParameter2,
     second: &CurveParameter2,
@@ -423,6 +432,7 @@ impl Curve2 {
         Ok(pieces)
     }
 
+    /// Return the stored traversal flag for a branch, restricted fragment or authored range.
     pub(crate) fn source_traversal_is_reversed(&self) -> bool {
         if let Some(branch) = self.polynomial_branch() {
             return branch.reversed;
@@ -436,6 +446,8 @@ impl Curve2 {
         )
     }
 
+    /// Split at a strict interior parameter and return both pieces in traversal order.
+    /// Direct native scalar cuts use the native splitter.
     pub(super) fn split_at_parameter(
         &self,
         parameter: CurveParameter2,
@@ -464,6 +476,8 @@ impl Curve2 {
         })
     }
 
+    /// Restrict a polynomial branch, native chart or retained fragment. Selected
+    /// fragment trims retain the inward one-sided endpoint evaluations.
     pub(super) fn subcurve_at_parameters(
         &self,
         start: CurveParameter2,
@@ -518,6 +532,7 @@ impl Curve2 {
             .map_err(|cause| subdivision_error(family, cause))
     }
 
+    /// Embed an exact scalar in the cusp-semicircle parameter type when cutting that support.
     fn subdivision_parameter(&self, parameter: CurveParameter2) -> CurveParameter2 {
         if matches!(
             self.retained_fragment(),
@@ -531,6 +546,7 @@ impl Curve2 {
         parameter
     }
 
+    /// Borrow the authored range record used for validation, lowering and public inspection.
     pub(super) fn source_range(&self) -> Option<&CurveSourceRange2> {
         match &self.data.carrier {
             CurveCarrier2::SourceRange(range) => Some(range),
@@ -540,6 +556,8 @@ impl Curve2 {
         }
     }
 
+    /// Require an ascending subinterval of the current chart. Share the native
+    /// root, preserve traversal and record the endpoint evaluations from inside the interval.
     pub(super) fn restrict_authored_source(
         &self,
         start: CurveParameter2,
@@ -589,6 +607,7 @@ impl Curve2 {
         }))
     }
 
+    /// Validate the authored range and flip traversal, reusing its ascending interval and endpoints.
     pub(super) fn reverse_source_range(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         let range = self.source_range().expect("source range");
         range.validate(policy)?;
@@ -606,6 +625,7 @@ impl Curve2 {
         }))
     }
 
+    /// Evaluate in the original chart after range validation. At a boundary, return the stored endpoint.
     pub(super) fn source_range_point_at(
         &self,
         parameter: &CurveParameter2,
@@ -661,6 +681,7 @@ impl Curve2 {
             .general_derivatives_at_side(parameter, max_order, side, policy)
     }
 
+    /// Apply a similarity to the authored source and rebuild its restriction with the original traversal.
     pub(super) fn transform_source_range(
         &self,
         transform: &Similarity2,
@@ -681,6 +702,7 @@ impl Curve2 {
         }
     }
 
+    /// Install the authored range as the authoritative carrier with fresh outer operation caches.
     fn from_source_range(range: CurveSourceRange2) -> Self {
         Self {
             data: Arc::new(CurveData2 {
@@ -694,6 +716,8 @@ impl Curve2 {
         }
     }
 
+    /// Borrow the lowered spans of an authored range under a compatible policy.
+    /// Other carriers yield no range view. Failures retain the requesting operation.
     pub(crate) fn restricted_source_spans(
         &self,
         policy: &CurveContext,
@@ -716,6 +740,8 @@ impl Curve2 {
 }
 
 impl CurveSourceRange2 {
+    /// Check strict ordering and source-domain containment, then replay both
+    /// one-sided endpoint witnesses unless compatible evidence is already cached.
     fn validate(&self, policy: &CurveContext) -> ExactCurveResult<()> {
         let family = self.source.family();
         let validation = resolve_cached_classification(&self.validation, policy, |attempt| {
@@ -756,6 +782,9 @@ impl CurveSourceRange2 {
         decided(validation, family).map(|_| ())
     }
 
+    /// Intersect the ascending restriction with each native span, carrying the original
+    /// chart and selected endpoints. Reverse the pieces and their traversal as required.
+    /// An empty span list blocks subdivision.
     fn lower_spans(&self, policy: &CurveContext) -> ExactCurveResult<Vec<CurveSourceSpan2>> {
         self.validate(policy)?;
         let family = self.source.family();

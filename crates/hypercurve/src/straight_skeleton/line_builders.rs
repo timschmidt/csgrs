@@ -596,14 +596,9 @@ pub(super) fn supports_are_opposed_and_coincident(
     time: &Real,
     policy: &CurveContext,
 ) -> Option<bool> {
-    let normal_x_sum = &first.normal_x + &second.normal_x;
-    let normal_y_sum = &first.normal_y + &second.normal_y;
-    let moved_constant_sum = &first.constant + &second.constant + &(time.clone() + time);
-    coincident_line_coefficients([
-        real_sign(&normal_x_sum, policy),
-        real_sign(&normal_y_sum, policy),
-        real_sign(&moved_constant_sum, policy),
-    ])
+    first
+        .line_equation()
+        .opposed_at(second.line_equation(), time, policy)
 }
 
 /// Split identified by original support indices so it can be relocated after another transition

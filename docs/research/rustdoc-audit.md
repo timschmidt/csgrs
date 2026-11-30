@@ -34194,6 +34194,71 @@ three in the unit-test support module. It omits the 56 test bodies, which
 were reviewed separately. The integration register remains at 112 of 115
 whole files.
 
+## Terminal ridges, generated circle lifetimes and authored restrictions (30 November 2026)
+
+On `8d621ac26` the mixed Hypercurve scheduler accepted a terminal ridge
+between lines still one unit apart. A radius-two semicircular cap with tangent
+sides returned `CircularRadiusCollapseRequired` at its actual collapse.
+A generated circle of radius `t - 1` in a live child cycle also lost a
+reflex split at time three. The split regression gives that child directly to
+the scheduler and passes the resulting event through child reconstruction.
+These cases exercise topology, explicit blockers and retained provenance
+(P6, P11, P15, P19).
+
+Reviewed `crates/hypercurve/src/straight_skeleton/ridge.rs` throughout,
+including the shared unit-normal equation, terminal node times and incidence,
+finite overlaps, branch hints and removal of consumed supports. The two-line
+child requires opposed supports coincident at the event time and both endpoints
+on that line. Undecided predicates retain their typed blockers. Endpoint
+trajectories may meet at a shrinking circle's center. Every circle disappearing
+at a proposed event time needs its own space-time witness. Interior splits
+require live supports and use the recorded outgoing sign of a splice circle.
+The public regressions in
+`crates/hypercurve/tests/straight_skeleton_circular_pairs.rs` check a strip
+with one or two semicircular ends, both traversals, the collapsed-point case
+and a finite ridge. The generated-circle split regression checks the contact at
+(3, 3) and the hit support's provenance in the graph and child cycles.
+
+Reviewed authored range validation, subdivision, native span lowering, reversal
+and the public source accessor in `crates/hypercurve/src/curve_subdivision.rs`.
+Documented native and retained carriers, endpoint reuse, promotion and policy
+caches in `crates/hypercurve/src/curve.rs`. Reviewed all of
+`crates/hypercurve/tests/parameter_charts.rs`, including the selected quintic
+root, zero-scale rejection, projective replay and reversed trim. The authored
+range witness now checks the forward source, both original parameter bounds,
+traversal and the typed failure of direct native span promotion.
+
+Reviewed the opening status and sections 1–6 of
+`crates/hypercurve/FUTURE_WORK.md`. The public authored range accessor already
+exists. The earlier selected-endpoint stitching blockers describe historical
+revisions of the transverse recut. Its later completion is recorded in the
+BRep support matrix and the named tensor-graph regression. The H15
+factorization establishes degree 164 for the selected scalar parameter. The
+three recorded modular factor-degree patterns have only 0 and 164 as common
+subset sums. Cartesian coordinate degrees and the timings of the historical
+experiments were not independently measured here. Local file links in this
+ledger of future work and `INTERVAL_REFACTOR_PROGRESS.md` resolved, including
+10 and 18 distinct heading destinations respectively.
+
+Warning-denied private library Rustdoc JSON attaches documentation to all
+399 authored items in the skeleton parent, 73 in the line builder, 11 in the
+ridge module and 40 in curve subdivision. The compiler also emits 103, 16, 1
+and 3 derived members respectively without individually attached prose. In
+`curve.rs`, 203 of 567 counted items have documentation. The remainder
+includes 260 declarations, 18 implementation members and 86 derived members.
+Test bodies and other target configurations require separate review.
+The integration register remains at 112 of 115 whole files. The indexed
+repository contains 4,586 files, including 2,996 Rust sources.
+
+Native all-feature and WASI Preview 1 no-default-feature runs each passed 63
+skeleton unit tests, 18 public skeleton tests, five parameter-chart tests and
+nine native-image tests. All 28 native subdivision unit tests passed. The seven
+skeleton benchmark groups each completed one iteration, a smoke check only.
+Warning-denied Clippy for the Hypercurve library and tests, workspace formatting
+and all ten scope tests passed. The private HTML build passed with warnings
+denied. Inspected rendered source-range, carrier, promotion, apex and ridge docs.
+The owner's full-matrix waiver applied.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

@@ -403,31 +403,59 @@ pub enum CurveGeometry2 {
     Nurbs(NurbsCurve2),
 }
 
+/// Immutable curve definition and reusable evidence shared by clones of the curve.
 #[derive(Debug)]
 struct CurveData2 {
+    /// Authoritative support, including its branch or restriction when needed.
     carrier: CurveCarrier2,
+    /// Parameter and image correspondence carried by native curves.
     lineage: Option<CurveParameterLineage2>,
+    /// Lazily constructed domain for carriers without a stored parameter range.
     parameter_domain: OnceLock<crate::CurveParameterRange2>,
+    /// Policy-qualified promotion to spans with their original parameter intervals.
     native_bezier_fragments: PolicyEvaluationCache<Vec<NativeBezierFragment2>>,
+    /// Rational evaluators in native span order for callers that need rational form.
     rational_evaluators: PolicyEvaluationCache<Vec<RationalBezier2>>,
+    /// Shared conservative enclosure for strict bounds queries.
     bounds: PolicyEvaluationCache<Aabb2>,
 }
 
+/// Definition used to evaluate and restrict a curve without losing its selected image.
 #[derive(Debug, PartialEq)]
 enum CurveCarrier2 {
-    Native(CurveGeometry2),
-    Restricted(Box<CurveRestrictedCarrier2>),
-    SourceRange(Box<CurveSourceRange2>),
-    Polynomial(Box<PolynomialCurveBranch2>),
+    /// Direct native line, arc, Bézier or spline geometry.
+    Native(
+        /// Native controls and their parameterization.
+        CurveGeometry2,
+    ),
+    /// A boundary fragment with its construction and trim evidence.
+    Restricted(
+        /// Shared fragment and its endpoint witnesses.
+        Box<CurveRestrictedCarrier2>,
+    ),
+    /// A finite interval in the original authored chart.
+    SourceRange(
+        /// Native source, parameter range, endpoints and traversal.
+        Box<CurveSourceRange2>,
+    ),
+    /// A selected polynomial branch with its chart and domain.
+    Polynomial(
+        /// Defining branch and its retained image data.
+        Box<PolynomialCurveBranch2>,
+    ),
 }
 
+/// Retain a generated fragment alongside lazily constructed endpoint references.
 #[derive(Debug)]
 struct CurveRestrictedCarrier2 {
+    /// Shared definition used for equality and subsequent operations.
     fragment: Arc<crate::BezierSplitFragment2>,
+    /// Start and end references for families without their own selected endpoint pair.
     endpoints: [OnceLock<CurvePoint2>; 2],
 }
 
 impl PartialEq for CurveRestrictedCarrier2 {
+    /// Compare the defining fragment by value when the two references do not share it.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.fragment, &other.fragment) || self.fragment == other.fragment
     }
@@ -857,6 +885,7 @@ impl Curve2 {
         self.endpoint(false)
     }
 
+    /// Select the endpoint in traversal order, reusing stored points or a shared fragment reference.
     fn endpoint(&self, start: bool) -> CurvePoint2 {
         if let Some(branch) = self.polynomial_branch() {
             return branch.endpoint(start);
@@ -897,6 +926,7 @@ impl Curve2 {
         }
     }
 
+    /// Borrow the fragment of a restricted carrier. Authored ranges keep a separate source witness.
     pub(crate) fn retained_fragment(&self) -> Option<&crate::BezierSplitFragment2> {
         match &self.data.carrier {
             CurveCarrier2::Native(_)
@@ -906,6 +936,10 @@ impl Curve2 {
         }
     }
 
+    /// Keep a polynomial branch or materialized subcurve in its native representation.
+    /// A midpoint quadratic with a proved line image may reuse that line when
+    /// the endpoint representations transfer and no parallel tangency evidence is lost.
+    /// Other fragments retain their selected support and range.
     pub(crate) fn from_retained_fragment(fragment: crate::BezierSplitFragment2) -> Self {
         if let crate::BezierSplitFragment2::Polynomial(branch) = fragment {
             return Self::from_polynomial_branch(*branch);
@@ -943,6 +977,7 @@ impl Curve2 {
         Self::from_shared_retained_fragment(Arc::new(fragment))
     }
 
+    /// Wrap a shared fragment with fresh endpoint and operation caches.
     pub(crate) fn from_shared_retained_fragment(
         fragment: Arc<crate::BezierSplitFragment2>,
     ) -> Self {
@@ -2314,9 +2349,11 @@ impl Curve2 {
 
     /// Returns retained exact native Bezier fragments for topology ingestion.
     ///
-    /// Promotion runs once per shared curve object. Circular-arc, polynomial
-    /// spline, and native NURBS spans preserve their source span index and
-    /// exact parameter interval.
+    /// A decided promotion is cached for reuse under compatible policies.
+    /// Arc and spline spans retain their source order and exact parameter
+    /// intervals. A carrier without directly stored native geometry can return
+    /// an unsupported native-topology error. For an authored restriction,
+    /// [`Self::source_restriction`] exposes the native source and its exact trim.
     #[inline(always)]
     pub fn native_bezier_fragments(&self) -> crate::ExactCurveResult<&[NativeBezierFragment2]> {
         self.native_bezier_fragments_with_policy(&crate::policy::principal_context())
@@ -3746,6 +3783,9 @@ fn rationalize_subcurve(
         .map_err(|cause| ExactCurveError::invalid(CurveOperation2::NativeTopology, family, cause))
 }
 
+/// Decompose directly stored geometry into exact native spans with source lineage.
+/// Lines use a degree-elevated quadratic. A restricted or implicit carrier has
+/// no direct decomposition here and returns an unsupported classification.
 fn promote_native_bezier_fragments(
     curve: &Curve2,
     policy: &CurveContext,

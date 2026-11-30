@@ -214,3 +214,100 @@ fn unequal_lens_retains_both_timed_hyperbolic_branches() {
         }
     }
 }
+
+/// A width-four strip disappears at time two. Each semicircular cap reaches
+/// its center and the flat end, when present, reaches y = 2. Equal endpoint
+/// positions give one four-edge contact instead of a positive-length ridge.
+#[test]
+fn shrinking_caps_finish_at_the_certified_terminal_ridge() {
+    let p = Point2::from_values;
+    let line = |a, b| Segment2::Line(LineSeg2::try_new(a, b).unwrap());
+    let cap =
+        |a, b, center| Segment2::Arc(CircularArc2::try_from_center(a, b, center, false).unwrap());
+    for (height, round_bottom) in [(3, false), (2, false), (3, true)] {
+        let edges = [
+            line(p(2, 0), p(2, height)),
+            cap(p(2, height), p(-2, height), p(0, height)),
+            line(p(-2, height), p(-2, 0)),
+            if round_bottom {
+                cap(p(-2, 0), p(2, 0), p(0, 0))
+            } else {
+                line(p(-2, 0), p(2, 0))
+            },
+        ];
+        for segments in [
+            edges.to_vec(),
+            edges.iter().rev().map(Segment2::reversed).collect(),
+        ] {
+            let contour = Contour2::try_new(segments).unwrap();
+            let evidence = contour.straight_skeleton().unwrap();
+            assert_eq!(evidence.blocker(), None);
+            assert_eq!(
+                provisional(|| contour.straight_skeleton())
+                    .certified()
+                    .unwrap()
+                    .unwrap(),
+                evidence
+            );
+            let graph = evidence.skeleton().unwrap();
+            assert_eq!(graph.maximum_time(), &Real::from(2));
+            assert_eq!(
+                (evidence.event_count(), evidence.simultaneous_event_count()),
+                (1, 1)
+            );
+            let bottom_y = if round_bottom { 0 } else { 2 };
+            let has_ridge = height != bottom_y;
+            assert_eq!(graph.arcs().len(), 4 + usize::from(has_ridge));
+            assert_eq!(graph.nodes().len(), 5 + usize::from(has_ridge));
+            for (index, segment) in contour.segments().iter().enumerate() {
+                let point = segment.start();
+                let trace = graph
+                    .arcs()
+                    .iter()
+                    .find(|arc| arc.start_node() == index)
+                    .unwrap();
+                assert_eq!(
+                    trace.kind(),
+                    &StraightSkeletonArcKind2::VertexBisector {
+                        left_source_edge: (index + 3) % 4,
+                        right_source_edge: index,
+                    }
+                );
+                assert_eq!(trace.geometry(), &StraightSkeletonArcGeometry2::LineSegment);
+                let terminal = &graph.nodes()[trace.end_node()];
+                assert_eq!(
+                    terminal.point(),
+                    &p(
+                        0,
+                        if point.y() == &Real::zero() {
+                            bottom_y
+                        } else {
+                            height
+                        }
+                    )
+                );
+                assert_eq!(terminal.time(), &Real::from(2));
+                let StraightSkeletonNodeKind2::EdgeEvent {
+                    collapsed_source_edges,
+                } = terminal.kind()
+                else {
+                    panic!("expected a source-edge collapse")
+                };
+                if !has_ridge {
+                    assert_eq!(collapsed_source_edges, &[0, 1, 2, 3]);
+                } else if segment.start().y() == segment.end().y() {
+                    assert_eq!(collapsed_source_edges, &[index]);
+                }
+            }
+            if has_ridge {
+                let ridge = graph
+                    .arcs()
+                    .iter()
+                    .find(|arc| arc.kind() == &StraightSkeletonArcKind2::TerminalRidge)
+                    .unwrap();
+                let ends = [ridge.start_node(), ridge.end_node()].map(|i| graph.nodes()[i].point());
+                assert!(ends.contains(&&p(0, bottom_y)) && ends.contains(&&p(0, height)));
+            }
+        }
+    }
+}

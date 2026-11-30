@@ -3575,3 +3575,272 @@ fn persistent_seam_tracks_the_start_and_excludes_other_carrier_points() {
         );
     }
 }
+
+/// A two-line child may end in a ridge only at simultaneous points of its
+/// opposed live supports. Exercise invalid records and unresolved predicates
+/// at the general scheduler's completion boundary.
+#[test]
+fn terminal_line_child_requires_live_ridge_incidence() {
+    let hidden = crate::test_support::terminally_unresolved_zero();
+    let time = r(2);
+    use StraightSkeletonBlocker2::{
+        InvalidSplitTopology, UncertainEventOrdering, UncertainWavefrontRelation,
+    };
+    for (nx, c, node_time, end_x, expected) in [
+        (-1, r(-4), time.clone(), r(2), None),
+        (-1, r(-5), time.clone(), r(2), Some(InvalidSplitTopology)),
+        (1, r(0), time.clone(), r(2), Some(InvalidSplitTopology)),
+        (-1, r(-4), r(1), r(2), Some(InvalidSplitTopology)),
+        (-1, r(-4), time.clone(), r(3), Some(InvalidSplitTopology)),
+        (
+            -1,
+            r(-4) + &hidden,
+            time.clone(),
+            r(2),
+            Some(UncertainWavefrontRelation),
+        ),
+        (
+            -1,
+            r(-4),
+            &time + &hidden,
+            r(2),
+            Some(UncertainEventOrdering),
+        ),
+        (
+            -1,
+            r(-4),
+            time.clone(),
+            r(2) + &hidden,
+            Some(UncertainWavefrontRelation),
+        ),
+    ] {
+        let mut records = [(1, r(0)), (nx, c)]
+            .into_iter()
+            .enumerate()
+            .map(
+                |(source_edge, (x, constant))| ShapePreservingSupportRecord2 {
+                    geometry: ShapePreservingSupport2::Line {
+                        normal_x: r(x),
+                        normal_y: r(0),
+                        constant,
+                    },
+                    provenance: StraightSkeletonSupportProvenance2::SourceEdge { source_edge },
+                },
+            )
+            .collect();
+        let mut nodes = [
+            (Point2::new(r(2), r(1)), time.clone()),
+            (Point2::new(end_x, r(4)), node_time),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (point, time))| StraightSkeletonNode2 {
+            point,
+            time,
+            kind: StraightSkeletonNodeKind2::EdgeEvent {
+                collapsed_source_edges: vec![2 + i],
+            },
+        })
+        .collect();
+        let cycle = ActiveShapePreservingCycle2 {
+            supports: vec![0, 1],
+            pair_start: BTreeMap::from([((0, 1), 0), ((1, 0), 1)]),
+            pair_branch: BTreeMap::new(),
+        };
+        let mut arcs = Vec::new();
+        let result = complete_shape_preserving_edge_cycles(
+            &mut nodes,
+            &mut arcs,
+            &mut records,
+            &mut vec![cycle],
+            &time,
+            RealSign::Positive,
+            &CurveContext::STRICT,
+        )
+        .unwrap();
+        if let Some(blocker) = expected {
+            assert_eq!(result.unwrap_err(), blocker);
+            assert!(arcs.is_empty());
+        } else {
+            assert_eq!(result.unwrap().maximum_time, time);
+            let [ridge] = arcs.as_slice() else {
+                panic!("expected one terminal ridge")
+            };
+            assert_eq!(ridge.kind(), &StraightSkeletonArcKind2::TerminalRidge);
+            assert_eq!((ridge.start_node(), ridge.end_node()), (0, 1));
+        }
+    }
+}
+
+/// In this live child the reflex corner (t,t) hits the lower semicircle centered
+/// at (3,5) at time three. Its radius is t − 1 following a splice at time one.
+#[test]
+fn split_candidates_use_the_generated_circles_birth_time() {
+    let p = Point2::from_values;
+    let positions = [
+        (-6, 2),
+        (2, 2),
+        (2, -4),
+        (10, -4),
+        (10, 10),
+        (4, 10),
+        (4, 5),
+        (2, 5),
+        (2, 10),
+        (-6, 10),
+    ];
+    let edges = positions
+        .iter()
+        .zip(positions.iter().cycle().skip(1))
+        .enumerate()
+        .map(|(i, (&(x, y), &(u, v)))| {
+            if i == 6 {
+                Segment2::Arc(
+                    CircularArc2::try_from_center(p(x, y), p(u, v), p(3, 5), true).unwrap(),
+                )
+            } else {
+                Segment2::Line(LineSeg2::try_new(p(x, y), p(u, v)).unwrap())
+            }
+        })
+        .collect();
+    let snapshot = Contour2::try_new(edges).unwrap();
+    let (mut records, mut nodes, mut active) =
+        initial_shape_preserving_state(&snapshot, RealSign::Positive);
+    let splice_node = nodes.len();
+    let provenance = StraightSkeletonSupportProvenance2::SpliceArc {
+        splice_node,
+        left_source_edge: 5,
+        right_source_edge: 7,
+    };
+    // The snapshot gives live geometry at time two. Restore the absolute
+    // intercepts before asking for events in (2, 3].
+    for record in &mut records {
+        match &mut record.geometry {
+            ShapePreservingSupport2::Line { constant, .. } => *constant = &*constant - r(2),
+            ShapePreservingSupport2::Circle { signed_radius, .. } => {
+                *signed_radius = &*signed_radius + r(2);
+                record.provenance = provenance.clone();
+            }
+        }
+    }
+    for right in 0..nodes.len() {
+        let left = (right + nodes.len() - 1) % nodes.len();
+        if right == 6 || left == 6 {
+            active.pair_start.insert((left, right), splice_node);
+        } else {
+            let intersections = support_pair_points_at_time(
+                &records[left].geometry,
+                &records[right].geometry,
+                RealSign::Positive,
+                &r(0),
+                &CurveContext::STRICT,
+            )
+            .unwrap()
+            .unwrap();
+            let [start] = intersections.as_slice() else {
+                panic!("one original line intersection")
+            };
+            nodes[right].point = start.clone();
+        }
+    }
+    nodes.push(StraightSkeletonNode2 {
+        point: p(3, 5),
+        time: r(1),
+        kind: StraightSkeletonNodeKind2::SpliceEvent {
+            source_vertex: 7,
+            left_source_edge: 5,
+            right_source_edge: 7,
+        },
+    });
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let splits = next_shape_preserving_cycle_split_before_or_at(
+            &active,
+            &records,
+            &nodes,
+            &r(2),
+            &r(3),
+            RealSign::Positive,
+            &policy,
+        )
+        .unwrap()
+        .unwrap();
+        let [split] = splits.as_slice() else {
+            panic!("expected one strict interior hit: {splits:?}")
+        };
+        assert_eq!(
+            (split.left_support, split.right_support, split.hit_support),
+            (0, 1, 6)
+        );
+        assert_eq!((&split.time, &split.point), (&r(3), &p(3, 3)));
+        let mut split_nodes = nodes.clone();
+        let (node, children) = materialize_recorded_shape_preserving_split_transition(
+            &mut split_nodes,
+            &mut Vec::new(),
+            &records,
+            &active,
+            split,
+            RealSign::Positive,
+            &policy,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            matches!(split_nodes[node].kind(), StraightSkeletonNodeKind2::SupportSplitEvent {hit, ..} if hit == &provenance)
+        );
+        assert!(children.iter().all(|child| child.supports.contains(&6)));
+    }
+}
+
+/// A simultaneous event discharges the apex obligation only for the circle
+/// whose two endpoints meet at its center. Preserve unresolved geometry and time.
+#[test]
+fn scheduled_cap_apex_requires_its_own_space_time_witness() {
+    use StraightSkeletonBlocker2::*;
+    let center = Point2::from_values(1, 4);
+    let time = r(2);
+    let hidden = crate::test_support::terminally_unresolved_zero();
+    let candidate = |index, point, time| EdgeEventCandidate2 {
+        active_index: index,
+        point,
+        time,
+    };
+    let check = |events: &[EdgeEventCandidate2], next: &Real| {
+        check_scheduled_circle_apex(
+            events,
+            1,
+            7,
+            &center,
+            &time,
+            RealSign::Positive,
+            &r(0),
+            next,
+            &CurveContext::STRICT,
+        )
+    };
+    let missing = Err(CircularRadiusCollapseRequired { source_edge: 7 });
+    assert_eq!(check(&[], &r(1)), Ok(()));
+    assert_eq!(check(&[], &r(3)), missing);
+    for event in [
+        candidate(0, center.clone(), time.clone()),
+        candidate(1, Point2::from_values(1, 3), time.clone()),
+        candidate(1, center.clone(), r(1)),
+    ] {
+        assert_eq!(check(&[event], &time), missing);
+    }
+    let uncertain = candidate(1, Point2::new(r(1) + &hidden, r(4)), time.clone());
+    assert_eq!(
+        check(std::slice::from_ref(&uncertain), &time),
+        Err(UncertainWavefrontRelation)
+    );
+    assert_eq!(
+        check(&[candidate(1, center.clone(), &time + &hidden)], &time),
+        Err(UncertainEventOrdering)
+    );
+    assert_eq!(
+        check(
+            &[uncertain, candidate(1, center.clone(), time.clone())],
+            &time
+        ),
+        Ok(())
+    );
+}

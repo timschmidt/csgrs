@@ -26,6 +26,9 @@ mod path;
 mod line_builders;
 use line_builders::*;
 
+mod ridge;
+use ridge::{add_terminal_ridge, trim_shape_preserving_coincident_line_overlaps};
+
 mod tangency;
 use tangency::{
     certify_terminal_circle_arcs, shape_preserving_pair_terminal_event,
@@ -455,7 +458,8 @@ pub enum StraightSkeletonBlocker2 {
     MissingFutureEvent,
     /// An event failed to advance beyond the current wavefront time.
     NonAdvancingEvent,
-    /// A circular support reached zero radius before the next local vanish event.
+    /// An original circle reaches zero radius before the next event, or its own
+    /// collapse at the center is missing from the simultaneous event group.
     CircularRadiusCollapseRequired {
         /// Index of the circular support reaching its collapse time.
         source_edge: usize,
@@ -845,7 +849,8 @@ pub enum StraightSkeletonArcKind2 {
         /// Provenance of both supports incident to the moving junction.
         Box<StraightSkeletonGeneratedBisector2>,
     ),
-    /// Segment joining simultaneous terminal contacts along a collapsed wavefront.
+    /// Segment swept out at a single time where opposing straight wavefront
+    /// edges coincide. Its endpoints are contacts at that same time.
     TerminalRidge,
 }
 
@@ -1498,10 +1503,10 @@ impl Contour2 {
     /// Predict exact local vanish and bubble candidates for circular edges.
     ///
     /// Each candidate is the future intersection of the three consecutive
-    /// right-cone supports around that edge. Bubble classification follows the
-    /// arc-polygon rule: the shrinking circular edge has two nonconvex
-    /// endpoints, but they are not both smooth. Global split and squeeze
-    /// validity is intentionally separate from this local queue.
+    /// moving line or circle supports around that edge. A bubble requires a
+    /// shrinking arc with positive remaining radius, two nonconvex endpoints
+    /// and at least one nonsmooth junction. Meeting at the center yields a
+    /// vanish candidate. Global contacts can precede a predicted local event.
     pub fn straight_skeleton_local_arc_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonLocalArcEvent2>> {
@@ -1592,7 +1597,8 @@ impl Contour2 {
             else {
                 unreachable!();
             };
-            let shrinking = match real_sign(&(&orientation_scalar * signed_radius), policy) {
+            let apex_time = &orientation_scalar * signed_radius;
+            let shrinking = match real_sign(&apex_time, policy) {
                 Some(RealSign::Positive) => true,
                 Some(RealSign::Negative | RealSign::Zero) => false,
                 None => {
@@ -1606,7 +1612,16 @@ impl Contour2 {
             let bubble = shrinking
                 && nonconvex[start_vertex]
                 && nonconvex[end_vertex]
-                && !(smooth[start_vertex] && smooth[end_vertex]);
+                && !(smooth[start_vertex] && smooth[end_vertex])
+                && match compare_reals(&time, &apex_time, policy) {
+                    Some(Ordering::Less) => true,
+                    Some(_) => false,
+                    None => {
+                        return Ok(Classification::Uncertain(
+                            crate::UncertaintyReason::RealSign,
+                        ));
+                    }
+                };
             events.push(StraightSkeletonLocalArcEvent2 {
                 source_edge,
                 time,
@@ -1972,13 +1987,16 @@ impl Contour2 {
                     continue;
                 }
                 let candidates = match tracked_vertex_target_events(
-                    &supports[left_source_edge],
-                    &supports[right_source_edge],
-                    &supports[hit_source_edge],
+                    [
+                        &support_records[left_source_edge],
+                        &support_records[right_source_edge],
+                        &support_records[hit_source_edge],
+                    ],
                     self.segments()[source_vertex].start(),
                     &Real::zero(),
                     orientation,
                     &Real::zero(),
+                    None,
                     policy,
                 )? {
                     Ok(candidates) => candidates,
@@ -2111,9 +2129,10 @@ impl Contour2 {
     /// and contacts between reflex vertices and nonincident edges. It processes
     /// supported simultaneous contacts together. Circular arcs use a separate
     /// shape-preserving construction. A two-arc lens or crescent can terminate
-    /// when both finite arcs vanish. A neck closure that leaves circular
-    /// components needs a further topology transition. Either builder can stop with a topology
-    /// or predicate blocker inside [`StraightSkeletonResult2`]. Inspect
+    /// when both finite arcs vanish. A semicircular cap can collapse at its
+    /// center while the two parallel sides meet along a terminal ridge.
+    /// A neck closure that leaves circular components needs a further topology
+    /// transition. Either builder can stop with a topology or predicate blocker inside [`StraightSkeletonResult2`]. Inspect
     /// [`StraightSkeletonResult2::skeleton`] for the completed graph.
     pub fn straight_skeleton(&self) -> crate::ExactCurveResult<StraightSkeletonResult2> {
         self.straight_skeleton_with_policy(&crate::policy::principal_context())
@@ -3240,11 +3259,16 @@ fn certified_single_bubble_reduction(
                 Err(blocker) => return Ok(Err(blocker)),
             };
             for (time, point) in candidates {
-                let live =
-                    match three_support_candidate_is_live(&triple, orientation, &time, policy)? {
-                        Ok(live) => live,
-                        Err(blocker) => return Ok(Err(blocker)),
-                    };
+                let live = match three_support_candidate_is_live(
+                    triple.iter().map(|support| (support, false)),
+                    orientation,
+                    &time,
+                    None,
+                    policy,
+                ) {
+                    Ok(live) => live,
+                    Err(blocker) => return Ok(Err(blocker)),
+                };
                 let branch_matches = match tracked_support_pair_branch_matches(
                     &supports[left],
                     &supports[right],
@@ -3471,38 +3495,31 @@ fn build_convex_shape_preserving_straight_skeleton(
                 }
             }
         }
-        for source_edge in active.iter().copied() {
-            let ShapePreservingSupport2::Circle { signed_radius, .. } = &supports[source_edge]
+        for (active_index, source_edge) in active.iter().copied().enumerate() {
+            let ShapePreservingSupport2::Circle {
+                signed_radius,
+                center,
+            } = &supports[source_edge]
             else {
                 continue;
             };
-            let orientation_scalar = match orientation {
-                RealSign::Positive => Real::one(),
-                RealSign::Negative => -Real::one(),
-                RealSign::Zero => unreachable!(),
-            };
-            let collapse_time = (signed_radius / orientation_scalar)?;
-            match (
-                compare_reals(&collapse_time, &current_time, policy),
-                compare_reals(&collapse_time, &minimum_time, policy),
+            if let Err(blocker) = check_scheduled_circle_apex(
+                &candidates,
+                active_index,
+                source_edge,
+                center,
+                signed_radius,
+                orientation,
+                &current_time,
+                &minimum_time,
+                policy,
             ) {
-                (Some(Ordering::Greater), Some(Ordering::Less | Ordering::Equal)) => {
-                    return Ok(Err((
-                        StraightSkeletonStage2::EventScheduling,
-                        StraightSkeletonBlocker2::CircularRadiusCollapseRequired { source_edge },
-                        event_count,
-                        simultaneous_event_count,
-                    )));
-                }
-                (Some(_), Some(_)) => {}
-                _ => {
-                    return Ok(Err((
-                        StraightSkeletonStage2::EventScheduling,
-                        StraightSkeletonBlocker2::UncertainEventOrdering,
-                        event_count,
-                        simultaneous_event_count,
-                    )));
-                }
+                return Ok(Err((
+                    StraightSkeletonStage2::EventScheduling,
+                    blocker,
+                    event_count,
+                    simultaneous_event_count,
+                )));
             }
         }
         let mut collapsing = Vec::new();
@@ -3589,18 +3606,31 @@ fn build_convex_shape_preserving_straight_skeleton(
         if next_active.len() == 2 {
             let first = next_active[0];
             let second = next_active[1];
-            if matches!(supports[first], ShapePreservingSupport2::Line { .. })
-                && matches!(supports[second], ShapePreservingSupport2::Line { .. })
+            if let Some(lines) = supports[first]
+                .line_equation()
+                .zip(supports[second].line_equation())
             {
-                let unique = event_nodes.iter().copied().collect::<BTreeSet<_>>();
-                if unique.len() == 2 {
-                    let mut nodes = unique.into_iter();
-                    add_arc(
-                        &mut arcs,
-                        nodes.next().unwrap(),
-                        nodes.next().unwrap(),
-                        StraightSkeletonArcKind2::TerminalRidge,
-                    );
+                let ridge = (|| {
+                    let mut endpoints = [0; 2];
+                    for (node, pair) in endpoints.iter_mut().zip([(first, second), (second, first)])
+                    {
+                        *node = propagated_pair_start_node(
+                            &active,
+                            pair,
+                            &old_pair_start,
+                            &event_node_by_support,
+                        )?;
+                    }
+                    endpoints.sort_unstable();
+                    add_terminal_ridge(&nodes, &mut arcs, endpoints, lines, &current_time, policy)
+                })();
+                if let Err(blocker) = ridge {
+                    return Ok(Err((
+                        StraightSkeletonStage2::EventScheduling,
+                        blocker,
+                        event_count,
+                        simultaneous_event_count,
+                    )));
                 }
                 active = next_active;
                 break;
@@ -4441,34 +4471,24 @@ fn recorded_three_support_candidate_is_live(
     supports: &[&ShapePreservingSupportRecord2],
     orientation: RealSign,
     time: &Real,
+    collapse_point: Option<&Point2>,
     policy: &CurveContext,
 ) -> Result<bool, StraightSkeletonBlocker2> {
-    let (orientation_scalar, generated_live_sign) = match orientation {
-        RealSign::Positive => (Real::one(), RealSign::Negative),
-        RealSign::Negative => (-Real::one(), RealSign::Positive),
-        RealSign::Zero => unreachable!(),
-    };
-    for support in supports {
-        let ShapePreservingSupport2::Circle { signed_radius, .. } = &support.geometry else {
-            continue;
-        };
-        let expected_sign = match &support.provenance {
-            StraightSkeletonSupportProvenance2::SourceEdge { .. } => {
-                real_sign(signed_radius, policy)
-                    .filter(|sign| *sign != RealSign::Zero)
-                    .ok_or(StraightSkeletonBlocker2::UncertainWavefrontRelation)?
-            }
-            StraightSkeletonSupportProvenance2::SpliceArc { .. }
-            | StraightSkeletonSupportProvenance2::SupportSpliceArc { .. } => generated_live_sign,
-        };
-        let moved_radius = signed_radius - &orientation_scalar * time;
-        match real_sign(&moved_radius, policy) {
-            Some(sign) if sign == expected_sign => {}
-            Some(_) => return Ok(false),
-            None => return Err(StraightSkeletonBlocker2::UncertainEventOrdering),
-        }
-    }
-    Ok(true)
+    three_support_candidate_is_live(
+        supports.iter().map(|record| {
+            (
+                &record.geometry,
+                !matches!(
+                    record.provenance,
+                    StraightSkeletonSupportProvenance2::SourceEdge { .. }
+                ),
+            )
+        }),
+        orientation,
+        time,
+        collapse_point,
+        policy,
+    )
 }
 
 /// Select the first future three-support intersection with live recorded circles and
@@ -4490,7 +4510,13 @@ fn tracked_recorded_three_support_event(
         Err(blocker) => return Ok(Err(blocker)),
     };
     for (time, point) in candidates {
-        match recorded_three_support_candidate_is_live(&supports, orientation, &time, policy) {
+        match recorded_three_support_candidate_is_live(
+            &supports,
+            orientation,
+            &time,
+            Some(&point),
+            policy,
+        ) {
             Ok(true) => {}
             Ok(false) => continue,
             Err(blocker) => return Ok(Err(blocker)),
@@ -4679,7 +4705,13 @@ fn shape_preserving_three_edge_terminal_candidates(
         Err(blocker) => return Ok(Err(blocker)),
     };
     for (time, point) in events {
-        match recorded_three_support_candidate_is_live(&records, orientation, &time, policy) {
+        match recorded_three_support_candidate_is_live(
+            &records,
+            orientation,
+            &time,
+            Some(&point),
+            policy,
+        ) {
             Ok(true) => {}
             Ok(false) => continue,
             Err(blocker) => return Ok(Err(blocker)),
@@ -4750,250 +4782,6 @@ fn recorded_support_event_node(
         event_nodes.push(index);
     }
     Ok(index)
-}
-
-/// Resolve adjacent coincident line portions after a collapse. Emit terminal ridges for the
-/// overlap and move surviving pair starts and branch hints to the transition nodes.
-#[allow(clippy::too_many_arguments)]
-fn trim_shape_preserving_coincident_line_overlaps(
-    nodes: &mut Vec<StraightSkeletonNode2>,
-    arcs: &mut Vec<StraightSkeletonArc2>,
-    support_records: &[ShapePreservingSupportRecord2],
-    active: &mut ActiveShapePreservingCycle2,
-    time: &Real,
-    orientation: RealSign,
-    policy: &CurveContext,
-) -> CurveResult<Result<Vec<(usize, usize)>, StraightSkeletonBlocker2>> {
-    let mut trimmed = Vec::new();
-    let mut event_nodes = Vec::new();
-    loop {
-        let count = active.supports.len();
-        if count < 3 {
-            break;
-        }
-        let mut overlap = None;
-        for right_position in 0..count {
-            let left_position = (right_position + count - 1) % count;
-            let left = active.supports[left_position];
-            let right = active.supports[right_position];
-            let (
-                ShapePreservingSupport2::Line {
-                    normal_x: left_x,
-                    normal_y: left_y,
-                    constant: left_constant,
-                },
-                ShapePreservingSupport2::Line {
-                    normal_x: right_x,
-                    normal_y: right_y,
-                    constant: right_constant,
-                },
-            ) = (
-                &support_records[left].geometry,
-                &support_records[right].geometry,
-            )
-            else {
-                continue;
-            };
-            let opposite_x = left_x + right_x;
-            let opposite_y = left_y + right_y;
-            let carrier = left_constant + right_constant + Real::from(2_i8) * time;
-            if is_zero(&opposite_x, policy) != Some(true)
-                || is_zero(&opposite_y, policy) != Some(true)
-                || is_zero(&carrier, policy) != Some(true)
-            {
-                continue;
-            }
-            let previous = active.supports[(left_position + count - 1) % count];
-            let next = active.supports[(right_position + 1) % count];
-            let Some(shared_node) = active.pair_start.get(&(left, right)).copied() else {
-                return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-            };
-            let Some(left_start) = active.pair_start.get(&(previous, left)).copied() else {
-                return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-            };
-            let Some(right_start) = active.pair_start.get(&(right, next)).copied() else {
-                return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
-            };
-            let left_other = match tracked_support_pair_point_at_time(
-                &support_records[previous].geometry,
-                &support_records[left].geometry,
-                &nodes[left_start].point,
-                &nodes[left_start].time,
-                time,
-                orientation,
-                active.pair_branch.get(&(previous, left)).copied(),
-                policy,
-            )? {
-                Ok(Some(point)) => point,
-                Ok(None) => continue,
-                Err(blocker) => return Ok(Err(blocker)),
-            };
-            let right_other = match tracked_support_pair_point_at_time(
-                &support_records[right].geometry,
-                &support_records[next].geometry,
-                &nodes[right_start].point,
-                &nodes[right_start].time,
-                time,
-                orientation,
-                active.pair_branch.get(&(right, next)).copied(),
-                policy,
-            )? {
-                Ok(Some(point)) => point,
-                Ok(None) => continue,
-                Err(blocker) => return Ok(Err(blocker)),
-            };
-            let (left_dx, left_dy) = left_other.delta_from(&nodes[shared_node].point);
-            let (right_dx, right_dy) = right_other.delta_from(&nodes[shared_node].point);
-            let direction = &left_dx * &right_dx + &left_dy * &right_dy;
-            match real_sign(&direction, policy) {
-                Some(RealSign::Positive) => {}
-                Some(RealSign::Negative | RealSign::Zero) => continue,
-                None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
-            }
-            let left_distance = &left_dx * &left_dx + &left_dy * &left_dy;
-            let right_distance = &right_dx * &right_dx + &right_dy * &right_dy;
-            let Some(order) = compare_reals(&left_distance, &right_distance, policy) else {
-                return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering));
-            };
-            overlap = Some((
-                previous,
-                left,
-                right,
-                next,
-                shared_node,
-                left_start,
-                right_start,
-                left_other,
-                right_other,
-                order,
-            ));
-            break;
-        }
-        let Some((
-            previous,
-            left,
-            right,
-            next,
-            shared_node,
-            left_start,
-            right_start,
-            left_other,
-            right_other,
-            order,
-        )) = overlap
-        else {
-            break;
-        };
-        let (point, removed_supports, retained_pair, branch_witness, removed_pairs) = match order {
-            Ordering::Greater => (
-                right_other,
-                vec![right],
-                (left, next),
-                Some(left_other),
-                vec![(left, right), (right, next)],
-            ),
-            Ordering::Less => (
-                left_other,
-                vec![left],
-                (previous, right),
-                Some(right_other),
-                vec![(previous, left), (left, right)],
-            ),
-            Ordering::Equal => (
-                left_other,
-                vec![left, right],
-                (previous, next),
-                None,
-                vec![(previous, left), (left, right), (right, next)],
-            ),
-        };
-        let mut transition_node = None;
-        for support in &removed_supports {
-            let node = match recorded_support_event_node(
-                nodes,
-                &mut event_nodes,
-                point.clone(),
-                time.clone(),
-                *support,
-                support_records,
-                policy,
-            ) {
-                Ok(node) => node,
-                Err(blocker) => return Ok(Err(blocker)),
-            };
-            transition_node = Some(node);
-            trimmed.push((*support, node));
-        }
-        let transition_node = transition_node.expect("overlap removes at least one support");
-        let arc_pair = match order {
-            Ordering::Greater => (right, next),
-            Ordering::Less => (previous, left),
-            Ordering::Equal => (previous, left),
-        };
-        if let Err(blocker) = add_recorded_shape_preserving_arc(
-            arcs,
-            nodes,
-            match order {
-                Ordering::Greater => right_start,
-                Ordering::Less | Ordering::Equal => left_start,
-            },
-            transition_node,
-            arc_pair,
-            support_records,
-            orientation,
-            policy,
-        )? {
-            return Ok(Err(blocker));
-        }
-        if order == Ordering::Equal
-            && let Err(blocker) = add_recorded_shape_preserving_arc(
-                arcs,
-                nodes,
-                right_start,
-                transition_node,
-                (right, next),
-                support_records,
-                orientation,
-                policy,
-            )?
-        {
-            return Ok(Err(blocker));
-        }
-        add_arc(
-            arcs,
-            shared_node,
-            transition_node,
-            StraightSkeletonArcKind2::TerminalRidge,
-        );
-        for pair in removed_pairs {
-            active.pair_start.remove(&pair);
-            active.pair_branch.remove(&pair);
-        }
-        active
-            .supports
-            .retain(|support| !removed_supports.contains(support));
-        if active.supports.len() >= 2 {
-            active.pair_start.insert(retained_pair, transition_node);
-            if let Some(witness) = branch_witness
-                && let Some(measure) = support_pair_branch_measure(
-                    &support_records[retained_pair.0].geometry,
-                    &support_records[retained_pair.1].geometry,
-                    &witness,
-                )
-            {
-                match real_sign(&measure, policy) {
-                    Some(sign @ (RealSign::Positive | RealSign::Negative)) => {
-                        active.pair_branch.insert(retained_pair, sign);
-                    }
-                    Some(RealSign::Zero) => {}
-                    None => {
-                        return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
-                    }
-                }
-            }
-        }
-    }
-    Ok(Ok(trimmed))
 }
 
 /// Record tied edge collapses, close their incident trajectories and propagate pair starts
@@ -5120,6 +4908,45 @@ fn apply_shape_preserving_edge_collapses(
     }))
 }
 
+/// Check the lifetime of one original circle against the proposed next event.
+/// Reaching zero radius at that time requires a collapse of this edge at its
+/// own center. A candidate on another edge cannot discharge that obligation.
+fn check_scheduled_circle_apex(
+    candidates: &[EdgeEventCandidate2],
+    active_index: usize,
+    source_edge: usize,
+    center: &Point2,
+    signed_radius: &Real,
+    orientation: RealSign,
+    current_time: &Real,
+    next_time: &Real,
+    policy: &CurveContext,
+) -> Result<(), StraightSkeletonBlocker2> {
+    let collapse_time = match orientation {
+        RealSign::Positive => signed_radius.clone(),
+        RealSign::Negative => -signed_radius,
+        RealSign::Zero => unreachable!(),
+    };
+    let required = StraightSkeletonBlocker2::CircularRadiusCollapseRequired { source_edge };
+    match (
+        compare_reals(&collapse_time, current_time, policy),
+        compare_reals(&collapse_time, next_time, policy),
+    ) {
+        (Some(Ordering::Greater), Some(Ordering::Less)) => Err(required),
+        (Some(Ordering::Greater), Some(Ordering::Equal)) => {
+            let candidates = candidates
+                .iter()
+                .filter(|candidate| candidate.active_index == active_index)
+                .map(|candidate| (active_index, &candidate.point, &candidate.time));
+            find_event_location(candidates, center, &collapse_time, policy)?
+                .map(|_| ())
+                .ok_or(required)
+        }
+        (Some(_), Some(_)) => Ok(()),
+        _ => Err(StraightSkeletonBlocker2::UncertainEventOrdering),
+    }
+}
+
 /// Collect the earliest group of tied edge candidates. A source circle reaching its apex
 /// before or at that time must have a corresponding collapse event.
 #[allow(clippy::too_many_arguments)]
@@ -5173,19 +5000,12 @@ fn next_shape_preserving_edge_collapses(
             None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
         }
     }
-    let orientation_scalar = match orientation {
-        RealSign::Positive => Real::one(),
-        RealSign::Negative => -Real::one(),
-        RealSign::Zero => unreachable!(),
-    };
     for (active_index, support) in active.supports.iter().copied().enumerate() {
         let record = &support_records[support];
-        if !matches!(
-            record.provenance,
-            StraightSkeletonSupportProvenance2::SourceEdge { .. }
-        ) {
+        let StraightSkeletonSupportProvenance2::SourceEdge { source_edge } = record.provenance
+        else {
             continue;
-        }
+        };
         let ShapePreservingSupport2::Circle {
             center,
             signed_radius,
@@ -5193,48 +5013,18 @@ fn next_shape_preserving_edge_collapses(
         else {
             continue;
         };
-        let collapse_time = (signed_radius / &orientation_scalar)?;
-        match (
-            compare_reals(&collapse_time, current_time, policy),
-            compare_reals(&collapse_time, &minimum_time, policy),
+        if let Err(blocker) = check_scheduled_circle_apex(
+            &candidates,
+            active_index,
+            source_edge,
+            center,
+            signed_radius,
+            orientation,
+            current_time,
+            &minimum_time,
+            policy,
         ) {
-            (Some(Ordering::Greater), Some(Ordering::Less)) => {
-                let source_edge = match record.provenance {
-                    StraightSkeletonSupportProvenance2::SourceEdge { source_edge } => source_edge,
-                    StraightSkeletonSupportProvenance2::SpliceArc { .. }
-                    | StraightSkeletonSupportProvenance2::SupportSpliceArc { .. } => {
-                        unreachable!()
-                    }
-                };
-                return Ok(Err(
-                    StraightSkeletonBlocker2::CircularRadiusCollapseRequired { source_edge },
-                ));
-            }
-            (Some(Ordering::Greater), Some(Ordering::Equal)) => {
-                let apex_is_scheduled = candidates.iter().any(|candidate| {
-                    candidate.active_index == active_index
-                        && compare_reals(&candidate.time, &collapse_time, policy)
-                            == Some(Ordering::Equal)
-                        && real_sign(&candidate.point.distance_squared(center), policy)
-                            == Some(RealSign::Zero)
-                });
-                if !apex_is_scheduled {
-                    let source_edge = match record.provenance {
-                        StraightSkeletonSupportProvenance2::SourceEdge { source_edge } => {
-                            source_edge
-                        }
-                        StraightSkeletonSupportProvenance2::SpliceArc { .. }
-                        | StraightSkeletonSupportProvenance2::SupportSpliceArc { .. } => {
-                            unreachable!()
-                        }
-                    };
-                    return Ok(Err(
-                        StraightSkeletonBlocker2::CircularRadiusCollapseRequired { source_edge },
-                    ));
-                }
-            }
-            (Some(_), Some(_)) => {}
-            _ => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
+            return Ok(Err(blocker));
         }
     }
     let mut collapsing = Vec::new();
@@ -5716,25 +5506,27 @@ fn complete_shape_preserving_edge_cycles(
             [first, second] => {
                 let first = *first;
                 let second = *second;
-                if matches!(
-                    support_records[first].geometry,
-                    ShapePreservingSupport2::Line { .. }
-                ) && matches!(
-                    support_records[second].geometry,
-                    ShapePreservingSupport2::Line { .. }
-                ) {
+                if let Some(lines) = support_records[first]
+                    .geometry
+                    .line_equation()
+                    .zip(support_records[second].geometry.line_equation())
+                {
                     let Some(first_start) = cycle.pair_start.get(&(first, second)).copied() else {
                         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
                     };
                     let Some(second_start) = cycle.pair_start.get(&(second, first)).copied() else {
                         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
                     };
-                    add_arc(
+                    if let Err(blocker) = add_terminal_ridge(
+                        nodes,
                         arcs,
-                        first_start,
-                        second_start,
-                        StraightSkeletonArcKind2::TerminalRidge,
-                    );
+                        [first_start, second_start],
+                        lines,
+                        &cycle_time,
+                        policy,
+                    ) {
+                        return Ok(Err(blocker));
+                    }
                 } else {
                     let terminal = match shape_preserving_pair_terminal_event(
                         first,
@@ -5911,7 +5703,13 @@ fn tracked_three_support_event(
         Err(blocker) => return Ok(Err(blocker)),
     };
     for (time, point) in candidates {
-        let live = match three_support_candidate_is_live(supports, orientation, &time, policy)? {
+        let live = match three_support_candidate_is_live(
+            supports.iter().map(|support| (support, false)),
+            orientation,
+            &time,
+            Some(&point),
+            policy,
+        ) {
             Ok(live) => live,
             Err(blocker) => return Ok(Err(blocker)),
         };
@@ -5951,37 +5749,54 @@ fn tracked_three_support_event(
     Ok(Ok(None))
 }
 
-/// Check whether moved circular radii still represent their original branches at the
-/// proposed intersection time.
-fn three_support_candidate_is_live(
-    supports: &[ShapePreservingSupport2],
+/// Check the signed radius of each circle at the proposed intersection. The flag
+/// identifies a generated circle that expands from its time intercept. A collapsing edge's two endpoint trajectories
+/// may finish at a zero-radius center. Interior contact queries require a live arc.
+fn three_support_candidate_is_live<'a>(
+    supports: impl IntoIterator<Item = (&'a ShapePreservingSupport2, bool)>,
     orientation: RealSign,
     time: &Real,
+    collapse_point: Option<&Point2>,
     policy: &CurveContext,
-) -> CurveResult<Result<bool, StraightSkeletonBlocker2>> {
-    let orientation = match orientation {
-        RealSign::Positive => Real::one(),
-        RealSign::Negative => -Real::one(),
+) -> Result<bool, StraightSkeletonBlocker2> {
+    let (orientation_scalar, outgoing_sign) = match orientation {
+        RealSign::Positive => (Real::one(), RealSign::Negative),
+        RealSign::Negative => (-Real::one(), RealSign::Positive),
         RealSign::Zero => unreachable!(),
     };
-    for support in supports {
-        let ShapePreservingSupport2::Circle { signed_radius, .. } = support else {
+    for (support, generated) in supports {
+        let ShapePreservingSupport2::Circle {
+            signed_radius,
+            center,
+        } = support
+        else {
             continue;
         };
-        let initial_sign = match real_sign(signed_radius, policy) {
-            Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-            Some(RealSign::Zero) | None => {
-                return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
-            }
+        let live_sign = if generated {
+            outgoing_sign
+        } else {
+            real_sign(signed_radius, policy)
+                .filter(|sign| *sign != RealSign::Zero)
+                .ok_or(StraightSkeletonBlocker2::UncertainWavefrontRelation)?
         };
-        let moved_radius = signed_radius - &orientation * time;
+        let moved_radius = signed_radius - &orientation_scalar * time;
         match real_sign(&moved_radius, policy) {
-            Some(sign @ (RealSign::Positive | RealSign::Negative)) if sign == initial_sign => {}
-            Some(_) => return Ok(Ok(false)),
-            None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
+            Some(sign @ (RealSign::Positive | RealSign::Negative)) if sign == live_sign => {}
+            Some(RealSign::Zero) => {
+                let Some(point) = collapse_point else {
+                    return Ok(false);
+                };
+                match crate::segment::points_equal(center, point, policy) {
+                    Some(true) => {}
+                    Some(false) => return Ok(false),
+                    None => return Err(StraightSkeletonBlocker2::UncertainWavefrontRelation),
+                }
+            }
+            Some(_) => return Ok(false),
+            None => return Err(StraightSkeletonBlocker2::UncertainEventOrdering),
         }
     }
-    Ok(Ok(true))
+    Ok(true)
 }
 
 /// Evaluate both endpoint trajectories from their recorded start nodes and branch hints.
@@ -6424,13 +6239,16 @@ fn next_shape_preserving_cycle_split_before_or_at(
             }
             let target = active.supports[target_position];
             let candidates = match tracked_vertex_target_events(
-                &support_records[left].geometry,
-                &support_records[right].geometry,
-                &support_records[target].geometry,
+                [
+                    &support_records[left],
+                    &support_records[right],
+                    &support_records[target],
+                ],
                 &nodes[start_node].point,
                 &nodes[start_node].time,
                 orientation,
                 current_time,
+                active.pair_branch.get(&(left, right)).copied(),
                 policy,
             )? {
                 Ok(candidates) => candidates,
@@ -6559,7 +6377,7 @@ fn next_shape_preserving_cycle_splice_before_or_at(
                 &point,
                 &time,
                 orientation,
-                None,
+                active.pair_branch.get(&(left, right)).copied(),
                 policy,
             )? {
                 Ok(true) => {}
@@ -6713,36 +6531,35 @@ fn next_shape_preserving_cycle_squeeze_before_or_at(
 /// Filter future common intersections of an incident pair and a target by circular lifetimes
 /// and the selected moving vertex branch.
 fn tracked_vertex_target_events(
-    left: &ShapePreservingSupport2,
-    right: &ShapePreservingSupport2,
-    target: &ShapePreservingSupport2,
+    records: [&ShapePreservingSupportRecord2; 3],
     start: &Point2,
     start_time: &Real,
     orientation: RealSign,
     current_time: &Real,
+    branch_hint: Option<RealSign>,
     policy: &CurveContext,
 ) -> CurveResult<Result<Vec<(Real, Point2)>, StraightSkeletonBlocker2>> {
-    let supports = vec![left.clone(), right.clone(), target.clone()];
+    let supports = records.map(|record| record.geometry.clone());
     let candidates = match three_support_events(&supports, orientation, current_time, policy)? {
         Ok(candidates) => candidates,
         Err(blocker) => return Ok(Err(blocker)),
     };
     let mut events = Vec::new();
     for (time, point) in candidates {
-        match three_support_candidate_is_live(&supports, orientation, &time, policy)? {
+        match recorded_three_support_candidate_is_live(&records, orientation, &time, None, policy) {
             Ok(true) => {}
             Ok(false) => continue,
             Err(blocker) => return Ok(Err(blocker)),
         }
         match tracked_support_pair_branch_matches(
-            left,
-            right,
+            &records[0].geometry,
+            &records[1].geometry,
             start,
             start_time,
             &point,
             &time,
             orientation,
-            None,
+            branch_hint,
             policy,
         )? {
             Ok(true) => events.push((time, point)),
