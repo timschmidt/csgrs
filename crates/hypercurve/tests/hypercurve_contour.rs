@@ -442,3 +442,45 @@ fn open_contour_cannot_publish_closed_topology() {
     check();
     hypercurve::provisional(check).certified().unwrap();
 }
+
+/// Reflect the upper unit half disk across its diameter. Its orientation and
+/// signed area reverse, and a second reflection restores the original bulge.
+#[test]
+fn reflected_bulge_keeps_directed_area_and_primitive_provenance() {
+    let source = Contour2::from_bulge_vertices(&[vertex(1, 0, 1), vertex(-1, 0, 0)]).unwrap();
+    let mirror =
+        hypercurve::Similarity2::try_from_real_affine(s(1), s(0), s(0), s(-1), s(0), s(0)).unwrap();
+    let half_pi = (Real::pi() / s(2)).unwrap();
+    let reflected = source.transform_similarity(&mirror).unwrap();
+    assert_eq!(reflected.signed_area().unwrap(), Some(-half_pi.clone()));
+    let direct = source.segments()[0].transform_similarity(&mirror).unwrap();
+    let Segment2::Arc(arc) = &direct else {
+        panic!("expected reflected arc");
+    };
+    assert_eq!(arc.bulge(), Some(&s(-1)));
+    assert_eq!(reflected.segments()[0], direct);
+    assert_eq!(reflected.transform_similarity(&mirror).unwrap(), source);
+    assert_eq!(source.signed_area().unwrap(), Some(half_pi));
+}
+
+/// A nonsingular transform preserves unequal junctions. An unchecked gap
+/// between the first and second edges cannot be snapped closed on admission.
+#[test]
+fn similarity_preserves_an_unchecked_internal_gap() {
+    let string = hypercurve::CurveString2::new_unchecked(vec![
+        Segment2::from_bulge(p(0, 0), p(2, 0), s(0)).unwrap(),
+        Segment2::from_bulge(p(3, 0), p(0, 2), s(0)).unwrap(),
+        Segment2::from_bulge(p(0, 2), p(0, 0), s(0)).unwrap(),
+    ]);
+    let map =
+        hypercurve::Similarity2::try_from_real_affine(s(2), s(0), s(0), s(2), s(3), s(4)).unwrap();
+    assert_eq!(
+        string.transform_similarity(&map),
+        Err(CurveError::DisconnectedCurveString)
+    );
+    let contour = Contour2::new_unchecked(string, FillRule::NonZero);
+    assert_eq!(
+        contour.transform_similarity(&map),
+        Err(CurveError::DisconnectedCurveString)
+    );
+}

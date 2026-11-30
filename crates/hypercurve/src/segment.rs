@@ -866,8 +866,9 @@ impl CircularArc2 {
         arc
     }
 
-    /// Apply the center constructor’s radius checks and retain the optional source bulge
-    /// supplied by the caller.
+    /// Apply the center constructor’s radius checks and attach the supplied
+    /// bulge. The caller must have established that its signed sweep belongs
+    /// to this chord and center. Transforms can transport that relation.
     pub(crate) fn try_from_center_with_bulge(
         start: Point2,
         end: Point2,

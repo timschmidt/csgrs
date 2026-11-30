@@ -12,7 +12,10 @@
 //! path also carries a bounded, versioned `data-hypercurve-path` extension so
 //! rational quadratics, arbitrary rational Beziers, polynomial B-splines,
 //! NURBS, periodicity, and non-decimal [`Real`] values round-trip exactly
-//! through Hypercurve. Retained authored-source restrictions and procedural
+//! through Hypercurve. Version 3 checks authored path junctions under strict
+//! predicates even inside a provisional caller. Each native arc carrying a
+//! bulge must replay the same center and direction before that bulge can
+//! supply signed area. Retained authored-source restrictions and procedural
 //! quadratic, cubic and rational Bezier parallels also preserve selected
 //! algebraic parameters, source charts and traversal. Parallel definitions retain
 //! their shared sources and signed distances; replay rechecks each finite range's

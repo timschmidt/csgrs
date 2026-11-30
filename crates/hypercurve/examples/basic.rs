@@ -1,9 +1,13 @@
+//! Construct an exact quadratic and a filled square from integer coordinates.
+
 use hypercurve::{
     BezierDegree, Contour2, CurveRegion2, LineSeg2, Point2, QuadraticBezier2, RegionPointLocation,
     Segment2,
 };
 use hyperreal::Real;
 
+/// Check the quadratic’s structural degree and classify the center of the square.
+/// Propagate any segment, contour, region admission or classification error.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let p = |x, y| Point2::new(Real::from(x), Real::from(y));
     let bezier = QuadraticBezier2::new(p(0, 0), p(1, 2), p(2, 0));

@@ -202,5 +202,21 @@ class ScopeInventory(unittest.TestCase):
         self.assertEqual(report["ledger_sha256"], hashlib.sha256(b"# Audit in progress\n").hexdigest())
 
 
+class IntegrationRegister(unittest.TestCase):
+    """Check claims about current files in the checked-in main integration register."""
+
+    def test_current_reviews_match_the_reviewed_bytes(self):
+        """A subsequent edit needs a reviewed digest or an explicit pending status."""
+        root = SCRIPT.parents[1]
+        register = root / "docs/research/rustdoc-integration-status.json"
+        for entry in json.loads(register.read_bytes())["files"]:
+            with self.subTest(path=entry["path"]):
+                if entry["review_status"] == "full-current-file-review-pending":
+                    continue
+                self.assertEqual(entry["review_status"], "current-authored-file-reviewed-and-checked")
+                observed = rustdoc_scope.file_content(root / entry["path"])
+                self.assertEqual(observed["sha256"], entry["reviewed_sha256"])
+
+
 if __name__ == "__main__":
     unittest.main()

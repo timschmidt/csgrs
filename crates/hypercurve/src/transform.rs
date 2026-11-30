@@ -1,12 +1,7 @@
-//! Exact-aware planar similarity transforms for native curve geometry.
-//!
-//! Similarities preserve lines and circles. This module accepts finite `f64`
-//! affine entries at the API boundary, certifies that the linear part is a
-//! nonsingular similarity, promotes coefficients to [`Real`],
-//! and applies the transform to native line/circular-arc objects without
-//! flattening. Keeping exact curve objects authoritative follows exact-computation discipline. The line/circle
-//! preservation property is the standard Euclidean similarity model described
-//! in standard geometric constructions.
+//! Planar similarities preserve lines and circles and scale all distances by
+//! one positive factor. Exact entries must already define a similarity. The
+//! finite adapter accepts an explicit tolerance and projects the accepted
+//! linear part before certifying the matrix used by geometric operations.
 
 use hyperreal::{Real, RealSign};
 
@@ -20,13 +15,21 @@ use crate::{
 /// A 2D affine transform whose linear part is a nonsingular similarity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Similarity2 {
+    /// Coefficient of x in the output x coordinate.
     a: Real,
+    /// Coefficient of y in the output x coordinate.
     b: Real,
+    /// Coefficient of x in the output y coordinate.
     d: Real,
+    /// Coefficient of y in the output y coordinate.
     e: Real,
+    /// Translation added to the output x coordinate.
     xoff: Real,
+    /// Translation added to the output y coordinate.
     yoff: Real,
+    /// Common positive column length used to transport distances.
     scale: Real,
+    /// Whether the certified determinant is negative.
     reverses_orientation: bool,
 }
 
@@ -85,11 +88,12 @@ impl Similarity2 {
     /// y' = d*x + e*y + yoff
     /// ```
     ///
-    /// The finite validation tolerance is only used to accept API-boundary
-    /// matrix entries as a similarity. Once accepted, the linear part is
-    /// projected onto the nearest orientation-preserving or
-    /// orientation-reversing similarity and all transformed geometry is built
-    /// from that certified hyperreal matrix.
+    /// Treat the finite entries and positive tolerance as exact binary
+    /// rationals for admission. The absolute determinant must exceed the
+    /// tolerance. The absolute column dot product and absolute difference
+    /// in squared column lengths must each be at most the tolerance.
+    /// Project onto the selected orientation component by taking binary64
+    /// midpoints, then certify that matrix with the exact constructor.
     pub fn try_from_f64_affine(
         a: f64,
         b: f64,
@@ -107,31 +111,39 @@ impl Similarity2 {
             return Err(CurveError::InvalidSimilarityTransform);
         }
 
-        let first_len_squared = a * a + d * d;
-        let second_len_squared = b * b + e * e;
-        let dot = a * b + d * e;
-        let determinant = a * e - b * d;
-
-        if determinant.abs() <= tolerance
-            || (first_len_squared - second_len_squared).abs() > tolerance
-            || dot.abs() > tolerance
-        {
-            return Err(CurveError::InvalidSimilarityTransform);
-        }
-
-        // Store an exact similarity, not merely the approximately similar
-        // matrix used at this finite API boundary.  The orthogonal projection
-        // onto the selected orientation component is the closest similarity
-        // linear part in Frobenius norm.  Reusing the exact constructor then
-        // certifies the invariant consumed by every native-geometry method.
-        let (a, b, d, e) = if determinant > 0.0 {
-            let u = (a + e) * 0.5;
-            let v = (d - b) * 0.5;
-            (u, -v, v, u)
+        // Matching signed columns prove orthogonality and equal lengths.
+        // One correctly rounded square strictly above a representable limit
+        // proves the exact sum of both squares exceeds that limit as well.
+        let canonical = (a == e && b == -d) || (a == -e && b == d);
+        let (a, b, d, e) = if canonical && (a * a > tolerance || d * d > tolerance) {
+            (a, b, d, e)
         } else {
-            let u = (a - e) * 0.5;
-            let v = (b + d) * 0.5;
-            (u, v, v, -u)
+            use hyperreal::Rational;
+            let [ax, bx, dx, ex, limit] = [a, b, d, e, tolerance]
+                .map(|value| Rational::try_from(value).expect("validated finite entry"));
+            let lower = -&limit;
+            let within_tolerance = |value: &Rational| lower <= *value && *value <= limit;
+            let determinant = Rational::signed_product_sum([true, false], [[&ax, &ex], [&bx, &dx]]);
+            let squared_length_difference = Rational::signed_product_sum(
+                [true, true, false, false],
+                [[&ax, &ax], [&dx, &dx], [&bx, &bx], [&ex, &ex]],
+            );
+            let dot = Rational::signed_product_sum([true, true], [[&ax, &bx], [&dx, &ex]]);
+            if within_tolerance(&determinant)
+                || !within_tolerance(&squared_length_difference)
+                || !within_tolerance(&dot)
+            {
+                return Err(CurveError::InvalidSimilarityTransform);
+            }
+            if determinant.is_positive() {
+                let u = a.midpoint(e);
+                let v = d.midpoint(-b);
+                (u, -v, v, u)
+            } else {
+                let u = a.midpoint(-e);
+                let v = b.midpoint(d);
+                (u, v, v, -u)
+            }
         };
         Self::try_from_real_affine(
             real_from_f64(a)?,
@@ -242,7 +254,8 @@ impl Similarity2 {
         }
     }
 
-    /// Transforms a point with hyperreal arithmetic.
+    /// Evaluate both affine rows. Rational coordinates and row entries use a
+    /// fused signed product sum. Other rows preserve their symbolic arithmetic.
     pub fn transform_point(&self, point: &Point2) -> Point2 {
         let point_is_exact =
             point.x().exact_rational_ref().is_some() && point.y().exact_rational_ref().is_some();
@@ -295,9 +308,29 @@ impl CircularArc2 {
     /// Applies a certified planar similarity transform.
     ///
     /// Similarities preserve circular arcs. Reflections reverse orientation, so
-    /// clockwise state is toggled exactly when the transform reverses
-    /// orientation.
+    /// the clockwise state and any signed bulge reverse together. Retained
+    /// conic data follows the same transform.
     pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
+        self.transform_between(
+            transform,
+            transform.transform_point(self.start()),
+            transform.transform_point(self.end()),
+        )
+    }
+
+    /// Transport the circular support and directed bulge with supplied transformed
+    /// endpoints. A string can share its already transformed and verified joins.
+    fn transform_between(
+        &self,
+        transform: &Similarity2,
+        start: Point2,
+        end: Point2,
+    ) -> CurveResult<Self> {
+        let reflected = transform.reverses_orientation();
+        let clockwise = self.is_clockwise() ^ reflected;
+        let bulge = self
+            .bulge()
+            .map(|value| if reflected { -value } else { value.clone() });
         if let Some(circle) = self.retained_circular_conic() {
             let circle = std::sync::Arc::new(circle.transform_similarity(transform)?);
             let constructor = if self.endpoints_on_stored_circle_are_certified() {
@@ -306,28 +339,31 @@ impl CircularArc2 {
                 Self::new_unchecked_with_radius
             };
             return Ok(constructor(
-                transform.transform_point(self.start()),
-                transform.transform_point(self.end()),
+                start,
+                end,
                 circle.center.clone(),
                 circle.radius_squared.clone(),
-                self.is_clockwise() ^ transform.reverses_orientation(),
-                None,
+                clockwise,
+                bulge,
             )
             .with_retained_circular_conic(Some(circle)));
         }
-        Self::try_from_center(
-            transform.transform_point(self.start()),
-            transform.transform_point(self.end()),
+        Self::try_from_center_with_bulge(
+            start,
+            end,
             transform.transform_point(self.center()),
-            self.is_clockwise() ^ transform.reverses_orientation(),
+            clockwise,
+            bulge,
         )
     }
 }
 
 impl CurveString2 {
-    /// Applies a certified planar similarity transform while preserving line/arc topology.
+    /// Verify the source junctions before sharing transformed endpoints.
+    /// Empty, disconnected or undecidable strings retain their diagnostics.
     pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         let source_start = self.start().ok_or(CurveError::EmptyCurveString)?;
+        crate::curve_string::validate_segment_connections(self.segments())?;
         let transformed_start = transform.transform_point(source_start);
         let mut transformed_segment_start = transformed_start.clone();
         let mut segments = Vec::with_capacity(self.segments().len());
@@ -345,14 +381,13 @@ impl CurveString2 {
                         |point| transform.transform_point(point),
                     )
                     .map(Segment2::Line)?,
-                Segment2::Arc(arc) => CircularArc2::try_from_center_with_bulge(
-                    transformed_segment_start,
-                    transformed_end.clone(),
-                    transform.transform_point(arc.center()),
-                    arc.is_clockwise() ^ transform.reverses_orientation(),
-                    arc.bulge().cloned(),
-                )
-                .map(Segment2::Arc)?,
+                Segment2::Arc(arc) => arc
+                    .transform_between(
+                        transform,
+                        transformed_segment_start,
+                        transformed_end.clone(),
+                    )
+                    .map(Segment2::Arc)?,
             };
             transformed_segment_start = transformed_end;
             segments.push(transformed);
@@ -390,9 +425,9 @@ impl CurveRegion2 {
     /// Applies a certified planar similarity to every retained exact carrier.
     ///
     /// This is the region-level counterpart to [`CurveString2::transform_similarity`].
-    /// It delegates to the general exact affine implementation while preserving
-    /// authoritative roles, fill rules, algebraic endpoint evidence, and any
-    /// regenerated native line/arc fast path.
+    /// Native line/arc regions with no algebraic fragments transform their
+    /// contours and re-enter region admission. Other carriers use their
+    /// retained affine definitions, preserving selected endpoints and roles.
     pub fn transform_similarity(&self, transform: &Similarity2) -> crate::ExactCurveResult<Self> {
         self.transform_similarity_with_policy(transform, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -409,6 +444,8 @@ impl CurveRegion2 {
         })
     }
 
+    /// Run one region transform attempt under the supplied policy, retaining
+    /// its consumed topology evidence when rebuilding a native result.
     fn transform_similarity_raw(
         &self,
         transform: &Similarity2,
@@ -445,6 +482,7 @@ impl CurveRegion2 {
     }
 }
 
+/// Import a finite binary64 coefficient as its exact scalar value.
 fn real_from_f64(value: f64) -> CurveResult<Real> {
     if !value.is_finite() {
         return Err(CurveError::InvalidSimilarityTransform);
@@ -454,10 +492,12 @@ fn real_from_f64(value: f64) -> CurveResult<Real> {
 
 #[cfg(test)]
 mod tests {
+    //! Check matrix admission, exact transport and the order of composition.
     use super::Similarity2;
     use crate::Point2;
     use hyperreal::Real;
 
+    /// Adding one to a translation of 2⁶⁰ must retain the unit displacement.
     #[test]
     fn exact_similarity_preserves_translation_beyond_f64_resolution() {
         let base = Real::from(1_i64 << 60);
@@ -476,6 +516,7 @@ mod tests {
         assert_eq!(transformed.x(), &(base + Real::one()));
     }
 
+    /// Independent axis scales of two and one violate the column-length condition.
     #[test]
     fn exact_similarity_rejects_anisotropic_scale() {
         assert!(
@@ -491,6 +532,7 @@ mod tests {
         );
     }
 
+    /// Compare rational and radical point images with the two defining affine rows.
     #[test]
     fn point_transform_fuses_exact_affine_sums_and_preserves_symbolic_expression() {
         let exact = Similarity2::try_from_real_affine(
@@ -526,6 +568,7 @@ mod tests {
         );
     }
 
+    /// Check exact similarity identities on the projected slightly perturbed matrix.
     #[test]
     fn finite_similarity_constructor_canonicalizes_the_accepted_linear_part() {
         let transform =
@@ -540,6 +583,81 @@ mod tests {
         );
     }
 
+    /// Overflowed binary64 squared lengths must still distinguish uniform scale
+    /// from anisotropy and shear. Both signs of the largest finite scale have
+    /// exact, representable projected coefficients.
+    #[test]
+    fn finite_similarity_checks_large_coefficients_before_projection() {
+        let m = f64::MAX;
+        let map = |a, b, d, e| Similarity2::try_from_f64_affine(a, b, d, e, 0.0, 0.0, 1.0e-9);
+        let large = 1.0e200;
+        let eps = f64::EPSILON;
+        // (1 + eps)² − 1 exceeds 2 eps by eps², lost by binary64 multiplication.
+        assert!(
+            Similarity2::try_from_f64_affine(1.0 + eps, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0 * eps)
+                .is_err()
+        );
+        assert!(matches!(
+            map(large, 0.0, 0.0, 2.0 * large),
+            Err(crate::CurveError::InvalidSimilarityTransform)
+        ));
+        assert!(matches!(
+            map(large, large, large, large),
+            Err(crate::CurveError::InvalidSimilarityTransform)
+        ));
+        for last in [m, -m] {
+            let transform = map(m, 0.0, 0.0, last).unwrap();
+            assert_eq!(transform.scale(), &Real::try_from(m).unwrap());
+            assert_eq!(transform.reverses_orientation(), last.is_sign_negative());
+            assert_eq!(
+                transform.transform_point(&Point2::from_values(0, 1)),
+                Point2::new(Real::zero(), Real::try_from(last).unwrap())
+            );
+        }
+    }
+
+    /// Use integer arithmetic as an independent oracle for all two-by-two
+    /// matrices with entries from −2 to 2. Include equality at each tolerance
+    /// boundary and check the orientation of every admitted projection.
+    #[test]
+    fn finite_similarity_tolerances_match_integer_gram_conditions() {
+        for a in -2_i32..=2 {
+            for b in -2_i32..=2 {
+                for d in -2_i32..=2 {
+                    for e in -2_i32..=2 {
+                        let det = a * e - b * d;
+                        let length_difference = a * a + d * d - b * b - e * e;
+                        let dot = a * b + d * e;
+                        for limit in [1, 2, 3] {
+                            let accepted = det.abs() > limit
+                                && length_difference.abs() <= limit
+                                && dot.abs() <= limit;
+                            let projected = Similarity2::try_from_f64_affine(
+                                a.into(),
+                                b.into(),
+                                d.into(),
+                                e.into(),
+                                0.0,
+                                0.0,
+                                limit.into(),
+                            );
+                            assert_eq!(
+                                projected.map(|map| map.reverses_orientation()),
+                                if accepted {
+                                    Ok(det < 0)
+                                } else {
+                                    Err(crate::CurveError::InvalidSimilarityTransform)
+                                },
+                                "matrix [{a}, {b}; {d}, {e}] at tolerance {limit}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Compose a scaled rotation and a reflection and check point, scale and orientation.
     #[test]
     fn exact_similarity_composition_matches_sequential_application() {
         let first = Similarity2::try_from_real_affine(

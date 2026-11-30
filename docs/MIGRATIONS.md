@@ -1,5 +1,29 @@
 # Migrations
 
+## Hypercurve signed bulges, finite similarities and exact SVG paths (2026-11-29)
+
+Reflections now reverse a circular arc’s retained bulge along with its
+clockwise flag. This corrects signed areas of reflected contours. Primitive
+and string transforms retain the same directed arc evidence. Transforming
+an unchecked string checks its source junctions before sharing endpoints.
+
+`Similarity2::try_from_f64_affine` tests the determinant, column dot
+product and difference of squared column lengths against the supplied
+absolute tolerance on the exact binary input values. This can change
+admission at a rounding boundary. Representable uniform scales through
+`f64::MAX` can be projected without overflowing an intermediate sum.
+Call `try_from_real_affine` to require that an authored matrix is itself
+a similarity.
+
+Version 3 SVG path import now requires strict proof of the joins between
+authored curves, including inside a provisional scope. Match
+`SvgError::Exact` to distinguish a disconnected path from an unresolved
+predicate. The native curve reader used by versions 3, 4 and 5 also
+preserves constructor failures and checks a stored bulge against the
+arc’s center and direction. An older record with contradictory arc data
+can now fail with `InvalidArcSweep`. Re-export from the original geometry
+after reapplying the corrected reflection.
+
 ## Hypercurve unchecked contour junctions (2026-11-29)
 
 Use `Contour2::try_new` to check adjacency and closure at construction.

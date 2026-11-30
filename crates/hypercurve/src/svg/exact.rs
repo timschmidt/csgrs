@@ -1,18 +1,28 @@
+//! Native SVG extension encoding and exact curve reconstruction. The graph format
+//! shares this scalar and curve codec with the original authored-path format.
+
+/// Inspect and replay native parallel-fidelity definitions shared with downstream interchange.
 mod native_fidelity;
 use super::{SvgError, SvgResult};
 use crate::{
-    CircularArc2, CubicBezier2, Curve2, CurveGeometry2, CurvePath2, LineSeg2, NurbsCurve2, Point2,
+    CircularArc2, CubicBezier2, Curve2, CurveContext, CurveError, CurveFamily2, CurveGeometry2,
+    CurveOperation2, CurvePath2, ExactCurveError, LineSeg2, NurbsCurve2, Point2,
     PolynomialSplineCurve2, QuadraticBezier2, RationalBezier2, RationalQuadraticBezier2, Real,
     SplinePeriodicity2,
 };
 pub use native_fidelity::NativeParallelFidelityShape2;
 use std::fmt::Write;
 
+/// Retain shared source selections and references for generated paths and compound regions.
 mod graph;
 
+/// Text discriminator for the authored single-path format.
 const PREFIX: &str = "3:";
+/// Binary header checked independently of the textual version.
 const MAGIC: &[u8; 4] = b"HCP3";
 
+/// Encode authored geometry directly. Dispatch restrictions, selected branches, parallels
+/// and fidelity-bearing curves to the definition graph that can represent their sources.
 pub(super) fn encode_path(
     path: &CurvePath2,
     max_bytes: usize,
@@ -48,6 +58,7 @@ pub(super) fn encode_path(
     Ok(encode_bytes(PREFIX, &writer.bytes))
 }
 
+/// Prefix the lowercase hexadecimal representation of the complete binary payload.
 fn encode_bytes(prefix: &str, bytes: &[u8]) -> String {
     let mut encoded = String::with_capacity(prefix.len() + bytes.len() * 2);
     encoded.push_str(prefix);
@@ -57,6 +68,7 @@ fn encode_bytes(prefix: &str, bytes: &[u8]) -> String {
     encoded
 }
 
+/// Encode all boundary paths in one compound graph so references can cross path roots.
 pub(super) fn encode_paths(
     paths: &[CurvePath2],
     max_bytes: usize,
@@ -65,6 +77,8 @@ pub(super) fn encode_paths(
     graph::encode_paths(paths, max_bytes, max_point_depth)
 }
 
+/// Read a compound graph or promote a decoded single path to a one-element collection.
+/// Forward the caller’s byte, dependency-depth and fidelity-verification limits.
 pub(super) fn decode_paths(
     encoded: &str,
     max_bytes: usize,
@@ -82,6 +96,8 @@ pub(super) fn decode_paths(
     decode_path(encoded, max_bytes, max_point_depth, max_verification_depth).map(|path| vec![path])
 }
 
+/// Read one authored or graph path. Require the authored header, complete consumption
+/// and strict endpoint connectivity before returning the reconstructed path.
 pub(super) fn decode_path(
     encoded: &str,
     max_bytes: usize,
@@ -112,9 +128,10 @@ pub(super) fn decode_path(
     if !reader.is_empty() {
         return Err(malformed("exact path extension has trailing bytes"));
     }
-    CurvePath2::try_new(curves).map_err(|error| SvgError::Geometry(error.to_string()))
+    CurvePath2::try_new_raw(curves, &CurveContext::STRICT).map_err(SvgError::Exact)
 }
 
+/// Decode pairs of hex digits within the binary byte limit. Reject odd lengths and invalid digits.
 fn decode_bytes(hex: &str, max_bytes: usize) -> SvgResult<Vec<u8>> {
     if !hex.len().is_multiple_of(2) {
         return Err(malformed("exact path extension has odd hexadecimal length"));
@@ -133,6 +150,7 @@ fn decode_bytes(hex: &str, max_bytes: usize) -> SvgResult<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Decode a single ASCII hexadecimal digit of either case, reporting malformed metadata.
 fn hex_digit(byte: u8) -> SvgResult<u8> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
@@ -144,22 +162,29 @@ fn hex_digit(byte: u8) -> SvgResult<u8> {
     }
 }
 
+/// Retain a syntax or record-layout diagnostic in the SVG error.
 fn malformed(detail: impl Into<String>) -> SvgError {
     SvgError::MalformedInput(detail.into())
 }
 
+/// Report that a size or collection check against the exact extension limit failed.
 fn extension_overflow() -> SvgError {
     SvgError::SizeOverflow {
         limit: "configured exact-extension byte count",
     }
 }
 
+/// Accumulate one binary extension. Writes can extend the buffer before reporting a size
+/// error. The caller discards an incomplete record on failure.
 struct ExactWriter {
+    /// Binary bytes emitted so far, before the hexadecimal expansion.
     bytes: Vec<u8>,
+    /// Maximum binary extension size used for length checks.
     max_bytes: usize,
 }
 
 impl ExactWriter {
+    /// Start an empty record stream with the supplied binary byte limit.
     fn new(max_bytes: usize) -> Self {
         Self {
             bytes: Vec::new(),
@@ -167,6 +192,7 @@ impl ExactWriter {
         }
     }
 
+    /// Compare the current encoded length with the configured limit.
     fn check_size(&self) -> SvgResult<()> {
         if self.bytes.len() > self.max_bytes {
             Err(extension_overflow())
@@ -175,24 +201,29 @@ impl ExactWriter {
         }
     }
 
+    /// Append a one-byte tag or flag and check the resulting length.
     fn write_u8(&mut self, value: u8) -> SvgResult<()> {
         self.bytes.push(value);
         self.check_size()
     }
 
+    /// Append a big-endian count or reference and check the resulting length.
     fn write_u32(&mut self, value: u32) -> SvgResult<()> {
         self.bytes.extend_from_slice(&value.to_be_bytes());
         self.check_size()
     }
 
+    /// Encode a host count as a wire u32, reporting overflow before narrowing.
     fn write_len(&mut self, value: usize) -> SvgResult<()> {
         self.write_u32(value.try_into().map_err(|_| extension_overflow())?)
     }
 
+    /// Emit zero for false and one for true.
     fn write_bool(&mut self, value: bool) -> SvgResult<()> {
         self.write_u8(u8::from(value))
     }
 
+    /// Length-prefix the exact Hyperreal scalar encoding and account for its bytes.
     fn write_real(&mut self, value: &Real) -> SvgResult<()> {
         let bytes = value.to_bytes();
         self.write_len(bytes.len())?;
@@ -200,11 +231,13 @@ impl ExactWriter {
         self.check_size()
     }
 
+    /// Write the x coordinate followed by the y coordinate with their scalar definitions.
     fn write_point(&mut self, point: &Point2) -> SvgResult<()> {
         self.write_real(point.x())?;
         self.write_real(point.y())
     }
 
+    /// Write the control count and each Bernstein (X, Y, W) triple, retaining zero weights.
     fn write_homogeneous_controls(
         &mut self,
         controls: &[crate::HomogeneousControl2],
@@ -218,6 +251,7 @@ impl ExactWriter {
         Ok(())
     }
 
+    /// Length-prefix the ordered affine control points.
     fn write_points(&mut self, points: &[Point2]) -> SvgResult<()> {
         self.write_len(points.len())?;
         for point in points {
@@ -226,6 +260,7 @@ impl ExactWriter {
         Ok(())
     }
 
+    /// Length-prefix the ordered scalar sequence, including knot multiplicities.
     fn write_reals(&mut self, values: &[Real]) -> SvgResult<()> {
         self.write_len(values.len())?;
         for value in values {
@@ -234,6 +269,7 @@ impl ExactWriter {
         Ok(())
     }
 
+    /// Write the periodic flag and the exact period when present.
     fn write_periodicity(&mut self, periodicity: &SplinePeriodicity2) -> SvgResult<()> {
         match periodicity {
             SplinePeriodicity2::NonPeriodic => self.write_bool(false),
@@ -244,6 +280,7 @@ impl ExactWriter {
         }
     }
 
+    /// Write the native family tag and its authoring data. Selected carriers need the graph encoder.
     fn write_curve(&mut self, curve: &Curve2) -> SvgResult<()> {
         match curve.geometry() {
             None => Err(SvgError::Geometry(
@@ -312,13 +349,19 @@ impl ExactWriter {
     }
 }
 
+/// Read a borrowed binary payload in order. The byte limit and minimum record widths
+/// constrain decoding separately from the work of replaying geometry.
 struct ExactReader<'a> {
+    /// Complete binary payload kept alive for slices returned by the reader.
     bytes: &'a [u8],
+    /// Index of the next unread byte.
     position: usize,
+    /// Maximum binary extension size used for length checks.
     max_bytes: usize,
 }
 
 impl<'a> ExactReader<'a> {
+    /// Start at byte zero of the supplied payload with the caller’s collection limit.
     fn new(bytes: &'a [u8], max_bytes: usize) -> Self {
         Self {
             bytes,
@@ -327,14 +370,17 @@ impl<'a> ExactReader<'a> {
         }
     }
 
+    /// Whether the cursor has consumed the entire payload.
     fn is_empty(&self) -> bool {
         self.position == self.bytes.len()
     }
 
+    /// Number of bytes still available after the cursor.
     fn remaining(&self) -> usize {
         self.bytes.len() - self.position
     }
 
+    /// Borrow the next count bytes, advancing only if the entire slice exists.
     fn take(&mut self, count: usize) -> SvgResult<&'a [u8]> {
         let end = self
             .position
@@ -346,10 +392,12 @@ impl<'a> ExactReader<'a> {
         Ok(output)
     }
 
+    /// Consume one byte or report truncation.
     fn read_u8(&mut self) -> SvgResult<u8> {
         Ok(self.take(1)?[0])
     }
 
+    /// Read a four-byte big-endian count or reference.
     fn read_u32(&mut self) -> SvgResult<u32> {
         let bytes: [u8; 4] = self
             .take(4)?
@@ -358,10 +406,12 @@ impl<'a> ExactReader<'a> {
         Ok(u32::from_be_bytes(bytes))
     }
 
+    /// Widen the unsigned wire count to the host indexing type.
     fn read_len(&mut self) -> SvgResult<usize> {
         Ok(self.read_u32()? as usize)
     }
 
+    /// Check the count against the byte limit and the remaining minimum encoded size.
     fn check_collection_len(&self, count: usize, minimum_bytes: usize) -> SvgResult<()> {
         if count > self.max_bytes || count.saturating_mul(minimum_bytes) > self.remaining() {
             Err(extension_overflow())
@@ -370,6 +420,7 @@ impl<'a> ExactReader<'a> {
         }
     }
 
+    /// Decode the two canonical flag values and reject any other byte.
     fn read_bool(&mut self) -> SvgResult<bool> {
         match self.read_u8()? {
             0 => Ok(false),
@@ -378,6 +429,8 @@ impl<'a> ExactReader<'a> {
         }
     }
 
+    /// Restore a length-prefixed Hyperreal. Undecided certificates and exhaustion retain
+    /// their scalar error. Invalid scalar encodings report malformed metadata.
     fn read_real(&mut self) -> SvgResult<Real> {
         let count = self.read_len()?;
         if count > self.max_bytes || count > self.remaining() {
@@ -391,10 +444,12 @@ impl<'a> ExactReader<'a> {
         })
     }
 
+    /// Restore x and y in wire order as exact coordinates.
     fn read_point(&mut self) -> SvgResult<Point2> {
         Ok(Point2::new(self.read_real()?, self.read_real()?))
     }
 
+    /// Read the declared number of (X, Y, W) triples without dividing by their weights.
     fn read_homogeneous_controls(&mut self) -> SvgResult<Vec<crate::HomogeneousControl2>> {
         let count = self.read_len()?;
         self.check_collection_len(count, 12)?;
@@ -409,18 +464,21 @@ impl<'a> ExactReader<'a> {
             .collect()
     }
 
+    /// Read the counted affine points after checking space for their scalar length prefixes.
     fn read_points(&mut self) -> SvgResult<Vec<Point2>> {
         let count = self.read_len()?;
         self.check_collection_len(count, 8)?;
         (0..count).map(|_| self.read_point()).collect()
     }
 
+    /// Read the counted scalars after checking space for their length prefixes.
     fn read_reals(&mut self) -> SvgResult<Vec<Real>> {
         let count = self.read_len()?;
         self.check_collection_len(count, 4)?;
         (0..count).map(|_| self.read_real()).collect()
     }
 
+    /// Read the optional period for validation by the owning spline constructor.
     fn read_periodicity(&mut self) -> SvgResult<SplinePeriodicity2> {
         Ok(if self.read_bool()? {
             SplinePeriodicity2::Periodic {
@@ -431,11 +489,13 @@ impl<'a> ExactReader<'a> {
         })
     }
 
+    /// Restore one tagged native support using its owning constructor. Preserve typed
+    /// construction failures and check any retained circular bulge before publishing it.
     fn read_curve(&mut self) -> SvgResult<Curve2> {
         let curve = match self.read_u8()? {
             0 => Curve2::from(
                 LineSeg2::try_new(self.read_point()?, self.read_point()?)
-                    .map_err(geometry_error)?,
+                    .map_err(|cause| native_error(CurveFamily2::Line, cause))?,
             ),
             1 => {
                 let start = self.read_point()?;
@@ -443,9 +503,12 @@ impl<'a> ExactReader<'a> {
                 let center = self.read_point()?;
                 let clockwise = self.read_bool()?;
                 let bulge = self.read_bool()?.then(|| self.read_real()).transpose()?;
+                if let Some(bulge) = &bulge {
+                    validate_arc_bulge(&start, &end, &center, clockwise, bulge)?;
+                }
                 Curve2::from(
                     CircularArc2::try_from_center_with_bulge(start, end, center, clockwise, bulge)
-                        .map_err(geometry_error)?,
+                        .map_err(|cause| native_error(CurveFamily2::CircularArc, cause))?,
                 )
             }
             2 => Curve2::from(QuadraticBezier2::new(
@@ -471,23 +534,24 @@ impl<'a> ExactReader<'a> {
                         weights[1].clone(),
                         weights[2].clone(),
                     )
-                    .map_err(geometry_error)?,
+                    .map_err(|cause| native_error(CurveFamily2::RationalQuadraticBezier, cause))?,
                 )
             }
             5 => {
                 let controls = self.read_homogeneous_controls()?;
-                let crate::Classification::Decided(curve) =
-                    RationalBezier2::from_homogeneous_controls_with_policy(
-                        controls,
-                        &crate::CurveContext::STRICT,
+                let curve = RationalBezier2::from_homogeneous_controls_with_policy(
+                    controls,
+                    &CurveContext::STRICT,
+                )
+                .map_err(|cause| native_error(CurveFamily2::RationalBezier, cause))?;
+                Curve2::from(
+                    ExactCurveError::decided_for(
+                        CurveOperation2::Construction,
+                        CurveFamily2::RationalBezier,
+                        curve,
                     )
-                    .map_err(geometry_error)?
-                else {
-                    return Err(malformed(
-                        "rational curve endpoints are not certified finite",
-                    ));
-                };
-                Curve2::from(curve)
+                    .map_err(SvgError::Exact)?,
+                )
             }
             6 => {
                 let degree = self.read_len()?;
@@ -501,7 +565,7 @@ impl<'a> ExactReader<'a> {
                         knots,
                         periodicity,
                     )
-                    .map_err(geometry_error)?,
+                    .map_err(SvgError::Exact)?,
                 )
             }
             7 => {
@@ -517,7 +581,7 @@ impl<'a> ExactReader<'a> {
                         periodicity,
                         &crate::CurveContext::STRICT,
                     )
-                    .map_err(geometry_error)?,
+                    .map_err(SvgError::Exact)?,
                 )
             }
             tag => {
@@ -530,6 +594,223 @@ impl<'a> ExactReader<'a> {
     }
 }
 
-fn geometry_error(error: impl std::fmt::Display) -> SvgError {
-    SvgError::Geometry(error.to_string())
+/// Attribute a rejected native constructor to the curve family in the archive.
+fn native_error(family: CurveFamily2, cause: CurveError) -> SvgError {
+    SvgError::Exact(ExactCurveError::invalid(
+        CurveOperation2::Construction,
+        family,
+        cause,
+    ))
+}
+
+/// A recorded bulge determines the center and traversal on its chord. Check
+/// both before restoring it as evidence for signed area. Keep the recorded
+/// scalar definitions on success so repeated interchange is deterministic.
+fn validate_arc_bulge(
+    start: &Point2,
+    end: &Point2,
+    center: &Point2,
+    clockwise: bool,
+    bulge: &Real,
+) -> SvgResult<()> {
+    let unknown = || {
+        SvgError::Exact(ExactCurveError::blocked(
+            CurveOperation2::Construction,
+            CurveFamily2::CircularArc,
+            crate::UncertaintyReason::RealSign,
+        ))
+    };
+    if crate::segment::points_equal(start, end, &CurveContext::STRICT).ok_or_else(unknown)? {
+        return Err(native_error(
+            CurveFamily2::CircularArc,
+            CurveError::ZeroLengthLine,
+        ));
+    }
+    let arc =
+        CircularArc2::from_bulge(start.clone(), end.clone(), bulge.clone()).map_err(|cause| {
+            if cause == CurveError::AmbiguousBulge
+                && crate::classify::real_sign(bulge, &CurveContext::STRICT).is_none()
+            {
+                unknown()
+            } else {
+                native_error(CurveFamily2::CircularArc, cause)
+            }
+        })?;
+    if arc.is_clockwise() != clockwise
+        || !crate::segment::points_equal(arc.center(), center, &CurveContext::STRICT)
+            .ok_or_else(unknown)?
+    {
+        return Err(native_error(
+            CurveFamily2::CircularArc,
+            CurveError::InvalidArcSweep,
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! Exercise the legacy authored-path format through public SVG import.
+    use super::*;
+    use crate::{
+        CurveCertainty, CurveError, ExactCurveError, PredicatePolicy, import_svg_document,
+    };
+
+    /// Encode two native quadratics in a version-three stroke. The second starts
+    /// at the given abscissa and the first ends at zero. Writing the individual
+    /// curves lets the importer make its own decision about the join.
+    fn two_quadratics(join: Real) -> String {
+        let mut writer = ExactWriter::new(1_048_576);
+        writer.bytes.extend_from_slice(MAGIC);
+        writer.write_len(2).unwrap();
+        for curve in [
+            QuadraticBezier2::new(
+                Point2::from_values(-2, 0),
+                Point2::from_values(-1, 1),
+                Point2::from_values(0, 0),
+            ),
+            QuadraticBezier2::new(
+                Point2::new(join, Real::zero()),
+                Point2::from_values(1, 1),
+                Point2::from_values(2, 0),
+            ),
+        ] {
+            writer.write_curve(&curve.into()).unwrap();
+        }
+        let exact = encode_bytes(PREFIX, &writer.bytes);
+        format!(
+            r#"<svg><path fill="none" stroke="black" data-hypercurve-path="{exact}" d="M-2 0 Q-1 1 0 0 Q1 1 2 0"/></svg>"#
+        )
+    }
+
+    /// A version-three stroke must prove each junction under either caller
+    /// policy. Preserve distinct outcomes for equality, inequality and an
+    /// unresolved exact identity without consuming an approximate terminal.
+    #[test]
+    fn legacy_stroke_replays_junctions_strictly_and_preserves_the_cause() {
+        let unresolved = two_quadratics(crate::test_support::terminally_unresolved_zero());
+        let disconnected = two_quadratics(Real::one());
+        let connected = two_quadratics(Real::zero());
+        for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+            let replay = crate::evaluate_under(policy, || import_svg_document(&unresolved));
+            assert!(
+                matches!(
+                    replay.as_unverified(),
+                    Err(SvgError::Exact(ExactCurveError::Blocked(_)))
+                ),
+                "unresolved join under {policy:?} completed or lost its typed blocker"
+            );
+            assert_eq!(replay.certainty(), CurveCertainty::Certified);
+            let separated = crate::evaluate_under(policy, || import_svg_document(&disconnected));
+            assert!(matches!(
+                separated.certified().unwrap(),
+                Err(SvgError::Exact(ExactCurveError::Invalid {
+                    cause: CurveError::DisconnectedCurvePath,
+                    ..
+                }))
+            ));
+            let valid = crate::evaluate_under(policy, || import_svg_document(&connected));
+            assert_eq!(
+                valid.certified().unwrap().unwrap().paths()[0]
+                    .curves()
+                    .len(),
+                2
+            );
+        }
+    }
+
+    /// Two endpoints and a bulge determine a directed circular arc. A record
+    /// that disagrees about its direction or center must not publish a different
+    /// sweep to consumers of the bulge, including signed area.
+    #[test]
+    fn native_arc_replay_checks_bulge_against_center_and_traversal() {
+        let start = Point2::from_values(1, 0);
+        let end = Point2::from_values(-1, 0);
+        for (bulge, clockwise, center_quarters, valid) in [
+            (1, false, 0, true),
+            (-1, true, 0, true),
+            (2, false, 3, true),
+            (-2, true, -3, true),
+            (1, true, 0, false),
+            (2, false, 0, false),
+        ] {
+            let mut writer = ExactWriter::new(1_048_576);
+            writer.bytes.extend_from_slice(MAGIC);
+            writer.write_len(1).unwrap();
+            writer.write_u8(1).unwrap();
+            writer.write_point(&start).unwrap();
+            writer.write_point(&end).unwrap();
+            writer
+                .write_point(&Point2::new(
+                    Real::zero(),
+                    (Real::from(center_quarters) / Real::from(4)).unwrap(),
+                ))
+                .unwrap();
+            writer.write_bool(clockwise).unwrap();
+            writer.write_bool(true).unwrap();
+            writer.write_real(&Real::from(bulge)).unwrap();
+            let encoded = encode_bytes(PREFIX, &writer.bytes);
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                let replay =
+                    crate::evaluate_under(policy, || decode_path(&encoded, 1_048_576, 256, 64))
+                        .certified()
+                        .unwrap();
+                if valid {
+                    let expected =
+                        CircularArc2::from_bulge(start.clone(), end.clone(), bulge.into()).unwrap();
+                    assert_eq!(replay.unwrap().curves(), &[Curve2::from(expected)]);
+                } else {
+                    assert!(
+                        matches!(
+                            replay,
+                            Err(SvgError::Exact(ExactCurveError::Invalid {
+                                cause: CurveError::InvalidArcSweep,
+                                ..
+                            }))
+                        ),
+                        "inconsistent bulge {bulge} and clockwise={clockwise}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Preserve the rational constructor's distinction between a zero endpoint
+    /// weight, an undecided sign and an invalid number of controls.
+    #[test]
+    fn native_rational_replay_preserves_endpoint_and_layout_diagnostics() {
+        use crate::{HomogeneousControl2, UncertaintyReason};
+
+        for (weight, expected) in [
+            (Real::zero(), UncertaintyReason::Boundary),
+            (
+                crate::test_support::terminally_unresolved_zero(),
+                UncertaintyReason::RealSign,
+            ),
+        ] {
+            let mut writer = ExactWriter::new(1_048_576);
+            writer.write_u8(5).unwrap();
+            writer
+                .write_homogeneous_controls(&[
+                    HomogeneousControl2::new(Real::one(), Real::zero(), weight),
+                    HomogeneousControl2::new(Real::one(), Real::one(), Real::one()),
+                ])
+                .unwrap();
+            let mut reader = ExactReader::new(&writer.bytes, writer.max_bytes);
+            assert!(
+                matches!(reader.read_curve(), Err(SvgError::Exact(ExactCurveError::Blocked(b)))
+                if b.family() == Some(CurveFamily2::RationalBezier) && b.reason() == expected)
+            );
+        }
+        let mut writer = ExactWriter::new(64);
+        writer.write_u8(5).unwrap();
+        writer.write_homogeneous_controls(&[]).unwrap();
+        assert!(matches!(
+            ExactReader::new(&writer.bytes, 64).read_curve(),
+            Err(SvgError::Exact(ExactCurveError::Invalid {
+                cause: CurveError::InvalidRationalBezier,
+                ..
+            }))
+        ));
+    }
 }

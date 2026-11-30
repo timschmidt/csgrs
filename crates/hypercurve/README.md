@@ -42,7 +42,7 @@ remains a typed failure. A borrowed `native_bounds` projection feeds the existin
 | `CurveNativeSegment2` | Proof of a complete oriented line/arc image, borrowing the original curve |
 | `CurveNativeImage2` | Complete native curve image, retaining its source and selected-root authority |
 | `CurveAnalyticParallel2` | Borrowed procedural parallel definition, including selected range and traversal |
-| `CurveString2`, `CurvePath2`, `Contour2` | Connected open strings, general paths, and closed line/arc contours |
+| `CurveString2`, `CurvePath2`, `Contour2` | Line/arc sequences, connected mixed-family paths, and line/arc contours with a fill rule |
 | `CurveRegion2` | Native mixed-family filled planar region |
 | `provisional`, `evaluate_under`, `Provisional<T>`, `CurvePreviewOptions`, `Classification<T>` | Explicitly qualified approximate evaluation, its certainty-carrying result, lossy preview adapter, and decided/uncertain result |
 | `evaluate_with_budget`, `evaluate_with_cancellable_budget`, `WorkBudget`, `BudgetOutcome<T>`, `BudgetExceeded`, `CancellationToken` | Shared operation work limits, admitted usage, typed resource exhaustion, and cooperative cancellation |
@@ -51,25 +51,23 @@ remains a typed failure. A borrowed `native_bounds` projection feeds the existin
 `CurveRegion2` is the sole public filled-region carrier. Native line/arc
 specializations remain private fast paths inside the unified kernel.
 
-`PolynomialCurveSet2::from_topology()` consumes a complete
-`hypersolve::bivariate_topology::BivariateCurveTopology`. Its `Curve2` branches
-retain the equation, projection slab, ordered fiber root and selected event
-endpoints. Evaluation, subdivision, reversal, conservative bounds and similarity
-transforms keep the original first-coordinate parameter chart and shared source.
-`CurvePointDefinition2::PolynomialFiber` replays the selected base and fiber
-together; untrusted singleton claims are checked. Isolated points remain separate
-from branches. This collection does not establish winding or a filled region.
-A branch in its polynomial's own plane intersects an authored line with rational
-endpoints, and the pieces either split returns, through `Curve2::intersect_curve`
-and `intersection_topology`, including tangencies. The line parameter replays the
-branch's fiber point, except on a horizontal line, where it is the abscissa's own
-root. A line contained in the zero set and other branch intersections report
-typed blockers.
-General derivatives, rational Bézier promotion, filled arrangements, and branch
-archive replay remain unsupported. Mixed affine forms can be signed in the local
-fiber; constructing their scalar parameter is restricted when both coefficients
-are nonzero and the base parameter is algebraic. Fiber subdivision/refinement
-limits and instrumented work budgets are not total-work or heap-byte bounds.
+A `PolynomialCurveSet2` describes the zero set of an admitted polynomial in
+a closed rectangle. `from_topology` takes the complete Hypersolve topology and
+a separate configuration for subsequent fiber evaluation. Each branch retains
+its source equation, projection slab, selected root and trim. A vertical
+component can use the exchanged chart, in which the branch parameter is the
+original y coordinate. Isolated points are available separately.
+
+Operations use those selections. Regular branches have derivatives in their
+source chart. Supported branch pairs can intersect or overlap, and closed
+chains can enter the shared region arrangement. For example, the two branches
+of `y² = x`, trimmed to `0 ≤ x ≤ 1/4` and closed with a vertical segment,
+survive exact SVG replay, membership queries and Boolean comparison. Admission
+requires proofs for the particular chart, incidences and winding. Singular
+differentials and promotion to a rational Bézier can remain blocked. Solver
+limits count particular subdivisions and refinements. The capability matrix
+records the operations exercised by each fixture.
+[Capability witnesses](qualification/README.md)
 
 `CurvePoint2::definition()` retains supported rational/parallel source images,
 correlated coordinate expressions, similarities and intersections of exact
@@ -141,12 +139,16 @@ segments, and classifies an interior point.
 
 <!-- quickstart:start -->
 ```rust
+//! Construct an exact quadratic and a filled square from integer coordinates.
+
 use hypercurve::{
     BezierDegree, Contour2, CurveRegion2, LineSeg2, Point2, QuadraticBezier2, RegionPointLocation,
     Segment2,
 };
 use hyperreal::Real;
 
+/// Check the quadratic’s structural degree and classify the center of the square.
+/// Propagate any segment, contour, region admission or classification error.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let p = |x, y| Point2::new(Real::from(x), Real::from(y));
     let bezier = QuadraticBezier2::new(p(0, 0), p(1, 2), p(2, 0));
@@ -193,7 +195,9 @@ Point2
                   Boolean / offset / project / triangulate
 ```
 
-A `Contour2` is a closed, connected line/arc boundary with a fill rule.
+`Contour2::try_new` checks the line/arc junctions, including the closing join.
+`new_unchecked` stores the supplied sequence and fill rule. Operations that
+require a closed boundary verify its junctions on use.
 `CurvePath2` generalizes connected paths to every supported curve family.
 `CurvePath2::simple_loop_orientation` proves clockwise/counterclockwise traversal
 from complete arrangement topology and winding without requiring an area
@@ -239,7 +243,11 @@ exact signatures.
   replace filled-region regularization.
 - `Similarity2::{try_from_real_affine, try_from_f64_affine, transform_point,
   scale, reverses_orientation}` validates exact translation, rotation, reflection,
-  and uniform scale transforms. Curve and region types expose
+  and uniform scale transforms. The finite adapter compares column lengths
+  squared, column orthogonality and determinant magnitude to its positive
+  tolerance on the exact binary inputs, then projects the accepted linear
+  part. Use the exact constructor for an authored matrix that must itself be a
+  similarity. Curve and region types expose
   `transform_similarity`; `CurveRegion2` also exposes `transform_affine`.
 
 ### Bézier curves
@@ -264,7 +272,7 @@ exact signatures.
   `BezierRootIsolationResult2` retain exact algebraic parameter information.
 - `Curve2::has_certified_injective_image` supplies a strict sufficient proof
   for complete images, including connected native spans with one common
-  monotone coordinate. A missing certificate does not imply self-intersection.
+  monotone coordinate. Failure to certify injectivity leaves the question open.
   [Qualification](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-15-spline-replay/README.md)
   covers its use in independent BREP replay and its explicit limits.
 - Bézier analysis includes cusp and inflection classification, monotone spans,
@@ -345,8 +353,9 @@ exact signatures.
   parameters are supported on authored spans, retained rational pieces and,
   to first order, analytic parallels: the source velocity scaled by the
   exact speed ratio `1 - d cross(v, a) / |v|^3`, whose sign (including the
-  exact zero at a parallel cusp) is decided in the selected field. Other
-  generated carriers and orders report an explicit unsupported blocker. Exact
+  exact zero at a parallel cusp) is decided in the selected field.
+  Selected circles in a represented unit frame also support chart derivatives.
+  The available orders depend on the carrier and its parameter evidence. Exact
   region trimming returns reusable `Curve2` pieces from authored and generated
   supports. The parameter-retaining form reports their oriented source
   locations as `CurveLocation2`, exact parameter ranges and boundary contacts.
@@ -374,7 +383,7 @@ exact signatures.
   certify incidence or membership. `restrict_source` preserves that chart for
   authored curves and generated retained supports, including reversed traversal.
   `CurveParameter2::compare` compares parameters in a shared support chart
-  without requiring scalar payloads and reports predicate certainty.
+  without requiring scalar payloads. It returns an ordering or a typed failure.
   Curve and open-path intersections consume retained rational-source cuts
   and exact chords directly, clipping contacts and overlaps to both active domains.
   Overlap boundaries retain their certified correspondence, including a shared
@@ -415,7 +424,7 @@ exact signatures.
   chamfer_vertex_by_setbacks, fillet_vertex, bounds, box_containment,
   classify_point, native_bezier_fragments}` is the sole connected-curve
   corner-edit authority and handles general connected curves. Chamfers
-  enumerate exact solutions from design setbacks. Fillets take `CurveFillet2`
+  enumerate exact solutions for Euclidean chord setbacks from the corner. Fillets take `CurveFillet2`
   with an exact radius and optional center or contact constraints. Contact
   parameters use the incident input curve's chart; contact points retain every
   matching source location. Both edits return finite `CurveCornerSolutions2`.
@@ -493,120 +502,28 @@ exact signatures.
   failures and unsupported topology return `MarchingSquaresError`. Use
   `evaluate_under` to retain certainty under an explicit policy. Primary buffers
   are checked; secondary allocations, total work and cancellation remain unbounded.
-- With `svg`, `SvgGeometry2::{from_svg, from_svg_with_options, to_svg,
-  to_svg_with_options}`, `parse_svg_path_data`, `import_svg_document`, and
-  `export_svg_document` provide SVG exchange. Native `L`, `A`, `Q`, and `C`
-  commands are used where possible; a versioned `data-hypercurve-path`
-  attribute preserves curve families and exact values for Hypercurve
-  path and filled-region round-trips. Version 3 remains readable and is still emitted for
-  authored paths. Version 4 retains authored-source restrictions and procedural
-  quadratic, cubic and rational Bezier parallels, including signed distance,
-  selected Bezier roots, projective parameter charts and traversal in a shared
-  definition graph per path. Import rechecks roots, charts, domains, parallel
-  regularity and connectivity under strict predicates; `SvgError::Exact` retains
-  failures from this replay. Parallel ranges keep their original source chart,
-  including finite ranges outside the authored unit interval. Cusp boundaries
-  must remain explicitly split.
-  Selected straight chords preserve their supporting line, validated monotone
-  coordinate chart and directed endpoint selections. Replayable endpoints include
-  exact coordinates, rational source images, rational expressions and native
-  parallel points at retained Bezier parameters. Shared curve-endpoint records
-  preserve their incidence relation. Import proves point definitions, support
-  incidence and chart order, including for unused records. Auxiliary chord
-  contacts and general joint-parameter charts remain open.
-  Parallel endpoint projection uses the requested refinement independently of
-  stronger cached predicate bounds, keeping repeated display output stable after
-  exact incidence queries.
-  The standard SVG `d` attribute is only a finite display projection.
-  Selected rational-curve points accept shared rational images and repeated
-  maps. Predicates pull queries into their original parameter field and retain
-  original denominator guards; independent coordinate projection is optional.
-  Checked definitions, similarities and native line replay consume these images.
-  Point dependencies also retain polynomial fibers, rational maps, exact
-  similarities and unique supporting-line intersections. Replay validates fiber
-  selectors and optional exact-root witnesses, original denominator guards and
-  line uniqueness. These points need no independently materialized scalar
-  coordinates. Chord displacements retain the actual selected source, normal or
-  tangent direction, signed distance, optional origin and exact translation;
-  paired endpoints share one replayed recipe.
-  `SvgOptions::max_point_definition_depth` defaults to 256 and
-  counts nested map, similarity, displacement and supporting-line point definitions; leaves
-  have depth zero. Endpoint and chord references carry their dependency depth.
-  Reached depth limits return `SvgError::SizeOverflow` before publishing a path;
-  callers may retry with a larger limit. This limit and extension bytes do not
-  bound total arithmetic, coefficient growth, retained memory or cancellation.
-  Chord-normal selected circles retain their center, directed frame chord,
-  signed nonzero radius, scalar or selected normal-contact parameters and finite
-  oriented range. Independently supplied incident points retain their own
-  definition and re-prove incidence and the selected half on replay. A transported
-  oblique chord direction is checked for unit length, parallelism and orientation;
-  a stored certification flag is insufficient. Construction-time tangent flags
-  are not serialized. The retained relations support fresh-process splitting,
-  reversal, algebraic similarities and the named region reconstruction witnesses.
-  Correlated point queries reuse the original rational-map and fiber fields for
-  oblique linear comparison and circle incidence. When a certified point's
-  displacement from a represented circle frame reduces to exact constants, the
-  existing half chart inverts those displacements without solving another
-  line-circle intersection. The degree-seven/five center witness continues
-  through exact point location, subdivision, reversal and replay. Nonconstant
-  incident points in a shared rational/algebraic field now retain the point as
-  their angular authority. A represented circle frame orders those points
-  without reconstructing an independent angular scalar. Exact cuts, reversal,
-  similarities and native replay preserve the shared field. Circle derivatives
-  in a represented unit frame reuse the rational chart evaluator. Represented
-  parameters and incident points in a shared polynomial-point field keep exact
-  derivative magnitude and all requested orders; restriction and reversal retain
-  the source parameter. Shared-field circle boundaries now enter `CurveRegion2`
-  through the existing line/minor-arc winding and arrangement. Named witnesses
-  cover angular trimming and path replay, holes, disconnected components,
-  winding cancellation, mixed circle/diameter loops and a round +1/4 then -1/4
-  offset chain. Generated line representatives preserve their common point field.
-  Circle/line endpoint contacts retain selected-half and transverse evidence.
-  One certified incident endpoint can also determine the second contact in the
-  same selected field. The original circle equation, selected half, finite chord
-  and crossing sign are checked separately; tangency retains one contact.
-  Generated chord comparisons reuse the shared-field determinant through
-  similarities, and retained line intersections keep their two-support identity
-  proof. The named radius-one disk erosion by two now produces canonical empty
-  geometry through the arrangement and continues through offset and Boolean
-  identities. Arbitrary independent fields, general circle/line roots, other
-  frame and point-image carriers, and general region admission still have
-  implementation gaps.
-  Transported unit directions are omitted only when reconstruction retains the
-  same serialized scalar definitions; value equality alone is insufficient for
-  deterministic display projection.
-  A circle frame adds one dependency level to the point-depth limit.
-  Filled regions use version 5 compound path roots over one shared definition
-  graph. Export regularizes the existing region, retains its exact boundaries,
-  and emits a single even-odd fill with a separate display projection. Import
-  checks every definition and closed path before reconstructing the region
-  through the existing arrangement; stored roles or success flags are unnecessary.
-  The named fresh-process annulus retains its joint selected center through
-  further round offsets and exact set identities. A rational quadratic that
-  retains its supporting circle replays it only after an exact check of the
-  circle identity, so replayed round joins keep supporting further offsets;
-  their tangent contacts are not serialized. Retained ranges of a native
-  Bezier source, such as an ellipse arc ending at an algebraic chamfer contact,
-  replay in their source chart. Metadata is independent of
-  display tolerance. Reached byte/depth limits permit larger retries. A zero-root
-  compound imports and exports as canonical empty. Entirely empty documents
-  export with that exact graph and a unit display viewport that adds no
-  geometry. Other generated supports and arbitrary
-  implicit-region closure remain open. Sharing covers the compound graph, not
-  unrelated SVG elements or scalar expression DAGs. Byte and segment limits do
-  not bound all scalar decoding, arithmetic, expression growth, memory or
-  cancellation.
-
-Admitted finite-fiber polynomial graph branches also support finite display
-projection and exact SVG replay. Projection encloses each whole connected
-subarc, transports that enclosure through its original maps, and certifies the
-requested error against the emitted binary64 chords. Selected trims, cusp
-endpoints and reversal retain their exact source. `FiniteProjectionOptions`
-sets polynomial subdivision depth and total attempted boxes per path; these
-limits and the shared solver budget do not bound all arithmetic or memory.
-SVG replay reconstructs topology from the original equation and domain, then
-checks branch indices, trims and maps. The named generated-chamfer workflow
-replays in a fresh process; arbitrary implicit-operation closure remains open.
+- With `svg`, use `import_svg_document` and `export_svg_document` for a
+  document, or `parse_svg_path_data` for standard path commands. The standard
+  `d` attribute contains the finite display geometry. Hypercurve reads its
+  own `data-hypercurve-path` attribute to recover supported exact sources.
+  Version 3 stores authored paths. Version 4 uses a shared definition graph
+  for generated and restricted paths. Version 5 stores a compound region's
+  boundary roots, including an empty root list for the empty region.
+- The exact extension can retain source parameters, their original denominator
+  guards, selected points and branch traversal. Replay reconstructs admitted
+  polynomial topology from its equation and domain, then checks the selected
+  arc, trims and maps. Filled paths must prove closure and re-enter the region
+  arrangement. For a qualified parallel approximation, replay also verifies
+  the recorded geometric bound. Supported records and remaining gaps are
+  described in the [SVG implementation notes](src/svg.rs).
+- `SvgOptions` limits extension bytes, point-definition depth and the depth
+  of parallel-fidelity verification. Point-definition depth defaults to 256
+  and verification depth to 64. These limits do not bound every arithmetic
+  operation or allocation. The display projection has its own chord error
+  and segment limits. For polynomial branches,
+  `FiniteProjectionOptions` also limits subdivision depth and attempted boxes
+  per path. Reversal and finite display retain the selected source for exact
+  operations on the original curve.
 
 ## Precision, guarantees, and boundaries
 
@@ -615,13 +532,17 @@ including semantic, representational, evidentiary, and computational closure.
 
 Hypercurve separates exact values from decisions about them:
 
-- Coordinates are `Real` values, not an implicit `f64` tolerance model.
-- Checked constructors reject malformed or structurally invalid input.
-- Every public operation is exact: it takes no policy argument and returns
-  `ExactCurveResult<T>`. A decision that exact predicates cannot settle
-  is reported as an `ExactCurveError::Blocked` with its operation and reason,
-  never guessed. Optional results are `Option`s: the empty region has no
-  bounds, and a region without a line/arc boundary has no native view.
+- Authored coordinates use `Real`. Generated points can instead retain a
+  selected root or a joint construction, including when independent scalar
+  coordinates are unavailable.
+- Checked constructors such as `LineSeg2::try_new` return `CurveResult<T>`
+  and diagnose input errors such as coincident line endpoints. Infallible
+  constructors such as `QuadraticBezier2::new` store the supplied controls.
+- Principal topology queries run under strict predicates by default and
+  return `ExactCurveResult<T>`. Inspect `ExactCurveError::Invalid` for a
+  violated invariant and `ExactCurveError::Blocked` for the reason an
+  operation could not complete. Optional results have their own meaning.
+  For example, a successfully constructed empty region has no bounding box.
 - `hypercurve::provisional(|| ...)` evaluates those operations under the
   `APPROXIMATE_512` policy, which may consume Hyperlimit's terminal 512-bit
   interpretation. Its `Provisional<T>` result yields the value through
@@ -629,8 +550,8 @@ Hypercurve separates exact values from decisions about them:
   through the explicitly unverified accessors.
 - `hypercurve::evaluate_under(policy, || ...)` takes a Hyperlimit
   `PredicatePolicy` for callers whose policy is configuration: `STRICT`
-  evaluates exactly (certified), and `APPROXIMATE_512` behaves as
-  `provisional`. It suspends enclosing display-preview tolerances and restores
+  selects strict predicates, and `APPROXIMATE_512` permits the terminal.
+  A nested provisional decision can qualify the outer receipt. It suspends enclosing display-preview tolerances and restores
   them afterward; explicit topology policy does not inherit a preview scope.
 - `hypercurve::evaluate_with_budget(policy, budget, || ...)` adds an explicit
   `WorkBudget { refinements, promotions }`. Nested synchronous calls share
@@ -666,21 +587,23 @@ uncertainty as empty geometry.
 
 ## Feature flags
 
-| Feature | Default | Purpose |
+| Feature | In Cargo’s `default` list | Purpose |
 | --- | --- | --- |
-| `dispatch-trace` | no | Hyperreal/Hyperlimit dispatch instrumentation |
+| `interval-ranges` | no | Prepared dyadic coordinate and tangent enclosures for rational Bézier spans |
+| `dispatch-trace` | no | Hyperreal, Hyperlimit and Hypersolve dispatch instrumentation |
 | `triangulation` | no | Exact linear and finite-region triangulation through Hypertri |
 | `svg` | no | SVG import/export and exact round-trip extension |
 | `hershey` | no | Compiled Hershey stroke fonts and native curve-string text |
 | `comparative-benchmarks` | no | Third-party benchmark adapters only |
 
-Common configurations:
+From the repository root, check the library or run the arrangement example.
 
 ```sh
-cargo check
-cargo test --all-features
-cargo run --example arrangement
-cargo check --features svg
+cargo check -p hypercurve
+cargo test -p hypercurve --all-features
+cargo run -p hypercurve --example arrangement
+cargo run -p hypercurve --features interval-ranges --example interval_ranges
+cargo check -p hypercurve --features svg
 ```
 
 The browser demo is deployed at <https://timschmidt.github.io/csgrs/hypercurve/>.
@@ -699,8 +622,8 @@ corpora run in the normal suite. Longer selected-fiber and source-cusp stroke
 corpora can also be run explicitly:
 
 ```sh
-cargo test --release --locked --all-features --lib selected_fiber_genuinely_analytic_contacts_complete_region_booleans -- --ignored
-cargo test --release --locked --all-features --test hypercurve_curve_region_stroke -- --ignored
+cargo test -p hypercurve --release --locked --all-features --lib selected_fiber_genuinely_analytic_contacts_complete_region_booleans -- --ignored
+cargo test -p hypercurve --release --locked --all-features --test hypercurve_curve_region_stroke -- --ignored
 ```
 
 Detailed benchmark definitions and interpretation live in
@@ -807,4 +730,4 @@ Licensed under the [MIT License](LICENSE) or the
 Bug reports should include the smallest exact input, selected features, policy,
 operation, and returned blocker or uncertainty evidence. Before proposing a
 change, run `cargo fmt --all -- --check`, the relevant focused test, and
-`cargo test --all-features`.
+`cargo test -p hypercurve --all-features`.

@@ -7,10 +7,15 @@ use hypersolve::bivariate_topology::{
     BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
 };
 
+/// Record tag for the equation, closed rectangle and solver configurations.
 pub(super) const POLYNOMIAL_SOURCE: u8 = 29;
+/// Record tag for a selected graph arc, its trim, traversal and composed maps.
 pub(super) const POLYNOMIAL_BRANCH: u8 = 30;
 
 impl GraphWriter {
+    /// Write a chart source once per shared topology allocation. Retaining a branch
+    /// keeps that key alive until the writer drops. Report encoding or size errors
+    /// before adding the source to the lookup table.
     fn polynomial_source(&mut self, branch: &PolynomialCurveBranch2) -> SvgResult<u32> {
         let topology = branch.topology();
         let key = std::ptr::from_ref(topology);
@@ -45,6 +50,9 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Write references to the source and both parameter selections, then the slab,
+    /// ordered root, traversal, rational maps and optional final similarity. The
+    /// branch inherits the greater point-dependency depth of its two trims.
     pub(super) fn polynomial_branch(&mut self, branch: &PolynomialCurveBranch2) -> SvgResult<u32> {
         let source = self.polynomial_source(branch)?;
         let start = self.scalar_parameter(branch.parameter_range().start())?;
@@ -75,6 +83,9 @@ impl GraphWriter {
     }
 }
 
+/// Recompute topology from the recorded equation and rectangle with the recorded
+/// construction limits. Import the result with its separate fiber evaluation
+/// limits. Solver and native admission failures retain their typed causes.
 fn read_source(reader: &mut ExactReader<'_>) -> SvgResult<PolynomialCurveSet2> {
     let equation = points::read_polynomial(reader)?;
     let domain = BivariateCurveDomain {
@@ -100,6 +111,10 @@ fn read_source(reader: &mut ExactReader<'_>) -> SvgResult<PolynomialCurveSet2> {
     PolynomialCurveSet2::from_topology(topology, evaluation).map_err(SvgError::Exact)
 }
 
+/// Decode either polynomial tag selected by the graph reader. A branch must name
+/// an earlier source, an arc in that source chart and two earlier scalar-parameter
+/// records. Apply the trim, maps, similarity and reversal in construction order.
+/// Return the point depth alongside the reconstructed definition for later references.
 pub(super) fn read_definition(
     tag: u8,
     reader: &mut ExactReader<'_>,

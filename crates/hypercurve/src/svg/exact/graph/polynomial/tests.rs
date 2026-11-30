@@ -1,6 +1,9 @@
+//! Replay selected polynomial graph records and check their source and chart identities.
+
 use super::*;
 use hypersolve::bivariate_topology::BivariateTopologyError;
 
+/// Decompose the parabola y = x² − 1/2 in the closed square [-1, 1]².
 fn source() -> PolynomialCurveSet2 {
     let equation = hypersolve::BivariatePolynomial::new(vec![
         vec![Real::one(), Real::from(2)],
@@ -18,6 +21,8 @@ fn source() -> PolynomialCurveSet2 {
     .unwrap()
 }
 
+/// Prefix the definition count, decode with the fixture limits and require exact
+/// byte consumption on success.
 fn read(bytes: &[u8], count: u32) -> SvgResult<Vec<Definition>> {
     let mut input = count.to_be_bytes().to_vec();
     input.extend_from_slice(bytes);
@@ -27,6 +32,8 @@ fn read(bytes: &[u8], count: u32) -> SvgResult<Vec<Definition>> {
     Ok(definitions)
 }
 
+/// Check restored endpoint incidence and source topology, then corrupt each
+/// source, slab, root and trim reference independently.
 #[test]
 fn polynomial_records_rebuild_topology_and_check_every_reference() {
     let source = source();
@@ -55,6 +62,8 @@ fn polynomial_records_rebuild_topology_and_check_every_reference() {
     }
 }
 
+/// Distinguish a serialized degree limit from an exhausted caller work budget.
+/// The original record must still replay after the budget scope ends.
 #[test]
 fn polynomial_replay_retains_typed_limits_and_allows_retry() {
     let source = source();
@@ -85,6 +94,7 @@ fn polynomial_replay_retains_typed_limits_and_allows_retry() {
     assert!(read(&writer.writer.bytes, writer.count).is_ok());
 }
 
+/// A zero polynomial fails topology admission even when no branch refers to it.
 #[test]
 fn unused_polynomial_sources_are_validated() {
     let mut writer = GraphWriter::new(1_048_576, 256);
@@ -108,6 +118,8 @@ fn unused_polynomial_sources_are_validated() {
     ));
 }
 
+/// The vertical line x = 0 exists in an exchanged chart. Its arc indices
+/// cannot select an ordinary arc in the original chart.
 #[test]
 fn exchanged_components_cannot_supply_invalid_original_graph_indices() {
     // This source has a complete vertical interval but no ordinary graph arc.

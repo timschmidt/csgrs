@@ -32,6 +32,7 @@ svgtypes = { version = "0.16.1", optional = true }
 [dev-dependencies]
 geo = "0.33.1"
 perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
+toml = "0.8"
 
 # WASI Preview 1 runs property cases in-process. Native targets retain the
 # process isolation and timeout backends available on their hosts.

@@ -19,9 +19,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "356e485d4f508601cf8191c4a439a5ca9990e59c072f9d9016782842ec26ed51",
-      "review_base_revision": "6f4057d93",
-      "reviewed_sha256": "53c4056c2fee039bafdc9f9de62e0fa15d84b273cb42789b6ce07e24b5232c97",
-      "generated_scope": "Verified every version-4 package record, source and dependency against the frozen all-feature workspace resolve graph. All 551 registry entries matched their versioned index checksums and cached archive bytes. All 26 path versions matched their manifests. The Hypersolve README test adds one direct edge to an existing TOML parser."
+      "review_base_revision": "aced5a61c",
+      "reviewed_sha256": "27350ebec3cd0b172f4f4f8b3b06c66364e67020fdbf1f08fed70b08c0fecd96",
+      "generated_scope": "Verified every version-4 package record, source and dependency against the frozen all-feature workspace resolve graph. All 551 registry entries matched their versioned index checksums and cached archive bytes. All 26 path versions matched their manifests. The Hypersolve README test adds one direct edge to an existing TOML parser. The Hypercurve guide harness now depends on the same already locked toml 0.8.23. The full-feature locked resolve graph includes the new development edge."
     },
     {
       "path": "Cargo.toml",
@@ -113,8 +113,11 @@
     {
       "path": "crates/hypercurve/README.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "1a3811a6d0a2df2a7950e8c4e7c21c676ae9d9a6f0299b2d535abbbbf23e482d"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "1a3811a6d0a2df2a7950e8c4e7c21c676ae9d9a6f0299b2d535abbbbf23e482d",
+      "generated_scope": "Reviewed the full guide against the manifest, public/private Rustdoc API inventory, runnable examples and selected-branch, region and SVG witnesses. The guide tests cover the checked quick start, release text, feature table and workspace package selection. The bibliography is attribution and was not used as implementation evidence.",
+      "review_base_revision": "aced5a61c",
+      "reviewed_sha256": "32c80d8040df56ce9b81483f67c8f037d65f16b94993b4aea505e676e894f704"
     },
     {
       "path": "crates/hypercurve/STRAIGHT_SKELETON_PLAN.md",
@@ -185,9 +188,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "b7ffeb8a7365f3bdb1f02a7d80d183d421d29813dddbf98bed17af03909f768f",
-      "review_base_revision": "cc91d1610",
-      "reviewed_sha256": "fb4b747bcf4a352f811d12bd560ede8e0717aafb0949d449f162c51df7ea6f10",
-      "generated_scope": "Current release entries reviewed. Cross-checked full-width cutoffs, endpoint policy defaults and QR backoff against source and focused tests. Historical measurements were not rerun."
+      "review_base_revision": "aced5a61c",
+      "reviewed_sha256": "d3c044133f73e20a2754ff7b8f04cd182e44b34789a7cc234575f85bb5b96fee",
+      "generated_scope": "Current release entries reviewed. Cross-checked full-width cutoffs, endpoint policy defaults and QR backoff against source and focused tests. Historical measurements were not rerun. Reconciled the subsequent Serde coefficient-method entry with the derive and replay test, and measured the four Van der Pol derivative-width reductions again at 12%, 26%, 20% and 36% to the nearest percent."
     },
     {
       "path": "crates/hyperdynamics/README.md",
@@ -927,9 +930,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "c8f8f2fe197d8a882c252b870139b70e03f09c916a0c288eb2814c5cc0bbc958",
-      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical.",
-      "review_base_revision": "abc8278ab",
-      "reviewed_sha256": "dc3d0cc5968f4367165a27cc83b8ceb4f58d9b43316416eaf2174aae977e9548"
+      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical. Reviewed the subsequent Hyperspatial inverse and Hypercurve junction entries against their recorded release measurements. The finite similarity and SVG entry records a fresh matched client comparison.",
+      "review_base_revision": "aced5a61c",
+      "reviewed_sha256": "40027c7a9ffa30724f3096850a2158f2731f1f1e413611231964a6c0bbc51736"
     },
     {
       "path": "examples/perf_atlas.rs",

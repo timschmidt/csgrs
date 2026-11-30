@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve finite similarities, reflected arcs and SVG replay (30 November 2026)
+
+Finite similarity admission now decides the absolute tolerance comparisons
+on the exact binary input values. Matching signed columns admit a short
+proof. Other matrices use Hyperreal's rational signed-product sums. A
+reflected arc carries its negated bulge, and SVG replay checks the bulge
+against the recorded center and traversal.
+
+The same optimized development client ran twice per revision on x86-64
+(Xeon E5-2680 v2, Hypercurve with `svg`, rustc 1.100.0). Trials used 2,000
+constructor calls, 1,000 contour transforms or 500 full stroke imports.
+The table gives median nanoseconds per call across ten trials per revision.
+Both constructors included translation by (7, −11) and tolerance 10⁻⁹.
+
+| Operation | `aced5a61c` | Revised |
+| --- | ---: | ---: |
+| Construct identity linear part | 1,212 | 1,221.5 |
+| Construct near-identity with off-diagonal 10⁻¹² | 4,958.5 | 7,364.5 |
+| Translate a half disk with its signed bulge | 1,903 | 1,907.5 |
+| Import its native semicircular stroke | 35,746.5 | 36,996.5 |
+
+An intermediate general-rational implementation took 25,852.5 ns for
+the perturbed matrix in a separate run. The final development client was
+25,325,784 bytes, up from 25,297,864. Heap, stack and shipped image sizes
+were unmeasured. Retain the exact admission and replay checks. Review the
+perturbed-matrix cost again at the next coordinated release.
+
 ### Hypercurve contour junctions on closed-boundary operations (29 November 2026)
 
 A native contour retains its junction evidence through conversion and cache

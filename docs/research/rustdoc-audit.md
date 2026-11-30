@@ -33076,6 +33076,99 @@ cases were stopped. Their results remain unverified. The rectangle probe
 records the P36 cost of retaining the junction proof in the
 [feature tradeoff ledger](feature-tradeoffs.md#hypercurve-contour-junctions-on-closed-boundary-operations-29-november-2026).
 
+## Hypercurve guide, similarity transport and authored SVG replay (30 November 2026)
+
+Reviewed the full `crates/hypercurve/README.md`, its `tests/readme.rs`
+harness, and both `examples/basic.rs` and `examples/arrangement.rs`.
+The old guide omitted the opt-in `interval-ranges` feature and several
+workspace commands selected the root package. Both new guide checks failed
+on the previous text. Checked the corrected table against the locked Cargo
+manifest, all eleven local link destinations, the marked Rust example,
+and the package and feature selection for the three runnable examples.
+Compared the 162 entries in the grouped API lists with the all-feature
+implementation inventory, including the generated point conversions.
+
+The former polynomial summary excluded filled arrangements, branch pairs
+and native replay. The public witnesses exercise selected polynomial
+intersections and overlaps, exchanged vertical charts, and exact region
+replay of `0 ≤ x ≤ 1/4, y² ≤ x` with a subsequent Boolean. The revised
+guide distinguishes admission of a particular selected branch from general
+algebraic closure, and distinguishes regular derivatives from singular
+events. It describes the finite similarity adapter separately from
+certification of an authored matrix.
+
+| Whole implementation or harness | Reviewed contract |
+| --- | --- |
+| `crates/hypercurve/src/transform.rs` | Exact and finite matrix admission, scalar and homogeneous coordinates, composition and inversion, shared junctions, oriented circular evidence and filled-region dispatch. |
+| `crates/hypercurve/src/svg/exact.rs` | Version dispatch, native encoding, binary lengths and scalar errors, typed family construction, strict connectivity and consistency of recorded arc data. |
+| `crates/hypercurve/src/svg/exact/graph/polynomial.rs` | Topology allocation lifetime, source and evaluation limits, chart indices, trims, traversal, rational maps, final similarity and point-dependency depth. |
+| `crates/hypercurve/src/svg/exact/graph/polynomial/tests.rs` | All four graph regressions, including unused source validation, retained degree and work limits, corrupted references, and original versus exchanged chart identity. |
+
+Rechecked the two new fixtures in the previously reviewed
+`crates/hypercurve/tests/hypercurve_contour.rs`, the trusted bulge constructor
+in `crates/hypercurve/src/segment.rs` and the SVG parent module description.
+On `aced5a61c`, reflection across a half disk's diameter still returned a
+positive signed area of π/2 and transforming an unchecked internal gap
+published a connected string. The witnesses check the corrected −π/2,
+primitive and string agreement, double reflection and typed rejection of a
+gap. A version 3 open stroke also replayed an undecided join as a success
+under a provisional caller. Its exact outcome now distinguishes a proved
+join, a proved separation and an undecided predicate. Native replay checks
+the sign and center of a recorded bulge and preserves the reason a rational
+endpoint cannot be projected.
+
+A separate public client on the base revision admitted a diagonal matrix
+with scales 10²⁰⁰ and 2×10²⁰⁰ at tolerance 10⁻⁹, but rejected uniform
+scales of `f64::MAX` with either orientation. The corrected constructor
+also distinguishes a squared length difference of 2ε + ε² from 2ε for
+binary64 machine epsilon. An independent integer oracle checks 625
+matrices at three tolerances each. These are P1, P6, P8, P19 and P36
+witnesses. Matched costs are in the
+[feature tradeoff ledger](feature-tradeoffs.md#hypercurve-finite-similarities-reflected-arcs-and-svg-replay-30-november-2026).
+
+All-feature private Rustdoc JSON attached prose to 90 authored items in
+the three implementation files, including all thirteen fields. The only
+three remaining emitted methods were standard derives. Inspected the HTML
+for similarity admission, the binary reader, arc bulge validation and
+polynomial graph replay. Both example crate roots and all four example
+functions had documentation. The expanded harnesses register all four guide
+tests, seven transform tests, three native codec tests and four polynomial
+graph tests. These checks cover the named sources and configurations.
+
+The default-feature private inventory also covers all 33 authored transform
+items. A fresh-process compatibility probe exported arcs with bulges ±1
+and ±2 using the base revision. The revised importer reconstructed the four
+original strokes and reproduced their SVG bytes. It rejected the four
+contradictory reflected strokes from that revision. All eight documents
+from the revised writer replayed byte-for-byte with the expected wire.
+
+The focused native Hypercurve runs passed 101 tests covering similarity,
+the SVG codec and region replay, contour operations, polynomial pairs,
+projection and vertical components, policy transitions and the guide.
+The 32-bit WASI run passed 31. All-feature checks also passed four dispatch
+tests, the native-region reflection test, seven transform tests and the three
+native codec tests. The csgrs SVG circle, polynomial and region replay suites
+passed twelve tests. Focused Clippy with warnings denied, private Rustdoc
+with warnings denied and workspace formatting passed.
+
+The two analytic-parallel `TrimOrExtend` fillet cases left open in the
+preceding contour batch both passed in a focused release run, under strict
+and approximate-512 policy. The pair finished in 347.19 seconds. The
+earlier 106 results belong to the earlier exploratory run.
+
+The integration register now has an acceptance test in
+`scripts/test-rustdoc-scope.py` that compares each current review with the
+file bytes and accepts an explicit pending entry. Three current-review
+digests required reconciliation. The lockfile added a development dependency
+on the already locked TOML parser. The feature ledger had gained two measured
+entries since its last reviewed digest. The Hyperdynamics changelog had gained
+a Serde note and a sensitivity result. The coefficient type has the declared
+derives and an existing fresh-process replay fixture. Rerunning the Van der Pol
+fixture in a temporary checkout gave 12%, 26%, 20% and 36% narrower derivative
+widths, rounded from exact rational differences. All ten scope tests passed.
+Of the 115 incoming files, 97 have matching current reviews and 18 await
+whole-file review.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
