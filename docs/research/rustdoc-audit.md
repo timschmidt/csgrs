@@ -33926,6 +33926,51 @@ and warning-denied all-feature private library HTML passed. The complete
 metadata scan found 4,579 tracked paths including 2,989 Rust sources at
 this point. Full workflow checks remain waived for this session.
 
+## Hyperdynamics atlas fields, budgets and result readers (30 November 2026)
+
+Reviewed the entire `crates/hyperdynamics/examples/perf_atlas.rs`, its
+extracted `crates/hyperdynamics/examples/perf_atlas/report.rs`, and
+`crates/hyperdynamics/Cargo.toml`. Traced field binding, preparation caches,
+exact initial boxes, clock normalization, Picard search, Taylor and affine
+evolution, source sensitivity, reachability, QR policies and deferred shape
+reads to their owners. The integration register now has 109 whole-file
+reviews among the 115 paths brought in from main.
+
+At `b10a5d7c9`, the one-dimensional periodic Lorenz-96 index underflowed.
+The ordinary checked-profile resource run reported a panic and skipped five
+later dimensions. A regression now checks the derivative at x = 3 against
+the independently reduced field 8 − x. A second baseline test asked twice
+for the shape of a counted callback. The old reader invoked it again and
+reported a different mantissa. The atlas now retains one measured result
+and reads its shape on demand. Empty boxes and matrices count zero stored
+entries. Noise-step order comes from the retained program. Sensitivity shape
+comes from the completed derivative and retains its actual step count.
+
+Prepared fields and Taylor programs check their defining derivatives on a
+cache hit. A failed build can be retried. Exact initial widths can extend
+below the center grid. Coordinate chart origins use the same rounded center.
+A stopped Picard proposal search propagates its failure. Only a real
+attempt can supply a rejected candidate. The cancellation test retries the
+same source with a fresh budget. A default scalar limit applies to the
+current thread and is restored even after a caught panic.
+
+All nine native regressions passed with all features and with the manifest’s
+minimum example features. WASI Preview 1 originally failed to compile the
+trillion-unit graph counter. The cap now respects the host word size. Eight
+WASI tests passed, including watchdog fallback. The remaining test requires
+panic unwinding. All 18 native and all 18 WASI field-construction points
+completed. A native quick Picard resource run recorded 38 completed and 18
+failed sweep points, with certificate rejections and setup cancellation
+identified separately. Its jittered series had 22 completions and eight setup
+cancellations. Wall-time cancellation makes those counts run-specific.
+
+Private Rustdoc JSON covered all 167 emitted authored items across the two
+example files. Two derived Clone methods had no individually attached docs.
+Test bodies were reviewed in source and exercised by the harness. Private
+example and library HTML, focused warning-denied Clippy and workspace
+formatting passed under the owner’s full-check waiver. These checks cover
+the atlas’s measurement contracts without establishing relative solver speed.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

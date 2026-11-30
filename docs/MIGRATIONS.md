@@ -1,5 +1,21 @@
 # Migrations
 
+## Hyperdynamics atlas results (2026-11-30)
+
+Regenerate resource baselines. A measured job now retains its successful
+output through the shape read, including one box for type erasure. Heap and
+timing results reflect that lifetime. Sensitivity results report the step
+count, configured series terms and whole-horizon derivative matrix bits.
+Affine-noise steps report the retained program order. Sweep and fuzz errors
+identify preparation, proposal or certificate failures.
+
+The one-dimensional Lorenz-96 series now evaluates the periodic field
+`x′ = 8 − x`. The series formerly named `Van der Pol, default 16384-bit policy`
+is now `Van der Pol, default scalar-bit limit`. It keeps the atlas graph and
+scalar work limits and changes the scalar size limit for the timed call.
+WASI Preview 1 can run the atlas with finite counters. The CLI reports when
+the host cannot start its cancellation worker.
+
 ## Hypercurve span endpoints and performance atlas results (2026-11-30)
 
 Promoted spans and parameter components retain the authored values at local

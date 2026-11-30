@@ -65,6 +65,7 @@ criterion = "0.5"
 
 [[example]]
 name = "perf_atlas"
+test = true
 required-features = ["qr-evolution", "flow-noise-evolution", "adaptive-taylor", "rk-proposal", "taylor-model", "flow-sensitivity"]
 
 [[example]]

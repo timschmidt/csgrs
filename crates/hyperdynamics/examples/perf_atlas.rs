@@ -4,22 +4,23 @@
 //! and nonlinearity. Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hyperdynamics --all-features --example perf_atlas -- --out atlas.json`.
 //!
-//! Every timed call builds a fresh `EnclosureBudget` with generous work limits
-//! and a 2^20-bit per-stage scalar limit, so a failure is a rejected proof
-//! (self-map, contraction, analytic domain), a search limit, or exact endpoint
-//! mantissas outgrowing that scalar limit; never exhausted work counters.
-//! Integrations that stop before the requested horizon and rejected steps are
-//! recorded as failed calls; set `ATLAS_DEBUG=1` to print each failure's status.
-//! A watchdog cancels any single call that runs well past the atlas ceiling, so
-//! one pathological input cannot stall a run; such points are recorded as
-//! ceiling hits and end their series.
+//! Each kernel budget has finite graph and scalar allowances. Most series
+//! allow 2^20 scalar bits per stage. One series uses the library default.
+//! A native worker requests cancellation if a watched budget exceeds 1.5 times
+//! the sampling ceiling. Only checked stages observe it. Setup, uninstrumented
+//! arithmetic and cleanup have no wall-time bound. Hosts without a worker use
+//! the same finite budgets and print the missing deadline at startup.
 //!
-//! Resource runs (`--resources`) report result shapes: `nodes` counts
-//! segments, frame windows, reachability cells, noise columns or graph nodes,
-//! `depth` is the Taylor order (the highest one an adaptive run selected), the
-//! deepest reachability cell or the deepest prepared stage graph, and `bits`
-//! the largest end-enclosure mantissa. The timed job is unchanged; the shape
-//! reader reruns the same deterministic operation after the measured call.
+//! Sweep and fuzz failures carry preparation, proposal or proof diagnostics.
+//! Resource shapes describe the returned result. Counts depend on the operation
+//! (graph nodes, box lanes, matrix entries, segments, windows, cells or noise
+//! columns). Depth describes graph depth, trajectory order or subdivision depth.
+//! Bit counts measure stored constant payloads or endpoint mantissas. Reports
+//! with a shape retain the measured result in one box until the reader runs.
+#[path = "perf_atlas/report.rs"]
+mod report;
+use report::{Job, JobResult, checked, measured, result_status, status_only};
+
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     clock::{ClockEvolution, ClockStatus},
@@ -27,13 +28,15 @@ use hyperdynamics::field::{
         CoordinateField,
         qr_evolution::{QrEvolution, QrEvolutionOptions, QrEvolutionStatus, QrProposalPolicy},
     },
-    evolution::{EvolutionOptions, EvolutionReport, EvolutionRequest, EvolutionStatus},
+    evolution::{
+        EvolutionFailure, EvolutionOptions, EvolutionReport, EvolutionRequest, EvolutionStatus,
+    },
     picard::{PicardProposal, PicardReport, PicardStatus},
     proposal::Rk4Options,
     reachability::{
         ReachabilityPolicy, ReachabilityReport, ReachabilityRequest, ReachabilityStatus,
     },
-    sensitivity::SensitivityOptions,
+    sensitivity::{FlowSensitivity, SensitivityOptions},
     taylor::{FieldTaylorModel, FieldTaylorRequest},
     taylor_flow::{
         FlowTaylorProgram, FlowTaylorReport, FlowTaylorStatus,
@@ -56,9 +59,8 @@ use hypersolve::{
 use perf_atlas::{Atlas, Rng, Shaped, powers_of_two};
 use std::{
     any::Any,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
-    rc::Rc,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -71,47 +73,84 @@ static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 // Budgets and the watchdog
 // ---------------------------------------------------------------------------
 
-/// Per-stage scalar bit limit. Cartesian endpoints stay exact, so nonlinear
-/// fields grow mantissas with every step; the default 16384 bits stops such
-/// runs after a few steps. The atlas raises it to expose the cost growth; one
-/// series keeps the default to show where that stop occurs.
-static SCALAR_BITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 20);
+thread_local! {
+    /// Per-stage scalar ceiling for this thread's currently executing atlas job.
+    static SCALAR_BITS: Cell<u64> = const { Cell::new(1 << 20) };
+}
 
-/// Limits far above any swept case, so stops come from the mathematics.
+/// Atlas work limits at the current scalar ceiling. Graph work saturates at the host word size.
 fn policy() -> EnclosurePolicy {
     EnclosurePolicy {
         graph_entries: 100_000_000,
-        graph_work: 1_000_000_000_000,
-        scalar_bits: SCALAR_BITS.load(std::sync::atomic::Ordering::Relaxed),
+        graph_work: usize::try_from(1_000_000_000_000u64).unwrap_or(usize::MAX),
+        scalar_bits: SCALAR_BITS.get(),
         scalar_work: 1 << 62,
         ..EnclosurePolicy::default()
     }
 }
 
-/// The most recent watched budget's start time and cancellation token.
-static WATCHED: Mutex<Option<(Instant, CancellationToken)>> = Mutex::new(None);
+/// Latest watched budget for a single serial atlas invocation.
+type Watch = Arc<Mutex<Option<(Instant, CancellationToken)>>>;
+thread_local! {
+    /// Present only while this thread runs with a live watchdog worker.
+    static WATCH: RefCell<Option<Watch>> = const { RefCell::new(None) };
+}
 
-/// A fresh budget whose work the watchdog cancels after the call limit.
+/// Restore the previous registration on normal exit or unwind.
+struct InstalledWatch(
+    /// Worker state that was active before this invocation, if any.
+    Option<Watch>,
+);
+impl Drop for InstalledWatch {
+    /// Release this run's budget token and restore the previous registration.
+    fn drop(&mut self) {
+        WATCH.replace(self.0.take());
+    }
+}
+
+/// Start fresh finite counters and register this budget with the active worker.
 fn budget() -> EnclosureBudget {
-    let token = CancellationToken::new();
-    *WATCHED.lock().unwrap() = Some((Instant::now(), token.clone()));
     let mut budget = EnclosureBudget::new(policy());
-    budget.set_cancellation(Some(token));
+    WATCH.with_borrow(|watch| {
+        if let Some(watch) = watch {
+            let token = CancellationToken::new();
+            *watch.lock().unwrap() = Some((Instant::now(), token.clone()));
+            budget.set_cancellation(Some(token));
+        }
+    });
     budget
 }
 
-/// Cancel the current watched budget once it has run longer than `limit`.
-/// Cancellation is cooperative, so a call returns at its next checked stage.
-fn start_watchdog(limit: Duration) {
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(Duration::from_millis(5));
-            if let Some((start, token)) = WATCHED.lock().unwrap().as_ref()
-                && start.elapsed() > limit
+/// Run the serial atlas while a scoped worker polls the latest budget. Dropping
+/// the channel wakes the worker on return or unwind.
+fn with_watchdog(limit: Duration, run: impl FnOnce()) {
+    std::thread::scope(|scope| {
+        let (stop, running) = std::sync::mpsc::channel::<()>();
+        let watch: Watch = Arc::default();
+        let active = watch.clone();
+        let worker = std::thread::Builder::new().spawn_scoped(scope, move || {
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                running.recv_timeout(Duration::from_millis(5))
             {
-                token.cancel();
+                let mut watched = active.lock().unwrap();
+                if let Some((start, token)) = watched.as_ref()
+                    && start.elapsed() > limit
+                {
+                    token.cancel();
+                    *watched = None;
+                }
             }
-        }
+        });
+        let registration = match worker {
+            Ok(_) => Some(watch),
+            Err(error) => {
+                eprintln!("atlas watchdog unavailable ({error}); running with finite work budgets");
+                None
+            }
+        };
+        let _installed = InstalledWatch(WATCH.replace(registration));
+        run();
+        drop(stop);
     });
 }
 
@@ -122,22 +161,33 @@ fn start_watchdog(limit: Duration) {
 /// State coordinates are exact dyadics on a 2^-48 grid.
 const GRID: i32 = -48;
 
+/// Round a fixture center to the nearest 2^-48 grid coordinate. All authored and jittered centers fit in the signed mantissa.
+fn center_mantissa(center: f64) -> i64 {
+    (center * 2f64.powi(-GRID)).round() as i64
+}
+
+/// Construct the exact singleton mantissa × 2^exponent used for times, durations and tolerances.
 fn time(mantissa: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::point(mantissa.into(), exponent).unwrap()
 }
 
-/// `[center - 2^(w-1), center + 2^(w-1)]`, or the point `center` when `w` is None.
+/// Center a closed interval of width 2^w on the rounded fixture center. With no width, return the singleton.
 fn interval(center: f64, width_log2: Option<i32>) -> DyadicInterval {
-    let c = (center * 2f64.powi(-GRID)).round() as i64;
+    let c = time(center_mantissa(center), GRID);
     match width_log2 {
-        None => DyadicInterval::point(c.into(), GRID).unwrap(),
+        None => c,
         Some(w) => {
-            let r = 1i64 << (w - 1 - GRID).clamp(0, 62);
-            DyadicInterval::new((c - r).into(), (c + r).into(), GRID).unwrap()
+            let radius = DyadicInterval::new((-1).into(), 1.into(), w - 1).unwrap();
+            c.add(
+                &radius,
+                &mut hyperinterval::DyadicBudget::new(1 << 20, 1 << 30),
+            )
+            .unwrap()
         }
     }
 }
 
+/// Insert an exact coefficient with the recipe’s nonzero denominator.
 fn rational(numerator: i64, denominator: i64) -> Expr {
     Expr::real(Real::new(
         Rational::from(numerator) / Rational::from(denominator),
@@ -146,11 +196,7 @@ fn rational(numerator: i64, denominator: i64) -> Expr {
 
 /// `2^k` as an exact constant.
 fn power_of_two(k: i32) -> Rational {
-    if k >= 0 {
-        Rational::from(1i64 << k)
-    } else {
-        Rational::from(1) / Rational::from(1i64 << -k)
-    }
+    Rational::from(2).powi(k.into()).expect("nonzero base")
 }
 
 // ---------------------------------------------------------------------------
@@ -164,7 +210,9 @@ struct Spec {
     name: String,
     /// State dimension.
     n: usize,
-    outputs: Vec<Expr>,
+    /// Ordered state derivatives shared by jittered fixtures and cached preparations.
+    outputs: Arc<[Expr]>,
+    /// Prototype state rounded onto the fixture grid before enclosure.
     center: Vec<f64>,
     /// log2 of the step cap for Taylor (order >= 1) integration.
     taylor_step: i32,
@@ -172,18 +220,21 @@ struct Spec {
     picard_step: i32,
 }
 
+/// Make the symbol for zero-based state coordinate i, reserving symbol zero for time.
 fn x(i: usize) -> Expr {
     Expr::anonymous_symbol(SymbolId(i as u32 + 1))
 }
 
+/// Time binding shared by the source and the field definition.
 const T: SymbolId = SymbolId(0);
 
 impl Spec {
+    /// Bind one derivative and one prototype center per state coordinate with family-specific step caps.
     fn new(name: &str, outputs: Vec<Expr>, center: Vec<f64>, taylor: i32, picard: i32) -> Self {
         Self {
             name: name.to_owned(),
             n: outputs.len(),
-            outputs,
+            outputs: outputs.into(),
             center,
             taylor_step: taylor,
             picard_step: picard,
@@ -213,6 +264,7 @@ impl Spec {
             -7,
         )
     }
+    /// Use unit damping and the standard atlas center (2, 0).
     fn van_der_pol() -> Self {
         Self {
             name: "Van der Pol".to_owned(),
@@ -243,11 +295,13 @@ impl Spec {
             -10,
         )
     }
-    /// Lorenz-96 with forcing 8 near its equilibrium, any dimension.
+    /// Lorenz-96 with forcing 8 near its equilibrium, in the positive dimensions compiled by this atlas.
     fn lorenz96(n: usize) -> Self {
         let outputs = (0..n)
             .map(|i| {
-                (x((i + 1) % n) - x((i + n - 2) % n)) * x((i + n - 1) % n) - x(i) + Expr::int(8)
+                let previous = (i + n - 1) % n;
+                let previous_two = (previous + n - 1) % n;
+                (x((i + 1) % n) - x(previous_two)) * x(previous) - x(i) + Expr::int(8)
             })
             .collect();
         let center = (0..n)
@@ -317,62 +371,77 @@ impl Spec {
         }
         out
     }
-    fn definition(&self) -> FieldDefinition {
+    /// Compile the time binding followed by state bindings and retain the authoritative graph.
+    fn definition(&self) -> Setup<FieldDefinition> {
         let state: Vec<_> = (0..self.n).map(|i| SymbolId(i as u32 + 1)).collect();
         let bindings: Vec<_> = std::iter::once(T).chain(state.iter().copied()).collect();
         let source = ExpressionProgram::compile(
             &self.outputs,
             &bindings,
             &mut ExpressionBudget::new(100_000_000, 1_000_000_000),
-        )
-        .unwrap();
-        FieldDefinition {
+        )?;
+        Ok(FieldDefinition {
             source: source.definition().clone(),
             time: T,
             state,
-        }
+        })
     }
 }
 
-/// Steps for fixed short horizons: Lorenz's exact Cartesian endpoints grow
-/// fastest, so it gets half the horizon.
+/// Use two nominal steps for the Lorenz short-horizon fixture and four for the other families.
 fn short(spec: &Spec) -> u64 {
     if spec.name == "Lorenz" { 2 } else { 4 }
 }
 
 thread_local! {
+    /// Successful preparations indexed by workload and checked against the original derivatives.
     static CACHE: RefCell<HashMap<String, Box<dyn Any>>> = RefCell::new(HashMap::new());
 }
 
-/// Build once per key; prepared fields and programs share storage when cloned.
-fn cached<V: Clone + 'static>(key: String, build: impl FnOnce() -> V) -> V {
+/// Input preparation can fail before the timed operation starts.
+type Setup<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// Reuse a successful preparation when type and source agree. A changed source replaces the entry only after a successful build.
+fn cached<V: Clone + 'static>(
+    spec: &Spec,
+    key: String,
+    build: impl FnOnce() -> Setup<V>,
+) -> Setup<V> {
     if let Some(v) = CACHE.with(|c| {
         c.borrow()
             .get(&key)
-            .map(|v| v.downcast_ref::<V>().unwrap().clone())
+            .and_then(|v| v.downcast_ref::<(Arc<[Expr]>, V)>())
+            .filter(|(source, _)| Arc::ptr_eq(source, &spec.outputs) || source == &spec.outputs)
+            .map(|(_, value)| value.clone())
     }) {
-        return v;
+        return Ok(v);
     }
-    let v = build();
-    CACHE.with(|c| c.borrow_mut().insert(key, Box::new(v.clone())));
-    v
+    let v = build()?;
+    CACHE.with(|c| {
+        c.borrow_mut()
+            .insert(key, Box::new((spec.outputs.clone(), v.clone())))
+    });
+    Ok(v)
 }
 
-fn field<const N: usize>(spec: &Spec) -> ExpressionField<N> {
-    cached(format!("field:{}", spec.name), || {
-        ExpressionField::from_definition(spec.definition(), &mut EnclosureBudget::new(policy()))
-            .unwrap()
+/// Prepare the field and symbolic Jacobian, sharing a prior preparation of the same source.
+fn field<const N: usize>(spec: &Spec) -> Setup<ExpressionField<N>> {
+    cached(spec, format!("field:{}", spec.name), || {
+        Ok(ExpressionField::from_definition(
+            spec.definition()?,
+            &mut budget(),
+        )?)
     })
 }
 
-fn program<const N: usize>(spec: &Spec, order: usize) -> FlowTaylorProgram<N> {
-    cached(format!("program:{}:{order}", spec.name), || {
-        field::<N>(spec)
-            .flow_taylor(order, &mut EnclosureBudget::new(policy()))
-            .unwrap()
+/// Prepare or reuse the trajectory coefficient stages for this source and order.
+fn program<const N: usize>(spec: &Spec, order: usize) -> Setup<FlowTaylorProgram<N>> {
+    cached(spec, format!("program:{}:{order}", spec.name), || {
+        Ok(field::<N>(spec)?.flow_taylor(order, &mut budget())?)
     })
 }
 
+/// Round each recipe center onto the common grid and attach the requested exact width.
 fn initial<const N: usize>(spec: &Spec, width: Option<i32>) -> BoxN<DyadicInterval, N> {
     BoxN::new(std::array::from_fn(|i| interval(spec.center[i], width))).unwrap()
 }
@@ -400,52 +469,45 @@ fn options(steps: u64, step: i32) -> EvolutionOptions {
     }
 }
 
-/// A Picard proposal for one step of `2^step`, found by the native search
-/// without halving. A rejected search yields its last (rejected) candidate.
+/// Search for a single unhalved Picard step. A halving-limit stop retains the
+/// last actually tested candidate for the certification workload. Propagate a
+/// budget or field failure even when an earlier attempt produced a proposal.
 fn proposal<const N: usize>(
     f: &ExpressionField<N>,
     initial: BoxN<DyadicInterval, N>,
     step: i32,
-) -> PicardProposal<N> {
-    let search = |expansions| {
-        f.integrate(
-            EvolutionRequest {
-                start: time(0, 0),
-                end: time(1, step),
-                initial: initial.clone(),
-            },
-            EvolutionOptions {
-                maximum_step: Some(time(1, step)),
-                maximum_steps: 1,
-                maximum_halvings: 0,
-                maximum_expansions: expansions,
-            },
-            &mut budget(),
-        )
-    };
-    // Few expansions first: a failing step's candidates otherwise grow without
-    // bound. Narrow boxes may need many doublings to reach the trajectory tube.
-    let first = search(12);
-    if let Some(segment) = first.segments().next() {
-        return segment.proposal().clone();
-    }
-    if let Some(segment) = search(48).segments().next() {
-        return segment.proposal().clone();
-    }
-    first
-        .attempts()
-        .last()
-        .map(|a| a.report().proposal().clone())
-        .unwrap_or(PicardProposal {
+    budget: &mut EnclosureBudget,
+) -> Setup<PicardProposal<N>> {
+    let search = f.integrate(
+        EvolutionRequest {
             start: time(0, 0),
             end: time(1, step),
-            initial: initial.clone(),
-            candidate: initial,
-        })
+            initial,
+        },
+        EvolutionOptions {
+            maximum_step: Some(time(1, step)),
+            maximum_steps: 1,
+            maximum_halvings: 0,
+            maximum_expansions: 48,
+        },
+        budget,
+    );
+    let proposal = match search.status() {
+        EvolutionStatus::Completed => search.segments().next(),
+        EvolutionStatus::Stopped(EvolutionFailure::HalvingLimit { .. }) => {
+            search.attempts().last().map(|a| a.report())
+        }
+        status => return Err(format!("Picard proposal search: {status:?}").into()),
+    };
+    Ok(proposal
+        .ok_or("Picard search returned no attempted candidate")?
+        .proposal()
+        .clone())
 }
 
-fn identity_chart<const N: usize>(spec: &Spec) -> CoordinateField<N> {
-    cached(format!("chart:{}", spec.name), || {
+/// Prepare the exact identity basis with zero origin for frame comparisons and transitions.
+fn identity_chart<const N: usize>(spec: &Spec) -> Setup<CoordinateField<N>> {
+    cached(spec, format!("chart:{}", spec.name), || {
         let a: Vec<Vec<Real>> = (0..N)
             .map(|i| {
                 (0..N)
@@ -453,22 +515,20 @@ fn identity_chart<const N: usize>(spec: &Spec) -> CoordinateField<N> {
                     .collect()
             })
             .collect();
-        field::<N>(spec)
-            .in_coordinates(
-                CoordinateChange {
-                    variables: (0..N).map(|i| SymbolId(i as u32 + 1)).collect(),
-                    to_source: a.clone(),
-                    from_source: a,
-                    origin: vec![Real::zero(); N],
-                },
-                &mut EnclosureBudget::new(policy()),
-            )
-            .unwrap()
+        Ok(field::<N>(spec)?.in_coordinates(
+            CoordinateChange {
+                variables: (0..N).map(|i| SymbolId(i as u32 + 1)).collect(),
+                to_source: a.clone(),
+                from_source: a,
+                origin: vec![Real::zero(); N],
+            },
+            &mut budget(),
+        )?)
     })
 }
 
 /// Unit upper-bidiagonal `A = I + superdiagonal`, its exact inverse and the
-/// spec's center as origin.
+/// rounded initial-box center as origin.
 fn bidiagonal_change(spec: &Spec) -> CoordinateChange {
     let n = spec.n;
     let to_source = (0..n)
@@ -500,7 +560,7 @@ fn bidiagonal_change(spec: &Spec) -> CoordinateChange {
         origin: spec
             .center
             .iter()
-            .map(|&c| Real::new(Rational::from((c * 1024.0).round() as i64) / Rational::from(1024)))
+            .map(|&c| Real::new(Rational::from(center_mantissa(c)) * power_of_two(GRID)))
             .collect(),
     }
 }
@@ -509,333 +569,61 @@ fn bidiagonal_change(spec: &Spec) -> CoordinateChange {
 // Timed operations
 // ---------------------------------------------------------------------------
 
-/// Set `ATLAS_DEBUG=1` to print the status of every failed timed call.
+/// Print recorded failures when ATLAS_DEBUG is present in the environment.
 fn debug() -> bool {
+    /// Sample presence of the debug environment variable once per process.
     static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *DEBUG.get_or_init(|| std::env::var_os("ATLAS_DEBUG").is_some())
 }
 
-/// Whether a report status matches its success pattern; stopped and rejected
-/// outcomes are failures.
+/// Preserve the original proof status when the requested operation stopped or rejected its input.
 macro_rules! done {
     ($status:expr, $pattern:pat) => {
         match $status {
-            status => {
-                let ok = matches!(status, $pattern);
-                if !ok && debug() {
-                    eprintln!("    failed: {status:?}");
-                }
-                ok
-            }
+            $pattern => Ok(()),
+            status => Err(format!("{status:?}")),
         }
     };
 }
 
 // ---------------------------------------------------------------------------
-// Result shapes for resource atlases
+// Per-series policy and timed operations
 // ---------------------------------------------------------------------------
 
-/// Structure of a result: `nodes` counts pieces (segments, windows, cells,
-/// graph nodes), `depth` a Taylor order, subdivision depth or graph depth, and
-/// `bits` the largest endpoint mantissa of the reported enclosure.
-trait Measure {
-    fn measure(&self) -> Option<perf_atlas::Shape>;
-}
-
-fn interval_bits(x: &DyadicInterval) -> u64 {
-    x.bounds().map_or(0, |(lo, hi, _)| lo.bits().max(hi.bits()))
-}
-
-fn box_bits<const N: usize>(b: &BoxN<DyadicInterval, N>) -> u64 {
-    b.lanes().map_or(0, |lanes| {
-        lanes.iter().map(interval_bits).max().unwrap_or(0)
-    })
-}
-
-fn shape(nodes: usize, depth: usize, bits: u64) -> Option<perf_atlas::Shape> {
-    Some(perf_atlas::Shape {
-        nodes: nodes as u64,
-        depth: depth as u64,
-        bits,
-    })
-}
-
-/// Expression graph: `nodes`, longest output path and largest constant.
-fn definition_shape(
-    definition: &hypersolve::expression_program::ExpressionDefinition,
-) -> Option<perf_atlas::Shape> {
-    use hypersolve::expression_program::ExpressionNode;
-    let mut depth = vec![0u64; definition.nodes.len()];
-    let mut bits = 0;
-    for (index, node) in definition.nodes.iter().enumerate() {
-        depth[index] = match node {
-            ExpressionNode::Constant(value) => {
-                bits = bits.max(
-                    perf_atlas::Shape::from_scalars(
-                        [value],
-                        1 << 16,
-                        perf_atlas::ScalarNodes::Maximum,
-                    )?
-                    .bits,
-                );
-                0
-            }
-            ExpressionNode::Variable(_) => 0,
-            ExpressionNode::Unary { input, .. } => depth[*input] + 1,
-            ExpressionNode::Binary { left, right, .. } => depth[*left].max(depth[*right]) + 1,
-        };
-    }
-    Some(perf_atlas::Shape {
-        nodes: definition.nodes.len() as u64,
-        depth: definition
-            .outputs
-            .iter()
-            .map(|&o| depth[o])
-            .max()
-            .unwrap_or(0),
-        bits,
-    })
-}
-
-impl<T: Measure, E> Measure for Result<T, E> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        self.as_ref().ok()?.measure()
-    }
-}
-impl<const N: usize> Measure for IntervalVector<DyadicInterval, N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        shape(N, 0, box_bits(self))
-    }
-}
-impl<const N: usize> Measure for IntervalMatrix<DyadicInterval, N, N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        let bits = self.rows().map_or(0, |rows| {
-            rows.iter().flatten().map(interval_bits).max().unwrap_or(0)
-        });
-        shape(N * N, 0, bits)
-    }
-}
-impl<const N: usize> Measure for ExpressionField<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        definition_shape(self.identity().source())
-    }
-}
-impl<const N: usize> Measure for CoordinateField<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        self.transformed_field().measure()
-    }
-}
-impl<const N: usize> Measure for FieldTaylorModel<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        shape(N, self.request().order, box_bits(self.image()))
-    }
-}
-/// `nodes`: graph nodes over every stage; `depth`: the deepest stage graph.
-impl<const N: usize> Measure for FlowTaylorProgram<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        self.stages()
-            .iter()
-            .try_fold(perf_atlas::Shape::default(), |a, stage| {
-                let b = definition_shape(stage.program().definition())?;
-                Some(perf_atlas::Shape {
-                    nodes: a.nodes.checked_add(b.nodes)?,
-                    depth: a.depth.max(b.depth),
-                    bits: a.bits.max(b.bits),
-                })
-            })
-    }
-}
-impl<const N: usize> Measure for PicardReport<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        shape(1, 1, self.end_enclosure().map_or(0, box_bits))
-    }
-}
-impl<const N: usize> Measure for FlowTaylorReport<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        shape(
-            1,
-            self.program().order(),
-            self.end_enclosure().map_or(0, box_bits),
-        )
-    }
-}
-/// `nodes`: affine noise columns of the end state.
-impl<const N: usize> Measure for FlowNoiseReport<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        let end = self.end_state()?;
-        shape(
-            end.columns().map_or(0, <[_]>::len),
-            0,
-            box_bits(end.enclosure()),
-        )
-    }
-}
-impl<const N: usize> Measure for EvolutionReport<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        shape(
-            self.segments().len(),
-            1,
-            self.end_enclosure().map_or(0, box_bits),
-        )
-    }
-}
-impl<const N: usize> Measure for FlowTaylorEvolution<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        shape(
-            self.segments().len(),
-            self.program().order(),
-            self.end_enclosure().map_or(0, box_bits),
-        )
-    }
-}
-impl<const N: usize> Measure for FlowNoiseEvolution<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        shape(
-            self.segments().len(),
-            self.program().order(),
-            self.end_state().map_or(0, |end| box_bits(end.enclosure())),
-        )
-    }
-}
-/// `nodes`: completed frame windows.
-impl<const N: usize> Measure for QrEvolution<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        shape(
-            self.completed_windows().len(),
-            self.options().taylor_order.unwrap_or(1),
-            self.source_end_enclosure().map_or(0, box_bits),
-        )
-    }
-}
-/// `depth`: the highest Taylor order any segment selected.
-impl<const N: usize> Measure for AdaptiveTaylorEvolution<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        shape(
-            self.segments().len(),
-            self.segments()
-                .map(|s| s.program().order())
-                .max()
-                .unwrap_or(0),
-            self.end_enclosure().map_or(0, box_bits),
-        )
-    }
-}
-/// `nodes`: subdivision cells; `depth`: the deepest cell.
-impl<const N: usize> Measure for ReachabilityReport<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        let bits = self
-            .end_cover()
-            .map_or(0, |cover| cover.boxes().map(box_bits).max().unwrap_or(0));
-        shape(
-            self.cells().len(),
-            self.cells()
-                .iter()
-                .map(|c| c.depth() as usize)
-                .max()
-                .unwrap_or(0),
-            bits,
-        )
-    }
-}
-impl<const N: usize> Measure for ClockEvolution<N> {
-    fn measure(&self) -> Option<perf_atlas::Shape> {
-        shape(
-            self.segments().len(),
-            1,
-            self.end_enclosure().map_or(0, box_bits),
-        )
+/// Restore the caller's scalar limit after a default-limit job, including on unwind.
+struct RestoreBits(
+    /// Previous per-stage bit limit on the current thread.
+    u64,
+);
+impl Drop for RestoreBits {
+    /// Reinstate the saved allowance before any later callback runs.
+    fn drop(&mut self) {
+        SCALAR_BITS.set(self.0);
     }
 }
 
-/// Rederives a job's result after the measured call and reads its shape.
-type Reshape = Rc<dyn Fn() -> Option<perf_atlas::Shape>>;
-
-/// One timed call: whether it succeeded, and a handle that reruns the same
-/// deterministic operation for the shape reader. The timed call still drops
-/// its result inside the call, so time, heap and residue are unchanged; the
-/// handle costs one reference-count increment.
-struct Ran {
-    ok: bool,
-    reshape: Option<Reshape>,
-    /// Rerun under the default per-stage scalar bit limit.
-    default_bits: bool,
-}
-impl perf_atlas::Outcome for Ran {
-    fn succeeded(&self) -> bool {
-        self.ok
-    }
-}
-
-fn read_shape(ran: &Ran) -> Option<perf_atlas::Shape> {
-    let reshape = ran.reshape.as_ref()?;
-    if !ran.default_bits {
-        return reshape();
-    }
-    let atlas_bits = SCALAR_BITS.swap(
-        EnclosurePolicy::default().scalar_bits,
-        std::sync::atomic::Ordering::Relaxed,
-    );
-    let shape = reshape();
-    SCALAR_BITS.store(atlas_bits, std::sync::atomic::Ordering::Relaxed);
-    shape
-}
-
-/// The timed call: everything it needs is prepared outside the timer.
-type Job = Box<dyn Fn() -> Shaped<Ran>>;
-
-/// A job that times `ok(&run())`; the shape reader reruns `run`.
-fn measured<T: Measure + 'static>(
-    run: impl Fn() -> T + 'static,
-    ok: impl Fn(&T) -> bool + 'static,
-) -> Job {
-    let run = Rc::new(run);
-    let again = run.clone();
-    let reshape: Reshape = Rc::new(move || again().measure());
-    Box::new(move || {
-        Shaped::new(
-            Ran {
-                ok: ok(&run()),
-                reshape: Some(reshape.clone()),
-                default_bits: false,
-            },
-            read_shape,
-        )
-    })
-}
-
-/// A job without a result shape.
-fn unmeasured(run: impl Fn() -> bool + 'static) -> Job {
-    Box::new(move || {
-        Shaped::new(
-            Ran {
-                ok: run(),
-                reshape: None,
-                default_bits: false,
-            },
-            read_shape,
-        )
-    })
-}
-
-/// Run a job under the default per-stage scalar bit limit.
+/// Apply the library's scalar ceiling during this call, including nested budget creation.
 fn default_bits(job: Job) -> Job {
     Box::new(move || {
-        let atlas_bits = SCALAR_BITS.swap(
-            EnclosurePolicy::default().scalar_bits,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        let mut ran = job();
-        SCALAR_BITS.store(atlas_bits, std::sync::atomic::Ordering::Relaxed);
-        ran.value.default_bits = true;
-        ran
+        let _restore = RestoreBits(SCALAR_BITS.replace(EnclosurePolicy::default().scalar_bits));
+        job()
     })
 }
 
-fn call(job: &Job) -> Shaped<Ran> {
-    job()
+/// Execute the prepared workload and optionally print its recorded failure.
+fn call(job: &Job) -> Shaped<JobResult> {
+    let report = job();
+    if let Err(error) = &report.value
+        && debug()
+    {
+        eprintln!("    failed: {error}");
+    }
+    report
 }
 
+/// Offer a new QR frame at each eligible window.
 const EVERY: QrProposalPolicy = QrProposalPolicy::EveryWindow;
+/// After a retained-frame win, bound the deferred proposal interval at sixteen windows.
 const BACKOFF: QrProposalPolicy = QrProposalPolicy::Backoff {
     maximum_interval: 16,
 };
@@ -846,113 +634,192 @@ enum Method {
     /// Native first-order Picard steps (`ExpressionField::integrate`).
     Picard,
     /// Cartesian Taylor evolution (`FlowTaylorProgram::integrate`).
-    Taylor(usize),
+    Taylor(
+        /// Trajectory Taylor order.
+        usize,
+    ),
     /// Correlated affine-noise evolution (`integrate_noise`) with a column cap.
-    Noise(usize, usize),
+    Noise(
+        /// Trajectory Taylor order.
+        usize,
+        /// Maximum retained noise columns.
+        usize,
+    ),
     /// QR-frame evolution (`integrate_qr`) with a Taylor order and proposal schedule.
-    Qr(usize, QrProposalPolicy),
+    Qr(
+        /// Taylor order, with zero selecting Picard.
+        usize,
+        /// Schedule for frame proposals.
+        QrProposalPolicy,
+    ),
     /// Adaptive Taylor order up to the maximum, with an endpoint remainder limit 2^k.
-    Adaptive(usize, i32),
+    Adaptive(
+        /// Highest selectable Taylor order.
+        usize,
+        /// Base-two logarithm of the endpoint remainder limit.
+        i32,
+    ),
 }
 
-#[derive(Clone)]
+/// A prepared or timed operation and the independent inputs varied by its series.
 enum Op {
+    /// Validate a compiled field definition and construct its Jacobian.
     FromDefinition,
-    Image(Option<i32>),
-    Jacobian(Option<i32>),
+    /// Enclose the state derivative at time zero.
+    Image(
+        /// Log2 state width, or a point when absent.
+        Option<i32>,
+    ),
+    /// Enclose the state Jacobian at time zero.
+    Jacobian(
+        /// Log2 state width, or a point when absent.
+        Option<i32>,
+    ),
+    /// Construct a multivariate field model over a time/state box.
     TaylorModel {
+        /// Requested polynomial or trajectory order.
         order: usize,
+        /// Base-two logarithm of the initial state width.
         width: Option<i32>,
     },
-    Prepare(usize),
+    /// Prepare trajectory Taylor coefficient stages.
+    Prepare(
+        /// Highest trajectory order requested.
+        usize,
+    ),
+    /// Restrict an already prepared program to a supported lower order.
     Restrict {
+        /// Order of the prepared source.
         from: usize,
+        /// Order of the restricted result.
         to: usize,
     },
+    /// Replay exact first-order certification on one candidate.
     Picard {
+        /// Base-two logarithm of the step cap.
         step: i32,
+        /// Base-two logarithm of the initial state width.
         width: Option<i32>,
     },
+    /// Certify one trajectory Taylor step.
     TaylorStep {
+        /// Requested polynomial or trajectory order.
         order: usize,
+        /// Base-two logarithm of the step cap.
         step: i32,
+        /// Base-two logarithm of the initial state width.
         width: Option<i32>,
     },
+    /// Propagate one correlated affine state and certify its residual.
     NoiseStep {
+        /// Requested polynomial or trajectory order.
         order: usize,
+        /// Base-two logarithm of the step cap.
         step: i32,
+        /// Base-two logarithm of the initial state width.
         width: Option<i32>,
+        /// Maximum number of retained noise columns.
         noise: usize,
     },
+    /// Build a floating proposal and optionally replay the exact verifier.
     Rk4 {
+        /// Base-two logarithm of the step cap.
         step: i32,
+        /// Base-two logarithm of the initial state width.
         width: Option<i32>,
+        /// Require the Picard proof after generating the candidate.
         certify: bool,
     },
+    /// Evolve the full requested horizon from a state box.
     Integrate {
+        /// Whole-horizon method used to construct the source trajectory.
         method: Method,
+        /// Number of nominal step caps in the horizon.
         steps: u64,
+        /// Base-two logarithm of the step cap.
         step: Option<i32>,
+        /// Base-two logarithm of the initial state width.
         width: Option<i32>,
     },
+    /// Cover the endpoint by subdividing the initial state.
     Reach {
+        /// Number of nominal step caps in the horizon.
         steps: u64,
+        /// Base-two logarithm of the initial state width.
         width: Option<i32>,
+        /// Base-two logarithm of the reachability tolerance.
         epsilon: i32,
     },
+    /// Solve on the normalized clock over physical time [0, steps/3].
     RationalTime {
+        /// Numerator n in the physical duration n/3.
         steps: u64,
     },
+    /// Derive a whole-horizon initial-state derivative from the prepared source.
     Sensitivity {
+        /// Whole-horizon method used to construct the source trajectory.
         method: Method,
+        /// Number of nominal step caps in the horizon.
         steps: u64,
+        /// Number of nonconstant Peano–Baker terms per segment.
         terms: usize,
+        /// Base-two logarithm of the initial state width.
         width: i32,
     },
+    /// Certify the bidiagonal basis and prepare the transformed field.
     InCoordinates,
+    /// Factor a supplied triangular basis and prepare its transformed field.
     InQr,
+    /// Prepare a chart transition or evaluate a box using the prepared transition.
     Transition {
+        /// Time evaluation of a box through the transition when set.
         enclose: bool,
     },
 }
 
+/// Dispatch only the six compiled state dimensions and return preparation errors through the harness.
 fn job(spec: &Spec, op: Op) -> Job {
+    /// Instantiate the matching fixed-size field operations for the runtime fixture dimension.
     macro_rules! with_n {
         ($($n:literal)*) => {
             match spec.n {
                 $($n => { job_n::<$n>(spec, op) })*
-                n => panic!("unsupported dimension {n}"),
+                n => Err(format!("unsupported atlas dimension {n}").into()),
             }
         };
     }
-    with_n!(1 2 3 4 6 8)
+    with_n!(1 2 3 4 6 8).unwrap_or_else(|error| {
+        let diagnostic = format!("fixture preparation: {error}");
+        status_only(move || Err(diagnostic.clone()))
+    })
 }
 
-fn job_n<const N: usize>(spec: &Spec, op: Op) -> Job {
-    match op {
+/// Prepare typed inputs before the timer. Call the selected kernel with a fresh budget per invocation.
+fn job_n<const N: usize>(spec: &Spec, op: Op) -> Setup<Job> {
+    Ok(match op {
         Op::FromDefinition => {
-            let definition = spec.definition();
+            let definition = spec.definition()?;
             measured(
                 move || ExpressionField::<N>::from_definition(definition.clone(), &mut budget()),
-                Result::is_ok,
+                result_status,
             )
         }
         Op::Image(width) => {
-            let (f, b) = (field::<N>(spec), initial::<N>(spec, width));
+            let (f, b) = (field::<N>(spec)?, initial::<N>(spec, width));
             measured(
                 move || f.image(&time(0, 0), &b, &mut budget()),
-                Result::is_ok,
+                result_status,
             )
         }
         Op::Jacobian(width) => {
-            let (f, b) = (field::<N>(spec), initial::<N>(spec, width));
+            let (f, b) = (field::<N>(spec)?, initial::<N>(spec, width));
             measured(
                 move || f.jacobian(&time(0, 0), &b, &mut budget()),
-                Result::is_ok,
+                result_status,
             )
         }
         Op::TaylorModel { order, width } => {
-            let f = field::<N>(spec);
+            let f = field::<N>(spec)?;
             let request = FieldTaylorRequest {
                 time: DyadicInterval::new(0.into(), 1.into(), spec.taylor_step).unwrap(),
                 state: initial::<N>(spec, width),
@@ -960,28 +827,33 @@ fn job_n<const N: usize>(spec: &Spec, op: Op) -> Job {
             };
             measured(
                 move || f.taylor_model(request.clone(), &mut budget()),
-                Result::is_ok,
+                result_status,
             )
         }
         Op::Prepare(order) => {
-            let f = field::<N>(spec);
-            measured(move || f.flow_taylor(order, &mut budget()), Result::is_ok)
+            let f = field::<N>(spec)?;
+            measured(move || f.flow_taylor(order, &mut budget()), result_status)
         }
         Op::Restrict { from, to } => {
-            let p = program::<N>(spec, from);
-            measured(move || p.restrict_order(to, &mut budget()), Result::is_ok)
+            let p = program::<N>(spec, from)?;
+            measured(move || p.restrict_order(to, &mut budget()), result_status)
         }
         Op::Picard { step, width } => {
-            let f = field::<N>(spec);
-            let p = proposal(&f, initial(spec, width), step);
+            let f = field::<N>(spec)?;
+            let p = proposal(&f, initial(spec, width), step, &mut budget())?;
             measured(
                 move || f.certify_step(p.clone(), &mut budget()),
                 |r| done!(r.status(), PicardStatus::Certified),
             )
         }
         Op::TaylorStep { order, step, width } => {
-            let program = program::<N>(spec, order);
-            let p = proposal(&field::<N>(spec), initial(spec, width), step);
+            let program = program::<N>(spec, order)?;
+            let p = proposal(
+                &field::<N>(spec)?,
+                initial(spec, width),
+                step,
+                &mut budget(),
+            )?;
             measured(
                 move || program.certify_step(p.clone(), &mut budget()),
                 |r| done!(r.status(), FlowTaylorStatus::Certified),
@@ -993,13 +865,10 @@ fn job_n<const N: usize>(spec: &Spec, op: Op) -> Job {
             width,
             noise,
         } => {
-            let program = program::<N>(spec, order);
+            let program = program::<N>(spec, order)?;
             let start = initial::<N>(spec, width);
-            let p = proposal(&field::<N>(spec), start.clone(), step);
-            let state = Arc::new(
-                FlowNoiseState::new(time(0, 0), start, &mut EnclosureBudget::new(policy()))
-                    .unwrap(),
-            );
+            let p = proposal(&field::<N>(spec)?, start.clone(), step, &mut budget())?;
+            let state = Arc::new(FlowNoiseState::new(time(0, 0), start, &mut budget())?);
             let request = FlowNoiseRequest {
                 end: time(1, step),
                 candidate: p.candidate,
@@ -1018,17 +887,17 @@ fn job_n<const N: usize>(spec: &Spec, op: Op) -> Job {
             width,
             certify,
         } => {
-            let f = field::<N>(spec);
-            let proposer = f.rk4_proposer(&mut EnclosureBudget::new(policy())).unwrap();
+            let f = field::<N>(spec)?;
+            let proposer = f.rk4_proposer(&mut budget())?;
             let request = request::<N>(spec, width, 1, step);
-            unmeasured(move || {
+            status_only(move || {
                 let mut b = budget();
                 match proposer.propose(request.clone(), Rk4Options::default(), &mut b) {
                     Ok(p) if certify => {
                         done!(p.certify(&mut b).proof().status(), PicardStatus::Certified)
                     }
-                    Ok(_) => true,
-                    Err(_) => false,
+                    Ok(_) => Ok(()),
+                    Err(error) => Err(error.to_string()),
                 }
             })
         }
@@ -1037,19 +906,19 @@ fn job_n<const N: usize>(spec: &Spec, op: Op) -> Job {
             steps,
             step,
             width,
-        } => integrate::<N>(spec, method, steps, step, width),
+        } => integrate::<N>(spec, method, steps, step, width)?,
         Op::Sensitivity {
             method,
             steps,
             terms,
             width,
-        } => sensitivity::<N>(spec, method, steps, terms, width),
+        } => sensitivity::<N>(spec, method, steps, terms, width)?,
         Op::Reach {
             steps,
             width,
             epsilon,
         } => {
-            let f = field::<N>(spec);
+            let f = field::<N>(spec)?;
             let step = spec.picard_step;
             let request = ReachabilityRequest {
                 evolution: request::<N>(spec, width, steps, step),
@@ -1066,14 +935,12 @@ fn job_n<const N: usize>(spec: &Spec, op: Op) -> Job {
         }
         Op::RationalTime { steps } => {
             // Physical span [0, steps/3]; tau steps keep physical steps <= 2^picard_step.
-            let f = field::<N>(spec);
-            let clock = f
-                .on_time_span(
-                    Rational::from(0),
-                    Rational::from(steps as i64) / Rational::from(3),
-                    &mut EnclosureBudget::new(policy()),
-                )
-                .unwrap();
+            let f = field::<N>(spec)?;
+            let clock = f.on_time_span(
+                Rational::from(0),
+                Rational::from(steps as i64) / Rational::from(3),
+                &mut budget(),
+            )?;
             let tau = -(((steps as f64 / 3.0).log2().ceil() as i32) - spec.picard_step);
             let start = initial::<N>(spec, Some(-20));
             let opts = options(steps, tau);
@@ -1083,50 +950,49 @@ fn job_n<const N: usize>(spec: &Spec, op: Op) -> Job {
             )
         }
         Op::InCoordinates => {
-            let f = field::<N>(spec);
+            let f = field::<N>(spec)?;
             let change = bidiagonal_change(spec);
             measured(
                 move || f.in_coordinates(change.clone(), &mut budget()),
-                Result::is_ok,
+                result_status,
             )
         }
         Op::InQr => {
             // Lower-triangular all-ones basis: orthonormalization needs square roots.
-            let f = field::<N>(spec);
+            let f = field::<N>(spec)?;
             let basis: Vec<Vec<Real>> = (0..N)
                 .map(|i| (0..N).map(|j| Real::from(i64::from(j <= i))).collect())
                 .collect();
             let origin = bidiagonal_change(spec).origin;
-            unmeasured(move || {
-                f.in_qr_coordinates(basis.clone(), origin.clone(), &mut budget())
-                    .is_ok()
+            status_only(move || {
+                checked(f.in_qr_coordinates(basis.clone(), origin.clone(), &mut budget()))
+                    .map(|_| ())
             })
         }
         Op::Transition { enclose } => {
-            let from = identity_chart::<N>(spec);
-            let to = field::<N>(spec)
-                .in_coordinates(bidiagonal_change(spec), &mut EnclosureBudget::new(policy()))
-                .unwrap();
+            let from = identity_chart::<N>(spec)?;
+            let to = field::<N>(spec)?.in_coordinates(bidiagonal_change(spec), &mut budget())?;
             if enclose {
-                let transition = from
-                    .transition_to(&to, &mut EnclosureBudget::new(policy()))
-                    .unwrap();
+                let transition = from.transition_to(&to, &mut budget())?;
                 let b = initial::<N>(spec, Some(-8));
-                unmeasured(move || transition.enclose(b.clone(), &mut budget()).is_ok())
+                status_only(move || {
+                    checked(transition.enclose(b.clone(), &mut budget())).map(|_| ())
+                })
             } else {
-                unmeasured(move || from.transition_to(&to, &mut budget()).is_ok())
+                status_only(move || checked(from.transition_to(&to, &mut budget())).map(|_| ()))
             }
         }
-    }
+    })
 }
 
+/// Prepare the chosen whole-horizon controller, step cap and enclosure, then require completion.
 fn integrate<const N: usize>(
     spec: &Spec,
     method: Method,
     steps: u64,
     step: Option<i32>,
     width: Option<i32>,
-) -> Job {
+) -> Setup<Job> {
     let step = step.unwrap_or(match method {
         Method::Picard => spec.picard_step,
         Method::Taylor(0) | Method::Noise(0, _) | Method::Qr(0, _) => spec.picard_step,
@@ -1134,31 +1000,28 @@ fn integrate<const N: usize>(
     });
     let request = request::<N>(spec, width, steps, step);
     let opts = options(steps, step);
-    match method {
+    Ok(match method {
         Method::Picard => {
-            let f = field::<N>(spec);
+            let f = field::<N>(spec)?;
             measured(
                 move || f.integrate(request.clone(), opts.clone(), &mut budget()),
                 |r| done!(r.status(), EvolutionStatus::Completed),
             )
         }
         Method::Taylor(order) => {
-            let p = program::<N>(spec, order);
+            let p = program::<N>(spec, order)?;
             measured(
                 move || p.integrate(request.clone(), opts.clone(), &mut budget()),
                 |r| done!(r.status(), FlowTaylorEvolutionStatus::Completed),
             )
         }
         Method::Noise(order, noise) => {
-            let p = program::<N>(spec, order);
-            let state = Arc::new(
-                FlowNoiseState::new(
-                    time(0, 0),
-                    request.initial,
-                    &mut EnclosureBudget::new(policy()),
-                )
-                .unwrap(),
-            );
+            let p = program::<N>(spec, order)?;
+            let state = Arc::new(FlowNoiseState::new(
+                time(0, 0),
+                request.initial,
+                &mut budget(),
+            )?);
             let options = FlowNoiseEvolutionOptions {
                 maximum_noise: noise,
                 remainder: Default::default(),
@@ -1174,7 +1037,7 @@ fn integrate<const N: usize>(
             )
         }
         Method::Qr(order, proposals) => {
-            let chart = identity_chart::<N>(spec);
+            let chart = identity_chart::<N>(spec)?;
             // One frame selection per four nominal steps.
             let windows = steps.div_ceil(4);
             let options = QrEvolutionOptions {
@@ -1190,7 +1053,7 @@ fn integrate<const N: usize>(
             )
         }
         Method::Adaptive(maximum_order, limit) => {
-            let controller = field::<N>(spec).adaptive_taylor(AdaptiveTaylorOptions {
+            let controller = field::<N>(spec)?.adaptive_taylor(AdaptiveTaylorOptions {
                 minimum_order: 1,
                 maximum_order,
                 remainder_limits: std::array::from_fn(|_| time(1, limit)),
@@ -1202,7 +1065,7 @@ fn integrate<const N: usize>(
                 |r| done!(r.status(), AdaptiveTaylorStatus::Completed),
             )
         }
-    }
+    })
 }
 
 /// Times `sensitivity` over a source evolution built once, outside the timer,
@@ -1213,7 +1076,7 @@ fn sensitivity<const N: usize>(
     steps: u64,
     terms: usize,
     width: i32,
-) -> Job {
+) -> Setup<Job> {
     let step = match method {
         Method::Picard | Method::Taylor(0) | Method::Noise(0, _) | Method::Qr(0, _) => {
             spec.picard_step
@@ -1223,32 +1086,31 @@ fn sensitivity<const N: usize>(
     let request = request::<N>(spec, Some(width), steps, step);
     let opts = options(steps, step);
     let options = SensitivityOptions { terms };
-    let build = || EnclosureBudget::new(policy());
+    let build = budget;
+    /// Retain the source and evaluate its sensitivity, checking the horizon status of that same source.
     macro_rules! timed {
         ($source:expr, $completed:pat) => {{
             let source = Arc::new($source);
-            unmeasured(move || match source.sensitivity(options, &mut budget()) {
-                Ok(s) => done!(s.source().status(), $completed),
-                Err(error) => {
-                    if debug() {
-                        eprintln!("    failed: {error:?}");
-                    }
-                    false
-                }
-            })
+            measured(
+                move || source.sensitivity(options, &mut budget()),
+                |r| {
+                    let sensitivity = checked(r.as_ref())?;
+                    done!(sensitivity.source().status(), $completed)
+                },
+            )
         }};
     }
-    match method {
+    Ok(match method {
         Method::Picard => timed!(
-            field::<N>(spec).integrate(request, opts, &mut build()),
+            field::<N>(spec)?.integrate(request, opts, &mut build()),
             EvolutionStatus::Completed
         ),
         Method::Taylor(order) => timed!(
-            program::<N>(spec, order).integrate(request, opts, &mut build()),
+            program::<N>(spec, order)?.integrate(request, opts, &mut build()),
             FlowTaylorEvolutionStatus::Completed
         ),
         Method::Qr(order, proposals) => timed!(
-            identity_chart::<N>(spec).integrate_qr(
+            identity_chart::<N>(spec)?.integrate_qr(
                 request,
                 QrEvolutionOptions {
                     window: time(1, step + 2),
@@ -1262,7 +1124,7 @@ fn sensitivity<const N: usize>(
             QrEvolutionStatus::Completed
         ),
         Method::Adaptive(maximum_order, limit) => timed!(
-            field::<N>(spec)
+            field::<N>(spec)?
                 .adaptive_taylor(AdaptiveTaylorOptions {
                     minimum_order: 1,
                     maximum_order,
@@ -1274,8 +1136,12 @@ fn sensitivity<const N: usize>(
             AdaptiveTaylorStatus::Completed
         ),
         Method::Noise(order, noise) => timed!(
-            program::<N>(spec, order).integrate_noise(
-                Arc::new(FlowNoiseState::new(time(0, 0), request.initial, &mut build()).unwrap()),
+            program::<N>(spec, order)?.integrate_noise(
+                Arc::new(FlowNoiseState::new(
+                    time(0, 0),
+                    request.initial,
+                    &mut build()
+                )?),
                 request.end,
                 FlowNoiseEvolutionOptions {
                     maximum_noise: noise,
@@ -1287,13 +1153,14 @@ fn sensitivity<const N: usize>(
             ),
             FlowNoiseEvolutionStatus::Completed
         ),
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------
 // Sweeps
 // ---------------------------------------------------------------------------
 
+/// Publish small exact integer exponents, orders or limits as binary64 axis coordinates.
 fn ints(values: &[i32]) -> Vec<f64> {
     values.iter().map(|&v| f64::from(v)).collect()
 }
@@ -1303,10 +1170,18 @@ fn random_width(rng: &mut Rng, lo: i32, hi: i32) -> Option<i32> {
     Some(rng.range(i64::from(lo), i64::from(hi)) as i32)
 }
 
+/// Read CLI settings, run the selected series under the available watchdog, and write the atlas.
 fn main() {
     let mut atlas = Atlas::from_args("hyperdynamics");
+    with_watchdog(atlas.config().single_ceiling * 3 / 2, || {
+        run_atlas(&mut atlas)
+    });
+    atlas.finish();
+}
+
+/// Register and execute the selected field, step, evolution, reachability and coordinate workloads.
+fn run_atlas(atlas: &mut Atlas) {
     let quick = atlas.config().quick;
-    start_watchdog(atlas.config().single_ceiling * 3 / 2);
 
     let decay = Spec::decay();
     let rotation = Spec::rotation();
@@ -1412,7 +1287,7 @@ fn main() {
         "field",
         "taylor_model by order",
         "total polynomial degree",
-        "ExpressionField::taylor_model: certified multivariate Taylor model of the field on a time/state box (width 2^-4).",
+        "ExpressionField::taylor_model: certified multivariate Taylor model of the field on a box with state width 2^-4 and time interval from zero to the field's Taylor step cap.",
     );
     for spec in nonlinear {
         atlas.sweep(
@@ -1611,7 +1486,7 @@ fn main() {
         "step",
         "affine-noise certify_noise_step by initial width",
         "log2 state-box width",
-        "FlowTaylorProgram::certify_noise_step at order 4: one correlated affine endpoint step (16 retained columns) for boxes of width 2^k.",
+        "FlowTaylorProgram::certify_noise_step at order 4: one correlated affine endpoint step (up to 16 retained columns) for boxes of width 2^k.",
     );
     for spec in [&rotation, &vdp, &lv, &lorenz] {
         atlas.sweep(
@@ -1660,7 +1535,7 @@ fn main() {
         "step",
         "RK4 proposal + certify by step size",
         "log2 step size",
-        "Rk4Proposer::propose followed by exact Picard certification of the padded RK4 candidate; failures are candidates the verifier rejects.",
+        "Rk4Proposer::propose followed by exact Picard certification of the padded RK4 candidate; failures can arise in proposal generation or verification.",
     );
     for spec in evolving {
         atlas.sweep(
@@ -1685,7 +1560,7 @@ fn main() {
         "evolution",
         "Picard integrate by horizon",
         "horizon (multiples of the Picard step cap)",
-        "ExpressionField::integrate (first-order native Picard steps) over n step caps, near-point box (width 2^-20). Exact Cartesian endpoints of nonlinear fields grow by several bits per step until the per-stage scalar bit limit (2^20 here) stops the run.",
+        "ExpressionField::integrate (first-order native Picard steps) over n step caps, near-point box (width 2^-20). Exact Cartesian endpoints of nonlinear fields grow and can reach the per-stage scalar bit limit (2^20 here).",
     );
     for spec in evolving {
         atlas.sweep(
@@ -1760,7 +1635,7 @@ fn main() {
         "evolution",
         "initial-state sensitivity by source method",
         "horizon (multiples of the source step cap)",
-        "sensitivity with 8 series terms over completed Picard, order-4 Taylor, adaptive Taylor (orders 1..=6, endpoint remainder limit 2^-20), order-3 QR-frame and order-4 affine-noise (2 columns, default rounding and cutoff; widths matched 64 columns on Van der Pol at a tenth of the build time) evolutions of n step caps from a box of width 2^-6, as in the QR integrate sweep (near-point boxes exhaust scalar size in the first QR window). Each source is built outside the timer; every method derives from the Picard proofs its segments retain, and QR adds two chart products per segment plus one exact transition per frame change.",
+        "sensitivity with 8 series terms over completed Picard, order-4 Taylor, adaptive Taylor (orders 1..=6, endpoint remainder limit 2^-20), order-3 QR-frame and order-4 affine-noise (at most 2 columns, default rounding and cutoff) evolutions of n step caps from a box of width 2^-6, as in the QR integrate sweep. Each source is built outside the timer; every method derives from the Picard proofs its segments retain, and QR adds two chart products per segment plus one exact transition per frame change.",
     );
     for (label, method) in [
         ("Picard", Method::Picard),
@@ -1793,7 +1668,7 @@ fn main() {
         "evolution",
         "Taylor integrate by horizon",
         "horizon (multiples of the Taylor step cap)",
-        "FlowTaylorProgram::integrate at order 4 (Cartesian boxes) over n step caps, near-point box. Cartesian endpoints stay exact, so nonlinear fields grow endpoint mantissas every step until the per-stage scalar bit limit stops them (atlas: 2^20 bits; last series: the default 16384). Riccati also blows up at t = 2 (n = 64).",
+        "FlowTaylorProgram::integrate at order 4 (Cartesian boxes) over n step caps, near-point box. Cartesian endpoints stay exact, so endpoint mantissa growth can reach the per-stage scalar bit limit (atlas: 2^20 bits; last series: the default 16384-bit scalar ceiling). The Riccati trajectory from the box center blows up at t = 2 (n = 64). Other positive initial values blow up at their reciprocals.",
     );
     for spec in evolving {
         atlas.sweep(
@@ -1814,7 +1689,7 @@ fn main() {
         );
     }
     atlas.sweep(
-        "Van der Pol, default 16384-bit policy",
+        "Van der Pol, default scalar-bit limit",
         &horizons,
         |m, _| {
             default_bits(job(
@@ -1919,7 +1794,7 @@ fn main() {
         "evolution",
         "Taylor integrate by initial width",
         "log2 state-box width",
-        "FlowTaylorProgram::integrate at order 4 over 4 step caps (Lorenz: 2) for boxes of width 2^k: wide boxes widen the tubes and make steps fail.",
+        "FlowTaylorProgram::integrate at order 4 over 4 step caps (Lorenz: 2) for boxes of width 2^k: wider inputs can change proof outcomes.",
     );
     for spec in evolving {
         atlas.sweep(
@@ -1992,7 +1867,7 @@ fn main() {
         "evolution",
         "Taylor integrate by nonlinearity",
         "Van der Pol mu",
-        "FlowTaylorProgram::integrate of Van der Pol over [0, 1/4] with step cap 1/16 as mu grows: stiffness forces halvings and eventually failure.",
+        "FlowTaylorProgram::integrate of Van der Pol over [0, 1/4] with step cap 1/16 as mu grows: the report records whether the requested horizon completed.",
     );
     let mus = ints(&[-4, -2, 0, 1, 2, 3, 4, 5, 6]);
     for order in [2usize, 4, 8] {
@@ -2085,7 +1960,7 @@ fn main() {
         "evolution",
         "affine-noise integrate_noise by horizon",
         "horizon (multiples of the Taylor step cap)",
-        "FlowTaylorProgram::integrate_noise at order 4 (correlated affine endpoints, 16 columns) over n step caps from a box of width 2^-6.",
+        "FlowTaylorProgram::integrate_noise at order 4 (correlated affine endpoints, at most 16 columns) over n step caps from a box of width 2^-6.",
     );
     for spec in [&rotation, &lv, &vdp, &lorenz] {
         atlas.sweep(
@@ -2173,7 +2048,7 @@ fn main() {
         "evolution",
         "affine-noise integrate_noise by initial width",
         "log2 state-box width",
-        "FlowTaylorProgram::integrate_noise at order 4 (16 columns) over 4 step caps (Lorenz: 2) for boxes of width 2^k; compare with the Cartesian width sweep.",
+        "FlowTaylorProgram::integrate_noise at order 4 (up to 16 columns) over 4 step caps (Lorenz: 2) for boxes of width 2^k; compare with the Cartesian width sweep.",
     );
     for spec in evolving {
         atlas.sweep(
@@ -2215,7 +2090,7 @@ fn main() {
         "evolution",
         "method comparison: rotation of a wide box",
         "horizon (multiples of 1/8)",
-        "Linear rotation of a box of width 1/4 over n eighths of a time unit by each integrator (Picard at step 1/64, the others at 1/8). Cartesian boxes wrap (widen) but complete; correlated noise and QR frames pay per step to keep the set tight.",
+        "Linear rotation of a box of width 1/4 over n eighths of a time unit by each integrator (Picard at step 1/64, the others at 1/8). The report compares completion and resource use for these representations.",
     );
     let wide = Some(-2);
     for (kind, method, step) in [
@@ -2304,7 +2179,7 @@ fn main() {
         "evolution",
         "rational-time integrate by horizon",
         "horizon n (physical span [0, n/3])",
-        "RationalTimeField::integrate: Picard evolution of the clock-normalized field over the exact rational span [0, n/3], near-point box, physical steps at most the Picard step cap. Van der Pol needs dozens of exact Picard steps and stops on endpoint mantissa growth.",
+        "RationalTimeField::integrate: Picard evolution of the clock-normalized field over the exact rational span [0, n/3], near-point box, physical steps at most the Picard step cap. The report records the reached status for each field.",
     );
     for spec in [&decay, &rotation, &vdp] {
         atlas.sweep(
@@ -2403,7 +2278,7 @@ fn main() {
         "coordinates",
         "in_qr_coordinates by dimension",
         "state dimension",
-        "ExpressionField::in_qr_coordinates: exact QR of a lower-triangular all-ones basis (irrational square roots), then the transformed field.",
+        "ExpressionField::in_qr_coordinates: exact QR of a lower-triangular all-ones basis (nontrivial radicals for dimension above one), then the transformed field.",
     );
     for (kind, family) in [
         ("linear chain", Spec::chain as fn(usize) -> Spec),
@@ -2430,6 +2305,186 @@ fn main() {
             call,
         );
     }
+}
 
-    atlas.finish();
+/// Regression witnesses for the fields and receipts published in the atlas.
+#[cfg(test)]
+mod tests {
+    use super::report::Measure;
+    use super::*;
+    use perf_atlas::Outcome;
+    use std::rc::Rc;
+
+    /// All three periodic neighbors coincide in one dimension, giving x' = 8 - x.
+    #[test]
+    fn scalar_lorenz96_has_the_periodic_linear_field() {
+        let spec = Spec::lorenz96(1);
+        let f = field::<1>(&spec).unwrap();
+        let image = f
+            .image(
+                &time(0, 0),
+                &BoxN::new([time(3, 0)]).unwrap(),
+                &mut budget(),
+            )
+            .unwrap();
+        assert_eq!(image.lanes().unwrap()[0], time(5, 0));
+    }
+
+    /// Reading a resource shape repeatedly must describe the single timed execution.
+    #[test]
+    fn resource_shape_uses_the_returned_value() {
+        let calls = Rc::new(Cell::new(0));
+        let counter = calls.clone();
+        let job = measured(
+            move || {
+                let n = counter.get() + 1;
+                counter.set(n);
+                BoxN::new([time(n, 0)]).unwrap()
+            },
+            |_| Ok(()),
+        );
+        let result = job();
+        assert!(result.succeeded());
+        assert_eq!(result.shape().unwrap().bits, 1);
+        assert_eq!(result.shape().unwrap().bits, 1);
+        assert_eq!(calls.get(), 1);
+    }
+    /// A box narrower than the center grid keeps its requested width and center.
+    #[test]
+    fn narrow_width_and_coordinate_origin_share_the_authored_center() {
+        let spec = Spec::decay().jitter(&mut Rng::new(42), 1.0);
+        let center = time(center_mantissa(spec.center[0]), GRID);
+        let b = interval(spec.center[0], Some(-55));
+        let mut arithmetic = hyperinterval::DyadicBudget::new(1024, 1_000_000);
+        assert_eq!(b.width(&mut arithmetic).unwrap(), time(1, -55));
+        assert_eq!(b.midpoint(&mut arithmetic).unwrap(), center);
+        assert_eq!(
+            bidiagonal_change(&spec).origin,
+            [Real::new(
+                Rational::from(center_mantissa(spec.center[0])) * power_of_two(-48)
+            )]
+        );
+    }
+
+    /// A label collision cannot replace a derivative or turn an invalid source into a cache hit.
+    #[test]
+    fn preparations_are_bound_to_the_derivatives_and_preserve_failures() {
+        let make = |rhs| Spec::new("shared test label", vec![rhs], vec![2.0], -3, -6);
+        let probe = |spec| {
+            field::<1>(&spec)
+                .unwrap()
+                .image(
+                    &time(0, 0),
+                    &BoxN::new([time(2, 0)]).unwrap(),
+                    &mut budget(),
+                )
+                .unwrap()
+        };
+        assert_eq!(probe(make(-x(0))).lanes().unwrap()[0], time(-2, 0));
+        assert_eq!(probe(make(x(0))).lanes().unwrap()[0], time(2, 0));
+        let invalid = call(&job(&make(x(17)), Op::Image(None)));
+        assert!(!invalid.succeeded());
+        assert!(invalid.reason().unwrap().contains("fixture preparation"));
+        assert!(invalid.shape().is_none());
+        assert_eq!(probe(make(x(0))).lanes().unwrap()[0], time(2, 0));
+    }
+
+    /// An interrupted proposal search cannot supply an invented candidate.
+    #[test]
+    fn cancelled_proposal_search_reports_the_stop_and_can_retry() {
+        let spec = Spec::decay();
+        let field = field::<1>(&spec).unwrap();
+        let token = CancellationToken::new();
+        token.cancel();
+        let mut stopped = EnclosureBudget::new(policy());
+        stopped.set_cancellation(Some(token));
+        let error = proposal(&field, initial(&spec, Some(-8)), -6, &mut stopped).unwrap_err();
+        assert!(format!("{error}").contains("Cancel"), "{error}");
+        assert!(proposal(&field, initial(&spec, Some(-8)), -6, &mut budget()).is_ok());
+    }
+
+    /// Order belongs to the retained proof even when only a few noise columns survive.
+    #[test]
+    fn noise_and_sensitivity_shapes_follow_the_completed_proofs() {
+        let spec = Spec::decay();
+        let noise = call(&job(
+            &spec,
+            Op::NoiseStep {
+                order: 3,
+                step: -6,
+                width: Some(-6),
+                noise: 2,
+            },
+        ));
+        assert!(noise.succeeded(), "{:?}", noise.reason());
+        let shape = noise.shape().unwrap();
+        assert_eq!(shape.depth, 3);
+        assert!(shape.nodes <= 2);
+        let derivative = call(&job(
+            &spec,
+            Op::Sensitivity {
+                method: Method::Picard,
+                steps: 1,
+                terms: 4,
+                width: -6,
+            },
+        ));
+        assert!(derivative.succeeded(), "{:?}", derivative.reason());
+        let shape = derivative.shape().unwrap();
+        assert_eq!((shape.nodes, shape.depth), (1, 4));
+        assert!(shape.bits > 0);
+    }
+
+    /// Empty Cartesian carriers retain no lane or matrix-entry payloads.
+    #[test]
+    fn empty_carriers_report_zero_stored_entries() {
+        assert_eq!(
+            BoxN::<DyadicInterval, 2>::empty()
+                .unwrap()
+                .measure()
+                .unwrap()
+                .nodes,
+            0
+        );
+        assert_eq!(
+            IntervalMatrix::<DyadicInterval, 2, 2>::empty()
+                .unwrap()
+                .measure()
+                .unwrap()
+                .nodes,
+            0
+        );
+    }
+
+    /// A caught callback panic restores the ceiling for the next measurement.
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn default_scalar_limit_is_restored_after_unwind() {
+        let previous = policy().scalar_bits;
+        let run = default_bits(status_only(|| {
+            assert_eq!(policy().scalar_bits, EnclosurePolicy::default().scalar_bits);
+            panic!("test interruption");
+        }));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
+        assert_eq!(policy().scalar_bits, previous);
+    }
+    /// On a threadless host the atlas still executes; on native hosts its worker cancels charged stages.
+    #[test]
+    fn watchdog_lifetime_matches_the_atlas_run() {
+        let mut ran = false;
+        with_watchdog(Duration::ZERO, || {
+            ran = true;
+            let mut watched = budget();
+            if WATCH.with_borrow(Option::is_some) {
+                let started = Instant::now();
+                while watched.graph_budget().charge(0).is_ok() {
+                    assert!(started.elapsed() < Duration::from_secs(5));
+                    std::thread::yield_now();
+                }
+            }
+        });
+        assert!(ran);
+        assert!(WATCH.with_borrow(Option::is_none));
+        assert!(budget().graph_budget().charge(0).is_ok());
+    }
 }

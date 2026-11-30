@@ -243,8 +243,11 @@
     {
       "path": "crates/hyperdynamics/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "ea2a3837ae4f2af8f4077af0b5dd05b1be090d0b39bd41dd597ffde92b20576c"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "ea2a3837ae4f2af8f4077af0b5dd05b1be090d0b39bd41dd597ffde92b20576c",
+      "review_base_revision": "b10a5d7c9",
+      "reviewed_sha256": "59c80ec1c7967a93fcf2eb735b0c7ff7331198ab12556be088f914193fed5f8d",
+      "generated_scope": "Reviewed every authored fixture, cached preparation, operator, policy, watchdog, result reader and registered sweep, grid and fuzz recipe. Private Rustdoc covered 167 named items across the example and extracted report module, plus two derived methods with no attached docs. Native and WASI tests cover periodic indexing, exact widths and frame origins, cache identity, cancellation and retry, retained result shapes, noise order, sensitivity and worker lifetime."
     },
     {
       "path": "crates/hyperdynamics/src/field.rs",
