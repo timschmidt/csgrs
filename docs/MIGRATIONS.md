@@ -1,5 +1,20 @@
 # Migrations
 
+## Hypervoxel logical cell counts (2026-11-29)
+
+Aggregate count fields now use `u64` on every target. A depth-21 frame
+represents 2⁶³ finest cells even when its SVO occupies a single node.
+Use `usize::try_from(count)` at allocation boundaries. Physical node and
+collection lengths still use `usize`. Dense whole-frame voxelizers return
+`AddressOverflow` before traversal if their visit count exceeds `usize::MAX`.
+
+Existing native-count constructors accept the same argument types. Use
+`VoxelOccupancyInterval::from_logical_counts` for fallible construction
+from unsigned 64-bit counts and `VoxelAggregateFacts::combine` for fallible
+composition across frames. Counts must satisfy `definite <= possible <= total`.
+The infallible convenience functions panic on invalid counts or an unrepresentable
+sum. A zero-cell summary contributes no occupied cells or volume to its parent.
+
 ## Hypervoxel address validation and surface winding (2026-11-29)
 
 Construct voxel addresses with `VoxelAddress::new` when accepting coordinates

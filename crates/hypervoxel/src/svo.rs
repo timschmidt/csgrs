@@ -9,9 +9,9 @@
 use rustc_hash::FxHashMap;
 
 use crate::{
-    AggregateCertainty, GridFrame, HypervoxelResult, MaterialRegionId, OccupancyState,
-    SparseVoxelGrid, VoxelAddress, VoxelAggregateFacts, VoxelCell, VoxelOccupancyInterval,
-    VoxelPayload,
+    AggregateCertainty, GridFrame, HypervoxelError, HypervoxelResult, MaterialRegionId,
+    OccupancyState, SparseVoxelGrid, VoxelAddress, VoxelAggregateFacts, VoxelCell,
+    VoxelOccupancyInterval, VoxelPayload,
 };
 
 /// Interned SVO node identifier.
@@ -20,6 +20,15 @@ pub struct SvoNodeId(
     /// Slot in the owning grid's node array.
     pub u32,
 );
+
+impl SvoNodeId {
+    /// Maps an allocated slot to its compact ID, reporting exhaustion before an ID can alias.
+    fn from_slot(slot: usize) -> HypervoxelResult<Self> {
+        u32::try_from(slot)
+            .map(Self)
+            .map_err(|_| HypervoxelError::SvoNodeLimit)
+    }
+}
 
 /// Structural interning key scoped to one grid. Leaf depth determines its logical volume.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -119,9 +128,9 @@ impl SvoMaterialRegions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SvoAggregate {
     /// Lower count of occupied finest cells.
-    definite_filled_cells: usize,
+    definite_filled_cells: u64,
     /// Upper count including boundary, mixed, unknown and lossy cells.
-    possible_occupied_cells: usize,
+    possible_occupied_cells: u64,
     /// Distinct material identifiers observed in payloads.
     material_regions: SvoMaterialRegions,
     /// Union of boundary, mixed, unknown and lossy evidence.
@@ -147,8 +156,8 @@ impl SvoAggregate {
             _ => SvoMaterialRegions::None,
         };
         let definite_filled_cells =
-            usize::from(cell.occupancy == OccupancyState::Filled) * total_cells;
-        let possible_occupied_cells = usize::from(matches!(
+            u64::from(cell.occupancy == OccupancyState::Filled) * total_cells;
+        let possible_occupied_cells = u64::from(matches!(
             cell.occupancy,
             OccupancyState::Filled
                 | OccupancyState::Boundary
@@ -193,7 +202,7 @@ impl SvoAggregate {
     }
 
     /// Count the finest cells represented by this subtree height.
-    fn child_count(&self) -> usize {
+    fn child_count(&self) -> u64 {
         logical_leaf_cells(self.remaining_depth)
     }
 
@@ -242,19 +251,20 @@ impl SvoAggregate {
             has_unknown: self.flags & AGGREGATE_HAS_UNKNOWN != 0,
             has_lossy: self.flags & AGGREGATE_HAS_LOSSY != 0,
             material_regions: self.material_regions.to_set(),
-            occupancy_interval: VoxelOccupancyInterval::from_counts(
+            occupancy_interval: VoxelOccupancyInterval::from_logical_counts(
                 child_count,
                 self.definite_filled_cells,
                 self.possible_occupied_cells,
                 certainty,
-            ),
+            )
+            .expect("SVO subtree counts partition the frame"),
             certainty,
         }
     }
 }
 
 /// Classify a nonempty count by loss, uncertainty, boundary or mixed evidence before exact occupancy.
-fn aggregate_certainty(child_count: usize, flags: u8) -> AggregateCertainty {
+fn aggregate_certainty(child_count: u64, flags: u8) -> AggregateCertainty {
     if child_count == 0 {
         AggregateCertainty::Unknown
     } else if flags & AGGREGATE_HAS_LOSSY != 0 {
@@ -323,7 +333,7 @@ pub struct SvoVoxelGrid {
 }
 
 impl SvoVoxelGrid {
-    /// Create an empty interned grid. Its logical finest-cell count must fit a native usize.
+    /// Create an empty grid with one uniform leaf at any admitted frame depth.
     pub fn new(frame: GridFrame) -> Self {
         let frame_depth = frame.depth();
         let empty_cell = VoxelCell::empty();
@@ -332,17 +342,18 @@ impl SvoVoxelGrid {
             nodes: Vec::new(),
             interned: FxHashMap::default(),
             root: SvoNodeId(0),
-            root_aggregate: VoxelAggregateFacts::from_uniform_cell(
-                logical_leaf_cells(frame_depth),
-                &empty_cell,
-            ),
+            root_aggregate: SvoAggregate::from_uniform_cell(frame_depth, &empty_cell).to_public(),
         };
-        let root = grid.intern_leaf(empty_cell, frame_depth);
+        let root = grid
+            .intern_leaf(empty_cell, frame_depth)
+            .expect("first node occupies slot zero");
         grid.root = root;
         grid
     }
 
-    /// Compacts sparse-grid storage into an interned SVO-DAG.
+    /// Compacts a sparse grid, building Morton-sorted finest cells in one pass or
+    /// replaying mixed-depth edits in iteration order. Returns [`HypervoxelError::SvoNodeLimit`]
+    /// if the distinct physical nodes exceed the compact ID space.
     pub fn from_sparse_grid(source: &SparseVoxelGrid) -> HypervoxelResult<Self> {
         let mut grid = Self::new(source.frame().clone());
         let mut non_finest_depth_cells = 0_usize;
@@ -357,7 +368,7 @@ impl SvoVoxelGrid {
 
         if non_finest_depth_cells == 0 {
             entries.sort_unstable_by_key(|(address, _)| address.morton_code());
-            grid.root = grid.build_finest_sparse_subtree(&entries, 0);
+            grid.root = grid.build_finest_sparse_subtree(&entries, 0)?;
             grid.refresh_root_aggregate();
         } else {
             for (address, cell) in entries {
@@ -410,8 +421,16 @@ impl SvoVoxelGrid {
         stats
     }
 
-    /// Materialize every nonempty finest-level cell. One uniform leaf can expand to its entire volume.
+    /// Materialize every nonempty finest-level cell. Returns [`HypervoxelError::AddressOverflow`]
+    /// if the output count exceeds `usize::MAX`. A representable count can still require
+    /// storage proportional to the full frame, even for a single uniform leaf.
     pub fn to_sparse_grid(&self) -> HypervoxelResult<SparseVoxelGrid> {
+        usize::try_from(
+            self.root_aggregate
+                .occupancy_interval
+                .possible_occupied_cells,
+        )
+        .map_err(|_| HypervoxelError::AddressOverflow)?;
         let mut sparse = SparseVoxelGrid::new(self.frame.clone());
         self.replay_node_to_sparse(self.root, [0, 0, 0], self.frame.depth(), &mut sparse)?;
         Ok(sparse)
@@ -442,10 +461,19 @@ impl SvoVoxelGrid {
         }
     }
 
-    /// Sets a cell by path-copying and interning changed nodes.
+    /// Replaces the addressed subtree by path-copying and interning changed nodes.
+    /// An invalid address or exhausted physical node IDs leave the original grid intact.
     pub fn set(&mut self, address: VoxelAddress, cell: VoxelCell) -> HypervoxelResult<()> {
         address.validate_in_frame(&self.frame)?;
-        self.root = self.set_recursive(self.root, address, 0, cell)?;
+        let original_len = self.nodes.len();
+        self.root = match self.set_recursive(self.root, address, 0, cell) {
+            Ok(root) => root,
+            Err(error) => {
+                self.interned.retain(|_, id| (id.0 as usize) < original_len);
+                self.nodes.truncate(original_len);
+                return Err(error);
+            }
+        };
         self.refresh_root_aggregate();
         Ok(())
     }
@@ -461,23 +489,27 @@ impl SvoVoxelGrid {
     }
 
     /// Reuse an identical leaf of the same height or append its value and count summary.
-    fn intern_leaf(&mut self, cell: VoxelCell, remaining_depth: u8) -> SvoNodeId {
+    fn intern_leaf(&mut self, cell: VoxelCell, remaining_depth: u8) -> HypervoxelResult<SvoNodeId> {
         let key = SvoNodeKey::Leaf {
             cell,
             remaining_depth,
         };
         if let Some(id) = self.interned.get(&key) {
-            return *id;
+            return Ok(*id);
         }
-        let id = SvoNodeId(self.nodes.len() as u32);
+        let id = SvoNodeId::from_slot(self.nodes.len())?;
         let aggregate = SvoAggregate::from_uniform_cell(remaining_depth, &cell);
         self.nodes.push(SvoNode::Leaf { cell, aggregate });
         self.interned.insert(key, id);
-        id
+        Ok(id)
     }
 
     /// Collapse eight equal uniform children, otherwise reuse or append the ordered branch.
-    fn intern_branch(&mut self, children: [SvoNodeId; 8], remaining_depth: u8) -> SvoNodeId {
+    fn intern_branch(
+        &mut self,
+        children: [SvoNodeId; 8],
+        remaining_depth: u8,
+    ) -> HypervoxelResult<SvoNodeId> {
         if children.iter().all(|child| *child == children[0])
             && let SvoNode::Leaf { cell, .. } = self.node(children[0])
         {
@@ -486,9 +518,9 @@ impl SvoVoxelGrid {
 
         let key = SvoNodeKey::Branch(children);
         if let Some(id) = self.interned.get(&key) {
-            return *id;
+            return Ok(*id);
         }
-        let id = SvoNodeId(self.nodes.len() as u32);
+        let id = SvoNodeId::from_slot(self.nodes.len())?;
         let aggregate = SvoAggregate::from_aggregates(
             children.iter().map(|child| self.node(*child).aggregate()),
             remaining_depth,
@@ -498,7 +530,7 @@ impl SvoVoxelGrid {
             aggregate,
         });
         self.interned.insert(key, id);
-        id
+        Ok(id)
     }
 
     /// Partition a Morton-sorted finest-level slice at octant boundaries and intern its subtree.
@@ -506,7 +538,7 @@ impl SvoVoxelGrid {
         &mut self,
         entries: &[(VoxelAddress, VoxelCell)],
         current_depth: u8,
-    ) -> SvoNodeId {
+    ) -> HypervoxelResult<SvoNodeId> {
         let remaining_depth = self.frame.depth() - current_depth;
         if entries.is_empty() {
             return self.intern_leaf(VoxelCell::empty(), remaining_depth);
@@ -531,7 +563,7 @@ impl SvoVoxelGrid {
             children[child] = self.build_finest_sparse_subtree(
                 &entries[boundaries[child]..boundaries[child + 1]],
                 current_depth + 1,
-            );
+            )?;
         }
         self.intern_branch(children, remaining_depth)
     }
@@ -545,21 +577,21 @@ impl SvoVoxelGrid {
         cell: VoxelCell,
     ) -> HypervoxelResult<SvoNodeId> {
         if current_depth == address.depth {
-            return Ok(self.intern_leaf(cell, self.frame.depth() - current_depth));
+            return self.intern_leaf(cell, self.frame.depth() - current_depth);
         }
 
         let remaining_child_depth = self.frame.depth() - current_depth - 1;
         let mut children = match self.node(node_id) {
             SvoNode::Leaf { cell, .. } => {
                 let cell = *cell;
-                [self.intern_leaf(cell, remaining_child_depth); 8]
+                [self.intern_leaf(cell, remaining_child_depth)?; 8]
             }
             SvoNode::Branch { children, .. } => *children,
         };
         let child = child_index(address, current_depth);
         children[child as usize] =
             self.set_recursive(children[child as usize], address, current_depth + 1, cell)?;
-        Ok(self.intern_branch(children, self.frame.depth() - current_depth))
+        self.intern_branch(children, self.frame.depth() - current_depth)
     }
 
     /// Skip empty leaves and expand nonempty descendants at their finest-level origins.
@@ -618,9 +650,9 @@ fn replay_leaf_block(
     Ok(())
 }
 
-/// Compute 8 to the subtree height in a native count. The result must fit usize.
-fn logical_leaf_cells(remaining_depth: u8) -> usize {
-    1_usize << (3 * usize::from(remaining_depth))
+/// Count logical finest cells. Valid subtree heights 0 through 21 require at most 2^63 cells.
+fn logical_leaf_cells(remaining_depth: u8) -> u64 {
+    1_u64 << (3 * remaining_depth)
 }
 
 /// Extract the next octant from an address deeper than the current level.
@@ -630,4 +662,25 @@ fn child_index(address: VoxelAddress, current_depth: u8) -> u8 {
     let y = ((address.xyz[1] >> shift) & 1) as u8;
     let z = ((address.xyz[2] >> shift) & 1) as u8;
     x | (y << 1) | (z << 2)
+}
+
+/// Boundary of the physical node index, independent of the represented logical volume.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The first unrepresentable slot cannot alias the root's identifier.
+    #[test]
+    fn compact_id_preserves_the_last_slot_and_rejects_its_successor() {
+        assert_eq!(
+            SvoNodeId::from_slot(u32::MAX as usize),
+            Ok(SvoNodeId(u32::MAX))
+        );
+        if let Some(next) = (u32::MAX as usize).checked_add(1) {
+            assert_eq!(
+                SvoNodeId::from_slot(next),
+                Err(HypervoxelError::SvoNodeLimit)
+            );
+        }
+    }
 }

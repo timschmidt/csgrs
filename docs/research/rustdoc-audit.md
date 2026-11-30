@@ -32530,16 +32530,66 @@ segment points. The repository runner rendered the indexed surface report with
 two skipped points. These observations make no timing improvement claim.
 The integration ledger now has 22 incoming files pending whole-file review.
 
-### Open 32-bit SVO count failure
+### Hypervoxel logical counts and native traversal limits (2026-11-29)
 
-On WASI Preview 1, `SvoVoxelGrid::new(GridFrame::unit(11).unwrap())` panics
-in `logical_leaf_cells` when computing the count of an empty uniform subtree.
-A depth-11 cube has 8,589,934,592 logical finest cells while physical storage
-only needs one uniform leaf. Depth 21 is valid in the address domain. Review
-the representation of logical counts in the public aggregate and occupancy
-interval types, preserve existing supported callers, and qualify compact
-empty and filled grids at depth 21 on native and WASI targets. The passing
-shallow fixture suite leaves this failure open.
+Reproduced two failures against `706aeab37` on WASI Preview 1. Constructing
+an empty depth-11 SVO overflowed a native-width shift. Composing an aggregate
+with zero represented cells invented one exact-empty child. The acceptance
+domain for the first case is any admitted depth through 21. The second case
+covers disjoint child packets, including an empty iterator and empty packets
+interleaved with nonempty ones. Both failures now have executable regressions.
+
+Reviewed `crates/hypervoxel/src/aggregate.rs`, `crates/hypervoxel/src/error.rs`,
+`crates/hypervoxel/src/frame.rs`, `crates/hypervoxel/src/lod.rs` and the
+changes to the previously reviewed `crates/hypervoxel/src/svo.rs`.
+Checked the aggregate constructors, count domains, exact rational endpoints,
+inherited certainty, report grouping, physical ID allocation and SVO replay.
+LOD counts the stored descendants it observes. A compressed SVO leaf
+represents every finest cell under it. Its two occupancy counters now use
+`u64`, sufficient for the maximum single-frame population of 2⁶³.
+The fallible parent constructor checks each denominator and returns a typed
+error before a sum could exceed `u64::MAX`. The native-count convenience
+entry points retain their signatures. See `docs/MIGRATIONS.md` for count
+field changes and validation behavior.
+
+Rechecked dense traversal count consumers in `src/halfspace.rs`, `src/solid.rs`,
+`src/triangle_mesh.rs`, `src/triangle_solid.rs` and `src/voxelize.rs` under
+`crates/hypervoxel`. Dense classifiers check the native visit count before
+their first scan. SVO replay checks the nonempty output count, so an empty
+depth-21 grid or one containing a single filled finest cell still replays on
+WASI. These checks cover integer representability. Large representable dense
+outputs still require sufficient memory and traversal time.
+
+Reviewed `crates/hypervoxel/tests/occupancy_counts.rs` and
+`crates/hypervoxel/fuzz/fuzz_targets/grid_address.rs`. The integration suite
+checks exact bounds by multiplication, casts at native collection boundaries,
+zero evidence, invalid packets, inherited certainty, cross-frame overflow
+and reuse after editing a maximum-depth root. The compact physical-ID check
+exercises the last 32-bit ID and its successor on a 64-bit host without
+allocating the arena. CI runs the occupancy harness on WASI.
+
+Nightly private and hidden Rustdoc JSON for the all-feature library contained
+documentation on all 214 named local items with source spans in the five
+reviewed owner modules outside derive attributes. The field checker covered
+80 local fields there, including unnamed payloads. The repository inventory
+observed 4,572 tracked paths, including 2,984 Rust paths. Whole-file semantic
+review of the 22 remaining incoming files and wider repository remains open.
+
+On x86-64 the depth-21 empty root occupied one physical node at an 80-byte
+stride. Replacing the root with material retained two allocated nodes. Clearing
+one finest corner retained 45 nodes occupying 3,600 bytes. WASI produced the
+same node counts with a 64-byte stride and 2,880 node bytes after the edit.
+These figures exclude spare capacity, the interning table and material side
+allocations.
+
+The all-feature native package passed 118 tests. WASI passed all 13 tests in
+the occupancy harness, including two 32-bit materialization preflights.
+Checked the test registrations in both executable runs. Standalone nightly
+Rustdoc JSON for the harness omits functions annotated with `#[test]`; it
+does not measure their coverage. The warnings-denied private library and
+atlas HTML build, package formatting, all-target all-feature Clippy, locked
+grid-address fuzz-target build and single fixed-input replay passed. The
+strict pedantic workflow scan reported no findings.
 
 ## Next work
 

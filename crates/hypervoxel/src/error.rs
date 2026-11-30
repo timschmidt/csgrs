@@ -10,27 +10,63 @@ pub type HypervoxelResult<T> = Result<T, HypervoxelError>;
 pub enum HypervoxelError {
     /// Native transformed-box enclosure failure with the original scalar cause.
     #[cfg(feature = "interval-enclosure")]
-    IntervalEnclosure(hyperlattice::IntervalLatticeError),
+    IntervalEnclosure(
+        /// Source lattice-enclosure error.
+        hyperlattice::IntervalLatticeError,
+    ),
     /// A grid depth exceeded the current bounded integer address model.
-    DepthTooLarge { depth: u8, max_supported: u8 },
+    DepthTooLarge {
+        /// Requested depth.
+        depth: u8,
+        /// Maximum depth whose Morton code fits the address representation.
+        max_supported: u8,
+    },
     /// A grid cell axis was structurally non-positive.
-    NonPositiveCellAxis { axis: usize },
+    NonPositiveCellAxis {
+        /// Zero-based coordinate axis of the failed predicate.
+        axis: usize,
+    },
     /// A grid cell axis could not be proved positive from scalar facts.
-    UnknownCellAxisSign { axis: usize },
+    UnknownCellAxisSign {
+        /// Zero-based coordinate axis of the failed predicate.
+        axis: usize,
+    },
     /// Integer address conversion would overflow the current exact bounds API.
     AddressOverflow,
     /// A child index was outside the octree child range `0..8`.
-    InvalidChildIndex(u8),
+    InvalidChildIndex(
+        /// Rejected octant index.
+        u8,
+    ),
     /// The caller requested an operation at a depth outside the grid frame.
-    DepthOutsideFrame { depth: u8, frame_depth: u8 },
+    DepthOutsideFrame {
+        /// Requested address depth.
+        depth: u8,
+        /// Finest level admitted by the owning frame.
+        frame_depth: u8,
+    },
     /// Exact ordering was required but could not be certified.
-    UnknownOrdering { axis: usize },
+    UnknownOrdering {
+        /// Zero-based coordinate axis of the failed predicate.
+        axis: usize,
+    },
     /// A lossy adapter could not represent an exact scalar as a primitive float.
-    LossyExportUnavailable { field: &'static str },
+    LossyExportUnavailable {
+        /// Name of the scalar or bound whose conversion or comparison failed.
+        field: &'static str,
+    },
     /// A query requires all addresses to live at one grid depth.
-    MismatchedAddressDepth { left: u8, right: u8 },
+    MismatchedAddressDepth {
+        /// Depth of the first address.
+        left: u8,
+        /// Depth of the second address.
+        right: u8,
+    },
     /// A certified scalar ordering was required for aggregate bounds.
-    UnknownScalarOrdering { field: &'static str },
+    UnknownScalarOrdering {
+        /// Name of the scalar or bound whose conversion or comparison failed.
+        field: &'static str,
+    },
     /// Field-envelope storage has inverted bounds or an invalid tensor shape.
     InvalidFieldEnvelope {
         /// Human-readable validation failure.
@@ -40,6 +76,26 @@ pub enum HypervoxelError {
     InvalidAxisPermutation,
     /// A support-mask direction must use axis `0..3` and sign `-1` or `1`.
     InvalidSupportDirection,
+    /// The interned node arena exhausted its 32-bit physical identifiers.
+    SvoNodeLimit,
+    /// Summed logical cell multiplicity exceeds the largest representable aggregate.
+    AggregateCountOverflow,
+    /// A child packet disagrees with its occupancy interval about its represented volume.
+    InconsistentAggregateCount {
+        /// Logical cells declared by the packet.
+        child_count: u64,
+        /// Denominator declared by its interval.
+        total_cells: u64,
+    },
+    /// Occupancy counts violated the containment of definite in possible in total cells.
+    InvalidOccupancyCounts {
+        /// Logical volume being summarized.
+        total_cells: u64,
+        /// Lower occupied-cell count.
+        definite_filled_cells: u64,
+        /// Upper occupied-cell count.
+        possible_occupied_cells: u64,
+    },
     /// Explicit aggregate cells exceeded the finite frame they were summarized into.
     InvalidAggregateSummary {
         /// Total cells in the finite frame or region.
@@ -60,6 +116,7 @@ pub enum HypervoxelError {
 }
 
 impl fmt::Display for HypervoxelError {
+    /// Formats the failed bound, axis, source, or resource limit for diagnostics.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             #[cfg(feature = "interval-enclosure")]
@@ -104,6 +161,25 @@ impl fmt::Display for HypervoxelError {
             Self::InvalidSupportDirection => {
                 write!(f, "support direction must use axis 0..3 and sign -1 or 1")
             }
+            Self::SvoNodeLimit => f.write_str("interned octree node index exceeds u32::MAX"),
+            Self::AggregateCountOverflow => {
+                f.write_str("aggregate logical cell count exceeds u64::MAX")
+            }
+            Self::InconsistentAggregateCount {
+                child_count,
+                total_cells,
+            } => write!(
+                f,
+                "aggregate has {child_count} logical cells but interval denominator is {total_cells}"
+            ),
+            Self::InvalidOccupancyCounts {
+                total_cells,
+                definite_filled_cells,
+                possible_occupied_cells,
+            } => write!(
+                f,
+                "expected definite ({definite_filled_cells}) <= possible ({possible_occupied_cells}) <= total ({total_cells})"
+            ),
             Self::InvalidAggregateSummary {
                 total_cells,
                 explicit_cells,
@@ -125,6 +201,7 @@ impl fmt::Display for HypervoxelError {
 }
 
 impl std::error::Error for HypervoxelError {
+    /// Exposes the underlying lattice error for enclosure failures.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         #[cfg(feature = "interval-enclosure")]
         if let Self::IntervalEnclosure(error) = self {
@@ -136,6 +213,7 @@ impl std::error::Error for HypervoxelError {
 
 #[cfg(feature = "interval-enclosure")]
 impl From<hyperlattice::IntervalLatticeError> for HypervoxelError {
+    /// Retains the enclosure failure with its lattice-level details.
     fn from(error: hyperlattice::IntervalLatticeError) -> Self {
         Self::IntervalEnclosure(error)
     }
@@ -143,6 +221,7 @@ impl From<hyperlattice::IntervalLatticeError> for HypervoxelError {
 
 #[cfg(feature = "interval-enclosure")]
 impl From<hyperlattice::interval::hyperinterval::IntervalError> for HypervoxelError {
+    /// Wraps an interval failure through the same lattice-enclosure error chain.
     fn from(error: hyperlattice::interval::hyperinterval::IntervalError) -> Self {
         Self::IntervalEnclosure(error.into())
     }

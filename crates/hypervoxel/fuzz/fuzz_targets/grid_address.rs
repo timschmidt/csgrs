@@ -1,3 +1,6 @@
+//! Replays one finest address across Morton, sparse, paged, and compressed stores.
+//! Checks its single-cell surface and edit cancellation, then exercises separate
+//! bounded dense fixtures for exact field intake and box classification.
 #![no_main]
 
 use hyperreal::Real;
@@ -117,5 +120,5 @@ fuzz_target!(|data: (u8, u64, u64, u64)| {
     )
     .unwrap();
     assert_eq!(report.unknown_cells, 0);
-    assert!(grid.len() <= report.aggregate.child_count);
+    assert!((grid.len() as u64) <= report.aggregate.child_count);
 });

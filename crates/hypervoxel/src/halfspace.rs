@@ -137,6 +137,7 @@ pub fn voxelize_exact_halfspace(
     let mut outside_cells = 0;
     let mut predicate_boundary_cells = 0;
     let mut predicate_unknown_cells = 0;
+    let total_cells = frame.traversal_cell_count()?;
     let cells_per_axis = frame.cells_per_axis();
 
     for z in 0..cells_per_axis {
@@ -213,7 +214,7 @@ pub fn voxelize_exact_halfspace(
     }
 
     let aggregate = VoxelAggregateFacts::from_explicit_cells_in_frame(
-        usize::try_from(cells_per_axis.pow(3)).map_err(|_| HypervoxelError::AddressOverflow)?,
+        total_cells,
         grid.iter().map(|(_, cell)| cell),
     )?;
     let report = VoxelizationReport {

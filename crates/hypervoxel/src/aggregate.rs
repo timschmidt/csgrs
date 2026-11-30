@@ -30,8 +30,9 @@ pub enum AggregateCertainty {
 /// Conservative facts for a parent or voxel grid.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoxelAggregateFacts {
-    /// Number of children represented by this aggregate.
-    pub child_count: usize,
+    /// Number of represented cells. Stored-cell summaries count entries at their supplied depths;
+    /// whole-frame and SVO summaries count finest cells, including implicit empty cells.
+    pub child_count: u64,
     /// Whether every child is empty.
     pub all_empty: bool,
     /// Whether every child is filled with no boundary/unknown/lossy state.
@@ -63,12 +64,12 @@ impl Eq for VoxelAggregateFacts {}
 /// explicit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoxelOccupancyInterval {
-    /// Number of children examined.
-    pub total_cells: usize,
+    /// Denominator in logical cells, including descendants represented by a uniform leaf.
+    pub total_cells: u64,
     /// Number of cells definitely filled.
-    pub definite_filled_cells: usize,
+    pub definite_filled_cells: u64,
     /// Number of cells that may be occupied.
-    pub possible_occupied_cells: usize,
+    pub possible_occupied_cells: u64,
     /// Lower exact occupancy fraction.
     pub lower: Real,
     /// Upper exact occupancy fraction.
@@ -80,13 +81,36 @@ pub struct VoxelOccupancyInterval {
 impl Eq for VoxelOccupancyInterval {}
 
 impl VoxelOccupancyInterval {
-    /// Builds exact rational occupancy bounds from explicit counts.
+    /// Builds bounds from native collection counts. An empty collection yields unknown bounds [0, 1].
+    ///
+    /// # Panics
+    /// Panics if the counts violate `definite <= possible <= total`. Use
+    /// [`Self::from_logical_counts`] for fallible validation or compressed subtrees.
     pub fn from_counts(
         total_cells: usize,
         definite_filled_cells: usize,
         possible_occupied_cells: usize,
         certainty: AggregateCertainty,
     ) -> Self {
+        Self::from_logical_counts(
+            total_cells as u64,
+            definite_filled_cells as u64,
+            possible_occupied_cells as u64,
+            certainty,
+        )
+        .expect("occupancy counts must satisfy definite <= possible <= total")
+    }
+
+    /// Encloses occupancy over logical cells, independent of host pointer width.
+    /// Returns [`HypervoxelError::InvalidOccupancyCounts`] for unordered counts.
+    /// Zero logical cells yield the unknown interval [0, 1].
+    pub fn from_logical_counts(
+        total_cells: u64,
+        definite_filled_cells: u64,
+        possible_occupied_cells: u64,
+        certainty: AggregateCertainty,
+    ) -> HypervoxelResult<Self> {
+        validate_occupancy_counts(total_cells, definite_filled_cells, possible_occupied_cells)?;
         let (lower, upper, certainty) = if total_cells == 0 {
             // An empty child set proves no occupancy ratio. Keep the full unit
             // interval as explicit unknown evidence rather than certifying a
@@ -100,14 +124,14 @@ impl VoxelOccupancyInterval {
                 certainty,
             )
         };
-        Self {
+        Ok(Self {
             total_cells,
             definite_filled_cells,
             possible_occupied_cells,
             lower,
             upper,
             certainty,
-        }
+        })
     }
 
     /// Returns whether the interval collapsed to one exact value.
@@ -116,12 +140,26 @@ impl VoxelOccupancyInterval {
     }
 }
 
-// A compressed subtree can represent 2^63 logical cells without allocating them.
-// Keep the existing small-count constructor; larger unsigned numerators must not
-// be reinterpreted as negative signed integers.
-fn occupancy_fraction(cells: usize, total: usize) -> Real {
+/// Checks inclusion of the definite and possible subsets in the represented cell population.
+fn validate_occupancy_counts(
+    total_cells: u64,
+    definite_filled_cells: u64,
+    possible_occupied_cells: u64,
+) -> HypervoxelResult<()> {
+    if definite_filled_cells > possible_occupied_cells || possible_occupied_cells > total_cells {
+        return Err(HypervoxelError::InvalidOccupancyCounts {
+            total_cells,
+            definite_filled_cells,
+            possible_occupied_cells,
+        });
+    }
+    Ok(())
+}
+
+/// Constructs an exact unsigned fraction with positive denominator, promoting numerators above i64::MAX.
+fn occupancy_fraction(cells: u64, total: u64) -> Real {
     match i64::try_from(cells) {
-        Ok(numerator) => Rational::fraction(numerator, total as u64),
+        Ok(numerator) => Rational::fraction(numerator, total),
         Err(_) => Rational::from_bigint_fraction(cells.into(), total.into()),
     }
     .expect("positive aggregate denominator")
@@ -129,9 +167,12 @@ fn occupancy_fraction(cells: usize, total: usize) -> Real {
 }
 
 impl VoxelAggregateFacts {
-    /// Builds aggregate facts from child cells.
+    /// Counts cells yielded by the iterator with multiplicity and retains material and certainty evidence.
+    ///
+    /// # Panics
+    /// Panics if the iterator represents more than `u64::MAX` logical cells.
     pub fn from_cells<'a>(cells: impl IntoIterator<Item = &'a VoxelCell>) -> Self {
-        let mut child_count = 0;
+        let mut child_count = 0_u64;
         let mut all_empty = true;
         let mut all_filled = true;
         let mut has_boundary = false;
@@ -139,11 +180,13 @@ impl VoxelAggregateFacts {
         let mut has_unknown = false;
         let mut has_lossy = false;
         let mut material_regions = BTreeSet::new();
-        let mut definite_filled_cells = 0_usize;
-        let mut possible_occupied_cells = 0_usize;
+        let mut definite_filled_cells = 0_u64;
+        let mut possible_occupied_cells = 0_u64;
 
         for cell in cells {
-            child_count += 1;
+            child_count = child_count
+                .checked_add(1)
+                .expect("aggregate cell count exceeds u64::MAX");
             all_empty &= cell.occupancy == OccupancyState::Empty;
             all_filled &= cell.occupancy == OccupancyState::Filled;
             has_boundary |= cell.occupancy == OccupancyState::Boundary;
@@ -183,12 +226,13 @@ impl VoxelAggregateFacts {
         } else {
             AggregateCertainty::Exact
         };
-        let occupancy_interval = VoxelOccupancyInterval::from_counts(
+        let occupancy_interval = VoxelOccupancyInterval::from_logical_counts(
             child_count,
             definite_filled_cells,
             possible_occupied_cells,
             certainty,
-        );
+        )
+        .expect("classified counts are subsets of represented cells");
 
         Self {
             child_count,
@@ -225,7 +269,9 @@ impl VoxelAggregateFacts {
         let mut possible_occupied_cells = 0_usize;
 
         for cell in cells {
-            explicit_cells += 1;
+            explicit_cells = explicit_cells
+                .checked_add(1)
+                .ok_or(HypervoxelError::AggregateCountOverflow)?;
             has_boundary |= cell.occupancy == OccupancyState::Boundary;
             has_mixed |= cell.occupancy == OccupancyState::Mixed;
             has_unknown |= cell.occupancy == OccupancyState::Unknown;
@@ -278,7 +324,7 @@ impl VoxelAggregateFacts {
         );
 
         Ok(Self {
-            child_count: total_cells,
+            child_count: total_cells as u64,
             all_empty: total_cells > 0 && possible_occupied_cells == 0,
             all_filled: total_cells > 0 && definite_filled_cells == total_cells,
             has_boundary,
@@ -343,7 +389,7 @@ impl VoxelAggregateFacts {
         );
 
         Self {
-            child_count: total_cells,
+            child_count: total_cells as u64,
             all_empty: total_cells > 0 && possible_occupied_cells == 0,
             all_filled: total_cells > 0 && definite_filled_cells == total_cells,
             has_boundary,
@@ -356,9 +402,23 @@ impl VoxelAggregateFacts {
         }
     }
 
-    /// Builds parent facts from child aggregate packets.
+    /// Combines child summaries whose total fits in a logical cell count.
+    ///
+    /// # Panics
+    /// Panics on invalid or overflowing counts. Use [`Self::combine`] for
+    /// caller-supplied packets or sums across independent frames.
     pub fn from_aggregates<'a>(facts: impl IntoIterator<Item = &'a VoxelAggregateFacts>) -> Self {
-        let mut child_count = 0;
+        Self::combine(facts).expect("child summaries must contain valid, representable counts")
+    }
+
+    /// Sums logical cell multiplicities for disjoint child summaries. Empty summaries
+    /// contribute no evidence. Retains the weakest certainty among contributing children.
+    /// Returns an error for inconsistent counts or a sum greater than `u64::MAX`.
+    pub fn combine<'a>(
+        facts: impl IntoIterator<Item = &'a VoxelAggregateFacts>,
+    ) -> HypervoxelResult<Self> {
+        let mut child_count = 0_u64;
+        let mut inherited_certainty = AggregateCertainty::Exact;
         let mut all_empty = true;
         let mut all_filled = true;
         let mut has_boundary = false;
@@ -366,12 +426,30 @@ impl VoxelAggregateFacts {
         let mut has_unknown = false;
         let mut has_lossy = false;
         let mut material_regions = BTreeSet::new();
-        let mut definite_filled_cells = 0_usize;
-        let mut possible_occupied_cells = 0_usize;
+        let mut definite_filled_cells = 0_u64;
+        let mut possible_occupied_cells = 0_u64;
         let mut interval_certainty = AggregateCertainty::Exact;
 
         for fact in facts {
-            child_count += fact.child_count.max(1);
+            let interval = &fact.occupancy_interval;
+            if interval.total_cells != fact.child_count {
+                return Err(HypervoxelError::InconsistentAggregateCount {
+                    child_count: fact.child_count,
+                    total_cells: interval.total_cells,
+                });
+            }
+            validate_occupancy_counts(
+                fact.child_count,
+                interval.definite_filled_cells,
+                interval.possible_occupied_cells,
+            )?;
+            if fact.child_count == 0 {
+                continue;
+            }
+            child_count = child_count
+                .checked_add(fact.child_count)
+                .ok_or(HypervoxelError::AggregateCountOverflow)?;
+            inherited_certainty = max_certainty(inherited_certainty, fact.certainty);
             all_empty &= fact.all_empty;
             all_filled &= fact.all_filled;
             has_boundary |= fact.has_boundary;
@@ -396,14 +474,15 @@ impl VoxelAggregateFacts {
         } else {
             AggregateCertainty::Exact
         };
-        let occupancy_interval = VoxelOccupancyInterval::from_counts(
+        let certainty = max_certainty(certainty, inherited_certainty);
+        let occupancy_interval = VoxelOccupancyInterval::from_logical_counts(
             child_count,
             definite_filled_cells,
             possible_occupied_cells,
             max_certainty(certainty, interval_certainty),
-        );
+        )?;
 
-        Self {
+        Ok(Self {
             child_count,
             all_empty,
             all_filled: child_count > 0 && all_filled,
@@ -414,7 +493,7 @@ impl VoxelAggregateFacts {
             material_regions,
             occupancy_interval,
             certainty,
-        }
+        })
     }
 
     /// Returns the conservative occupancy state implied by this aggregate.
@@ -435,6 +514,7 @@ impl VoxelAggregateFacts {
     }
 }
 
+/// Retains the weaker of two evidence grades.
 fn max_certainty(left: AggregateCertainty, right: AggregateCertainty) -> AggregateCertainty {
     if certainty_rank(left) >= certainty_rank(right) {
         left
@@ -443,6 +523,7 @@ fn max_certainty(left: AggregateCertainty, right: AggregateCertainty) -> Aggrega
     }
 }
 
+/// Orders evidence from exact to lossy for composition.
 fn certainty_rank(certainty: AggregateCertainty) -> u8 {
     match certainty {
         AggregateCertainty::Exact => 0,

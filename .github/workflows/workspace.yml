@@ -116,9 +116,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
       - name: Install Rust
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup toolchain install stable --profile minimal --component rustfmt --target wasm32-wasip1
           rustup default stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
@@ -129,6 +133,10 @@ jobs:
         run: cargo test --locked
       - name: Test Hypervoxel owner and adapters
         run: cargo test --locked -p hypervoxel --all-features
+      - name: Test logical voxel counts on a 32-bit target
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: node ../hyperlattice-interval/conformance/run-wasi-test.mjs
+        run: cargo test --locked -p hypervoxel --target wasm32-wasip1 --test occupancy_counts
       - name: Build Hypervoxel private library and atlas documentation
         env:
           RUSTDOCFLAGS: -D warnings

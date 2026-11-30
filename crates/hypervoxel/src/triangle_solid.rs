@@ -260,6 +260,7 @@ pub fn voxelize_exact_triangle_solid(
     let mut predicate_boundary_cells = 0_usize;
     let mut predicate_unknown_cells = 0_usize;
     let mut schedule_report = TriangleSolidVoxelizationReport::default();
+    let total_cells = frame.traversal_cell_count()?;
     let cells_per_axis = frame.cells_per_axis();
 
     for z in 0..cells_per_axis {
@@ -342,7 +343,7 @@ pub fn voxelize_exact_triangle_solid(
     }
 
     let aggregate = VoxelAggregateFacts::from_explicit_cells_in_frame(
-        usize::try_from(cells_per_axis.pow(3)).map_err(|_| HypervoxelError::AddressOverflow)?,
+        total_cells,
         grid.iter().map(|(_, cell)| cell),
     )?;
     let report = VoxelizationReport {
@@ -396,8 +397,7 @@ fn voxelize_exact_triangle_solid_by_components_impl(
     TriangleSolidComponentVoxelizationReport,
 )> {
     let cells_per_axis = frame.cells_per_axis();
-    let total_cells =
-        usize::try_from(cells_per_axis.pow(3)).map_err(|_| HypervoxelError::AddressOverflow)?;
+    let total_cells = frame.traversal_cell_count()?;
     let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
     let mut open = vec![false; total_cells];
     let mut visited = vec![false; total_cells];
@@ -541,8 +541,7 @@ pub fn voxelize_exact_triangle_solid_by_axis_sweeps(
     TriangleSolidAxisSweepVoxelizationReport,
 )> {
     let cells_per_axis = frame.cells_per_axis();
-    let total_cells =
-        usize::try_from(cells_per_axis.pow(3)).map_err(|_| HypervoxelError::AddressOverflow)?;
+    let total_cells = frame.traversal_cell_count()?;
     let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
     let mut open = vec![false; total_cells];
     let mut sweep_report = TriangleSolidAxisSweepVoxelizationReport {
@@ -683,8 +682,7 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_axis_sweeps(
     TriangleSolidAdaptiveAxisSweepVoxelizationReport,
 )> {
     let cells_per_axis = frame.cells_per_axis();
-    let total_cells =
-        usize::try_from(cells_per_axis.pow(3)).map_err(|_| HypervoxelError::AddressOverflow)?;
+    let total_cells = frame.traversal_cell_count()?;
     let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
     let mut remaining_open = vec![false; total_cells];
     let mut adaptive_report = TriangleSolidAdaptiveAxisSweepVoxelizationReport {
@@ -839,8 +837,7 @@ pub fn voxelize_exact_triangle_solid_by_consensus_axis_sweeps(
     TriangleSolidConsensusAxisSweepVoxelizationReport,
 )> {
     let cells_per_axis = frame.cells_per_axis();
-    let total_cells =
-        usize::try_from(cells_per_axis.pow(3)).map_err(|_| HypervoxelError::AddressOverflow)?;
+    let total_cells = frame.traversal_cell_count()?;
     let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
     let mut open = vec![false; total_cells];
     let mut votes = vec![None::<VoxelTriangleSolidClassification>; total_cells];
@@ -1029,8 +1026,7 @@ pub fn voxelize_exact_triangle_solid_by_component_consensus(
     TriangleSolidComponentConsensusVoxelizationReport,
 )> {
     let cells_per_axis = frame.cells_per_axis();
-    let total_cells =
-        usize::try_from(cells_per_axis.pow(3)).map_err(|_| HypervoxelError::AddressOverflow)?;
+    let total_cells = frame.traversal_cell_count()?;
     let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
     let mut open = vec![false; total_cells];
     let mut visited = vec![false; total_cells];
@@ -1274,8 +1270,7 @@ pub fn voxelize_exact_triangle_solid_by_local_component_consensus(
     TriangleSolidComponentConsensusVoxelizationReport,
 )> {
     let cells_per_axis = frame.cells_per_axis();
-    let total_cells =
-        usize::try_from(cells_per_axis.pow(3)).map_err(|_| HypervoxelError::AddressOverflow)?;
+    let total_cells = frame.traversal_cell_count()?;
     let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
     let mut open = vec![false; total_cells];
     let mut visited = vec![false; total_cells];
@@ -1550,8 +1545,7 @@ pub fn voxelize_exact_triangle_solid_by_adaptive_local_component_consensus(
     TriangleSolidComponentConsensusVoxelizationReport,
 )> {
     let cells_per_axis = frame.cells_per_axis();
-    let total_cells =
-        usize::try_from(cells_per_axis.pow(3)).map_err(|_| HypervoxelError::AddressOverflow)?;
+    let total_cells = frame.traversal_cell_count()?;
     let mut classifiers = vec![VoxelTriangleSolidClassification::Unknown; total_cells];
     let mut open = vec![false; total_cells];
     let mut visited = vec![false; total_cells];

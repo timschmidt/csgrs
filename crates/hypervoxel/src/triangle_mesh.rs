@@ -304,6 +304,7 @@ pub fn voxelize_exact_triangle_surface_mesh(
     let mut outside_cells = 0_usize;
     let mut predicate_boundary_cells = 0_usize;
     let mut predicate_unknown_cells = 0_usize;
+    let total_cells = frame.traversal_cell_count()?;
     let cells_per_axis = frame.cells_per_axis();
 
     for z in 0..cells_per_axis {
@@ -383,7 +384,7 @@ pub fn voxelize_exact_triangle_surface_mesh(
     }
 
     let aggregate = VoxelAggregateFacts::from_explicit_cells_in_frame(
-        usize::try_from(cells_per_axis.pow(3)).map_err(|_| HypervoxelError::AddressOverflow)?,
+        total_cells,
         grid.iter().map(|(_, cell)| cell),
     )?;
     let report = VoxelizationReport {
@@ -426,6 +427,7 @@ pub fn voxelize_exact_triangle_solid_mesh(
     let mut unknown_cells = 0_usize;
     let mut predicate_boundary_cells = 0_usize;
     let mut predicate_unknown_cells = 0_usize;
+    let total_cells = frame.traversal_cell_count()?;
     let cells_per_axis = frame.cells_per_axis();
 
     for z in 0..cells_per_axis {
@@ -509,7 +511,7 @@ pub fn voxelize_exact_triangle_solid_mesh(
     }
 
     let aggregate = VoxelAggregateFacts::from_explicit_cells_in_frame(
-        usize::try_from(cells_per_axis.pow(3)).map_err(|_| HypervoxelError::AddressOverflow)?,
+        total_cells,
         grid.iter().map(|(_, cell)| cell),
     )?;
     let report = VoxelizationReport {

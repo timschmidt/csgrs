@@ -29,14 +29,20 @@ pub enum LengthUnit {
 /// Exact axis-aligned grid frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GridFrame {
+    /// Coordinates of the minimum lattice corner.
     origin: [Real; 3],
+    /// Exact positive physical spacing along each axis.
     pitches: [Real; 3],
+    /// Finest octree level, at most MAX_ADDRESS_DEPTH.
     depth: u8,
+    /// Length unit attached to origin and pitch values.
     units: LengthUnit,
 }
 
 impl GridFrame {
-    /// Creates an exact axis-aligned frame.
+    /// Creates an axis-aligned frame when all pitches are provably positive from
+    /// their structural facts. Reports the first nonpositive or undecided axis
+    /// after checking the address-depth limit.
     pub fn new(
         origin: [Real; 3],
         pitch: [Real; 3],
@@ -87,6 +93,9 @@ impl GridFrame {
     }
 
     /// Returns the exact pitch for one axis.
+    ///
+    /// # Panics
+    /// Panics for an index outside 0 through 2.
     pub fn pitch(&self, axis: usize) -> &Real {
         &self.pitches[axis]
     }
@@ -104,6 +113,11 @@ impl GridFrame {
     /// Returns `2^depth`, the number of finest cells per axis.
     pub fn cells_per_axis(&self) -> u64 {
         1_u64 << self.depth
+    }
+
+    /// Checks whether a dense traversal can account for every visited cell in native counters.
+    pub(crate) fn traversal_cell_count(&self) -> HypervoxelResult<usize> {
+        usize::try_from(self.cells_per_axis().pow(3)).map_err(|_| HypervoxelError::AddressOverflow)
     }
 
     /// Returns object-level exactness facts for the origin and pitch scalars.

@@ -53,7 +53,9 @@ pub struct LodSelectionReport {
     pub cells: Vec<LodCellSelection>,
 }
 
-/// Selects conservative LOD cells by grouping stored cells under ancestors.
+/// Groups stored entries under their ancestors at the target depth in address order.
+/// Each entry contributes one observation regardless of depth. Returns a depth error
+/// if the target exceeds the frame or any stored address depth.
 pub fn select_lod_cells(
     grid: &SparseVoxelGrid,
     target_depth: u8,
@@ -118,11 +120,16 @@ impl LodSelectionReport {
     /// This helper keeps the report-level certificate counts and the aggregate
     /// packet in one place. It remains a conservative aggregate over selected
     /// descendants, not a smoothing or majority-vote LOD material.
+    ///
+    /// # Panics
+    /// Panics when manually assembled selections contain invalid counts or exceed
+    /// `u64::MAX` represented cells. Selections produced from one frame fit.
     pub fn selected_aggregate(&self) -> VoxelAggregateFacts {
         VoxelAggregateFacts::from_aggregates(self.cells.iter().map(|cell| &cell.aggregate))
     }
 }
 
+/// Drops low coordinate bits to select an ancestor; a finer requested depth has no such ancestor.
 fn ancestor_at_depth(address: VoxelAddress, target_depth: u8) -> HypervoxelResult<VoxelAddress> {
     if target_depth > address.depth {
         return Err(HypervoxelError::DepthOutsideFrame {
