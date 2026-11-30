@@ -34854,11 +34854,80 @@ checks and all ten scope scanner regressions passed under the owner’s
 full-matrix waiver. The scanner inventories 4,587 tracked files including
 2,997 Rust sources. Repository-wide semantic review remains in progress.
 
+## Hyperinterval phase reduction and coarse-grid extrema (30 November 2026)
+
+On `054035ad9`, sin([1, 2]) failed with `SizeExhausted` at output grid
+exponent i32::MAX with 256 coefficient bits and one million work units.
+Both endpoints lie in the positive half-cycle and the interval contains
+π/2. The required enclosure has mantissas [0, 1]. The implementation
+had already enclosed both endpoints on the requested grid, then aligned
+them to exponent zero to include the exact maximum of one. That alignment
+would expand an endpoint by more than two billion bits.
+
+The finite interval image now forms its hull using the outward grid bound
+of each reached extremum. For grid exponent p > 0, the lower bound for an
+attained −1 is −2^p and the upper bound for an attained +1 is 2^p. For
+p ≤ 0, both extrema are exactly representable. The monotone pieces
+between consecutive extrema are enclosed by their endpoint bounds, so
+the assembled hull already lies on the requested grid. This also removes
+a redundant regrid of the completed hull. The original phase selection
+and series bounds still determine which extrema and endpoint values count
+(P1, P3, P5, P6, P19, P20).
+
+The new public regression checks positive, negative and sign-crossing
+images on five dyadic intervals, and the rational interval [3/2, 5/3].
+The dyadic outputs are passed directly to arctangent on the grid of
+spacing two. Empty arctangent now has an explicit complete-domain
+assertion under zero work. The interval ledger distinguishes local and
+inherited coverage, the exact image of zero and the π/2 limit.
+Both historical archive entries match the index on byte and file counts
+and digest. The probe loops account for 660 arctangent and 1,560
+trigonometric samples in the historical reports. No timings or historical
+coverage measurements were repeated.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hyperinterval/src/arctangent.rs` | Finite and extended sources, odd symmetry, reciprocal and near-unit reductions, signed alternating tails, Machin bounds, refinement and limiting images. |
+| `crates/hyperinterval/src/trigonometry.rs` | Borrowed exact sources, rational admission, signed and magnitude phase indices, residual and series selection, width and extrema proofs, grid assembly and resource failures. |
+| `crates/hyperinterval/tests/arctangent.rs` | Dyadic and rational limits, zero and empty coverage, reduction boundaries, replay, refusal and retry. |
+| `crates/hyperinterval/tests/trigonometry.rs` | Both signs, interior extrema, independent endpoint grids, coarse and extreme inputs, resource cutoff and composition. |
+| `crates/hyperinterval/tests/periodic_refinement.rs` | Cells beside output-grid crossings and poles, closed finite and split images, reflection, budget cutoffs and rational ingress. |
+| `crates/hyperinterval/tests/support/atan_oracle.rs` | Directed 4096-bit MPFR input and output bounds, exact grid conversion and bounds for π/2. |
+| `crates/hyperinterval/tests/support/trig_oracle.rs` | MPFR evaluation, unit Lipschitz allowance for input conversion, independent interior extrema and exact grid rounding. |
+| `crates/hyperinterval/tests/support/phase_oracle.rs` | Agreement of exact quotient floors at both directed π/2 bounds, including negative phases. |
+| `crates/hyperinterval/conformance/atan_cost.rs` | Five finite input classes and the entire line, untimed oracle and work measurement, warmup and 128-image timed samples. |
+| `crates/hyperinterval/conformance/trig_cost.rs` | Six finite cases per backend, both functions, entire-line images, three grids and pre-timing checks. |
+| `crates/hyperinterval/fuzz/fuzz_targets/arctangent.rs` | Signed 16-bit input mapping, rational and dyadic oracles, entire-line limits, finite replay and subsequent operations. |
+| `crates/hyperinterval/fuzz/fuzz_targets/trigonometry.rs` | Four finite source/function combinations, grid and coverage checks, replay and full-range extended control. |
+
+Private library JSON contained prose for all 12 arctangent items and 33
+of 35 trigonometry items. The remaining two are derived Clone methods.
+Private test JSON included three named items in each primary harness, 13
+in periodic refinement and four, three and three in the arctangent,
+trigonometry and phase oracle sources. Both probe files contributed two
+named items each. Compiler expansion matched all five, seven and four
+test registrations and both fuzz entry points in each fuzz target. The
+warning-denied private HTML rendered the signed phase index, Machin
+enclosure and probe entry points.
+
+The three primary harnesses passed all 16 tests natively and on WASI
+Preview 1 with the directed MPFR oracles. The initial guest build picked
+up a cached 64-bit GMP header. A clean cross-build with WASI Clang,
+libc and a separate GMP cache supplied the guest ABI. Native periodic
+and monotone ingress, inverse functions and tangent suites also passed.
+Release builds passed all 12 arctangent and trigonometry cases. Rust 1.88
+passed the ten applicable cases with only the dyadic feature enabled.
+Both fuzz targets compiled from their own manifest and replayed four
+fixed inputs each. The Thumb no-std dyadic library compiled. Focused
+warning-denied Clippy, workspace and fuzz formatting, diff checks and all
+ten scope scanner tests passed under the owner's full-matrix waiver.
+The three partially reviewed integration files remain open.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the horizontal boundary-component increment
-and the interval progress ledger at arctangent admission. The remaining
+and the interval progress ledger at split images and extended division. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.
 

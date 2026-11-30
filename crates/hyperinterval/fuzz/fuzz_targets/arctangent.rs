@@ -1,4 +1,7 @@
+//! Check arctangent on dyadic and rational intervals against directed MPFR for
+//! grid exponents −128 through 2, replay the finite result and check the entire-line image.
 #![no_main]
+/// Thread-local MPFR cache teardown for the independent oracle.
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 use hyperinterval::{
@@ -7,6 +10,7 @@ use hyperinterval::{
 use hyperreal::Rational;
 use libfuzzer_sys::fuzz_target;
 use rug::Rational as Q;
+/// Directed function bounds with exact GMP output-grid rounding.
 #[path = "../../tests/support/atan_oracle.rs"]
 mod oracle;
 fuzz_target!(|data: [i16; 4]| {

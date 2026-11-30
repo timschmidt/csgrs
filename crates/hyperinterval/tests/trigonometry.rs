@@ -1,14 +1,19 @@
+//! Periodic images, signed phase selection, interior extrema and tight grid bounds.
 #![cfg(feature = "dyadic")]
+/// Release thread-local MPFR caches after each oracle test thread exits.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 use hyperinterval::{DyadicBudget, DyadicInterval};
+/// Supply a fresh size and cumulative work allowance for an independent evaluation.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(32768, 10_000_000_000_000)
 }
+/// Construct a closed dyadic fixture from two signed mantissas and their shared exponent.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Require both exact extrema on a seven-radian interval whose endpoints alone give a narrower range.
 #[test]
 fn extrema_are_not_endpoint_only() {
     assert_eq!(
@@ -20,9 +25,49 @@ fn extrema_are_not_endpoint_only() {
         d(-1, 1, 0)
     );
 }
+/// A single interior extremum contributes its outward grid endpoint, even when
+/// aligning the coarse endpoints to the unit extremum would require billions of bits.
+#[test]
+fn coarse_grid_extrema_fit_within_the_phase_budget() {
+    let p = i32::MAX;
+    for (source, cosine, [lo, hi]) in [
+        (d(1, 2, 0), false, [0, 1]),
+        (d(-2, -1, 0), false, [-1, 0]),
+        (d(-1, 1, 0), true, [0, 1]),
+        (d(3, 4, 0), true, [-1, 0]),
+        (d(-1, 2, 0), false, [-1, 1]),
+    ] {
+        let mut work = DyadicBudget::new(256, 1_000_000);
+        let image = if cosine {
+            source.cos(p, &mut work)
+        } else {
+            source.sin(p, &mut work)
+        }
+        .unwrap();
+        assert_eq!(image.range, d(lo, hi, p));
+        assert_eq!(image.range.atan(1, &mut work).unwrap().range, d(lo, hi, 1));
+        assert_eq!(image.domain, hyperinterval::DomainCoverage::Complete);
+    }
+    #[cfg(feature = "rational")]
+    {
+        // The two fractions straddle π/2 and have different denominators.
+        let source = hyperinterval::RationalInterval::new(
+            hyperreal::Rational::fraction(3, 2).unwrap(),
+            hyperreal::Rational::fraction(5, 3).unwrap(),
+        )
+        .unwrap();
+        let image = source
+            .sin(p, &mut DyadicBudget::new(256, 1_000_000))
+            .unwrap();
+        assert_eq!(image.range, d(0, 1, p));
+        assert_eq!(image.domain, hyperinterval::DomainCoverage::Complete);
+    }
+}
+/// Independent finite and limiting values for outward grid comparisons.
 #[cfg(not(target_env = "msvc"))]
 #[path = "support/trig_oracle.rs"]
 mod oracle;
+/// Compare grid-rounded endpoint and interior bounds across positive and negative quarters of a turn.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn periodic_extrema_and_exact_sources_match_mpfr() {
@@ -58,6 +103,7 @@ fn periodic_extrema_and_exact_sources_match_mpfr() {
         }
     }
 }
+/// Straddle irrational quarter turns with rational brackets and retain the phase of large, narrow inputs.
 #[cfg(all(feature = "rational", not(target_env = "msvc")))]
 #[test]
 fn rational_near_periodic_boundaries_and_huge_phases() {
@@ -108,6 +154,7 @@ fn rational_near_periodic_boundaries_and_huge_phases() {
         verify(huge.clone(), huge + Q::from((1, 1024)), -128);
     }
 }
+/// Check tiny nonzero values on either side of zero and high-precision outputs at large phase indices.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn tiny_huge_and_high_precision_inputs() {
@@ -148,6 +195,7 @@ fn tiny_huge_and_high_precision_inputs() {
         );
     }
 }
+/// Check local coverage, empty and unbounded images, size and work denials, symmetry, composition and serialization.
 #[test]
 fn domain_replay_refinement_and_resources() {
     use hyperinterval::{DomainCoverage, ExtendedInterval as E, IntervalError};
@@ -243,6 +291,7 @@ fn domain_replay_refinement_and_resources() {
     }
 }
 
+/// Bracket π/6 and π/3 to force opposite grid neighbors of ½. Check point and interval bounds after exact-budget retry.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn near_dyadic_output_boundaries_refine_and_retry_without_publishing_partial_bounds() {

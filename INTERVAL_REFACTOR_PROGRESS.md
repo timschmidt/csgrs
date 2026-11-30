@@ -1167,7 +1167,8 @@ production edits in `/tmp/interval-refactor/arctangent/missing-witness.log`.
 Domain: finite rational/dyadic real intervals and explicit extended dyadic
 sets, including empty, with i32 output grids and shared DyadicBudget limits.
 Atan is monotone on all reals; extended ends use its +/-pi/2 limits in a closed
-enclosure. Coverage is locally Complete, preserving earlier Partial receipts.
+enclosure. The call returns Complete for its local domain. A caller composing
+it with a partially defined operation must retain the earlier Partial receipt.
 Acceptance requires independent directed MPFR bounds, exact zero and symmetry,
 range-reduction boundaries, huge/tiny inputs, resource refusal/retry, replay,
 and output-as-input operations. Hyperreal has a Machin/atan scalar evaluator,
@@ -1182,9 +1183,10 @@ Every power, sum and remainder is an outward dyadic interval. Machin's identity
 pi/4=4 atan(1/5)-atan(1/239) supplies budgeted constants without a cache. Exact
 zero and 0<atan(x)<min(x,2) provide structural shortcuts. Nonzero rational
 arctangents and pi/2 are not dyadic; convergent refinement separates their grid
-boundaries subject to resource/exponent storage limits. Only adjacent-grid
-endpoint enclosures are published. Unbounded ends use certified limits, never
-finite stand-ins. Assembly reuses the existing validated extended-bound layer.
+boundaries subject to resource and exponent storage limits. A zero endpoint
+has an exact singleton image. Other finite endpoints and the limits at
+infinity are enclosed by adjacent requested-grid points. Assembly reuses
+the existing validated extended-bound layer.
 
 The 26-command local feature/release/lint/docs/fuzz-build/workflow-security/
 portable-build matrix passes. One copied test filter initially selected zero
@@ -1258,6 +1260,12 @@ grids without unnecessary expansion. A narrow source at exponent i32::MAX
 reaches an actual declared coefficient reservation limit instead of being
 reported as a completed whole-range approximation. No source is rounded into
 a replacement model; each retry consumes the original exact endpoints.
+
+A 30 November recheck found that a finite interval reaching only one extremum
+could exhaust the size allowance after both endpoints had been enclosed.
+The final hull now uses the outward grid endpoint of the attained extremum.
+At grid exponent i32::MAX, sin([1, 2]) completes with mantissas [0, 1]
+under a 256-bit size limit and one million deterministic work units.
 
 The final 29-command qualification matrix passes: 123 unit/integration tests,
 12 doctests, strict Clippy (including no-feature builds on 1.88/1.95/stable),

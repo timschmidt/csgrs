@@ -1,33 +1,39 @@
+//! Principal arctangent images of finite and unbounded sources on binary grids.
 #![cfg(feature = "dyadic")]
+/// Release thread-local MPFR caches after each oracle test thread exits.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 use hyperinterval::{DomainCoverage, DyadicBudget, DyadicInterval};
+/// Check the exact zero and empty images and the operation-local domain receipt.
 #[test]
 fn atan_zero_empty_and_domain() {
-    let budget = || DyadicBudget::new(4096, 1_000_000_000);
     let zero = DyadicInterval::point(0.into(), 0).unwrap();
-    let image = zero.atan(-64, &mut budget()).unwrap();
+    let image = zero
+        .atan(-64, &mut DyadicBudget::new(4096, 1_000_000_000))
+        .unwrap();
     assert_eq!(image.range, zero);
     assert_eq!(image.domain, DomainCoverage::Complete);
-    assert!(
-        DyadicInterval::empty()
-            .atan(i32::MIN, &mut DyadicBudget::new(0, 0))
-            .unwrap()
-            .range
-            .is_empty()
-    );
+    let empty = DyadicInterval::empty()
+        .atan(i32::MIN, &mut DyadicBudget::new(0, 0))
+        .unwrap();
+    assert!(empty.range.is_empty());
+    assert_eq!(empty.domain, DomainCoverage::Complete);
 }
 
+/// Supply a fresh size and cumulative work allowance for an independent evaluation.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct a closed dyadic fixture from two signed mantissas and their shared exponent.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Independent finite and limiting values for outward grid comparisons.
 #[cfg(not(target_env = "msvc"))]
 #[path = "support/atan_oracle.rs"]
 mod oracle;
+/// Compare the dyadic images to directed MPFR across reductions and extreme input scales.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn directed_mpfr_across_reductions_and_scales() {
@@ -80,6 +86,7 @@ fn directed_mpfr_across_reductions_and_scales() {
         );
     }
 }
+/// Exercise both signs around ½, 1 and 2 with 1024-bit fractions, independent endpoints and size-limited retries.
 #[cfg(all(feature = "rational", not(target_env = "msvc")))]
 #[test]
 fn rational_maintains_exact_boundaries_and_large_coefficients() {
@@ -139,6 +146,7 @@ fn rational_maintains_exact_boundaries_and_large_coefficients() {
             .is_empty()
     );
 }
+/// Check work, size and exponent failures, odd symmetry, finer grids and reuse after serialization.
 #[test]
 fn resource_retry_refinement_and_further_operations() {
     use hyperinterval::{ExtendedInterval as E, IntervalError};
@@ -216,6 +224,7 @@ fn resource_retry_refinement_and_further_operations() {
         );
     }
 }
+/// Check both rays and the entire line against directed bounds for π/2, including exact work cutoffs near grid boundaries.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn unbounded_sources_use_certified_limits() {

@@ -1,4 +1,7 @@
+//! Compare sine and cosine of dyadic and rational intervals with directed MPFR
+//! and quarter-turn extrema for grid exponents −64 through 2. Replay the range and apply sine again.
 #![no_main]
+/// Thread-local MPFR cache teardown for the independent oracle.
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 use hyperinterval::{
@@ -7,6 +10,7 @@ use hyperinterval::{
 use hyperreal::Rational;
 use libfuzzer_sys::fuzz_target;
 use rug::Rational as Q;
+/// Directed function bounds with exact GMP output-grid rounding.
 #[path = "../../tests/support/trig_oracle.rs"]
 mod oracle;
 fuzz_target!(|data: [i16; 4]| {

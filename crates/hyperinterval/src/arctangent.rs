@@ -6,6 +6,7 @@ use crate::{
 };
 use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
+/// Bounded dyadic enclosure and the coverage of this arctangent evaluation.
 type Image = RangeEnclosure<DyadicInterval>;
 
 impl DyadicInterval {
@@ -82,12 +83,15 @@ impl ExtendedInterval<DyadicInterval> {
     }
 }
 
+/// Pair an image with complete coverage, including the empty image of an empty source.
 fn complete(range: DyadicInterval) -> Result<Image, IntervalError> {
     Ok(RangeEnclosure {
         range,
         domain: DomainCoverage::Complete,
     })
 }
+/// Join the outward lower and upper extrema of two nonempty monotone endpoint images.
+/// The caller supplies certified one-sided limits for infinite ends.
 fn assemble(
     lower: DyadicInterval,
     upper: DyadicInterval,
@@ -98,8 +102,10 @@ fn assemble(
     complete(crate::extended_dyadic::closed_bounds(a, e, b, f, budget)?.finite_range(budget)?)
 }
 
-// A positive nonzero arctangent is strictly between zero and min(x, 2).
-// These inequalities also handle extreme scales without materializing them.
+/// Enclose atan(n·2^e/d) for a positive denominator on the requested binary grid.
+/// For positive x, 0 < atan(x) < min(x, 2) resolves the first cell directly.
+/// Otherwise use odd symmetry, reciprocal reduction above one and the π/4
+/// identity near one. Refinement reuses the exact source and the same budget.
 fn endpoint(
     n: &BigInt,
     d: &BigInt,
@@ -184,6 +190,8 @@ fn endpoint(
     }
 }
 
+/// Accept a nonempty enclosure if rounding yields a singleton or adjacent
+/// grid points. Return None when the caller needs a finer working grid.
 fn tight(
     value: &DyadicInterval,
     precision: i32,
@@ -200,8 +208,9 @@ fn tight(
     })
 }
 
-// Machin: pi/4 = 4 atan(1/5) - atan(1/239). Both arguments are in
-// the alternating-series domain. This does not use a global pi cache.
+/// Enclose π/4 as 4 atan(1/5) − atan(1/239) on a fine working grid.
+/// Both series use directed bounds and charge the supplied budget. The
+/// enclosure can span multiple grid units until the caller refines it.
 pub(crate) fn quarter_pi(
     working: i32,
     budget: &mut DyadicBudget,
@@ -218,6 +227,8 @@ pub(crate) fn quarter_pi(
             budget,
         )
 }
+/// Bound the positive infinite-end limit π/2 by adjacent requested-grid
+/// points. A grid spacing of at least two already brackets it between zero and one grid unit.
 fn half_pi(precision: i32, budget: &mut DyadicBudget) -> Result<DyadicInterval, IntervalError> {
     if precision >= 1 {
         budget.reserve(1, 2, false)?;
@@ -238,9 +249,9 @@ fn half_pi(precision: i32, budget: &mut DyadicBudget) -> Result<DyadicInterval, 
     }
 }
 
-// For 0<=x<=1/2, alternating odd powers decrease. The remainder after
-// any partial sum has the sign of the next term and magnitude at most that
-// term. Directed interval operations enclose every term for the exact source.
+/// Sum the arctangent series for a reduced argument enclosed in [0, ½].
+/// The omitted alternating tail lies between zero and the next signed term.
+/// Include that interval once the term is within one working-grid unit.
 fn series(
     argument: &DyadicInterval,
     working: i32,

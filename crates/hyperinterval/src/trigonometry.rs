@@ -7,29 +7,44 @@ use crate::{
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
+/// Dyadic enclosure of the selected trigonometric image and its local coverage.
 type Image = RangeEnclosure<DyadicInterval>;
+/// Selects the endpoint series, quadrant sign and interior extrema.
 #[derive(Clone, Copy)]
 pub(crate) enum Function {
+    /// Sine of the source angle in radians.
     Sin,
+    /// Cosine of the source angle in radians.
     Cos,
 }
+/// Borrowed exact angle n·2^e/d in radians. A range supplies ordered ends with a shared scale.
 #[derive(Clone, Copy)]
 pub(crate) struct Source<'a> {
+    /// Signed numerator before applying the binary scale.
     pub(crate) n: &'a BigInt,
+    /// Strictly positive denominator.
     pub(crate) d: &'a BigInt,
+    /// Exponent of the exact power of two applied to the fraction.
     pub(crate) e: i32,
 }
+/// Phase information for one endpoint. Extrema use the signed index, while
+/// the endpoint series uses the quadrant and residual of the magnitude.
 pub(crate) struct Reduced {
+    /// Floor of the signed source angle divided by π/2.
     pub(crate) index: BigInt,
+    /// Floor of the absolute angle divided by π/2, reduced modulo four.
     pub(crate) quadrant: u8,
+    /// Whether odd symmetry must reflect the value for a negative source.
     pub(crate) negative: bool,
+    /// Whether the source is exactly zero, with known sine and cosine.
     pub(crate) zero: bool,
+    /// Outward enclosure of the nonnegative residual after subtracting whole quarter turns.
     pub(crate) argument: DyadicInterval,
 }
 
-// Reserve both source copies and any deferred reductions before either
-// canonical accessor can allocate. Each possible reduction is charged for
-// a GCD and two divisions, independently of cache warmth or shared storage.
+/// Charge for copying both endpoint fractions and for any deferred reductions
+/// before reading their canonical coefficients. The allowance includes a GCD
+/// and two divisions per possible reduction, regardless of cache warmth.
 #[cfg(feature = "rational")]
 pub(crate) fn reserve_rational_sources(
     left: &hyperreal::Rational,
@@ -50,8 +65,8 @@ pub(crate) fn reserve_rational_sources(
     crate::rational_admission::reserve_reductions(left, right, budget)
 }
 
-// Call only after both endpoints pass reserve_rational_sources. Ordinary
-// fractions already contain canonical coefficients and can be copied directly.
+/// Copy a canonical signed numerator and positive denominator after
+/// [`reserve_rational_sources`] has admitted both endpoints.
 #[cfg(feature = "rational")]
 #[inline]
 pub(crate) fn signed_rational_source(value: &hyperreal::Rational) -> (BigInt, BigInt) {
@@ -79,6 +94,7 @@ impl DyadicInterval {
     pub fn cos(&self, precision: i32, budget: &mut DyadicBudget) -> Result<Image, IntervalError> {
         self.trig(Function::Cos, precision, budget)
     }
+    /// Pass the stored dyadic mantissas and their common scale to phase reduction.
     fn trig(
         &self,
         function: Function,
@@ -115,6 +131,7 @@ impl crate::RationalInterval {
     pub fn cos(&self, precision: i32, budget: &mut DyadicBudget) -> Result<Image, IntervalError> {
         self.trig(Function::Cos, precision, budget)
     }
+    /// Admit both exact fractions before copying either endpoint for phase reduction.
     fn trig(
         &self,
         function: Function,
@@ -164,18 +181,21 @@ impl ExtendedInterval<DyadicInterval> {
         }
     }
 }
+/// Attach complete real-domain coverage for the current operation.
 fn complete(range: DyadicInterval) -> Result<Image, IntervalError> {
     Ok(RangeEnclosure {
         range,
         domain: DomainCoverage::Complete,
     })
 }
+/// Round both attained extrema of the full image [−1, 1] outward on the requested grid.
 fn whole(precision: i32, budget: &mut DyadicBudget) -> Result<DyadicInterval, IntervalError> {
     budget.reserve(1, 2, false)?;
     DyadicInterval::new((-1).into(), 1.into(), precision.max(0))
 }
-// Both public source families share an exponent. Width >=8 proves a complete
-// period since 2*pi<8, even when resolving either endpoint phase is expensive.
+/// Prove that the source is at least eight radians wide, hence contains a full period.
+/// Dyadic ends have a common exponent and denominator one. Rational ends with
+/// differing denominators enter with exponent zero.
 pub(crate) fn wide(
     a: Source<'_>,
     b: Source<'_>,
@@ -196,6 +216,8 @@ pub(crate) fn wide(
     let denominator = a.d * b.d;
     Ok(!crate::dyadic_order::compare(&width, 0, &denominator, 3, budget)?.is_lt())
 }
+/// Enclose the endpoints and all crossed extrema on the requested grid. Refine
+/// the working grid until both the phases and the endpoint bounds are certified.
 fn range(
     a: Source<'_>,
     b: Source<'_>,
@@ -243,26 +265,30 @@ fn range(
                     evaluate(right, function, precision, working, budget)?,
                 ) {
                     let mut image = left.hull(&right, budget)?;
+                    // Select only the reached extremum's outward bound on the output grid.
+                    // On a coarse grid, aligning the endpoint images to exact ±1 first
+                    // would require space proportional to the grid exponent.
+                    let extremum_scale = precision.max(0);
                     if minimum {
                         budget.reserve(1, 1, false)?;
-                        image = image.hull(&DyadicInterval::point((-1).into(), 0)?, budget)?;
+                        image = image
+                            .hull(&DyadicInterval::point((-1).into(), extremum_scale)?, budget)?;
                     }
                     if maximum {
                         budget.reserve(1, 1, false)?;
-                        image = image.hull(&DyadicInterval::point(1.into(), 0)?, budget)?;
+                        image = image
+                            .hull(&DyadicInterval::point(1.into(), extremum_scale)?, budget)?;
                     }
-                    // Extrema already lie on any grid of precision <=0.
-                    return complete(if precision > 0 {
-                        image.regrid(precision, budget)?
-                    } else {
-                        image
-                    });
+                    return complete(image);
                 }
             }
         }
         working = working.checked_mul(2).ok_or(IntervalError::Overflow)?;
     }
 }
+/// Divide the magnitude by an enclosure of π/2. Adjacent integer bounds determine
+/// its floor because a nonzero rational cannot be an exact multiple of π/2.
+/// Return None to request finer precision if the quotient still spans several cells.
 pub(crate) fn reduce(
     source: Source<'_>,
     half_pi: &DyadicInterval,
@@ -321,6 +347,8 @@ pub(crate) fn reduce(
         argument: residual,
     }))
 }
+/// Report whether −1 and +1, respectively, occur at a quarter-turn boundary
+/// after the left phase index through the right one. Four crossings include both.
 pub(crate) fn extrema(
     a: &BigInt,
     b: &BigInt,
@@ -352,6 +380,8 @@ pub(crate) fn extrema(
     }
     Ok((minimum, maximum))
 }
+/// Evaluate a reduced endpoint with its quadrant sign and odd/even symmetry.
+/// A nonadjacent outward grid pair requests refinement.
 fn evaluate(
     source: Reduced,
     function: Function,
@@ -395,8 +425,9 @@ fn evaluate(
         None
     })
 }
-// Residuals lie in [0,pi/2] subset [0,2]. Beyond the initial cosine term,
-// alternating factorial terms decrease. The signed next term bounds the tail.
+/// Enclose the sine or cosine series on a nonnegative residual bounded by two.
+/// Beyond the initial cosine term the factorial terms decrease. Directed
+/// arithmetic encloses their sum and the signed first omitted term bounds the tail.
 pub(crate) fn series(
     argument: DyadicInterval,
     cosine: bool,

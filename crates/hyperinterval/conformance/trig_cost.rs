@@ -1,12 +1,16 @@
 //! Completed periodic images by width, scale, precision and source backend.
+/// Register thread-local cache cleanup before using MPFR.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 use hyperinterval::{DyadicBudget, DyadicInterval, ExtendedInterval};
 use std::{hint::black_box, time::Instant};
+/// Verify fixture bounds before timing the completed images on supported hosts.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../tests/support/trig_oracle.rs"]
 mod oracle;
+/// Report elapsed nanoseconds for each group of 128 images after warmup.
+/// The work column comes from the untimed first evaluation with the same source and budget.
 fn main() {
     println!("backend,case,precision,sample,elapsed_ns,completed_images,work_units_per_image");
     for (case, a, b, e) in [

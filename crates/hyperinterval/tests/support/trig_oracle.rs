@@ -1,13 +1,17 @@
 //! MPFR point bounds plus the global Lipschitz bound and exact GMP extrema.
 use hyperinterval::DyadicInterval;
 use rug::{Float, Rational, float::Round};
+/// Convert directed rational endpoints into exact bounds on the output grid.
 #[path = "grid_oracle.rs"]
 mod grid_oracle;
 pub use grid_oracle::q;
+/// Independent quarter-turn bounds and phase-index selection.
 #[path = "phase_oracle.rs"]
 mod phase_oracle;
 pub use phase_oracle::half_pi;
 use phase_oracle::index;
+/// Enclose the function at a rational input by evaluating the rounded MPFR input in both directions.
+/// Add its exact conversion error on both sides using the unit Lipschitz bound.
 fn point(x: &Rational, cosine: bool) -> (Rational, Rational) {
     crate::mpfr_cache::cleanup_on_thread_exit();
     let f = Float::with_val(4096, x);
@@ -26,6 +30,8 @@ fn point(x: &Rational, cosine: bool) -> (Rational, Rational) {
         hi.to_rational().unwrap() + error,
     )
 }
+/// Combine both endpoint bounds with all crossed quarter-turn extrema, clamp to [−1, 1],
+/// and compare each outward grid bound with the supplied finite result.
 pub fn verify(result: &DyadicInterval, a: &Rational, b: &Rational, precision: i32, cosine: bool) {
     let (a_lo, a_hi) = point(a, cosine);
     let (b_lo, b_hi) = point(b, cosine);

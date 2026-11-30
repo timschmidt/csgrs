@@ -1,6 +1,7 @@
 //! Non-singleton dyadic cells immediately below, across and above a phase landmark.
-//! Source numerators use 2^-48 and expected image numerators use 2^-8. Directed
-//! 512-bit MPFR bounds agree on every rounded constant, including the pole cells.
+//! Near-landmark cells use source spacing 2^-48 and image spacing 2^-8, with
+//! constants checked against directed 512-bit MPFR. Separate work-reservation
+//! sweeps include an interior extremum or a pole and use an output grid of 2^-4.
 #![cfg(feature = "dyadic")]
 
 use hyperinterval::{
@@ -9,14 +10,18 @@ use hyperinterval::{
 };
 use std::fmt::Debug;
 
+/// Build a closed dyadic fixture from integer bounds on one binary grid.
 fn grid(lo: i64, hi: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(lo.into(), hi.into(), exponent).unwrap()
 }
 
+/// Give each evaluation a fresh 4096-bit size limit and cumulative work allowance.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(4096, 1 << 29)
 }
 
+/// Check size denial, then measure the completed call and require a one-unit-short
+/// refusal followed by exact completion at the measured work allowance.
 fn with_exact_retry<T: Debug + Eq>(
     evaluate: impl Fn(&mut DyadicBudget) -> Result<T, IntervalError>,
 ) -> T {
@@ -39,6 +44,7 @@ fn with_exact_retry<T: Debug + Eq>(
     result
 }
 
+/// Check cells on either side of sin(π/6) = cos(π/3) = ½ and their reflected images.
 #[test]
 fn sine_and_cosine_on_both_sides_of_one_half() {
     // sin(pi/6) = cos(pi/3) = 1/2. At these points sin is increasing and
@@ -82,11 +88,25 @@ fn sine_and_cosine_on_both_sides_of_one_half() {
     }
 }
 
+/// Expected closed tangent or cotangent components in units of 2^-8.
 enum Expected {
-    Finite(i64, i64),
-    Split { below: i64, above: i64 },
+    /// A bounded image with complete source coverage.
+    Finite(
+        /// Lower grid numerator.
+        i64,
+        /// Upper grid numerator.
+        i64,
+    ),
+    /// Two rays separated by a gap when the input contains a pole.
+    Split {
+        /// Upper numerator for the lower-unbounded ray.
+        below: i64,
+        /// Lower numerator for the upper-unbounded ray.
+        above: i64,
+    },
 }
 
+/// Distinguish finite grid crossings near π/4 from the split rays at tangent and cotangent poles.
 #[test]
 fn tangent_and_cotangent_distinguish_grid_crossings_from_poles() {
     use Expected::{Finite, Split};
@@ -171,8 +191,8 @@ fn tangent_and_cotangent_distinguish_grid_crossings_from_poles() {
     }
 }
 
-// A rejected reservation leaves its work units unspent. Starting just below a
-// completed call's cost, the spent prefix identifies the preceding boundary.
+/// Walk backwards across every charged reservation by recording unspent work
+/// at each refusal. Require the expected output when the full allowance is restored.
 fn check_work_boundaries<T: Debug + Eq>(
     evaluate: impl Fn(&mut DyadicBudget) -> Result<T, IntervalError>,
     expected: T,
@@ -197,7 +217,8 @@ fn check_work_boundaries<T: Debug + Eq>(
     );
 }
 
-// Both sweep intervals end at 2. The negative ray ends at ceil(16*tan(2))/16.
+/// Construct the partial image across the tangent pole. The negative ray ends
+/// at ceil(16·tan(2))/16, and the input selects the lower end of the positive ray.
 fn pole_image(positive_lower: i64) -> RangeEnclosure<IntervalSet2<DyadicInterval>> {
     let rays = IntervalSet2::new(
         ExtendedInterval::below(grid(-34, -34, -4)).unwrap(),
@@ -211,6 +232,7 @@ fn pole_image(positive_lower: i64) -> RangeEnclosure<IntervalSet2<DyadicInterval
     }
 }
 
+/// Sweep every work boundary for sin and tan on [1, 2], which contains π/2.
 #[test]
 fn work_exhaustion_through_critical_point_and_pole_images() {
     let source = grid(1, 2, 0);
@@ -224,6 +246,7 @@ fn work_exhaustion_through_critical_point_and_pole_images() {
     check_work_boundaries(|work| source.tan(-4, work), pole_image(24));
 }
 
+/// Repeat the reservation sweep on [½, 2], including admission of the exact fractions.
 #[cfg(feature = "rational")]
 #[test]
 fn rational_source_exhaustion_preserves_the_pole_and_extremum() {
