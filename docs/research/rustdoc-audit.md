@@ -33971,6 +33971,68 @@ example and library HTML, focused warning-denied Clippy and workspace
 formatting passed under the owner’s full-check waiver. These checks cover
 the atlas’s measurement contracts without establishing relative solver speed.
 
+## Hypercurve circular skeletons and the migration guide (30 November 2026)
+
+Reviewed all of `crates/hypercurve/src/straight_skeleton/trajectory.rs`,
+`crates/hypercurve/src/straight_skeleton/tangency.rs` and the public
+regressions in `crates/hypercurve/tests/straight_skeleton_circular_pairs.rs`.
+In `crates/hypercurve/src/straight_skeleton.rs` and
+`crates/hypercurve/src/straight_skeleton/tests.rs` the review covered
+source validation, conic and clock accessors, co-circular recognition,
+two-edge admission, terminal graph construction, branch hints and mixed
+source/splice provenance. The rest of the parent retains its open status.
+
+At `f34119c12` the existing 54 skeleton tests passed. Additional witnesses
+showed that the time-seven splice published a hyperbolic family for a
+constant-sum ellipse and that a smooth line–circle junction published a
+parabola. Concentric circles coincident for just one instant supplied a
+spurious trajectory. Source diagnostics accepted an inconsistent stored
+radius. A lens with distinct circle centers had no completed graph, and
+a smooth disk could be rejected when its two equal radii had different
+stored expressions.
+
+The conic classification now uses center separation and the signed radius
+difference. A persistent tangency has a timed linear support. Native circle
+validation checks both endpoint incidences. Two circles with a common
+center and a certified shared endpoint already have the same radius.
+For terminal arcs the scheduler uses the recorded side of each directed
+line of centers and the live radius signs. A growing circle can engulf
+a shrinking circle. Some reflex contacts leave circular material and
+require further topology. A blocked transition involving a generated
+support retains the splice lineage.
+
+The numerical witnesses include the time-two lens contact at (3, 0),
+the time-three crescent contact at (−2, 0), and both branches of an
+unequal-radius lens at time one. The latter junctions are (1/2, ±√15/2).
+The tests exercise contour and path entry points, reversed traversal,
+certified provisional readback and a generated support under both choices
+of surviving arcs. They also preserve the original tangent-circle fixture
+and check an independently nondegenerate hyperbola.
+
+The final native all-feature run and the WASI Preview 1 run with default
+features disabled each passed 58 skeleton unit tests and three public
+circular-pair tests. All 14 native radical, retained-path and topology
+integration tests passed. Each of the seven benchmark groups ran one
+iteration, including comb blocker reporting. These runs establish test
+outcomes and do not compare performance across revisions.
+
+Read all 91 sections of `docs/MIGRATIONS.md` as historical caller guidance.
+Checked the twelve base names in the rename table against the removal diff
+at `2a8282644`, the signatures of the bounds and placement calls, feature
+names against the manifest, and the distinction between session receipts
+and inherited mesh evidence. All 14 local links and their target anchors
+resolved. The 19 modeling integration tests for bounds, session operations
+and receipt composition passed with the curve feature. Historical timings
+and archive measurements remain attributed to their dated records. This
+brings whole-file review of the integration list to 110 of 115 entries.
+
+Private all-feature Rustdoc JSON attached documentation to all five emitted
+items in the trajectory module, all seven in tangency and all 399 authored
+items in the parent. Another 103 derived methods in the parent had no
+individually attached documentation. The standalone test bodies were
+reviewed in source. Warning-denied private HTML and targeted Clippy,
+workspace formatting and the ten scope tests passed.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

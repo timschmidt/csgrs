@@ -482,6 +482,149 @@ fn circular_segment_materializes_exact_parabolic_terminal_branches() {
     }
 }
 
+/// A line sliding along the shrinking circle's bottom and two internally
+/// tangent circles each trace a line. Check the implicit carrier and its
+/// clock at the initial junction and again after one unit of inward travel.
+#[test]
+fn persistent_tangencies_trace_timed_lines() {
+    let origin = Point2::new(r(0), r(0));
+    let circle = |x, y, radius| ShapePreservingSupport2::Circle {
+        center: Point2::new(r(x), r(y)),
+        signed_radius: r(radius),
+    };
+    let line = ShapePreservingSupport2::Line {
+        normal_x: r(0),
+        normal_y: r(1),
+        constant: r(0),
+    };
+    for (first, second, start, later) in [
+        (line, circle(0, 3, 3), origin, Point2::new(r(0), r(1))),
+        (
+            circle(0, 0, 2),
+            circle(1, 0, 1),
+            Point2::new(r(2), r(0)),
+            Point2::new(r(1), r(0)),
+        ),
+    ] {
+        for (left, right) in [(&first, &second), (&second, &first)] {
+            let Classification::Decided(trajectory) = shape_preserving_vertex_trajectory(
+                0,
+                0,
+                1,
+                start.clone(),
+                &r(0),
+                left,
+                right,
+                RealSign::Positive,
+                &CurveContext::STRICT,
+            )
+            .unwrap() else {
+                panic!("persistent tangency must have a trajectory");
+            };
+            assert_eq!(trajectory.kind(), StraightSkeletonTrajectoryKind2::Linear);
+            let StraightSkeletonTrajectoryGeometry2::Line { x, y, constant } =
+                trajectory.geometry()
+            else {
+                panic!("persistent tangency must retain its supporting line");
+            };
+            assert_ne!(x * x + y * y, r(0));
+            for (point, time) in [(&start, 0), (&later, 1)] {
+                assert_eq!(x * point.x() + y * point.y() + constant, r(0));
+                assert_eq!(trajectory.affine_time().unwrap().evaluate(point), r(time));
+            }
+        }
+    }
+}
+
+/// Distinct signed radius intercepts at one center can agree in magnitude
+/// for a single instant. The entire circle at that time supplies no moving junction.
+#[test]
+fn isolated_concentric_coincidence_has_no_vertex_trajectory() {
+    let circle = |radius| ShapePreservingSupport2::Circle {
+        center: Point2::new(r(0), r(0)),
+        signed_radius: r(radius),
+    };
+    let outcome = shape_preserving_vertex_trajectory(
+        0,
+        0,
+        1,
+        Point2::new(r(1), r(0)),
+        &r(2),
+        &circle(3),
+        &circle(1),
+        RealSign::Positive,
+        &CurveContext::STRICT,
+    )
+    .unwrap();
+    assert!(matches!(
+        outcome,
+        Classification::Uncertain(crate::UncertaintyReason::Unsupported)
+    ));
+}
+
+/// The endpoints of the two semicircles lie on the unit circle. Every skeleton
+/// entry point must validate the stored radius before making a wavefront claim.
+#[test]
+fn skeleton_queries_validate_stored_circle_incidence() {
+    for radius_squared in [
+        r(4),
+        r(1) + crate::test_support::terminally_unresolved_zero(),
+    ] {
+        let arc = |a, b| {
+            Segment2::Arc(CircularArc2::new_unchecked_with_radius(
+                Point2::new(r(a), r(0)),
+                Point2::new(r(b), r(0)),
+                Point2::new(r(0), r(0)),
+                radius_squared.clone(),
+                false,
+                None,
+            ))
+        };
+        let source = Contour2::try_new(vec![arc(1, -1), arc(-1, 1)]).unwrap();
+        let errors = [
+            source.straight_skeleton_vertex_trajectories().unwrap_err(),
+            source.straight_skeleton_splice_events().unwrap_err(),
+            source.straight_skeleton_local_arc_events().unwrap_err(),
+            source
+                .straight_skeleton_global_contact_events()
+                .unwrap_err(),
+        ];
+        if radius_squared == r(4) {
+            for error in errors
+                .into_iter()
+                .chain([source.straight_skeleton().unwrap_err()])
+            {
+                assert!(matches!(
+                    error,
+                    crate::ExactCurveError::Invalid {
+                        operation: crate::CurveOperation2::StraightSkeleton,
+                        cause: crate::CurveError::RadiusMismatch,
+                        ..
+                    }
+                ));
+            }
+        } else {
+            for error in errors {
+                let crate::ExactCurveError::Blocked(blocker) = error else {
+                    panic!("unresolved circle incidence must retain a blocker")
+                };
+                assert_eq!(blocker.reason(), crate::UncertaintyReason::RealSign);
+            }
+            let evidence = source.straight_skeleton().unwrap();
+            assert_eq!(evidence.stage(), StraightSkeletonStage2::InputValidation);
+            assert!(evidence.skeleton().is_none());
+            assert_eq!(
+                evidence.blocker(),
+                Some(&StraightSkeletonBlocker2::UncertainCurveFamilyReduction {
+                    curve_index: 0,
+                    family: CurveFamily2::CircularArc,
+                    reason: crate::UncertaintyReason::RealSign,
+                })
+            );
+        }
+    }
+}
+
 /// Check the sector's common collapse point and time against its straight bisector and both
 /// timed parabolic branches.
 #[test]
@@ -1044,6 +1187,49 @@ fn generated_support_can_schedule_and_materialize_a_later_splice() {
         pair_start: BTreeMap::from([((0, 1), 1), ((1, 0), 2)]),
         pair_branch: BTreeMap::new(),
     };
+    // The upper branch of (0,1) here is reflex. Reversing both branch
+    // selections on the same carriers gives a crescent whose two arcs vanish.
+    for vanishing in [false, true] {
+        let mut cycle = active.clone();
+        if vanishing {
+            cycle.pair_start = BTreeMap::from([((0, 1), 2), ((1, 0), 1)]);
+        }
+        let mut result_nodes = nodes.clone();
+        let mut result_arcs = Vec::new();
+        let result = complete_shape_preserving_edge_cycles(
+            &mut result_nodes,
+            &mut result_arcs,
+            &mut records.clone(),
+            &mut vec![cycle],
+            &r(4),
+            RealSign::Positive,
+            &CurveContext::STRICT,
+        )
+        .unwrap();
+        if vanishing {
+            let completion = result.unwrap();
+            assert_eq!(completion.maximum_time, r(7));
+            assert_eq!(result_arcs.len(), 2);
+            let terminal = result_nodes.last().unwrap();
+            assert_eq!(terminal.point(), &Point2::new(r(6), r(0)));
+            assert_eq!(
+                terminal.kind(),
+                &StraightSkeletonNodeKind2::SupportEvent {
+                    collapsed_supports: vec![
+                        records[1].provenance.clone(),
+                        prior_provenance.clone()
+                    ],
+                }
+            );
+        } else {
+            assert_eq!(
+                result.unwrap_err(),
+                StraightSkeletonBlocker2::GeneratedTerminalPairRequired {
+                    supports: Box::new([prior_provenance.clone(), records[1].provenance.clone()])
+                }
+            );
+        }
+    }
     let event = next_shape_preserving_cycle_splice_before_or_at(
         &active,
         &records,
@@ -1096,6 +1282,16 @@ fn generated_support_can_schedule_and_materialize_a_later_splice() {
         arcs[0].kind(),
         StraightSkeletonArcKind2::GeneratedVertexBisector(_)
     ));
+    // At t = 4 the two live radii have lengths 3 and 4. Their sum stays
+    // seven until t = 7, even though both time-zero intercepts are positive.
+    let StraightSkeletonArcGeometry2::ConicBranch(branch) = arcs[0].geometry() else {
+        panic!("the two foci define a nondegenerate ellipse");
+    };
+    assert_eq!(branch.kind(), StraightSkeletonTrajectoryKind2::Elliptic);
+    let contact = Point2::new(r(6), r(0));
+    assert_eq!(nodes[event_node].point(), &contact);
+    assert_eq!(branch.equation().evaluate(&contact), r(0));
+    assert_eq!(branch.affine_time().unwrap().evaluate(&contact), r(7));
 }
 
 /// Require a splice and an independent collapse at one space-time point to retain both
@@ -1620,8 +1816,7 @@ fn generated_splice_support_survives_and_materializes_a_later_edge_collapse() {
             .find(|arc| arc.start_node() == splice_node && arc.end_node() == event_node)
             .unwrap()
             .geometry(),
-        StraightSkeletonArcGeometry2::ConicBranch(branch)
-            if branch.kind() == StraightSkeletonTrajectoryKind2::Parabolic
+        StraightSkeletonArcGeometry2::LineSegment
     ));
 }
 
@@ -1801,6 +1996,36 @@ fn convex_mixed_wavefront_processes_successive_native_vanish_events() {
     }
 }
 
+/// Two connected semicircles about the origin share the unit radius. The
+/// second stores the independently provable value sin²(e) + cos²(e).
+#[test]
+fn smooth_disk_recognition_reuses_proved_endpoint_incidence() {
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    let squared = &sine * &sine + &cosine * &cosine;
+    assert_ne!(squared, r(1));
+    let right = Point2::new(r(1), r(0));
+    let left = Point2::new(r(-1), r(0));
+    let center = Point2::new(r(0), r(0));
+    let contour = Contour2::try_new(vec![
+        Segment2::Arc(
+            CircularArc2::try_from_center(right.clone(), left.clone(), center.clone(), false)
+                .unwrap(),
+        ),
+        Segment2::Arc(CircularArc2::new_unchecked_with_radius(
+            left, right, center, squared, false, None,
+        )),
+    ])
+    .unwrap();
+    let evidence = contour.straight_skeleton().unwrap();
+    let graph = evidence
+        .skeleton()
+        .expect("the two smooth arcs cover the unit circle once");
+    assert!(graph.nodes().is_empty() && graph.arcs().is_empty());
+    assert_eq!(graph.maximum_time(), &r(1));
+    assert_eq!(graph.source_edge_count(), 2);
+}
+
 /// A unit circle assembled from smooth arcs in either orientation expires at time one with an
 /// empty graph.
 #[test]
@@ -1950,15 +2175,15 @@ fn circle_support_pairs_classify_exact_conic_families() {
         0,
         0,
         1,
-        Point2::new(r(2), r(0)),
+        Point2::new(r(0), r(3)),
         &Real::zero(),
         &ShapePreservingSupport2::Circle {
             center: Point2::new(r(0), r(0)),
-            signed_radius: r(2),
+            signed_radius: r(3),
         },
         &ShapePreservingSupport2::Circle {
-            center: Point2::new(r(1), r(0)),
-            signed_radius: r(1),
+            center: Point2::new(r(4), r(0)),
+            signed_radius: r(5),
         },
         RealSign::Positive,
         &policy,

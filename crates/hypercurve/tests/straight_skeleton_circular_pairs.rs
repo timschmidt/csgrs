@@ -1,0 +1,216 @@
+//! Exact terminal positions, source indices and carrier families of two-arc
+//! wavefronts, with a smooth line–circle junction as a linear control.
+
+use hypercurve::{
+    CircularArc2, Contour2, Curve2, CurvePath2, LineSeg2, Point2, Segment2,
+    StraightSkeletonArcGeometry2, StraightSkeletonArcKind2, StraightSkeletonBlocker2,
+    StraightSkeletonNodeKind2, StraightSkeletonTrajectoryKind2, provisional,
+};
+use hyperreal::Real;
+
+/// The semicircular cap of a rectangle meets each vertical side smoothly.
+/// Both junctions advance on y = 3 with unit horizontal speed.
+#[test]
+fn smooth_cap_junctions_expose_linear_trajectories() {
+    let corner = Point2::from_values;
+    let line = |a, b| Segment2::Line(LineSeg2::try_new(a, b).unwrap());
+    let contour = Contour2::try_new(vec![
+        line(corner(2, 0), corner(2, 3)),
+        Segment2::Arc(
+            CircularArc2::try_from_center(corner(2, 3), corner(-2, 3), corner(0, 3), false)
+                .unwrap(),
+        ),
+        line(corner(-2, 3), corner(-2, 0)),
+        line(corner(-2, 0), corner(2, 0)),
+    ])
+    .unwrap();
+    let paths = contour.straight_skeleton_vertex_trajectories().unwrap();
+    for (index, x) in [(1, 1), (2, -1)] {
+        assert_eq!(paths[index].kind(), StraightSkeletonTrajectoryKind2::Linear);
+        assert_eq!(
+            paths[index].affine_time().unwrap().evaluate(&corner(x, 3)),
+            Real::one()
+        );
+    }
+}
+
+/// Two radius-five circles six units apart meet at (3, ±4). The disk
+/// intersection disappears at (3, 0) when both radii reach three. Removing
+/// the right disk from the left leaves a crescent that disappears at (−2, 0)
+/// when the live radii reach two and eight. The union still has two disks
+/// after the neck closes and cannot end at that tangency.
+#[test]
+fn two_arc_skeleton_selects_the_terminal_side_of_each_circle() {
+    let upper = Point2::from_values(3, 4);
+    let lower = Point2::from_values(3, -4);
+    for (first_ccw_from_lower, second_clockwise, expected) in [
+        (true, false, Some((2, 3))),
+        (false, true, Some((3, -2))),
+        (false, false, None),
+    ] {
+        let (a, b) = if first_ccw_from_lower {
+            (&lower, &upper)
+        } else {
+            (&upper, &lower)
+        };
+        let arcs = [
+            Segment2::Arc(
+                CircularArc2::try_from_center(
+                    a.clone(),
+                    b.clone(),
+                    Point2::from_values(0, 0),
+                    false,
+                )
+                .unwrap(),
+            ),
+            Segment2::Arc(
+                CircularArc2::try_from_center(
+                    b.clone(),
+                    a.clone(),
+                    Point2::from_values(6, 0),
+                    second_clockwise,
+                )
+                .unwrap(),
+            ),
+        ];
+        for segments in [
+            arcs.to_vec(),
+            arcs.iter().rev().map(Segment2::reversed).collect(),
+        ] {
+            let contour = Contour2::try_new(segments).unwrap();
+            let evidence = contour.straight_skeleton().unwrap();
+            let path = CurvePath2::try_new(
+                contour
+                    .segments()
+                    .iter()
+                    .map(|segment| {
+                        let Segment2::Arc(arc) = segment else {
+                            unreachable!()
+                        };
+                        Curve2::from(arc.clone())
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            assert_eq!(path.straight_skeleton().unwrap(), evidence);
+            assert_eq!(
+                provisional(|| contour.straight_skeleton())
+                    .certified()
+                    .unwrap()
+                    .unwrap(),
+                evidence
+            );
+            let Some((time, x)) = expected else {
+                assert!(evidence.skeleton().is_none());
+                assert_eq!(
+                    evidence.blocker(),
+                    Some(&StraightSkeletonBlocker2::CurvedTerminalPairRequired {
+                        first_source_edge: 0,
+                        second_source_edge: 1
+                    })
+                );
+                continue;
+            };
+            let graph = evidence
+                .skeleton()
+                .expect("both finite arcs vanish at the contact");
+            let terminal = &graph.nodes()[2];
+            assert_eq!(graph.nodes().len(), 3);
+            assert_eq!(graph.arcs().len(), 2);
+            assert_eq!(graph.maximum_time(), &Real::from(time));
+            assert_eq!(terminal.time(), &Real::from(time));
+            assert_eq!(terminal.point(), &Point2::from_values(x, 0));
+            assert_eq!(
+                terminal.kind(),
+                &StraightSkeletonNodeKind2::EdgeEvent {
+                    collapsed_source_edges: vec![0, 1]
+                }
+            );
+            assert_eq!(
+                (evidence.event_count(), evidence.simultaneous_event_count()),
+                (1, 1)
+            );
+            for index in 0..2 {
+                let arc = graph
+                    .arcs()
+                    .iter()
+                    .find(|arc| arc.start_node() == index)
+                    .unwrap();
+                assert_eq!(arc.end_node(), 2);
+                assert_eq!(
+                    arc.kind(),
+                    &StraightSkeletonArcKind2::VertexBisector {
+                        left_source_edge: 1 - index,
+                        right_source_edge: index,
+                    }
+                );
+                match arc.geometry() {
+                    StraightSkeletonArcGeometry2::LineSegment => assert_eq!(time, 2),
+                    StraightSkeletonArcGeometry2::ConicBranch(branch) => {
+                        assert_eq!(time, 3);
+                        assert_eq!(branch.kind(), StraightSkeletonTrajectoryKind2::Elliptic);
+                        assert_eq!(branch.equation().evaluate(terminal.point()), Real::zero());
+                        assert_eq!(
+                            branch.affine_time().unwrap().evaluate(terminal.point()),
+                            Real::from(time)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Circles centered four units apart with radii three and five meet at
+/// (0, ±3). The shrinking lens closes at (1, 0) at time two. At time
+/// one its radii are two and four, placing the junctions at (1/2, ±√15/2).
+#[test]
+fn unequal_lens_retains_both_timed_hyperbolic_branches() {
+    let lower = Point2::from_values(0, -3);
+    let upper = Point2::from_values(0, 3);
+    let source = Contour2::try_new(vec![
+        Segment2::Arc(
+            CircularArc2::try_from_center(
+                lower.clone(),
+                upper.clone(),
+                Point2::from_values(0, 0),
+                false,
+            )
+            .unwrap(),
+        ),
+        Segment2::Arc(
+            CircularArc2::try_from_center(upper, lower, Point2::from_values(4, 0), false).unwrap(),
+        ),
+    ])
+    .unwrap();
+    let graph = source.straight_skeleton().unwrap().into_skeleton().unwrap();
+    assert_eq!(graph.maximum_time(), &Real::from(2));
+    assert_eq!(graph.nodes().len(), 3);
+    assert_eq!(graph.arcs().len(), 2);
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let height = Real::from(15).sqrt().unwrap() * &half;
+    for (index, y) in [-&height, height].into_iter().enumerate() {
+        let arc = graph
+            .arcs()
+            .iter()
+            .find(|arc| arc.start_node() == index)
+            .unwrap();
+        let StraightSkeletonArcGeometry2::ConicBranch(branch) = arc.geometry() else {
+            panic!("unequal lens needs a hyperbola");
+        };
+        let terminal = &graph.nodes()[arc.end_node()];
+        assert_eq!(terminal.point(), &Point2::from_values(1, 0));
+        assert_eq!(terminal.time(), &Real::from(2));
+        let interior = Point2::new(half.clone(), y);
+        let clock = branch.affine_time().unwrap();
+        assert_eq!(branch.kind(), StraightSkeletonTrajectoryKind2::Hyperbolic);
+        for (point, time) in [
+            (source.segments()[index].start(), 0),
+            (&interior, 1),
+            (terminal.point(), 2),
+        ] {
+            assert_eq!(branch.equation().evaluate(point), Real::zero());
+            assert_eq!(clock.evaluate(point), Real::from(time));
+        }
+    }
+}

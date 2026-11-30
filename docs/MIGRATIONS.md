@@ -1,5 +1,30 @@
 # Migrations
 
+These entries describe changes that require caller action or affect represented
+geometry and serialized artifacts. Each dated entry describes the transition at
+that revision. The [README](../readme.md) and API documentation describe the
+current interfaces.
+
+## Hypercurve circular straight-skeleton trajectories and terminal pairs (2026-11-30)
+
+Callers inspecting a trajectory or graph arc should handle a line at a
+persistently tangent line–circle or circle–circle junction. Splice-generated
+circle pairs now report the conic family obtained from their moving equations.
+A contact between concentric circles of different signed radius intercepts can
+last just one instant and supplies no vertex trajectory.
+
+Two circular arcs bounding a lens or crescent can now produce a complete
+skeleton in either traversal direction. At their terminal contact both
+indexed supports appear on the node. A neck closure with surviving disks
+still reports a blocker. Exhaustive matches on `StraightSkeletonBlocker2`
+must handle `GeneratedTerminalPairRequired`, which carries the lineage of
+both surviving supports when either came from a splice.
+
+All five contour skeleton queries check the stored circle radius and both
+endpoint incidences. A proved mismatch returns `RadiusMismatch`. If strict
+incidence remains unresolved, the graph result identifies the source edge
+and the event and trajectory queries return the predicate blocker.
+
 ## Hyperdynamics atlas results (2026-11-30)
 
 Regenerate resource baselines. A measured job now retains its successful
@@ -1095,12 +1120,6 @@ now proves emptiness on unchanged operands. General rational image maps and
 algebraic relative transforms remain unqualified. See the
 [owner qualification](../crates/hypercurve/PERFORMANCE.md#r07-polynomial-pairs-in-distinct-charts-2026-11-04).
 
-
-This document lists the CSGRS changes that need caller action or that change
-represented geometry or serialized artifacts. The [README](../readme.md) and
-the API documentation describe current behavior only. A migration is a
-deliberate contract change (P27), not a performance-only change.
-
 ## Lazy expression failure context
 
 `SolidExpr::evaluate_with_context` and `Csg::evaluate` now wrap evaluation
@@ -1122,11 +1141,10 @@ intentional diagnostic change to the unreleased lazy API.
 
 ## One name per transform and query
 
-Eleven operations had two public names with identical signatures, where the
-plain name only called the `try_` name. The `try_` aliases are removed, along
-with the `try_` prefix of their policy-taking variants. They were never
-published: crates.io has 0.20.1, and 0.21 to 0.23 were not released. Only
-callers that build against the source tree need to rename.
+The following solid and curve operations each had a plain name that forwarded
+to a `try_` function with the same signature. The plain name now owns the
+implementation. The policy-taking variants also dropped their `try_` prefix.
+These aliases existed in source builds after the 0.20.1 release.
 
 | Removed | Use |
 | --- | --- |
@@ -1146,8 +1164,7 @@ Every function, method and closure that took `&GeometryContext` now takes a
 `curve::try_extrude(&profile, height, GeometryContext::STRICT)`, and
 `Csg::run(|context| ...)` receives the policy by value. A borrow of a derived
 kernel context, such as `&GeometryContext::STRICT.mesh_context()`, is
-unchanged. Behavior is unchanged. None of these names were published:
-crates.io has 0.20.1, which has no `GeometryContext`.
+unchanged. The 0.20.1 release predates `GeometryContext`.
 
 ## Convenience constructors accept ordinary numbers
 
@@ -1215,18 +1232,17 @@ These additions are additive. Existing functions keep their signatures.
   comes from one shared arrangement. `SolidExt` gains `rotated`, `scaled`,
   `mirrored` and `centered`. A type that implements `SolidExt` outside CSGRS
   must add them; within CSGRS only `TriangleMesh` implements it.
-- **The `Csg` session.** It chooses the predicate policy once and keeps the
-  weakest certainty of every operation it runs (P8, P9, P19). It is the
-  recommended entry point, and the quickstart now uses it. The free functions
-  and `SolidExt` remain available.
+- **The `Csg` session.** It chooses the predicate policy once and retains the
+  weakest receipt it records. The quickstart uses the session. The free
+  functions and `SolidExt` remain available.
 
-  The previous quickstart called `.into_value()` on the extrusion and ran the
-  difference through the policy-free `SolidExt::try_difference`, so it kept no
-  receipts. Under `STRICT` that loses nothing, because a strict receipt is
-  always certified. The hazard is a chain that switches to `APPROXIMATE_512` in
-  the same style: it would silently drop the record of an approximate step. The
-  new quickstart writes byte-identical STL and reports the chain's certainty,
-  so it stays correct when the policy changes.
+  The previous quickstart called `.into_value()` on the extrusion, discarding
+  its operation receipt before the difference. Use `Csg::run` for a
+  context-bearing call or `Csg::record` for an outcome obtained elsewhere.
+  A later strict step can have a certified local receipt while its mesh
+  retains approximate construction ancestry. Read `Csg::certainty()` for
+  recorded session decisions and `TriangleMesh::construction_evidence()` for
+  the returned mesh's history.
 
 ## Coefficient growth limits
 
@@ -1422,7 +1438,8 @@ geometry on error; now they fail. Propagate errors with `?`, or match
 | Text | both text constructors, `parts::annotate` | Invalid fonts, missing glyphs, failed outlines and undecided scales no longer produce empty or partial text. |
 | Curve transforms | `curve::transformed`, `translated`, `rotated`, `scaled` | Failures no longer become empty regions. `contains_xy` returns `Result<Option<bool>, ValidationError>`. |
 | 3D primitives | `cube`, `cuboid`, `sphere`, `cylinder`, `ellipsoid`, `frustum`, `frustum_between`, `octahedron`, `icosahedron`, `arrow`, `torus` | Return `Result<TriangleMesh, ValidationError>`. |
-| Bounds | `solid::bounding_box`, `curve::bounding_box`, their `try_` variants, `SolidExt::exact_bounds`, `solid::center`, `float` | Bounds queries return `Result<Option<Aabb>, ValidationError>`. `None` is a completed query on empty geometry. |
+| Bounds | `solid::bounding_box`, `curve::bounding_box`, `SolidExt::exact_bounds` | Bounds queries return `Result<Option<Aabb>, ValidationError>`. `None` is a completed query on empty geometry. |
+| Placement | `solid::center`, `solid::float` | Both return `Result<TriangleMesh, ValidationError>`. |
 | SDF and metaballs | the four SDF constructors, the 3D metaball constructors, `curve::metaballs` | Grid dimensions below two are rejected instead of silently increased. |
 | TPMS | `gyroid`, `schwarz_p`, `schwarz_d` and their `_solid` forms | Sampling formulas and valid resolutions are unchanged. Resolutions below two are rejected instead of clamped, and undecided sampling no longer produces an empty model. |
 | Merge and distribution | `solid::merge`, `distribute_linear`, `distribute_grid`, `distribute_arc` | Invalid input, undecided predicates and capacity exhaustion no longer become empty successful models. |
@@ -1579,9 +1596,10 @@ These changes alter represented sets, coordinates, file lengths or checksums.
   the drawing. Serialized filled exports intentionally change. No approximate
   region is promoted by an archive: unresolved strict replay fails. Limits count
   the complete compound extension and point depth; a larger retry is supported.
-  Empty compound metadata imports as empty, while whole-empty-document export
-  retains its finite-bounds error. These named workflows do not complete arbitrary
-  implicit-region replay, general circle incidence or total resource control.
+  Empty compound metadata imported as empty. Whole-empty-document export
+  gained a unit viewport. Arbitrary implicit-region replay, general circle
+  incidence and total resource control remained open. See the later
+  [empty SVG migration](#exact-empty-svg-documents).
 
 - **Selected circle regions (2026-10-27).** Shared-field circular boundaries now
   retain selected points through winding, side classification and the existing

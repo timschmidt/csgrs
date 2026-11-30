@@ -157,7 +157,7 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "full-current-file-review-pending",
       "merged_sha256": "fb2fbc86bb501b45005963151bbceda43267df04f0fa9772e9731be2dfeb004a",
-      "generated_scope": "The three-carrier space-time solver and event-node identity are reviewed in straight_skeleton/support_events.rs and straight_skeleton/event_nodes.rs. Reviewed graph reuse, terminal source incidence, simultaneous-event grouping, bubble lookup, moving line equations, and public regression consumers. Other sections of the parent still require whole-file review."
+      "generated_scope": "The three-carrier space-time solver and event-node identity are reviewed in straight_skeleton/support_events.rs and straight_skeleton/event_nodes.rs. Reviewed graph reuse, terminal source incidence, simultaneous-event grouping, bubble lookup, moving line equations, and public regression consumers. Other sections of the parent still require whole-file review. The extracted tangency and trajectory modules, circular input validation and two-arc terminal graph consumers have now also been reviewed. The remaining parent is still pending."
     },
     {
       "path": "crates/hypercurve/src/straight_skeleton/line_builders.rs",
@@ -940,8 +940,11 @@
     {
       "path": "docs/MIGRATIONS.md",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "9a939fda20ffb920db75f0b42e3312da496df1e191e0decc8300d4c0d1c18c78"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "9a939fda20ffb920db75f0b42e3312da496df1e191e0decc8300d4c0d1c18c78",
+      "review_base_revision": "f34119c12",
+      "reviewed_sha256": "6ccbd3446792dad4aeff5a55dcb0454a5e0cea38811c2cf0e36ae968ed84a66d",
+      "generated_scope": "Read the entire historical migration guide, including the modeling rename tables, receipts, interchange versions, resource failures, feature flags and archived qualification records. Verified local destinations and anchors, checked the historical rename diff, and exercised the current placement, session and receipt contracts. Historical timings and serialized baselines belong to their dated qualification records."
     },
     {
       "path": "docs/RELEASE.md",
