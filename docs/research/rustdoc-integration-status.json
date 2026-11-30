@@ -115,7 +115,7 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "full-current-file-review-pending",
       "merged_sha256": "0893cf1a4251a9903293b3afaa31dbe0bd34503bfd4e4fa415d719193eed44c1",
-      "generated_scope": "Reviewed the opening status and compared its contradictory transverse-recut statements with the BRep support matrix and named regression. Reviewed sections 1–6 against the H15 factor record, retained geometry accessors and historical experiment scope. The factor degree belongs to the selected parameter. Checked local Markdown targets throughout. Remaining sections are pending."
+      "generated_scope": "Reviewed the opening status and compared its contradictory transverse-recut statements with the BRep support matrix and named regression. Reviewed sections 1–6 against the H15 factor record, retained geometry accessors and historical experiment scope. The factor degree belongs to the selected parameter. Reviewed section 7, corrected the equality condition for independently selected secant contacts, exercised all four root pairs, and reconciled the erosion witness with its later completion. Checked local Markdown targets throughout. Section 8 onward is pending."
     },
     {
       "path": "crates/hypercurve/README.md",

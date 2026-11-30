@@ -461,24 +461,34 @@ impl PartialEq for CurveRestrictedCarrier2 {
     }
 }
 
+/// Affine correspondence from a native curve's parameter domain into its original
+/// chart, with the geometric transform and any required source-fidelity replay.
 #[derive(Clone, Debug)]
 struct CurveParameterLineage2 {
+    /// Shared original domain and reusable proofs about its image.
     root: Arc<CurveParameterLineageRoot2>,
+    /// Images of the current native domain's endpoints in the root chart, in traversal order.
     range: ParamRange,
     /// One composed image map; sharing a parameter source alone does not
     /// certify coincidence after transporting its geometry.
     image_transform: Option<Arc<Similarity2>>,
+    /// Latest retained edit for replay of an inherited normal-parallel fidelity receipt.
     fidelity_replay: Option<Arc<ParallelFidelityStep2>>,
 }
 
+/// Root of a shared native chart through span publication and further curve operations.
 #[derive(Debug)]
 struct CurveParameterLineageRoot2 {
+    /// Parameter interval of the original native geometry.
     domain: ParamRange,
+    /// Positive injectivity certificate for the full root interval, when proved.
     image_is_injective: OnceLock<bool>,
+    /// Optional source-fidelity receipt retained by a native image of a parallel.
     parallel_fidelity: Option<Arc<ParallelFidelityReceipt2>>,
 }
 
 impl CurveParameterLineage2 {
+    /// Start with the identity chart and empty proof and replay state.
     fn new(range: ParamRange) -> Self {
         Self {
             root: Arc::new(CurveParameterLineageRoot2 {
@@ -492,6 +502,7 @@ impl CurveParameterLineage2 {
         }
     }
 
+    /// Swap root endpoints and append a reversal when the source carries a fidelity receipt.
     fn reversed(&self) -> Self {
         Self {
             root: Arc::clone(&self.root),
@@ -501,6 +512,7 @@ impl CurveParameterLineage2 {
         }
     }
 
+    /// Compose the image similarity while retaining the same root parameter interval.
     fn transformed(&self, transform: &Similarity2) -> Self {
         Self {
             root: Arc::clone(&self.root),
@@ -1546,6 +1558,7 @@ impl Curve2 {
         Ok(Self::from_geometry_with_lineage(geometry, lineage))
     }
 
+    /// Publish native geometry with its established parameter correspondence and fresh caches.
     fn from_geometry_with_lineage(
         geometry: CurveGeometry2,
         lineage: CurveParameterLineage2,
@@ -1562,6 +1575,7 @@ impl Curve2 {
         }
     }
 
+    /// Transport two native parameters into the root chart and retain the restriction for fidelity replay.
     fn lineage_subrange(
         &self,
         start: &Real,
@@ -1602,36 +1616,28 @@ impl Curve2 {
         })
     }
 
+    /// Map a native parameter into its root chart. Structurally identical charts
+    /// reuse the supplied parameter. A structural match with either native endpoint
+    /// reuses its stored root expression. Other inputs use the affine map.
     pub(crate) fn lineage_parameter_at(&self, parameter: &Real) -> ExactCurveResult<Real> {
         let domain = self.native_parameter_domain()?;
-        let local =
-            ((parameter - domain.start()) / (domain.end() - domain.start())).map_err(|cause| {
-                ExactCurveError::invalid(CurveOperation2::Subdivision, self.family(), cause.into())
-            })?;
-        Ok(self
-            .data
-            .lineage
-            .as_ref()
-            .expect("native lineage")
-            .range
-            .start()
-            + &local
-                * (self
-                    .data
-                    .lineage
-                    .as_ref()
-                    .expect("native lineage")
-                    .range
-                    .end()
-                    - self
-                        .data
-                        .lineage
-                        .as_ref()
-                        .expect("native lineage")
-                        .range
-                        .start()))
+        let range = &self.data.lineage.as_ref().expect("native lineage").range;
+        if domain == *range {
+            return Ok(parameter.clone());
+        }
+        if parameter == domain.start() {
+            return Ok(range.start().clone());
+        }
+        if parameter == domain.end() {
+            return Ok(range.end().clone());
+        }
+        let local = ((parameter - domain.start()) / (domain.end() - domain.start()))
+            .map_err(|cause| self.subdivision_error(cause.into()))?;
+        Ok(range.parameter_at_unit(&local))
     }
 
+    /// Cache a positive proof only for a full-domain quadratic or cubic Bézier with a
+    /// certified injective axis. A shorter restriction cannot establish injectivity of its root.
     fn retain_root_image_injectivity(&self, policy: &CurveContext) {
         let root = &self.data.lineage.as_ref().expect("native lineage").root;
         if root.image_is_injective.get().is_some()
@@ -1671,6 +1677,8 @@ impl Curve2 {
         }
     }
 
+    /// Recognize a common injective chart only when both native curves also share its image
+    /// transform. A false result leaves the general geometric comparison available.
     pub(crate) fn shares_certified_parameter_lineage(&self, other: &Self) -> bool {
         match (&self.data.lineage, &other.data.lineage) {
             (Some(first), Some(second)) => {

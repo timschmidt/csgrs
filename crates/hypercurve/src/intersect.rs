@@ -21,37 +21,60 @@ use crate::{
     Segment2, UncertaintyReason,
 };
 
-/// Parameter range on a segment.
+/// Two scalar endpoints in a parameter chart, in traversal order. A range
+/// may descend, have coincident endpoints or use coordinates outside the unit
+/// interval. Its consumer determines whether that range is admissible.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParamRange {
+    /// Parameter at the beginning of traversal.
     start: Real,
+    /// Parameter at the end of traversal.
     end: Real,
 }
 
 impl ParamRange {
-    /// Constructs a parameter range.
+    /// Store both endpoint expressions in their supplied order without testing or normalizing them.
     pub const fn new(start: Real, end: Real) -> Self {
         Self { start, end }
     }
 
-    /// Range start.
+    /// Borrow the first parameter in traversal order.
     pub const fn start(&self) -> &Real {
         &self.start
     }
 
-    /// Range end.
+    /// Borrow the last parameter in traversal order.
     pub const fn end(&self) -> &Real {
         &self.end
     }
+
+    /// Apply the affine map from the unit chart to these endpoints. A structural
+    /// match with zero or one returns the stored endpoint expression in either traversal.
+    pub(crate) fn parameter_at_unit(&self, local: &Real) -> Real {
+        if local == &Real::zero() {
+            return self.start.clone();
+        }
+        if local == &Real::one() {
+            return self.end.clone();
+        }
+        &self.start + local * (&self.end - &self.start)
+    }
 }
 
+/// Paired local parameters for a positive-length common interval in one source chart.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OrientedParamRangeOverlap {
+    /// Local bounds on the first span, ascending in its own unit chart.
     pub(crate) first: ParamRange,
+    /// Local bounds on the second span, paired with the first span's endpoints.
     pub(crate) second: ParamRange,
+    /// Whether increasing local parameters traverse both images in the same direction.
     pub(crate) same_orientation: bool,
 }
 
+/// Intersect two oriented scalar ranges in their common source chart and map the
+/// result back to both unit charts. Disjoint or singleton intersections have no
+/// positive-length overlap. Indeterminate order or inverse mapping remains uncertain.
 pub(crate) fn oriented_param_range_overlap(
     first: &ParamRange,
     second: &ParamRange,
@@ -117,6 +140,7 @@ pub(crate) fn oriented_param_range_overlap(
     }))
 }
 
+/// Invert a nonconstant affine chart. Division failure leaves the local parameter unavailable.
 fn local_parameter_in_range(range: &ParamRange, source_parameter: &Real) -> Option<Real> {
     ((source_parameter - range.start()) / (range.end() - range.start())).ok()
 }

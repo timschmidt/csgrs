@@ -34259,6 +34259,59 @@ and all ten scope tests passed. The private HTML build passed with warnings
 denied. Inspected rendered source-range, carrier, promotion, apex and ridge docs.
 The owner's full-matrix waiver applied.
 
+## Subdivision, root parameter provenance and selected circle contacts (30 November 2026)
+
+On `3d2e1c571`, publishing adjacent degree-one NURBS spans with knots
+√2, √3 and √5 rebuilt the shared √3 parameter as an affine expression.
+Trimming a rational Bézier to two radical bounds also rebuilt the lower
+bound through an intermediate chart. Both regressions failed on the stored
+expression. The discrepancy concerned provenance and avoidable expression
+growth. The original and reconstructed parameters denote the same number.
+
+Reviewed the unit-chart map in `crates/hypercurve/src/intersect.rs`, native
+parameter lineage in `crates/hypercurve/src/curve.rs` and the rational
+de Casteljau split and trim in `crates/hypercurve/src/rational_bezier_general.rs`.
+Native identity charts now preserve the supplied parameter, and endpoints
+reuse their stored expressions. A rational split gives both children the same
+root cut. A two-sided trim passes its known root cut through the intermediate
+split. The public regression in `crates/hypercurve/tests/parameter_charts.rs`
+exercises another split after trimming in both traversal directions.
+
+Reviewed the complete unit-test module formerly in
+`crates/hypercurve/src/curve_subdivision.rs`, now in
+`crates/hypercurve/src/curve_subdivision/tests.rs`. Its 29 tests have
+individual Rustdoc, including the spline publication and reversal regression.
+The transformed Bézier overlap fixture checks paired clipped intervals in
+both traversals. Two line–circle fillet fixtures now check all three pairs
+of exact tangent contacts and the center and radius of every connector piece.
+
+Reviewed all of `crates/hypercurve/tests/hypercurve_circle_predicates.rs`
+and section 7 of `crates/hypercurve/FUTURE_WORK.md`. Nonparallel secants
+can meet on a circle and still select different points. The finite-arc
+regression checks each line parameter and all four pairs of selected roots.
+The future-work entry also dates the previously ignored erosion fixture to
+the revision where it was still blocked.
+
+Inspected the private HTML for the native and rational lineage records, unit
+chart and intermediate split. Warning-denied private Rustdoc JSON with
+`cfg(test)` attaches documentation to the subdivision test module and all
+eight helpers. The compiler inventory omits the 29 test bodies. In the
+subdivision parent it counts 40 documented items and three derived members
+without attached prose. In the same configuration the counts are 219/572 in
+`curve.rs`, 117/235 in `intersect.rs` and 106/358 in
+`rational_bezier_general.rs`. The integration register remains at 112 of
+115 whole files. The repository inventory found 4,587 tracked files,
+including 2,997 Rust sources.
+
+Native all-feature and WASI Preview 1 no-default-feature runs each passed
+29 subdivision tests, 16 parameter chart and component tests, and six circle
+predicate tests. Native checks also passed 97 rational Bézier unit tests, all
+60 public curve intersection tests, and 12 downstream BRep native NURBS and
+spatial component tests including fresh-process replay. Workspace formatting,
+warning-denied Hypercurve Clippy for the library and tests, private HTML and
+test-configured JSON builds, and all ten audit-scope tests passed. These were
+focused checks under the owner's session waiver.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

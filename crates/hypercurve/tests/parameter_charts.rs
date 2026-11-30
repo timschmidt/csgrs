@@ -189,3 +189,36 @@ fn authored_restrictions_preserve_scalar_charts_and_reversed_traversal() {
     assert!(restored.start().coincides_with(&reversed.start()).unwrap());
     assert!(restored.end().coincides_with(&reversed.end()).unwrap());
 }
+
+/// The public rational subcurve retains both requested root parameters. Splitting its
+/// forward or reversed image keeps the untouched outer expressions and one shared seam.
+#[test]
+fn nested_rational_subdivision_preserves_the_authored_root_parameters() {
+    use hypercurve::{Point2, RationalBezier2};
+    let source = RationalBezier2::try_new(
+        vec![
+            Point2::from_values(0, 0),
+            Point2::from_values(1, 1),
+            Point2::from_values(2, 0),
+        ],
+        vec![Real::one(), Real::from(2), Real::one()],
+    )
+    .unwrap();
+    let start = (Real::one() + Real::from(2).sqrt().unwrap()) * r!(1 / 8);
+    let end = (Real::from(2) + Real::from(3).sqrt().unwrap()) * r!(1 / 4);
+    let trim = source.subcurve_between_exact(&start, &end).unwrap();
+    let bounds = trim.source_parameter_range();
+    assert_eq!(bounds.start(), &start);
+    assert_eq!(bounds.end(), &end);
+    for (curve, first, last) in [
+        (trim.clone(), &start, &end),
+        (trim.reversed(), &end, &start),
+    ] {
+        let expected = first + r!(1 / 4) * (last - first);
+        let (left, right) = curve.split_at_exact(&r!(1 / 4)).unwrap();
+        assert_eq!(left.source_parameter_range().start(), first);
+        assert_eq!(left.source_parameter_range().end(), &expected);
+        assert_eq!(right.source_parameter_range().start(), &expected);
+        assert_eq!(right.source_parameter_range().end(), last);
+    }
+}

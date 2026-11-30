@@ -382,8 +382,8 @@ N is `native_arc_reconstruction_preserves_circle_tangent_contacts` in
 `tests/hypercurve_pcb_boolean_regressions.rs`;
 A is `original_cparti_pad_overlap_has_an_exact_area`; O is
 `round_stroke_boundary_of_a_filleted_arc_corner_refillets_and_erodes`.
-O remains ignored and was executed explicitly to reproduce its blocker;
-its partial stages are not counted as completed erosion.
+At this revision O was ignored and was run explicitly to reproduce the blocker.
+The later native-parallel-pair increment below records its completed erosion.
 
 **Fillet contact and circular incidence evidence, M1 increment (2026-10-26).**
 The unchanged arc-corner chain on `4b5bcdde50` / `4ace9a71a2` loses a represented
@@ -642,7 +642,7 @@ open. Counted refinement exhaustion is not a bound on all computation.
 - The completed arc-corner witness does not establish M1 or general closure.
   Broader mixed-family compositions, transformed generated chains and native
   exact replay still need their own acceptance witnesses and algorithms.
-- The earlier record listed six cases on this board, four with nonparallel `A` and `B` crossing on the arc. They do not occur on the current board. If such a case recurs: `A` and `B` meet in one point `Q` in their own field. The contacts are equal exactly when `Q` lies on the circle, an exact zero test of `|Q - C|² - r²`, and the branch sign above then selects `Q` on each line.
+- The earlier record listed six cases on this board, four with nonparallel `A` and `B` crossing on the arc. They do not occur on the current board. If such a case recurs: `A` and `B` meet in one point `Q` in their own field. Equality requires `|Q - C|² - r² = 0` and both contacts to select `Q`. On each line, compare the selected contact’s branch sign with the sign for `Q` using that line’s own direction. Two secants through `Q` can select different second intersections. The finite-arc regression `concurrent_secants_share_only_the_selected_common_root` exercises all four pairs.
 - The earlier options remain for such cases: line-conic contacts on a circular conic in tower-representable form, from the circle's exact center and radius as `line_circle_relation_at_endpoints` does for native arcs; `quadratic_tower` beyond one outer radical; or a zero-separation bound, which `algebraic_separation_bound_bits` does not give past 256 nodes or at `Inverse` nodes without an exact child sign.
 
 ## 8. Polynomial-branch sections and filled arrangements

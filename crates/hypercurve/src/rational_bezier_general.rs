@@ -85,17 +85,25 @@ struct RationalBezierData {
     degree_elevations: OnceLock<Mutex<Vec<ExactCurveResult<RationalBezier2>>>>,
 }
 
+/// Parameter correspondence of a rational span with its original homogeneous curve.
 #[derive(Clone, Debug)]
 struct RationalBezierLineage {
+    /// Geometric proofs shared by restrictions, reversals and degree elevations.
     root: Arc<RationalBezierLineageRoot>,
+    /// Root parameters corresponding to local zero and one.
     range: ParamRange,
 }
 
+/// Evidence about the root conic or injectivity of its original unit chart.
 #[derive(Debug, Default)]
 struct RationalBezierLineageRoot {
+    /// Positive injectivity witness for the whole original unit interval.
     unit_image_is_injective: OnceLock<bool>,
+    /// Six coefficients of an established implicit quadratic conic.
     implicit_quadratic_conic: OnceLock<Arc<[Real; 6]>>,
+    /// Circular specialization with its exact center and radius evidence.
     circular_conic: OnceLock<Arc<crate::rational_bezier::RationalQuadraticCircle2>>,
+    /// Three homogeneous controls used to recover parameters on the root conic.
     quadratic_conic_parameter_frame: OnceLock<Arc<[HomogeneousControl2; 3]>>,
 }
 
@@ -119,22 +127,17 @@ struct PolynomialGraph2 {
 }
 
 impl RationalBezierLineage {
-    fn parameter_at(&self, local_parameter: &Real) -> Real {
-        self.range.start() + local_parameter * (self.range.end() - self.range.start())
-    }
-
-    fn subrange(&self, start: &Real, end: &Real) -> Self {
+    /// Retain the shared proofs with a new oriented interval in the root chart.
+    fn with_root_range(&self, start: Real, end: Real) -> Self {
         Self {
             root: Arc::clone(&self.root),
-            range: ParamRange::new(self.parameter_at(start), self.parameter_at(end)),
+            range: ParamRange::new(start, end),
         }
     }
 
+    /// Exchange the root endpoints without changing the source or its proofs.
     fn reversed(&self) -> Self {
-        Self {
-            root: Arc::clone(&self.root),
-            range: ParamRange::new(self.range.end().clone(), self.range.start().clone()),
-        }
+        self.with_root_range(self.range.end().clone(), self.range.start().clone())
     }
 }
 
@@ -2766,6 +2769,18 @@ impl RationalBezier2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<(Self, Self)>> {
+        self.split_at_with_root_parameter(parameter, None, policy)
+    }
+
+    /// Split the homogeneous controls at the local parameter. When a caller has
+    /// reparameterized a known root cut into an intermediate span, retain that
+    /// root expression as the common endpoint of both children.
+    fn split_at_with_root_parameter(
+        &self,
+        parameter: &Real,
+        root_parameter: Option<Real>,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<(Self, Self)>> {
         if in_closed_unit_interval(parameter, policy) != Some(true) {
             return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
         }
@@ -2803,8 +2818,10 @@ impl RationalBezier2 {
             right.push(level[next_len - 1].clone());
         }
         right.reverse();
-        let left_lineage = self.data.lineage.subrange(&Real::zero(), parameter);
-        let right_lineage = self.data.lineage.subrange(parameter, &Real::one());
+        let lineage = &self.data.lineage;
+        let cut = root_parameter.unwrap_or_else(|| lineage.range.parameter_at_unit(parameter));
+        let left_lineage = lineage.with_root_range(lineage.range.start().clone(), cut.clone());
+        let right_lineage = lineage.with_root_range(cut, lineage.range.end().clone());
         let left = decided!(from_homogeneous(left, left_lineage, policy)?, Ok);
         let right = decided!(from_homogeneous(right, right_lineage, policy)?, Ok);
         Ok(Classification::Decided((left, right)))
@@ -2855,7 +2872,10 @@ impl RationalBezier2 {
                 return Self::try_new_with_lineage(
                     vec![point; self.degree() + 1],
                     vec![Real::one(); self.weights().len()],
-                    self.data.lineage.subrange(start, end),
+                    self.data.lineage.with_root_range(
+                        self.data.lineage.range.parameter_at_unit(start),
+                        self.data.lineage.range.parameter_at_unit(end),
+                    ),
                 )
                 .map(Classification::Decided);
             }
@@ -2875,7 +2895,8 @@ impl RationalBezier2 {
             return Ok(Classification::Decided(left));
         }
         let local_start = (start / end)?;
-        match left.split_at_exact_with_policy(&local_start, policy)? {
+        let root_start = self.data.lineage.range.parameter_at_unit(start);
+        match left.split_at_with_root_parameter(&local_start, Some(root_start), policy)? {
             Classification::Decided((_, middle)) => Ok(Classification::Decided(middle)),
             Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
         }
@@ -5251,7 +5272,11 @@ fn shared_conic_endpoint_parameters(
 
     let (source_controls, uses_source_parameters) = quadratic_conic_parameter_frame(source);
     let frame_parameter = if uses_source_parameters {
-        source.data.lineage.parameter_at(source_parameter)
+        source
+            .data
+            .lineage
+            .range
+            .parameter_at_unit(source_parameter)
     } else {
         source_parameter.clone()
     };

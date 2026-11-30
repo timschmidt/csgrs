@@ -1,3 +1,6 @@
+//! Exact contact points and source parameters on supporting circles and finite arcs.
+
+/// Shared exact literals and predicate-policy harness.
 #[macro_use]
 mod support;
 use hypercurve::{
@@ -5,22 +8,27 @@ use hypercurve::{
     LineCircleRelation, LineSeg2, Point2, PredicatePolicy, Real,
 };
 
+/// Embed a fixture integer exactly.
 fn s(value: i32) -> Real {
     value.into()
 }
 
+/// Build a Cartesian point from integer fixture coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(s(x), s(y))
 }
 
+/// Use strict predicates for the supporting-carrier relations.
 fn policy() -> PredicatePolicy {
     PredicatePolicy::STRICT
 }
 
+/// Construct the counterclockwise upper half of the radius-five circle at the origin.
 fn circle_arc() -> CircularArc2 {
     CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap()
 }
 
+/// Distinguish three horizontal supporting lines using exact parameters at the tangent or secant contacts.
 #[test]
 fn supporting_line_circle_relation_classifies_disjoint_tangent_and_secant_cases() {
     let circle = circle_arc();
@@ -68,6 +76,7 @@ fn supporting_line_circle_relation_classifies_disjoint_tangent_and_secant_cases(
     }
 }
 
+/// Retain both endpoint contacts of the upper semicircle and the line parameters from the full circle.
 #[test]
 fn line_arc_intersection_reuses_supporting_circle_relation_roots() {
     let arc = circle_arc();
@@ -95,6 +104,7 @@ fn line_arc_intersection_reuses_supporting_circle_relation_roots() {
     }
 }
 
+/// Classify equal, separated, externally tangent and crossing circles, checking the exact shared points.
 #[test]
 fn circle_circle_relation_classifies_coincident_disjoint_tangent_and_secant_cases() {
     let base = circle_arc();
@@ -133,6 +143,7 @@ fn circle_circle_relation_classifies_coincident_disjoint_tangent_and_secant_case
     }
 }
 
+/// Check that both selected sweeps contain the two supporting-circle contacts in the reported order.
 #[test]
 fn arc_arc_intersection_reuses_circle_relation_witnesses_before_sweep_filtering() {
     let first = CircularArc2::try_from_center(p(4, 3), p(4, -3), p(0, 0), true).unwrap();
@@ -156,6 +167,7 @@ fn arc_arc_intersection_reuses_circle_relation_witnesses_before_sweep_filtering(
     }
 }
 
+/// Reuse an incident radical endpoint from an earlier cut as the exact zero-parameter secant root.
 #[test]
 fn line_starting_on_the_circle_away_from_arc_endpoints_deflates_its_exact_root() {
     // The start point is an earlier cut of another line at the same circle,
@@ -192,4 +204,35 @@ fn line_starting_on_the_circle_away_from_arc_endpoints_deflates_its_exact_root()
     };
     assert_eq!(param.zero_status(), hyperreal::ZeroKnowledge::Zero);
     assert_eq!(point, start);
+}
+
+/// Two nonparallel secants meet at the east endpoint of the upper semicircle.
+/// Only the horizontal line's second root and the diagonal's first root coincide.
+#[test]
+fn concurrent_secants_share_only_the_selected_common_root() {
+    let arc = circle_arc();
+    let horizontal = LineSeg2::try_new(p(-10, 0), p(10, 0)).unwrap();
+    let diagonal = LineSeg2::try_new(p(10, -5), p(-5, 10)).unwrap();
+    for context in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let contacts = |line: &LineSeg2| {
+            let LineArcIntersection::TwoPoints { first, second } =
+                crate::support::under_value(&context, || line.intersect_arc(&arc)).unwrap()
+            else {
+                panic!("both secant roots lie on the selected sweep")
+            };
+            [
+                (first.point, first.line_param),
+                (second.point, second.line_param),
+            ]
+        };
+        let a = contacts(&horizontal);
+        let b = contacts(&diagonal);
+        assert_eq!(a, [(p(-5, 0), r!(1 / 4)), (p(5, 0), r!(3 / 4))]);
+        assert_eq!(b, [(p(5, 0), r!(1 / 3)), (p(0, 5), r!(2 / 3))]);
+        for (i, (left, _)) in a.iter().enumerate() {
+            for (j, (right, _)) in b.iter().enumerate() {
+                assert_eq!(left == right, i == 1 && j == 0);
+            }
+        }
+    }
 }
