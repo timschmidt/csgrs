@@ -1,3 +1,5 @@
+//! Joint point and branch images, guarded denominators, and whole-domain map certificates.
+
 use super::*;
 use crate::{CurvePointDefinition2, PolynomialCurveSet2};
 use hypersolve::AlgebraicFiberRootIsolationConfig;
@@ -6,12 +8,15 @@ use hypersolve::bivariate_topology::{
 };
 use std::cmp::Ordering;
 
+/// Exact fixture fraction with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Build a power-basis polynomial indexed first by the exponent of `u`, then `v`.
 fn poly(rows: Vec<Vec<Real>>) -> BivariatePolynomial {
     BivariatePolynomial::new(rows)
 }
+/// Select both graph halves of the circle of radius 1/4 centered at (1/2, 1/2).
 fn set() -> PolynomialCurveSet2 {
     let equation = poly(vec![
         vec![q(7, 16), (-1).into(), 1.into()],
@@ -28,6 +33,7 @@ fn set() -> PolynomialCurveSet2 {
     )
     .unwrap()
 }
+/// Map `(u, v)` to `(1 + u + 2v, v)` with a unit denominator.
 fn shear() -> RationalMap2 {
     RationalMap2::new(
         [
@@ -38,6 +44,7 @@ fn shear() -> RationalMap2 {
     )
 }
 
+/// Recover the source abscissa after shear and replay. Reject a pole even when its factor cancels.
 #[test]
 fn joint_images_keep_rational_queries_and_original_guards() {
     let set = set();
@@ -81,6 +88,7 @@ fn joint_images_keep_rational_queries_and_original_guards() {
     }
 }
 
+/// Check a shared source chart through trim and reversal, and distinguish the two reflection orders.
 #[test]
 fn whole_maps_restrict_reverse_transform_and_replay_without_chart_loss() {
     let set = set();
@@ -177,6 +185,7 @@ fn whole_maps_restrict_reverse_transform_and_replay_without_chart_loss() {
     }
 }
 
+/// Certify shear and reflection on the unit square and reject a fold or collapsed coordinate.
 #[test]
 fn injectivity_requires_a_whole_rectangle_certificate() {
     let domain = Aabb2::new_unchecked(pt!(0, 0), pt!(1, 1));
@@ -207,6 +216,7 @@ fn injectivity_requires_a_whole_rectangle_certificate() {
     assert!(flat.certify_injective_on(&domain).is_err());
 }
 
+/// Adding the branch equation preserves the image parameters. A small constant shift changes them.
 #[test]
 fn whole_image_identity_uses_the_retained_equation_and_rejects_perturbation() {
     let set = set();
@@ -264,6 +274,7 @@ fn whole_image_identity_uses_the_retained_equation_and_rejects_perturbation() {
     );
 }
 
+/// Check both coordinates through sixteen projective steps and recover the source point and equation.
 #[test]
 fn repeated_projective_images_preserve_joint_equations_without_degree_inflation() {
     let set = set();

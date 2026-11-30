@@ -662,12 +662,29 @@ impl PolynomialCurveBranch2 {
         Some(Some(image))
     }
 
-    /// The composed exact affine view `[a, b, d, e, x, y]`, meaning
-    /// `(a x + b y + x0, d x + e y + y0)` with `x0 = x`, `y0 = y`, of every
-    /// retained map and the final similarity, when each map is certified
-    /// affine with rational coefficients and the composition is nonsingular.
-    /// The maps remain authoritative; this view only serves exact queries.
+    /// Coefficients `[a, b, d, e, x, y]` of the image
+    /// `(a*u + b*v + x, d*u + e*v + y)` of a source point `(u, v)`.
+    /// Each retained rational map must admit a rational affine quotient and
+    /// their composition must be nonsingular. The final certified similarity
+    /// may have algebraic coefficients. Original denominator guards still apply.
     pub fn affine_view(&self) -> Option<[Real; 6]> {
+        self.oriented_affine_view().map(|(matrix, _)| matrix)
+    }
+
+    /// Affine view admitted by the world-chart loop and cross-chart resultant
+    /// paths, which are qualified for a rational composed determinant.
+    pub(crate) fn rational_determinant_affine_view(&self) -> Option<[Real; 6]> {
+        let image = self.affine_view()?;
+        if self.transform.is_some() {
+            let [a, b, d, e, _, _] = &image;
+            (a * e - b * d).exact_rational_normal_form()?;
+        }
+        Some(image)
+    }
+
+    /// Compose the rational affine quotients, certify their determinant, then
+    /// carry its sign through the final similarity using its certified orientation.
+    fn oriented_affine_view(&self) -> Option<([Real; 6], bool)> {
         let then = |first: [Real; 6], [a2, b2, d2, e2, x2, y2]: [Real; 6]| {
             let [a1, b1, d1, e1, x1, y1] = first;
             [
@@ -690,7 +707,14 @@ impl PolynomialCurveBranch2 {
         for map in &self.maps {
             image = then(image, map.rational_affine()?);
         }
+        let [a, b, d, e, _, _] = &image;
+        let determinant = (a * e - b * d).exact_rational_normal_form()?;
+        if determinant.is_zero() {
+            return None;
+        }
+        let mut reverses = determinant.is_negative();
         if let Some(transform) = &self.transform {
+            reverses ^= transform.reverses_orientation();
             let (a, b, d, e, x, y) = transform.affine_components();
             image = then(
                 image,
@@ -704,12 +728,7 @@ impl PolynomialCurveBranch2 {
                 ],
             );
         }
-        let [a, b, d, e, _, _] = &image;
-        let determinant = a * e - b * d;
-        if determinant.definitely_zero() || determinant.exact_rational_normal_form().is_none() {
-            return None;
-        }
-        Some(image)
+        Some((image, reverses))
     }
 
     /// Whether every retained map is certified as an exact affine map with
@@ -729,11 +748,10 @@ impl PolynomialCurveBranch2 {
         self.transform.is_none() && self.maps.is_empty()
     }
 
-    /// Uses the source section authority after an exact similarity pullback.
-    /// Source abscissas remain the branch parameters; returned points and
-    /// tangent signs belong to the current image. The native line authority
-    /// decides algebraic coefficients without changing the original source.
-    /// Nonlinear rational images retain their existing capability gap.
+    /// Intersect the image with a finite line segment in the source chart.
+    /// Invert a certified affine view when available, or pull the line equation
+    /// back through the retained rational maps. Branch parameters are source
+    /// abscissas. Contact points and oriented tangent signs refer to the image.
     pub(crate) fn line_sections(
         &self,
         line: &crate::LineSeg2,
@@ -1081,6 +1099,7 @@ impl PolynomialCurveBranch2 {
         )
     }
 
+    /// Compare the retained sequence of rational maps and final similarity structurally.
     pub(crate) fn same_image_maps(&self, other: &Self) -> bool {
         self.maps == other.maps && self.transform == other.transform
     }
@@ -1088,19 +1107,8 @@ impl PolynomialCurveBranch2 {
     /// The inverse `[a, b, d, e, x, y]` of the exact affine view, and whether
     /// the view reverses orientation.
     pub(crate) fn inverse_affine_view(&self) -> Option<([Real; 6], bool)> {
-        let [a, b, d, e, x, y] = self.affine_view()?;
-        let determinant = &a * &e - &b * &d;
-        let reverses = determinant.exact_rational_normal_form()?.is_negative();
-        let inverse = |value: Real| (value / &determinant).ok();
-        let (ia, ib, id, ie) = (
-            inverse(e.clone())?,
-            inverse(-b.clone())?,
-            inverse(-d.clone())?,
-            inverse(a.clone())?,
-        );
-        let ix = -(&ia * &x + &ib * &y);
-        let iy = -(&id * &x + &ie * &y);
-        Some(([ia, ib, id, ie, ix, iy], reverses))
+        let (image, reverses) = self.oriented_affine_view()?;
+        Some((crate::transform::inverse_affine(image)?, reverses))
     }
 
     /// Consumes an already certified source-chart support without a forward

@@ -24,6 +24,7 @@ use crate::{PolynomialCurveBranch2, Similarity2};
 mod charts;
 pub(super) use charts::PolynomialPairCorrespondence2;
 
+/// Attribute invalid parameter or point data to implicit branch intersection.
 fn invalid(cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(
         CurveOperation2::Intersection,
@@ -32,6 +33,7 @@ fn invalid(cause: CurveError) -> ExactCurveError {
     )
 }
 
+/// Preserve the reason an implicit branch intersection could not be certified.
 fn blocked(reason: UncertaintyReason) -> ExactCurveError {
     ExactCurveError::blocked(
         CurveOperation2::Intersection,
@@ -40,6 +42,7 @@ fn blocked(reason: UncertaintyReason) -> ExactCurveError {
     )
 }
 
+/// Unwrap a decided predicate or return the corresponding intersection blocker.
 fn decided<T>(value: Classification<T>) -> ExactCurveResult<T> {
     match value {
         Classification::Decided(value) => Ok(value),
@@ -47,6 +50,7 @@ fn decided<T>(value: Classification<T>) -> ExactCurveResult<T> {
     }
 }
 
+/// Compare source parameters by refinement and propagate an unresolved ordering.
 fn order(
     a: &CurveParameter2,
     b: &CurveParameter2,
@@ -55,6 +59,7 @@ fn order(
     decided(a.cmp_by_refinement(b, policy).map_err(invalid)?)
 }
 
+/// Publish a completed intersection of one selected span pair with its contacts and overlaps.
 fn publish(
     contacts: Vec<CurveIntersectionContact2>,
     overlaps: Vec<CurveIntersectionOverlap2>,
@@ -70,6 +75,7 @@ fn publish(
     }
 }
 
+/// Eliminate the ordinate to obtain candidate source abscissas, preserving the solver's failure status.
 fn resultant(equations: &[BivariatePolynomial; 2]) -> ExactCurveResult<Vec<Real>> {
     let report = hypersolve::curve_resultant::resultant_bivariate_polynomial_system_complete(
         &equations[0],
@@ -106,15 +112,22 @@ fn local_parameter(
     Ok(value.clone())
 }
 
+/// Gradient polynomials for classifying the oriented contact of two selected graph branches.
 struct TangentForms {
+    /// First support's abscissa derivative, needed to recognize a smooth vertical tangent.
     first_x: BivariatePolynomial,
+    /// First support's ordinate derivative for its increasing-abscissa tangent.
     first_y: BivariatePolynomial,
+    /// Second support's ordinate derivative for its increasing-abscissa tangent.
     second_y: BivariatePolynomial,
+    /// Gradient determinant `F_x G_y − G_x F_y` in the source chart.
     determinant: BivariatePolynomial,
+    /// Whether both selected arcs lie on the same certified component.
     same_support: bool,
 }
 
 impl TangentForms {
+    /// Differentiate the two support equations and form their gradient determinant once per pair.
     fn new(first: &BivariatePolynomial, second: &BivariatePolynomial, same_support: bool) -> Self {
         let first_x = derivative(first, CurveResultantParameter::First);
         let first_y = derivative(first, CurveResultantParameter::Second);
@@ -133,6 +146,7 @@ impl TangentForms {
         }
     }
 
+    /// Classify a source-chart tangent sign at a common point. Singular or undecided slopes may leave it unknown. Counted exhaustion propagates.
     fn cross(
         &self,
         point: &CurvePoint2,
@@ -178,6 +192,7 @@ impl TangentForms {
     }
 }
 
+/// Reverse an oriented crossing sign while preserving a zero determinant.
 fn negate(sign: RealSign) -> RealSign {
     match sign {
         RealSign::Positive => RealSign::Negative,
@@ -192,16 +207,29 @@ fn negate(sign: RealSign) -> RealSign {
 /// exact similarities. This is a sufficient chart certificate; other images
 /// retain their existing dispatch and capability blockers.
 enum SharedChart {
-    Similarity(Option<Similarity2>),
+    /// Both images have the same certified similarity.
+    Similarity(
+        /// Common source-to-world map, absent for the identity source chart.
+        Option<Similarity2>,
+    ),
     /// An exact nonsingular affine view that is not a similarity: its
     /// inverse map and whether it reverses orientation.
-    Affine(crate::RationalMap2, bool),
+    Affine(
+        /// Map a world contact back to the shared chart for derivative queries.
+        crate::RationalMap2,
+        /// Whether the forward affine map reverses crossing signs.
+        bool,
+    ),
     /// Equal retained maps certified injective on one rectangle containing
     /// both source domains, and whether their composition reverses
     /// orientation. Image contacts are exactly images of source contacts.
-    Injective(bool),
+    Injective(
+        /// Whether the certified common map reverses orientation on the shared rectangle.
+        bool,
+    ),
 }
 
+/// Identify a common similarity, equal nonsingular affine view, or shared map certified injective over both domains.
 fn shared_chart(
     first: &PolynomialCurveBranch2,
     second: &PolynomialCurveBranch2,
@@ -255,6 +283,7 @@ fn shared_chart(
     )))
 }
 
+/// Compare the six coefficients under strict predicates, treating an untransformed source as the identity.
 fn shared_similarity(
     first: &PolynomialCurveBranch2,
     second: &PolynomialCurveBranch2,
@@ -361,7 +390,13 @@ fn cross_chart_candidates(
     other: &PolynomialCurveBranch2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Option<Vec<(CurveParameter2, CurvePoint2)>>> {
-    let (Some(view), Some((inverse, _))) = (own.affine_view(), other.inverse_affine_view()) else {
+    let (Some(view), Some(other_view)) = (
+        own.rational_determinant_affine_view(),
+        other.rational_determinant_affine_view(),
+    ) else {
+        return Ok(None);
+    };
+    let Some(inverse) = crate::transform::inverse_affine(other_view) else {
         return Ok(None);
     };
     // T_other^-1 after T_own, in the `[a, b, d, e, x, y]` affine convention.
@@ -406,6 +441,7 @@ fn cross_chart_candidates(
     Ok(Some(points))
 }
 
+/// Intersect two selected graphs. Check source candidates by point equality, clip component overlaps to both domains, and transport crossing signs through each traversal.
 pub(super) fn intersect(
     first: &Curve2,
     second: &Curve2,

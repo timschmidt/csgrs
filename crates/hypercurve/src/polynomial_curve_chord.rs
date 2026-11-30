@@ -3,17 +3,25 @@
 use super::*;
 use crate::{Axis2, BezierAlgebraicChord2, BezierSplitFragment2, LineSeg2, Point2};
 
+/// Parameter transport for an overlap between a selected graph and a generated chord.
 #[derive(Clone, Debug)]
 pub(crate) struct PolynomialChordCorrespondence2 {
+    /// Graph with its active source domain and retained image maps.
     branch: Curve2,
+    /// Line support and endpoints used to construct point-based chord parameters.
     chord: BezierAlgebraicChord2,
+    /// Affine form recovering the graph abscissa from a world point on the common line.
     source_x: [Real; 3],
+    /// Whether forward transport starts on the chord.
     chord_first: bool,
+    /// First operand's active domain at overlap construction.
     first_range: CurveParameterRange2,
+    /// Second operand's active domain at overlap construction.
     second_range: CurveParameterRange2,
 }
 
 impl PolynomialChordCorrespondence2 {
+    /// Transport a parameter on the certified common support through its represented point.
     pub(crate) fn map_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -46,6 +54,7 @@ impl PolynomialChordCorrespondence2 {
             })
     }
 
+    /// Intersect both active ranges using forward and inverse transport on the common line.
     pub(crate) fn clipped_ranges(
         &self,
         first: &CurveParameterRange2,
@@ -64,6 +73,7 @@ impl PolynomialChordCorrespondence2 {
     }
 }
 
+/// Evaluate an affine form on a joint point as an exact curve parameter.
 fn coordinate(
     point: &CurvePoint2,
     form: &[Real; 3],
@@ -74,6 +84,7 @@ fn coordinate(
     ))
 }
 
+/// Decide the ordering of two retained parameters under the caller's predicate policy.
 fn order(
     first: &CurveParameter2,
     second: &CurveParameter2,
@@ -82,6 +93,7 @@ fn order(
     decided(first.cmp_by_refinement(second, policy))
 }
 
+/// Attach intersection and implicit-polynomial attribution to a curve error.
 fn invalid(cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(
         CurveOperation2::Intersection,
@@ -90,6 +102,8 @@ fn invalid(cause: CurveError) -> ExactCurveError {
     )
 }
 
+/// Recover the two source coordinate forms from an inverse similarity or affine view.
+/// Return the identity forms in the source plane and no forms for a general rational image.
 fn source_forms(
     branch: &crate::PolynomialCurveBranch2,
 ) -> ExactCurveResult<Option<[[Real; 3]; 2]>> {
@@ -114,9 +128,18 @@ fn source_forms(
     ]))
 }
 
+/// Oriented support used to section a graph in the chart where the line was proved.
 enum PolynomialChordSupport {
-    World(LineSeg2),
-    Source(LineSeg2),
+    /// Oriented line in image coordinates.
+    World(
+        /// World support for the branch's line pullback.
+        LineSeg2,
+    ),
+    /// Oriented line in the polynomial's original coordinates.
+    Source(
+        /// Certified support used directly in the source chart.
+        LineSeg2,
+    ),
 }
 
 /// An exact world line supporting the whole chord: its retained exact line,
@@ -209,6 +232,7 @@ fn supporting_line(
     Ok(Some(PolynomialChordSupport::Source(line)))
 }
 
+/// Pair source parameters in operand order and qualify transversality from an available crossing sign.
 fn contact(
     branch_parameter: CurveParameter2,
     chord_parameter: CurveParameter2,
@@ -235,6 +259,7 @@ fn contact(
     }
 }
 
+/// Clip a certified common line to both active domains, including a single shared endpoint.
 fn shared(
     branch_curve: &Curve2,
     line_curve: &Curve2,
@@ -329,6 +354,7 @@ fn shared(
     Ok(publish(Vec::new(), Vec::new()))
 }
 
+/// Run chord predicates strictly while retaining the caller's authority for replaying selected points.
 pub(super) fn intersect(
     branch_curve: &Curve2,
     line_curve: &Curve2,
@@ -343,6 +369,7 @@ pub(super) fn intersect(
     })
 }
 
+/// Select a certified world or source line, a shared constant ordinate or a point-based chord section.
 fn intersect_certified(
     branch_curve: &Curve2,
     line_curve: &Curve2,

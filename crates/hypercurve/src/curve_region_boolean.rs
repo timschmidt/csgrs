@@ -1752,7 +1752,10 @@ fn injective_source_loop(
         let Some(branch) = curve.polynomial_branch() else {
             return Ok(None);
         };
-        if branch.affine_view().is_some() {
+        // Keep the world-chart arrangement for affine images with rational
+        // determinant, including the source chart itself. Other common images
+        // can use the source winding and a certified orientation below.
+        if branch.rational_determinant_affine_view().is_some() {
             return Ok(None);
         }
         let domain = branch.topology().domain();

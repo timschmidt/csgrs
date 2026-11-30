@@ -8,6 +8,7 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 use std::cmp::Ordering;
 
+/// Build an exact integer polynomial with row `i` holding the coefficients of `x^i` in ascending powers of `y`.
 fn polynomial(rows: &[&[i64]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -16,6 +17,7 @@ fn polynomial(rows: &[&[i64]]) -> BivariatePolynomial {
     )
 }
 
+/// Select the unique real graph of `y^5 + 5y + 5 = x` for `-1 ≤ x ≤ 1`.
 fn quintic() -> Curve2 {
     // F = y^5 + 5y + 5 - x, with F_y = 5y^4 + 5 > 0.
     let graph = decompose_bivariate_curve(
@@ -34,6 +36,7 @@ fn quintic() -> Curve2 {
     set.curves()[0].clone()
 }
 
+/// Require the world equation to vanish exactly at a selected contact.
 fn on(point: &CurvePoint2, equation: &BivariatePolynomial) {
     assert_eq!(
         point
@@ -45,6 +48,7 @@ fn on(point: &CurvePoint2, equation: &BivariatePolynomial) {
     );
 }
 
+/// Exercise both operand and traversal orders, point replay, and intersections of reconstructed pieces.
 fn check_image(transform: Similarity2, equation: BivariatePolynomial, reflected: bool) {
     let source = quintic();
     let native = Curve2::from(
@@ -134,6 +138,7 @@ fn check_image(transform: Similarity2, equation: BivariatePolynomial, reflected:
     }
 }
 
+/// Check the expanded world equation and section data after scaling the quintic by √2.
 #[test]
 fn polynomial_line_sections_consume_algebraic_scale() {
     let s = Real::from(2).sqrt().unwrap();
@@ -163,6 +168,7 @@ fn polynomial_line_sections_consume_algebraic_scale() {
     );
 }
 
+/// Check the translated quintic against its independently expanded world equation.
 #[test]
 fn polynomial_line_sections_consume_algebraic_translation() {
     let s = Real::from(2).sqrt().unwrap();
@@ -193,10 +199,12 @@ fn polynomial_line_sections_consume_algebraic_translation() {
     );
 }
 
+/// Construct an exact fixture fraction with a nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Scale both axes by the same positive value and optionally negate the first coordinate.
 fn scale(value: Real, reflected: bool) -> Similarity2 {
     Similarity2::try_from_real_affine(
         if reflected {
@@ -213,6 +221,7 @@ fn scale(value: Real, reflected: bool) -> Similarity2 {
     .unwrap()
 }
 
+/// Exercise the positive seventh root of two at both image orientations.
 #[test]
 fn polynomial_line_sections_keep_higher_degree_scale_and_reflection() {
     let s = Real::from(2).root_n(7).unwrap();
@@ -242,6 +251,7 @@ fn polynomial_line_sections_keep_higher_degree_scale_and_reflection() {
     }
 }
 
+/// Select the graph branches of an equation on `[-1, 1] × [-3, 3]`.
 fn graphs(equation: BivariatePolynomial) -> PolynomialCurveSet2 {
     let graph = decompose_bivariate_curve(
         &equation,
@@ -255,6 +265,200 @@ fn graphs(equation: BivariatePolynomial) -> PolynomialCurveSet2 {
     PolynomialCurveSet2::from_topology(graph, AlgebraicFiberRootIsolationConfig::default()).unwrap()
 }
 
+/// Apply unequal rational axis scales with a single reflection in the second coordinate.
+fn reflected_stretch() -> hypercurve::RationalMap2 {
+    hypercurve::RationalMap2::new(
+        [polynomial(&[&[], &[2]]), polynomial(&[&[0, -3]])],
+        polynomial(&[&[1]]),
+    )
+}
+
+/// A rational stretch followed by an algebraic similarity has an exact affine
+/// view even when the composed determinant is irrational.
+#[test]
+fn affine_sections_retain_orientation_after_irrational_area_scaling() {
+    let source = graphs(polynomial(&[&[0, 1], &[], &[-1]])).curves()[0].clone();
+    let stretch = reflected_stretch();
+    let s = Real::one() + Real::from(2).sqrt().unwrap();
+    for reflected in [false, true] {
+        let image = source
+            .rational_image(&stretch)
+            .unwrap()
+            .transform_similarity(&scale(s.clone(), reflected))
+            .unwrap();
+        let branch = image.polynomial_branch().unwrap();
+        let view = branch
+            .affine_view()
+            .expect("composition of two nonsingular maps");
+        let x_scale = Real::from(if reflected { -2 } else { 2 }) * &s;
+        assert_eq!(
+            view,
+            [
+                x_scale,
+                0.into(),
+                0.into(),
+                Real::from(-3) * &s,
+                0.into(),
+                0.into()
+            ]
+        );
+        assert_eq!(branch.rational_maps(), std::slice::from_ref(&stretch));
+        for u in [Real::zero(), q(1, 2)] {
+            let x = &view[0] * &u;
+            let expected = Point2::new(x.clone(), Real::from(-3) * &s * &u * &u);
+            let cut: Curve2 = LineSeg2::try_new(
+                Point2::new(x.clone(), (-3).into()),
+                Point2::new(x, 1.into()),
+            )
+            .unwrap()
+            .into();
+            let result = image.intersection_topology(&cut).unwrap();
+            assert!(result.result().is_complete());
+            assert_eq!(result.result().contacts().len(), 1);
+            let contact = &result.result().contacts()[0];
+            assert_eq!(
+                contact.tangent_cross_sign(),
+                Some(if reflected {
+                    RealSign::Negative
+                } else {
+                    RealSign::Positive
+                })
+            );
+            assert_eq!(
+                contact
+                    .first()
+                    .parameter()
+                    .unwrap()
+                    .compare(&u.into())
+                    .unwrap(),
+                Ordering::Equal
+            );
+            assert!(contact.point().coincides_with(&expected.into()).unwrap());
+            let next = result.first()[0].intersect_curve(&cut).unwrap();
+            assert_eq!(next.contacts().len(), 1);
+            assert!(
+                next.contacts()[0]
+                    .point()
+                    .coincides_with(contact.point())
+                    .unwrap()
+            );
+        }
+    }
+}
+
+/// Shared stretched charts preserve both visits to a horizontal branch and their opposite crossings.
+#[test]
+fn algebraically_scaled_affine_pair_preserves_both_crossings() {
+    let parabola = graphs(polynomial(&[&[0, 1], &[], &[-1]]));
+    let horizontal = graphs(polynomial(&[&[-1, 4]]));
+    let s = Real::one() + Real::from(2).sqrt().unwrap();
+    let stretch = reflected_stretch();
+    for reflected in [false, true] {
+        let map = scale(s.clone(), reflected);
+        let image = |set: &PolynomialCurveSet2| {
+            set.curves()[0]
+                .rational_image(&stretch)
+                .unwrap()
+                .transform_similarity(&map)
+                .unwrap()
+        };
+        let result = image(&parabola)
+            .intersect_curve(&image(&horizontal))
+            .unwrap();
+        assert!(result.is_complete());
+        assert!(result.overlaps().is_empty());
+        assert_eq!(result.contacts().len(), 2);
+        for (sign, contact) in [-1, 1].into_iter().zip(result.contacts()) {
+            let u = q(sign, 2);
+            for location in [contact.first(), contact.second()] {
+                assert_eq!(
+                    location
+                        .parameter()
+                        .unwrap()
+                        .compare(&u.clone().into())
+                        .unwrap(),
+                    Ordering::Equal
+                );
+            }
+            let x_sign = if reflected { -sign } else { sign };
+            let expected = Point2::new(Real::from(x_sign) * &s, q(-3, 4) * &s);
+            assert!(contact.point().coincides_with(&expected.into()).unwrap());
+            assert_eq!(
+                contact.tangent_cross_sign(),
+                Some(if x_sign < 0 {
+                    RealSign::Negative
+                } else {
+                    RealSign::Positive
+                })
+            );
+        }
+    }
+}
+
+/// A similarity following a planar collapse cannot give the retained graph a plane inverse.
+#[test]
+fn singular_affine_prefix_keeps_its_collapse() {
+    let source = graphs(polynomial(&[&[0, 1], &[], &[-1]])).curves()[0].clone();
+    let flatten = hypercurve::RationalMap2::new(
+        [polynomial(&[&[], &[1]]), polynomial(&[&[0]])],
+        polynomial(&[&[1]]),
+    );
+    let collapsed = source.rational_image(&flatten).unwrap();
+    let s = Real::one() + Real::from(2).sqrt().unwrap();
+    for (curve, x) in [
+        (collapsed.clone(), q(1, 2)),
+        (
+            collapsed
+                .transform_similarity(&scale(s.clone(), true))
+                .unwrap(),
+            -s * q(1, 2),
+        ),
+    ] {
+        assert!(curve.polynomial_branch().unwrap().affine_view().is_none());
+        assert!(
+            curve
+                .point_at(&q(1, 2).into())
+                .unwrap()
+                .coincides_with(&Point2::new(x, Real::zero()).into())
+                .unwrap()
+        );
+    }
+}
+
+/// A reflection in either stage reverses the loop, and two reflections preserve it.
+#[test]
+fn algebraically_scaled_affine_loop_keeps_its_winding() {
+    let circle = graphs(polynomial(&[&[-1, 0, 4], &[], &[4]]));
+    assert_eq!(circle.curves().len(), 2);
+    let stretch = reflected_stretch();
+    let s = Real::one() + Real::from(2).sqrt().unwrap();
+    for reflected in [false, true] {
+        let transform = scale(s.clone(), reflected);
+        let lower = circle.curves()[0]
+            .rational_image(&stretch)
+            .unwrap()
+            .transform_similarity(&transform)
+            .unwrap();
+        let upper = circle.curves()[1]
+            .reversed()
+            .unwrap()
+            .rational_image(&stretch)
+            .unwrap()
+            .transform_similarity(&transform)
+            .unwrap();
+        let path = hypercurve::CurvePath2::try_new(vec![lower, upper]).unwrap();
+        assert_eq!(
+            path.simple_loop_orientation().unwrap(),
+            if reflected {
+                hypercurve::CurveLoopOrientation2::Counterclockwise
+            } else {
+                hypercurve::CurveLoopOrientation2::Clockwise
+            }
+        );
+    }
+}
+
+/// Distinguish tangent and transverse cuts of an obliquely mapped parabola in either traversal.
 #[test]
 fn polynomial_line_sections_keep_oblique_algebraic_images_and_tangency() {
     let source = graphs(polynomial(&[&[0, 1], &[], &[-1]])).curves()[0].clone();
@@ -358,6 +562,7 @@ fn polynomial_line_sections_keep_oblique_algebraic_images_and_tangency() {
     }
 }
 
+/// Retain a selected algebraic endpoint and exclude a cut outside the trimmed parameter interval.
 #[test]
 fn polynomial_line_sections_preserve_selected_trim_boundaries_in_algebraic_images() {
     let alpha = Real::from(2).sqrt().unwrap() * q(1, 2);
@@ -422,6 +627,7 @@ fn polynomial_line_sections_preserve_selected_trim_boundaries_in_algebraic_image
     assert!(image.intersect_curve(&outside).unwrap().is_disjoint());
 }
 
+/// Reconstruct a clipped overlap and keep its two neighboring parallel cuts disjoint.
 #[test]
 fn polynomial_line_components_keep_algebraic_image_overlap_and_distinct_neighbors() {
     let branches = graphs(polynomial(&[&[-2, 0, 1]]));
@@ -475,6 +681,7 @@ fn polynomial_line_components_keep_algebraic_image_overlap_and_distinct_neighbor
     }
 }
 
+/// Retry a counted-work refusal and check certified reuse of reconstructed pieces across policy changes.
 #[test]
 fn polynomial_algebraic_images_retry_after_reached_budget_and_retain_certainty() {
     let transform = scale(Real::from(2).sqrt().unwrap(), false);

@@ -18,10 +18,13 @@ use crate::{
 /// its image. Coefficients are ascending powers `[i][j] = u^i v^j`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RationalMap2 {
+    /// Original x and y coordinate numerators over the same source variables.
     numerators: [BivariatePolynomial; 2],
+    /// Original weight polynomial checked before applying the definition.
     denominator: BivariatePolynomial,
 }
 
+/// Report that a construction certificate could not be established on this input.
 fn blocked() -> ExactCurveError {
     ExactCurveError::blocked(
         CurveOperation2::Construction,
@@ -109,6 +112,7 @@ impl RationalMap2 {
         )
     }
 
+    /// Encode the six coefficients of a certified similarity with a unit denominator.
     pub(crate) fn from_similarity(map: &Similarity2) -> Self {
         let (a, b, c, d, x, y) = map.affine_components();
         Self::new(
@@ -120,6 +124,8 @@ impl RationalMap2 {
         )
     }
 
+    /// Substitute the map's homogeneous coordinates into a quotient using one common
+    /// clearing degree. Return no pullback if the polynomial degree or composition fails.
     pub(crate) fn pullback(
         &self,
         numerator: &BivariatePolynomial,
@@ -266,6 +272,7 @@ impl RationalMap2 {
     }
 }
 
+/// Copy the closed horizontal and vertical bounds into the interval arithmetic kernel.
 fn axes(domain: &Aabb2) -> [RealInterval; 2] {
     [
         RealInterval {
@@ -288,6 +295,8 @@ impl CurvePoint2 {
         self.rational_image_with_policy(map, &crate::policy::principal_context())
     }
 
+    /// Check the original weight under the caller's policy, then retain the point relation
+    /// or evaluate the exact scalar coordinates where available.
     pub(crate) fn rational_image_with_policy(
         &self,
         map: &RationalMap2,

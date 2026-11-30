@@ -3,11 +3,10 @@
 //! A graph branch is parameterized by the first coordinate of its source
 //! polynomial. The branch's own fiber authority selects every point it shares
 //! with a line of that plane. The line parameter is an affine form of that
-//! correlated point. Except on a horizontal line, where it is the abscissa's
-//! own root, evaluating the line there replays the polynomial point instead of
-//! building independent coordinates. Generated chords instead retain their
-//! point-based parameter and finite-domain authority. Neither operand is
-//! replaced by fitted or sampled geometry.
+//! correlated image point, using its ordinate on a nonhorizontal line and
+//! its abscissa on a horizontal line. Generated chords retain parameters
+//! defined by points on their supporting line. Both active domains clip the
+//! result before publication.
 
 use std::cmp::Ordering;
 
@@ -46,6 +45,7 @@ fn parameterized_line(
     .and_then(|rational| rational.exact_linear_parameterization_line()))
 }
 
+/// Translate the line-section predicate outcome into a value, a typed blocker or invalid input.
 fn decided<T>(value: CurveResult<Classification<T>>) -> ExactCurveResult<T> {
     let family = CurveFamily2::ImplicitPolynomial;
     match value
@@ -60,6 +60,7 @@ fn decided<T>(value: CurveResult<Classification<T>>) -> ExactCurveResult<T> {
     }
 }
 
+/// Publish the complete contact and overlap lists for the single admitted span pair.
 fn publish(
     contacts: Vec<CurveIntersectionContact2>,
     overlaps: Vec<CurveIntersectionOverlap2>,
@@ -270,6 +271,7 @@ pub(super) fn admit_line_parameter(
     }
 }
 
+/// Reverse a classified crossing sign while retaining a zero tangent determinant.
 fn negate(sign: hyperreal::RealSign) -> hyperreal::RealSign {
     match sign {
         hyperreal::RealSign::Positive => hyperreal::RealSign::Negative,
@@ -278,11 +280,10 @@ fn negate(sign: hyperreal::RealSign) -> hyperreal::RealSign {
     }
 }
 
-/// Intersects a polynomial graph branch, including a retained rational
-/// similarity, with a native or parameter-preserving rational line in either
-/// operand order.
-///
-/// Returns `None` for every other pair, which keeps its existing dispatch.
+/// Intersect a selected polynomial branch with a native line, an admitted
+/// parameter-preserving rational line or a generated chord. Mapped branches
+/// use the available exact section in their source chart. Return `None` when
+/// this dispatch has no applicable representation or correspondence.
 /// Both active domains are checked. The line parameter is `(y - y0) / dy`
 /// of the branch point, or `(x - x0) / dx` for a horizontal line. A contact
 /// is certified transverse only when the branch classifies a nonzero tangent
@@ -408,12 +409,14 @@ pub(super) fn polynomial_line_section(
 }
 
 #[cfg(test)]
+/// Source-chart subdivision checks for ordered cuts on forward and reversed branches.
 mod tests {
     use super::*;
     use hypersolve::bivariate_topology::{
         BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
     };
 
+    /// Build the unique ordinate of y⁵ + 5y + 5 = x over the interval from −1 to 1.
     fn quintic() -> Curve2 {
         let topology = decompose_bivariate_curve(
             &hypersolve::BivariatePolynomial::new(vec![
@@ -436,10 +439,12 @@ mod tests {
             .clone()
     }
 
+    /// Make a rational cut abscissa from an integer numerator and a nonzero denominator.
     fn q(numerator: i32, denominator: i32) -> Real {
         (Real::from(numerator) / Real::from(denominator)).unwrap()
     }
 
+    /// Check repeated, boundary and out-of-range cuts against the original source chart.
     #[test]
     fn polynomial_cuts_stay_in_the_source_chart() {
         let source = quintic();

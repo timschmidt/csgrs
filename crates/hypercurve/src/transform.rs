@@ -12,6 +12,17 @@ use crate::{
     ExactCurveResult, LineSeg2, Point2, Segment2,
 };
 
+/// Invert an affine map in row order `[a, b, d, e, x, y]`, including its translation.
+/// Return no inverse if division by the determinant fails.
+pub(crate) fn inverse_affine([a, b, d, e, x, y]: [Real; 6]) -> Option<[Real; 6]> {
+    let determinant = &a * &e - &b * &d;
+    let inverse = |value: Real| (value / &determinant).ok();
+    let (ia, ib, id, ie) = (inverse(e)?, inverse(-b)?, inverse(-d)?, inverse(a)?);
+    let ix = -(&ia * &x + &ib * &y);
+    let iy = -(&id * &x + &ie * &y);
+    Some([ia, ib, id, ie, ix, iy])
+}
+
 /// A 2D affine transform whose linear part is a nonsingular similarity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Similarity2 {

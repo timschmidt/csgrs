@@ -35040,10 +35040,72 @@ on WASI Preview 1 and Rust 1.95.0. HyperBRep's plane/tensor boundary,
 contact and archive regression passed. Focused Clippy, private docs and
 workspace formatting passed under the full-matrix waiver.
 
+## Polynomial sections after algebraic area scaling (30 November 2026)
+
+On `443fcb9df`, the selected graph of `v = u²` lost its public affine view
+after the rational map `(2u, −3v)` followed by a similarity of scale
+`1 + √2`. The regression failed at the affine-view assertion. Both maps
+are nonsingular. Their composed determinant has magnitude `6(3 + 2√2)`.
+The branch owner now checks the determinant of the rational prefix and
+carries its sign through the certified similarity. The original map sequence
+and its denominator checks still govern the represented points. This change
+covers exact evaluation, incidence, source identity, composition, explicit
+failure and audit scope under P6, P12, P15, P17–P20 and P37.
+
+Four new public cases exercise both reflection choices. Vertical cuts at
+source abscissas zero and one half check exact image points, crossing signs
+and intersection after reconstruction. A horizontal graph crossing the
+parabola twice checks both source parameters and both signs. A two-arc
+circle checks winding and a flattened parabola checks that a subsequent
+similarity preserves the lack of a plane inverse.
+
+During repair, the circle-winding case exposed a classification blocker
+when the expanded affine view selected the world arrangement. The existing
+seventh-root near-chart case also lost its expected Unsupported result.
+The world-arrangement and distinct-chart resultant paths now explicitly
+retain their rational-determinant dispatch. The source winding and shared
+chart use their own certificates. No existing outcome assertion changed.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hypercurve/src/rational_map.rs` | Original denominator, affine quotient, homogeneous pullback, rectangle enclosure, injectivity, orientation and selected-point construction. |
+| `crates/hypercurve/src/rational_map/tests.rs` | Guarded poles, restriction, reversal, order of maps, shared-source identity and sixteen projective applications with inverse replay. |
+| `crates/hypercurve/src/polynomial_curve_section.rs` | Native and rational line parameters, selected cuts, finite domains, overlap transport, reversal and source-chart subdivision. |
+| `crates/hypercurve/src/polynomial_curve_chord.rs` | World and source support, selected point parameters, common-line clipping, contact signs and strict replay. |
+| `crates/hypercurve/src/polynomial_curve_pair.rs` | Common charts, distinct affine charts, resultants, source-fiber validation, component correspondence, singular tangents and crossing orientation. |
+| `crates/hypercurve/tests/polynomial_algebraic_similarities.rs` | Expanded quintic equations, source and image contacts, trims, overlap, near separation, retry, winding, collapsed maps and composed affine sections. |
+
+The transform inverse was checked against its old inline formula. Review
+of the polynomial branch owner, the Boolean winding caller and the
+HyperBRep planar-image and tensor-graph consumers covered the affected
+paths. The algebraic-similarity section in the Hypercurve future-work
+ledger now dates its October limits and records the regression. Its
+historical SHA-256 agrees with the archive index.
+
+The all-feature private/hidden Rustdoc inventory with test configuration
+found documentation on 91 of 96 named items in the five implementation and
+unit-test files. The five remaining items are standard derived trait
+members. All nine named items in the public test inventory have attached
+prose. The expanded harnesses register eleven public cases, five rational
+map unit cases and one source subdivision case. Rendered private pages
+describe the inverse translation, original map denominator and source
+tangent forms.
+
+The six native Hypercurve integration suites passed 77 tests covering algebraic
+similarities, algebraic pairs, generated lines, different source charts,
+closure composition and region admission. The five rational-map unit tests
+and the source subdivision unit test passed. All eighteen downstream HyperBRep
+plane/tensor section and selected planar image cases passed. The eleven
+similarity cases also passed on Rust 1.95.0 and WASI Preview 1. Scoped Clippy
+and private HTML documentation passed with warnings denied. Workspace
+formatting and the ten file-inventory fixtures passed under the session
+waiver. The scope tool read all 4,587 tracked files, including 2,997 Rust
+files and 76 Cargo manifests. These counts describe the inventory only.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the algebraic similarity section increment
+Hypercurve future-work ledger at the selected-branch composition increment
 and the interval progress ledger at rational exponent admission. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.

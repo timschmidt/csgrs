@@ -1180,13 +1180,23 @@ and diff checks pass. Raw failures, source snapshots and exact commands are in
 `docs/evidence/2026-10-27-hypercurve-closure-algebraic-similarities`, SHA-256 `cb775d3b839b79110b7dca2f73d291d91217f19dc11e1707d6d9ca10bdf99612`. All non-receipt source bytes remain identical
 after this receipt.
 
-General rational images, different-image polynomial pairs, broader topology
-coefficient fields, repeated/vertical components and implicit offset/corner
-closure remain open. Point-definition replay here is in memory, not a native
-fresh-process archive. This branch excludes the separate region and horizontal
-boundary increments. Counted work and external timeouts do not bound total
-arithmetic, coefficient growth, retained memory or cancellation. No performance
-improvement is claimed; full repository pre-push qualification remains pending.
+The October qualification left general rational images, different-image
+polynomial pairs, broader topology coefficient fields, repeated and vertical
+components, and implicit offset and corner closure open. The seven witnesses
+used in-memory point-definition replay. The region and horizontal boundary
+increments were qualified separately. Counted work and external timeouts did
+not bound total arithmetic, coefficient growth, retained memory or cancellation.
+
+The 30 November audit found that applying a certified similarity after a
+rational affine stretch could hide the affine view when the combined
+determinant was irrational. The branch now checks the rational prefix for
+singularity and transports its orientation through the final similarity.
+The section regression uses the scale `1 + sqrt(2)` and checks exact points,
+source parameters, oriented crossings and a second intersection using a
+reconstructed piece. Companion cases check two opposite crossings between
+selected branches, the winding of a transformed circle and the absence of a
+plane inverse after a collapse. Distinct-chart resultant and world-chart
+winding dispatch retain their existing qualification limits.
 
 **Selected-branch composition increment (2026-10-27).** This integration
 retains all three qualified parents: polynomial regions (`b6da97710c`), closed
