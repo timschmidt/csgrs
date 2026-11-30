@@ -96,37 +96,69 @@ pub struct ArenaEdit {
     staged: ArenaModel,
 }
 
+/// Owned records, reverse incidence tables and reusable certificates of one
+/// immutable arena revision. Per-solid vectors are indexed by solid slot.
 #[derive(Clone, Debug)]
 struct ModelData {
+    /// Canonical exact points in vertex-ID order.
     vertices: Vec<Vertex>,
+    /// Spatial carrier arena, including complete sources of trimmed edges.
     curves: Vec<Curve3>,
+    /// Face-chart curves referenced by directed edge uses.
     pcurves: Vec<Pcurve>,
+    /// Support surfaces, including staged records that no face consumes.
     surfaces: Vec<Surface>,
+    /// Canonical edges with endpoint IDs, source carrier and trim interval.
     edges: Vec<Edge>,
+    /// Oriented edge occurrences with pcurve and chart correspondence.
     edge_uses: Vec<EdgeUse>,
+    /// Ordered loops of directed uses.
     wires: Vec<Wire>,
+    /// Oriented supports with whole or trimmed boundaries.
     faces: Vec<Face>,
+    /// Connected face collections with validated adjacency.
     shells: Vec<Shell>,
+    /// Volume records with outer shell and optional cavities.
     solids: Vec<Solid>,
+    /// Distinct incident edge IDs by vertex in insertion order.
     vertex_edges: Vec<Vec<EdgeId>>,
+    /// All directed occurrences of each shared edge.
     edge_uses_by_edge: Vec<Vec<EdgeUseId>>,
+    /// Unique containing wire per validated edge use.
     edge_use_wire: Vec<WireId>,
+    /// Unique containing face for each wire.
     wire_face: Vec<FaceId>,
+    /// Unique containing shell for each face.
     face_shell: Vec<ShellId>,
+    /// Owner of a volume shell, or None for a sheet shell.
     shell_solid: Vec<Option<SolidId>>,
+    /// Which solid slots carry validated certification state for reuse.
     solid_certificates_valid: Vec<bool>,
+    /// Recognized cylindrical solids and the geometry needed by native queries.
     certified_cylinders: Vec<Option<CertifiedCylinderShell>>,
+    /// Whole-sphere solid proofs including supported cavity data.
     certified_spheres: Vec<Option<CertifiedSphereShell>>,
+    /// Two-sphere construction relations used in exact measure and membership.
     certified_sphere_pairs: Vec<Option<CertifiedSpherePairShell>>,
+    /// Admitted frustum data for analytic volume and classification.
     certified_cone_frustums: Vec<Option<CertifiedConeFrustumShell>>,
+    /// Admitted ring-torus frames and radii.
     certified_tori: Vec<Option<CertifiedTorusShell>>,
+    /// Revolution profiles and axes retained by exact solid operations.
     certified_revolutions: Vec<Option<CertifiedRevolutionShell>>,
+    /// Section and wall data for recognized loft solids.
     certified_lofts: Vec<Option<CertifiedLoftShell>>,
+    /// Retained path and profile evidence for supported sweep queries.
     certified_curve_sweeps: Vec<Option<CertifiedCurveSweepShell>>,
+    /// Prism profile and frame evidence for membership and Boolean dispatch.
     certified_prisms: Vec<Option<CertifiedPrismShell>>,
+    /// Orthonormal or transported frames and material sections by height band.
     certified_axial_shells: Vec<Option<CertifiedAxialShell>>,
+    /// Graph, base and footprint data for admitted tensor-capped solids.
     certified_tensor_graphs: Vec<Option<CertifiedTensorGraphShell>>,
+    /// First successful full-model enclosure, including a successful empty result.
     bounds: OnceLock<Option<Aabb>>,
+    /// Per-face cache of successfully materialized planar contours.
     face_contours: Vec<OnceLock<Vec<Contour2>>>,
 }
 

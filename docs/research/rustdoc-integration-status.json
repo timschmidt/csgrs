@@ -61,15 +61,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "b20838e3324bd8057071fd5b20047d0ccc46c54f2ea455fcc6e38dd07753e0b8",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "2ea3a0eae5e2df503e2d2522ca6f6dec9509b4f6049771f4b59a2715535619c4",
-      "generated_scope": "Reviewed optional tessellation and interval paths, surface-range target gates, shipped dependencies and individual benchmark declarations. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
+      "review_base_revision": "11d54e480",
+      "reviewed_sha256": "afed0e03bb058f43e9c70430253eceeef9251d6dd1d2360e2a5e1a3093d4a177",
+      "generated_scope": "Reviewed optional tessellation and interval paths, surface-range target gates, shipped dependencies and individual benchmark declarations. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Verified that Cargo runs the HyperBRep atlas as a tested example with and without tessellation."
     },
     {
       "path": "crates/hyperbrep/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "2d083ce0290644860a6e50f7b99cf8be8b089941786bfcd66614348107a94247"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "2d083ce0290644860a6e50f7b99cf8be8b089941786bfcd66614348107a94247",
+      "review_base_revision": "11d54e480",
+      "reviewed_sha256": "f64f990bf9e70682a86b1e8c85c4bb770e5580980d94a306064f25af75fb008b",
+      "generated_scope": "Reviewed every fixture factory, Boolean grouping, model/reference selection, resource reader, predicate callback, archive operation and tessellation row. Private Rustdoc covers all 71 emitted authored declarations with tessellation and all 64 without. The six test fixtures exercise exact profile turns, horizontal cap splitting and replay, model shape completeness, query outcomes and native intersection evidence."
     },
     {
       "path": "crates/hypercircuit/Cargo.toml",
@@ -942,9 +945,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "c8f8f2fe197d8a882c252b870139b70e03f09c916a0c288eb2814c5cc0bbc958",
-      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical. Reviewed the subsequent Hyperspatial inverse and Hypercurve junction entries against their recorded release measurements. The finite similarity and SVG entry records a fresh matched client comparison. Reviewed the bounded cuboid search entry against matched release-client outcomes, node counts, heap, stack and development image measurements. Checked the Hypertri circuit and candidate-storage entry against four alternating release trials and warm allocation measurements. Reviewed the Cartesian split comparison against literal four-axis outputs, scalar work counts, release timings, stack, allocation and client-image measurements. Rechecked the Hyperlattice coordinate-mask entry against the three release fixtures, four timing trials and separate resource results.",
-      "review_base_revision": "c49fb8af7",
-      "reviewed_sha256": "c9cb8c78794103b2701366fc77502842559c571dfe978504b8aa7459e145c233"
+      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical. Reviewed the subsequent Hyperspatial inverse and Hypercurve junction entries against their recorded release measurements. The finite similarity and SVG entry records a fresh matched client comparison. Reviewed the bounded cuboid search entry against matched release-client outcomes, node counts, heap, stack and development image measurements. Checked the Hypertri circuit and candidate-storage entry against four alternating release trials and warm allocation measurements. Reviewed the Cartesian split comparison against literal four-axis outputs, scalar work counts, release timings, stack, allocation and client-image measurements. Rechecked the Hyperlattice coordinate-mask entry against the three release fixtures, four timing trials and separate resource results. Checked the first-query HyperBRep cuboid, sphere and bowed-sheet results against the two release clients, separate resource runs and linked client sizes.",
+      "review_base_revision": "11d54e480",
+      "reviewed_sha256": "494f90cb4f12e7ce8512d88d47bc5aec456424aaac8310a71e1a0decb848ea3e"
     },
     {
       "path": "examples/perf_atlas.rs",

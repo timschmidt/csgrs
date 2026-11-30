@@ -1,8 +1,16 @@
-//! Borrowed topology with revision identity.
+//! Borrowed topology and carrier geometry in a validated immutable revision.
+//!
+//! A reference pairs an arena ID with its owning model. Copying a reference
+//! retains that borrow. Cloned models share entity identity. Independently
+//! transformed or replayed revisions have their own IDs, even for equal geometry.
+//! Adjacency accessors rely on the owner tables established during validation.
+//! Geometry and parameter queries delegate to the strict kernel.
 
 use super::*;
 use std::hash::{Hash, Hasher};
 
+/// Bind an arena entity to its revision and generate typed key lookup, ordered
+/// iteration and identity-based equality and hashing for that entity family.
 macro_rules! entity_reference {
     ($reference:ident, $key:ident, $id:ident, $kind:ident, $one:ident, $many:ident) => {
         /// A borrowed entity in one immutable model revision.
@@ -10,7 +18,9 @@ macro_rules! entity_reference {
         /// Equality and hashing express topology identity, not geometric equality.
         #[derive(Clone, Copy, Debug)]
         pub struct $reference<'a> {
+            /// Borrow of the revision that validated the arena record.
             pub(super) model: &'a Model,
+            /// Position in the arena for this entity family within that revision.
             pub(super) id: $id,
         }
 
@@ -29,12 +39,14 @@ macro_rules! entity_reference {
         }
 
         impl PartialEq for $reference<'_> {
+            /// Compare both the arena position and the owning snapshot.
             fn eq(&self, other: &Self) -> bool {
                 self.id == other.id && self.model.same_revision(other.model)
             }
         }
         impl Eq for $reference<'_> {}
         impl Hash for $reference<'_> {
+            /// Hash the snapshot address and entity ID for use during their lifetime.
             fn hash<H: Hasher>(&self, state: &mut H) {
                 self.model.inner.snapshot_address().hash(state);
                 self.id.hash(state);
@@ -88,7 +100,8 @@ entity_reference!(ShellRef, ShellKey, ShellId, Shell, shell, shells);
 entity_reference!(SolidRef, SolidKey, SolidId, Solid, solid, solids);
 
 impl<'a> VertexRef<'a> {
-    /// Returns the exact model-space point.
+    /// Borrow the exact model-space point, including its selected source and
+    /// parameter when explicit Cartesian coordinates are unavailable.
     pub fn point(self) -> &'a GeometricPoint3 {
         self.model
             .inner
@@ -112,6 +125,8 @@ impl<'a> VertexRef<'a> {
     }
 }
 
+/// Give a bound curve, pcurve or surface direct read-only access to its
+/// validated geometry record in the same revision.
 macro_rules! geometry_reference {
     ($reference:ident, $geometry:ident, $lookup:ident) => {
         impl<'a> $reference<'a> {
@@ -124,7 +139,9 @@ macro_rules! geometry_reference {
             }
         }
         impl std::ops::Deref for $reference<'_> {
+            /// The stored carrier type exposed through autodereference.
             type Target = $geometry;
+            /// Borrow the same arena record returned by the explicit geometry accessor.
             fn deref(&self) -> &Self::Target {
                 self.geometry()
             }
@@ -136,6 +153,7 @@ geometry_reference!(PcurveRef, Pcurve, pcurve);
 geometry_reference!(SurfaceRef, Surface, surface);
 
 impl<'a> EdgeRef<'a> {
+    /// Borrow the validated record addressed by this revision-bound ID.
     fn record(self) -> &'a Edge {
         self.model.inner.edge(self.id).expect("validated edge")
     }
@@ -179,6 +197,7 @@ impl<'a> EdgeRef<'a> {
 }
 
 impl<'a> EdgeUseRef<'a> {
+    /// Borrow the validated record addressed by this revision-bound ID.
     fn record(self) -> &'a EdgeUse {
         self.model
             .inner
@@ -218,11 +237,14 @@ impl<'a> EdgeUseRef<'a> {
                 .expect("validated owner"),
         }
     }
-    /// Maps a pcurve parameter to the exact shared edge parameter.
+    /// Map a face-local parameter through the retained correspondence and
+    /// use direction into the shared trim. Propagates strict query errors.
     pub fn edge_parameter_at(self, parameter: &Parameter) -> Result<Parameter, QueryError> {
         self.model.inner.edge_parameter_at(self.id, parameter)
     }
-    /// Maps a shared edge parameter to the exact face-local pcurve parameter.
+    /// Invert the retained correspondence in this use's traversal direction.
+    /// Native circular charts use the exact conic inverse. Failure to certify
+    /// the mapping is returned as a query error.
     pub fn pcurve_parameter_at(self, parameter: &Parameter) -> Result<Parameter, QueryError> {
         self.model.inner.pcurve_parameter_at(self.id, parameter)
     }
@@ -256,6 +278,7 @@ impl<'a> WireRef<'a> {
 }
 
 impl<'a> FaceRef<'a> {
+    /// Borrow the validated record addressed by this revision-bound ID.
     fn record(self) -> &'a Face {
         self.model.inner.face(self.id).expect("validated face")
     }
@@ -329,6 +352,7 @@ impl<'a> ShellRef<'a> {
 }
 
 impl<'a> SolidRef<'a> {
+    /// Borrow the validated record addressed by this revision-bound ID.
     fn record(self) -> &'a Solid {
         self.model.inner.solid(self.id).expect("validated solid")
     }
@@ -350,7 +374,10 @@ impl<'a> SolidRef<'a> {
     pub fn volume(self) -> Result<Real, QueryError> {
         self.model.inner.solid_volume(self.id)
     }
-    /// Classifies a point against this solid's exact material region.
+    /// Classify against the exact material including its cavity boundaries.
+    /// Certified primitives and procedural solids use their retained data.
+    /// The planar fallback retries degenerate rays and can return an unresolved
+    /// query. A successful boundary location is distinct from inside and outside.
     pub fn classify_point(self, point: &Point3) -> Result<SolidPointLocation, QueryError> {
         self.model.inner.classify_point(self.id, point)
     }

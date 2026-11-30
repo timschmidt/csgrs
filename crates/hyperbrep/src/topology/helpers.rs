@@ -2085,14 +2085,15 @@ pub(super) fn sphere_pair_intersection_volume(
         .map_err(GeometryError::Numeric)
 }
 
-pub(super) fn compute_bounds(
-    vertices: &[Vertex],
-    curves: &[Curve3],
-    spheres: &[Option<CertifiedSphereShell>],
-    sphere_pairs: &[Option<CertifiedSpherePairShell>],
-) -> Result<Option<Aabb>, GeometryError> {
+/// Enclose all canonical vertices, spatial curves and validated faces. On a
+/// finite planar, cylindrical, conical or extrusion trim, each coordinate is
+/// affine along a ruling and its extrema are attained on the trim boundary.
+/// The curve pass covers those boundaries. Other supports can have interior
+/// extrema and supply their own conservative boxes. Only surfaces used by
+/// faces contribute. Each bounded support is read once in first-face order.
+pub(super) fn compute_bounds(data: &ModelData) -> Result<Option<Aabb>, GeometryError> {
     let mut bounds = None;
-    for vertex in vertices {
+    for vertex in &data.vertices {
         if let Some(coordinates) = vertex.point.try_coordinates() {
             union_point_bounds(&mut bounds, coordinates, coordinates)?;
         } else {
@@ -2100,20 +2101,36 @@ pub(super) fn compute_bounds(
             union_point_bounds(&mut bounds, &enclosure.mins, &enclosure.maxs)?;
         }
     }
-    for curve in curves {
+    for curve in &data.curves {
         let curve_bounds = curve.bounds()?;
         union_point_bounds(&mut bounds, &curve_bounds.mins, &curve_bounds.maxs)?;
     }
-    for sphere in spheres.iter().flatten() {
-        union_sphere_bounds(&mut bounds, &sphere.center, &sphere.radius)?;
-    }
-    for pair in sphere_pairs.iter().flatten() {
-        union_sphere_bounds(&mut bounds, &pair.first_center, &pair.first_radius)?;
-        union_sphere_bounds(&mut bounds, &pair.second_center, &pair.second_radius)?;
+    let mut visited = HashSet::new();
+    for face in &data.faces {
+        let id = face.surface();
+        let surface = &data.surfaces[id.index()];
+        match surface.kind() {
+            SurfaceKind::Plane
+            | SurfaceKind::Cylinder
+            | SurfaceKind::Cone
+            | SurfaceKind::Extrusion => continue,
+            SurfaceKind::Sphere
+            | SurfaceKind::Torus
+            | SurfaceKind::Revolution
+            | SurfaceKind::RationalBezier
+            | SurfaceKind::Nurbs => {}
+        }
+        if visited.insert(id) {
+            let crate::SurfaceBounds::Bounded(enclosure) = surface.bounds()? else {
+                return Err(GeometryError::UnsupportedMeasurement);
+            };
+            union_point_bounds(&mut bounds, &enclosure.mins, &enclosure.maxs)?;
+        }
     }
     Ok(bounds.map(|(mins, maxs)| Aabb::new(mins, maxs)))
 }
 
+/// Extend the running box by two already ordered corners using strict comparisons.
 fn union_point_bounds(
     bounds: &mut Option<(Point3, Point3)>,
     lower: &Point3,
@@ -2129,23 +2146,6 @@ fn union_point_bounds(
     update_max(&mut maxs.x, &upper.x)?;
     update_max(&mut maxs.y, &upper.y)?;
     update_max(&mut maxs.z, &upper.z)?;
-    Ok(())
-}
-
-pub(super) fn union_sphere_bounds(
-    bounds: &mut Option<(Point3, Point3)>,
-    center: &Point3,
-    radius: &Real,
-) -> Result<(), GeometryError> {
-    let sphere_min = Point3::new(&center.x - radius, &center.y - radius, &center.z - radius);
-    let sphere_max = Point3::new(&center.x + radius, &center.y + radius, &center.z + radius);
-    let (mins, maxs) = bounds.get_or_insert_with(|| (sphere_min.clone(), sphere_max.clone()));
-    update_min(&mut mins.x, &sphere_min.x)?;
-    update_min(&mut mins.y, &sphere_min.y)?;
-    update_min(&mut mins.z, &sphere_min.z)?;
-    update_max(&mut maxs.x, &sphere_max.x)?;
-    update_max(&mut maxs.y, &sphere_max.y)?;
-    update_max(&mut maxs.z, &sphere_max.z)?;
     Ok(())
 }
 

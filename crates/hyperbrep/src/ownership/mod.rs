@@ -18,6 +18,8 @@ pub use edits::*;
 pub use references::*;
 pub use staging::*;
 
+/// Per-builder allocation whose identity binds issued keys to their published
+/// revision. Clones of the revision share this token.
 #[derive(Debug)]
 struct ConstructionScope;
 
@@ -48,11 +50,15 @@ struct ConstructionScope;
 /// ```
 #[derive(Clone, Debug)]
 pub struct Model {
+    /// Validated arena snapshot and its revision-local geometry caches.
     inner: ArenaModel,
+    /// Builder scope, present only when this revision was published by that builder.
     construction: Option<Arc<ConstructionScope>>,
 }
 
 impl Model {
+    /// Wrap an independently published snapshot without granting access to any
+    /// earlier revision through its construction keys.
     fn from_arena(inner: ArenaModel) -> Self {
         Self {
             inner,
@@ -67,6 +73,8 @@ impl Model {
         self.inner.same_snapshot(&other.inner)
     }
 
+    /// Check a related entity before using its arena position in this model.
+    /// The error identifies the family of the foreign reference.
     fn require_revision(
         &self,
         other: &Self,
@@ -84,12 +92,18 @@ impl Model {
         self.inner.counts()
     }
 
-    /// Returns certified bounds, retained on the immutable revision.
+    /// Enclose the vertices, spatial curves and faces of the backing revision.
+    /// The exact box can extend beyond the occupied geometry, for example when
+    /// a tensor face uses a control-hull bound. With no contributing geometry
+    /// the result is `Ok(None)`. Successful queries are cached. A failed strict
+    /// comparison can be retried after further scalar refinement.
     pub fn bounds(&self) -> Result<Option<Aabb>, GeometryError> {
         self.inner.bounds()
     }
 
-    /// Transforms this model into an independent validated revision.
+    /// Apply a supported invertible affine map to the entire revision.
+    /// Rebuilding a carrier or transporting a chart can fail. The original
+    /// revision stays available on failure.
     pub fn transformed(&self, transform: &Matrix4) -> Result<Self, GeometryError> {
         self.inner.transformed(transform).map(Self::from_arena)
     }
@@ -121,7 +135,9 @@ impl Model {
 /// are not part of the operand.
 #[derive(Clone, Debug)]
 pub struct BodySet {
+    /// Immutable snapshot owning all IDs in the selection.
     model: Model,
+    /// Selected solid IDs in result order.
     solids: Vec<SolidId>,
 }
 
@@ -147,6 +163,7 @@ impl BodySet {
         }
     }
 
+    /// Pair a validated result arena with solid IDs issued by that arena.
     fn from_parts(model: ArenaModel, solids: Vec<SolidId>) -> Self {
         Self {
             model: Model::from_arena(model),
@@ -177,12 +194,14 @@ impl BodySet {
         self.solids.is_empty()
     }
 
-    /// Consumes the selection and returns its model.
+    /// Consume the selection and return the complete backing revision, including
+    /// any entities outside the selection.
     pub fn into_model(self) -> Model {
         self.model
     }
 
-    /// Transforms the selected bodies into a new revision.
+    /// Transform the entire backing model and retain this selection of solids
+    /// in its original order. An unsupported carrier can fail the transform.
     pub fn transformed(&self, transform: &Matrix4) -> Result<Self, GeometryError> {
         Ok(Self {
             model: self.model.transformed(transform)?,
@@ -194,11 +213,14 @@ impl BodySet {
 /// An owned selection of surface faces without a claim of enclosed volume.
 #[derive(Clone, Debug)]
 pub struct SheetSet {
+    /// Immutable snapshot owning the selected face IDs.
     model: Model,
+    /// Faces in deterministic selection order.
     faces: Vec<FaceId>,
 }
 
 impl SheetSet {
+    /// Pair a validated result arena with face IDs issued by that arena.
     fn from_parts(model: ArenaModel, faces: Vec<FaceId>) -> Self {
         Self {
             model: Model::from_arena(model),
@@ -219,12 +241,14 @@ impl SheetSet {
         })
     }
 
-    /// Consumes the selection and returns its model.
+    /// Consume the selection and return the complete backing revision, including
+    /// any entities outside the selection.
     pub fn into_model(self) -> Model {
         self.model
     }
 
-    /// Transforms the selected sheets into a new revision.
+    /// Transform the entire backing model and retain the ordered face IDs.
+    /// Failure to transport any carrier or chart fails the operation.
     pub fn transformed(&self, transform: &Matrix4) -> Result<Self, GeometryError> {
         Ok(Self {
             model: self.model.transformed(transform)?,
@@ -236,6 +260,7 @@ impl SheetSet {
 /// Untrusted exact archive, with no modeling or measurement operations.
 #[derive(Clone, Debug)]
 pub struct RawModel {
+    /// Decoded archive records awaiting independent validation.
     inner: ImportedModel,
 }
 

@@ -1,3 +1,5 @@
+//! Strict enclosure queries across cache misses, scalar refinement and shared revisions.
+
 use std::cmp::Ordering;
 
 use hyperbrep::{
@@ -6,6 +8,8 @@ use hyperbrep::{
 };
 use hyperlimit::compare_reals;
 
+/// Use a positive separation smaller than the initial refinement envelope.
+/// After an explicit sign proof, retry all three queries and check their corners.
 #[test]
 fn bounds_retry_after_scalar_evidence_strengthens() {
     // The expressions stay exact. Their positive separation is initially below
@@ -77,4 +81,42 @@ fn bounds_retry_after_scalar_evidence_strengthens() {
     };
     assert_eq!(*cloned_bounds, expected_surface);
     assert_eq!(model.clone().bounds().unwrap(), Some(expected_curve));
+}
+
+/// A whole spherical sheet has no boundary edges. An unused surface in the
+/// same staging arena must not enlarge its box before or after native replay.
+#[test]
+fn model_bounds_include_a_boundaryless_sheet_and_exclude_unused_surfaces() {
+    let mut builder = ModelBuilder::new();
+    let sphere = |x, radius| {
+        Surface::sphere(
+            Point3::new(Real::from(x), 0.into(), 0.into()),
+            hyperbrep::Vector3::x(),
+            hyperbrep::Vector3::y(),
+            hyperbrep::Vector3::z(),
+            Real::from(radius),
+        )
+        .unwrap()
+    };
+    builder.surface(sphere(100, 4)).unwrap();
+    let surface = builder.surface(sphere(2, 1)).unwrap();
+    let face = builder
+        .whole_face(&surface, hyperbrep::Orientation::Forward)
+        .unwrap();
+    builder.shell(&[face]).unwrap();
+    let model = builder.finish().unwrap();
+    let replay = hyperbrep::RawModel::from_json(
+        &model.to_json().unwrap(),
+        &hyperbrep::ArchiveLimits::default(),
+    )
+    .unwrap()
+    .validate()
+    .unwrap();
+    for revision in [&model, &replay] {
+        assert_eq!(revision.counts().vertices, 0);
+        assert_eq!(revision.counts().solids, 0);
+        let bounds = revision.bounds().unwrap().unwrap();
+        assert_eq!(bounds.mins, Point3::new(1.into(), (-1).into(), (-1).into()));
+        assert_eq!(bounds.maxs, Point3::new(3.into(), 1.into(), 1.into()));
+    }
 }

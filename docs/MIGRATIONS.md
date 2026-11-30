@@ -1,5 +1,21 @@
 # Migrations
 
+## HyperBRep model bounds and disjoint Boolean results (2026-11-30)
+
+Recompute saved model bounds and any disjoint Boolean decisions derived
+from them. A trimmed face can extend beyond all its edges. In particular,
+a tensor-capped solid could incorrectly report an empty intersection with
+a block entirely inside it. A whole spherical sheet could return no box.
+The revised query includes bounded carriers used by faces. Its box may
+extend beyond the trim. Use exact intersection or classification to
+decide material overlap when boxes intersect.
+
+Regenerate HyperBRep atlas reports for the four-vertex concave profile,
+cap edits and area, archive encoding, bounds and incidence. Encoding now
+keeps the complete JSON through heap observation. Predicate workloads
+check and retain the native results. Model coordinate shape is unavailable
+when any vertex has only a selected representation.
+
 ## Hyperlattice shared-scale facts and atlas results (2026-11-30)
 
 Point and vector shared-scale constructors return `None` for arrays longer

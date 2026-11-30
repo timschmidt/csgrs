@@ -6288,7 +6288,8 @@ fn certified_face_bounds(model: &ArenaModel, face: FaceId) -> Result<Option<Aabb
             Ok(None)
         }
         SurfaceBounds::Unbounded => {
-            // A finite planar trim is the convex image of its boundary. On the
+            // A finite planar trim lies in the convex hull of its boundary,
+            // including when the trim is concave or contains holes. On the
             // supported positive cone nappe, every Cartesian coordinate has
             // no strict two-parameter interior extremum, so its exact trimmed
             // boundary bounds certify the complete face as well.

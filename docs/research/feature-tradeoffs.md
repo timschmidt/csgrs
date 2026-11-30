@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBRep model bounds over face interiors (30 November 2026)
+
+Compared the first public bounds query on independent identity-transformed
+revisions with `11d54e480`. The release client checked exact corners for a
+2 × 4 × 6 cuboid and a radius-three sphere. For a biquadratic sheet it
+checked that the box includes the center height of 5. Each of four
+alternating trials per revision used seven timing batches on a Xeon
+E5-2680 v2 with rustc 1.100.0. Heap and stack came from separate resource
+runs with the returned box retained.
+
+| Model | Previous | With face interiors | Peak heap bytes before / after | Observed stack bytes before / after |
+| --- | --- | --- | ---: | ---: |
+| Cuboid | 9.95 µs | 9.89 µs | 0 / 0 | 8,192 / 8,192 |
+| Sphere | 1.07 µs | 1.38 µs | 0 / 612 | 4,096 / 8,192 |
+| Bowed sheet | Excluded the center | 5.72 µs | 0 / 2,340 | 8,192 / 8,192 |
+
+The revised sphere query allocated 612 bytes in three allocations. The
+sheet used four allocations and two reallocations totaling 2,916 bytes.
+Both resource samples retained 288 bytes. The development client grew
+from 25,808,624 to 25,808,760 bytes. Retain the complete face enclosure.
+A missed interior extremum allowed a solid Boolean to certify a false
+empty result. Conservative support boxes may reduce separation opportunities.
+Revisit the single-sphere cost when changing support-bound caching.
+
 ### Hyperlattice shared-scale coordinate masks (30 November 2026)
 
 Compared the two borrowed views and owned vector together at `c49fb8af7`

@@ -1,12 +1,18 @@
-//! Exact model model operations.
+//! Indexed records, revision identity and geometric bounds of a validated arena.
+//!
+//! IDs here carry a family and slot. A lookup checks the slot in this arena.
+//! Public model-bound references separately check revision ownership. Iterators
+//! visit every record of their family, including geometry outside a selection.
 
 use crate::topology::*;
 
 impl ArenaModel {
+    /// Test shared immutable arena ownership by allocation identity.
     pub(crate) fn same_snapshot(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
 
+    /// Address used with an entity ID to hash a live revision-bound reference.
     pub(crate) fn snapshot_address(&self) -> usize {
         Arc::as_ptr(&self.data) as usize
     }
@@ -34,6 +40,8 @@ impl ArenaModel {
         }
     }
 
+    /// Append the snapshot to a new builder and run admission before publication.
+    /// Append failure or a failed validation yields the corresponding report.
     pub(in crate::topology) fn revalidated(&self) -> Result<Self, ValidationReport> {
         let mut builder = ArenaModelBuilder::new();
         self.append_to_builder(&mut builder)
@@ -131,22 +139,16 @@ impl ArenaModel {
             .map(|(index, record)| (SolidId(index as u32), record))
     }
 
-    /// Returns the exact model-space bounds of all canonical vertices.
+    /// Enclose the model vertices, complete spatial curves and trimmed faces.
+    /// A bounded supporting surface may extend beyond its trim. The returned
+    /// exact corners therefore need not be attained by the model.
     ///
     /// The empty model has no bounds. The result is retained after the first
     /// certified coordinate-ordering pass. Errors are not cached, so later
     /// scalar refinement can strengthen an unresolved ordering.
     pub fn bounds(&self) -> Result<Option<Aabb>, GeometryError> {
         crate::context::strict(|| {
-            crate::cache::get_or_try_init(&self.data.bounds, || {
-                compute_bounds(
-                    &self.data.vertices,
-                    &self.data.curves,
-                    &self.data.certified_spheres,
-                    &self.data.certified_sphere_pairs,
-                )
-            })
-            .cloned()
+            crate::cache::get_or_try_init(&self.data.bounds, || compute_bounds(&self.data)).cloned()
         })
     }
 
@@ -233,6 +235,8 @@ impl ArenaModel {
         self.data.shell_solid.get(id.index()).copied().flatten()
     }
 
+    /// Return the two canonical endpoint IDs in this use's traversal order.
+    /// Requires a use in this validated arena. A closed edge can repeat its ID.
     pub(in crate::topology) fn directed_vertices(
         &self,
         edge_use: EdgeUseId,

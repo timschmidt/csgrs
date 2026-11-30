@@ -417,6 +417,19 @@ domain. General nonuniform analytic promotion remains open. See the
 
 ## Standard builders and solid queries
 
+`Model::bounds` encloses all canonical vertices, complete spatial curves,
+and faces in the revision, including sheet faces. Finite trims on planes,
+cylinders, cones and extrusions attain Cartesian extrema on their boundary.
+Faces on other supported carriers use a conservative full-support enclosure.
+A Bézier or NURBS control hull can extend beyond the face. Unused surface
+definitions do not enlarge the result. Empty contributing geometry returns
+`Ok(None)`. Strict coordinate comparison failures propagate and may be retried.
+
+A biquadratic graph with all boundary heights equal to one reaches height
+five at its center. Its intersection with the block above the rim at
+z ∈ [2,3] returns the entire block. The whole-sheet fixture checks a sphere
+with no edges and a separate unused surface across native replay.
+
 | Builder | Native topology | Exact face area | Exact volume | Exact point classification | Supported transform / persistence |
 | --- | --- | --- | --- | --- | --- |
 | `cuboid` | Shared line edges / planes | Yes | Yes | Yes | Affine / exact |

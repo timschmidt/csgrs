@@ -2343,3 +2343,46 @@ fn nonuniform_tensor_sections_retain_both_charts_on_folding_plane_projections() 
     );
     assert_eq!(replay.to_json().unwrap(), text);
 }
+
+/// All four boundary curves lie at z=1. The tensor cap has height
+/// 1 + 16 B₁²(u) B₁²(v), reaching 5 at the center of its parameter square.
+#[test]
+fn model_bounds_enclose_the_tensor_face_interior() {
+    let model = graph_fixture([[1, 1, 1], [1, 17, 1], [1, 1, 1]]);
+    let solid = model.solids().next().unwrap();
+    assert_eq!(
+        solid.classify_point(&pi(0, 0, 5)).unwrap(),
+        SolidPointLocation::Boundary
+    );
+    let bounds = model.bounds().unwrap().unwrap();
+    assert!(
+        bounds.maxs.z >= Real::from(5),
+        "cap center above upper bound {:?}",
+        bounds.maxs.z
+    );
+}
+
+/// On the block footprint |x|, |y| <= 1/4 the graph height is at least
+/// 1 + 4(15/16)^2 > 3. The block above the rim lies entirely inside the solid.
+#[test]
+fn elevated_interior_block_is_not_disjoint_from_tensor_graph() {
+    let model = graph_fixture([[1, 1, 1], [1, 17, 1], [1, 1, 1]]);
+    let graph = BodySet::from_solid(model.solids().next().unwrap());
+    let block = builder::cuboid(
+        Point3::new(q(-1, 4), q(-1, 4), Real::from(2)),
+        Point3::new(q(1, 4), q(1, 4), Real::from(3)),
+    )
+    .unwrap();
+    let common = boolean::intersection(&graph, &block).unwrap();
+    assert_eq!(common.len(), 1);
+    let solid = common.bodies().next().unwrap();
+    assert_eq!(solid.volume().unwrap(), q(1, 4));
+    assert!(boolean::difference(&block, &common).unwrap().is_empty());
+    assert!(boolean::difference(&common, &block).unwrap().is_empty());
+    assert_eq!(
+        solid
+            .classify_point(&Point3::new(0.into(), 0.into(), q(5, 2)))
+            .unwrap(),
+        SolidPointLocation::Inside
+    );
+}

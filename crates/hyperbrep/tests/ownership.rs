@@ -1,24 +1,43 @@
+//! Public ownership regressions for staged keys, immutable revision references,
+//! edits and the revisions retained by derived results.
+
 use hyperbrep::*;
 use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2 as CurvePoint2};
 
+/// Embed integer fixture coordinates exactly.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), Real::from(z))
 }
 
+/// Two components prepared in one builder scope, a triangular sheet and a solid
+/// unit sphere. Keys remain available to check resolution after publication.
 struct Staged {
+    /// Builder that issued every key in this fixture.
     builder: ModelBuilder,
+    /// Three counterclockwise triangle corners at z=0.
     vertices: Vec<VertexKey>,
+    /// Spatial segments in boundary order.
     curves: Vec<Curve3Key>,
+    /// Matching directed planar chart segments.
     pcurves: Vec<PcurveKey>,
+    /// Unit-domain edges joining successive triangle corners.
     edges: Vec<EdgeKey>,
+    /// Forward traversals with identity parameter correspondences.
     uses: Vec<EdgeUseKey>,
+    /// World xy support of the sheet.
     plane: SurfaceKey,
+    /// Closed outer triangle wire.
     wire: WireKey,
+    /// The trimmed triangular face.
     face: FaceKey,
+    /// The sheet shell containing the triangle.
     shell: ShellKey,
+    /// The sphere solid with its own closed shell.
     solid: SolidKey,
 }
 
+/// Stage a fresh copy of both components so that independently constructed
+/// fixtures have equal geometry and distinct construction scopes.
 fn staged() -> Staged {
     let mut builder = ModelBuilder::new();
     let points = [point(0, 0, 0), point(2, 0, 0), point(0, 2, 0)];
@@ -101,6 +120,7 @@ fn staged() -> Staged {
     }
 }
 
+/// Require the builder to identify the offending key family.
 fn foreign<T: std::fmt::Debug>(result: Result<T, BuildError>, kind: EntityKind) {
     assert_eq!(
         result.unwrap_err(),
@@ -109,6 +129,8 @@ fn foreign<T: std::fmt::Debug>(result: Result<T, BuildError>, kind: EntityKind) 
 }
 
 #[test]
+/// Mix keys from two builders, then publish the original entities and verify
+/// their counts, adjacency and typed lookup.
 fn all_builder_reference_inputs_reject_foreign_keys_before_mutation() {
     let mut own = staged();
     let other = staged();
@@ -281,6 +303,8 @@ fn all_builder_reference_inputs_reject_foreign_keys_before_mutation() {
 }
 
 #[test]
+/// Compare equality, hashing and edit acceptance across a clone, an identity
+/// transform, an archive replay and a committed revision.
 fn cloned_models_share_identity_but_transformed_decoded_and_committed_models_do_not() {
     let staged = staged();
     let model = staged.builder.finish().unwrap();
@@ -328,6 +352,8 @@ fn cloned_models_share_identity_but_transformed_decoded_and_committed_models_do_
 }
 
 #[test]
+/// Substitute foreign entities into edit operations and compare the committed
+/// archive with the original after valid identity edits.
 fn every_transaction_relation_checks_ownership_before_staging() {
     let model = staged().builder.finish().unwrap();
     let other = staged().builder.finish().unwrap();
@@ -353,6 +379,7 @@ fn every_transaction_relation_checks_ownership_before_staging() {
     let foreign_solid = other.solids().next().unwrap();
     let before = model.to_json().unwrap();
     let mut edit = model.edit();
+    /// Expect a foreign-model error for this staged edit.
     macro_rules! foreign {
         ($operation:expr) => {
             assert!(matches!(
@@ -432,6 +459,7 @@ fn every_transaction_relation_checks_ownership_before_staging() {
 
 #[cfg(feature = "tessellation")]
 #[test]
+/// Drop the creating body and resolve the original face through its chordal mesh.
 fn a_derived_artifact_keeps_its_source_revision_alive() {
     let bodies = builder::cuboid(point(0, 0, 0), point(2, 2, 2)).unwrap();
     let face = bodies.model().faces().next().unwrap();
@@ -447,6 +475,8 @@ fn a_derived_artifact_keeps_its_source_revision_alive() {
 }
 
 #[test]
+/// Reject vertices from an independently built cuboid. A valid midpoint split
+/// preserves volume and publishes two edges meeting at the new vertex.
 fn topology_edits_reject_foreign_related_entities_and_preserve_the_source() {
     let bodies = builder::cuboid(point(0, 0, 0), point(2, 2, 2)).unwrap();
     let foreign = builder::cuboid(point(0, 0, 0), point(2, 2, 2)).unwrap();
@@ -490,6 +520,8 @@ fn topology_edits_reject_foreign_related_entities_and_preserve_the_source() {
 }
 
 #[test]
+/// Check face provenance in the two-solid graph, independent ownership of the
+/// intersection and the canonical empty result of self-difference.
 fn boolean_outputs_keep_source_and_result_faces_in_their_correct_models() {
     let first = builder::cuboid(point(0, 0, 0), point(2, 2, 2)).unwrap();
     let second = builder::cuboid(point(1, 1, 1), point(3, 3, 3)).unwrap();
@@ -514,6 +546,8 @@ fn boolean_outputs_keep_source_and_result_faces_in_their_correct_models() {
 }
 
 #[test]
+/// Partition a square by two parallel lines and check that each intermediate
+/// face is queried in the revision that created it.
 fn multi_trace_details_borrow_each_split_revision_instead_of_the_final_arena() {
     let points = [(0, 0), (4, 0), (4, 4), (0, 4)];
     let path = CurvePath2::try_new(

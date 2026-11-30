@@ -25,9 +25,10 @@ impl CertifiedAngularSector {
 }
 
 impl ArenaModel {
-    /// Classifies a point against a validated planar line-bounded solid.
+    /// Classifies material and boundary membership using a retained solid
+    /// certificate when available, including primitives, sweeps and axial shells.
     ///
-    /// Face contours are materialized once from retained pcurves. Ray
+    /// The planar fallback tests trimmed face paths from retained pcurves. Ray
     /// directions that hit an edge or vertex are discarded and retried; if
     /// every deterministic direction is degenerate, the result stays an
     /// explicit unresolved error.

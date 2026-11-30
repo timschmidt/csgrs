@@ -7,8 +7,12 @@
 
 use super::*;
 
+/// One connected solid and the immutable revision that owns its index.
 type Component = (ArenaModel, SolidId);
 
+/// Apply a regularized operation to two finite solid selections. Validate both
+/// selections before applying empty identities. A pairwise kernel error aborts
+/// the operation before any partial union or difference can be returned.
 pub(crate) fn boolean(
     first: &ArenaModel,
     first_solids: &[SolidId],
@@ -71,6 +75,7 @@ pub(crate) fn boolean(
     })
 }
 
+/// Dispatch a pair of validated solid indices to the strict single-solid kernel.
 fn pair(
     a: &ArenaModel,
     a_id: SolidId,
@@ -85,6 +90,7 @@ fn pair(
     }
 }
 
+/// Recover each selected solid with its owning revision, preserving result order.
 fn unpack(result: ArenaBooleanResult) -> Vec<Component> {
     match result {
         ArenaBooleanResult::Empty => Vec::new(),
@@ -95,6 +101,8 @@ fn unpack(result: ArenaBooleanResult) -> Vec<Component> {
     }
 }
 
+/// Return canonical empty, reuse a single component, or import multiple
+/// components into a common validated revision.
 fn pack(mut components: Vec<Component>) -> Result<ArenaBooleanResult, BooleanError> {
     if components.is_empty() {
         return Ok(ArenaBooleanResult::Empty);
@@ -106,6 +114,9 @@ fn pack(mut components: Vec<Component>) -> Result<ArenaBooleanResult, BooleanErr
     merge_owned_solids(components)
 }
 
+/// Accumulate the union into separate connected components. Retain originals
+/// when identical, strictly separated, or proved separate by the pair kernel.
+/// A connected pair union replaces the two components for subsequent tests.
 fn normalize(components: Vec<Component>) -> Result<Vec<Component>, BooleanError> {
     let mut separate: Vec<Component> = Vec::new();
     for mut candidate in components {
@@ -150,7 +161,9 @@ fn normalize(components: Vec<Component>) -> Result<Vec<Component>, BooleanError>
     Ok(separate)
 }
 
-/// Conservative bounds for this solid alone, never the other selected bodies.
+/// Enclose a validated solid for separation testing. A one-solid revision
+/// reuses its model box, which can include sheets and standalone geometry.
+/// For multiple solids, only faces of the requested solid contribute.
 pub(super) fn solid_bounds(
     model: &ArenaModel,
     solid: SolidId,
@@ -172,9 +185,11 @@ pub(super) fn solid_bounds(
 }
 
 #[cfg(test)]
+/// Validate internal selection checks even when a public operand is empty.
 mod tests {
     use super::*;
 
+    /// Each operation rejects an out-of-range index on either side of empty.
     #[test]
     fn invalid_private_selection_is_not_hidden_by_empty() {
         let (model, _) = crate::construction::sphere(Real::one()).unwrap();

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_on": "2026-11-14",
+  "updated_on": "2026-11-30",
   "plan": "DEVELOPMENT_PLAN.md",
   "research": "ALGORITHM_RESEARCH.md",
   "property_ledger": "../../../docs/properties-status.json",
@@ -5607,6 +5607,27 @@
       "qualification_source_revision": "014a082252da83d8d5d566253bcb598c7a456df3",
       "documentation_metadata_revision": "d625de5b8e93dcb34e481a99253b1bb3cdd77592",
       "delivery_evidence": "Nine verified archives; registry versions/checksums preserved. Archive comparison permits only revision receipts, docs metadata and dependent checksums individually matched to actual archive digests. Native/WASM implementation qualification and metadata-only documentation qualification retain distinct source revisions. No published release or hosted docs execution is claimed."
+    },
+    {
+      "id": "model-bounds-enclose-face-interiors",
+      "source_base_revision": "11d54e480",
+      "properties": [
+        "P3",
+        "P6",
+        "P24",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Include the conservative enclosures of bounded supports used by validated faces in the cached model box. Boundary carriers suffice for finite ruled trims. This restores the single-solid Boolean separation test for tensor caps extending above the rim.",
+      "source": "../src/topology/helpers.rs",
+      "regressions": [
+        "model_bounds_enclose_the_tensor_face_interior",
+        "elevated_interior_block_is_not_disjoint_from_tensor_graph",
+        "model_bounds_include_a_boundaryless_sheet_and_exclude_unused_surfaces"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-face-interiors-ownership-and-performance-atlas-30-november-2026",
+      "limits": "The returned box can include empty space. Positive material overlap still requires a separate exact decision."
     }
   ],
   "work_packages": [

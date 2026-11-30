@@ -1,3 +1,6 @@
+//! Selected algebraic edge trims across edits, parameter maps, solid queries
+//! and validated native archive replay.
+
 use std::cmp::Ordering;
 
 use hyperbrep::{
@@ -6,16 +9,19 @@ use hyperbrep::{
     SolidPointLocation, TopologyEditError, Vector3, builder,
 };
 
+/// Embed a world-space integer fixture point.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), Real::from(z))
 }
 
+/// Form a fixture ratio with a known nonzero denominator.
 fn rational(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Select the unique unit-interval root of 32t^5 − 2t − 1 by inverting its
+/// Bézier image at the origin. Require the selector-only representation.
 fn root() -> Parameter {
-    // The selected unit-interval root of 32t^5 - 2t - 1 has no stored Real.
     let curve = Curve3::rational_bezier(
         [-5, -7, -9, -11, -13, 145]
             .map(|n| Point3::new(rational(n, 5), Real::zero(), Real::zero()))
@@ -34,6 +40,8 @@ fn root() -> Parameter {
     parameter
 }
 
+/// Check both parameter maps at each directed use endpoint and compare the
+/// local image with its source endpoint by exact geometric coincidence.
 fn check_correspondences(model: &Model) {
     for edge in model.edges() {
         for edge_use in edge.uses() {
@@ -82,6 +90,8 @@ fn check_correspondences(model: &Model) {
 }
 
 #[test]
+/// Split a cuboid edge at the quintic root. Verify both directed uses, the
+/// shared vertex, retained curve identity, material queries and volume.
 fn selected_split_preserves_both_incident_uses_and_shared_spatial_point() {
     let source = builder::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
     let parameter = root();
@@ -139,6 +149,8 @@ fn selected_split_preserves_both_incident_uses_and_shared_spatial_point() {
 }
 
 #[test]
+/// Reject a second cut at the same endpoint and accept interior rational
+/// cuts on both sides of the original split.
 fn selected_split_composes_and_rejects_repeated_endpoint() {
     let source = builder::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
     let parameter = root();
@@ -176,6 +188,8 @@ fn selected_split_composes_and_rejects_repeated_endpoint() {
 }
 
 #[test]
+/// Transport the selected split through an affine shear and a reflection,
+/// check inverse transport and make a further split in the transformed revision.
 fn selected_vertices_and_pcurves_survive_affine_transforms_and_reflection() {
     let source = builder::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
     let split = source
@@ -226,6 +240,8 @@ fn selected_vertices_and_pcurves_survive_affine_transforms_and_reflection() {
 }
 
 #[test]
+/// Compare selected trims in a unit Bézier chart and the NURBS knot interval
+/// [2,5], then split again and validate the archived model.
 fn selected_spline_trims_keep_their_authored_parameter_charts() {
     for nurbs in [false, true] {
         let controls = vec![point(0, 0, 0), point(1, -1, 0), point(2, 0, 0)];
@@ -306,6 +322,8 @@ fn selected_spline_trims_keep_their_authored_parameter_charts() {
 }
 
 #[test]
+/// Split the cylinder along a straight axial edge and recheck the chart
+/// correspondences, interior, exterior and exact volume.
 fn selected_cylinder_axial_split_preserves_solid_queries() {
     let source = builder::cylinder(Real::from(2), Real::from(3)).unwrap();
     let edge = source
@@ -331,6 +349,8 @@ fn selected_cylinder_axial_split_preserves_solid_queries() {
 }
 
 #[test]
+/// Move a selected vertex or change an edge-use chart map and require commit
+/// to reject the invalidated incidence.
 fn arbitrary_edits_cannot_reuse_subdivision_certificates() {
     let source = builder::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
     let split = source
@@ -359,6 +379,8 @@ fn arbitrary_edits_cannot_reuse_subdivision_certificates() {
 }
 
 #[test]
+/// Reload a selected cuboid split and certify its volume. An unsupported
+/// angular split must preserve the cylinder archive.
 fn selected_solid_archive_replays_and_angular_cuts_remain_explicitly_unsupported() {
     let source = builder::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
     let split = source
@@ -398,6 +420,8 @@ fn selected_solid_archive_replays_and_angular_cuts_remain_explicitly_unsupported
 }
 
 #[test]
+/// Reverse a rational subarc and check both exchanged parameters and their
+/// spatially coincident planar endpoint images.
 fn selected_rational_pcurve_reversal_keeps_source_parameters_and_endpoint_images() {
     let curve = hypercurve::RationalBezier2::try_new(
         vec![
@@ -445,6 +469,8 @@ fn selected_rational_pcurve_reversal_keeps_source_parameters_and_endpoint_images
 }
 
 #[test]
+/// Reflect a planar rational boundary with a selected split and check its
+/// endpoint incidence through replay and further subdivision.
 fn planar_selected_rational_pcurves_survive_model_reflection() {
     use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2, RationalBezier2};
 
@@ -496,6 +522,8 @@ fn planar_selected_rational_pcurves_survive_model_reflection() {
 }
 
 #[test]
+/// Compare rational points on each side of the selected endpoint, reject
+/// nonincreasing intervals, and validate the exact endpoint supplied to the builder.
 fn selected_trim_range_orders_exactly_and_builder_checks_endpoint_incidence() {
     let parameter = root();
     let range = ParameterRange::new(Real::zero().into(), parameter.clone()).unwrap();
@@ -531,6 +559,8 @@ fn selected_trim_range_orders_exactly_and_builder_checks_endpoint_incidence() {
 }
 
 #[test]
+/// Replay a planar split, compare geometry and serialized bytes separately,
+/// then subdivide again and replay an independently supplied point source.
 fn selected_planar_archive_reconstructs_evidence_and_splits_again() {
     use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2};
     let uv = |x, y| Point2::new(Real::from(x), Real::from(y));
@@ -618,6 +648,8 @@ fn selected_planar_archive_reconstructs_evidence_and_splits_again() {
     );
 }
 
+/// Revalidate the archive under default limits and check model counts and
+/// deterministic re-encoding in this process.
 fn reload(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let loaded = hyperbrep::RawModel::from_json(&json, &hyperbrep::ArchiveLimits::default())
@@ -630,6 +662,8 @@ fn reload(model: &Model) -> Model {
 }
 
 #[test]
+/// Require native replay to reject inconsistent selectors, chart maps and
+/// incidence assertions. Also require complete consumption of the JSON input.
 fn selected_archive_rejects_forged_roots_sources_charts_and_incidence() {
     use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2};
     use serde_json::{Value, json};

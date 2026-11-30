@@ -17,34 +17,43 @@
 //!   sections, near-parallel lines, points near a boundary);
 //! - hole, void and loft-section counts; tessellation segments and levels.
 //!
-//! Input kinds: convex polygons with exactly cocircular rational vertices,
+//! Input kinds: convex polygons with rational vertices on a common circle,
 //! concave star polygons (alternating radii), axis-aligned boxes, the
 //! analytic primitives (cylinder, sphere, cone frustum, torus), and left-fold
 //! versus balanced Boolean trees.
 //!
 //! Timed queries on prebuilt solids receive a fresh copy (`transformed` by
 //! the identity, which publishes a new revision with empty caches), so bounds
-//! or face contours cached by an earlier call are never reused. Kinds
+//! or face contours populated by an earlier query on that revision are not reused.
+//! Construction and validation may populate their own caches. Kinds
 //! labelled "warm" deliberately reuse one revision.
 //!
 //! With `--resources`, results report their structure:
 //! - solids and sheets: `nodes` = faces, `depth` = deepest exact
-//!   vertex-coordinate expression tree, `bits` = largest stored rational in
-//!   a vertex coordinate;
+//!   vertex-coordinate expression graph, `bits` = maximum counted scalar payload width.
+//!   A selected vertex without explicit coordinates or a truncated scalar walk
+//!   leaves the shape unavailable. Face counts describe the backing revision;
 //! - chained Booleans: as solids, but `depth` = CSG nesting depth of the
-//!   Boolean tree (the operand count for a left fold, about `log2` of it for
+//!   Boolean tree (the number of operations for a left fold, about `log2` of it for
 //!   a balanced tree);
 //! - measures (volume, area): the exact scalar's expression nodes, depth and
 //!   bits;
 //! - tessellations: `nodes` = triangles; `depth` and `bits` as for vertices;
-//! - intersection graphs: `nodes` = exactly intersecting face pairs.
+//! - intersection graphs count nonempty supporting-carrier relations. Trimmed-face
+//!   overlap and final Boolean topology require further evidence.
+//!
+//! Predicate rows retain native intersection evidence and check the expected
+//! contact type and count. Bounds retain both corners, and encode retains the
+//! returned JSON. Timing ceilings apply between completed calls. These sweeps
+//! establish fixture outcomes only.
 //!
 //! Not covered: fillets, chamfers, offsets, shelling and thickening have no
 //! public operation yet (they are targets in `AGENTS.md`).
 use hyperbrep::{
-    ArchiveLimits, BodySet, BooleanOperation, Curve3, Direction, FaceRef, LoftSection, Matrix4,
-    Model, Parameter, Point2, Point3, RawModel, Real, SheetSet, SolidIntersectionGraph, Surface,
-    Vector3, boolean, builder,
+    Aabb, ArchiveLimits, BodySet, BooleanOperation, Curve3, Curve3Kind, CurveCurveIntersection,
+    CurveSurfaceContactKind, CurveSurfaceIntersection, Direction, FaceRef, LoftSection, Matrix4,
+    Model, Parameter, Point2, Point3, RawModel, Real, SheetSet, SolidIntersectionGraph,
+    SolidPointLocation, Surface, SurfaceSurfaceIntersection, Vector3, boolean, builder,
 };
 use perf_atlas::{Atlas, Rng, Shape, Shaped, powers_of_two};
 
@@ -55,10 +64,12 @@ static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 // ---------------------------------------------------------------------------
 // Exact scalars and points.
 
+/// Embed a signed fixture integer in the exact scalar domain.
 fn int(v: i64) -> Real {
     Real::from(v)
 }
 
+/// Construct a signed rational. All fixture denominators must be nonzero.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).expect("nonzero denominator")
 }
@@ -75,7 +86,8 @@ fn gap(k: u32) -> Real {
     e
 }
 
-/// A random integer with exactly `bits` bits, built from 32-bit limbs.
+/// Build a positive exact integer from little-endian 32-bit limbs. The RNG
+/// clamps a requested width of zero to one.
 fn big(rng: &mut Rng, bits: u32) -> Real {
     let mut value = Real::zero();
     for limb in rng.limbs(bits).iter().rev() {
@@ -91,14 +103,17 @@ fn fraction(rng: &mut Rng, bits: u32) -> Real {
     (numerator / denominator).expect("odd denominator")
 }
 
+/// Place three already exact coordinates in world x, y, z order.
 fn point(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Construct a world point from three signed integer coordinates.
 fn ipoint(x: i64, y: i64, z: i64) -> Point3 {
     point(int(x), int(y), int(z))
 }
 
+/// Construct an integer direction or displacement without normalizing its length.
 fn vector(x: i64, y: i64, z: i64) -> Vector3 {
     Vector3::new([int(x), int(y), int(z)])
 }
@@ -130,6 +145,7 @@ fn affine(linear: [[Real; 3]; 3], offset: [Real; 3]) -> Matrix4 {
     ])
 }
 
+/// Translate world points by the supplied exact offsets, leaving directions fixed.
 fn translation(x: Real, y: Real, z: Real) -> Matrix4 {
     affine(
         [
@@ -157,6 +173,7 @@ fn rotation() -> Matrix4 {
 /// angle `theta`, from the rational parametrisation with `tan(theta / 2)`
 /// rounded to a multiple of `2^-12`.
 fn circle_point(theta: f64, r: &Real, cx: &Real, cy: &Real) -> Point2 {
+    /// Fixed denominator of the quantized half-angle parameter.
     const S: i64 = 1 << 12;
     let t = ((theta / 2.0).tan() * S as f64).round() as i64;
     let d = S * S + t * t;
@@ -165,10 +182,23 @@ fn circle_point(theta: f64, r: &Real, cx: &Real, cy: &Real) -> Point2 {
     Point2::new(cx.clone() + r.clone() * x, cy.clone() + r.clone() * y)
 }
 
-/// An `n`-gon: convex with cocircular vertices, or a concave star whose odd
-/// vertices lie on a circle of half the radius. Angles span (-2.9, 2.9) so
+/// An `n`-gon: convex with cocircular vertices, or a concave star with alternating
+/// full and half radii for n >= 8. The four-vertex case inserts a reflex vertex
+/// between two corners of a triangle. Fixture phases lie in [0,1) and angles
+/// stay within [-2.9, 2.9) so
 /// `tan(theta / 2)` stays bounded.
 fn polygon(n: usize, star: bool, r: &Real, (cx, cy): (&Real, &Real), phase: f64) -> Vec<Point2> {
+    if star && n == 4 {
+        return [
+            (0.0, r.clone()),
+            (0.5, r.clone() * q(1, 4)),
+            (1.0, r.clone()),
+            (2.0, r.clone()),
+        ]
+        .into_iter()
+        .map(|(i, radius)| circle_point(-2.9 + 5.8 * (i + phase) / 3.0, &radius, cx, cy))
+        .collect();
+    }
     (0..n)
         .map(|i| {
             let theta = -2.9 + 5.8 * (i as f64 + phase) / n as f64;
@@ -182,6 +212,8 @@ fn polygon(n: usize, star: bool, r: &Real, (cx, cy): (&Real, &Real), phase: f64)
         .collect()
 }
 
+/// Counterclockwise corners of an axis-aligned rectangle for x0 < x1 and y0 < y1.
+/// The closing edge runs from the last corner to the first.
 fn rectangle(x0: i64, y0: i64, x1: i64, y1: i64) -> Vec<Point2> {
     vec![
         Point2::new(int(x0), int(y0)),
@@ -191,6 +223,7 @@ fn rectangle(x0: i64, y0: i64, x1: i64, y1: i64) -> Vec<Point2> {
     ]
 }
 
+/// Select the indented radial profile for a series labelled with the star prefix.
 fn is_star(kind: &str) -> bool {
     kind.starts_with("star")
 }
@@ -201,17 +234,20 @@ fn left_prism(n: usize, star: bool) -> BodySet {
     builder::extrude(&profile, int(0), int(2)).expect("left prism")
 }
 
-/// Second operand: an `m`-gon prism about `offset`, z in [1, 3], so no face
-/// is coplanar with the first and every side wall is cut.
+/// Second operand: an `m`-gon prism about `offset`, z in [1, 3], so the cap
+/// heights interleave with those of the first prism. Wall contacts depend on placement.
 fn right_prism(m: usize, star: bool, offset: (Real, Real), phase: f64) -> BodySet {
     let profile = polygon(m, star, &int(4), (&offset.0, &offset.1), phase);
     builder::extrude(&profile, int(1), int(3)).expect("right prism")
 }
 
+/// Horizontal displacement (1/3, 1/7) used by deterministic prism pairs.
 fn default_offset() -> (Real, Real) {
     (q(1, 3), q(1, 7))
 }
 
+/// Build overlapping-height prisms with separately chosen side counts and
+/// a phase shift of 0.37 vertex steps in the second profile.
 fn crossing_prisms(n: usize, m: usize, star: bool) -> (BodySet, BodySet) {
     (
         left_prism(n, star),
@@ -234,32 +270,49 @@ fn memo<T>(slot: &mut Option<(f64, T)>, m: f64, build: impl FnOnce() -> T) -> &T
     &slot.as_ref().expect("memoised master").1
 }
 
+/// Borrow the first selected solid. The fixtures passed to this helper contain
+/// one solid. An empty selection is a fixture-construction error.
 fn solid_of(bodies: &BodySet) -> hyperbrep::SolidRef<'_> {
     bodies.bodies().next().expect("one body")
 }
 
-/// The face whose outer wire has the most edge uses (a prism cap).
+/// Select a horizontal plane on an authored z-prism. Four-sided walls and
+/// caps can have identical edge counts. Either horizontal cap admits a diagonal.
 fn cap(model: &Model) -> FaceRef<'_> {
     model
         .faces()
-        .max_by_key(|face| face.outer().map_or(0, |wire| wire.edge_uses().len()))
-        .expect("a face")
+        .find(|face| {
+            face.surface()
+                .plane_directions()
+                .is_some_and(|(u, v)| u.0[2].definitely_zero() && v.0[2].definitely_zero())
+        })
+        .expect("horizontal prism cap")
 }
 
 // ---------------------------------------------------------------------------
 // Shape readers (resource atlases only; public API only).
 
-/// Count faces and measure scalar graphs for vertices exposing explicit coordinates.
+/// Measure every vertex of the backing revision. A selected point without
+/// stored Cartesian coordinates leaves the shape unavailable. Empty models
+/// have zero depth and width. The per-scalar traversal limit is 2^20 nodes.
 fn model_shape(model: &Model) -> Option<Shape> {
-    let vertices: Vec<_> = model.vertices().collect();
-    let coordinates = vertices
-        .iter()
-        .filter_map(|vertex| vertex.point().try_coordinates())
-        .flat_map(|p| [&p.x, &p.y, &p.z]);
-    Some(Shape {
-        nodes: model.counts().faces as u64,
-        ..Shape::from_scalars(coordinates, 1 << 20, perf_atlas::ScalarNodes::Maximum)?
-    })
+    model.vertices().try_fold(
+        Shape {
+            nodes: model.counts().faces as u64,
+            ..Shape::default()
+        },
+        |mut shape, vertex| {
+            let p = vertex.point().try_coordinates()?;
+            let size = Shape::from_scalars(
+                [&p.x, &p.y, &p.z],
+                1 << 20,
+                perf_atlas::ScalarNodes::Maximum,
+            )?;
+            shape.depth = shape.depth.max(size.depth);
+            shape.bits = shape.bits.max(size.bits);
+            Some(shape)
+        },
+    )
 }
 
 /// Measure the retained body set's model on successful construction.
@@ -295,6 +348,8 @@ fn real_shape<E>(result: &Result<Real, E>) -> Option<Shape> {
     )
 }
 
+/// Count face pairs with a nonempty supporting-carrier intersection. Partial
+/// graphs can also retain unsupported pairs or unresolved trims.
 fn graph_shape<E>(result: &Result<SolidIntersectionGraph, E>) -> Option<Shape> {
     result.as_ref().ok().map(|graph| Shape {
         nodes: graph.exact_intersection_pairs() as u64,
@@ -303,6 +358,7 @@ fn graph_shape<E>(result: &Result<SolidIntersectionGraph, E>) -> Option<Shape> {
     })
 }
 
+/// Keep the native Boolean or construction error and inspect only a returned model.
 fn shaped_bodies<E>(result: Result<BodySet, E>) -> Shaped<Result<BodySet, E>> {
     Shaped::new(result, bodies_shape::<E>)
 }
@@ -312,6 +368,8 @@ fn shaped_bodies<E>(result: Result<BodySet, E>) -> Shaped<Result<BodySet, E>> {
 
 /// Fold `operands` into `base` left to right (CSG depth `k`), or combine base
 /// and operands pairwise as a balanced tree (depth `ceil(log2(k + 1))`).
+/// Only union uses balanced evaluation. Sequential difference requires its
+/// original operand order and grouping.
 fn tree(
     base: &BodySet,
     operands: &[BodySet],
@@ -382,8 +440,11 @@ fn plate_with_cutters(k: usize, drills: bool) -> (BodySet, Vec<BodySet>) {
 // ---------------------------------------------------------------------------
 // Analytic primitives.
 
+/// Positive-scale analytic bodies used for construction, sectioning and meshing.
 const PRIMITIVES: [&str; 4] = ["cylinder", "sphere", "cone frustum", "torus"];
 
+/// Use scale as the sphere or cylinder radius, the frustum top radius, or
+/// the torus minor radius. Each builder validates its own geometry.
 fn primitive(kind: &str, scale: &Real) -> Result<BodySet, hyperbrep::ConstructionError> {
     let s = || scale.clone();
     match kind {
@@ -395,11 +456,14 @@ fn primitive(kind: &str, scale: &Real) -> Result<BodySet, hyperbrep::Constructio
     }
 }
 
+/// Build the named analytic fixture at scale one. Its dimensions are fixed
+/// so a construction failure is a fixture error.
 fn unit_primitive(kind: &str) -> BodySet {
     primitive(kind, &int(1)).expect("unit primitive")
 }
 
-/// Lowest cut height that still crosses a unit primitive's material.
+/// Starting z before adding a positive fraction below one half. The entire
+/// resulting interval slices the chosen unit-scale body.
 fn cut_base(kind: &str) -> Real {
     match kind {
         "sphere" | "torus" => q(1, 4),
@@ -427,10 +491,13 @@ fn near_boundary(kind: &str, e: Real) -> (BodySet, Point3) {
 // ---------------------------------------------------------------------------
 // Carrier predicates.
 
+/// Unbounded horizontal plane at z with positive world x and y chart axes.
 fn plane_z(z: Real) -> Surface {
     Surface::plane(point(int(0), int(0), z), vector(1, 0, 0), vector(0, 1, 0)).expect("plane")
 }
 
+/// Build a positively oriented axial sphere or cylinder of radius one, or a
+/// ring torus with major radius three and minor radius one.
 fn unit_surface(kind: &str) -> Surface {
     let (x, y, z) = (vector(1, 0, 0), vector(0, 1, 0), vector(0, 0, 1));
     match kind {
@@ -471,11 +538,13 @@ fn near_tangent_surfaces(kind: &str, k: u32) -> (Surface, Surface) {
     }
 }
 
+/// Build the finite segment from a to b. The fixtures require distinct endpoints.
 fn line(a: Point3, b: Point3) -> Curve3 {
     Curve3::line(a, b).expect("line")
 }
 
-/// A line `2^-k` inside tangency with a unit carrier.
+/// Move the secant inward from the tangent level by 2^-k. The torus has
+/// two tube cross-sections along this diameter.
 fn near_tangent_line(kind: &str, k: u32) -> (Curve3, Surface) {
     let h = int(1) - gap(k);
     match kind {
@@ -495,7 +564,8 @@ fn near_tangent_line(kind: &str, k: u32) -> (Curve3, Surface) {
     }
 }
 
-/// Two segments whose directions differ by about `2^-k`.
+/// The skew and crossing segments have relative slope 2^(-k-1). The
+/// parallel pair shares its direction and differs by 2^-k along y.
 fn near_parallel_lines(kind: &str, k: u32) -> (Curve3, Curve3) {
     let e = gap(k);
     let first = line(Point3::origin(), ipoint(4, 0, 0));
@@ -511,6 +581,8 @@ fn near_parallel_lines(kind: &str, k: u32) -> (Curve3, Curve3) {
 // ---------------------------------------------------------------------------
 // Planar sketches.
 
+/// Join successive profile vertices and close the last edge onto the first.
+/// Generated profiles must supply a valid nonempty chain of nonzero segments.
 fn curve_path(profile: &[Point2]) -> hypercurve::CurvePath2 {
     let points: Vec<_> = profile
         .iter()
@@ -530,6 +602,8 @@ fn curve_path(profile: &[Point2]) -> hypercurve::CurvePath2 {
     hypercurve::CurvePath2::try_new(segments).expect("closed path")
 }
 
+/// Construct a bounded planar sheet at z=0 from the radial polygon and its
+/// exact line path. No interior wires are supplied.
 fn sketch(n: usize, star: bool) -> Result<SheetSet, hyperbrep::ConstructionError> {
     let profile = polygon(n, star, &int(4), (&int(0), &int(0)), 0.0);
     builder::planar_face(
@@ -541,6 +615,9 @@ fn sketch(n: usize, star: bool) -> Result<SheetSet, hyperbrep::ConstructionError
     )
 }
 
+/// Register construction and Boolean cases up to 1,024 profile vertices and
+/// gap exponents up to 128, plus the feature-gated tessellation group. Individual
+/// rows use their own smaller axes. The shared harness writes the report.
 fn main() {
     let mut atlas = Atlas::from_args("hyperbrep");
     let vertices = powers_of_two(2, 10);
@@ -558,6 +635,9 @@ fn main() {
     atlas.finish();
 }
 
+/// Register ten construction rows. The planar sheet callback includes
+/// profile generation. Other factories prepare their profiles or dimensions
+/// before measuring construction and validation of the returned body.
 fn construction(atlas: &mut Atlas, vertices: &[f64], bits: &[f64]) {
     atlas.operation(
         "construction",
@@ -772,12 +852,16 @@ fn construction(atlas: &mut Atlas, vertices: &[f64], bits: &[f64]) {
     );
 }
 
+/// Binary selectors applied to the same two input families. XOR has a separate row.
 const BOOLEAN_OPS: [(&str, BooleanOperation); 3] = [
     ("union", BooleanOperation::Union),
     ("intersection", BooleanOperation::Intersection),
     ("difference", BooleanOperation::Difference),
 ];
 
+/// Measure pairwise regularized operations, a balanced or sequential union,
+/// sequential cuts, and the pre-selection intersection graph. Each row
+/// retains the native outcome of its particular construction.
 fn booleans(atlas: &mut Atlas, bits: &[f64], gaps: &[f64]) {
     let sides = powers_of_two(2, 7);
     let grid_sides = powers_of_two(2, 6);
@@ -788,7 +872,7 @@ fn booleans(atlas: &mut Atlas, bits: &[f64], gaps: &[f64]) {
             &format!("prism {name}"),
             "operand sides (n for both)",
             &format!(
-                "Regularized {name} of an n-gon prism and an n-gon prism offset by (1/3, 1/7) and by 1 in z: every side wall crosses and no faces coincide. Heatmap: n × m sides."
+                "Regularized {name} of an n-gon prism and an n-gon prism offset by (1/3, 1/7) and by 1 in z: their horizontal cap heights interleave. The grid varies the two side counts independently."
             ),
         );
         for kind in ["convex", "star (concave)"] {
@@ -964,7 +1048,7 @@ fn booleans(atlas: &mut Atlas, bits: &[f64], gaps: &[f64]) {
         "boolean",
         "intersection graph",
         "operand sides (n for both)",
-        "Exact broad phase, carrier and trim evidence for two crossing n-gon prisms, without face selection or stitching; nodes are exactly intersecting face pairs.",
+        "Exact broad phase, carrier and trim evidence for two crossing n-gon prisms, without face selection or stitching; nodes count nonempty supporting-carrier relations before trim selection.",
     );
     for kind in ["convex", "star (concave)"] {
         atlas.sweep(
@@ -981,6 +1065,24 @@ fn booleans(atlas: &mut Atlas, bits: &[f64], gaps: &[f64]) {
     }
 }
 
+/// Insert the diagonal from the first directed start to the opposite start
+/// of a convex prism cap. The even-sided fixtures have at least four
+/// vertices. Only these two arena references are needed to publish the split.
+fn split_cap(model: &Model) -> Result<Model, hyperbrep::TopologyEditError> {
+    let face = cap(model);
+    let wire = face.outer().expect("prism cap has an outer wire");
+    let [first, opposite] = [0, wire.edge_uses().len() / 2].map(|index| {
+        let edge_use = wire.edge_uses().nth(index).expect("cap vertex");
+        match edge_use.direction() {
+            Direction::Forward => edge_use.edge().start(),
+            Direction::Reversed => edge_use.edge().end(),
+        }
+    });
+    face.split(first, opposite).map(|split| split.into_model())
+}
+
+/// Measure an edge split at the middle of its real trim interval or a diagonal
+/// across a horizontal convex prism cap. Inspect the published revision.
 fn edits(atlas: &mut Atlas, vertices: &[f64]) {
     atlas.operation(
         "edit",
@@ -1022,27 +1124,14 @@ fn edits(atlas: &mut Atlas, vertices: &[f64]) {
         "convex cap",
         vertices,
         |n, _| fresh(memo(&mut master, n, || left_prism(n as usize, false))),
-        |bodies| {
-            let face = cap(bodies.model());
-            let wire = face.outer().expect("outer wire");
-            let starts: Vec<_> = wire
-                .edge_uses()
-                .map(|edge_use| match edge_use.direction() {
-                    Direction::Forward => edge_use.edge().start(),
-                    Direction::Reversed => edge_use.edge().end(),
-                })
-                .collect();
-            Shaped::new(
-                face.split(starts[0], starts[starts.len() / 2])
-                    .map(|split| split.into_model()),
-                revision_shape,
-            )
-        },
+        |bodies| Shaped::new(split_cap(bodies.model()), revision_shape),
     );
 }
 
+/// Factory for a validated, single-body query fixture with a given profile size.
 type Build = fn(usize) -> BodySet;
 
+/// Cross-section and full-turn solids used by the measure, bounds and archive rows.
 const QUERY_SOLIDS: [(&str, Build); 3] = [
     ("convex prism", |n| left_prism(n, false)),
     ("star prism", |n| left_prism(n, true)),
@@ -1051,6 +1140,35 @@ const QUERY_SOLIDS: [(&str, Build); 3] = [
     }),
 ];
 
+/// Retain the expected fixture location, reporting a native failure or the
+/// observed location when classification disagrees.
+fn classified(
+    bodies: &BodySet,
+    target: &Point3,
+    expected: SolidPointLocation,
+) -> perf_atlas::Checked<SolidPointLocation> {
+    let actual = solid_of(bodies)
+        .classify_point(target)
+        .map_err(|e| format!("{e:?}"))?;
+    if actual == expected {
+        Ok(actual)
+    } else {
+        Err(format!("expected {expected:?}, classified {actual:?}"))
+    }
+}
+
+/// The three query models contain material. Missing bounds cannot complete
+/// their workload. Retain both exact corners until resource observation.
+fn nonempty_bounds(model: &Model) -> perf_atlas::Checked<Aabb> {
+    model
+        .bounds()
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or_else(|| "nonempty fixture has no bounds".into())
+}
+
+/// Measure strict solid queries, an affine revision, archive encoding and
+/// validated replay. Fixed point queries check the expected location. The
+/// random series retains any classified location.
 fn queries(atlas: &mut Atlas, vertices: &[f64], gaps: &[f64]) {
     atlas.operation(
         "query",
@@ -1072,7 +1190,7 @@ fn queries(atlas: &mut Atlas, vertices: &[f64], gaps: &[f64]) {
         "query",
         "face area",
         "profile vertices",
-        "Exact area of the face with the longest outer wire: a prism cap, or a revolved band.",
+        "Exact area of a horizontal prism cap or the first band of a revolved profile.",
     );
     for (kind, build) in QUERY_SOLIDS {
         let mut master = None;
@@ -1080,7 +1198,14 @@ fn queries(atlas: &mut Atlas, vertices: &[f64], gaps: &[f64]) {
             kind,
             vertices,
             |n, _| fresh(memo(&mut master, n, || build(n as usize))),
-            |bodies| Shaped::new(cap(bodies.model()).area(), real_shape),
+            |bodies| {
+                let face = if kind == "revolved polygon" {
+                    bodies.model().faces().next().expect("revolved band")
+                } else {
+                    cap(bodies.model())
+                };
+                Shaped::new(face.area(), real_shape)
+            },
         );
     }
 
@@ -1088,28 +1213,33 @@ fn queries(atlas: &mut Atlas, vertices: &[f64], gaps: &[f64]) {
         "query",
         "classify point",
         "profile vertices",
-        "Exact inside/outside location of a point against a star n-gon prism on a fresh revision; the warm kind reuses one revision and its cached face contours.",
+        "Exact inside/outside location of a point against a concave n-gon prism on a fresh revision. The warm series shares one revision across calls.",
     );
     let inside = || point(q(1, 3), q(1, 7), int(1));
-    for (kind, target) in [
-        ("inside", inside()),
-        ("outside", point(q(1, 3), q(1, 7), int(3))),
+    for (kind, target, expected) in [
+        ("inside", inside(), SolidPointLocation::Inside),
+        (
+            "outside",
+            point(q(1, 3), q(1, 7), int(3)),
+            SolidPointLocation::Outside,
+        ),
     ] {
         let mut master = None;
         atlas.sweep(
             kind,
             vertices,
             |n, _| fresh(memo(&mut master, n, || left_prism(n as usize, true))),
-            |bodies| solid_of(bodies).classify_point(&target),
+            |bodies| classified(bodies, &target, expected),
         );
     }
+    let warm_target = inside();
     atlas.reuse_inputs(true);
     let mut master = None;
     atlas.sweep(
         "inside, warm",
         vertices,
         |n, _| memo(&mut master, n, || left_prism(n as usize, true)).clone(),
-        |bodies| solid_of(bodies).classify_point(&inside()),
+        |bodies| classified(bodies, &warm_target, SolidPointLocation::Inside),
     );
     atlas.reuse_inputs(false);
     let mut master = None;
@@ -1138,7 +1268,7 @@ fn queries(atlas: &mut Atlas, vertices: &[f64], gaps: &[f64]) {
             kind,
             gaps,
             |k, _| near_boundary(kind, gap(k as u32)),
-            |(bodies, target)| solid_of(bodies).classify_point(target),
+            |(bodies, target)| classified(bodies, target, SolidPointLocation::Inside),
         );
     }
 
@@ -1154,7 +1284,7 @@ fn queries(atlas: &mut Atlas, vertices: &[f64], gaps: &[f64]) {
             kind,
             vertices,
             |n, _| fresh(memo(&mut master, n, || build(n as usize))),
-            |bodies| bodies.model().bounds().map(|bounds| bounds.is_some()),
+            |bodies| nonempty_bounds(bodies.model()),
         );
     }
 
@@ -1191,7 +1321,7 @@ fn queries(atlas: &mut Atlas, vertices: &[f64], gaps: &[f64]) {
             kind,
             vertices,
             |n, _| fresh(memo(&mut master, n, || build(n as usize))),
-            |bodies| bodies.model().to_json().map(|json| json.len()),
+            |bodies| bodies.model().to_json(),
         );
     }
 
@@ -1223,6 +1353,85 @@ fn queries(atlas: &mut Atlas, vertices: &[f64], gaps: &[f64]) {
     }
 }
 
+/// These finite secants have two simple contacts on a sphere or cylinder
+/// and four on a ring torus. Keep the native selected points and parameters.
+fn line_surface(
+    curve: &Curve3,
+    surface: &Surface,
+    expected: usize,
+) -> perf_atlas::Checked<CurveSurfaceIntersection> {
+    let contacts = surface
+        .intersect_curve(curve)
+        .map_err(|e| format!("{e:?}"))?;
+    if let CurveSurfaceIntersection::Points(points) = &contacts
+        && points.len() == expected
+        && points
+            .iter()
+            .all(|p| p.kind == CurveSurfaceContactKind::Simple)
+    {
+        Ok(contacts)
+    } else {
+        Err(format!("expected {expected} simple line/surface contacts"))
+    }
+}
+
+/// A crossing occurs at the midpoint of both segments. Skew and separated
+/// parallel segments have no contact. Preserve the complete parameter pair.
+fn line_pair(
+    a: &Curve3,
+    b: &Curve3,
+    crossing: bool,
+) -> perf_atlas::Checked<CurveCurveIntersection> {
+    let contacts = a.intersect_curve(b).map_err(|e| format!("{e:?}"))?;
+    let matches = match &contacts {
+        CurveCurveIntersection::Points(p) if crossing && p.len() == 1 => {
+            let half = Parameter::from_real(q(1, 2));
+            let fault = |err| format!("midpoint incidence: {err:?}");
+            p[0].first.compare(&half).map_err(fault)?.is_eq()
+                && p[0].second.compare(&half).map_err(fault)?.is_eq()
+                && p[0]
+                    .point
+                    .coincides_with(&ipoint(2, 0, 0).into())
+                    .map_err(fault)?
+        }
+        CurveCurveIntersection::None => !crossing,
+        _ => false,
+    };
+    if matches {
+        Ok(contacts)
+    } else {
+        Err("unexpected line/line incidence".into())
+    }
+}
+
+/// Check the section of the untrimmed carriers, retaining the returned
+/// operand charts for the sphere and torus latitude circles.
+fn section(
+    a: &Surface,
+    b: &Surface,
+    kind: &str,
+) -> perf_atlas::Checked<SurfaceSurfaceIntersection> {
+    let result = a.intersect_surface(b).map_err(|e| format!("{e:?}"))?;
+    let matches = match (kind, &result) {
+        ("plane–sphere", SurfaceSurfaceIntersection::Curve(c)) => {
+            c.curve().kind() == Curve3Kind::CircleArc
+        }
+        ("plane–torus", SurfaceSurfaceIntersection::Curves(cs)) => {
+            cs.len() == 2 && cs.iter().all(|c| c.curve().kind() == Curve3Kind::CircleArc)
+        }
+        ("plane–cylinder", SurfaceSurfaceIntersection::Lines(lines)) => lines.len() == 2,
+        ("plane–plane", SurfaceSurfaceIntersection::Line(_)) => true,
+        _ => false,
+    };
+    if matches {
+        Ok(result)
+    } else {
+        Err(format!("unexpected section for {kind}"))
+    }
+}
+
+/// Sweep gaps from one to 2^-128. The untrimmed support sections and finite
+/// curve contacts have different component counts and incidence contracts.
 fn predicates(atlas: &mut Atlas, gaps: &[f64]) {
     atlas.operation(
         "predicate",
@@ -1240,10 +1449,7 @@ fn predicates(atlas: &mut Atlas, gaps: &[f64]) {
             kind,
             gaps,
             |k, _| near_tangent_surfaces(kind, k as u32),
-            |(a, b)| {
-                a.intersect_surface(b)
-                    .map(|section| format!("{section:?}").len())
-            },
+            |(a, b)| section(a, b, kind),
         );
     }
 
@@ -1251,25 +1457,21 @@ fn predicates(atlas: &mut Atlas, gaps: &[f64]) {
         "predicate",
         "line–surface near tangency",
         "gap exponent k (2^-k from tangency)",
-        "Exact line/surface contacts for a line 2^-k inside tangency with a unit sphere, cylinder or torus: two nearly coincident roots.",
+        "Exact line/surface contacts for a line 2^-k inside tangency with a unit sphere, cylinder or torus: two simple roots on the sphere or cylinder and four on the ring torus.",
     );
-    for kind in ["line–sphere", "line–cylinder", "line–torus"] {
+    for (kind, expected) in [("line–sphere", 2), ("line–cylinder", 2), ("line–torus", 4)] {
         atlas.sweep(
             kind,
             gaps,
             |k, _| near_tangent_line(kind, k as u32),
-            |(curve, surface)| {
-                surface
-                    .intersect_curve(curve)
-                    .map(|contacts| format!("{contacts:?}").len())
-            },
+            |(curve, surface)| line_surface(curve, surface, expected),
         );
     }
 
     atlas.operation(
         "predicate",
         "line–line near parallel",
-        "gap exponent k (directions 2^-k apart)",
+        "exponent k (slope 2^(-k-1) or parallel offset 2^-k)",
         "Exact segment/segment intersection with nearly parallel directions: crossing, skew (offset in z), or parallel and offset by 2^-k.",
     );
     for kind in ["crossing", "skew", "parallel offset"] {
@@ -1277,15 +1479,15 @@ fn predicates(atlas: &mut Atlas, gaps: &[f64]) {
             kind,
             gaps,
             |k, _| near_parallel_lines(kind, k as u32),
-            |(a, b)| {
-                a.intersect_curve(b)
-                    .map(|contacts| format!("{contacts:?}").len())
-            },
+            |(a, b)| line_pair(a, b, kind == "crossing"),
         );
     }
 }
 
 #[cfg(feature = "tessellation")]
+/// Derived exact triangulations of planar polygons and chordal meshes of
+/// curved faces. Only the sampled vertices of a chordal mesh lie on the
+/// authoritative surface by construction.
 mod tessellate {
     use std::num::NonZeroUsize;
 
@@ -1308,6 +1510,7 @@ mod tessellate {
         })
     }
 
+    /// Count planar triangles and inspect their exact model-space vertices.
     fn exact_mesh_shape<E>(result: &Result<ExactPlanarFaceTriangulation, E>) -> Option<Shape> {
         result
             .as_ref()
@@ -1315,6 +1518,8 @@ mod tessellate {
             .and_then(|mesh| mesh_shape(mesh.triangles().len(), mesh.points()))
     }
 
+    /// Count chordal triangles and inspect their source-evaluated vertices.
+    /// These resource fields give no surface deviation bound.
     fn chordal_shape<E>(result: &Result<ChordalFaceApproximation, E>) -> Option<Shape> {
         result
             .as_ref()
@@ -1322,6 +1527,8 @@ mod tessellate {
             .and_then(|mesh| mesh_shape(mesh.triangles().len(), mesh.points()))
     }
 
+    /// Borrow the first nonplanar face in arena order. Each analytic fixture
+    /// supplies one or more eligible faces.
     fn first_curved(model: &Model) -> FaceRef<'_> {
         model
             .faces()
@@ -1329,6 +1536,8 @@ mod tessellate {
             .expect("a curved face")
     }
 
+    /// Create uniform boundary sampling with a positive segment count and
+    /// the requested number of four-way interior refinements.
     fn policy(segments: usize, levels: u8) -> ChordalApproximationPolicy {
         ChordalApproximationPolicy::uniform(
             NonZeroUsize::new(segments).expect("positive segment count"),
@@ -1336,6 +1545,8 @@ mod tessellate {
         )
     }
 
+    /// Register planar triangulation and two independent chordal sweeps. One
+    /// varies boundary segments at level zero, the other fixes four segments.
     pub(super) fn run(atlas: &mut Atlas, vertices: &[f64]) {
         atlas.operation(
             "tessellation",
@@ -1409,6 +1620,173 @@ mod tessellate {
                         chordal_shape,
                     )
                 },
+            );
+        }
+    }
+}
+
+/// Exact witnesses for the geometry and retained results advertised by this atlas.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A counterclockwise simple concave polygon must have a negative turn.
+    /// The smallest advertised star has four vertices, as does its convex control.
+    #[test]
+    fn star_profiles_have_a_reflex_vertex_at_every_sweep_size() {
+        for n in [4, 8, 16, 32, 64, 128, 256, 512, 1024] {
+            for star in [false, true] {
+                let profile = polygon(n, star, &int(4), (&q(1, 3), &q(1, 7)), 0.37);
+                assert_eq!(profile.len(), n);
+                let reflex = (0..n).any(|i| {
+                    let a = &profile[i];
+                    let b = &profile[(i + 1) % n];
+                    let c = &profile[(i + 2) % n];
+                    let cross = (&b.x - &a.x) * (&c.y - &b.y) - (&b.y - &a.y) * (&c.x - &b.x);
+                    cross < Real::zero()
+                });
+                assert_eq!(reflex, star, "n={n}");
+            }
+        }
+    }
+
+    /// At z=0 the unit-tube torus meets the x-axis at -4, -2, 2 and 4.
+    /// At the smallest positive sweep gap it still has four simple contacts.
+    #[test]
+    fn secants_keep_the_fixture_contact_count_and_kind() {
+        for k in [0, 128] {
+            for (kind, count) in [("line–torus", 4), ("line–sphere", 2), ("line–cylinder", 2)]
+            {
+                let (c, s) = near_tangent_line(kind, k);
+                let CurveSurfaceIntersection::Points(points) = line_surface(&c, &s, count).unwrap()
+                else {
+                    panic!("isolated contacts")
+                };
+                if kind == "line–torus" && k == 0 {
+                    for x in [-4, -2, 2, 4] {
+                        assert!(
+                            points
+                                .iter()
+                                .any(|p| p.point.coincides_with(&ipoint(x, 0, 0).into()).unwrap())
+                        );
+                    }
+                }
+                assert!(line_surface(&c, &s, count - 1).is_err());
+            }
+        }
+    }
+
+    /// Distinguish unbounded carrier lines, two torus latitudes, one sphere
+    /// latitude, a midpoint crossing and disjoint finite segments at a tiny gap.
+    #[test]
+    fn support_sections_and_segment_incidence_check_the_fixture() {
+        for kind in [
+            "plane–plane",
+            "plane–cylinder",
+            "plane–sphere",
+            "plane–torus",
+        ] {
+            let (a, b) = near_tangent_surfaces(kind, 128);
+            section(&a, &b, kind).unwrap();
+            let wrong = if kind == "plane–plane" {
+                "plane–torus"
+            } else {
+                "plane–plane"
+            };
+            assert!(section(&a, &b, wrong).is_err());
+        }
+        for kind in ["crossing", "skew", "parallel offset"] {
+            let (a, b) = near_parallel_lines(kind, 128);
+            let crosses = kind == "crossing";
+            line_pair(&a, &b, crosses).unwrap();
+            assert!(line_pair(&a, &b, !crosses).is_err());
+        }
+    }
+
+    /// The resource reader must decline a partial shape when a later vertex
+    /// retains a selected curve parameter without explicit Cartesian coordinates.
+    #[test]
+    fn model_shape_requires_every_coordinate() {
+        // This Bernstein polynomial has x(t) = 2t^5 - 1 on [0, 1].
+        let source = Curve3::rational_bezier(
+            [-1, -1, -1, -1, -1, 1].map(|x| ipoint(x, 0, 0)).to_vec(),
+            vec![int(1); 6],
+        )
+        .unwrap();
+        let hyperbrep::CurveParameterLocation::Parameters(roots) =
+            source.parameters_of(Point3::origin()).unwrap()
+        else {
+            panic!("unique real fifth root")
+        };
+        assert_eq!(roots.len(), 1);
+        let image = line(ipoint(0, 0, 0), ipoint(1, 1, 1))
+            .point_at(&roots[0])
+            .unwrap();
+        assert!(image.try_coordinates().is_none());
+        let mut builder = hyperbrep::ModelBuilder::new();
+        builder.vertex(ipoint(32, 0, 0).into()).unwrap();
+        builder.vertex(image).unwrap();
+        assert!(model_shape(&builder.finish().unwrap()).is_none());
+        assert_eq!(
+            model_shape(BodySet::empty().model()),
+            Some(Shape::default())
+        );
+    }
+
+    /// Nonempty query fixtures retain both bound corners. Fixed classifications
+    /// distinguish a wrong expected result and a successful boundary location.
+    #[test]
+    fn bounds_and_locations_preserve_the_query_result() {
+        let body = builder::cuboid(ipoint(-1, -2, -3), ipoint(1, 2, 3)).unwrap();
+        let bounds = nonempty_bounds(body.model()).unwrap();
+        assert_eq!(bounds.mins, ipoint(-1, -2, -3));
+        assert_eq!(bounds.maxs, ipoint(1, 2, 3));
+        assert!(nonempty_bounds(BodySet::empty().model()).is_err());
+        let boundary = ipoint(0, 2, 0);
+        classified(&body, &boundary, SolidPointLocation::Boundary).unwrap();
+        assert!(classified(&body, &boundary, SolidPointLocation::Inside).is_err());
+        let star = left_prism(4, true);
+        classified(
+            &star,
+            &point(q(1, 3), q(1, 7), int(1)),
+            SolidPointLocation::Inside,
+        )
+        .unwrap();
+    }
+
+    /// When all six faces have four edges, the edit still needs a horizontal cap.
+    #[test]
+    fn quadrilateral_cap_is_horizontal() {
+        let body = left_prism(4, false);
+        let face = cap(body.model());
+        let (u, v) = face.surface().geometry().plane_directions().unwrap();
+        assert!(u.0[2].definitely_zero() && v.0[2].definitely_zero());
+        let split = split_cap(body.model()).unwrap();
+        let json = split.to_json().unwrap();
+        let replay = RawModel::from_json(&json, &ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert!(!split.same_revision(&replay));
+        for revision in [&split, &replay] {
+            assert_eq!(revision.counts().faces, 7);
+            let triangles: Vec<_> = revision
+                .faces()
+                .filter(|f| f.outer().unwrap().edge_uses().len() == 3)
+                .collect();
+            assert_eq!(triangles.len(), 2);
+            for triangle in triangles {
+                let (u, v) = triangle.surface().geometry().plane_directions().unwrap();
+                assert!(u.0[2].definitely_zero() && v.0[2].definitely_zero());
+            }
+            assert_eq!(
+                revision
+                    .solids()
+                    .next()
+                    .unwrap()
+                    .classify_point(&ipoint(0, 0, 1))
+                    .unwrap(),
+                SolidPointLocation::Inside
             );
         }
     }

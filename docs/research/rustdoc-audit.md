@@ -33380,6 +33380,67 @@ passed. All-target Clippy, private library and example HTML, format and
 integration-register checks passed. The register now records 101 current
 file reviews out of 115 integrated files.
 
+## HyperBRep face interiors, ownership and performance atlas (30 November 2026)
+
+At `11d54e480`, the boundary of a bowed biquadratic cap was entirely at
+z = 1 while the cap center was at z = 5. The public model box stopped at
+z = 1. The single-solid Boolean separation test consumed that box and
+returned an empty intersection with an interior block. The cap height on
+the block's footprint is at least 1 + 4(15/16)², strictly above the
+block's upper face at z = 3. The repaired intersection has one solid,
+exact volume 1/4, and empty differences in both directions against the
+block. These are permanent tests in `crates/hyperbrep/tests/tensor_graph_solids.rs`.
+
+Model bounds now combine vertices and spatial curves with the finite
+support boxes of validated faces that can attain coordinate extrema in
+their interiors. Bounded planar, cylindrical, conical and extrusion trims
+have boundary extrema along their rulings. A boundaryless spherical sheet
+with no vertices and no solids now returns its exact box, including on
+validated JSON replay. Its unused distant sphere supplies no bound.
+Overlapping boxes still require a geometric decision. Matched first-query
+release measurements cover a cuboid, a sphere and a bowed sheet in the
+[feature tradeoff ledger](feature-tradeoffs.md#hyperbrep-model-bounds-over-face-interiors-30-november-2026).
+
+Reviewed the complete HyperBRep atlas, `src/ownership/mod.rs`,
+`src/ownership/references.rs`, `src/topology/model.rs`,
+`src/boolean_kernel/sets.rs`, and the ownership,
+selected-topology and cache-refinement integration test files. Checked
+all ten generated reference and key families against revision identity,
+lookup, hashing and checked use in consumers. The model data fields,
+bounds, per-face separation, classification dispatch and two tensor
+regressions received scoped review in their larger files.
+
+The four-vertex concave fixture previously had only convex turns, and
+the cap splitter selected a quadrilateral wall for a four-sided prism.
+Regression tests now check exact reflex turns and the resulting horizontal
+triangles, including replay. Other atlas tests check actual contact
+coordinates, multiplicity, circle and line sections, midpoint parameters,
+inside/outside results, empty enclosures and unavailable selected-point
+coordinates. The adapter retains its complete native results. A shape
+summary requires every vertex coordinate and completed scalar traversal.
+In quick resource runs all 27 line/surface, 27 line/line, 36 surface
+section and 36 near-boundary classification points completed. Cap splits
+completed from 4 through 128 sides before the timing ceiling at 256.
+
+With all features and with defaults disabled, private Rustdoc JSON showed
+216 documented authored items across the four reviewed native library
+files. It separately listed 29 derived trait members. The atlas contained
+71 and 64 documented items respectively. The three private test-target
+inventories contained 16, 6 and 1 documented declarations. Rustdoc omits
+test harness functions from those counts. The executable suites passed
+7 ownership, 12 selected-topology, 2 cache and 6 atlas tests. The six
+atlas cases also passed with defaults disabled.
+
+All 368 HyperBRep library tests, 8 monotone sweep cases, 10 body-set
+composition cases and 5 doctests passed. HyperBRep-IO passed both
+measurement exchange tests and all 7 atlas tests. An initial
+tensor-suite replay could not launch its running
+executable during a concurrent rebuild. All 22 tensor tests passed on
+rerun from an independent binary, including fresh-process replay.
+All-target Clippy, private library and atlas HTML, formatting and
+integration-register checks cover this batch.
+The register records 102 current file reviews out of 115 integrated files.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

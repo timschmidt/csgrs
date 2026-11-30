@@ -37,6 +37,10 @@ perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
 proptest = "1.7.0"
 
 [[example]]
+name = "perf_atlas"
+test = true
+
+[[example]]
 name = "surface_ranges"
 required-features = ["interval-ranges"]
 
