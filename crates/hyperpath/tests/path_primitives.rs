@@ -5629,6 +5629,138 @@ fn explicit_circular_arc_uses_the_selected_policy_for_incidence() {
     );
 }
 
+/// A vertical line and both arc carriers share the tangent at the east pole.
+#[test]
+fn offset_side_follows_traversal_across_path_families() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (direction, dy) in [(ArcDirection::Ccw, 1), (ArcDirection::Cw, -1)] {
+            let cardinal = CircularArc::cardinal(
+                p(2, -3),
+                r(5),
+                CardinalPoint::East,
+                CardinalPoint::North,
+                direction,
+                policy,
+            )
+            .unwrap();
+            let explicit =
+                ExplicitCircularArc::new(p(2, -3), r(5), p(7, -3), p(2, 2), direction, policy)
+                    .unwrap();
+            let line = LinePathSegment::new(p(7, -3), p(7, -3 + dy), policy).unwrap();
+            let bezier = QuadraticBezier::new(p(7, -3), p(7, -3 + dy), p(7, -3 + 2 * dy));
+            for (side, dx) in [(OffsetSide::Left, -dy), (OffsetSide::Right, dy)] {
+                let expected = p(7 + dx, -3);
+                assert_eq!(
+                    offset_axis_aligned_segment(&line, r(1), side, policy)
+                        .unwrap()
+                        .segment
+                        .start(),
+                    &expected
+                );
+                assert_eq!(
+                    offset_quadratic_bezier_sample(
+                        &bezier,
+                        BezierParameter::new(0, 1).unwrap(),
+                        r(1),
+                        side,
+                        policy
+                    )
+                    .unwrap()
+                    .offset_point,
+                    Some(expected.clone())
+                );
+                assert_eq!(
+                    offset_cardinal_arc(&cardinal, r(1), side, policy)
+                        .unwrap()
+                        .arc
+                        .start(),
+                    expected
+                );
+                assert_eq!(
+                    offset_explicit_arc(&explicit, r(1), side, policy)
+                        .unwrap()
+                        .arc
+                        .start(),
+                    &expected
+                );
+            }
+        }
+    }
+}
+
+/// Subtracting a positive distance can leave a radius of undecided sign.
+#[test]
+fn arc_offset_requires_evidence_of_collapse() {
+    let policy = PredicatePolicy::STRICT;
+    let unknown_zero = (Real::pi() * Real::e()).ln().unwrap()
+        - (Real::pi().ln().unwrap() + Real::e().ln().unwrap());
+    let distance = r(5) + unknown_zero;
+    let cardinal = CircularArc::cardinal(
+        p(0, 0),
+        r(5),
+        CardinalPoint::East,
+        CardinalPoint::North,
+        ArcDirection::Ccw,
+        policy,
+    )
+    .unwrap();
+    let explicit =
+        ExplicitCircularArc::new(p(0, 0), r(5), p(5, 0), p(0, 5), ArcDirection::Ccw, policy)
+            .unwrap();
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        assert_eq!(
+            offset_cardinal_arc(&cardinal, distance.clone(), OffsetSide::Left, policy).unwrap_err(),
+            ArcOffsetError::PredicateUnresolved
+        );
+        assert_eq!(
+            offset_explicit_arc(&explicit, distance.clone(), OffsetSide::Left, policy).unwrap_err(),
+            ArcOffsetError::PredicateUnresolved
+        );
+    }
+}
+
+/// Failure to separate a symbolic tangent from zero leaves the sample undecided.
+#[test]
+fn bezier_offset_distinguishes_undecided_speed() {
+    let unknown_zero = (Real::pi() * Real::e()).ln().unwrap()
+        - (Real::pi().ln().unwrap() + Real::e().ln().unwrap());
+    let source = QuadraticBezier::new(p(0, 0), Point2::new(unknown_zero, r(0)), p(1, 0));
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        assert_eq!(
+            offset_quadratic_bezier_sample(
+                &source,
+                BezierParameter::new(0, 1).unwrap(),
+                r(1),
+                OffsetSide::Left,
+                policy
+            )
+            .unwrap_err(),
+            BezierOffsetError::PredicateUnresolved
+        );
+    }
+}
+
+/// At a stationary sample the zero-distance point still equals the source.
+#[test]
+fn bezier_offset_stationary_identity() {
+    let source = QuadraticBezier::new(p(1, 2), p(1, 2), p(1, 2));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for side in [OffsetSide::Left, OffsetSide::Right] {
+            let sample = offset_quadratic_bezier_sample(
+                &source,
+                BezierParameter::new(1, 2).unwrap(),
+                Real::zero(),
+                side,
+                policy,
+            )
+            .unwrap();
+            assert_eq!(sample.offset_point, Some(p(1, 2)));
+            assert_eq!(sample.speed_squared, Real::zero());
+            assert_eq!(sample.normal, p(0, 0));
+        }
+    }
+}
+
 #[test]
 fn cardinal_arc_offset_updates_radius_exactly() {
     let arc = CircularArc::cardinal(
@@ -5642,9 +5774,9 @@ fn cardinal_arc_offset_updates_radius_exactly() {
     .unwrap();
 
     let outward =
-        offset_cardinal_arc(&arc, r(3), OffsetSide::Left, PredicatePolicy::STRICT).unwrap();
-    let inward =
         offset_cardinal_arc(&arc, r(3), OffsetSide::Right, PredicatePolicy::STRICT).unwrap();
+    let inward =
+        offset_cardinal_arc(&arc, r(3), OffsetSide::Left, PredicatePolicy::STRICT).unwrap();
 
     assert_eq!(outward.arc.radius(), &r(13));
     assert_eq!(outward.arc.start(), p(13, 0));
@@ -5658,9 +5790,9 @@ fn explicit_circular_arc_offset_scales_endpoints_exactly() {
         .unwrap();
 
     let outward =
-        offset_explicit_arc(&arc, r(5), OffsetSide::Left, PredicatePolicy::STRICT).unwrap();
+        offset_explicit_arc(&arc, r(5), OffsetSide::Right, PredicatePolicy::STRICT).unwrap();
     let inward =
-        offset_explicit_arc(&arc, r(2), OffsetSide::Right, PredicatePolicy::STRICT).unwrap();
+        offset_explicit_arc(&arc, r(2), OffsetSide::Left, PredicatePolicy::STRICT).unwrap();
 
     assert_eq!(outward.arc.radius(), &r(10));
     assert_eq!(outward.arc.start(), &p(6, 8));
@@ -5689,15 +5821,15 @@ fn cardinal_arc_offset_rejects_negative_distance_and_radius_collapse() {
     .unwrap();
 
     assert_eq!(
-        offset_cardinal_arc(&arc, r(-1), OffsetSide::Left, PredicatePolicy::STRICT).unwrap_err(),
+        offset_cardinal_arc(&arc, r(-1), OffsetSide::Right, PredicatePolicy::STRICT).unwrap_err(),
         ArcOffsetError::NegativeDistance
     );
     assert_eq!(
-        offset_cardinal_arc(&arc, r(5), OffsetSide::Right, PredicatePolicy::STRICT).unwrap_err(),
+        offset_cardinal_arc(&arc, r(5), OffsetSide::Left, PredicatePolicy::STRICT).unwrap_err(),
         ArcOffsetError::RadiusWouldCollapse
     );
     assert_eq!(
-        offset_cardinal_arc(&arc, r(6), OffsetSide::Right, PredicatePolicy::STRICT).unwrap_err(),
+        offset_cardinal_arc(&arc, r(6), OffsetSide::Left, PredicatePolicy::STRICT).unwrap_err(),
         ArcOffsetError::RadiusWouldCollapse
     );
 }
@@ -5708,11 +5840,11 @@ fn explicit_circular_arc_offset_rejects_negative_distance_and_radius_collapse() 
         .unwrap();
 
     assert_eq!(
-        offset_explicit_arc(&arc, r(-1), OffsetSide::Left, PredicatePolicy::STRICT).unwrap_err(),
+        offset_explicit_arc(&arc, r(-1), OffsetSide::Right, PredicatePolicy::STRICT).unwrap_err(),
         ArcOffsetError::NegativeDistance
     );
     assert_eq!(
-        offset_explicit_arc(&arc, r(5), OffsetSide::Right, PredicatePolicy::STRICT).unwrap_err(),
+        offset_explicit_arc(&arc, r(5), OffsetSide::Left, PredicatePolicy::STRICT).unwrap_err(),
         ArcOffsetError::RadiusWouldCollapse
     );
 }
@@ -13310,7 +13442,7 @@ proptest! {
         let offset = offset_cardinal_arc(
             &arc,
             r(i64::from(distance)),
-            OffsetSide::Left,
+            OffsetSide::Right,
             PredicatePolicy::STRICT,
         ).unwrap();
 
@@ -13531,7 +13663,7 @@ proptest! {
         let offset = offset_explicit_arc(
             &arc,
             r(5 * distance),
-            OffsetSide::Left,
+            OffsetSide::Right,
             PredicatePolicy::STRICT,
         ).unwrap();
         let expected_scale = scale + distance;

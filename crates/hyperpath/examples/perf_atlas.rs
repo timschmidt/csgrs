@@ -24,8 +24,9 @@
 //! Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hyperpath --all-features --example perf_atlas -- --out atlas.json`.
 //! With `--resources`, path-producing operations report their path or
-//! fragment count (`nodes`), the expression depth of their deepest generated
-//! coordinate (`depth`) and its largest stored rational (`bits`). With
+//! fragment count (`nodes`). For coordinate-bearing shapes, `depth` and `bits`
+//! are independent maxima over the reported geometry. The line arrangement
+//! count includes faces. Cubic and Specctra shapes report counts only. With
 //! `--counters` and `dispatch-trace`, Hyperreal/Hyperlimit dispatch,
 //! predicate and approximation events are recorded per call; Hyperpath has no
 //! instrumentation of its own.
@@ -60,31 +61,38 @@ use perf_atlas::{Atlas, Checked, Rng, Shape, Shaped, ladder, powers_of_two};
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// Require a decided predicate without a terminal approximation in measured work.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
 
 /// Side of the integer coordinate frame used by generated routes and boards.
 const FRAME: i64 = 1 << 16;
 
+/// Lift an integer fixture dimension exactly.
 fn int(v: i64) -> Real {
     Real::from(v)
 }
 
+/// Make an exact rational from signed fixture values with a nonzero denominator.
 fn ratio(n: i64, d: i64) -> Real {
     Real::new(Rational::new(n) / Rational::new(d))
 }
 
+/// Construct a Cartesian fixture point on the integer grid.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(int(x), int(y))
 }
 
+/// Retain both exact scalar coordinates, including algebraic constructions.
 fn pt(x: Real, y: Real) -> Point2 {
     Point2::new(x, y)
 }
 
+/// Build a directed segment and require decidable endpoint bounds.
 fn seg(a: Point2, b: Point2) -> LinePathSegment {
     LinePathSegment::new(a, b, STRICT).expect("non-degenerate generated segment")
 }
 
+/// Construct the positive square root used for diagonal lengths and irrational inputs.
 fn sqrt2() -> Real {
     int(2).sqrt().expect("sqrt(2)")
 }
@@ -116,12 +124,26 @@ fn paths_shape<'a>(count: usize, coordinates: impl IntoIterator<Item = &'a Real>
     })
 }
 
+/// Borrow both Cartesian coordinates of both directed endpoints for resource inspection.
 fn segment_coordinates(segment: &LinePathSegment) -> [&Real; 4] {
     [
         &segment.start().x,
         &segment.start().y,
         &segment.end().x,
         &segment.end().y,
+    ]
+}
+
+/// Selected arc support and endpoint coordinates entering a fragment shape.
+fn arc_coordinates(arc: &ExplicitCircularArc) -> [&Real; 7] {
+    [
+        &arc.center().x,
+        &arc.center().y,
+        arc.radius(),
+        &arc.start().x,
+        &arc.start().y,
+        &arc.end().x,
+        &arc.end().y,
     ]
 }
 
@@ -134,21 +156,25 @@ fn certified<T>(value: Result<T, impl std::fmt::Debug>, ok: impl Fn(&T) -> bool)
     }
 }
 
+/// Summarize the currently recorded scalar and predicate events for one counter read.
 #[cfg(feature = "dispatch-trace")]
 fn correlation() -> hyperreal::dispatch_trace::TraceCorrelationSummary {
     hyperreal::dispatch_trace::snapshot_trace().correlation_summary()
 }
 
+/// Read the dispatch total reported by the active trace recorder.
 #[cfg(feature = "dispatch-trace")]
 fn dispatch_events() -> u64 {
     correlation().dispatch_events
 }
 
+/// Read the number of predicate events in the active trace recorder.
 #[cfg(feature = "dispatch-trace")]
 fn predicate_events() -> u64 {
     correlation().predicate_events
 }
 
+/// Read the number of approximation events in the active trace recorder.
 #[cfg(feature = "dispatch-trace")]
 fn approximation_events() -> u64 {
     correlation().approximation_events
@@ -177,6 +203,7 @@ fn cam_region(kind: &str, k: u32) -> (RectangularPocket, Real) {
     )
 }
 
+/// Pocket aspect ratios, translations and stepover fields exercised by each CAM schedule.
 const CAM_KINDS: [&str; 4] = ["square", "8:1 slot", "rational frame", "irrational step"];
 
 /// Cutters for the rest-material graph over a `FRAME`-sized stock.
@@ -306,6 +333,7 @@ fn route_points(kind: &str, n: usize, rng: &mut Rng) -> (Vec<Point2>, Real) {
     (points, length)
 }
 
+/// Convert consecutive fixture vertices to directed segments and retain their independently computed length.
 fn route(kind: &str, n: usize, rng: &mut Rng) -> (Vec<LinePathSegment>, Real) {
     let (points, length) = route_points(kind, n, rng);
     let segments = points
@@ -356,6 +384,7 @@ fn lookahead_input(
     )
 }
 
+/// Planner fixtures with straight travel or right-angle turns and prescribed corner radii.
 const LOOKAHEAD_KINDS: [&str; 3] = [
     "collinear",
     "staircase, sharp corners",
@@ -366,14 +395,30 @@ const LOOKAHEAD_KINDS: [&str; 3] = [
 /// size difference between variants does not matter.
 #[allow(clippy::large_enum_variant, reason = "short-lived atlas inputs")]
 enum AnyArc {
-    Cardinal(CircularArc),
-    Explicit(ExplicitCircularArc),
+    /// Arc with stored cardinal endpoint directions.
+    Cardinal(
+        /// Selected circle and cardinal sweep.
+        CircularArc,
+    ),
+    /// Arc with Cartesian endpoints on its circle.
+    Explicit(
+        /// Validated center, radius, traversal and endpoints.
+        ExplicitCircularArc,
+    ),
 }
 
 /// A quadratic or cubic Bézier.
 enum Curve {
-    Quadratic(QuadraticBezier),
-    Cubic(CubicBezier),
+    /// Degree-two control polygon.
+    Quadratic(
+        /// Three controls retained for evaluation and differentiation.
+        QuadraticBezier,
+    ),
+    /// Degree-three control polygon.
+    Cubic(
+        /// Four controls retained for evaluation and differentiation.
+        CubicBezier,
+    ),
 }
 
 /// A half-circle explicit arc of radius `5s` through the Pythagorean points
@@ -391,8 +436,15 @@ fn half_arc(cx: Real, cy: Real, s: Real) -> ExplicitCircularArc {
     .expect("arc endpoints on the circle")
 }
 
-const ARC_KINDS: [&str; 3] = ["random half-arcs", "concentric", "common chord pencil"];
+/// Circle arrangements with random placement, nesting and fixed two-point incidence.
+const ARC_KINDS: [&str; 4] = [
+    "random half-arcs",
+    "concentric",
+    "nested displaced half-arcs",
+    "common chord pencil",
+];
 
+/// Construct the specified number of selected arcs for a bounded atlas count.
 fn arcs_of(kind: &str, n: usize, rng: &mut Rng) -> Vec<ExplicitCircularArc> {
     (0..n)
         .map(|i| match kind {
@@ -402,17 +454,31 @@ fn arcs_of(kind: &str, n: usize, rng: &mut Rng) -> Vec<ExplicitCircularArc> {
                 int(rng.range(64, FRAME / 16)),
             ),
             "concentric" => half_arc(int(0), int(0), int(i as i64 + 1)),
-            // Circles through (±3, 0): centres on the y axis at heights 4i/3,
-            // radius 5 scaled to keep the endpoints rational.
-            "common chord pencil" => {
+            "nested displaced half-arcs" => {
                 let s = int(i as i64 + 1);
                 half_arc(int(0), int(4) * s.clone(), s)
+            }
+            "common chord pencil" => {
+                // Choose r+h=t and r-h=9/t, so the squared half-chord is 9.
+                let t = i as i64 + 3;
+                let height = ratio(t * t - 9, 2 * t);
+                let radius = ratio(t * t + 9, 2 * t);
+                ExplicitCircularArc::new(
+                    pt(int(0), height),
+                    radius,
+                    p(-3, 0),
+                    p(3, 0),
+                    ArcDirection::Ccw,
+                    STRICT,
+                )
+                .expect("both endpoints lie on this pencil member")
             }
             other => unreachable!("unknown arc kind {other}"),
         })
         .collect()
 }
 
+/// Line arrangements stressing random placement, grids, concurrency and small direction differences.
 const LINE_KINDS: [&str; 4] = [
     "random",
     "axis grid",
@@ -420,14 +486,19 @@ const LINE_KINDS: [&str; 4] = [
     "near-parallel fan",
 ];
 
+/// Generate nondegenerate directed spans with the requested incidence pattern.
 fn lines_of(kind: &str, n: usize, rng: &mut Rng) -> Vec<LinePathSegment> {
     let half = (n / 2).max(1) as i64;
     (0..n as i64)
         .map(|i| match kind {
-            "random" => seg(
-                p(rng.range(0, FRAME), rng.range(0, FRAME)),
-                p(rng.range(0, FRAME), rng.range(0, FRAME) + 1),
-            ),
+            "random" => {
+                let start = p(rng.range(0, FRAME), rng.range(0, FRAME));
+                let mut end = p(rng.range(0, FRAME), rng.range(0, FRAME) + 1);
+                if end == start {
+                    end.y += int(1);
+                }
+                seg(start, end)
+            }
             "axis grid" => {
                 let t = (i / 2 + 1) * FRAME / (half + 1);
                 if i % 2 == 0 {
@@ -442,13 +513,14 @@ fn lines_of(kind: &str, n: usize, rng: &mut Rng) -> Vec<LinePathSegment> {
                 let c = FRAME / 2;
                 seg(p(c - dx, c - dy), p(c + dx, c + dy))
             }
-            // Slopes i/FRAME: neighbours meet far outside, at small angles.
+            // Small positive slopes repeat with the quadratic residues modulo seven.
             "near-parallel fan" => seg(p(0, i), p(FRAME, i + i * i % 7 + 1)),
             other => unreachable!("unknown line kind {other}"),
         })
         .collect()
 }
 
+/// Choose four independent integer control points within the coordinate frame.
 fn random_cubic(rng: &mut Rng) -> CubicBezier {
     let mut q = || p(rng.range(0, FRAME), rng.range(0, FRAME));
     CubicBezier::new(q(), q(), q(), q())
@@ -456,6 +528,7 @@ fn random_cubic(rng: &mut Rng) -> CubicBezier {
 
 // ------------------------------------------------------------ trace inputs
 
+/// Build a layer-zero trace with the given net, exact positive width and directed centerline.
 fn trace(net: u32, a: Point2, b: Point2, width: Real) -> PcbTrace {
     PcbTrace::new(
         NetId(net),
@@ -502,12 +575,50 @@ fn trace_pair(kind: &str, k: u32) -> (PcbTrace, PcbTrace) {
     }
 }
 
+/// Run the trace-to-land clearance workload at the supplied centre height.
+fn pad_clearance(kind: &str, t: &PcbTrace, y: &Real) -> Checked<()> {
+    let centre = pt(int(FRAME / 2), y.clone());
+    let report = match kind {
+        "circular pad" => {
+            let pad = PcbCircularPad::new(NetId(2), TraceLayer(0), centre, int(4), STRICT)
+                .map_err(|error| format!("{error:?}"))?;
+            check_trace_pad_clearance(t, &pad, &int(1), STRICT)
+        }
+        "via land" => {
+            let via = PcbViaStack::new(
+                NetId(2),
+                TraceLayer(0),
+                TraceLayer(3),
+                centre,
+                int(4),
+                STRICT,
+            )
+            .map_err(|error| format!("{error:?}"))?;
+            check_trace_via_clearance(t, &via, &int(1), STRICT)
+        }
+        "rectangular pad" => {
+            let pad = PcbRectPad::new(NetId(2), TraceLayer(0), centre, int(8), int(4), STRICT)
+                .map_err(|error| format!("{error:?}"))?;
+            check_trace_rect_pad_clearance(t, &pad, &int(1), STRICT)
+        }
+        other => unreachable!("unknown pad kind {other}"),
+    };
+    if report.status == ClearanceStatus::CertifiedClear {
+        Ok(())
+    } else {
+        Err(format!("{:?}", report.status))
+    }
+}
+
+/// Distinguish an unknown clearance from a decided violation or an inapplicable pair.
 fn undecided(report: &TraceClearanceReport) -> bool {
     report.status == ClearanceStatus::Unknown
 }
 
+/// Same-layer layouts used for exhaustive unordered trace-pair checks.
 const DRC_KINDS: [&str; 3] = ["parallel bus", "rational parallel bus", "axis-aligned grid"];
 
+/// Generate one different net per trace, on dispersed segments or separated bus rows.
 fn drc_traces(kind: &str, n: usize, rng: &mut Rng) -> Vec<PcbTrace> {
     (0..n as u32)
         .map(|i| {
@@ -542,6 +653,7 @@ fn drc_traces(kind: &str, n: usize, rng: &mut Rng) -> Vec<PcbTrace> {
         .collect()
 }
 
+/// Generate a straight width-eight grid record, cycling through 64 nets and four layers.
 fn grid_trace(i: i64, rng: &mut Rng) -> SpecctraGridTraceRecord {
     let (x, y) = (rng.range(0, FRAME), rng.range(0, FRAME));
     SpecctraGridTraceRecord {
@@ -560,6 +672,7 @@ fn grid_trace(i: i64, rng: &mut Rng) -> SpecctraGridTraceRecord {
     }
 }
 
+/// Build straight wires alone or alternate straight wires, plated vias and half-circle wires.
 fn specctra_records(kind: &str, n: usize, rng: &mut Rng) -> SpecctraGridRouteRecords {
     let mut records = SpecctraGridRouteRecords::default();
     for i in 0..n as i64 {
@@ -603,6 +716,7 @@ fn specctra_records(kind: &str, n: usize, rng: &mut Rng) -> SpecctraGridRouteRec
     records
 }
 
+/// Register the path workloads and emit the selected timing or resource report.
 fn main() {
     let mut atlas = Atlas::from_args("hyperpath");
     // Recording dispatch labels allocates, so it runs only when asked for.
@@ -622,17 +736,22 @@ fn main() {
     atlas.finish();
 }
 
+/// Inspect both sides of every ring edge and connector, including a lone unlinked ring.
+fn pocket_link_shape(graph: &hyperpath::RectangularPocketLinkGraph) -> Option<Shape> {
+    paths_shape(
+        graph.ring_segments.len() + graph.links.len(),
+        graph
+            .ring_segments
+            .iter()
+            .map(|s| &s.segment)
+            .chain(graph.links.iter().map(|l| &l.segment))
+            .flat_map(segment_coordinates),
+    )
+}
+
+/// Measure rectangular material operations, additive centerlines and pocket schedules.
 fn cam(atlas: &mut Atlas) {
-    let steps = powers_of_two(0, 4)
-        .into_iter()
-        .map(f64::log2)
-        .chain((5..=14).map(f64::from))
-        .collect::<Vec<_>>();
-    let steps = {
-        let mut s = steps;
-        s.dedup();
-        s
-    };
+    let steps: Vec<_> = (0..=14).map(f64::from).collect();
     let max = usize::MAX;
 
     atlas.operation(
@@ -653,8 +772,14 @@ fn cam(atlas: &mut Atlas) {
                     r.as_ref().ok().and_then(|r| {
                         paths_shape(
                             r.rings.len(),
-                            r.rings.last().into_iter().flat_map(|ring| {
-                                [&ring.inset, &ring.min.x, &ring.max.x, &ring.max.y]
+                            r.rings.iter().flat_map(|ring| {
+                                [
+                                    &ring.inset,
+                                    &ring.min.x,
+                                    &ring.min.y,
+                                    &ring.max.x,
+                                    &ring.max.y,
+                                ]
                             }),
                         )
                     })
@@ -683,17 +808,7 @@ fn cam(atlas: &mut Atlas) {
                     max,
                     STRICT,
                 );
-                Shaped::new(graph, |g| {
-                    g.as_ref().ok().and_then(|g| {
-                        paths_shape(
-                            g.ring_segments.len() + g.links.len(),
-                            g.links
-                                .last()
-                                .into_iter()
-                                .flat_map(|l| segment_coordinates(&l.segment)),
-                        )
-                    })
-                })
+                Shaped::new(graph, |g| g.as_ref().ok().and_then(pocket_link_shape))
             },
         );
     }
@@ -722,7 +837,7 @@ fn cam(atlas: &mut Atlas) {
                     r.as_ref().ok().and_then(|r| {
                         paths_shape(
                             r.beads.len(),
-                            r.beads.last().into_iter().map(|b| &b.pitch_position),
+                            r.beads.iter().flat_map(|b| segment_coordinates(&b.segment)),
                         )
                     })
                 })
@@ -754,10 +869,10 @@ fn cam(atlas: &mut Atlas) {
                     g.as_ref().ok().and_then(|g| {
                         paths_shape(
                             g.deposition_segments.len() + g.links.len(),
-                            g.links
-                                .last()
-                                .into_iter()
-                                .flat_map(|l| segment_coordinates(&l.connector)),
+                            g.deposition_segments
+                                .iter()
+                                .chain(g.links.iter().map(|l| &l.connector))
+                                .flat_map(segment_coordinates),
                         )
                     })
                 })
@@ -795,7 +910,9 @@ fn cam(atlas: &mut Atlas) {
                     g.as_ref().ok().and_then(|g| {
                         paths_shape(
                             g.remaining.len(),
-                            g.remaining.iter().flat_map(|r| [&r.min().x, &r.max().y]),
+                            g.remaining
+                                .iter()
+                                .flat_map(|r| [&r.min().x, &r.min().y, &r.max().x, &r.max().y]),
                         )
                     })
                 })
@@ -837,19 +954,42 @@ fn cam(atlas: &mut Atlas) {
                 |b, rng| bits_rects(kind, b as u32, rng),
                 |(a, b)| {
                     if name == "region intersection" {
-                        intersect_rectangular_regions(a.clone(), b.clone(), STRICT)
-                            .map(|r| usize::from(r.intersection.is_some()))
+                        certified(
+                            intersect_rectangular_regions(a.clone(), b.clone(), STRICT),
+                            |r| r.intersection.is_some(),
+                        )
+                        .map(|_| ())
                     } else {
-                        subtract_rectangular_region(a.clone(), b.clone(), STRICT)
-                            .map(|r| r.remainder.len())
+                        certified(
+                            subtract_rectangular_region(a.clone(), b.clone(), STRICT),
+                            |r| r.remainder.len() == 3,
+                        )
+                        .map(|_| ())
                     }
-                    .map_err(|e| format!("{e:?}"))
                 },
             );
         }
     }
 }
 
+/// Convert the sampled coordinate pair to the atlas emitter's representation.
+fn emitted_offset(
+    sample: Result<hyperpath::BezierOffsetSampleCandidate, hyperpath::BezierOffsetError>,
+) -> Checked<(f64, f64)> {
+    let point = sample
+        .map_err(|error| format!("{error:?}"))?
+        .offset_point
+        .ok_or("missing normalized offset witness")?;
+    let finite = |coordinate: &Real| {
+        coordinate
+            .to_f64_lossy()
+            .filter(|value| value.is_finite())
+            .ok_or("offset coordinate outside the finite emitter range")
+    };
+    Ok((finite(&point.x)?, finite(&point.y)?))
+}
+
+/// Measure local line and arc candidates and finite projections of normalized Bézier offset witnesses.
 fn offsets(atlas: &mut Atlas) {
     let exponents = powers_of_two(0, 12);
     atlas.operation(
@@ -980,10 +1120,10 @@ fn offsets(atlas: &mut Atlas) {
             },
             |arc| match arc {
                 AnyArc::Cardinal(cardinal) => {
-                    offset_cardinal_arc(cardinal, int(1), OffsetSide::Left, STRICT).is_ok()
+                    offset_cardinal_arc(cardinal, int(1), OffsetSide::Right, STRICT).is_ok()
                 }
                 AnyArc::Explicit(explicit) => {
-                    offset_explicit_arc(explicit, int(1), OffsetSide::Left, STRICT).is_ok()
+                    offset_explicit_arc(explicit, int(1), OffsetSide::Right, STRICT).is_ok()
                 }
             },
         );
@@ -993,7 +1133,7 @@ fn offsets(atlas: &mut Atlas) {
         "offset",
         "arc inward offset near collapse",
         "collapse exponent k (offset = radius - 2^-k)",
-        "Inward offset of a radius-5 arc that leaves a 2^-k radius: distance to the degenerate (collapsed) offset.",
+        "Inward offset of a radius-5 or radius-sqrt(2) arc that leaves a 2^-k radius: distance to the degenerate (collapsed) offset.",
     );
     for kind in ["cardinal arc", "explicit 3-4-5 arc", "irrational radius"] {
         atlas.sweep(
@@ -1041,12 +1181,12 @@ fn offsets(atlas: &mut Atlas) {
             },
             |(arc, distance)| match arc {
                 AnyArc::Cardinal(cardinal) => {
-                    offset_cardinal_arc(cardinal, distance.clone(), OffsetSide::Right, STRICT)
+                    offset_cardinal_arc(cardinal, distance.clone(), OffsetSide::Left, STRICT)
                         .map(|_| ())
                         .map_err(|e| format!("{e:?}"))
                 }
                 AnyArc::Explicit(explicit) => {
-                    offset_explicit_arc(explicit, distance.clone(), OffsetSide::Right, STRICT)
+                    offset_explicit_arc(explicit, distance.clone(), OffsetSide::Left, STRICT)
                         .map(|_| ())
                         .map_err(|e| format!("{e:?}"))
                 }
@@ -1077,7 +1217,7 @@ fn offsets(atlas: &mut Atlas) {
             |controls| {
                 let t = BezierParameter::new(1, 3).expect("t in [0, 1]");
                 let c = controls;
-                match degree {
+                let sample = match degree {
                     2 => offset_quadratic_bezier_sample(
                         &QuadraticBezier::new(c[0].clone(), c[1].clone(), c[2].clone()),
                         t,
@@ -1099,9 +1239,8 @@ fn offsets(atlas: &mut Atlas) {
                         OffsetSide::Left,
                         STRICT,
                     ),
-                }
-                .ok()
-                .and_then(|o| Some((o.point.x.to_f64_lossy()?, o.point.y.to_f64_lossy()?)))
+                };
+                emitted_offset(sample)
             },
         );
     }
@@ -1109,8 +1248,8 @@ fn offsets(atlas: &mut Atlas) {
     atlas.operation(
         "offset",
         "Bézier offset samples along a curve",
-        "sample count",
-        "Offset points at n evenly spaced parameters along one curve, each approximated to f64.",
+        "parameter intervals",
+        "Emit n+1 offset points at the endpoints of n equal parameter intervals as pairs of finite f64 coordinates.",
     );
     for kind in ["quadratic", "cubic"] {
         atlas.sweep(
@@ -1129,7 +1268,7 @@ fn offsets(atlas: &mut Atlas) {
                 (0..=*n)
                     .map(|i| {
                         let t = BezierParameter::new(i as i64, *n).expect("t in [0, 1]");
-                        match curve {
+                        let sample = match curve {
                             Curve::Quadratic(q) => offset_quadratic_bezier_sample(
                                 q,
                                 t,
@@ -1140,9 +1279,8 @@ fn offsets(atlas: &mut Atlas) {
                             Curve::Cubic(c) => {
                                 offset_cubic_bezier_sample(c, t, int(1), OffsetSide::Left, STRICT)
                             }
-                        }
-                        .ok()
-                        .and_then(|o| o.point.x.to_f64_lossy())
+                        };
+                        emitted_offset(sample)
                     })
                     .collect::<Vec<_>>()
             },
@@ -1150,6 +1288,7 @@ fn offsets(atlas: &mut Atlas) {
     }
 }
 
+/// Measure pair classification, splitting and graph construction for the selected carrier families.
 fn arrangements(atlas: &mut Atlas) {
     let counts = powers_of_two(1, 9);
     atlas.operation(
@@ -1195,9 +1334,7 @@ fn arrangements(atlas: &mut Atlas) {
                     r.as_ref().ok().and_then(|r| {
                         paths_shape(
                             r.fragments.len() + r.cell_graph.faces.len(),
-                            r.fragments
-                                .iter()
-                                .flat_map(|f| [&f.arc.start().x, &f.arc.start().y]),
+                            r.fragments.iter().flat_map(|f| arc_coordinates(&f.arc)),
                         )
                     })
                 })
@@ -1243,7 +1380,12 @@ fn arrangements(atlas: &mut Atlas) {
                                 r.line_fragments.len() + r.arc_fragments.len(),
                                 r.arc_fragments
                                     .iter()
-                                    .flat_map(|f| [&f.arc.start().x, &f.arc.start().y]),
+                                    .flat_map(|f| arc_coordinates(&f.arc))
+                                    .chain(
+                                        r.line_fragments
+                                            .iter()
+                                            .flat_map(|f| segment_coordinates(&f.segment)),
+                                    ),
                             )
                         })
                     },
@@ -1292,6 +1434,7 @@ fn arrangements(atlas: &mut Atlas) {
     );
 }
 
+/// Measure feed and continuity checks, axis limits, skew certificates and meander construction.
 fn routing(atlas: &mut Atlas) {
     let lengths = powers_of_two(0, 12);
     atlas.operation(
@@ -1469,7 +1612,10 @@ fn routing(atlas: &mut Atlas) {
             )
         },
         |(projections, limits)| {
-            plan_axis_projected_motion_limits(projections, limits, STRICT).is_ok()
+            certified(
+                plan_axis_projected_motion_limits(projections, limits, STRICT),
+                |p| p.all_satisfied(),
+            )
         },
     );
 
@@ -1490,7 +1636,15 @@ fn routing(atlas: &mut Atlas) {
                     .map(TangentSpan::from_line_segment)
                     .collect::<Vec<_>>()
             },
-            |spans| classify_tangent_chain(spans, STRICT).joins.len(),
+            |spans| {
+                let joins = classify_tangent_chain(spans, STRICT).joins;
+                let expected = if kind == "collinear" {
+                    hyperpath::TangentJoinClass::G1Continuous
+                } else {
+                    hyperpath::TangentJoinClass::Corner
+                };
+                joins.len() == spans.len() - 1 && joins.iter().all(|join| join.class == expected)
+            },
         );
     }
 
@@ -1524,7 +1678,7 @@ fn routing(atlas: &mut Atlas) {
     for kind in ["dyadic", "rational", "irrational"] {
         atlas.sweep(
             kind,
-            &exponents_for_join(),
+            &powers_of_two(0, 12),
             |k, _| {
                 let tilt = match kind {
                     "dyadic" => half_pow(k as u32),
@@ -1534,9 +1688,8 @@ fn routing(atlas: &mut Atlas) {
                 (p(1, 0), pt(int(1), tilt))
             },
             |(first, second)| {
-                classify_tangent_join(&p(1, 0), first, &p(1, 0), second, STRICT)
-                    .alignment
-                    .is_some()
+                classify_tangent_join(&p(1, 0), first, &p(1, 0), second, STRICT).class
+                    == hyperpath::TangentJoinClass::Corner
             },
         );
     }
@@ -1570,7 +1723,7 @@ fn routing(atlas: &mut Atlas) {
         "routing",
         "length-tuning meander",
         "bump count",
-        "Build an exact length-tuning meander on a 2^16 trace adding length 2^12.",
+        "Build a meander on a 2^16 trace. Uniform and alternating bumps add 2^12 units. Nonuniform bumps add twice the sum of their sampled amplitudes.",
     );
     for kind in ["uniform", "alternating", "nonuniform"] {
         atlas.sweep(
@@ -1610,10 +1763,37 @@ fn routing(atlas: &mut Atlas) {
     }
 }
 
-fn exponents_for_join() -> Vec<f64> {
-    powers_of_two(0, 12)
+/// Check that the global rule reached each trace and yielded a verdict on every pair.
+fn checked_rule_pairs(
+    report: hyperpath::SpecctraRouteRuleTraceClearanceAudit,
+    count: usize,
+) -> Checked<hyperpath::SpecctraRouteRuleTraceClearanceAudit> {
+    if report.item_audits.len() != count
+        || report.pairs.len() != count * count.saturating_sub(1) / 2
+    {
+        return Err("incomplete rule audit".into());
+    }
+    if let Some(item) = report
+        .item_audits
+        .iter()
+        .find(|item| item.width_status != hyperpath::SpecctraRouteRuleWidthStatus::Certified)
+    {
+        return Err(format!("width rule: {:?}", item.width_status));
+    }
+    if let Some(pair) = report
+        .pairs
+        .iter()
+        .find(|pair| pair.clearance_report.as_ref().is_none_or(undecided))
+    {
+        return Err(format!(
+            "pair ({}, {}): {:?}",
+            pair.first_index, pair.second_index, pair.status
+        ));
+    }
+    Ok(report)
 }
 
+/// Measure PCB clearance decisions and fixed-grid route parsing, lifting and rule audits.
 fn traces(atlas: &mut Atlas) {
     let exponents = powers_of_two(0, 12);
     atlas.operation(
@@ -1627,7 +1807,10 @@ fn traces(atlas: &mut Atlas) {
             kind,
             &exponents,
             |k, _| trace_pair(kind, k as u32),
-            |(a, b)| check_trace_clearance(a, b, &int(1), STRICT).is_certified_clear(),
+            |(a, b)| {
+                check_trace_clearance(a, b, &int(1), STRICT).status
+                    == ClearanceStatus::CertifiedClear
+            },
         );
     }
 
@@ -1643,46 +1826,11 @@ fn traces(atlas: &mut Atlas) {
             &exponents,
             |k, _| {
                 let t = trace(1, p(0, 0), p(FRAME, 0), int(2));
-                // Pad edge at y = 1 + 1 + 2^-k above the trace edge y = 1.
+                // Land bottom at y = 2 + 2^-k, trace top at y = 1.
                 let y = int(4) + half_pow(k as u32);
                 (t, y)
             },
-            |(t, y)| {
-                let centre = pt(int(FRAME / 2), y.clone());
-                let report = match kind {
-                    "circular pad" => {
-                        let pad =
-                            PcbCircularPad::new(NetId(2), TraceLayer(0), centre, int(4), STRICT)
-                                .ok()?;
-                        check_trace_pad_clearance(t, &pad, &int(1), STRICT)
-                    }
-                    "via land" => {
-                        let via = PcbViaStack::new(
-                            NetId(2),
-                            TraceLayer(0),
-                            TraceLayer(3),
-                            centre,
-                            int(4),
-                            STRICT,
-                        )
-                        .ok()?;
-                        check_trace_via_clearance(t, &via, &int(1), STRICT)
-                    }
-                    _ => {
-                        let pad = PcbRectPad::new(
-                            NetId(2),
-                            TraceLayer(0),
-                            centre,
-                            int(8),
-                            int(4),
-                            STRICT,
-                        )
-                        .ok()?;
-                        check_trace_rect_pad_clearance(t, &pad, &int(1), STRICT)
-                    }
-                };
-                Some(report.is_certified_clear())
-            },
+            |(t, y)| pad_clearance(kind, t, y),
         );
     }
 
@@ -1727,9 +1875,17 @@ fn traces(atlas: &mut Atlas) {
             kind,
             &records,
             |n, rng| {
-                serialize_specctra_grid_route_records(&specctra_records(kind, n as usize, rng))
+                let r = specctra_records(kind, n as usize, rng);
+                (
+                    serialize_specctra_grid_route_records(&r),
+                    [r.traces.len(), r.vias.len(), r.arcs.len()],
+                )
             },
-            |text| parse_specctra_grid_route_records(text).map(|r| r.traces.len()),
+            |(text, counts)| {
+                certified(parse_specctra_grid_route_records(text), |r| {
+                    [r.traces.len(), r.vias.len(), r.arcs.len()] == *counts
+                })
+            },
         );
     }
 
@@ -1744,15 +1900,24 @@ fn traces(atlas: &mut Atlas) {
             kind,
             &records,
             |n, rng| {
-                serialize_specctra_grid_route_records(&specctra_records(kind, n as usize, rng))
+                let r = specctra_records(kind, n as usize, rng);
+                (
+                    serialize_specctra_grid_route_records(&r),
+                    [r.traces.len(), r.vias.len(), r.arcs.len()],
+                )
             },
-            |text| {
-                Shaped::new(import_specctra_text_route(text, STRICT), |r| {
-                    r.as_ref().ok().map(|r| Shape {
-                        nodes: (r.traces().len() + r.vias().len() + r.arcs().len()) as u64,
-                        ..Shape::default()
-                    })
-                })
+            |(text, counts)| {
+                Shaped::new(
+                    certified(import_specctra_text_route(text, STRICT), |r| {
+                        [r.traces().len(), r.vias().len(), r.arcs().len()] == *counts
+                    }),
+                    |r| {
+                        r.as_ref().ok().map(|r| Shape {
+                            nodes: (r.traces().len() + r.vias().len() + r.arcs().len()) as u64,
+                            ..Shape::default()
+                        })
+                    },
+                )
             },
         );
     }
@@ -1782,7 +1947,9 @@ fn traces(atlas: &mut Atlas) {
         },
         |(traces, rules)| {
             Shaped::new(
-                audit_specctra_trace_rule_clearances(traces, rules, STRICT),
+                audit_specctra_trace_rule_clearances(traces, rules, STRICT)
+                    .map_err(|error| format!("{error:?}"))
+                    .and_then(|report| checked_rule_pairs(report, traces.len())),
                 |r| {
                     r.as_ref().ok().map(|r| Shape {
                         nodes: r.pairs.len() as u64,
@@ -1792,4 +1959,116 @@ fn traces(atlas: &mut Atlas) {
             )
         },
     );
+}
+
+#[cfg(test)]
+/// Independent fixture and outcome checks for the measured callbacks.
+mod tests {
+    use super::*;
+    use perf_atlas::Outcome;
+
+    /// Every pair of distinct pencil circles meets at the same two endpoints.
+    #[test]
+    fn pencil_has_two_fixed_events_per_pair() {
+        let arcs = arcs_of("common chord pencil", 5, &mut Rng::new(1));
+        for arc in &arcs {
+            assert_eq!(arc.start(), &p(-3, 0));
+            assert_eq!(arc.end(), &p(3, 0));
+        }
+        let report = arrange_explicit_arcs(&arcs, STRICT).unwrap();
+        assert_eq!(report.events.len(), 10);
+        for event in report.events {
+            assert_eq!(event.points.len(), 2);
+            assert!(event.points.contains(&p(-3, 0)));
+            assert!(event.points.contains(&p(3, 0)));
+        }
+        assert_eq!(report.fragments.len(), 5);
+    }
+
+    /// A completed clearance query can prove a violation or an inapplicable pair.
+    #[test]
+    fn pad_workload_requires_clearance() {
+        let t = trace(1, p(0, 0), p(FRAME, 0), int(2));
+        let same_net = trace(2, p(0, 0), p(FRAME, 0), int(2));
+        for kind in ["circular pad", "via land", "rectangular pad"] {
+            assert!(pad_clearance(kind, &t, &(int(4) + half_pow(1024))).succeeded());
+            assert!(pad_clearance(kind, &t, &int(4)).succeeded());
+            assert!(!pad_clearance(kind, &t, &(int(4) - half_pow(1024))).succeeded());
+            assert!(!pad_clearance(kind, &t, &int(3)).succeeded());
+            assert!(!pad_clearance(kind, &same_net, &int(4)).succeeded());
+        }
+    }
+
+    /// Different-layer pairs are inapplicable and same-layer diagonal gaps can be undecided.
+    #[test]
+    fn specctra_audit_inspects_every_pair() {
+        let rule = specctra_grid_route_rule_record(SpecctraGridRouteRuleRecord {
+            net: None,
+            layer: None,
+            clearance: 6,
+            width: 8,
+            grid_denominator: 10,
+        })
+        .unwrap();
+        let run = |layer| {
+            let traces: Vec<_> = [(0, 0), (1, layer)]
+                .into_iter()
+                .map(|(i, layer)| {
+                    specctra_grid_trace_record(SpecctraGridTraceRecord {
+                        net: NetId(i),
+                        layer: TraceLayer(layer),
+                        start_x: 0,
+                        start_y: i64::from(i) * 20,
+                        end_x: 100,
+                        end_y: 100 + i64::from(i) * 20,
+                        width: 8,
+                        grid_denominator: 10,
+                    })
+                    .unwrap()
+                })
+                .collect();
+            let audit =
+                audit_specctra_trace_rule_clearances(&traces, std::slice::from_ref(&rule), STRICT)
+                    .unwrap();
+            checked_rule_pairs(audit, 2)
+        };
+        assert!(run(1).is_ok());
+        assert_eq!(run(0).unwrap_err(), "pair (0, 1): Unknown");
+    }
+
+    /// A pocket with one ring has four edges even though it has no links.
+    #[test]
+    fn unlinked_ring_retains_coordinate_width() {
+        let dx = (int(1) / half_pow(160)).unwrap();
+        let pocket =
+            RectangularPocket::new(pt(dx.clone(), int(0)), pt(dx + int(6), int(6)), STRICT)
+                .unwrap();
+        let graph = rectangular_pocket_link_graph(pocket, int(1), int(5), 10, STRICT).unwrap();
+        assert!(graph.links.is_empty());
+        let shape = pocket_link_shape(&graph).unwrap();
+        assert_eq!(shape.nodes, 4);
+        assert!(shape.bits >= 161);
+    }
+
+    /// A horizontal source at y=0 emits y=1 for its unit left offset.
+    #[test]
+    fn projection_emits_the_offset_witness() {
+        let source = QuadraticBezier::new(p(0, 0), p(3, 0), p(6, 0));
+        let sample = || {
+            offset_quadratic_bezier_sample(
+                &source,
+                BezierParameter::new(1, 3).unwrap(),
+                int(1),
+                OffsetSide::Left,
+                STRICT,
+            )
+        };
+        assert_eq!(emitted_offset(sample()).unwrap(), (2.0, 1.0));
+        let mut missing = sample().unwrap();
+        missing.offset_point = None;
+        assert!(!emitted_offset(Ok(missing)).succeeded());
+        let mut oversized = sample().unwrap();
+        oversized.offset_point.as_mut().unwrap().y = (int(1) / half_pow(2048)).unwrap();
+        assert!(!emitted_offset(Ok(oversized)).succeeded());
+    }
 }

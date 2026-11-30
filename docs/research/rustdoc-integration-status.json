@@ -491,15 +491,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "01c1ae1c23891509a7b836ad991ff6ced735dbbc9cab4bc8d11b3a5dc17998e6",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "29d818cedb3862c745ac67fc7625a19bea490053685616f079b850b746a4fbed",
-      "generated_scope": "Reviewed disabled geometry dependency defaults, separate native/WASI test dependencies and packaged certified schedule example. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
+      "review_base_revision": "1dcc7d1d2",
+      "reviewed_sha256": "0a61bdd18c35f7a0f831ca69f17fa5f13d485256af2c9f2be90bb6903258b712",
+      "generated_scope": "Reviewed disabled geometry dependency defaults, separate native/WASI test dependencies and packaged certified schedule example. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Reviewed the explicit atlas example test target and exercised its five regressions through the normal package test command."
     },
     {
       "path": "crates/hyperpath/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "e6105c84c8ff134c7c79ce702f72708aceea136882f06464838b2a585622d2cd"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "e6105c84c8ff134c7c79ce702f72708aceea136882f06464838b2a585622d2cd",
+      "review_base_revision": "1dcc7d1d2",
+      "reviewed_sha256": "8a3c7cd2b0d9fbe07894c0c9389b938be4592d96e19a980b140c581b6e2ba720",
+      "generated_scope": "Reviewed every fixture, callback, coordinate reader, sweep, grid and fuzz registration. Private Rustdoc emitted 62 documented items with dispatch tracing and 58 without. Five native harness regressions exercise exact arc incidence, normalized emission, pad and rule decisions, and single-ring resource measurements. See rustdoc-audit.md for the measured subset and limits."
     },
     {
       "path": "crates/hyperphysics/Cargo.toml",

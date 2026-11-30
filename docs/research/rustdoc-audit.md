@@ -33621,6 +33621,61 @@ integration-register checks, a WebAssembly library check and compilation of
 the eight Hypermesh fuzz binaries passed. Native fixtures supplied the runtime
 evidence. Repository-wide coverage and runtime fuzz qualification remain open.
 
+## Hyperpath offset candidates and performance atlas (30 November 2026)
+
+Reviewed the complete offset module and atlas example, including both arc
+constructors, the common sample normalization path, fixture mathematics,
+workload completion decisions, geometry measurements and trace counters.
+Rechecked the package manifest and the affected benchmark and property cases.
+The integration register now has 105 current-file reviews among the 115 files
+from the main merge. The large path primitive test and benchmark files have
+only targeted review in this batch.
+
+At base `1dcc7d1d2`, a unit left offset at the east pole of a CCW circle
+moved the start from x=7 to x=8. The line and Bézier with the same upward
+tangent moved it to x=6. The regression checks both traversals, both sides,
+both arc carriers and both policies against Cartesian endpoint expectations.
+Existing generated outward-radius checks retain their radius, center and
+endpoint expectations. The committed property seed reproduces the unit-radius,
+unit-distance boundary. Inward collapse and nonzero-distance stationary
+tangents now require a decided nonpositive magnitude. An undecided sign
+produces a typed predicate failure under either policy. A certified
+zero-distance Bézier offset at a stationary sample retains the source point.
+
+The advertised common-chord family had nested circles. The replacement
+uses rational centers and radii satisfying `r² - h² = 9`; five arcs produce
+ten pair events, each containing both independently specified endpoints.
+The earlier workload has its own series. Two additional red controls
+demonstrated that the emitter used a source coordinate and the pad callback
+counted a spacing violation as success. The five atlas tests exercise exact
+pencil incidence, both finite emitted coordinates, missing offset witnesses,
+gap perturbations of 2^-1024, unknown Specctra pair decisions, and coordinate
+width on a pocket ring with no connectors.
+
+Private Rustdoc JSON in both configurations had attached documentation on
+all 54 authored offset declarations and fields. The 25 automatically derived
+trait members have no individually attached documentation. The atlas had
+62/62 documented declarations with dispatch tracing and 58/58 without.
+Source review and native execution covered its five test functions as well.
+The full Hyperpath all-feature test command passed 464 tests. With package
+features disabled, 443 path primitive tests and five atlas tests passed.
+
+In native quick resource runs, all 39 pad-clearance points, 39 inward-radius
+points, 39 rectangle-subtraction points and 52 tangent-chain points completed.
+All 44 single-sample Bézier points completed. Two multi-sample points reached
+the quick ceiling. The pocket link workload retained two degenerate-ring
+errors. Seven Specctra points identified an undecided pair and another reached
+the ceiling. These reports preserve the limits of the respective predicates.
+The public candidate carriers still lack per-step policy receipts for inherited
+geometry and distance admission. The local normal and radius checks do not
+establish global contour offset or arrangement closure.
+
+Warning-denied private HTML and all-target Hyperpath Clippy passed. The
+WASI example, 22 native fuzz binaries and all-feature HyperDRC and
+Hypercircuit consumer libraries compiled. The WASI and fuzz checks were
+compile-only. The integration register passed its ten tests. Validation
+used a disposable target directory under the owner's full-check waiver.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

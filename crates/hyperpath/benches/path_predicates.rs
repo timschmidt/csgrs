@@ -1308,7 +1308,7 @@ fn path_predicates(c: &mut Criterion) {
             offset_explicit_arc(
                 &explicit_arc,
                 r(5),
-                OffsetSide::Left,
+                OffsetSide::Right,
                 PredicatePolicy::STRICT,
             )
         })
@@ -2383,7 +2383,7 @@ fn path_predicates(c: &mut Criterion) {
         b.iter(|| (arc.start_tangent(), arc.end_tangent()))
     });
     c.bench_function("cardinal_arc_offset_exact", |b| {
-        b.iter(|| offset_cardinal_arc(&arc, r(10), OffsetSide::Left, PredicatePolicy::STRICT))
+        b.iter(|| offset_cardinal_arc(&arc, r(10), OffsetSide::Right, PredicatePolicy::STRICT))
     });
 }
 

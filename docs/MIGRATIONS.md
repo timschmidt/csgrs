@@ -1,5 +1,22 @@
 # Migrations
 
+## Hyperpath directed offsets and atlas inputs (2026-11-30)
+
+Recompute circular offsets made with `offset_cardinal_arc` or
+`offset_explicit_arc`. Left and right now follow traversal in Cartesian
+coordinates for lines, Béziers and both arc carriers. On a counter-clockwise
+arc, left decreases the radius. On a clockwise arc, right decreases it.
+Swap the side argument in callers that require their previous radius choice.
+
+An undecided inward radius or squared Bézier speed now returns
+`PredicateUnresolved`. A certified zero-distance Bézier sample retains its
+source point even at a stationary parameter. For positive distances inspect
+`offset_point` for the normalized witness.
+
+Regenerate Hyperpath atlas baselines for Bézier emission, common-chord arcs,
+geometry sizes and clearance certification. The previous common-chord fixture
+remains available as `nested displaced half-arcs`.
+
 ## Hypermesh convexity on shared vertex arrays (2026-11-30)
 
 Recompute convexity results for meshes whose position table contains unused
