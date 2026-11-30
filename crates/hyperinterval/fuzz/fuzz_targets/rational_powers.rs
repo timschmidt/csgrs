@@ -1,3 +1,6 @@
+//! Compare attained signed-power bounds against GMP, then replay and reuse the image.
+//! Ordinary exponents have magnitude at most 32. A directed large-even case
+//! checks zero, unit and exhaustion using endpoint magnitude alone.
 #![no_main]
 use hyperinterval::{IntervalError, RationalInterval as I};
 use hyperreal::{Problem, Rational as R};

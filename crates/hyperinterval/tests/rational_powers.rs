@@ -1,3 +1,4 @@
+//! Exact attained bounds, domain errors and eager scalar limits for signed integer powers.
 #![cfg(feature = "rational")]
 use hyperinterval::{IntervalError, RationalInterval as I};
 use hyperreal::{Problem, Rational as R};
@@ -6,10 +7,12 @@ use hyperreal::{Problem, Rational as R};
 #[path = "support/rational_oracle.rs"]
 mod rational_oracle;
 
+/// Construct a closed interval from two numerators on a common nonzero denominator.
 fn interval(a: i64, b: i64, d: u64) -> I {
     I::new(R::fraction(a, d).unwrap(), R::fraction(b, d).unwrap()).unwrap()
 }
 
+/// Check empty, units, parity and exclusion of zero for negative powers, including i64 extremes.
 #[test]
 fn signed_powers_preserve_domain_parity_and_empty() {
     for exponent in [i64::MIN, -7, -2, -1, 0, 1, 2, 7, i64::MAX] {
@@ -71,6 +74,7 @@ fn signed_powers_preserve_domain_parity_and_empty() {
     );
 }
 
+/// Require the original scalar cause after either endpoint fails and reuse the source.
 #[test]
 fn scalar_exhaustion_keeps_its_typed_cause_and_retry() {
     use core::error::Error;
@@ -101,12 +105,17 @@ fn scalar_exhaustion_keeps_its_typed_cause_and_retry() {
     assert_eq!(mixed.checked_pow(3).unwrap(), interval(1, 8, 1));
 }
 
+/// Distinguish an irrelevant fractional endpoint from one required by an odd power.
 #[test]
 fn even_zero_crossing_powers_do_not_materialize_unused_endpoints() {
     for x in [
         I::new(R::fraction(-1, 3).unwrap(), R::one()).unwrap(),
         I::new((-1).into(), R::fraction(1, 3).unwrap()).unwrap(),
     ] {
+        assert_eq!(
+            x.checked_pow(i64::MAX),
+            Err(IntervalError::Scalar(Problem::Exhausted))
+        );
         assert_eq!(x.checked_pow(i64::MAX - 1).unwrap(), interval(0, 1, 1));
     }
     for x in [
@@ -120,6 +129,7 @@ fn even_zero_crossing_powers_do_not_materialize_unused_endpoints() {
     }
 }
 
+/// Compare endpoints with independent GMP powers on small grids and wide mixed denominators.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn signed_images_match_independent_gmp_powers() {
@@ -187,6 +197,7 @@ fn signed_images_match_independent_gmp_powers() {
     }
 }
 
+/// Materialize both signs of the last admitted power of two and a large modest-exponent result.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn native_growth_boundary_is_checked_against_completed_exact_output() {
@@ -212,6 +223,7 @@ fn native_growth_boundary_is_checked_against_completed_exact_output() {
     );
 }
 
+/// Check exact composition through a deterministic wire round trip.
 #[cfg(feature = "serde")]
 #[test]
 fn generated_powers_replay_and_feed_further_exact_operations() {
@@ -221,7 +233,17 @@ fn generated_powers_replay_and_feed_further_exact_operations() {
         let restored: I = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(restored, generated);
         assert_eq!(serde_json::to_vec(&restored).unwrap(), bytes);
-        assert_eq!(restored.checked_pow(-3), generated.checked_pow(-3));
+        let expected = if x.is_empty() {
+            I::empty()
+        } else {
+            I::new(
+                R::fraction(3_i64.pow(18), 4_u64.pow(18)).unwrap(),
+                R::fraction(5_i64.pow(18), 4_u64.pow(18)).unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(generated.checked_pow(-3).unwrap(), expected);
+        assert_eq!(restored.checked_pow(-3).unwrap(), expected);
         assert_eq!(restored.square(), generated.square());
         if !x.is_empty() {
             assert_eq!(
@@ -236,6 +258,7 @@ fn generated_powers_replay_and_feed_further_exact_operations() {
     }
 }
 
+/// Project a rational image onto successively finer dyadic grids and square each enclosure.
 #[cfg(feature = "dyadic")]
 #[test]
 fn powered_rationals_convert_outward_and_continue_on_dyadic_grids() {

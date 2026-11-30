@@ -1,14 +1,18 @@
+//! Closed real sets with exact rational bounds. Unary images preserve dependence on one member.
 use crate::bounds::Bounds;
 use crate::{IntervalError, SignSet};
 use hyperreal::Rational;
 
 /// An exact closed real interval with rational endpoints, or the empty set.
 ///
-/// Arithmetic uses Hyperreal's arbitrary-precision rationals. It has no implicit
-/// work limit; callers requiring a bounded arithmetic stage should use the
-/// budgeted dyadic backend. There is no stored nominal value or scalar ordering.
+/// Ordinary interval arithmetic uses Hyperreal rationals without a cumulative
+/// work or memory budget. [Signed powers](Self::checked_pow) inherit the scalar
+/// growth guard. With the `dyadic` feature, `DyadicBudget::rational` also
+/// admits selected scalar operations and interval construction against a shared
+/// counter. The endpoints carry no nominal value or dependence between operands.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RationalInterval {
+    /// Included endpoints in ascending order. Absence represents the empty set.
     bounds: Option<Bounds<Rational>>,
 }
 
@@ -22,11 +26,14 @@ impl RationalInterval {
 
     /// Encloses an exact Hyperreal point using its certified rational bounds.
     ///
-    /// Exact rationals give singletons at every precision. For symbolic inputs,
+    /// Values stored as exact rationals give singletons at every precision. For symbolic inputs,
     /// `precision` is the binary exponent requested for the computable factor.
     /// Its exact rational scale also affects the width of the resulting interval.
-    /// Evaluation uses the source's cache and cancellation signal and has no
-    /// separate work budget. An unavailable enclosure returns a typed error.
+    /// A rational-class point succeeds even with its abort flag set. For other
+    /// defined values, the scalar checks the flag before and after approximation.
+    /// An observed abort yields [`IntervalError::EnclosureUnavailable`]. The
+    /// scalar supplies no total work or allocation limit. Extreme precision
+    /// requests can panic during scalar evaluation or require large allocations.
     #[cfg(feature = "hyperreal")]
     #[inline]
     pub fn from_real(value: &hyperreal::Real, precision: i32) -> Result<Self, IntervalError> {
@@ -59,13 +66,14 @@ impl RationalInterval {
         Ok(Self::ordered(nominal - uncertainty, nominal + uncertainty))
     }
 
-    // Every caller proves ordering from already ordered inputs.
+    /// Take ownership of endpoints whose order the caller has already established.
     pub(crate) fn ordered(lower: Rational, upper: Rational) -> Self {
         Self {
             bounds: Some(Bounds::ordered(lower, upper)),
         }
     }
 
+    /// Borrow both bounds for set predicates without copying the rational coefficients.
     fn view(&self) -> Option<Bounds<&Rational>> {
         self.bounds.as_ref().map(Bounds::as_refs)
     }
@@ -269,7 +277,15 @@ impl RationalInterval {
         }
     }
 
-    /// Exact image of pointwise squaring, retaining dependency at zero.
+    /// Exact image of squaring a single member, including zero when attained.
+    ///
+    /// ```
+    /// use hyperinterval::RationalInterval;
+    /// let interval = |a: i64, b: i64| RationalInterval::new(a.into(), b.into()).unwrap();
+    /// let x = interval(-2, 3);
+    /// assert_eq!(x.square(), interval(0, 9));
+    /// assert_eq!(x.mul(&x), interval(-6, 9)); // two independently chosen members
+    /// ```
     pub fn square(&self) -> Self {
         match self.bounds() {
             None => Self::empty(),
@@ -296,6 +312,7 @@ impl RationalInterval {
     ///
     /// Reuses Hyperreal's exact eager-power kernel and growth guard. Refusals
     /// retain the original `Problem` in `IntervalError::Scalar` and its source.
+    /// Scalar powering reduces an unreduced endpoint before estimating growth.
     /// Currently nontrivial exponents above magnitude 255 require an estimated
     /// combined numerator/denominator size of at most 65,536 bits. Smaller
     /// exponents bound amplification relative to the input; this is not a total
@@ -374,7 +391,8 @@ impl RationalInterval {
         Ok(self.mul(&other.reciprocal()?))
     }
 
-    /// Exact product for strictly positive inputs; nonpositive lower bounds fail.
+    /// Exact product on the positive half-line. Each nonempty operand must have
+    /// a positive lower bound, even when the other operand is empty.
     pub fn positive_product(&self, other: &Self) -> Result<Self, IntervalError> {
         self.require_positive()?;
         other.require_positive()?;
@@ -384,7 +402,8 @@ impl RationalInterval {
         })
     }
 
-    /// Exact quotient for strictly positive inputs; empty remains a valid set.
+    /// Exact quotient on the positive half-line. A nonpositive lower bound on
+    /// either nonempty operand fails before an empty quotient is returned.
     pub fn positive_quotient(&self, other: &Self) -> Result<Self, IntervalError> {
         self.require_positive()?;
         other.require_positive()?;
@@ -394,6 +413,7 @@ impl RationalInterval {
         })
     }
 
+    /// Accept empty or a strictly positive lower endpoint for the monotone product and quotient.
     fn require_positive(&self) -> Result<(), IntervalError> {
         if self.lower().is_some_and(|a| !a.is_positive()) {
             Err(IntervalError::NonPositiveLowerBound)
@@ -421,8 +441,10 @@ impl RationalInterval {
     }
 }
 
-// Preserve the sequence of signs, products and comparisons from Hypersolve's
-// current kernel. Consumer migration is gated by differential/dispatch evidence.
+/// Select the two attainable product extrema for independently chosen members.
+/// Ordered endpoints and their signs select two products directly unless both
+/// intervals straddle zero. That case compares two candidates for each bound.
+/// Hypersolve shares the sign, product and comparison order of this kernel.
 #[inline]
 fn product_hull(
     left_lower: &Rational,
@@ -473,6 +495,7 @@ fn product_hull(
 
 #[cfg(feature = "serde")]
 impl serde::Serialize for RationalInterval {
+    /// Write the optional pair of included rational endpoints in lower-to-upper order.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.bounds().serialize(serializer)
     }
@@ -480,6 +503,7 @@ impl serde::Serialize for RationalInterval {
 
 #[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for RationalInterval {
+    /// Recover empty or validate both decoded rational endpoints and reject reversed bounds.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         match Option::<(Rational, Rational)>::deserialize(deserializer)? {
             None => Ok(Self::empty()),

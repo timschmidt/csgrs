@@ -1,3 +1,4 @@
+//! Rational-class and symbolic enclosure ingress across precision, cache and abort states.
 #![cfg(feature = "hyperreal")]
 
 use hyperinterval::{IntervalError, RationalInterval};
@@ -7,22 +8,29 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// A flagged exact rational remains a usable point even at extreme requested precisions.
 #[test]
 fn rational_points_survive_every_precision_and_subsequent_set_arithmetic() {
     for n in [-7, 0, 7] {
         let x = Rational::fraction(n, 3).unwrap();
-        let source = Real::from(x.clone());
-        for precision in [i32::MIN, -127, 0, 4, i32::MAX] {
-            let enclosure = RationalInterval::from_real(&source, precision).unwrap();
-            assert_eq!(enclosure.bounds(), Some((&x, &x)));
-            assert_eq!(
-                enclosure.scale(&Rational::from(-3)),
-                RationalInterval::point(Rational::from(-n))
-            );
+        let mut source = Real::from(x.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        source.abort(stop.clone());
+        for stopped in [false, true] {
+            stop.store(stopped, Ordering::Relaxed);
+            for precision in [i32::MIN, -127, 0, 4, i32::MAX] {
+                let enclosure = RationalInterval::from_real(&source, precision).unwrap();
+                assert_eq!(enclosure.bounds(), Some((&x, &x)));
+                assert_eq!(
+                    enclosure.scale(&Rational::from(-3)),
+                    RationalInterval::point(Rational::from(-n))
+                );
+            }
         }
     }
 }
 
+/// Check symbolic abort, retry, exact sign and width of the rescaled square-root enclosure.
 #[test]
 fn scaled_symbolic_bounds_keep_their_sign_and_can_be_retried_after_abort() {
     for scale in [-1, 1] {
@@ -55,6 +63,7 @@ fn scaled_symbolic_bounds_keep_their_sign_and_can_be_retried_after_abort() {
     }
 }
 
+/// Compare the wrapper with one direct enclosure request, including its recorded dispatches.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn conversion_performs_one_checked_scalar_enclosure() {
@@ -86,6 +95,7 @@ mod mpfr_cache;
 #[path = "support/rational_oracle.rs"]
 mod rational_oracle;
 
+/// Use both directed MPFR bounds for pi and reverse their roles under negative rational scaling.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn scaled_pi_encloses_both_directed_mpfr_bounds() {

@@ -34425,6 +34425,70 @@ Clippy, warning-denied private HTML and JSON builds, the exact replay example
 and the probe checksums passed under the owner's focused-check waiver.
 The integration register remains at 112 of 115 whole files.
 
+## Hyperinterval order images and rational powers (30 November 2026)
+
+Reviewed the following files at `495018bd8` and with the changes below.
+P1, P3, P5, P6 and P19 apply to attained endpoints, typed failures and
+reuse of the resulting interval.
+
+| File | Whole-file review |
+| --- | --- |
+| `crates/hyperinterval/src/rational.rs` | Closed and empty sets, independent binary operands, dependent unary powers, strictly positive products and quotients, Real ingress and checked wire reconstruction. |
+| `crates/hyperinterval/src/dyadic_order.rs` | Sign and leading-bit comparison, virtual shifts and the extra reservation for aligned mantissas with equal leading exponents. |
+| `crates/hyperinterval/tests/order_images.rs` | All six instantiated interval families, the nine-point oracle, signed extremes, common-grid refusal, exact replay and the next sum. |
+| `crates/hyperinterval/tests/rational_powers.rs` | GMP grids, exponent extremes, eager growth boundary, mirrored crossing intervals, replay and dyadic conversion. |
+| `crates/hyperinterval/tests/rational.rs` | Positive-domain validation beside empty, owned bounds, independent corner products, frozen dispatch sequence and wire order. |
+| `crates/hyperinterval/tests/support/legacy_rational_product.rs` | All sign branches in the Hypersolve baseline used by the 450-row trace comparison. |
+| `crates/hyperinterval/tests/real_rational_enclosure.rs` | Scaled symbolic enclosures, rational singleton precedence, abort and retry, dispatch and directed MPFR pi bounds. |
+| `crates/hyperinterval/tests/float.rs` | Both generated modules, qualification, finite arithmetic, rational and dyadic bridges, wire validation, native rational/MPFR oracles and the isolated x86 mode checks. |
+| `crates/hyperinterval/fuzz/fuzz_targets/rational_powers.rs` | All five input words, signed fractions, bounded GMP powers, extreme even exponent, zero-domain refusal and replay. |
+| `crates/hyperinterval/conformance/order_cost.rs` | Six materialized three-operation chains, their expected bounds, warmups and timed drops. |
+| `crates/hyperinterval/conformance/rational_power_cost.rs` | Positive, negative and singleton chains, exact endpoints, layout, warmup and timed endpoint consumption. |
+| `crates/hyperinterval/conformance/wasi-tests.py` | Toolchain and feature selection, original test inventory, OS-specific probes, guest completion checks, native comparisons and fresh-child replay receipts. |
+
+The qualified WASI binary built from the base order-image source with only
+the IEEE and Serde features listed zero tests. Portable arithmetic, finite
+extremes and replay now use the carrier's qualification decision. The WASI
+runner requires the named IEEE cases to complete. Removing any one of the
+newly required cases from the observed guest results caused the inventory
+check to fail for that case. With the opt-in enabled, a focused WASI client
+passed all 10 order-image and nine strict-float tests. Without the opt-in,
+six order-image and nine strict-float cases passed with the selected
+features, including rejection of nonempty ingress and wire data. A separate
+client assertion confirmed the backend state in each build.
+
+For the replayed dyadic fixture the retained interval is [0,17/8] and
+adding its source gives [−17/8,21/8]. The replay tests now require the
+attained bounds for every family. Comparing widely separated dyadic grids
+can establish strict separation while forming a min or max image exhausts
+the common-grid size budget. Both outcomes are exercised on the same pair.
+
+On [−1/3,1] and its reflection the largest odd signed exponent requires
+both endpoints and exhausts the scalar growth guard. Its even neighbor
+completes as [0,1] on the same source after refusal. The square doctest
+checks [0,9] for a single member of [−2,3] and [−6,9] for two independently
+chosen members. The Real bridge tests now also set the abort flag on exact
+rational-class inputs at both precision extremes.
+
+Private Rustdoc emitted 66 documented declarations and authored trait
+members across the rational carrier, rational admission and dyadic order
+files. Five derived members had no directly attached prose. Checked the
+rendered public type, its private product kernel, the budgeted scalar view
+and the dyadic image limitation. Reconciled the elementary order and signed
+rational power sections of `INTERVAL_REFACTOR_PROGRESS.md` with both archive
+index entries and current source. The historical platform, coverage and
+timing measurements retain their original scope.
+
+Focused checks passed 65 native Hyperinterval tests, 17 doctests, four
+Hypersolve exact and dispatch tests, and 13 downstream Cartesian tests.
+Rust 1.88 passed 33 native float and order-image tests with the primitive
+and dyadic features. Both release probes produced 30 complete samples per
+case. The seeded signed-power fuzzer completed 12,000 AddressSanitizer runs
+with leak detection disabled. Workspace and fuzz-source formatting, strict
+focused Clippy, private Rustdoc and the scope scanner regressions passed.
+The full cross-GMP WASI runner and AArch64 execution were outside this
+focused run. The integration register remains at 112 of 115 whole files.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

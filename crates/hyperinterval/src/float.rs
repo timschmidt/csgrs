@@ -89,7 +89,7 @@ macro_rules! enclosure {
         /// Both input zero signs represent the same canonical real zero. Serde stores only
         /// the optional pair of endpoint bits. The receiving type supplies the width.
         /// Validating those bits establishes a set relative to the decoded endpoints.
-        /// containment of an earlier computed source requires its own evidence.
+        /// Containment of an earlier computed source requires its own evidence.
         ///
         /// Enclosure signs describe members of a set, not an exact scalar's
         /// equality to zero. No proposal conversion or scalar ordering exists.

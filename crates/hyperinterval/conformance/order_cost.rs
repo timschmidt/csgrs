@@ -5,6 +5,7 @@ use hyperinterval::{
 };
 use std::{hint::black_box, time::Instant};
 
+/// Verify the expected image once, warm the chain, then time 30 batches including result destruction.
 fn measure<I: PartialEq + core::fmt::Debug>(name: &str, expected: I, mut work: impl FnMut() -> I) {
     assert_eq!(work(), expected);
     // Explicit warmup; timed calls own and drop their completed result.
@@ -20,6 +21,7 @@ fn measure<I: PartialEq + core::fmt::Debug>(name: &str, expected: I, mut work: i
     }
 }
 
+/// Measure the same three operations on each admitted family, using its native scale and budget.
 fn main() {
     println!("family,sample,elapsed_ns,completed_chains");
     // abs([-3,5]) -> min([2,4]) -> max([1,3]) = [1,4].
@@ -34,6 +36,7 @@ fn main() {
             .max_image(black_box(&floor))
     });
 
+    /// Use signed 64-bit numerators on the 16-fractional-bit lattice.
     type Fixed = FixedInterval<i64, 16>;
     let x = Fixed::new(-3, 5).unwrap();
     let cap = Fixed::new(2, 4).unwrap();
@@ -70,6 +73,7 @@ fn main() {
     });
 
     if F64Enclosure::backend_supported() {
+        /// Run a checked finite IEEE interval through the materialized chain at one width.
         macro_rules! width {
             ($i:ty,$name:literal) => {{
                 let (x, cap, floor) = (

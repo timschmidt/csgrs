@@ -1,3 +1,4 @@
+//! Rational interval set semantics, replay and the Hypersolve product-dispatch contract.
 #![cfg(feature = "rational")]
 
 use hyperinterval::{IntervalError, RationalInterval, SignSet};
@@ -6,13 +7,16 @@ use hyperreal::Rational;
 #[path = "support/legacy_rational_product.rs"]
 mod legacy;
 
+/// Build an exact fixture fraction using a nonzero positive denominator.
 fn r(n: i64, d: u64) -> Rational {
     Rational::fraction(n, d).unwrap()
 }
+/// Construct a closed test interval on the thirds grid.
 fn interval(a: i64, b: i64) -> RationalInterval {
     RationalInterval::new(r(a, 3), r(b, 3)).unwrap()
 }
 
+/// Consume the stored bounds, rebuild the interval and check its next sum.
 #[test]
 fn owned_bounds_reconstruct_exact_values_and_preserve_empty() {
     assert_eq!(RationalInterval::empty().into_bounds(), None);
@@ -27,6 +31,7 @@ fn owned_bounds_reconstruct_exact_values_and_preserve_empty() {
     }
 }
 
+/// Require positive-domain validation in both operand positions, including alongside empty.
 #[test]
 fn positive_empty_products_and_quotients_do_not_hide_invalid_operands() {
     let empty = RationalInterval::empty();
@@ -58,6 +63,7 @@ fn positive_empty_products_and_quotients_do_not_hide_invalid_operands() {
     }
 }
 
+/// Check all sign cases against integer corner products and the frozen Hypersolve sequence.
 #[test]
 fn rational_product_matches_independent_four_corner_oracle_and_legacy() {
     let numerators = [-13, -7, -1, 0, 1, 7, 13];
@@ -96,10 +102,12 @@ fn rational_product_matches_independent_four_corner_oracle_and_legacy() {
     }
 }
 
+/// Compare 450 ordered trace and result rows across isolated processes with identical warmup.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn product_dispatch_and_reducer_counts_match_baseline() {
     use hyperreal::dispatch_trace;
+    /// Select which product kernel the child process records.
     const KEY: &str = "HYPERINTERVAL_TRACE_BACKEND";
     if let Ok(backend) = std::env::var(KEY) {
         assert!(backend == "legacy" || backend == "shared");
@@ -164,6 +172,7 @@ fn product_dispatch_and_reducer_counts_match_baseline() {
     assert_eq!(new, old);
 }
 
+/// Check attained arithmetic bounds, set laws and denominator validation when the numerator is empty.
 #[test]
 fn exact_images_set_laws_and_empty_domain_precedence() {
     let a = interval(-6, 3);
@@ -245,6 +254,7 @@ fn exact_images_set_laws_and_empty_domain_precedence() {
     );
 }
 
+/// Check empty, bounded and singleton encodings and reject reversed wire endpoints.
 #[cfg(feature = "serde")]
 #[test]
 fn rational_replay_validates_order_and_preserves_sets() {

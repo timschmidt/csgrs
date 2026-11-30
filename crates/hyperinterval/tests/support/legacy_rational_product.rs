@@ -1,7 +1,8 @@
-// Frozen differential baseline from Hypersolve at 01eabec82.
-// Keep the original dispatch sequence; this is a test oracle, not production authority.
+//! Frozen differential baseline from Hypersolve at 01eabec82.
+//! Keep the original dispatch sequence; this is a test oracle, not production authority.
 use hyperreal::Rational;
 
+/// Compute the attainable lower and upper products of two ordered intervals using the original sign-dispatch order.
 pub fn rational_interval_product(
     left_lower: &Rational,
     left_upper: &Rational,

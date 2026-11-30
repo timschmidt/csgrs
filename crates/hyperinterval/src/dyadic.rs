@@ -531,7 +531,9 @@ impl DyadicInterval {
 
     /// Exact image of `min(x, y)` over independent operand members.
     /// Either empty operand gives empty without consuming budget. Alignment and
-    /// result storage share the caller's size/work accounting.
+    /// result storage share the caller's size/work accounting. Both nonempty
+    /// operands are aligned before selection, so widely separated grids can
+    /// exhaust the budget even if the exact answer equals one compact operand.
     pub fn min_image(
         &self,
         other: &Self,
@@ -541,7 +543,8 @@ impl DyadicInterval {
     }
 
     /// Exact image of `max(x, y)` over independent operand members.
-    /// Either empty operand gives empty; this differs from hull.
+    /// Either empty operand gives empty with zero work. Nonempty inputs use
+    /// the same common-grid reservations as [`Self::min_image`].
     pub fn max_image(
         &self,
         other: &Self,

@@ -3,6 +3,7 @@ use hyperinterval::{IntervalError, RationalInterval as I};
 use hyperreal::Rational as R;
 use std::{hint::black_box, time::Instant};
 
+/// Time cubing followed by inverse squaring on positive, negative and singleton inputs. Each timed call consumes both exact bounds.
 fn main() {
     eprintln!(
         "layout_bytes,error={},interval={},outcome={}",

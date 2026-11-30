@@ -34,6 +34,7 @@ OS_PROBES = {
 
 
 def missing_os_facility(transcript, target, reason):
+    """Match the expected unsupported OS call and its panic site before allowing a host fallback."""
     panic = re.search(r"^thread '[^']+'[^\n]* panicked at (.+):(\d+):\d+:\n([^\n]+)", transcript, re.MULTILINE)
     if not panic or "RuntimeError: unreachable" not in transcript:
         return False
@@ -48,6 +49,7 @@ def missing_os_facility(transcript, target, reason):
 
 
 def replay_child(args):
+    """Run the original child case in a fresh WASI instance with the parent’s serialized payload."""
     case, key = REPLAYS[os.environ["SCALAR_WASI_SUITE"]]
     if args[args.index("--exact") + 1] != case:
         raise SystemExit(f"Unexpected scalar replay child: {args}")
@@ -55,7 +57,29 @@ def replay_child(args):
                      ["--env", key, os.environ[key]], Path(os.environ["SCALAR_WASI_RECEIPT"]))
 
 
+def require_guest_oracles(guest, supports_real):
+    """Require these cases to finish inside the guest even if a target gate drops them from libtest."""
+    required = {
+        "arctangent": ["directed_mpfr_across_reductions_and_scales"],
+        "dyadic_bisection": ["both_children_match_integer_midpoint_and_preserve_the_source"],
+        "trigonometry": ["periodic_extrema_and_exact_sources_match_mpfr"],
+        "order_images": ["ieee_images_match_enumerated_exact_inputs", "ieee_order_images_keep_extreme_finite_bits",
+                         "generated_order_images_replay_and_remain_operands"],
+        "float": [f"{width}::{case}" for width in ("binary32", "binary64") for case in (
+            "target_gate_and_empty_are_explicit", "exact_sets_arithmetic_domains_and_composition",
+            "signed_zero_subnormals_expansion_and_overflow", "replay_validates_bits_and_generated_images")],
+    }
+    if supports_real:
+        required["exponential"] = ["rational_exp_preserves_exact_source_and_matches_mpfr"]
+        required["float"].append("exact_bridges_preserve_ieee_values_and_generated_enclosures")
+    for target, cases in required.items():
+        for case in cases:
+            if case not in guest.get(target, []):
+                raise SystemExit(f"Missing required guest oracle {target}::{case}")
+
+
 def main():
+    """Build and execute guest harnesses, verify OS fallbacks and collect native-to-guest replay receipts."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", default="stable")
     parser.add_argument("--cc", required=True, help="WASI-capable Clang executable")
@@ -123,16 +147,7 @@ def main():
                 raise SystemExit(f"Unexpected guest probe result in {log}\n{run.stdout}")
         report["guest"][target] = sorted(passed)
 
-    required = {
-        "arctangent": "directed_mpfr_across_reductions_and_scales",
-        "dyadic_bisection": "both_children_match_integer_midpoint_and_preserve_the_source",
-        "trigonometry": "periodic_extrema_and_exact_sources_match_mpfr",
-    }
-    if supports_real:
-        required["exponential"] = "rational_exp_preserves_exact_source_and_matches_mpfr"
-    for target, case in required.items():
-        if case not in report["guest"].get(target, []):
-            raise SystemExit(f"Missing required guest oracle {target}::{case}")
+    require_guest_oracles(report["guest"], supports_real)
     host_targets = set(host_cases)
     if supports_real:
         host_targets.add("rational")

@@ -1,3 +1,4 @@
+//! Strict finite IEEE ingress, exact set operations, directed arithmetic and platform qualification.
 #![cfg(feature = "float-enclosure")]
 #[cfg(all(
     not(target_env = "msvc"),
@@ -15,15 +16,16 @@
 ))]
 include!("support/native_float_oracles.rs");
 
-#[cfg(target_arch = "x86_64")]
-use hyperinterval::SignSet;
-use hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
+use hyperinterval::{F32Enclosure, F64Enclosure, IntervalError, SignSet};
 
+/// Instantiate the same endpoint and arithmetic contracts with binary32 and binary64 oracles.
 macro_rules! cases {
     ($module:ident, $interval:ident, $float:ty, $bits:ty, $from:ident, $round:ident, $root:ident, $ranges:ident, $fraction:literal) => {
+        /// Verify one floating format with its own bit width, exponent bias and directed rounding oracle.
         mod $module {
             use super::*;
 
+            /// Check the published target and feature combination against actual ingress and canonical empty behavior.
             #[test]
             fn target_gate_and_empty_are_explicit() {
                 #[cfg(all(
@@ -66,9 +68,16 @@ macro_rules! cases {
                 }
             }
 
-            #[cfg(target_arch = "x86_64")]
+            /// Check attainable arithmetic bounds, empty and invalid operands, then reuse a reciprocal image.
             #[test]
             fn exact_sets_arithmetic_domains_and_composition() {
+                if !$interval::backend_supported() {
+                    assert_eq!(
+                        $interval::point(0.0),
+                        Err(IntervalError::UnqualifiedEnvironment)
+                    );
+                    return;
+                }
                 let x = $interval::new(-2.0, 3.0).unwrap();
                 let y = $interval::new(4.0, 8.0).unwrap();
                 let empty = $interval::empty();
@@ -184,9 +193,16 @@ macro_rules! cases {
                 );
             }
 
-            #[cfg(target_arch = "x86_64")]
+            /// Check canonical zero, least subnormal, directed neighbors, subnormal products and finite overflow.
             #[test]
             fn signed_zero_subnormals_expansion_and_overflow() {
+                if !$interval::backend_supported() {
+                    assert_eq!(
+                        $interval::point(0.0),
+                        Err(IntervalError::UnqualifiedEnvironment)
+                    );
+                    return;
+                }
                 let zero = $interval::point(-0.0).unwrap();
                 assert_eq!(zero.bounds().unwrap().0.to_bits(), 0);
                 let tiny = <$float>::from_bits(1);
@@ -230,9 +246,18 @@ macro_rules! cases {
                 );
             }
 
-            #[cfg(all(feature = "serde", target_arch = "x86_64"))]
+            /// Validate serialized endpoints and consume a reconstructed enclosure in another operation.
+            #[cfg(feature = "serde")]
             #[test]
             fn replay_validates_bits_and_generated_images() {
+                if !$interval::backend_supported() {
+                    let empty = $interval::empty();
+                    let bytes = serde_json::to_vec(&empty).unwrap();
+                    assert_eq!(serde_json::from_slice::<$interval>(&bytes).unwrap(), empty);
+                    let point = serde_json::to_vec(&(0 as $bits, 0 as $bits)).unwrap();
+                    assert!(serde_json::from_slice::<$interval>(&point).is_err());
+                    return;
+                }
                 let generated = $interval::new(1.0, 3.0)
                     .unwrap()
                     .reciprocal()
@@ -255,6 +280,7 @@ macro_rules! cases {
                 }
             }
 
+            /// Compare finite hardware-width results with exact GMP ratios and directed MPFR endpoints.
             #[cfg(all(
                 not(target_env = "msvc"),
                 any(
@@ -272,9 +298,11 @@ macro_rules! cases {
             mod oracle {
                 use super::*;
                 use rug::Rational;
+                /// Round one exact rational outward at this format and report finite overflow.
                 fn expected(value: &Rational) -> Result<($bits, $bits), IntervalError> {
                     crate::oracle::$round(value)
                 }
+                /// Cover sign-dependent product and quotient extrema on intervals spanning subnormals to maximum finite.
                 #[test]
                 fn products_and_quotients_cover_signed_range_extrema() {
                     // These inputs isolate the lower bound at (a, d) in each operation.
@@ -296,6 +324,7 @@ macro_rules! cases {
                         }
                     }
                 }
+                /// Extract included endpoint bits while preserving the returned arithmetic error.
                 fn actual(
                     value: Result<$interval, IntervalError>,
                 ) -> Result<($bits, $bits), IntervalError> {
@@ -304,6 +333,7 @@ macro_rules! cases {
                         (a.to_bits(), b.to_bits())
                     })
                 }
+                /// Check four binary operations on finite singleton pairs against exact rational arithmetic.
                 fn pair(a: $float, b: $float) {
                     let (Some(x), Some(y)) = (Rational::$from(a), Rational::$from(b)) else {
                         return;
@@ -334,6 +364,7 @@ macro_rules! cases {
                     }
                 }
 
+                /// Exercise binade boundaries and seeded bit patterns through the exact singleton oracle.
                 #[test]
                 fn edge_classes_and_random_pairs_match_tight_mpfr_bounds() {
                     let mut values = vec![
@@ -406,6 +437,7 @@ macro_rules! cases {
                     }
                 }
 
+                /// Check inclusion of each exact rational power after repeated outward-rounded multiplications.
                 #[test]
                 fn rounded_powers_enclose_independent_rational_powers() {
                     use rug::ops::Pow;
@@ -434,6 +466,7 @@ macro_rules! cases {
                     }
                 }
 
+                /// Compare a single affine image with outward rounding of its exact rational extrema.
                 #[test]
                 fn fused_affine_matches_exact_rational_images() {
                     let check = |a: $float, b: $float, scale: $float, offset: $float| {
@@ -496,6 +529,7 @@ macro_rules! cases {
                     }
                 }
 
+                /// Compare the directed interval extrema against rational corner evaluations for generated endpoint bits.
                 #[test]
                 fn interval_images_match_rational_corner_extrema() {
                     let mut seed = 0x2de1_b59a_c83f_7107u64;
@@ -511,9 +545,11 @@ macro_rules! cases {
                     }
                 }
 
+                /// Run each MXCSR combination in a child process and compare with expectations computed before switching modes.
                 #[cfg(target_arch = "x86_64")]
                 #[test]
                 fn alternate_native_modes_do_not_change_bounds() {
+                    /// Select the floating-point control mode for this isolated child.
                     const KEY: &str = "HYPERINTERVAL_MXCSR_MODE";
                     if let Ok(mode) = std::env::var(KEY) {
                         let mode: u32 = mode.parse().unwrap();
@@ -721,9 +757,11 @@ cases!(
 #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 include!("support/mxcsr.rs");
 
+/// Exercise exact scalar conversion under all sixteen x86 rounding and subnormal modes.
 #[cfg(all(feature = "dyadic", target_arch = "x86_64", not(target_env = "msvc")))]
 #[test]
 fn exact_scalar_ingress_ignores_native_modes() {
+    /// Select the floating-point control mode for this isolated child.
     const KEY: &str = "HYPERINTERVAL_INGRESS_MXCSR";
     if let Ok(mode) = std::env::var(KEY) {
         with_mxcsr(mode.parse().unwrap(), || {
@@ -773,12 +811,23 @@ fn exact_scalar_ingress_ignores_native_modes() {
     }
 }
 
-#[cfg(all(feature = "rational", feature = "dyadic", target_arch = "x86_64"))]
+/// Cross-check rational and dyadic recovery of both IEEE widths and typed conversion budget failures.
+#[cfg(all(feature = "rational", feature = "dyadic"))]
 #[test]
 fn exact_bridges_preserve_ieee_values_and_generated_enclosures() {
     use hyperinterval::{DyadicBudget, RationalInterval};
     use hyperreal::Rational;
     let budget = || DyadicBudget::new(4096, 1_000_000_000);
+    if !F64Enclosure::backend_supported() {
+        assert!(F64Enclosure::empty().to_rational().is_empty());
+        assert!(
+            F32Enclosure::empty()
+                .to_dyadic(&mut budget())
+                .unwrap()
+                .is_empty()
+        );
+        return;
+    }
     for value in [
         F64Enclosure::empty(),
         F64Enclosure::point(0.1).unwrap(),
@@ -842,13 +891,16 @@ fn exact_bridges_preserve_ieee_values_and_generated_enclosures() {
     );
 }
 
+/// Exercise retained widths in isolated children under each MXCSR mode.
 #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 #[test]
 fn exact_widths_ignore_native_modes() {
+    /// Select the floating-point control mode for this isolated child.
     const KEY: &str = "HYPERINTERVAL_WIDTH_MXCSR";
     if let Ok(mode) = std::env::var(KEY) {
         let mode = mode.parse().unwrap();
         with_mxcsr(mode, || {
+            /// Distinguish nearby exact widths with identical projections and check overflow at the finite extremes.
             macro_rules! check {
                 ($i:ty,$f:ty) => {{
                     let tiny = std::hint::black_box(<$f>::from_bits(1));
@@ -884,12 +936,15 @@ fn exact_widths_ignore_native_modes() {
     }
 }
 
+/// Compare directed midpoint and half-width images under the selected MXCSR mode.
 #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 #[test]
 fn midpoint_radius_enclosures_ignore_native_modes() {
+    /// Select the floating-point control mode for this isolated child.
     const KEY: &str = "HYPERINTERVAL_HALF_MXCSR";
     if let Ok(mode) = std::env::var(KEY) {
         with_mxcsr(mode.parse().unwrap(), || {
+            /// Check the two half-grid images at zero and the exact midpoint and radius of the full range.
             macro_rules! check {
                 ($i:ty,$f:ty) => {{
                     let tiny = std::hint::black_box(<$f>::from_bits(1));
@@ -939,9 +994,11 @@ fn midpoint_radius_enclosures_ignore_native_modes() {
 #[path = "support/dyadic_egress_cases.rs"]
 mod dyadic_egress_cases;
 
+/// Require all directed dyadic projection cases to complete in every MXCSR mode.
 #[cfg(all(feature = "dyadic", target_arch = "x86_64", not(target_env = "msvc")))]
 #[test]
 fn dyadic_egress_ignores_native_modes() {
+    /// Select the floating-point control mode for this isolated child.
     const KEY: &str = "HYPERINTERVAL_EGRESS_MXCSR";
     if let Ok(mode) = std::env::var(KEY) {
         with_mxcsr(mode.parse().unwrap(), || {

@@ -657,7 +657,7 @@ required; this is the first ordered elementary-function extension.
 
 ### Implemented images and evidence
 
-All finite carriers now expose these three operations. For nonempty
+Integer, fixed, rational, dyadic and qualified finite IEEE intervals expose these three operations. For nonempty
 `[a,b]` and `[c,d]`, monotonicity gives
 `min_image = [min(a,c),min(b,d)]` and
 `max_image = [max(a,c),max(b,d)]`. Continuity over the real rectangle establishes
@@ -691,7 +691,7 @@ images and min/max images; all rounding/FTZ/DAZ combinations pass, including
 fat LTO. The code scanner includes emitted Bounds functions as well as
 float/IEEE functions: 63, 64, 61 and 45 selected symbols on Rust 1.88, 1.95,
 stable 1.99 and fat LTO, respectively, with no native float arithmetic or
-comparison found in that scope. Other runtime targets remain unqualified.
+comparison found in that scope. This qualification covered only x86_64.
 
 Fixed, dyadic and strict-float ASan campaigns each complete 100,000 runs with
 no failure. Seeds are 20261112/20261112/20261114, input caps 16/14/24 bytes,
@@ -762,8 +762,9 @@ directly, and evaluates a singleton only once. Positive odd powers increase;
 positive even powers decrease on the negative half-line and increase on the
 positive half-line. Negative odd powers decrease on either admitted half-line;
 negative even powers increase only on the negative half-line. These facts
-order the generated endpoints without an output comparison. Zero is the sole
-interior critical point for the admitted positive powers.
+order the generated endpoints without an output comparison. Among positive integer powers only even powers
+have an interior turning point, at zero when the input straddles it. Odd powers
+remain strictly increasing through zero, including the identity at exponent one.
 
 Review reproduced an initial completion failure: `[-1/3,1]^(i64::MAX-1)` hit
 the scalar guard while powering an endpoint that cannot determine either

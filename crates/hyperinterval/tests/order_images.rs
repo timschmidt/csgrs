@@ -1,10 +1,11 @@
 //! Independent point-image enumeration for the first elementary functions.
+/// Enumerate empty and all ordered endpoint pairs on the nine-point grid, then reuse each image.
 #[cfg(any(
     feature = "integer",
     feature = "fixed",
     feature = "rational",
     feature = "dyadic",
-    all(feature = "float-enclosure", target_arch = "x86_64")
+    feature = "float-enclosure"
 ))]
 fn exercise<I: core::fmt::Debug + PartialEq>(
     make: impl Fn(Option<(i64, i64)>) -> I,
@@ -13,6 +14,7 @@ fn exercise<I: core::fmt::Debug + PartialEq>(
     maximum: impl Fn(&I, &I) -> I,
     square: impl Fn(&I) -> I,
 ) {
+    /// Take the least and greatest enumerated values, preserving an empty image.
     fn extrema(values: impl Iterator<Item = i64>) -> Option<(i64, i64)> {
         values.fold(None, |bounds, x| {
             Some(match bounds {
@@ -21,6 +23,7 @@ fn exercise<I: core::fmt::Debug + PartialEq>(
             })
         })
     }
+    /// Expand inclusive integer bounds into the oracle’s discrete sample domain.
     fn members(interval: Option<(i64, i64)>) -> Vec<i64> {
         interval.map_or_else(Vec::new, |(a, b)| (a..=b).collect())
     }
@@ -58,6 +61,7 @@ fn exercise<I: core::fmt::Debug + PartialEq>(
     }
 }
 
+/// Check signed integer set images against all point pairs.
 #[cfg(feature = "integer")]
 #[test]
 fn integer_images_match_enumerated_sets() {
@@ -71,10 +75,12 @@ fn integer_images_match_enumerated_sets() {
     );
 }
 
+/// Compare fixed-grid endpoint numerators with integer extrema on the same scale.
 #[cfg(feature = "fixed")]
 #[test]
 fn fixed_images_match_enumerated_grid_extrema() {
     use hyperinterval::FixedInterval;
+    /// Use four fractional bits for the enumerated numerators.
     type I = FixedInterval<i64, 4>;
     // Input/expected lattice numerators share a positive scale; extrema commute
     // with that scale. Square is used only for the exact dependency identity.
@@ -87,6 +93,7 @@ fn fixed_images_match_enumerated_grid_extrema() {
     );
 }
 
+/// Check exact seventh-grid extrema and the unary square identity.
 #[cfg(feature = "rational")]
 #[test]
 fn rational_images_match_enumerated_fraction_extrema() {
@@ -105,6 +112,7 @@ fn rational_images_match_enumerated_fraction_extrema() {
     );
 }
 
+/// Check eighth-grid extrema under a fresh size and work allowance per call.
 #[cfg(feature = "dyadic")]
 #[test]
 fn dyadic_images_match_enumerated_grid_extrema() {
@@ -119,10 +127,22 @@ fn dyadic_images_match_enumerated_grid_extrema() {
     );
 }
 
-#[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+/// Exercise both qualified IEEE widths on exactly representable eighths and check rejected ingress elsewhere.
+#[cfg(feature = "float-enclosure")]
 #[test]
 fn ieee_images_match_enumerated_exact_inputs() {
     use hyperinterval::{F32Enclosure, F64Enclosure};
+    if !F64Enclosure::backend_supported() {
+        assert_eq!(
+            F32Enclosure::point(1.0),
+            Err(hyperinterval::IntervalError::UnqualifiedEnvironment)
+        );
+        assert_eq!(
+            F64Enclosure::point(1.0),
+            Err(hyperinterval::IntervalError::UnqualifiedEnvironment)
+        );
+        return;
+    }
     exercise(
         |b| {
             b.map_or_else(F32Enclosure::empty, |(a, b)| {
@@ -147,10 +167,12 @@ fn ieee_images_match_enumerated_exact_inputs() {
     );
 }
 
+/// Check minimum-magnitude overflow and inclusive order images at every primitive width.
 #[cfg(feature = "integer")]
 #[test]
 fn integer_extrema_preserve_exact_images_or_fail_explicitly() {
     use hyperinterval::{IntegerRange as I, IntervalError};
+    /// Exercise the asymmetric signed range and its two endpoint singletons.
     macro_rules! signed {
         ($($t:ty),*) => {$(
             let full = I::<$t>::new(<$t>::MIN, <$t>::MAX).unwrap();
@@ -166,6 +188,7 @@ fn integer_extrema_preserve_exact_images_or_fail_explicitly() {
         )*};
     }
     signed!(i8, i16, i32, i64, i128, isize);
+    /// Exercise the nonnegative full range and its extrema.
     macro_rules! unsigned {
         ($($t:ty),*) => {$(
             let full = I::<$t>::new(0, <$t>::MAX).unwrap();
@@ -177,12 +200,15 @@ fn integer_extrema_preserve_exact_images_or_fail_explicitly() {
     unsigned!(u8, u16, u32, u64, u128, usize);
 }
 
+/// Check signed minimum overflow and exact extrema on coarse and fine fixed grids.
 #[cfg(feature = "fixed")]
 #[test]
 fn fixed_absolute_extrema_never_saturate() {
     use hyperinterval::{FixedInterval, IntervalError};
+    /// Check both representable boundaries of one fixed-point configuration.
     macro_rules! width {
         ($t:ty, $frac:literal) => {{
+            /// Select the signed storage width and scale for this extremal fixture.
             type I = FixedInterval<$t, $frac>;
             let full = I::new(<$t>::MIN, <$t>::MAX).unwrap();
             assert_eq!(full.abs(), Err(IntervalError::Overflow));
@@ -204,6 +230,7 @@ fn fixed_absolute_extrema_never_saturate() {
     width!(i64, 63);
 }
 
+/// Cross-check unequal grids and distinguish size refusal, work refusal and successful retry.
 #[cfg(feature = "dyadic")]
 #[test]
 fn dyadic_mixed_grids_and_budget_retry() {
@@ -276,6 +303,7 @@ fn dyadic_mixed_grids_and_budget_retry() {
     }
     let huge = make(1, 3, i32::MAX);
     let tiny = make(1, 3, i32::MIN);
+    assert!(tiny.strictly_left_of(&huge, &mut budget()).unwrap());
     assert_eq!(
         huge.min_image(&tiny, &mut budget()),
         Err(IntervalError::SizeExhausted)
@@ -291,31 +319,38 @@ fn dyadic_mixed_grids_and_budget_retry() {
     assert_eq!(none.remaining_work(), 0);
 }
 
-#[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+/// Retain subnormals and extreme finite endpoints on qualified targets and empty everywhere.
+#[cfg(feature = "float-enclosure")]
 #[test]
 fn ieee_order_images_keep_extreme_finite_bits() {
     use hyperinterval::{F32Enclosure, F64Enclosure};
+    /// Exercise zero and, where admitted, both finite extremes at one IEEE width.
     macro_rules! width {
         ($i:ty,$f:ty) => {{
-            let full = <$i>::new(-<$f>::MAX, <$f>::MAX).unwrap();
-            assert_eq!(full.abs(), <$i>::new(0.0, <$f>::MAX).unwrap());
-            let tiny = <$f>::from_bits(1);
-            let negative = <$i>::new(-tiny, -0.0).unwrap();
-            assert_eq!(negative.abs(), <$i>::new(0.0, tiny).unwrap());
-            assert_eq!(
-                full.min_image(&negative),
-                <$i>::new(-<$f>::MAX, 0.0).unwrap()
-            );
-            assert_eq!(
-                full.max_image(&negative),
-                <$i>::new(-tiny, <$f>::MAX).unwrap()
-            );
+            let empty = <$i>::empty();
+            assert_eq!(empty.abs().min_image(&empty).max_image(&empty), empty);
+            if <$i>::backend_supported() {
+                let full = <$i>::new(-<$f>::MAX, <$f>::MAX).unwrap();
+                assert_eq!(full.abs(), <$i>::new(0.0, <$f>::MAX).unwrap());
+                let tiny = <$f>::from_bits(1);
+                let negative = <$i>::new(-tiny, -0.0).unwrap();
+                assert_eq!(negative.abs(), <$i>::new(0.0, tiny).unwrap());
+                assert_eq!(
+                    full.min_image(&negative),
+                    <$i>::new(-<$f>::MAX, 0.0).unwrap()
+                );
+                assert_eq!(
+                    full.max_image(&negative),
+                    <$i>::new(-tiny, <$f>::MAX).unwrap()
+                );
+            }
         }};
     }
     width!(F32Enclosure, f32);
     width!(F64Enclosure, f64);
 }
 
+/// Replay generated images and check the exact attainable endpoints of a subsequent sum.
 #[cfg(all(
     feature = "serde",
     any(
@@ -323,11 +358,12 @@ fn ieee_order_images_keep_extreme_finite_bits() {
         feature = "fixed",
         feature = "rational",
         feature = "dyadic",
-        all(feature = "float-enclosure", target_arch = "x86_64")
+        feature = "float-enclosure"
     )
 ))]
 #[test]
 fn generated_order_images_replay_and_remain_operands() {
+    /// Verify semantic equality and deterministic encoding before returning the decoded operand.
     fn replay<I>(value: I) -> I
     where
         I: serde::Serialize + serde::de::DeserializeOwned + PartialEq + core::fmt::Debug,
@@ -343,22 +379,32 @@ fn generated_order_images_replay_and_remain_operands() {
         use hyperinterval::IntegerRange as I;
         let x = I::<i128>::new(-17, 4).unwrap();
         let generated = x.abs().unwrap().min_image(&I::point(9));
-        assert_eq!(replay(generated).checked_add(&x), generated.checked_add(&x));
+        let expected = I::new(-17, 13).unwrap();
+        assert_eq!(generated, I::new(0, 9).unwrap());
+        assert_eq!(generated.checked_add(&x).unwrap(), expected);
+        assert_eq!(replay(generated).checked_add(&x).unwrap(), expected);
     }
     #[cfg(feature = "fixed")]
     {
         use hyperinterval::FixedInterval;
+        /// Use a shared binary scale for the replay and sum numerators.
         type I = FixedInterval<i64, 32>;
         let x = I::new(-17, 4).unwrap();
         let generated = x.abs().unwrap().min_image(&I::point(9).unwrap());
-        assert_eq!(replay(generated).checked_add(&x), generated.checked_add(&x));
+        let expected = I::new(-17, 13).unwrap();
+        assert_eq!(generated, I::new(0, 9).unwrap());
+        assert_eq!(generated.checked_add(&x).unwrap(), expected);
+        assert_eq!(replay(generated).checked_add(&x).unwrap(), expected);
     }
     #[cfg(feature = "rational")]
     {
         use hyperinterval::RationalInterval as I;
         let x = I::new((-17).into(), 4.into()).unwrap();
         let generated = x.abs().min_image(&I::point(9.into()));
-        assert_eq!(replay(generated.clone()).add(&x), generated.add(&x));
+        let expected = I::new((-17).into(), 13.into()).unwrap();
+        assert_eq!(generated, I::new(0.into(), 9.into()).unwrap());
+        assert_eq!(generated.add(&x), expected);
+        assert_eq!(replay(generated).add(&x), expected);
     }
     #[cfg(feature = "dyadic")]
     {
@@ -370,18 +416,27 @@ fn generated_order_images_replay_and_remain_operands() {
             .unwrap()
             .min_image(&I::point(9.into(), -2).unwrap(), &mut work)
             .unwrap();
-        assert_eq!(
-            replay(generated.clone()).add(&x, &mut work),
-            generated.add(&x, &mut work)
-        );
+        let expected = I::new((-17).into(), 21.into(), -3).unwrap();
+        assert_eq!(generated, I::new(0.into(), 17.into(), -3).unwrap());
+        assert_eq!(generated.add(&x, &mut work).unwrap(), expected);
+        assert_eq!(replay(generated).add(&x, &mut work).unwrap(), expected);
     }
-    #[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+    #[cfg(feature = "float-enclosure")]
     {
+        /// Replay one IEEE width using its own checked wire representation.
         macro_rules! width {
             ($i:ty) => {{
-                let x = <$i>::new(-17.0, 4.0).unwrap();
-                let generated = x.abs().min_image(&<$i>::point(9.0).unwrap());
-                assert_eq!(replay(generated).add(&x), generated.add(&x));
+                if <$i>::backend_supported() {
+                    let x = <$i>::new(-17.0, 4.0).unwrap();
+                    let generated = x.abs().min_image(&<$i>::point(9.0).unwrap());
+                    let expected = <$i>::new(-17.0, 13.0).unwrap();
+                    assert_eq!(generated, <$i>::new(0.0, 9.0).unwrap());
+                    assert_eq!(generated.add(&x).unwrap(), expected);
+                    assert_eq!(replay(generated).add(&x).unwrap(), expected);
+                } else {
+                    let empty = <$i>::empty();
+                    assert_eq!(replay(empty.abs()).add(&empty).unwrap(), empty);
+                }
             }};
         }
         width!(hyperinterval::F32Enclosure);

@@ -37,7 +37,7 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "full-current-file-review-pending",
       "merged_sha256": "9260660fc3b4a5d63f86679622ac13f08ffe6b2a2edc55177949b8eae71d0a63",
-      "generated_scope": "Read the opening through the initial strict finite float qualification. Checked foundation, fixed, host, Horner, dyadic measures, dyadic powers, proposals and strict float archive metadata against the tracked index. Verified the historical inventory count, Hypersolve feature-dependent production edge, initial x86_64 target gate and current proposal/replay semantics. Exercised primitive carriers, Horner, powers and IEEE witnesses. Historical platform, timing and coverage figures were not remeasured. Elementary absolute value and order images onward remains pending."
+      "generated_scope": "Read the opening through the initial strict finite float qualification. Checked foundation, fixed, host, Horner, dyadic measures, dyadic powers, proposals and strict float archive metadata against the tracked index. Verified the historical inventory count, Hypersolve feature-dependent production edge, initial x86_64 target gate and current proposal/replay semantics. Exercised primitive carriers, Horner, powers and IEEE witnesses. Historical platform, timing and coverage figures were not remeasured. Reviewed elementary absolute value, min/max images and signed rational powers against their source and archive records. Reproduced the x86_64-only test omission on WASI Preview 1. Square-root admission onward remains pending."
     },
     {
       "path": "crates/hyperbrep-io/Cargo.toml",
