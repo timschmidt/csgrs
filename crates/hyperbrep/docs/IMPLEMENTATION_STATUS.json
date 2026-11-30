@@ -5628,6 +5628,23 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-face-interiors-ownership-and-performance-atlas-30-november-2026",
       "limits": "The returned box can include empty space. Positive material overlap still requires a separate exact decision."
+    },
+    {
+      "id": "contained-partition-checks-tensor-plane",
+      "source_base_revision": "3bcbb3259",
+      "properties": [
+        "P3",
+        "P6",
+        "P17",
+        "P35"
+      ],
+      "change": "Verify the complete tensor support and cutter plane coincide before standalone boundary partitioning. Graph-derived partitions retain their existing containment proof.",
+      "source": "../src/boolean_kernel.rs",
+      "regressions": [
+        "contained_partition_requires_the_actual_plane_of_the_tensor"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-contained-face-partitions-and-boolean-evidence-30-november-2026",
+      "limits": "Straight boundaries partition by their supporting lines. A missing trace or inapplicable pair can return None. A failed certification remains an error."
     }
   ],
   "work_packages": [

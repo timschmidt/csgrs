@@ -3297,8 +3297,8 @@ pub fn intersect_faces(
 /// coplanar trimmed plane region.
 ///
 /// Affine tensor carriers retain native inverse pcurves without fitting. A
-/// returned `None` means the boundary family or tensor parameterization is not
-/// represented exactly by the current kernel.
+/// returned `None` means that the tensor does not have the cutter's supporting
+/// plane, the inputs or traces are unsupported, or no usable traces remain.
 pub fn partition_contained_face_by_plane_region(
     contained_model: &ArenaModel,
     contained_face: FaceId,
@@ -3319,6 +3319,25 @@ pub fn partition_contained_face_by_plane_region(
                 index: plane_face.index(),
             }
             .into());
+        }
+        let tensor = face_surface(contained_model, contained_face);
+        let cutter = face_surface(plane_model, plane_face);
+        if cutter.kind() != crate::SurfaceKind::Plane
+            || !matches!(
+                tensor.kind(),
+                crate::SurfaceKind::RationalBezier | crate::SurfaceKind::Nurbs
+            )
+        {
+            return Ok(None);
+        }
+        // A graph call already carries a ContainedSurface relation. Direct
+        // callers supply only faces. Extending straight edges into cutting
+        // planes is valid here only after proving the tensor lies in the cutter.
+        let Some(support) = tensor.canonical_plane()? else {
+            return Ok(None);
+        };
+        if !support.planes_coincident(cutter)? {
+            return Ok(None);
         }
         let Some(traces) = contained_face_boundary_traces_from_plane(
             contained_model,
@@ -3943,6 +3962,9 @@ pub(crate) fn contained_face_boundary_traces_on_plane(
     planar_line_support_split_traces(plane_model, plane_face, &traces).map(Some)
 }
 
+/// Transfer boundary traces to a tensor already proved to lie in the cutter
+/// plane. Straight edges partition by their full line supports. Curved edges
+/// require an exact inverse parameter curve over their retained domain.
 fn contained_face_boundary_traces_from_plane(
     contained_model: &ArenaModel,
     contained_face: FaceId,

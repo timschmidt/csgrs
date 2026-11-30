@@ -773,6 +773,14 @@ oblique cone sections, non-axial torus quartics, inverse-pcurve partition and
 stitching on partially clipped tensor operands, and the rest of the
 analytic/spline pair matrix.
 
+The direct `partition_contained_face_by_plane_region` operation proves the
+complete Bézier or NURBS control net lies in the cutter's plane before
+transferring any boundary. Opposite plane orientations and shifted chart
+origins are valid. A parallel offset or a bowed tensor with a planar rim
+returns `Ok(None)`. Straight cutter edges can partition along their full
+supporting lines. An output face can therefore extend beyond the finite
+cutter. The graph path reuses its existing carrier-containment proof.
+
 ## Booleans
 
 Nonlinear rational images of selected polynomial branches now intersect lines

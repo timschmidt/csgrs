@@ -2,22 +2,32 @@
 
 use super::*;
 
+/// Incidence of two complete affine planes with validated, independent
+/// in-plane directions. Face boundaries do not enter this classification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PlaneRelation {
+    /// Both equations define the same spatial point set.
     Coincident,
+    /// The planes have parallel normals and distinct offsets.
     Parallel,
+    /// Their normals are independent and their intersection is a line.
     Transverse,
 }
 
 /// Temporary algebra shared by relation queries and complete intersections.
 struct PlanePair {
+    /// Oriented, unnormalized normal of the first parameter frame.
     first_normal: Vector3,
+    /// Oriented, unnormalized normal of the second parameter frame.
     second_normal: Vector3,
+    /// Cross product of normals, oriented by operand order.
     direction: Vector3,
+    /// Squared cross product norm. Only transverse planes admit division by it.
     direction_squared: Real,
 }
 
 impl PlanePair {
+    /// Compute frame normals and their common orthogonal direction without normalization.
     fn new(first: &PlaneSurface, second: &PlaneSurface) -> Self {
         let first_normal = first.u.cross(&first.v);
         let second_normal = second.u.cross(&second.v);
@@ -31,6 +41,9 @@ impl PlanePair {
         }
     }
 
+    /// Classify the source planes using the direction norm and, for parallel
+    /// normals, the signed displacement of their origins. Propagate undecided
+    /// strict comparisons.
     fn relation(
         &self,
         first: &PlaneSurface,
@@ -96,6 +109,9 @@ impl Surface {
     }
 }
 
+/// For transverse planes, solve their two affine equations at the point of
+/// the intersection line closest to the world origin. The direction keeps
+/// the original normal scales. Parallel planes return their carrier relation.
 pub(super) fn intersect_planes(
     first: &PlaneSurface,
     second: &PlaneSurface,
@@ -128,10 +144,12 @@ pub(super) fn intersect_planes(
 }
 
 #[cfg(test)]
+/// Check native plane incidence and the charts of projected spatial curves.
 mod tests {
     use super::*;
     use hyperreal::Rational;
 
+    /// Preserve the original parallel-curve parameters through trimming and reversal.
     #[test]
     fn retained_projection_restricts_and_reverses_without_rebasing_the_source_chart() {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -204,6 +222,8 @@ mod tests {
         }
     }
 
+    /// Distinguish a rational gap from coincidence at rational and symbolic heights
+    /// and recover the ordered direction of a transverse intersection.
     #[test]
     fn plane_relations_preserve_exact_charts_offsets_and_intersection_lines() {
         let gap = Real::new(Rational::fraction(1, 1_000_000_000_000_u64).unwrap());
@@ -280,6 +300,7 @@ mod tests {
         }
     }
 
+    /// Reject cylinders in either argument to the plane-only coincidence predicate.
     #[test]
     fn plane_relation_rejects_nonplane_carriers() {
         let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();

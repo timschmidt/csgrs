@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBRep contained-face plane verification (30 November 2026)
+
+Compared the direct public partition against `3bcbb3259` on a square
+Bézier sheet, cut into two equal rectangles. The release clients verified
+both areas and retained each complete partition through the timing loop.
+Four process runs per revision used seven batches of 50 warm calls each.
+Median batch time per call was 689.23 µs before and 688.45 µs after.
+The newline-terminated native result JSON had the same SHA-256 digest
+`d86947a773743104d634056a36a30772d6d5c037b519a82aa256c0f5bc1c4ca5`.
+Linked development clients measured 27,137,568 and 27,130,864 bytes.
+
+Retain the containment check. The direct call now inspects the tensor
+control net and checks the recovered plane before attempting a partition.
+The timings describe this four-control fixture. Larger nets and expensive
+scalar comparisons can increase the cost of verification.
+
 ### HyperBRep model bounds over face interiors (30 November 2026)
 
 Compared the first public bounds query on independent identity-transformed

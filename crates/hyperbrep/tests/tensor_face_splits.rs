@@ -1,20 +1,24 @@
 //! Generated tensor-image sections as face boundaries on their tensor.
 //!
 //! Sections of a tensor face by an analytic carrier split the face exactly,
-//! validate through the tensor-image proof and replay cold. Section endpoints
-//! on the patch boundary are materialized only when certified rational.
+//! validate through the tensor-image proof and replay cold. Fixtures cover
+//! rational and radical section endpoints as well as retained algebraic edge
+//! parameters without scalar coordinates.
 
 use hyperbrep::*;
 use hypercurve::{Curve2, LineSeg2, Point2 as Uv};
 
+/// Form an exact rational fixture coordinate with a nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Lift an integer Cartesian triple into exact model space.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
 
+/// Lift an integer pair into the surface parameter plane.
 fn uv(u: i64, v: i64) -> Uv {
     Uv::from_values(u, v)
 }
@@ -111,6 +115,7 @@ fn sections(patch: &Surface) -> Vec<SurfaceIntersectionCurve> {
     }
 }
 
+/// Validate a native JSON round trip and require deterministic re-encoding.
 fn reload(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let cold = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -121,6 +126,7 @@ fn reload(model: &Model) -> Model {
     cold
 }
 
+/// Check each section endpoint against its defining cylinder and patch, then split and reload one face.
 #[test]
 fn generated_section_splits_a_tensor_face_with_certified_endpoints() {
     let (model, patch) = paraboloid_face();
@@ -157,6 +163,7 @@ fn generated_section_splits_a_tensor_face_with_certified_endpoints() {
     );
 }
 
+/// Split along both disjoint cylinder sections and retain three faces after a similarity and replay.
 #[test]
 fn both_sections_split_the_face_into_three_and_replay_transformed() {
     let (model, patch) = paraboloid_face();
@@ -285,15 +292,23 @@ fn junction_ended_branches_are_refused_as_open_splits() {
 }
 
 /// Exact point location on a generated section: its rational boundary points
-/// are found at its domain ends, an interior point at an interior parameter,
-/// and points off the curve are not found.
+/// are found at their domain ends and off-curve points have no preimage.
 #[test]
 fn tensor_image_point_location_is_exact() {
     let (_, patch) = paraboloid_face();
     for piece in sections(&patch) {
         let curve = piece.curve();
-        for parameter in [curve.domain().start(), curve.domain().end()] {
-            let point = curve.evaluate_point(parameter);
+        for (parameter, point) in [
+            (curve.domain().start(), curve.start().unwrap()),
+            (curve.domain().end(), curve.end().unwrap()),
+        ] {
+            assert!(
+                curve
+                    .point_at(parameter)
+                    .unwrap()
+                    .coincides_with(&point.clone().into())
+                    .unwrap()
+            );
             let CurveParameterLocation::Parameters(found) = curve.parameters_of(&point).unwrap()
             else {
                 panic!("endpoint located");
@@ -309,33 +324,13 @@ fn tensor_image_point_location_is_exact() {
             curve.parameters_of(Point3::origin()).unwrap(),
             CurveParameterLocation::None
         ));
-        // (1/2, 0, 1/4) is off both the section and the patch's height there.
+        // At (1/2, 0) the patch height is 1/4, so z = 1 is off the patch.
         assert!(matches!(
             curve
                 .parameters_of(Point3::new(q(1, 2), 0.into(), 1.into()))
                 .unwrap(),
             CurveParameterLocation::None
         ));
-    }
-}
-
-trait EvaluatePoint {
-    fn evaluate_point(&self, parameter: &Parameter) -> Point3;
-}
-
-impl EvaluatePoint for Curve3 {
-    fn evaluate_point(&self, parameter: &Parameter) -> Point3 {
-        self.point_at(parameter)
-            .unwrap()
-            .try_coordinates()
-            .cloned()
-            .unwrap_or_else(|| {
-                if parameter.compare(self.domain().start()).unwrap() == std::cmp::Ordering::Equal {
-                    self.start().unwrap()
-                } else {
-                    self.end().unwrap()
-                }
-            })
     }
 }
 
@@ -359,6 +354,7 @@ fn corner_sections(patch: &Surface) -> Vec<SurfaceIntersectionCurve> {
     }
 }
 
+/// Split all four corner arcs using their independently derived radical endpoints.
 #[test]
 fn radical_section_endpoints_split_tensor_faces() {
     let (model, patch) = paraboloid_face();
@@ -434,6 +430,7 @@ fn loop_sections(patch: &Surface) -> Vec<SurfaceIntersectionCurve> {
     }
 }
 
+/// Split by a complete two-branch loop, reject open chains, and continue cutting the ring after replay.
 #[test]
 fn closed_section_chain_splits_a_tensor_face_into_a_ring_and_a_disk() {
     let (model, patch) = paraboloid_face();
@@ -716,12 +713,17 @@ fn axis_plane_sections_are_exact_iso_curves() {
                 .unwrap()
         }));
     }
-    let middle = curve.point_at(&Parameter::from_real(q(1, 2))).unwrap();
-    assert!(
-        middle
-            .coincides_with(&Point3::new(q(1, 2), 0.into(), q(1, 4)).into())
-            .unwrap()
+    let midpoint = Point3::new(q(1, 2), 0.into(), q(1, 4));
+    let CurveParameterLocation::Parameters(found) = curve.parameters_of(&midpoint).unwrap() else {
+        panic!("the section contains the interior midpoint");
+    };
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].compare(&q(1, 2).into()).unwrap(),
+        std::cmp::Ordering::Equal
     );
+    let middle = curve.point_at(&Parameter::from_real(q(1, 2))).unwrap();
+    assert!(middle.coincides_with(&midpoint.into()).unwrap());
     let split = model
         .faces()
         .next()
@@ -823,9 +825,12 @@ fn surface_curve_partitions_split_closed_trace_chains_as_loops() {
     assert_eq!(reload(partition.model()).faces().count(), 7);
 }
 
+/// Invert a selected quintic point on a native spline edge, split it and continue in a fresh process.
 #[test]
 fn native_spline_query_roots_split_tensor_edges_and_replay() {
+    /// Child process input containing the native archive with its selected edge parameter.
     const INPUT: &str = "HYPERBREP_NATIVE_SPLINE_QUERY_REPLAY";
+    /// Recover the retained parameter, check its point, then split the first subedge again.
     fn verify(model: &Model) {
         let vertex = model
             .vertices()
@@ -916,6 +921,7 @@ fn native_spline_query_roots_split_tensor_edges_and_replay() {
     else {
         panic!("one unit root");
     };
+    /// Small binomial coefficient for the degree-six Bernstein controls of each monomial.
     fn choose(n: usize, k: usize) -> i64 {
         if k > n {
             return 0;
@@ -971,5 +977,91 @@ fn native_spline_query_roots_split_tensor_edges_and_replay() {
         "{}{}",
         String::from_utf8_lossy(&child.stdout),
         String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// The cutting rectangle has a side at x = 1. Translating it just above the
+/// sheet leaves the same XY projection but makes its plane disjoint.
+#[test]
+fn contained_partition_requires_the_actual_plane_of_the_tensor() {
+    let corners = [uv(-1, -1), uv(1, -1), uv(1, 3), uv(-1, 3)];
+    let path = hypercurve::CurvePath2::try_new(
+        (0..4)
+            .map(|i| {
+                Curve2::from(
+                    LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 4].clone()).unwrap(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let cutter =
+        builder::planar_face(&path, &[], pi(0, 2, 0), Vector3::x(), -Vector3::y()).unwrap();
+    let plane = cutter.faces().next().unwrap();
+    let lifted = cutter
+        .transformed(&Matrix4::affine_translation([
+            0.into(),
+            0.into(),
+            q(1, 1_000_000),
+        ]))
+        .unwrap();
+    let lifted_face = lifted.faces().next().unwrap();
+    let controls = vec![
+        vec![pi(0, 0, 0), pi(2, 0, 0)],
+        vec![pi(0, 2, 0), pi(2, 2, 0)],
+    ];
+    let weights = vec![vec![Real::one(); 2]; 2];
+    let knots = vec![2.into(), 2.into(), 4.into(), 4.into()];
+    for sheet in [
+        builder::rational_bezier_patch(controls.clone(), weights.clone()).unwrap(),
+        builder::nurbs_patch(1, 1, controls, weights, knots.clone(), knots).unwrap(),
+    ] {
+        let face = sheet.faces().next().unwrap();
+        let cut = boolean::partition_contained_face_by_plane_region(face, plane)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cut.details().source_face(), face);
+        for model in [cut.model(), &reload(cut.model())] {
+            assert_eq!(model.faces().len(), 2);
+            for part in model.faces() {
+                assert_eq!(part.area().unwrap(), Real::from(2));
+                assert!(part.outer().unwrap().edge_uses().any(|u| {
+                    let edge = u.edge();
+                    let start = edge.start().point().try_coordinates();
+                    let end = edge.end().point().try_coordinates();
+                    let a = pi(1, 0, 0);
+                    let b = pi(1, 2, 0);
+                    (start == Some(&a) && end == Some(&b)) || (start == Some(&b) && end == Some(&a))
+                }));
+            }
+        }
+        assert!(
+            boolean::intersect_faces(face, lifted_face)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            boolean::partition_contained_face_by_plane_region(face, lifted_face)
+                .unwrap()
+                .is_none(),
+            "a parallel plane above the tensor cannot partition it"
+        );
+    }
+    // Every edge lies in the plane, but the interior center is at z = 1.
+    let bowed = builder::rational_bezier_patch(
+        (0..3)
+            .map(|y| {
+                (0..3)
+                    .map(|x| pi(x, y, if x == 1 && y == 1 { 4 } else { 0 }))
+                    .collect()
+            })
+            .collect(),
+        vec![vec![Real::one(); 3]; 3],
+    )
+    .unwrap();
+    assert!(
+        boolean::partition_contained_face_by_plane_region(bowed.faces().next().unwrap(), plane)
+            .unwrap()
+            .is_none()
     );
 }

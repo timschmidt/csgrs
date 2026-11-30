@@ -33441,6 +33441,54 @@ All-target Clippy, private library and atlas HTML, formatting and
 integration-register checks cover this batch.
 The register records 102 current file reviews out of 115 integrated files.
 
+## HyperBRep contained-face partitions and Boolean evidence (30 November 2026)
+
+At `3bcbb3259`, `intersect_faces` certified that a tensor square and
+a planar cutter at z = 1/1,000,000 were disjoint. The public
+`partition_contained_face_by_plane_region` still cut the square at x = 1.
+Its straight-edge trace builder extended each cutter edge into a plane
+perpendicular to the cutter. The graph supplies a prior containment proof,
+but the direct entry point previously accepted two arbitrary validated faces.
+
+The direct path now certifies a plane from the complete tensor control net
+and compares its support with the cutter under strict predicates. The
+regression covers rational Bézier and NURBS sheets, shifted origins,
+opposite normals, and a patch with its entire rim in the cutter plane but
+its center at height 1. On coplanar inputs the two descendant faces each
+have exact area 2 and both use the edge from (1, 0, 0) to (1, 2, 0)
+before and after archive validation. An offset cutter returns no partition.
+The operation retains its existing supporting-line convention for straight
+edges. The [migration note](../MIGRATIONS.md#hyperbrep-contained-face-partitions-2026-11-30)
+identifies affected saved results. The [release comparison](feature-tradeoffs.md#hyperbrep-contained-face-plane-verification-30-november-2026) records output identity and the cost on the coplanar fixture.
+
+Reviewed every declaration and caller-facing contract in
+`crates/hyperbrep/src/ownership/boolean.rs` and
+`crates/hyperbrep/src/geometry/planes.rs`. Checked operand ownership on
+face-pair evidence, face partitions, classified fragments, and graph counts.
+The count of unresolved trims includes only explicit unresolved decisions.
+A retained pair can carry unsupported carrier or unavailable trim evidence.
+
+Reviewed `crates/hyperbrep/tests/body_sets.rs`,
+`crates/hyperbrep/tests/support/body_sets.rs` and
+`crates/hyperbrep/tests/tensor_face_splits.rs` in full, including the
+fresh-process replay branch and its local helpers. Removed a fixture
+helper that could substitute a curve endpoint when coordinates were
+unavailable. Endpoint evaluations now have to coincide with their certified
+endpoints, and the iso-section inverse must locate the independently given
+interior point (1/2, 0, 1/4) at parameter 1/2. The larger
+`src/geometry.rs` and `src/boolean_kernel.rs` received scoped review.
+
+Both all-feature and minimal private Rustdoc builds emitted all 83
+authored declarations in the two reviewed library files with documentation
+and separately listed 15 derived members. Private test-target JSON
+contained 21 documented body-set declarations and 11 tensor declarations.
+The test executables registered 10 and 14 cases respectively. All passed,
+as did 368 all-feature library tests, five doctests, the minimal partition
+regression, both downstream measurement-exchange cases, all-target Clippy,
+private HTML, formatting and the integration-register tests. The
+all-feature library compiled for wasm32-unknown-unknown. The native
+tests supplied the execution evidence.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

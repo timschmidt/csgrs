@@ -5,6 +5,8 @@ pub use crate::boolean_kernel::{
     BooleanError, BooleanOperation, FacePairRelation, FacePairTrim, FaceSelectionAction,
 };
 
+/// Publish all selected solids from a successful kernel result, including the
+/// canonical empty selection. Each index remains attached to its result arena.
 fn bodies(result: ArenaBooleanResult) -> BodySet {
     match result {
         ArenaBooleanResult::Empty => BodySet::empty(),
@@ -93,11 +95,16 @@ pub fn boolean(
     .map(bodies)
 }
 
-/// An owned exact face-pair relation with both source revisions retained.
+/// Evidence for one face pair, retaining both immutable source revisions.
+/// Inspect the complete-carrier relation and its separate trim status to
+/// distinguish proved contact from unsupported or unresolved work.
 #[derive(Clone, Debug)]
 pub struct FacePairIntersection {
+    /// Revision owning the first face index.
     first: Model,
+    /// Revision owning the second face index.
     second: Model,
+    /// Carrier relation, face indices and trim evidence from the kernel.
     data: ArenaFacePairIntersection,
 }
 
@@ -112,11 +119,14 @@ impl FacePairIntersection {
     }
 }
 
-/// A borrowed exact face-pair relation.
+/// Borrowed carrier and trim evidence for two faces in their own revisions.
 #[derive(Clone, Copy, Debug)]
 pub struct FacePairIntersectionRef<'a> {
+    /// First operand revision borrowed for the lifetime of the view.
     first: &'a Model,
+    /// Second operand revision borrowed for the lifetime of the view.
     second: &'a Model,
+    /// Kernel evidence referring to one face in each revision.
     data: &'a ArenaFacePairIntersection,
 }
 
@@ -139,13 +149,18 @@ impl<'a> FacePairIntersectionRef<'a> {
     pub fn relation(self) -> &'a FacePairRelation {
         self.data.relation()
     }
-    /// Borrows exact face-trim evidence.
+    /// Borrow the trim outcome, including unavailable or undecided clipping.
     pub fn trim(self) -> &'a FacePairTrim {
         self.data.trim()
     }
 }
 
-/// Intersects two supported exact faces, retaining both source revisions.
+/// Compare faces from any two validated models, including open sheets.
+/// `Ok(None)` certifies separation. A retained pair can describe intersecting
+/// carriers whose finite trims miss, or a carrier pair outside the solver's
+/// support. Inspect [`FacePairIntersectionRef::relation`] and
+/// [`FacePairIntersectionRef::trim`] before using it as contact evidence.
+/// Strict predicate and geometry failures propagate as [`BooleanError`].
 pub fn intersect_faces(
     first: FaceRef<'_>,
     second: FaceRef<'_>,
@@ -165,7 +180,12 @@ pub fn intersect_faces(
     })
 }
 
-/// Partitions a supported contained face with a planar region.
+/// Partition a rational Bézier or NURBS face lying in the cutter's plane.
+/// Straight cutter edges supply supporting lines. Supported curved boundaries
+/// transfer through their exact inverse parameter curves. The returned faces
+/// partition the original face and retain its input revision.
+/// `Ok(None)` means the containment or trace construction was inapplicable
+/// or produced no split. A failed predicate or topology edit returns an error.
 pub fn partition_contained_face_by_plane_region(
     contained: FaceRef<'_>,
     plane: FaceRef<'_>,
@@ -184,12 +204,17 @@ pub fn partition_contained_face_by_plane_region(
 /// An owned model partitioned by retained face-intersection traces.
 #[derive(Clone, Debug)]
 pub struct PartitionedModel {
+    /// Validated output revision containing all face descendants.
     model: Model,
+    /// Original revision owning the input faces.
     source: Model,
+    /// Per-face edit records and the intermediate revisions needed to interpret their traces.
     partitions: Vec<FacePartition>,
 }
 
 impl PartitionedModel {
+    /// Bind original face indices to the operand and all final descendants to
+    /// the common output, retaining each trace's intermediate edit revisions.
     fn from_parts(
         source: &Model,
         (model, partitions): (ArenaModel, Vec<ArenaFacePartition>),
@@ -225,12 +250,17 @@ impl PartitionedModel {
 /// Retained exact face-selection evidence and its model revision.
 #[derive(Clone, Debug)]
 pub struct FaceSelection {
+    /// Operand revision and the partitions used to classify its boundary.
     partitioned: PartitionedModel,
+    /// Selected solid index in the partitioned revision.
     solid: SolidId,
+    /// Witness, location and selection action for each classified fragment.
     faces: Vec<ArenaClassifiedFace>,
 }
 
 impl FaceSelection {
+    /// Preserve the partition history and bind each classified fragment to its
+    /// output solid in the same revision.
     fn from_parts(source: &Model, result: ArenaFaceSelection) -> Self {
         Self {
             partitioned: PartitionedModel::from_parts(source, (result.model, result.partitions)),
@@ -261,7 +291,9 @@ impl FaceSelection {
 /// One exact face classification tied to the partitioned revision.
 #[derive(Clone, Copy, Debug)]
 pub struct ClassifiedFaceRef<'a> {
+    /// Partitioned revision containing the classified fragment.
     model: &'a Model,
+    /// Borrowed fragment index, spatial witness, location and action.
     data: &'a ArenaClassifiedFace,
 }
 
@@ -273,7 +305,7 @@ impl<'a> ClassifiedFaceRef<'a> {
             id: self.data.face,
         }
     }
-    /// Borrows the exact parameter-interior witness.
+    /// Borrow the spatial point evaluated at a certified interior face parameter.
     pub fn witness(self) -> &'a Point3 {
         &self.data.witness
     }
@@ -290,8 +322,11 @@ impl<'a> ClassifiedFaceRef<'a> {
 /// Reusable exact intersection evidence with both source revisions retained.
 #[derive(Clone, Debug)]
 pub struct SolidIntersectionGraph {
+    /// First operand revision owning the first face of every retained pair.
     first: Model,
+    /// Second operand revision owning the second face of every retained pair.
     second: Model,
+    /// Pairwise carrier and trim evidence, operand solids and work counts.
     inner: ArenaSolidIntersectionGraph,
 }
 
@@ -347,11 +382,13 @@ impl SolidIntersectionGraph {
     pub fn trimmed_curve_fragments(&self) -> usize {
         self.inner.trimmed_curve_fragments()
     }
-    /// Returns pairs with unresolved face-trim decisions.
+    /// Count exact carrier pairs whose trim is [`FacePairTrim::Unresolved`].
+    /// Unavailable clipping and unsupported carriers have separate statuses.
     pub fn unresolved_trim_pairs(&self) -> usize {
         self.inner.unresolved_trim_pairs()
     }
-    /// Iterates over relations with both faces bound to their source models.
+    /// Iterate all retained pairs, including unsupported carriers, with each
+    /// face bound to its source model.
     pub fn intersections(&self) -> impl ExactSizeIterator<Item = FacePairIntersectionRef<'_>> {
         self.inner
             .intersections()

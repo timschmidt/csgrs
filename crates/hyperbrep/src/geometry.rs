@@ -3426,6 +3426,10 @@ impl Surface {
         }
     }
 
+    /// Recover a plane containing the entire tensor from a noncollinear
+    /// triple and exact incidence of every control. Return a plane carrier
+    /// directly. Other families, collinear nets and nonplanar nets yield
+    /// `None`. The derived frame need not be the tensor's parameter chart.
     pub(crate) fn canonical_plane(&self) -> GeometryResult<Option<Self>> {
         let controls = match &self.data.geometry {
             SurfaceGeometry::Plane(_) => return Ok(Some(self.clone())),

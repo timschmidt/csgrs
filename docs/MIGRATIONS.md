@@ -1,5 +1,14 @@
 # Migrations
 
+## HyperBRep contained-face partitions (2026-11-30)
+
+Recompute any direct `partition_contained_face_by_plane_region` result for
+which the caller assumed coplanarity from a projection or a shared rim.
+A parallel offset cutter could split a tensor even when the faces were
+provably disjoint. The operation now checks that the tensor has the
+cutter's supporting plane. Inapplicable inputs return `Ok(None)`.
+Use `intersect_faces` to query a transverse section.
+
 ## HyperBRep model bounds and disjoint Boolean results (2026-11-30)
 
 Recompute saved model bounds and any disjoint Boolean decisions derived

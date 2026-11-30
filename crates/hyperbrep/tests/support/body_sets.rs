@@ -1,19 +1,24 @@
-//! Shared native/WASM semantic cases. Rectangle expectations use independent
-//! integer-cell arithmetic, not another wrapper of the Boolean kernel.
+//! Body-set composition cases for the native test harness. The rectangular
+//! fixtures use integer-cell membership and height to check regularized volumes.
 
 use hyperbrep::*;
 
+/// Axis-aligned footprint [x_min, y_min, x_max, y_max] with integer corners.
 type Rect = [i32; 4];
 
+/// Lift three integer fixture coordinates into exact model space.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Represent the exact half-integer n/2 used for cell centers and splits.
 fn half(n: i32) -> Real {
     (Real::from(n) / Real::from(2)).unwrap()
 }
+/// Build a prism over the x interval with y and z both ranging from 0 to 2.
 fn cuboid(x0: i32, x1: i32) -> BodySet {
     builder::cuboid(point(x0, 0, 0), point(x1, 2, 2)).unwrap()
 }
+/// Extrude each footprint separately from z = 0 to z = 2, retaining overlaps in the selection.
 fn rects(rects: &[Rect]) -> BodySet {
     builder::extrude_regions(
         &rects
@@ -32,14 +37,17 @@ fn rects(rects: &[Rect]) -> BodySet {
     )
     .unwrap()
 }
+/// Test for strict interior membership in at least one selected solid. These probes avoid shared seams.
 fn inside(set: &BodySet, point: &Point3) -> bool {
     set.bodies()
         .any(|s| s.classify_point(point).unwrap() == SolidPointLocation::Inside)
 }
+/// Sum individual solid volumes. Tests use this as union volume only for interior-disjoint results.
 fn volume(set: &BodySet) -> Real {
     set.bodies()
         .fold(Real::zero(), |v, s| v + s.volume().unwrap())
 }
+/// Validate the complete backing model after JSON decoding and check counts and deterministic re-encoding.
 fn replay(set: &BodySet) -> Model {
     let json = set.model().to_json().unwrap();
     let model = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -50,6 +58,7 @@ fn replay(set: &BodySet) -> Model {
     assert_eq!(model.counts(), set.model().counts());
     model
 }
+/// Compare open unit-cell centers and total volume against integer rectangle arithmetic on the fixture grid.
 fn same_cells(actual: &BodySet, first: &[Rect], second: &[Rect], operation: BooleanOperation) {
     let contains = |rects: &[Rect], x: i32, y: i32| {
         rects
@@ -82,6 +91,7 @@ fn same_cells(actual: &BodySet, first: &[Rect], second: &[Rect], operation: Bool
     replay(actual);
 }
 
+/// Consume both constructed and computed empty sets through Boolean identities, transforms and further cuts.
 pub fn empty_identities_continue() {
     let a = cuboid(0, 4);
     let empty = BodySet::empty();
@@ -131,6 +141,7 @@ pub fn empty_identities_continue() {
     }
 }
 
+/// Collect and remove separate prisms, then bridge, split and restore two components.
 pub fn disconnected_accumulation_removal_and_bridge() {
     let operands = [cuboid(0, 2), cuboid(4, 6), cuboid(8, 9)];
     let mut accumulated = BodySet::empty();
@@ -175,6 +186,7 @@ pub fn disconnected_accumulation_removal_and_bridge() {
     replay(&restored);
 }
 
+/// Compare all four regularized operations on overlapping, duplicated and separated rectangle selections.
 pub fn overlapping_selections_follow_union_semantics() {
     let cases = [
         (
@@ -239,6 +251,7 @@ pub fn overlapping_selections_follow_union_semantics() {
     }
 }
 
+/// Keep an unselected sibling out of Boolean results even when it shares the operand revision.
 pub fn unselected_bodies_never_reappear() {
     let original = rects(&[[0, 0, 2, 2], [4, 0, 6, 2]]);
     let selected = BodySet::from_solid(original.bodies().nth(1).unwrap());
@@ -262,6 +275,7 @@ pub fn unselected_bodies_never_reappear() {
     assert!(!inside(&cut, &point(5, 1, 1)));
 }
 
+/// Track translated prism material, a through-hole and an enclosed spherical void through composition.
 pub fn holes_symbolic_coordinates_and_cavities() {
     let outer = cuboid(0, 6);
     let cutter = builder::cuboid(point(2, 0, 0), point(4, 2, 2)).unwrap();
@@ -320,6 +334,7 @@ pub fn holes_symbolic_coordinates_and_cavities() {
     replay(&combined);
 }
 
+/// Carry a nonmaterialized quintic split through union, archive validation and a second edge split.
 pub fn selected_parameters_survive_collection() {
     let curve = Curve3::rational_bezier(
         [-5, -7, -9, -11, -13, 145]
@@ -370,6 +385,7 @@ pub fn selected_parameters_survive_collection() {
     assert_eq!(continued.model().solids().count(), 2);
 }
 
+/// Reject an invalid archive edge and a collapsed cuboid, then check that a failed tangent union preserves its operand.
 pub fn failures_are_atomic_and_empty_does_not_admit_raw_models() {
     let empty = BodySet::empty();
     let original = cuboid(0, 2);
@@ -446,6 +462,7 @@ pub fn edge_and_point_contacts_keep_both_solids() {
     }
 }
 
+/// Preserve a rational gap of 10⁻¹² during strict Boolean operations inside a provisional curve scope.
 pub fn exact_gap_and_ambient_policy_survive_composition() {
     let tiny: Real = "1e-12".parse().unwrap();
     let first = builder::cuboid(point(0, 0, 0), point(1, 1, 1)).unwrap();
@@ -479,6 +496,7 @@ pub fn exact_gap_and_ambient_policy_survive_composition() {
     outer.certified().unwrap();
 }
 
+/// Apply all four same-selection identities to a rational sweep under a zero solver-work budget.
 pub fn selection_identity_covers_curved_sweeps() {
     let profile = [(0, 0), (2, 0), (2, 2), (0, 2)].map(|(x, y)| Point2::new(x.into(), y.into()));
     let path = Curve3::rational_bezier(
