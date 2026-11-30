@@ -481,7 +481,7 @@ def fuzz_chart(op, series, xlabel):
             jitter = (i / max(len(group) - 1, 1) - 0.5) * spacing if len(group) > 1 else 0
             x, y = xs(m) + jitter, ys(p[1])
             out.append(marker("circle", x, y, "--series-1", hollow=failed(p), size=4))
-            label = point_label(p) if p[5] in ("error", "ceiling", "memory-ceiling") else ""
+            label = point_label(p) if why(p) or p[5] in ("error", "ceiling", "memory-ceiling") else ""
             pdata.append([round(x, 1), round(y, 1), sig(p[1]), fmt_mag(m), label])
     med = []
     for m in mags:
@@ -573,7 +573,7 @@ def table(op):
             cells = []
             for s in op["series"]:
                 p = next((p for p in s["points"] if p[0] == m), None)
-                text = "—" if p is None else (p[5] if p[1] is None else fmt_ns(p[1]) + ("" if p[5] in ("ok", "single") else f" ({point_label(p)})"))
+                text = "—" if p is None else (p[5] if p[1] is None else fmt_ns(p[1]) + ("" if p[5] in ("ok", "single") and not why(p) else f" ({point_label(p)})"))
                 cells.append(f"<td>{esc(text)}</td>")
             rows.append(f"<tr><td>{esc(fmt_mag(m))}</td>{''.join(cells)}</tr>")
         parts.append(f"<table><tr><th>{esc(op['magnitude'])}</th>{head}</tr>{''.join(rows)}</table>")

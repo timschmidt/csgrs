@@ -6,6 +6,15 @@ use std::fmt;
 /// Result alias used by fallible hypermesh APIs.
 pub type HypermeshResult<T> = Result<T, HypermeshError>;
 
+/// Reserve space for a counted operation before constructing any of its rows.
+pub(crate) fn reserved<T>(count: usize, operation: &'static str) -> HypermeshResult<Vec<T>> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| HypermeshError::CapacityOverflow { operation })?;
+    Ok(values)
+}
+
 /// Errors reported by exact geometric routines.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HypermeshError {
@@ -38,6 +47,11 @@ pub enum HypermeshError {
     InvalidBooleanProgram {
         /// Program invariant that was violated.
         reason: &'static str,
+    },
+    /// A single-mesh conversion received a batch with zero or multiple result rows.
+    ExpectedSingleBooleanOutput {
+        /// Number of requested Boolean roots in the supplied batch.
+        actual: usize,
     },
     /// A finite triangle mesh was requested for a Boolean result whose
     /// exterior cell is inside the result.
@@ -171,6 +185,9 @@ impl fmt::Display for HypermeshError {
             ),
             Self::InvalidBooleanProgram { reason } => {
                 write!(f, "invalid Boolean truth program: {reason}")
+            }
+            Self::ExpectedSingleBooleanOutput { actual } => {
+                write!(f, "expected one Boolean output row, received {actual}")
             }
             Self::UnboundedBooleanOutput { output } => write!(
                 f,

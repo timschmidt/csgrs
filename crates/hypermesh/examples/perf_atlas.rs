@@ -11,56 +11,60 @@
 //!
 //! Hypermesh has one scalar type, `hyperreal::Real`, so the scalar axis is
 //! the coordinate representation stored in it:
-//! - integer: whole coordinates;
-//! - dyadic: binary64 coordinates converted exactly (53-bit dyadic rationals);
-//! - decimal: coordinates rounded to `n / 10^6`, rationals with non-dyadic
-//!   denominators;
+//! - integer: samples scaled by 1024 and rounded to whole coordinates;
+//! - dyadic: binary64 coordinates converted exactly;
+//! - decimal: coordinates rounded to `n / 10^6`, which may reduce to a dyadic or integer;
 //! - irrational: meshes rotated by 30 degrees, whose coordinates are exact
 //!   expressions in `sqrt(3)`.
 //!
 //! The predicate policy (`STRICT`, used by csgrs, or `APPROXIMATE_512`) is a
-//! second backend axis. Input kinds: UV spheres (curved, general position),
+//! second backend axis. Input kinds: triangulated UV spheres,
 //! subdivided boxes (many coplanar faces, as in prismatic CAD parts), rotated
 //! boxes, nested and disjoint operands, and cubes offset by `2^-k`.
 //!
 //! Magnitudes are triangle counts unless an axis says otherwise. With
 //! `--resources`, mesh results report `Shape { nodes: triangles, depth:
 //! deepest coordinate expression, bits: largest stored coordinate rational }`.
-//! Chained Boolean programs report the CSG expression depth instead, and BVHs
-//! report their node count. Hypermesh has no BSP tree; its broad phase is a
-//! BVH whose depth is not public, so BVH shapes report nodes only.
+//! Explicit difference programs report their DAG depth. Eager chains report the
+//! number of binary operations. Polygon BVH builds report node count. A scalar
+//! walk that exceeds 4096 nodes suppresses the mesh shape for that observation.
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 use std::num::NonZeroU32;
 
 use hypermesh::{
-    ApproxBounds, BooleanExpression, BooleanMeshBatch, BooleanOp, BooleanProgram, ConvexPolygon,
-    ExactBvh, ExactPointBvh, HypermeshResult, MeshContext, MeshOutcome, Plane, Point3,
-    PredicatePolicy, Real, SurfaceNetsGrid, Triangle, TriangleMesh, Vector3, boolean,
-    boolean_mesh_is_closed, certify_convex_mesh, convex_hull, minkowski_hull, minkowski_sum,
-    polygon_soup, surface_nets_standalone,
+    ApproxBounds, BooleanExpression, BooleanMeshBatch, BooleanOp, BooleanProgram,
+    ConstructionEvidence, ConvexPolygon, ExactBvh, ExactPointBvh, HypermeshResult, MeshContext,
+    MeshOutcome, Plane, Point3, PredicatePolicy, Real, SurfaceNetsGrid, Triangle, TriangleMesh,
+    Vector3, boolean, boolean_mesh_closure_evidence, certify_convex_mesh, convex_hull,
+    minkowski_hull, minkowski_sum, polygon_soup, surface_nets_standalone,
 };
 use hyperreal::Rational;
-use perf_atlas::{Atlas, Rng, Shape, Shaped, powers_of_two};
+use perf_atlas::{Atlas, Checked, Outcome, Rng, Shape, Shaped, powers_of_two};
 
 /// Heap accounting for `--resources` runs; only this atlas binary installs it.
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// Require certified predicates for fixture construction and ordinary geometry workloads.
 const STRICT: MeshContext = MeshContext::new(PredicatePolicy::STRICT);
+/// Allow a 512-bit terminal only in the policy comparison.
 const APPROX: MeshContext = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
 
 /// UV-sphere longitudes; a sphere with `s` longitudes has `s * (s - 2)` triangles.
 const SEGMENTS: [usize; 10] = [6, 8, 12, 16, 24, 32, 48, 64, 96, 128];
 
+/// Represent a whole fixture coordinate exactly.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Lift the exact binary value of a finite floating-point sample. Nonfinite samples panic.
 fn f(value: f64) -> Real {
     Real::try_from(value).expect("finite coordinate")
 }
 
+/// Construct a rational fixture coordinate from signed integers and a nonzero denominator.
 fn ratio(numerator: i64, denominator: i64) -> Real {
     (r(numerator) / r(denominator)).expect("nonzero denominator")
 }
@@ -77,6 +81,7 @@ fn pow2_inverse(k: u32) -> Real {
     (Real::one() / Real::from(out)).expect("nonzero power of two")
 }
 
+/// Lift three finite sampled coordinates into the point used by the mesh kernel.
 fn point(x: f64, y: f64, z: f64) -> Point3 {
     Point3::new(f(x), f(y), f(z))
 }
@@ -84,22 +89,27 @@ fn point(x: f64, y: f64, z: f64) -> Point3 {
 /// A coordinate converter for one representation kind.
 type Coordinate = fn(f64) -> Real;
 
+/// Retain the binary64 sample unchanged as an exact dyadic coordinate.
 fn dyadic(value: f64) -> Real {
     f(value)
 }
 
+/// Round a fixture coordinate to the nearest millionth, then construct that rational number.
 fn decimal(value: f64) -> Real {
     ratio((value * 1e6).round() as i64, 1_000_000)
 }
 
+/// Scale by 1024 before rounding so different sphere samples survive on an integer grid.
 fn integer(value: f64) -> Real {
     r((value * 1024.0).round() as i64)
 }
 
+/// Count triangular facets for an even longitude count from the atlas ladder.
 fn sphere_triangles(segments: usize) -> usize {
     segments * (segments - 2)
 }
 
+/// Invert the finite sphere-size ladder, panicking on a magnitude outside that ladder.
 fn segments_for(triangles: f64) -> usize {
     SEGMENTS
         .into_iter()
@@ -107,6 +117,7 @@ fn segments_for(triangles: f64) -> usize {
         .expect("magnitude is a sphere triangle count")
 }
 
+/// Return the emitted sphere triangle counts in increasing longitude order.
 fn sphere_sizes() -> Vec<f64> {
     SEGMENTS
         .iter()
@@ -163,13 +174,19 @@ fn sphere_with(
             v(stacks - 1, j),
         ));
     }
-    TriangleMesh::new(positions, triangles)
+    TriangleMesh::from_construction(
+        positions,
+        triangles,
+        ConstructionEvidence::DECLARED_COORDINATES.with_sampling(),
+    )
 }
 
+/// Build the sampled UV surface using exact lifts of its finite binary64 positions.
 fn sphere(segments: usize, centre: [f64; 3], radius: f64) -> TriangleMesh {
     sphere_with(segments, centre, radius, dyadic)
 }
 
+/// Connect increasing coordinate bounds with two outward-oriented triangles on each face.
 fn cuboid(min: [Real; 3], max: [Real; 3]) -> TriangleMesh {
     let corner = |x: bool, y: bool, z: bool| {
         let pick = |high: bool, axis: usize| {
@@ -181,7 +198,7 @@ fn cuboid(min: [Real; 3], max: [Real; 3]) -> TriangleMesh {
         };
         Point3::new(pick(x, 0), pick(y, 1), pick(z, 2))
     };
-    TriangleMesh::new(
+    TriangleMesh::from_construction(
         vec![
             corner(false, false, false),
             corner(true, false, false),
@@ -209,9 +226,12 @@ fn cuboid(min: [Real; 3], max: [Real; 3]) -> TriangleMesh {
         .into_iter()
         .map(|[a, b, c]| Triangle::new(a, b, c))
         .collect(),
+        ConstructionEvidence::DECLARED_COORDINATES,
     )
 }
 
+/// Center a cuboid at the supplied coordinates using the same positive half extent on every
+/// axis.
 fn cube(centre: [Real; 3], half: &Real) -> TriangleMesh {
     let min = centre.clone().map(|c| &c - half);
     let max = centre.map(|c| &c + half);
@@ -227,29 +247,36 @@ fn boxed(levels: u32, centre: [Real; 3], half: &Real) -> TriangleMesh {
     }
 }
 
+/// List exact triangle counts for zero through the requested number of cube subdivisions.
 fn box_sizes(max_level: u32) -> Vec<f64> {
     (0..=max_level)
         .map(|l| (12 * 4usize.pow(l)) as f64)
         .collect()
 }
 
+/// Recover a subdivision count for a magnitude drawn from the box-size ladder.
 fn box_level(triangles: f64) -> u32 {
     ((triangles / 12.0).log2() / 2.0).round() as u32
 }
 
+/// Apply a STRICT rotation about the z axis. An unavailable transform fails fixture setup.
 fn rotated(mesh: &TriangleMesh, degrees: i64) -> TriangleMesh {
     mesh.try_rotated_xyz_degrees(&STRICT, r(0), r(0), r(degrees))
         .expect("rotation of a finite mesh")
         .into_value()
 }
 
-/// A mesh with the same coordinates and indices but no retained facts, so a
-/// timed call never reuses validation cached by an earlier call.
+/// Copy buffers and their construction qualifications to a new mesh owner with cold topology
+/// caches. Cloned scalars can still share expression nodes and refinement caches.
 fn fresh(mesh: &TriangleMesh) -> TriangleMesh {
-    TriangleMesh::new(mesh.positions.to_vec(), mesh.triangles.to_vec())
+    TriangleMesh::from_construction(
+        mesh.positions.to_vec(),
+        mesh.triangles.to_vec(),
+        mesh.construction_evidence(),
+    )
 }
 
-/// Build an input once per magnitude, then hand out fresh copies of it.
+/// Cache one value per binary64 magnitude and clone it on each request. Mesh clones share their buffers.
 fn memo<V: Clone>(cache: &mut HashMap<u64, V>, key: f64, build: impl FnOnce() -> V) -> V {
     cache.entry(key.to_bits()).or_insert_with(build).clone()
 }
@@ -271,6 +298,7 @@ fn mesh_shape(mesh: &TriangleMesh) -> Option<Shape> {
     })
 }
 
+/// Native completion or failure of a mesh-producing measurement.
 type MeshResult = HypermeshResult<TriangleMesh>;
 
 /// Attach a resource reader to the mesh while preserving the operation result.
@@ -278,6 +306,8 @@ fn shaped_mesh(result: MeshResult) -> Shaped<MeshResult> {
     Shaped::new(result, |result| result.as_ref().ok().and_then(mesh_shape))
 }
 
+/// Attach resource observation to a mesh produced under STRICT. Its construction evidence stays
+/// on the mesh.
 fn shaped_outcome(result: HypermeshResult<MeshOutcome<TriangleMesh>>) -> Shaped<MeshResult> {
     shaped_mesh(result.map(MeshOutcome::into_value))
 }
@@ -290,6 +320,7 @@ fn batch_shape(batch: &BooleanMeshBatch) -> Option<Shape> {
     })
 }
 
+/// Shared Boolean output or the native kernel failure.
 type BatchResult = HypermeshResult<BooleanMeshBatch>;
 
 /// Read shared vertex and triangle measures only for a successful Boolean batch.
@@ -322,6 +353,8 @@ fn chained_mesh(result: Chained<TriangleMesh>) -> Shaped<Chained<TriangleMesh>> 
     })
 }
 
+/// Evaluate one Boolean root over two mesh views for the STRICT fixtures, retaining batch
+/// construction evidence.
 fn pair(context: &MeshContext, a: &TriangleMesh, b: &TriangleMesh, op: BooleanOp) -> BatchResult {
     boolean(
         context,
@@ -331,28 +364,55 @@ fn pair(context: &MeshContext, a: &TriangleMesh, b: &TriangleMesh, op: BooleanOp
     .map(MeshOutcome::into_value)
 }
 
-fn first_mesh(batch: BatchResult) -> MeshResult {
-    batch?
-        .into_triangle_meshes()?
-        .pop()
-        .ok_or(hypermesh::HypermeshError::EmptyInput)
+/// Time a policy-selected Boolean while reporting the predicate certainty actually consumed.
+struct PolicyUnion(
+    /// The union batch and its local certainty, or the kernel error.
+    HypermeshResult<MeshOutcome<BooleanMeshBatch>>,
+);
+
+impl Outcome for PolicyUnion {
+    /// A completed result under either selected policy counts as completed geometry.
+    fn succeeded(&self) -> bool {
+        self.0.is_ok()
+    }
+
+    /// Only the current Boolean contributes to this local certainty receipt.
+    fn success_note(&self) -> Option<String> {
+        Some(format!(
+            "local predicates: {:?}",
+            self.0.as_ref().ok()?.certainty
+        ))
+    }
+
+    /// Retain the kernel failure when the Boolean could not produce a batch.
+    fn reason(&self) -> Option<String> {
+        self.0.reason()
+    }
+
+    /// Count the triangles and inspect the shared coordinates after the measurement window.
+    fn shape(&self) -> Option<Shape> {
+        batch_shape(&self.0.as_ref().ok()?.value)
+    }
 }
 
 /// A topologically ordered truth program and its root.
-#[derive(Clone)]
 struct Program {
+    /// Truth nodes in dependency order. Operand indices address the ordered input mesh list.
     nodes: Vec<BooleanExpression>,
+    /// Node index of the single result requested from the arrangement.
     root: u32,
 }
 
 impl Program {
+    /// Append a node and select it as the current root. Atlas programs fit in 32-bit node
+    /// indices.
     fn push(&mut self, node: BooleanExpression) -> u32 {
         self.nodes.push(node);
         self.root = self.nodes.len() as u32 - 1;
         self.root
     }
 
-    /// Nodes on the longest path from the root to an operand.
+    /// Count explicit nodes on the longest dependency path. A built-in variadic operation occupies one node.
     fn depth(&self) -> u64 {
         let mut depth: Vec<u64> = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
@@ -384,7 +444,7 @@ impl Program {
         program
     }
 
-    /// `A - (B1 | B2 | ...)` with a balanced union tree.
+    /// Build `A - (B1 | B2 | ...)` with a balanced union tree for at least one tool.
     fn balanced_difference(tools: usize) -> Self {
         let mut program = Self {
             nodes: Vec::new(),
@@ -494,10 +554,13 @@ fn operands(kind: &str, triangles: f64) -> [TriangleMesh; 2] {
     }
 }
 
+/// Select the subdivision ladder for the two named box workloads.
 fn is_box_kind(kind: &str) -> bool {
     kind.contains("boxes")
 }
 
+/// Register operand-size grids, scalar and policy sweeps, and eager versus shared-arrangement
+/// Boolean chains.
 fn booleans(atlas: &mut Atlas) {
     let spheres = sphere_sizes();
     let boxes = box_sizes(5);
@@ -603,7 +666,7 @@ fn booleans(atlas: &mut Atlas) {
         "boolean",
         "union by predicate policy",
         "triangles per operand",
-        "Union under STRICT (certified decisions only) and APPROXIMATE_512 (may consume the 512-bit terminal decision).",
+        "Union under STRICT (certified decisions only) and APPROXIMATE_512 (permits the 512-bit terminal decision). Completed points report the actual local predicate receipt.",
     );
     for (policy, context) in [("STRICT", STRICT), ("APPROXIMATE_512", APPROX)] {
         for kind in ["spheres (dyadic)", "rotated boxes (irrational)"] {
@@ -616,7 +679,13 @@ fn booleans(atlas: &mut Atlas) {
                     let [a, b] = memo(&mut cache, m, || operands(kind, m));
                     [fresh(&a), fresh(&b)]
                 },
-                move |[a, b]| shaped_batch(pair(&context, a, b, BooleanOp::Union)),
+                move |[a, b]| {
+                    PolicyUnion(boolean(
+                        &context,
+                        &[a.as_ref(), b.as_ref()],
+                        BooleanProgram::Operation(BooleanOp::Union),
+                    ))
+                },
             );
         }
     }
@@ -626,7 +695,7 @@ fn booleans(atlas: &mut Atlas) {
         "boolean",
         "near-coincident faces",
         "offset exponent k (offset 2^-k)",
-        "Union of two unit cubes offset by 2^-k, on every axis or along x only (two exactly coplanar face pairs): distance to degeneracy.",
+        "Union of two cubes of side 2 offset by 2^-k, on every axis or along x only (four exactly coplanar face pairs): distance to degeneracy.",
     );
     for (kind, axes) in [
         ("offset on x, y, z", [true; 3]),
@@ -677,7 +746,11 @@ fn booleans(atlas: &mut Atlas) {
                         Point3::new(jitter(&p.x), jitter(&p.y), jitter(&p.z))
                     })
                     .collect();
-                TriangleMesh::new(positions, mesh.triangles.to_vec())
+                TriangleMesh::from_construction(
+                    positions,
+                    mesh.triangles.to_vec(),
+                    mesh.construction_evidence(),
+                )
             })
         },
         |[a, b]| shaped_batch(pair(&STRICT, a, b, BooleanOp::Union)),
@@ -713,6 +786,7 @@ fn booleans(atlas: &mut Atlas) {
         "cutting tools",
         "A block minus k through-holes evaluated as one Boolean program: a linear chain ((A - B1) - B2)..., a balanced union of tools, or the built-in variadic difference. Shape depth is the program depth.",
     );
+    /// Construct a single-root truth program for the requested positive tool count.
     type Build = fn(usize) -> Program;
     let programs: [(&str, Build); 3] = [
         ("linear chain", Program::linear_difference),
@@ -778,7 +852,8 @@ fn booleans(atlas: &mut Atlas) {
                 let mut acc = Ok(meshes[0].clone());
                 for tool in &meshes[1..] {
                     acc = acc.and_then(|body| {
-                        first_mesh(pair(&STRICT, &body, tool, BooleanOp::Difference))
+                        pair(&STRICT, &body, tool, BooleanOp::Difference)
+                            .and_then(TriangleMesh::try_from)
                     });
                 }
                 chained_mesh((acc, meshes.len() as u64 - 1))
@@ -803,13 +878,17 @@ fn booleans(atlas: &mut Atlas) {
         |meshes| {
             let mut acc = Ok(meshes[0].clone());
             for next in &meshes[1..] {
-                acc = acc.and_then(|body| first_mesh(pair(&STRICT, &body, next, BooleanOp::Union)));
+                acc = acc.and_then(|body| {
+                    pair(&STRICT, &body, next, BooleanOp::Union).and_then(TriangleMesh::try_from)
+                });
             }
             chained_mesh((acc, meshes.len() as u64 - 1))
         },
     );
 }
 
+/// Register refinement, smoothing, rotation, hull, solid sum, horizontal section and sampled-
+/// field workloads.
 fn mesh_operations(atlas: &mut Atlas) {
     let spheres = sphere_sizes();
     let levels: Vec<f64> = (1..=7).map(f64::from).collect();
@@ -885,7 +964,7 @@ fn mesh_operations(atlas: &mut Atlas) {
         "mesh",
         "rotate",
         "triangles",
-        "Exact rotation about z by 90 degrees (rational image), 30 degrees (sqrt(3)) and 7 degrees (transcendental), with certified validity checks.",
+        "Exact rotation about z by 90 degrees (rational image), 30 degrees (sqrt(3)) and 7 degrees (algebraic sine and cosine), with certified validity checks.",
     );
     for degrees in [90, 30, 7] {
         atlas.sweep(
@@ -903,7 +982,7 @@ fn mesh_operations(atlas: &mut Atlas) {
         "mesh",
         "convex hull",
         "points",
-        "Exact 3D convex hull: random integer points in a cube, binary64 points on a sphere (all extreme), exactly cospherical rational points, and an integer lattice (many coplanar points).",
+        "Exact 3D convex hull: random integer points in a cube, normalized binary64 sphere samples, exactly cospherical rational points, and an integer lattice (many coplanar points).",
     );
     for kind in [
         "uniform cube (integer)",
@@ -924,7 +1003,7 @@ fn mesh_operations(atlas: &mut Atlas) {
         "mesh",
         "minkowski sum grid",
         "hull points in A",
-        "Regularized Minkowski sum of two exactly convex balls (exact hulls of n Fibonacci-sphere points) whose sizes vary independently: a ball-end tool around a convex part. Binary64 UV spheres are not exactly convex and take the general path; two 24-triangle ones took 31 s, so they are left out.",
+        "Regularized Minkowski sum of two convex polyhedra of independent sizes, each the exact hull of binary64 Fibonacci-sphere samples.",
     );
     atlas.grid(
         "ball ⊕ ball",
@@ -932,8 +1011,8 @@ fn mesh_operations(atlas: &mut Atlas) {
         ("hull points in B", &ball_points),
         |a, b, _| {
             (
-                convex_ball(a as usize, [0.0; 3], 1.0),
-                convex_ball(b as usize, [0.3, 0.2, 0.1], 0.5),
+                fibonacci_hull(a as usize, [0.0; 3], 1.0),
+                fibonacci_hull(b as usize, [0.3, 0.2, 0.1], 0.5),
             )
         },
         |(a, b)| shaped_outcome(minkowski_sum(&STRICT, a, b)),
@@ -942,19 +1021,20 @@ fn mesh_operations(atlas: &mut Atlas) {
         "mesh",
         "minkowski sum (nonconvex)",
         "hull points in the ball",
-        "Minkowski sum of a nonconvex L-bracket (a union of two boxes) with an exactly convex ball of growing size: the rounding-offset workflow.",
+        "Minkowski sum of a nonconvex L-bracket (a union of two boxes) with a convex polyhedral tool built from progressively more sphere samples.",
     );
-    let bracket = first_mesh(pair(
+    let bracket = pair(
         &STRICT,
         &cuboid([r(0), r(0), r(0)], [r(4), r(1), r(1)]),
         &cuboid([r(0), r(0), r(0)], [r(1), r(4), r(1)]),
         BooleanOp::Union,
-    ))
+    )
+    .and_then(TriangleMesh::try_from)
     .expect("L-bracket union");
     atlas.sweep(
         "L-bracket ⊕ ball",
         &ball_points,
-        |m, _| (fresh(&bracket), convex_ball(m as usize, [0.0; 3], 0.25)),
+        |m, _| (fresh(&bracket), fibonacci_hull(m as usize, [0.0; 3], 0.25)),
         |(a, b)| shaped_outcome(minkowski_sum(&STRICT, a, b)),
     );
     atlas.operation(
@@ -1022,23 +1102,7 @@ fn mesh_operations(atlas: &mut Atlas) {
         "sphere",
         &layers,
         |n, _| (fresh(&body), n as usize),
-        |(mesh, layers)| {
-            let mut segments = Vec::with_capacity(*layers);
-            for i in 0..*layers {
-                let z = -1.0 + 2.0 * (i as f64 + 0.5) / *layers as f64;
-                segments.push(
-                    mesh.slice_z(&STRICT, &f(z))
-                        .map(|s| s.into_value().segments.len() as u64),
-                );
-            }
-            Shaped::new(segments, |segments| {
-                Some(Shape {
-                    nodes: segments.iter().flatten().sum(),
-                    depth: 0,
-                    bits: 0,
-                })
-            })
-        },
+        |(mesh, layers)| slice_stack(mesh, *layers),
     );
 
     atlas.operation(
@@ -1062,8 +1126,25 @@ fn mesh_operations(atlas: &mut Atlas) {
     }
 }
 
-/// An exactly convex ball: the exact hull of `n` Fibonacci-sphere points.
-fn convex_ball(n: usize, centre: [f64; 3], radius: f64) -> TriangleMesh {
+/// Slice at layer midpoints in z between −1 and 1. Report total segments only after
+/// every STRICT section completes. Propagate the first failure.
+fn slice_stack(mesh: &TriangleMesh, layers: usize) -> Shaped<HypermeshResult<u64>> {
+    let total: HypermeshResult<u64> = (0..layers).try_fold(0, |total, i| {
+        let z = -1.0 + 2.0 * (i as f64 + 0.5) / layers as f64;
+        mesh.slice_z(&STRICT, &f(z))
+            .map(|s| total + s.value.segments.len() as u64)
+    });
+    Shaped::new(total, |total| {
+        Some(Shape {
+            nodes: *total.as_ref().ok()?,
+            depth: 0,
+            bits: 0,
+        })
+    })
+}
+
+/// Build the exact convex polyhedron of `n` binary64 Fibonacci-sphere samples.
+fn fibonacci_hull(n: usize, centre: [f64; 3], radius: f64) -> TriangleMesh {
     let golden = PI * (3.0 - 5f64.sqrt());
     let points: Vec<Point3> = (0..n)
         .map(|i| {
@@ -1080,8 +1161,11 @@ fn convex_ball(n: usize, centre: [f64; 3], radius: f64) -> TriangleMesh {
     convex_hull(&STRICT, &points)
         .expect("nondegenerate points")
         .into_value()
+        .with_inherited_construction(ConstructionEvidence::DECLARED_COORDINATES.with_sampling())
 }
 
+/// Draw the selected finite point cloud. Only the rational stereographic recipe enforces the
+/// unit-sphere equation exactly.
 fn hull_points(kind: &str, n: usize, rng: &mut Rng) -> Vec<Point3> {
     match kind {
         "uniform cube (integer)" => (0..n)
@@ -1129,8 +1213,12 @@ fn hull_points(kind: &str, n: usize, rng: &mut Rng) -> Vec<Point3> {
     }
 }
 
+/// Origin, unit grid spacing, resolution per axis and x-fastest scalar samples for Surface
+/// Nets.
 type Field = (Point3, Vector3, u32, Vec<Real>);
 
+/// Sample an integer quadratic sphere field or lift a binary64 gyroid field on the cubic
+/// lattice.
 fn field(kind: &str, n: u32) -> Field {
     let mut values = Vec::with_capacity((n * n * n) as usize);
     let c = i64::from(n) - 1;
@@ -1157,6 +1245,8 @@ fn field(kind: &str, n: u32) -> Field {
     )
 }
 
+/// Prepare the validated source polygons of a nonempty sphere under STRICT, failing setup on
+/// invalid geometry.
 fn soup_polygons(mesh: &TriangleMesh) -> Vec<ConvexPolygon> {
     polygon_soup(&STRICT, &[mesh.as_ref()])
         .expect("valid sphere")
@@ -1164,6 +1254,7 @@ fn soup_polygons(mesh: &TriangleMesh) -> Vec<ConvexPolygon> {
         .polygons
 }
 
+/// Count nodes in a completed polygon BVH. Tree depth and coordinate width are unmeasured.
 fn bvh_shape(bvh: &HypermeshResult<ExactBvh>) -> Option<Shape> {
     bvh.as_ref().ok().map(|bvh| Shape {
         nodes: bvh.node_count() as u64,
@@ -1172,6 +1263,17 @@ fn bvh_shape(bvh: &HypermeshResult<ExactBvh>) -> Option<Shape> {
     })
 }
 
+/// Require the positive predicate advertised for a fixture and retain kernel errors.
+fn require_true(result: HypermeshResult<bool>, expected: &str) -> Checked<()> {
+    match result {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!("expected {expected}, received false")),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Register BVH construction and traversal, mesh queries and validation of known fixture
+/// properties.
 fn queries(atlas: &mut Atlas) {
     let spheres = sphere_sizes();
     atlas.operation(
@@ -1298,8 +1400,11 @@ fn queries(atlas: &mut Atlas) {
                 (fresh(&mesh), probe)
             },
             |(mesh, probe)| {
-                mesh.contains_point(&STRICT, probe)
-                    .map(MeshOutcome::into_value)
+                require_true(
+                    mesh.contains_point(&STRICT, probe)
+                        .map(MeshOutcome::into_value),
+                    "probe inside the mesh",
+                )
             },
         );
     }
@@ -1397,6 +1502,7 @@ fn queries(atlas: &mut Atlas) {
             },
         );
     }
+    /// Run a validation expected to produce a true verdict or a kernel diagnostic.
     type Check = fn(&TriangleMesh) -> HypermeshResult<bool>;
     let checks: [(&str, &str, Check); 4] = [
         (
@@ -1417,7 +1523,7 @@ fn queries(atlas: &mut Atlas) {
         ),
         (
             "certify convex",
-            "Certify that every vertex lies in every face half-space: binary64 UV spheres (not exactly convex, so they fail) and exact hulls of n sphere points (axis: triangles, or points for hulls).",
+            "Certify that every vertex lies in every face half-space: binary64 UV sphere samples (convexity can fail after rounding) and exact hulls of n sphere points (axis: triangles, or points for hulls).",
             |m| certify_convex_mesh(&STRICT, m.as_ref()).map(|_| true),
         ),
         (
@@ -1437,7 +1543,7 @@ fn queries(atlas: &mut Atlas) {
                     sphere(segments_for(m), [0.0; 3], 1.0)
                 }))
             },
-            check,
+            |mesh| require_true(check(mesh), name),
         );
         if name == "certify convex" {
             let mut cache = HashMap::new();
@@ -1446,10 +1552,10 @@ fn queries(atlas: &mut Atlas) {
                 &powers_of_two(4, 12),
                 |n, _| {
                     fresh(&memo(&mut cache, n, || {
-                        convex_ball(n as usize, [0.0; 3], 1.0)
+                        fibonacci_hull(n as usize, [0.0; 3], 1.0)
                     }))
                 },
-                check,
+                |mesh| require_true(check(mesh), name),
             );
         }
     }
@@ -1467,6 +1573,8 @@ fn queries(atlas: &mut Atlas) {
     );
 }
 
+/// Register single-root Boolean materialization with indexed edge closure and finite GPU buffer
+/// projection.
 fn output(atlas: &mut Atlas) {
     let spheres: Vec<f64> = sphere_sizes()[..8].to_vec();
     atlas.operation(
@@ -1486,22 +1594,19 @@ fn output(atlas: &mut Atlas) {
             })
         },
         |batch| {
-            let closed = batch.results.iter().all(boolean_mesh_is_closed);
-            shaped_mesh(
-                batch
-                    .clone()
-                    .into_triangle_meshes()
-                    .and_then(|mut meshes| {
-                        meshes.pop().ok_or(hypermesh::HypermeshError::EmptyInput)
-                    })
-                    .and_then(|mesh| {
-                        if closed {
-                            Ok(mesh)
-                        } else {
-                            Err(hypermesh::HypermeshError::EmptyInput)
-                        }
-                    }),
-            )
+            let mesh = TriangleMesh::try_from(batch.clone())
+                .map_err(|error| error.to_string())
+                .and_then(|mesh| {
+                    let evidence = boolean_mesh_closure_evidence(&batch.results[0]);
+                    if evidence.is_closed() {
+                        Ok(mesh)
+                    } else {
+                        Err(format!(
+                            "expected a closed index boundary, observed {evidence:?}"
+                        ))
+                    }
+                });
+            Shaped::new(mesh, |result| result.as_ref().ok().and_then(mesh_shape))
         },
     );
     atlas.operation(
@@ -1537,6 +1642,7 @@ fn output(atlas: &mut Atlas) {
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Sum dispatch counts across event kinds during an enabled resource observation.
 fn dispatch_events() -> u64 {
     hyperreal::dispatch_trace::snapshot()
         .iter()
@@ -1544,6 +1650,8 @@ fn dispatch_events() -> u64 {
         .sum()
 }
 
+/// Execute selected Hypermesh workloads with optional dispatch counting and write the atlas
+/// report.
 fn main() {
     let mut atlas = Atlas::from_args("hypermesh");
     #[cfg(feature = "dispatch-trace")]
@@ -1556,4 +1664,85 @@ fn main() {
     queries(&mut atlas);
     output(&mut atlas);
     atlas.finish();
+}
+
+/// Regression witnesses for the geometry and evidence consumed by measured callbacks.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hypermesh::MeshCertainty;
+
+    /// A cold mesh must retain source qualifications when its topology buffers are rebuilt.
+    #[test]
+    fn cold_inputs_preserve_construction_qualifications() {
+        let cube = cube([r(0), r(0), r(0)], &r(1));
+        let evidence = ConstructionEvidence::DECLARED_COORDINATES
+            .with_sampling()
+            .with_coordinate_projection()
+            .with_predicate_certainty(MeshCertainty::Approximate512Consumed);
+        let qualified = TriangleMesh::from_construction(
+            cube.positions.to_vec(),
+            cube.triangles.to_vec(),
+            evidence,
+        );
+        let cold = fresh(&qualified);
+        assert_eq!(cold.construction_evidence(), evidence);
+        assert!(!std::sync::Arc::ptr_eq(
+            &cold.positions,
+            &qualified.positions
+        ));
+        assert!(!std::sync::Arc::ptr_eq(
+            &cold.triangles,
+            &qualified.triangles
+        ));
+        let batch = pair(&STRICT, &cold, &cube, BooleanOp::Union).unwrap();
+        assert!(batch.construction_evidence().approximate_512_consumed());
+    }
+
+    /// A negative or undecided verdict cannot pass a fixture advertised as true.
+    #[test]
+    fn positive_workloads_check_the_verdict() {
+        assert!(require_true(Ok(true), "interior").is_ok());
+        assert!(
+            require_true(Ok(false), "interior")
+                .unwrap_err()
+                .contains("interior")
+        );
+        let err = hypermesh::HypermeshError::UnknownClassification;
+        assert_eq!(
+            require_true(Err(err.clone()), "interior").unwrap_err(),
+            err.to_string()
+        );
+    }
+
+    /// The chosen policy permits a terminal. The result receipt identifies actual consumption.
+    #[test]
+    fn policy_comparisons_retain_actual_certainty() {
+        for certainty in [
+            MeshCertainty::Certified,
+            MeshCertainty::Approximate512Consumed,
+        ] {
+            let observed = PolicyUnion(Ok(MeshOutcome {
+                value: BooleanMeshBatch::default(),
+                certainty,
+            }));
+            assert!(observed.succeeded());
+            assert_eq!(
+                observed.success_note(),
+                Some(format!("local predicates: {certainty:?}"))
+            );
+        }
+    }
+
+    /// A failed slice cannot publish a partial count as the completed stack shape.
+    #[test]
+    fn failed_slice_stack_has_no_completed_shape() {
+        let mesh = cube([r(0), r(0), r(0)], &r(1));
+        let first = slice_stack(&mesh, 1);
+        assert!(first.succeeded() && first.shape().unwrap().nodes > 0);
+        let invalid = TriangleMesh::new(mesh.positions.to_vec(), vec![Triangle::new(0, 1, 8)]);
+        let failed = slice_stack(&invalid, 2);
+        assert!(!failed.succeeded());
+        assert!(failed.shape().is_none());
+    }
 }

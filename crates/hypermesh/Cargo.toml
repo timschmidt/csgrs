@@ -42,6 +42,10 @@ dispatch-trace = [
     "hyperlimit/dispatch-trace",
 ]
 
+[[example]]
+name = "perf_atlas"
+test = true
+
 [[bench]]
 name = "end_to_end"
 harness = false

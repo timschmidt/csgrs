@@ -33566,6 +33566,61 @@ points across pads and segments before the two series reached their time
 ceilings. These runs validate the selected fixtures and outcome reporting.
 The integrated-file register now has 103 of 115 files reviewed.
 
+## Hypermesh Boolean roots, convexity and performance atlas (30 November 2026)
+
+Reviewed complete sources for the Hypermesh atlas, compact Boolean output,
+regularized Minkowski sum and native Minkowski integration tests. Traced the
+affected mesh validation, containment, csgrs Boolean and expression consumers,
+and the atlas report writer and renderer. The integration register now records
+104 current-file reviews among the 115 files introduced by the main merge.
+
+Two independent disjoint tetrahedra in one Boolean expression reproduced a
+false `NonConvexInput` at `7f036c75b`. Materialized roots shared all eight
+positions, though each used only four. The public convexity check now evaluates
+only referenced surface coordinates. Both policies certify each root through
+native and borrowed views. Their sums have the expected signed determinant
+volume and contain the independently placed interior probe for the selected
+root. The disconnected union of both tetrahedra still fails convexity.
+Minkowski validation also misattributed an invalid right operand to index zero.
+The regression checks open, degenerate and directionally unbalanced surfaces in
+either position alongside canonical empty geometry under both policies.
+
+A single-root atlas conversion previously accepted two valid roots and kept
+the last. Checked batch conversion is shared by the eager and expression
+modeling paths, containment regularization and accumulation of convex sums.
+The indexed closure docs identify what the edge counts establish. Stored
+bounds can still include unreferenced vertices. The [cost
+comparison](feature-tradeoffs.md#hypermesh-convex-certification-of-shared-boolean-rows-30-november-2026)
+records the dense-input overhead of the convexity fix.
+
+A separate red control found that preparing a cold mesh replaced its sampled,
+projected and approximate construction history with missing history. The atlas
+now preserves those qualifications independently of topology caches. Positive
+validation and membership probes check their verdict. A failed slice stack
+has no completed shape. Successful policy-comparison points carry the actual
+local predicate receipt through timing and resource observations. Six measured
+sphere-union points reported certified predicates across the two policy
+settings. Both rotated-box timing series reached the quick-mode ceiling.
+All eight Boolean materialization points completed the quick resource run.
+
+Private Rustdoc emitted 70 documented atlas items with minimal features and 71
+with all features. For compact output it emitted 40 documented declarations
+and authored trait members plus 18 derived members, and for the Minkowski
+implementation 19 documented items plus two derived members. Supplying the
+package library from the matching Cargo check to test-target Rustdoc exposed
+5/5 documented Minkowski harness declarations and 6/6 success-note harness
+declarations. Source review also covered the function-local aliases and test
+functions omitted by ordinary Rustdoc. All 220 Hypermesh library tests, four atlas cases, four Minkowski cases,
+15 output-reduction cases, three repeated-operation cases and the single-root
+conversion doctest passed in the affected checks. The minimal build passed
+both four-case targets. The csgrs consumer suites passed four Boolean context,
+nine Minkowski and eleven expression cases, with the opt-in expression timing
+test ignored. The shared atlas tests and eight Python renderer tests passed.
+Warning-denied private HTML, affected Clippy targets, formatting, the
+integration-register checks, a WebAssembly library check and compilation of
+the eight Hypermesh fuzz binaries passed. Native fixtures supplied the runtime
+evidence. Repository-wide coverage and runtime fuzz qualification remain open.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

@@ -337,19 +337,8 @@ impl SolidExpr {
             )
             .map_err(|error| program.mesh_failure(error))?,
         );
-        let mesh = batch
-            .into_triangle_meshes()
-            .map_err(|error| program.failure(None, error.into()))?
-            .pop()
-            .ok_or_else(|| {
-                program.failure(
-                    None,
-                    hypermesh::HypermeshError::InvalidBooleanProgram {
-                        reason: "a CSG expression produced no result row",
-                    }
-                    .into(),
-                )
-            })?;
+        let mesh = TriangleMesh::try_from(batch)
+            .map_err(|error| program.failure(None, error.into()))?;
         Ok(decisions.finish_mesh(mesh))
     }
 }

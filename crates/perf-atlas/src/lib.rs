@@ -220,6 +220,12 @@ impl Rng {
 pub trait Outcome {
     /// Report whether this callback result satisfies the caller's completion contract; resource mode checks the measured call after warm-up.
     fn succeeded(&self) -> bool;
+    /// Optional evidence about a successful probe or measured call, such as its predicate
+    /// certainty. Sweep and fuzz points store this text in their diagnostic slot. Grid cells
+    /// retain timing, failure flags and optional resources, without textual diagnostics.
+    fn success_note(&self) -> Option<String> {
+        None
+    }
     /// Supply an optional diagnostic when the inspected callback reports failure.
     fn reason(&self) -> Option<String> {
         None
@@ -276,6 +282,10 @@ impl<T: Outcome> Outcome for Shaped<T> {
     /// Forward the wrapped value’s completion decision.
     fn succeeded(&self) -> bool {
         self.value.succeeded()
+    }
+    /// Retain success evidence from the wrapped outcome.
+    fn success_note(&self) -> Option<String> {
+        self.value.success_note()
     }
     /// Forward the wrapped value’s optional diagnostic.
     fn reason(&self) -> Option<String> {
@@ -367,6 +377,14 @@ impl<A: Outcome, B: Outcome> Outcome for (A, B) {
     fn succeeded(&self) -> bool {
         self.0.succeeded() && self.1.succeeded()
     }
+    /// Retain both success notes in tuple order when supplied.
+    fn success_note(&self) -> Option<String> {
+        joined_notes(
+            [self.0.success_note(), self.1.success_note()]
+                .into_iter()
+                .flatten(),
+        )
+    }
     /// Return the first available member reason, preferring the left, without checking which member failed.
     fn reason(&self) -> Option<String> {
         self.0.reason().or_else(|| self.1.reason())
@@ -382,6 +400,10 @@ impl<T: Outcome> Outcome for Vec<T> {
     fn succeeded(&self) -> bool {
         self.iter().all(Outcome::succeeded)
     }
+    /// Retain supplied success notes in element order.
+    fn success_note(&self) -> Option<String> {
+        joined_notes(self.iter().filter_map(Outcome::success_note))
+    }
     /// Return the first available element reason, without independently checking that element's status.
     fn reason(&self) -> Option<String> {
         self.iter().find_map(Outcome::reason)
@@ -391,6 +413,16 @@ impl<T: Outcome> Outcome for Vec<T> {
         combine(self.iter().map(Outcome::shape))
     }
 }
+/// Join available notes in observation order, allocating nothing for an empty stream.
+fn joined_notes(mut notes: impl Iterator<Item = String>) -> Option<String> {
+    let mut joined = notes.next()?;
+    for note in notes {
+        joined.push_str(", ");
+        joined.push_str(&note);
+    }
+    Some(joined)
+}
+
 /// Take independent field maxima, returning None when every part lacks a shape.
 fn combine(shapes: impl IntoIterator<Item = Option<Shape>>) -> Option<Shape> {
     shapes.into_iter().flatten().reduce(Shape::max)
@@ -415,7 +447,7 @@ struct Point {
     iterations: u64,
     /// Measurement or sampling status, including memory-ceiling for resource series.
     status: &'static str,
-    /// Callback failure reason or caught panic message when available. Resource stops preserve the reason.
+    /// Optional success evidence, failure diagnostic or caught panic text. Heap stops preserve the message.
     reason: Option<String>,
     /// Measurements for a completed resource call, including one that returned a failure.
     resources: Option<Resources>,
@@ -781,7 +813,11 @@ impl Atlas {
             .map(|((_, read), before)| read().saturating_sub(*before))
             .collect();
         let succeeded = result.succeeded();
-        let reason = if succeeded { None } else { result.reason() };
+        let reason = if succeeded {
+            result.success_note()
+        } else {
+            result.reason()
+        };
         let shape = result.shape();
         let residue = memory::residue(live_change, result);
         drop(input);
@@ -840,7 +876,11 @@ impl Atlas {
         let result = run(black_box(&input));
         let first = t.elapsed();
         let succeeded = result.succeeded();
-        let reason = if succeeded { None } else { result.reason() };
+        let reason = if succeeded {
+            result.success_note()
+        } else {
+            result.reason()
+        };
         black_box(result);
         drop(input);
         let status = if succeeded { "ok" } else { "error" };

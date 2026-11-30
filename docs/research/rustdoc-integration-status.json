@@ -437,15 +437,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "e11d84f9f2ed14ccf1b9fb98d03ac22e1fa1e56cd7c277d350212ba9f6d32446",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "7c3cd106f020bb23ed46365960c9cd198344d180f486d122dceb24914b9b20c3",
-      "generated_scope": "Reviewed exact geometry dependencies, pinned comparative dev dependencies and trace-gated benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
+      "review_base_revision": "7f036c75b",
+      "reviewed_sha256": "badc60903c6a31afbb6b007270e16dddbae627ae748ece959eedb2abc53bbac1",
+      "generated_scope": "Reviewed exact geometry dependencies, pinned comparative dev dependencies and trace-gated benchmark. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Cargo registers the audited atlas as a tested example in both feature configurations."
     },
     {
       "path": "crates/hypermesh/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "0b17af1da1112e0e5646acc3e312943421f7d16f815569d09b268c166c44f517"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "0b17af1da1112e0e5646acc3e312943421f7d16f815569d09b268c166c44f517",
+      "generated_scope": "Reviewed every workload, coordinate fixture, construction and certainty handoff, callback, resource observer, function-local alias and regression. Private Rustdoc reports 70/70 named items with minimal features and 71/71 with dispatch counters. Four registered harness tests and two filtered CLI runs exercise measured outcomes.",
+      "review_base_revision": "7f036c75b",
+      "reviewed_sha256": "aaa2ec5ceb72eed0af994f4e5388fe252a7acd7a254664e7b1d0e0379281d606"
     },
     {
       "path": "crates/hyperpack/Cargo.toml",
@@ -888,9 +891,9 @@
       "overlaps_rustdoc_branch": true,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "5c2dbb0d606af702c021f9308a3ab6a3d0be295d0a5996d9b9c92a4f72a7fcfe",
-      "generated_scope": "Reconciled the whole-file review at 8770db430 with all subsequent changes to sampling, outcome composition, memory and stack measurement, ceilings, registration, serialization and scalar feature exposure. Exercised core and all-feature tests, macro-provided Outcome implementations, native private docs and integration consumers. Dedicated module and workload evidence is recorded in the audit ledger. Reviewed the benchmark-report module gate and checked feature-enabled private documentation and both WebAssembly builds.",
-      "review_base_revision": "47206476c",
-      "reviewed_sha256": "58b1cd61585e92a425401cef21d0d1bdf3b906d2a2b9816193696ea35a79aa2e"
+      "generated_scope": "Reconciled the whole-file review at 8770db430 with all subsequent changes to sampling, outcome composition, memory and stack measurement, ceilings, registration, serialization and scalar feature exposure. Exercised core and all-feature tests, macro-provided Outcome implementations, native private docs and integration consumers. Dedicated module and workload evidence is recorded in the audit ledger. Reviewed the benchmark-report module gate and checked feature-enabled private documentation and both WebAssembly builds. Verified successful callback notes propagate through shaped, tuple and vector observations and reach sweep records in timing and resource modes. Grids still omit textual diagnostics.",
+      "review_base_revision": "7f036c75b",
+      "reviewed_sha256": "841e8a09f000ecb30b60c7d1aa5c8d4f3eb2edba8ef915993d6d35bcea874f96"
     },
     {
       "path": "crates/perf-atlas/src/memory.rs",
@@ -948,9 +951,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "c8f8f2fe197d8a882c252b870139b70e03f09c916a0c288eb2814c5cc0bbc958",
-      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical. Reviewed the subsequent Hyperspatial inverse and Hypercurve junction entries against their recorded release measurements. The finite similarity and SVG entry records a fresh matched client comparison. Reviewed the bounded cuboid search entry against matched release-client outcomes, node counts, heap, stack and development image measurements. Checked the Hypertri circuit and candidate-storage entry against four alternating release trials and warm allocation measurements. Reviewed the Cartesian split comparison against literal four-axis outputs, scalar work counts, release timings, stack, allocation and client-image measurements. Rechecked the Hyperlattice coordinate-mask entry against the three release fixtures, four timing trials and separate resource results. Checked the first-query HyperBRep cuboid, sphere and bowed-sheet results against the two release clients, separate resource runs and linked client sizes. Verified the direct contained-partition time samples, client sizes and identical exact output in two independently built release clients. Verified the four tensor/plane contact outcomes, timings and development client sizes in the planar boundary contact comparison.",
-      "review_base_revision": "29c004c60",
-      "reviewed_sha256": "3de56b429c516ca4d19da7c5d59e1499d20d6f3d6bff52b5440c475fee658b29"
+      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical. Reviewed the subsequent Hyperspatial inverse and Hypercurve junction entries against their recorded release measurements. The finite similarity and SVG entry records a fresh matched client comparison. Reviewed the bounded cuboid search entry against matched release-client outcomes, node counts, heap, stack and development image measurements. Checked the Hypertri circuit and candidate-storage entry against four alternating release trials and warm allocation measurements. Reviewed the Cartesian split comparison against literal four-axis outputs, scalar work counts, release timings, stack, allocation and client-image measurements. Rechecked the Hyperlattice coordinate-mask entry against the three release fixtures, four timing trials and separate resource results. Checked the first-query HyperBRep cuboid, sphere and bowed-sheet results against the two release clients, separate resource runs and linked client sizes. Verified the direct contained-partition time samples, client sizes and identical exact output in two independently built release clients. Verified the four tensor/plane contact outcomes, timings and development client sizes in the planar boundary contact comparison. Added dense convex-certificate costs measured against 7f036c75b and the shared-arena correctness witness.",
+      "review_base_revision": "7f036c75b",
+      "reviewed_sha256": "240a7b7d2662c0579ddf0ea70e8431381a289f5d50de119593d0560598f01a93"
     },
     {
       "path": "examples/perf_atlas.rs",
@@ -966,18 +969,18 @@
       "overlaps_rustdoc_branch": true,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "1076888d018d0f430b29ba9b57a8aa71b76c1a37f4d04939ac7b03aa3200fd9c",
-      "generated_scope": "Checked runner flags and inventories, timing and resource sampling contracts, scalar selection, counter registration, data reduction, report paths, ceilings and evidence claims against producer, renderer and workflow. Exercised actual quick timing and resource output.",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "e46ca6a1cd05d56e7e1bb4ed31e040ca4278bdacc168a898466b10cbd13e06b7"
+      "generated_scope": "Checked runner flags and inventories, timing and resource sampling contracts, scalar selection, counter registration, data reduction, report paths, ceilings and evidence claims against producer, renderer and workflow. Exercised actual quick timing and resource output. Documented the optional success note and which sampling modes retain it. Checked the two-mode JSON regression and rendered receipt.",
+      "review_base_revision": "7f036c75b",
+      "reviewed_sha256": "466c33bcf77a6f59e42d78691d9aac101d0715f3f685537881886ea3a0797cf3"
     },
     {
       "path": "scripts/perf-atlas/render.py",
       "overlaps_rustdoc_branch": true,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "1c4bca3032b85ea099a9128fbc4ff72e616ab2a9af5841438181630ddb4ca759",
-      "generated_scope": "Reconciled the whole-file review at d4522357c with all subsequent changes, including embedded JavaScript, resource projections, units, grid labels, counter registration, page and fragment selection, format and metric handling. Tested synthetic collisions, missing and zero values, heap stops and optimized CLI validation. Rendered live Hyperreal timing and resource reports.",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "70ff7583da09a7ab51505c1a90ee3e010035149d285533ff2abfa182de30b2b0"
+      "generated_scope": "Reconciled the whole-file review at d4522357c with all subsequent changes, including embedded JavaScript, resource projections, units, grid labels, counter registration, page and fragment selection, format and metric handling. Tested synthetic collisions, missing and zero values, heap stops and optimized CLI validation. Rendered live Hyperreal timing and resource reports. Successful point notes are now visible in fuzz hover details and the ordinary series table. The renderer tests exercise all three views.",
+      "review_base_revision": "7f036c75b",
+      "reviewed_sha256": "30ce1e246cdbe8195d7898e56036ab7da8ae130307e5557e5c828f850b89be26"
     },
     {
       "path": "scripts/perf-atlas/run.sh",

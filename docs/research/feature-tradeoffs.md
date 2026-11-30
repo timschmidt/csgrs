@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypermesh convex certification of shared Boolean rows (30 November 2026)
+
+Keep referenced-position compaction in the public convexity check. At
+`7f036c75b`, a tetrahedral root in a two-root Boolean could be rejected
+because the other root's points lay outside its face planes. Both roots now
+certify and can feed a further solid sum. The Minkowski decomposition already
+compacts each operand and calls the dense certification path directly.
+
+A release client certified the outward axis tetrahedron with intercepts 2
+under STRICT. After one warm call, each process required 2,000 further
+certified completions on the same owner. Nine process runs per revision,
+alternating order, used rustc 1.100.0 and the workspace dependency versions.
+Median time per call increased from 6.903 to 7.009 µs. The respective
+process means ranged from 6.802 to 7.038 µs and 6.968 to 7.083 µs. Linked
+development clients measured 3,028,616 and 3,028,232 bytes. These measurements
+cover the dense four-vertex fixture. The added index scan requests one
+temporary `usize` per stored position. A sparse public input additionally
+copies its referenced coordinates and remaps its triangle indices. Revisit
+that cost if sparse shared arenas dominate a measured workload.
+
 ### HyperBRep planar boundary contact (30 November 2026)
 
 Compared the public face-pair query against `29c004c60` on a planar tensor

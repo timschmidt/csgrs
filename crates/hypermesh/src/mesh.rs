@@ -11,7 +11,7 @@ use hyperlattice::{Aabb as ExactAabb, HomogeneousPoint3, Matrix4, Point3, Real, 
 
 use crate::ConstructionEvidence;
 use crate::context::{CertaintyFact, DecisionContext, MeshCertainty, MeshContext, MeshOutcome};
-use crate::error::{HypermeshError, HypermeshResult};
+use crate::error::{HypermeshError, HypermeshResult, reserved};
 use crate::geometry::{
     Aabb, Classification, Plane, affine_projective_point_decision, axis_ref, compare_real_decision,
 };
@@ -374,18 +374,23 @@ impl TriangleMesh {
     /// an admissible policy. A stronger fact requires new native validation.
     pub fn validate_closed_pwn(&self, context: &MeshContext) -> HypermeshResult<MeshOutcome<()>> {
         let decisions = DecisionContext::new(context);
-        self.validate_closed_pwn_decision(&decisions)?;
+        self.validate_closed_pwn_decision(&decisions, 0)?;
         Ok(decisions.finish(()))
     }
 
-    fn validate_closed_pwn_decision(&self, decisions: &DecisionContext) -> HypermeshResult<()> {
+    /// Validate this operand under the active decisions, retaining its original index in errors.
+    pub(crate) fn validate_closed_pwn_decision(
+        &self,
+        decisions: &DecisionContext,
+        mesh_index: usize,
+    ) -> HypermeshResult<()> {
         let view = self.as_ref();
-        validate_non_empty_mesh_views(&[view])?;
+        view.validate_nonempty(mesh_index)?;
         if !self
             .geometry_facts()
             .is_some_and(|facts| facts.valid_pwn.consume(decisions))
         {
-            validate_source_pwn(decisions, view, 0)?;
+            validate_source_pwn(decisions, view, mesh_index)?;
         }
         Ok(())
     }
@@ -403,8 +408,9 @@ impl TriangleMesh {
         Ok([a?, b?, c?])
     }
 
-    /// Checks indexed edge pairing for a closed, consistently oriented
-    /// two-manifold.
+    /// Test whether a nonempty index buffer uses each undirected edge once in each direction.
+    /// Out-of-range indices and repeated vertices within a face fail. Coordinates, duplicate
+    /// faces with opposite winding, vertex links and geometric intersections are unchecked.
     pub fn is_closed_manifold(&self) -> bool {
         let mut edges = HashMap::<[usize; 2], [usize; 2]>::new();
         for triangle in self.triangles.iter() {
@@ -472,8 +478,8 @@ impl TriangleMesh {
         Ok(true)
     }
 
-    /// Checks exact geometric edge pairing for a closed, consistently
-    /// oriented two-manifold.
+    /// Check oppositely paired geometric edges on a nonempty surface of unique,
+    /// nondegenerate triangles. Vertex links and self-intersections are unchecked.
     ///
     /// Unlike [`Self::is_closed_manifold`], this canonicalizes independently
     /// indexed position rows by exact coordinate equality. Duplicate faces,
@@ -513,7 +519,8 @@ impl TriangleMesh {
         Ok(edges.values().all(|uses| *uses == [1, 1]))
     }
 
-    /// Returns policy-certified exact bounds, or `None` for empty geometry.
+    /// Bound all stored positions under the selected policy after checking triangle indices.
+    /// An empty position table yields `None`. Shared arenas can include points used by other roots.
     pub fn exact_bounds(
         &self,
         context: &MeshContext,
@@ -1131,7 +1138,7 @@ impl TriangleMesh {
         if self.positions.is_empty() && self.triangles.is_empty() {
             return Ok(false);
         }
-        self.validate_closed_pwn_decision(decisions)?;
+        self.validate_closed_pwn_decision(decisions, 0)?;
         let bounds = match self.exact_bounds_decision(decisions) {
             Ok(bounds) => bounds,
             Err(HypermeshError::PredicateUndecided { .. }) => None,
@@ -1168,11 +1175,7 @@ impl TriangleMesh {
                 crate::BooleanProgram::Operation(crate::BooleanOp::Union),
             )?;
             decisions.absorb(regularized.certainty);
-            let normalized = regularized.value.into_triangle_meshes()?.pop().ok_or(
-                HypermeshError::SurfaceArrangementFailed {
-                    reason: "containment regularization produced no result",
-                },
-            )?;
+            let normalized = TriangleMesh::try_from(regularized.value)?;
             if normalized.point_on_surface_decision(decisions, point)? {
                 return Ok(false);
             }
@@ -1412,6 +1415,53 @@ impl<'a> TriangleMeshRef<'a> {
         }
     }
 
+    /// Require both buffers for operations defined on nonempty surfaces.
+    fn validate_nonempty(self, mesh_index: usize) -> HypermeshResult<()> {
+        if self.positions.is_empty() || self.triangles.is_empty() {
+            return Err(HypermeshError::EmptyMesh { mesh_index });
+        }
+        Ok(())
+    }
+
+    /// Check indices and omit unused arena positions before a surface-only operation.
+    /// Return a remapped owner only when needed. Original point order, triangle order,
+    /// winding and construction qualifications survive. No coordinate predicate is used.
+    pub(crate) fn compact_unused_positions(self) -> HypermeshResult<Option<TriangleMesh>> {
+        let mut mapping = reserved(self.positions.len(), "surface position indices")?;
+        mapping.resize(self.positions.len(), usize::MAX);
+        for triangle in self.triangles {
+            for index in triangle.indices() {
+                *mapping
+                    .get_mut(index)
+                    .ok_or(HypermeshError::VertexIndexOutOfBounds {
+                        index,
+                        vertex_count: self.positions.len(),
+                    })? = 0;
+            }
+        }
+        let referenced = mapping.iter().filter(|index| **index == 0).count();
+        if referenced == self.positions.len() {
+            return Ok(None);
+        }
+        let mut positions = reserved(referenced, "referenced surface positions")?;
+        for (index, point) in mapping.iter_mut().zip(self.positions) {
+            if *index == 0 {
+                *index = positions.len();
+                positions.push(point.clone());
+            }
+        }
+        let mut triangles = reserved(self.triangles.len(), "remapped surface triangles")?;
+        triangles.extend(self.triangles.iter().map(|triangle| {
+            let [a, b, c] = triangle.indices().map(|index| mapping[index]);
+            Triangle::new(a, b, c)
+        }));
+        Ok(Some(TriangleMesh::from_construction(
+            positions,
+            triangles,
+            self.construction_evidence(),
+        )))
+    }
+
     fn position_owner(self) -> Option<&'a TriangleMesh> {
         self.native
             .filter(|native| std::ptr::eq(self.positions, native.positions.as_ref()))
@@ -1477,36 +1527,43 @@ pub fn polygon_soup(
     Ok(decisions.finish(soup))
 }
 
-/// Validates a closed PWN mesh and certifies that every vertex lies in every
-/// outward-oriented face half-space.
+/// Validate a nonempty closed PWN surface and certify that its referenced vertices
+/// lie in every outward face half-space. A strictly exterior vertex yields
+/// [`HypermeshError::NonConvexInput`]. Invalid geometry and undecided predicates
+/// propagate their errors. Multiple Boolean roots may share a position buffer.
+/// Only vertices indexed by this root participate in the certificate.
 ///
-/// Native mesh owners retain only the policy-qualified closed-PWN validation
-/// fact discovered while preparing the source faces. Convexity itself is not
-/// a trusted shortcut or reusable Boolean-engine selector.
+/// The index scan uses linear temporary storage. Sparse input is compacted
+/// before predicate evaluation. Dense native input can reuse and retain local
+/// validation facts. The half-space check takes up to one classification per
+/// face and referenced vertex.
 pub fn certify_convex_mesh(
     context: &MeshContext,
     mesh: TriangleMeshRef<'_>,
 ) -> HypermeshResult<MeshOutcome<()>> {
-    let decisions = DecisionContext::new(context);
-    certify_convex_mesh_decision(&decisions, mesh)?;
-    Ok(decisions.finish(()))
+    mesh.validate_nonempty(0)?;
+    let compact = mesh.compact_unused_positions()?;
+    certify_compact_convex_mesh(context, compact.as_ref().map_or(mesh, TriangleMesh::as_ref))
 }
 
-fn certify_convex_mesh_decision(
-    decisions: &DecisionContext,
+/// Certify a surface whose position rows have all been verified as referenced by triangles.
+/// The caller supplies that index-usage guarantee. Polygon soup construction validates geometry.
+pub(crate) fn certify_compact_convex_mesh(
+    context: &MeshContext,
     mesh: TriangleMeshRef<'_>,
-) -> HypermeshResult<()> {
-    let soup = build_polygon_soup_internal(decisions, &[mesh])?;
+) -> HypermeshResult<MeshOutcome<()>> {
+    let decisions = DecisionContext::new(context);
+    let soup = build_polygon_soup_internal(&decisions, &[mesh])?;
     for polygon in &soup.polygons {
         for point in mesh.positions {
-            if classify_point_decision(decisions, point, polygon.support_plane())?
+            if classify_point_decision(&decisions, point, polygon.support_plane())?
                 == Classification::Positive
             {
                 return Err(HypermeshError::NonConvexInput);
             }
         }
     }
-    Ok(())
+    Ok(decisions.finish(()))
 }
 
 pub(crate) fn build_polygon_soup_internal(
@@ -1864,9 +1921,7 @@ fn validate_non_empty_mesh_views(meshes: &[TriangleMeshRef<'_>]) -> HypermeshRes
         return Err(HypermeshError::EmptyInput);
     }
     for (mesh_index, mesh) in meshes.iter().enumerate() {
-        if mesh.positions.is_empty() || mesh.triangles.is_empty() {
-            return Err(HypermeshError::EmptyMesh { mesh_index });
-        }
+        mesh.validate_nonempty(mesh_index)?;
     }
     Ok(())
 }

@@ -1423,12 +1423,7 @@ pub fn boolean_with_context(
         },
     };
     let batch = decisions.consume_mesh(outcome);
-    let mut meshes = batch.into_triangle_meshes()?;
-    let mesh = meshes
-        .pop()
-        .ok_or(hypermesh::HypermeshError::InvalidBooleanProgram {
-            reason: "one CSG Boolean operation produced no result row",
-        })?;
+    let mesh = TriangleMesh::try_from(batch)?;
     Ok(decisions.finish_mesh(mesh))
 }
 

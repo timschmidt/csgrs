@@ -31,6 +31,16 @@ class CeilingOutcome(unittest.TestCase):
                 self.assertEqual(raw[5], "memory-ceiling")
 
 
+    def test_success_evidence_survives_rendering(self):
+        """A completed approximate decision carries its receipt in charts and the series table."""
+        point = [1, 20, 20, 20, 1, "ok", "local predicates: Approximate512Consumed", None]
+        series = {"kind": "policy", "points": [point]}
+        op = {"name": "union", "magnitude": "n", "series": [series], "fuzz": [series], "grids": []}
+        self.assertFalse(render.failed(point))
+        for chart in [render.line_chart(op, [series], "n", {"policy": 0}),
+                      render.fuzz_chart(op, series, "n"), render.table(op)]:
+            self.assertIn(point[6], chart)
+
     def test_grid_ceiling_labels_use_peak_and_recorded_outcome(self):
         """Keep historical ceiling cells ambiguous and leave a cell exactly at the limit ordinary."""
         cells = [[{"peak": 1025, "succeeded": False}, {"peak": 1025, "succeeded": True},

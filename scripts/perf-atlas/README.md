@@ -34,6 +34,13 @@ The `perf-atlas` workflow runs the same script on demand (Actions → perf-atlas
 retain partial results for 30 days. Hosted runners are shared
 machines, so their absolute times are indicative only.
 
+Sweep and fuzz records can carry a successful callback's `Outcome::success_note`
+in the same optional text slot as a failure diagnostic. The status and the
+resource record's `succeeded` flag identify the outcome. Hypermesh uses the note
+to report the local predicate receipt for its union-policy comparison. Timing
+mode inspects the probe, resource mode inspects the measured call after warm-up,
+and grid cells omit textual diagnostics.
+
 ## What is measured
 
 Each operation is swept along one magnitude axis, such as operand bits,

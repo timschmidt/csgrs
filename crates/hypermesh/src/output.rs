@@ -53,28 +53,65 @@ pub struct BooleanMeshBatch {
     pub vertices: Arc<[Point3]>,
     /// Requested results in program-root order. Use `Arc::make_mut` to edit.
     pub results: Arc<[BooleanMeshResult]>,
+    /// Identity of the position arena at construction, retained without owning its contents.
     source_vertices: Weak<[Point3]>,
+    /// Identity of the root rows paired with that arena when evidence was recorded.
     source_results: Weak<[BooleanMeshResult]>,
+    /// Inherited source qualifications attached to that buffer pair.
     construction: ConstructionEvidence,
-    // Set only for surface-arrangement output, to the certainty of its
-    // decisions, and honored only while both buffers are unchanged: each
-    // result's distinct triangles then meet only in shared vertex indices or
-    // a shared edge.
+    /// Set only for surface-arrangement output, to the certainty of its
+    /// decisions, and honored only while both buffers are unchanged: each
+    /// result's distinct triangles then meet only in shared vertex indices or
+    /// a shared edge.
     embedded_complex: Option<MeshCertainty>,
-    // Per result, under the same condition: the plane classes of its
-    // triangles, recorded only from certified arrangements.
+    /// Per result, under the same condition: the plane classes of its
+    /// triangles, recorded only from certified arrangements.
     plane_classes: Vec<Option<Arc<RetainedPlaneClasses>>>,
 }
 
 impl Default for BooleanMeshBatch {
+    /// Construct an untracked batch with zero rows and zero vertices.
     fn default() -> Self {
         Self::new(Vec::new(), Vec::new())
     }
 }
 
 impl PartialEq for BooleanMeshBatch {
+    /// Compare stored vertices and result rows, including triangle provenance and exterior flags.
     fn eq(&self, other: &Self) -> bool {
         self.vertices == other.vertices && self.results == other.results
+    }
+}
+
+/// Materialize the one bounded root required by single-result modeling operations.
+///
+/// ```
+/// use hypermesh::{BooleanMeshBatch, BooleanMeshResult, HypermeshError, TriangleMesh};
+///
+/// let row = BooleanMeshResult::default();
+/// let batch = BooleanMeshBatch::new(vec![], vec![row.clone()]);
+/// assert!(TriangleMesh::try_from(batch)?.triangles.is_empty());
+///
+/// let two_roots = BooleanMeshBatch::new(vec![], vec![row.clone(), row]);
+/// assert_eq!(TriangleMesh::try_from(two_roots).unwrap_err(),
+///            HypermeshError::ExpectedSingleBooleanOutput { actual: 2 });
+/// # Ok::<(), HypermeshError>(())
+/// ```
+impl TryFrom<BooleanMeshBatch> for TriangleMesh {
+    /// Reports root-count, compact-carrier or unbounded-output failures.
+    type Error = HypermeshError;
+
+    /// Accept one row, including a canonical empty boundary. Preserve the construction
+    /// qualifications and eligible topology facts of [`BooleanMeshBatch::into_triangle_meshes`].
+    fn try_from(batch: BooleanMeshBatch) -> HypermeshResult<Self> {
+        let actual = batch.results.len();
+        if actual != 1 {
+            return Err(HypermeshError::ExpectedSingleBooleanOutput { actual });
+        }
+        Ok(batch
+            .into_triangle_meshes()?
+            .pop()
+            .expect("one mesh per bounded result row"))
     }
 }
 
@@ -85,6 +122,7 @@ impl BooleanMeshBatch {
         Self::from_construction(vertices, results, ConstructionEvidence::UNTRACKED)
     }
 
+    /// Bind explicit source qualifications to new buffers without an embedded-complex proof.
     pub(crate) fn from_construction(
         vertices: Vec<Point3>,
         results: Vec<BooleanMeshResult>,
@@ -114,6 +152,7 @@ impl BooleanMeshBatch {
         )
     }
 
+    /// Allocate shared geometry buffers and bind evidence to both identities.
     fn from_parts(
         vertices: Vec<Point3>,
         results: Vec<BooleanMeshResult>,
@@ -134,6 +173,7 @@ impl BooleanMeshBatch {
         }
     }
 
+    /// Check both buffer identities before consuming their retained qualifications or plane classes.
     fn buffers_unchanged(&self) -> bool {
         std::ptr::eq(self.source_vertices.as_ptr(), Arc::as_ptr(&self.vertices))
             && std::ptr::eq(self.source_results.as_ptr(), Arc::as_ptr(&self.results))
@@ -148,6 +188,7 @@ impl BooleanMeshBatch {
         }
     }
 
+    /// Merge dependency qualifications, accounting for edits to either buffer first.
     pub(crate) fn with_inherited_construction(mut self, evidence: ConstructionEvidence) -> Self {
         self.construction = self.construction_evidence().combine(evidence);
         self
@@ -321,22 +362,26 @@ pub fn boolean_mesh_closure_evidence(result: &BooleanMeshResult) -> BooleanMeshC
     evidence
 }
 
-/// Returns whether one Boolean result is an exactly balanced two-manifold
-/// index boundary.
+/// Test whether every edge has exactly two opposite uses and every index triple is
+/// distinct and nondegenerate by index. An empty boundary passes. This check uses
+/// neither vertex coordinates nor vertex links and admits vertex-only shell contacts.
 pub fn boolean_mesh_is_closed(result: &BooleanMeshResult) -> bool {
     boolean_mesh_closure_evidence(result).is_closed()
 }
 
 #[cfg(test)]
+/// Regression fixtures for compact indices, provenance validation and retained proof identity.
 mod tests {
     use super::*;
     use hyperlattice::Real;
 
+    /// Construct an integer coordinate triple for the shared-arena fixtures.
     fn point(x: i64, y: i64, z: i64) -> Point3 {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
 
     #[test]
+    /// Check independent bounded results retain a single position allocation in root order.
     fn bounded_results_convert_with_one_shared_position_allocation() {
         let source = TriangleSource {
             mesh: 0,
@@ -369,6 +414,7 @@ mod tests {
         assert_eq!(meshes[1].triangles[0], Triangle::new(0, 3, 1));
     }
 
+    /// Build a closed unit cube translated by the given integer along x.
     fn unit_box(offset: i64) -> TriangleMesh {
         let corner = |x: i64, y: i64, z: i64| point(x + offset, y, z);
         TriangleMesh::new(
@@ -402,6 +448,7 @@ mod tests {
         )
     }
 
+    /// Union adjacent unit cubes under STRICT to produce reusable arrangement evidence.
     fn arrangement_union() -> BooleanMeshBatch {
         let context = crate::MeshContext::new(hyperlimit::PredicatePolicy::STRICT);
         crate::boolean(
@@ -414,6 +461,7 @@ mod tests {
     }
 
     #[test]
+    /// Check which retained facts survive cloning, mutation and rebuilding from raw rows.
     fn only_unedited_arrangement_output_retains_the_embedded_complex_fact() {
         let meshes = arrangement_union().into_triangle_meshes().unwrap();
         assert!(meshes[0].is_certified_embedded_complex());
@@ -436,7 +484,33 @@ mod tests {
         assert!(!unit_box(0).is_certified_embedded_complex());
     }
 
+    /// Check row cardinality before single-root materialization and preserve canonical empty geometry.
     #[test]
+    fn single_root_conversion_requires_exactly_one_bounded_row() {
+        for actual in [0, 2] {
+            let batch =
+                BooleanMeshBatch::new(Vec::new(), vec![BooleanMeshResult::default(); actual]);
+            assert_eq!(
+                TriangleMesh::try_from(batch).unwrap_err(),
+                HypermeshError::ExpectedSingleBooleanOutput { actual }
+            );
+        }
+        let batch = BooleanMeshBatch::new(Vec::new(), vec![BooleanMeshResult::default()]);
+        let empty = TriangleMesh::try_from(batch).unwrap();
+        assert!(empty.positions.is_empty() && empty.triangles.is_empty());
+        let exterior = BooleanMeshResult {
+            exterior_inside: true,
+            ..Default::default()
+        };
+        let batch = BooleanMeshBatch::new(Vec::new(), vec![exterior]);
+        assert_eq!(
+            TriangleMesh::try_from(batch).unwrap_err(),
+            HypermeshError::UnboundedBooleanOutput { output: 0 }
+        );
+    }
+
+    #[test]
+    /// Check unbounded output, parallel source dimensions and compact index bounds independently.
     fn conversion_rejects_every_malformed_carrier_path() {
         let vertices = vec![point(0, 0, 0), point(1, 0, 0), point(0, 1, 0)];
         let result = |triangles, sources, exterior_inside| BooleanMeshResult {
@@ -481,6 +555,7 @@ mod tests {
     }
 
     #[test]
+    /// Distinguish a closed tetrahedron from reversed duplicates and repeated vertex indices.
     fn closure_evidence_reports_degenerate_duplicate_and_open_topology() {
         let closed = BooleanMeshResult {
             triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],

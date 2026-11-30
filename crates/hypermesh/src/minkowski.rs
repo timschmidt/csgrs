@@ -12,12 +12,14 @@ use hyperlattice::HomogeneousLine3;
 
 use crate::context::DecisionContext;
 use crate::convex_hull::convex_hull_impl;
+use crate::error::reserved;
 use crate::geometry::affine_projective_point_decision;
+use crate::mesh::certify_compact_convex_mesh;
 use crate::predicate::classify_point_decision;
 use crate::winding::mesh_winding_number_decision;
 use crate::{
     BooleanOp, BooleanProgram, Classification, HypermeshError, HypermeshResult, MeshContext,
-    MeshOutcome, Plane, Point3, Real, Triangle, TriangleMesh, boolean, certify_convex_mesh,
+    MeshOutcome, Plane, Point3, Real, TriangleMesh, boolean,
 };
 
 /// Optional collection limits and cooperative cancellation for a solid sum.
@@ -40,6 +42,7 @@ pub struct MinkowskiOptions<'a> {
 }
 
 impl Default for MinkowskiOptions<'_> {
+    /// Allow addressable collection sizes with cooperative cancellation disabled.
     fn default() -> Self {
         Self {
             max_cells: usize::MAX,
@@ -51,6 +54,7 @@ impl Default for MinkowskiOptions<'_> {
 }
 
 impl MinkowskiOptions<'_> {
+    /// Observe the optional cancellation flag at a construction boundary.
     fn check_cancelled(&self) -> HypermeshResult<()> {
         if self
             .cancellation
@@ -99,8 +103,8 @@ pub fn minkowski_sum_with_options(
     let evidence = left
         .construction_evidence()
         .combine(right.construction_evidence());
-    let left = prepare_source(context, &decisions, left, 0)?;
-    let right = prepare_source(context, &decisions, right, 1)?;
+    let left = prepare_source(&decisions, left, 0)?;
+    let right = prepare_source(&decisions, right, 1)?;
     if left.triangles.is_empty() || right.triangles.is_empty() {
         options.check_cancelled()?;
         return Ok(decisions.finish(empty().with_inherited_construction(
@@ -132,11 +136,7 @@ pub fn minkowski_sum_with_options(
                         BooleanProgram::Operation(BooleanOp::Union),
                     )?;
                     decisions.absorb(union.certainty);
-                    union.value.into_triangle_meshes()?.pop().ok_or(
-                        HypermeshError::SurfaceArrangementFailed {
-                            reason: "Minkowski union produced no result row",
-                        },
-                    )?
+                    TriangleMesh::try_from(union.value)?
                 }
             });
         }
@@ -173,6 +173,7 @@ pub fn minkowski_hull(
     ))
 }
 
+/// Return canonical empty geometry with a declared coordinate source.
 fn empty() -> TriangleMesh {
     TriangleMesh::from_construction(
         Vec::new(),
@@ -181,6 +182,7 @@ fn empty() -> TriangleMesh {
     )
 }
 
+/// Reject a required collection count only when it exceeds its inclusive cap.
 fn check_limit(resource: &'static str, required: usize, limit: usize) -> HypermeshResult<()> {
     if required > limit {
         Err(HypermeshError::ResourceLimitExceeded {
@@ -193,24 +195,15 @@ fn check_limit(resource: &'static str, required: usize, limit: usize) -> Hyperme
     }
 }
 
+/// Check a Cartesian product count before reserving cell or point pairs.
 fn product(left: usize, right: usize, operation: &'static str) -> HypermeshResult<usize> {
     left.checked_mul(right)
         .ok_or(HypermeshError::CapacityOverflow { operation })
 }
 
-fn reserved<T>(count: usize, operation: &'static str) -> HypermeshResult<Vec<T>> {
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(count)
-        .map_err(|_| HypermeshError::CapacityOverflow { operation })?;
-    Ok(values)
-}
-
-// Compact only by index usage, with no coordinate equality or numeric decision.
-// The native validation then sees exactly the authored boundary, including its
-// winding multiplicities. An unused undecidable coordinate has no geometric role.
+/// Validate the referenced surface before applying empty identities or decomposing material.
+/// Preserve winding multiplicities, source qualifications and operand indices in diagnostics.
 fn prepare_source(
-    context: &MeshContext,
     decisions: &DecisionContext,
     mesh: &TriangleMesh,
     mesh_index: usize,
@@ -218,43 +211,18 @@ fn prepare_source(
     if mesh.positions.is_empty() && mesh.triangles.is_empty() {
         return Ok(mesh.clone());
     }
-    let mut mapping = reserved(mesh.positions.len(), "Minkowski source indices")?;
-    mapping.resize(mesh.positions.len(), usize::MAX);
-    for triangle in mesh.triangles.iter() {
-        for index in triangle.indices() {
-            *mapping
-                .get_mut(index)
-                .ok_or(HypermeshError::VertexIndexOutOfBounds {
-                    index,
-                    vertex_count: mesh.positions.len(),
-                })? = 0;
-        }
-    }
     if mesh.triangles.is_empty() {
         return Err(HypermeshError::EmptyMesh { mesh_index });
     }
-    let referenced = mapping.iter().filter(|index| **index == 0).count();
-    let source = if referenced == mesh.positions.len() {
-        mesh.clone()
-    } else {
-        let mut positions = reserved(referenced, "Minkowski source positions")?;
-        for (index, point) in mapping.iter_mut().zip(mesh.positions.iter()) {
-            if *index == 0 {
-                *index = positions.len();
-                positions.push(point.clone());
-            }
-        }
-        let mut triangles = reserved(mesh.triangles.len(), "Minkowski source triangles")?;
-        triangles.extend(mesh.triangles.iter().map(|triangle| {
-            let [a, b, c] = triangle.indices().map(|index| mapping[index]);
-            Triangle::new(a, b, c)
-        }));
-        TriangleMesh::from_construction(positions, triangles, mesh.construction_evidence())
-    };
-    decisions.absorb(source.validate_closed_pwn(context)?.certainty);
+    let source = mesh
+        .as_ref()
+        .compact_unused_positions()?
+        .unwrap_or_else(|| mesh.clone());
+    source.validate_closed_pwn_decision(decisions, mesh_index)?;
     Ok(source)
 }
 
+/// Generate checked pairwise point sums, polling cancellation per left point, then hull them.
 fn pair_hull(
     decisions: &DecisionContext,
     left: &[Point3],
@@ -273,6 +241,8 @@ fn pair_hull(
     convex_hull_impl(decisions, &points, &[], None)
 }
 
+/// Partition the source hull by face supports and retain convex cells whose interior witness
+/// has nonzero source winding.
 fn convex_cells(
     context: &MeshContext,
     decisions: &DecisionContext,
@@ -284,7 +254,7 @@ fn convex_cells(
     if !source_is_full_dimensional(decisions, &source)? {
         return Ok(Vec::new());
     }
-    match certify_convex_mesh(context, source.as_ref()) {
+    match certify_compact_convex_mesh(context, source.as_ref()) {
         Ok(proof) => {
             decisions.absorb(proof.certainty);
             return Ok(vec![source]);
@@ -356,6 +326,8 @@ fn convex_cells(
     Ok(retained)
 }
 
+/// Classify referenced points against the first nondegenerate face. One decided off-plane
+/// witness proves full dimension. Unresolved signs block a coplanarity claim.
 fn source_is_full_dimensional(
     decisions: &DecisionContext,
     source: &TriangleMesh,
@@ -388,6 +360,8 @@ fn source_is_full_dimensional(
     }
 }
 
+/// Split a convex cell across a plane with strict witnesses on both sides. Share one projective
+/// intersection per crossing edge and rebuild each half from face and cap groups.
 fn split_cell(
     decisions: &DecisionContext,
     cell: &TriangleMesh,

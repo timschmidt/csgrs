@@ -1,5 +1,21 @@
 # Migrations
 
+## Hypermesh convexity on shared vertex arrays (2026-11-30)
+
+Recompute convexity results for meshes whose position table contains unused
+points, including bounded meshes materialized from a multi-root Boolean.
+`certify_convex_mesh` now tests vertices used by the selected surface.
+Previously a point belonging only to a different root could produce
+`NonConvexInput`. Callers requiring containment of additional points must
+test those points against the supporting half-spaces separately. Minkowski
+validation now identifies an open, degenerate or unbalanced right operand as
+mesh index 1, including when the left operand is empty.
+
+Use `TriangleMesh::try_from(batch)` when exactly one finite result is required.
+Handle `HypermeshError::ExpectedSingleBooleanOutput { actual }` in exhaustive
+matches. A single bounded empty root succeeds. Multi-root callers can continue
+to consume the ordered rows with `BooleanMeshBatch::into_triangle_meshes`.
+
 ## HyperBRep planar face boundary contacts (2026-11-30)
 
 Update exhaustive matches on `FacePairTrim` for `PlanarBoundaryContact`.
