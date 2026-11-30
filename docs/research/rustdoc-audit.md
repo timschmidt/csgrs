@@ -33489,6 +33489,45 @@ private HTML, formatting and the integration-register tests. The
 all-feature library compiled for wasm32-unknown-unknown. The native
 tests supplied the execution evidence.
 
+## HyperBRep planar boundary contact (30 November 2026)
+
+The public face-pair query at `29c004c60` reported `NoContact` for a
+tensor square and a planar square sharing a complete edge. Its filled
+area intersection was empty, but the closed faces had a common boundary.
+The release control also reproduced the false verdict at a single corner.
+
+When the regularized area intersection is empty, the tensor/plane path
+now asks Hypercurve to intersect both regularized boundaries in the same
+plane chart. For coincident native planes with no splitting traces,
+a single exterior witness previously sufficed to report separation.
+The revised path checks the filled regions and, if needed, their boundaries.
+The new `FacePairTrim::PlanarBoundaryContact` carries the chart, exact
+boundary curves, point parameters, and oriented overlap ranges in face
+argument order. Unavailable work and unresolved decisions stay explicit.
+A query can still return coincident partition traces along extended line
+supports. Those traces serve face editing.
+
+The public regression covers tensor/plane and plane/plane pairs in both
+orders with one chart reversed and translated. It lifts each reported
+contact back to its independent world location, checks the reported
+carriers against their owning square, and recovers both included ends of
+the common edge through both parameter ranges. A diagonal separation
+inside overlapping bounding boxes still yields `NoContact`. The
+[release comparison](feature-tradeoffs.md#hyperbrep-planar-boundary-contact-30-november-2026)
+records the extra cost of proving disjointness on that case.
+
+The all-feature suite passed 368 library, 10 body-set, 13 coplanar, 15
+tensor face-split and 22 tensor-graph tests, including fresh-process
+replay and a further solid operation. Focused reruns cover the final
+predicate-blocker handling, the original conic assertion and the disjoint
+triangle. The minimal feature build also passed the new public regression.
+Both downstream measurement-exchange tests and the three fuzz binary
+compilation checks passed. Private Rustdoc JSON documented all 12 trim
+variants and both fields of the new variant in minimal and all-feature
+builds. Warning-denied private HTML, all-target Clippy, five doctests
+and both WebAssembly library checks passed. The native harnesses supplied
+the execution evidence. Runtime fuzzing is outside this check.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

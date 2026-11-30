@@ -2450,6 +2450,7 @@ fn main() {
                 | boolean::FacePairTrim::SurfaceRegion { .. }
                 | boolean::FacePairTrim::PointContact(_)
                 | boolean::FacePairTrim::NoContact
+                | boolean::FacePairTrim::PlanarBoundaryContact { .. }
                 | boolean::FacePairTrim::NoCurveInterior
                 | boolean::FacePairTrim::Unresolved(_) => None,
             })

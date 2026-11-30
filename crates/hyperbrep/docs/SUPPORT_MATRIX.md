@@ -737,8 +737,14 @@ bounded tensor operand. It is not conflated with equal complete carriers.
 Face-pair enumeration retains this exact carrier relation, projects the
 contained face's oriented exact boundary into plane parameters, and intersects
 the resulting `CurveRegion2` with the bounded plane face. Full, partial,
-holed, and empty results remain exact `SurfaceRegion` or `NoContact` trim
-evidence. Exact difference proves complete contained-face coverage. Certified
+and holed area overlaps retain `SurfaceRegion` evidence. If the common
+area is empty, complete boundary intersection in the plane chart
+distinguishes `PlanarBoundaryContact` from `NoContact`. The former
+retains paired point parameters and positive-length overlap ranges.
+This check also applies to coincident plane faces when both split-trace
+lists are empty and the first interior witness is outside the other face.
+Unavailable clipping and unresolved decisions remain explicit. Exact difference
+proves complete contained-face coverage. Certified
 straight images of represented contained boundaries transfer to deterministic
 support-line partitions on the plane operand; a completely covered contained
 operand needs no partition. A

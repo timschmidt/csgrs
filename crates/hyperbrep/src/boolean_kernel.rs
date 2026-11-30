@@ -152,6 +152,15 @@ pub enum FacePairTrim {
         /// Exact region difference proves the complete contained face survives.
         covers_contained_face: bool,
     },
+    /// The regularized area intersection is empty, but the closed face
+    /// boundaries meet at points or share curves in a common plane chart.
+    PlanarBoundaryContact {
+        /// Source plane whose UV coordinates express both regions.
+        parameterized_on: SurfaceIntersectionOperand,
+        /// Complete boundary incidence in original operand order, including
+        /// exact paired parameters, selected points and oriented overlap ranges.
+        boundary: hypercurve::CurveRegionIntersectionResult2,
+    },
     /// Exact curve fragments lie in the interiors or boundaries of both faces.
     CurveFragments(Vec<Curve3>),
     /// Finite native surface-curve fragments retain their exact spatial curve
@@ -652,6 +661,7 @@ fn partition_graph_planar_faces(
             | FacePairTrim::CompleteCarrier
             | FacePairTrim::PointContact(_)
             | FacePairTrim::NoContact
+            | FacePairTrim::PlanarBoundaryContact { .. }
             | FacePairTrim::NoCurveInterior
             | FacePairTrim::Unresolved(_) => {}
         }
@@ -820,6 +830,7 @@ fn partition_graph_faces(
             },
             FacePairTrim::PointContact(_)
             | FacePairTrim::NoContact
+            | FacePairTrim::PlanarBoundaryContact { .. }
             | FacePairTrim::NoCurveInterior => {}
         }
     }
@@ -3220,6 +3231,7 @@ pub fn intersection_graph(
                                 | FacePairTrim::SurfaceRegion { .. }
                                 | FacePairTrim::PointContact(_)
                                 | FacePairTrim::NoContact
+                                | FacePairTrim::PlanarBoundaryContact { .. }
                                 | FacePairTrim::NoCurveInterior => {}
                             }
                             intersections.push(pair);
@@ -3529,7 +3541,27 @@ fn trim_face_pair_intersection(
                         second_traces,
                     },
                     Some(Classification::Uncertain(reason)) => FacePairTrim::Unresolved(reason),
-                    Some(Classification::Decided(false)) | None => FacePairTrim::NoContact,
+                    Some(Classification::Decided(false)) => {
+                        let target = face_surface(second_model, second_face);
+                        let first = planar_face_region_in_chart(first_model, first_face, target)?;
+                        let second = planar_face_region(second_model, second_face)?;
+                        if first
+                            .boolean_region(&second, BooleanOp::Intersection)?
+                            .is_empty()
+                        {
+                            planar_boundary_contact(
+                                &first,
+                                &second,
+                                SurfaceIntersectionOperand::Second,
+                            )?
+                        } else {
+                            FacePairTrim::CoincidentFaces {
+                                first_traces,
+                                second_traces,
+                            }
+                        }
+                    }
+                    None => FacePairTrim::NotAvailable,
                 }
             }
             (
@@ -3820,21 +3852,77 @@ fn trim_contained_surface_region(
         if remainder.is_empty() {
             (contained_region, true)
         } else {
-            (
-                contained_region.boolean_region(&plane_region, BooleanOp::Intersection)?,
-                false,
-            )
+            let area = contained_region.boolean_region(&plane_region, BooleanOp::Intersection)?;
+            if area.is_empty() {
+                return match plane_operand {
+                    SurfaceIntersectionOperand::Second => {
+                        planar_boundary_contact(&contained_region, &plane_region, plane_operand)
+                    }
+                    SurfaceIntersectionOperand::First => {
+                        planar_boundary_contact(&plane_region, &contained_region, plane_operand)
+                    }
+                };
+            }
+            (area, false)
         }
     };
-    if region.is_empty() {
-        Ok(FacePairTrim::NoContact)
-    } else {
-        Ok(FacePairTrim::SurfaceRegion {
-            parameterized_on: plane_operand,
-            region,
-            covers_contained_face,
-        })
+    Ok(FacePairTrim::SurfaceRegion {
+        parameterized_on: plane_operand,
+        region,
+        covers_contained_face,
+    })
+}
+
+/// Express a planar face's complete filled trim in a coincident plane's
+/// chart. The projected origin and basis endpoints determine the affine
+/// coordinate change, including shears and orientation reversal.
+fn planar_face_region_in_chart(
+    model: &ArenaModel,
+    face: FaceId,
+    target: &Surface,
+) -> Result<CurveRegion2, GeometryError> {
+    let source = face_surface(model, face);
+    let origin = source.plane_origin().expect("coplanar trim source");
+    let (u, v) = source.plane_directions().expect("coplanar trim source");
+    let offset = project_to_plane(target, origin)?;
+    let u_end = project_to_plane(target, &(origin.clone() + u.clone()))?;
+    let v_end = project_to_plane(target, &(origin.clone() + v.clone()))?;
+    Ok(planar_face_region(model, face)?.transform_affine(
+        &(u_end.x() - offset.x()),
+        &(v_end.x() - offset.x()),
+        &(u_end.y() - offset.y()),
+        &(v_end.y() - offset.y()),
+        offset.x(),
+        offset.y(),
+    )?)
+}
+
+/// Classify the closed boundaries of two regions with a proved empty area
+/// intersection. Both regions use the named plane chart and must be passed
+/// in face-pair order so the caller can reuse their parameter correspondences.
+fn planar_boundary_contact(
+    first: &CurveRegion2,
+    second: &CurveRegion2,
+    parameterized_on: SurfaceIntersectionOperand,
+) -> Result<FacePairTrim, GeometryError> {
+    let boundary = match crate::error::classified(first.intersect_region(second))? {
+        Classification::Decided(boundary) => boundary,
+        Classification::Uncertain(reason) => return Ok(FacePairTrim::Unresolved(reason)),
+    };
+    if boundary.is_disjoint() {
+        return Ok(FacePairTrim::NoContact);
     }
+    if !boundary.is_complete() {
+        return Ok(boundary
+            .blockers()
+            .iter()
+            .find_map(|b| b.uncertainty_reason())
+            .map_or(FacePairTrim::NotAvailable, FacePairTrim::Unresolved));
+    }
+    Ok(FacePairTrim::PlanarBoundaryContact {
+        parameterized_on,
+        boundary,
+    })
 }
 
 fn project_face_region_to_plane(
@@ -12296,6 +12384,7 @@ mod tests {
                 | FacePairTrim::SurfaceRegion { .. }
                 | FacePairTrim::PointContact(_)
                 | FacePairTrim::NoContact
+                | FacePairTrim::PlanarBoundaryContact { .. }
                 | FacePairTrim::NoCurveInterior
                 | FacePairTrim::Unresolved(_) => None,
             })

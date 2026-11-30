@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBRep planar boundary contact (30 November 2026)
+
+Compared the public face-pair query against `29c004c60` on a planar tensor
+square and a bounded plane face. Four process runs per revision each
+performed seven batches of 20 calls. The matched release clients retained
+the complete pair report through each call. Median batch times per call
+on x86-64 Linux with rustc 1.100.0 were as follows.
+
+| Plane trim relative to the square | Previous | With boundary incidence |
+| --- | ---: | ---: |
+| One shared edge | Incorrectly disjoint | 923.92 µs |
+| One shared corner | Incorrectly disjoint | 680.80 µs |
+| Disjoint triangle with overlapping boxes | 643.46 µs | 699.51 µs |
+| Positive-area overlap | 991.97 µs | 987.19 µs |
+
+The development client grew from 25,910,624 to 25,927,128 bytes. Retain
+the extra boundary work for empty area intersections. It distinguishes
+a genuinely separated pair from a lower-dimensional contact and keeps the
+point parameters and overlap correspondences available to downstream users.
+
 ### HyperBRep contained-face plane verification (30 November 2026)
 
 Compared the direct public partition against `3bcbb3259` on a square

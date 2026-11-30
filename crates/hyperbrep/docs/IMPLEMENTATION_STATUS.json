@@ -5645,6 +5645,23 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-contained-face-partitions-and-boolean-evidence-30-november-2026",
       "limits": "Straight boundaries partition by their supporting lines. A missing trace or inapplicable pair can return None. A failed certification remains an error."
+    },
+    {
+      "id": "planar-trims-retain-boundary-only-contact",
+      "source_base_revision": "29c004c60",
+      "properties": [
+        "P3",
+        "P6",
+        "P17",
+        "P35"
+      ],
+      "change": "Check complete regularized boundaries before classifying an empty planar area overlap as disjoint. Retain the common plane chart and operand-ordered point and overlap evidence.",
+      "source": "../src/boolean_kernel.rs",
+      "regressions": [
+        "contained_face_contact_survives_an_empty_area_intersection"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-planar-boundary-contact-30-november-2026",
+      "limits": "Nonempty coincident partition traces retain their existing supporting-line semantics. This change does not extend the general surface intersection matrix or certify volume overlap."
     }
   ],
   "work_packages": [

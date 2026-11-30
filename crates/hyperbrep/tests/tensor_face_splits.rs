@@ -1065,3 +1065,137 @@ fn contained_partition_requires_the_actual_plane_of_the_tensor() {
             .is_none()
     );
 }
+
+/// Closed coplanar squares may share just an edge or a corner. The
+/// regularized area intersection is empty in both cases.
+#[test]
+fn contained_face_contact_survives_an_empty_area_intersection() {
+    let controls = vec![
+        vec![pi(0, 0, 0), pi(2, 0, 0)],
+        vec![pi(0, 2, 0), pi(2, 2, 0)],
+    ];
+    let sheet = builder::rational_bezier_patch(controls, vec![vec![Real::one(); 2]; 2]).unwrap();
+    let tensor = sheet.faces().next().unwrap();
+    /// Close an exact polygonal trim in the supplied plane coordinates.
+    fn polygon(points: &[Uv]) -> hypercurve::CurvePath2 {
+        hypercurve::CurvePath2::try_new(
+            (0..points.len())
+                .map(|i| {
+                    Curve2::from(
+                        LineSeg2::try_new(
+                            points[i].clone(),
+                            points[(i + 1) % points.len()].clone(),
+                        )
+                        .unwrap(),
+                    )
+                })
+                .collect(),
+        )
+        .unwrap()
+    }
+    let path = polygon(&[uv(0, 0), uv(2, 0), uv(2, 2), uv(0, 2)]);
+    let planar = builder::planar_face(&path, &[], pi(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
+    for y in [0, 2] {
+        // Reverse V on the adjoining square so its UV coordinates differ
+        // from the first sheet's world coordinates and from its orientation.
+        let adjacent =
+            builder::planar_face(&path, &[], pi(2, y + 2, 0), Vector3::x(), -Vector3::y()).unwrap();
+        let other = adjacent.faces().next().unwrap();
+        for face in [tensor, planar.faces().next().unwrap()] {
+            for (a, b) in [(face, other), (other, face)] {
+                let pair = boolean::intersect_faces(a, b).unwrap().unwrap();
+                let boolean::FacePairTrim::PlanarBoundaryContact {
+                    parameterized_on,
+                    boundary,
+                } = pair.details().trim()
+                else {
+                    panic!(
+                        "closed sheets share their {}: {:?}",
+                        if y == 0 { "edge" } else { "corner" },
+                        pair.details().trim()
+                    );
+                };
+                let chart = match parameterized_on {
+                    SurfaceIntersectionOperand::First => a.surface().geometry(),
+                    SurfaceIntersectionOperand::Second => b.surface().geometry(),
+                };
+                assert_eq!(chart.kind(), SurfaceKind::Plane);
+                assert!(boundary.is_complete());
+                assert!(!boundary.contacts().is_empty());
+                let endpoints = [pi(2, 2, 0), pi(2, y, 0)];
+                for contact in boundary.contacts() {
+                    for (carrier, owner) in [(contact.first(), a), (contact.second(), b)] {
+                        let (x0, y0) = if owner == other { (2, y) } else { (0, 0) };
+                        let corners = [
+                            pi(x0, y0, 0),
+                            pi(x0 + 2, y0, 0),
+                            pi(x0, y0 + 2, 0),
+                            pi(x0 + 2, y0 + 2, 0),
+                        ];
+                        for uv in [carrier.curve().start(), carrier.curve().end()] {
+                            let world = chart.point_at(&uv).unwrap();
+                            assert!(
+                                corners
+                                    .iter()
+                                    .any(|p| world.coincides_with(&p.clone().into()).unwrap())
+                            );
+                        }
+                    }
+                    let first = contact
+                        .first()
+                        .curve()
+                        .point_at(contact.first_parameter())
+                        .unwrap();
+                    let second = contact
+                        .second()
+                        .curve()
+                        .point_at(contact.second_parameter())
+                        .unwrap();
+                    assert!(first.coincides_with(&second).unwrap());
+                    let point = chart.point_at(&first).unwrap();
+                    assert!(
+                        endpoints
+                            .iter()
+                            .any(|p| point.coincides_with(&p.clone().into()).unwrap())
+                    );
+                }
+                assert_eq!(boundary.overlaps().len(), usize::from(y == 0));
+                for shared in boundary.overlaps() {
+                    let ranges = shared.overlap();
+                    let mut ends = Vec::new();
+                    for (t, s) in [
+                        (ranges.first_range().start(), ranges.second_range().start()),
+                        (ranges.first_range().end(), ranges.second_range().end()),
+                    ] {
+                        let p = shared.first().curve().point_at(t).unwrap();
+                        let q = shared.second().curve().point_at(s).unwrap();
+                        assert!(p.coincides_with(&q).unwrap());
+                        ends.push(chart.point_at(&p).unwrap());
+                    }
+                    for p in &endpoints {
+                        assert!(
+                            ends.iter()
+                                .any(|end| end.coincides_with(&p.clone().into()).unwrap())
+                        );
+                    }
+                    assert!(ranges.includes_start() && ranges.includes_end());
+                }
+            }
+        }
+    }
+    // The triangle's box overlaps the square on [1,2]², but x+y >= 5 on
+    // the triangle and x+y <= 4 throughout the square.
+    let triangle = polygon(&[uv(1, 4), uv(4, 1), uv(4, 4)]);
+    let clear =
+        builder::planar_face(&triangle, &[], pi(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
+    for (a, b) in [
+        (tensor, clear.faces().next().unwrap()),
+        (clear.faces().next().unwrap(), tensor),
+    ] {
+        let pair = boolean::intersect_faces(a, b).unwrap().unwrap();
+        assert!(matches!(
+            pair.details().trim(),
+            boolean::FacePairTrim::NoContact
+        ));
+    }
+}

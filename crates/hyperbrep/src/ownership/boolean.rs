@@ -378,7 +378,9 @@ impl SolidIntersectionGraph {
     pub fn unsupported_pairs(&self) -> usize {
         self.inner.unsupported_pairs()
     }
-    /// Returns retained positive-length curve fragments.
+    /// Count spatial curve fragments produced by clipping carrier sections.
+    /// Shared boundary ranges in a planar trim have their own parameter evidence
+    /// in [`FacePairTrim::PlanarBoundaryContact`].
     pub fn trimmed_curve_fragments(&self) -> usize {
         self.inner.trimmed_curve_fragments()
     }

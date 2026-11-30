@@ -1,5 +1,19 @@
 # Migrations
 
+## HyperBRep planar face boundary contacts (2026-11-30)
+
+Update exhaustive matches on `FacePairTrim` for `PlanarBoundaryContact`.
+Two closed faces can share a corner or an edge while their regularized
+area intersection is empty. Previously, contained tensor/plane pairs
+and coincident planar pairs with no splitting traces could report
+`NoContact` in this case. Recompute stored contact classifications.
+
+Use `parameterized_on` to select the source plane that lifts the report's UV
+points to space. Each paired parameter belongs to its reported boundary
+curve, in face argument order. Shared ranges retain traversal and endpoint
+inclusion. Inspect `CoincidentFaces` separately for partition traces along
+extended supports. A regularized solid intersection can still be empty.
+
 ## HyperBRep contained-face partitions (2026-11-30)
 
 Recompute any direct `partition_contained_face_by_plane_region` result for
