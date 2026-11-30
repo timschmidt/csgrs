@@ -2,8 +2,8 @@
 
 use hypercurve::PredicatePolicy;
 
-/// Runs a principal exact operation under `policy` through
-/// [`hypercurve::evaluate_under`], without certification.
+/// Evaluate under the requested predicate policy and return the callback
+/// value. This drops the certainty receipt, including any consumed terminal.
 #[allow(dead_code)]
 pub fn under<T>(policy: &PredicatePolicy, operation: impl FnOnce() -> T) -> T {
     hypercurve::evaluate_under(*policy, operation).into_unverified()
@@ -16,17 +16,21 @@ pub fn certified_under<T, E>(
     policy: &PredicatePolicy,
     operation: impl FnOnce() -> Result<T, E>,
 ) -> Option<T> {
-    hypercurve::evaluate_under(*policy, operation).certified()?.ok()
+    hypercurve::evaluate_under(*policy, operation)
+        .certified()?
+        .ok()
 }
 
-/// [`under`] for operations whose result never carried certainty.
+/// Return a plain callback value under the chosen policy, discarding the
+/// enclosing receipt just as [`under`] does.
 #[allow(dead_code)]
 pub fn under_value<T>(policy: &PredicatePolicy, operation: impl FnOnce() -> T) -> T {
     under(policy, operation)
 }
 
-/// Runs an exact principal query under `policy`, keeping an undecided
-/// predicate as `Classification::Uncertain` and any other error as `Err`.
+/// Map a successful query to a decided value and a blocked query to its
+/// uncertainty reason. Other errors propagate. A decided value can depend
+/// on a terminal when the supplied policy permits approximation.
 #[allow(dead_code)]
 pub fn under_classified_result<T>(
     policy: &PredicatePolicy,
@@ -53,8 +57,8 @@ pub fn under_outcome_classified<T>(
 
 /// Runs an exact principal predicate under `policy` as a classification.
 ///
-/// The predicate's inputs are valid by construction, so an invalid-state
-/// error is a finding.
+/// The caller supplies inputs valid by construction. An error other than a
+/// typed blocker panics so the fuzzer can retain the failing input.
 #[allow(dead_code)]
 pub fn under_classified<T>(
     policy: &PredicatePolicy,

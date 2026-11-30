@@ -1119,7 +1119,7 @@ impl VertexTrajectory2 {
     }
 }
 
-/// Future collision of the endpoints of one live line edge.
+/// Candidate collision of the tracked endpoints of one live line or circular edge.
 #[derive(Clone, Debug)]
 struct EdgeEventCandidate2 {
     /// Position of the candidate edge in its current cycle.
@@ -1729,8 +1729,8 @@ impl Contour2 {
             let left_source_edge = (source_vertex + count - 1) % count;
             let right_source_edge = source_vertex;
             let tangencies = match support_pair_future_tangencies(
-                &supports[left_source_edge],
-                &supports[right_source_edge],
+                &support_records[left_source_edge],
+                &support_records[right_source_edge],
                 orientation,
                 &Real::zero(),
                 policy,
@@ -1811,12 +1811,15 @@ impl Contour2 {
         Ok(Classification::Decided(events))
     }
 
-    /// Predict exact global split and squeeze contacts before the next local event.
+    /// Return exact global contacts for a simple contour with a decided orientation.
     ///
-    /// Carrier intersections alone are insufficient: every candidate is replayed
-    /// on the continuously tracked vertex branches and must lie in the strict
-    /// interior of each involved finite evolved edge. This is the safe local
-    /// evolution window used by the arc-polygon event algorithm.
+    /// For a line polygon the query builds the skeleton and reports its split
+    /// nodes, including splits after earlier edge collapses. A blocked graph
+    /// leaves the query undecided. For a contour with circular arcs it predicts
+    /// splits and squeezes on the initial wavefront through the earliest
+    /// local edge collapse, circle disappearance or splice, including ties.
+    /// Each such candidate must reach the strict interior of the tracked
+    /// target edge (both edges for a squeeze).
     pub fn straight_skeleton_global_contact_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonGlobalContactEvent2>> {
@@ -2054,8 +2057,8 @@ impl Contour2 {
                     continue;
                 }
                 let tangencies = match support_pair_future_tangencies(
-                    &supports[first_source_edge],
-                    &supports[second_source_edge],
+                    &support_records[first_source_edge],
+                    &support_records[second_source_edge],
                     orientation,
                     &Real::zero(),
                     policy,
@@ -3194,8 +3197,8 @@ fn certified_single_bubble_reduction(
             continue;
         }
         let tangencies = match support_pair_future_tangencies(
-            &supports[*arc_index],
-            &supports[target],
+            &support_records[*arc_index],
+            &support_records[target],
             orientation,
             &zero,
             policy,
@@ -4786,7 +4789,8 @@ fn recorded_support_event_node(
 
 /// Record tied edge collapses, close their incident trajectories and propagate pair starts
 /// across the removed supports. Trim newly coincident line portions before returning the
-/// advance.
+/// advance. An undecided tie blocks event ordering. A stale cycle position
+/// blocks topology reconstruction. The caller owns any partially built graph.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
 fn apply_shape_preserving_edge_collapses(
@@ -4806,10 +4810,15 @@ fn apply_shape_preserving_edge_collapses(
     let mut event_nodes = Vec::new();
     let mut event_node_by_support = BTreeMap::new();
     for candidate in collapsing {
-        if compare_reals(&candidate.time, &first.time, policy) != Some(Ordering::Equal)
-            || candidate.active_index >= old_active.supports.len()
-        {
-            return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
+        match compare_reals(&candidate.time, &first.time, policy) {
+            Some(Ordering::Equal) => {}
+            Some(Ordering::Less | Ordering::Greater) => {
+                return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
+            }
+            None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
+        }
+        if candidate.active_index >= old_active.supports.len() {
+            return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
         }
         let count = old_active.supports.len();
         let previous = old_active.supports[(candidate.active_index + count - 1) % count];
@@ -6354,8 +6363,8 @@ fn next_shape_preserving_cycle_splice_before_or_at(
             return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
         };
         let tangencies = match support_pair_future_tangencies(
-            &support_records[left].geometry,
-            &support_records[right].geometry,
+            &support_records[left],
+            &support_records[right],
             orientation,
             current_time,
             policy,
@@ -6443,8 +6452,8 @@ fn next_shape_preserving_cycle_squeeze_before_or_at(
             let first = active.supports[first_position];
             let second = active.supports[second_position];
             let tangencies = match support_pair_future_tangencies(
-                &support_records[first].geometry,
-                &support_records[second].geometry,
+                &support_records[first],
+                &support_records[second],
                 orientation,
                 current_time,
                 policy,

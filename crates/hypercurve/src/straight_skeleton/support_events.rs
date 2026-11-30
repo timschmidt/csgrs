@@ -165,7 +165,7 @@ pub(super) fn three_support_events(
             if lines.len() == 2 && circles.len() == 1 {
                 let (line, circle) = line_circle_pair(supports);
                 let tangencies = || {
-                    support_pair_future_tangencies(
+                    super::tangency::line_circle_future_tangencies(
                         line,
                         circle,
                         orientation_sign,

@@ -254,78 +254,122 @@ pub(super) fn shape_preserving_pair_terminal_event(
     Ok(Ok(Some((time, point))))
 }
 
-/// Enumerate isolated future tangencies for a line and circle or two circles, filtering by
-/// the circular lifetimes and ordering candidates by time.
-pub(super) fn support_pair_future_tangencies(
-    first: &ShapePreservingSupport2,
-    second: &ShapePreservingSupport2,
+/// Solve the isolated tangency of a moving unit line and a circle. The
+/// contact lies at the projection of the center onto the translated line.
+pub(super) fn line_circle_future_tangencies(
+    line: &ShapePreservingSupport2,
+    circle: &ShapePreservingSupport2,
     orientation: RealSign,
     current_time: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Result<Vec<(Real, Point2)>, StraightSkeletonBlocker2>> {
+    let (
+        ShapePreservingSupport2::Line {
+            normal_x,
+            normal_y,
+            constant,
+        },
+        ShapePreservingSupport2::Circle {
+            center,
+            signed_radius,
+        },
+    ) = (line, circle)
+    else {
+        unreachable!("expected a line followed by a circle")
+    };
     let orientation_scalar = match orientation {
         RealSign::Positive => Real::one(),
         RealSign::Negative => -Real::one(),
         RealSign::Zero => unreachable!(),
     };
+    let delta = normal_x * center.x() + normal_y * center.y() - constant;
+    let denominator = if orientation == RealSign::Positive {
+        Real::from(2_i8)
+    } else {
+        Real::from(-2_i8)
+    };
+    let numerator = if orientation == RealSign::Positive {
+        &delta + signed_radius
+    } else {
+        signed_radius - &delta
+    };
+    let time = (numerator / denominator)?;
+    let live = tangency_time_is_live(
+        &time,
+        current_time,
+        &[(signed_radius, &orientation_scalar)],
+        policy,
+    )?;
+    let live = match live {
+        Ok(live) => live,
+        Err(blocker) => return Ok(Err(blocker)),
+    };
+    if live {
+        let moved_constant = constant + &time;
+        let distance = normal_x * center.x() + normal_y * center.y() - moved_constant;
+        return Ok(Ok(vec![(
+            time,
+            Point2::new(
+                center.x() - normal_x * &distance,
+                center.y() - normal_y * distance,
+            ),
+        )]));
+    }
+    Ok(Ok(Vec::new()))
+}
+
+/// Select the sign of the live circle immediately after the current time.
+/// A splice starts at its apex with derivative opposite to the orientation.
+/// An authored circle reaching its apex requires its own collapse transition.
+fn outgoing_radius_sign(
+    radius: &Real,
+    provenance: &StraightSkeletonSupportProvenance2,
+    orientation: RealSign,
+    policy: &CurveContext,
+) -> Result<RealSign, StraightSkeletonBlocker2> {
+    match real_sign(radius, policy) {
+        Some(sign @ (RealSign::Positive | RealSign::Negative)) => Ok(sign),
+        Some(RealSign::Zero) => match provenance {
+            StraightSkeletonSupportProvenance2::SourceEdge { source_edge } => {
+                Err(StraightSkeletonBlocker2::CircularRadiusCollapseRequired {
+                    source_edge: *source_edge,
+                })
+            }
+            StraightSkeletonSupportProvenance2::SpliceArc { .. }
+            | StraightSkeletonSupportProvenance2::SupportSpliceArc { .. } => {
+                Ok(match orientation {
+                    RealSign::Positive => RealSign::Negative,
+                    RealSign::Negative => RealSign::Positive,
+                    RealSign::Zero => unreachable!(),
+                })
+            }
+        },
+        None => Err(StraightSkeletonBlocker2::UncertainWavefrontRelation),
+    }
+}
+
+/// Enumerate isolated future tangencies for live supports and order them by
+/// time. For two circles the outgoing radius signs distinguish external from
+/// internal contact even at the birth time of a generated cap.
+pub(super) fn support_pair_future_tangencies(
+    first: &ShapePreservingSupportRecord2,
+    second: &ShapePreservingSupportRecord2,
+    orientation: RealSign,
+    current_time: &Real,
+    policy: &CurveContext,
+) -> CurveResult<Result<Vec<(Real, Point2)>, StraightSkeletonBlocker2>> {
     let mut candidates = Vec::new();
-    match (first, second) {
+    match (&first.geometry, &second.geometry) {
         (ShapePreservingSupport2::Line { .. }, ShapePreservingSupport2::Line { .. }) => {}
         (
-            ShapePreservingSupport2::Line {
-                normal_x,
-                normal_y,
-                constant,
-            },
-            ShapePreservingSupport2::Circle {
-                center,
-                signed_radius,
-            },
+            line @ ShapePreservingSupport2::Line { .. },
+            circle @ ShapePreservingSupport2::Circle { .. },
         )
         | (
-            ShapePreservingSupport2::Circle {
-                center,
-                signed_radius,
-            },
-            ShapePreservingSupport2::Line {
-                normal_x,
-                normal_y,
-                constant,
-            },
+            circle @ ShapePreservingSupport2::Circle { .. },
+            line @ ShapePreservingSupport2::Line { .. },
         ) => {
-            let delta = normal_x * center.x() + normal_y * center.y() - constant;
-            let denominator = if orientation == RealSign::Positive {
-                Real::from(2_i8)
-            } else {
-                Real::from(-2_i8)
-            };
-            let numerator = if orientation == RealSign::Positive {
-                &delta + signed_radius
-            } else {
-                signed_radius - &delta
-            };
-            let time = (numerator / denominator)?;
-            let live = tangency_time_is_live(
-                &time,
-                current_time,
-                &[(signed_radius, &orientation_scalar)],
-                policy,
-            )?;
-            let live = match live {
-                Ok(live) => live,
-                Err(blocker) => return Ok(Err(blocker)),
-            };
-            if live {
-                let moved_constant = constant + &time;
-                let distance = normal_x * center.x() + normal_y * center.y() - moved_constant;
-                candidates.push((
-                    time,
-                    Point2::new(
-                        center.x() - normal_x * &distance,
-                        center.y() - normal_y * distance,
-                    ),
-                ));
-            }
+            return line_circle_future_tangencies(line, circle, orientation, current_time, policy);
         }
         (
             ShapePreservingSupport2::Circle {
@@ -337,21 +381,30 @@ pub(super) fn support_pair_future_tangencies(
                 signed_radius: second_signed_radius,
             },
         ) => {
+            let orientation_scalar = match orientation {
+                RealSign::Positive => Real::one(),
+                RealSign::Negative => -Real::one(),
+                RealSign::Zero => unreachable!(),
+            };
             let first_current_radius = first_signed_radius - &orientation_scalar * current_time;
             let second_current_radius = second_signed_radius - &orientation_scalar * current_time;
-            let first_sign = match real_sign(&first_current_radius, policy) {
-                Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-                Some(RealSign::Zero) => {
-                    return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
-                }
-                None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
+            let first_sign = match outgoing_radius_sign(
+                &first_current_radius,
+                &first.provenance,
+                orientation,
+                policy,
+            ) {
+                Ok(sign) => sign,
+                Err(blocker) => return Ok(Err(blocker)),
             };
-            let second_sign = match real_sign(&second_current_radius, policy) {
-                Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-                Some(RealSign::Zero) => {
-                    return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
-                }
-                None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
+            let second_sign = match outgoing_radius_sign(
+                &second_current_radius,
+                &second.provenance,
+                orientation,
+                policy,
+            ) {
+                Ok(sign) => sign,
+                Err(blocker) => return Ok(Err(blocker)),
             };
             let sign_scalar = |sign| match sign {
                 RealSign::Positive => Real::one(),

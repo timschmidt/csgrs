@@ -34566,6 +34566,73 @@ against the historical and current kernels, probe dimensions, and the two
 archive digests, byte counts and file counts. Exponential admission onward
 remains open. The integration register remains at 112 of 115 whole files.
 
+## Hypercurve circle tangencies at splice birth (30 November 2026)
+
+On `b95cb12c8` the circle-pair scheduler returned
+`UncertainWavefrontRelation` at the birth of two splice caps. At that
+instant each signed radius is zero and its derivative is known. The pair
+solver now uses splice provenance to select the outgoing sign. Reversing
+the contour reverses both the radius sign and its rate. An authored circle
+at its apex reports the source edge requiring collapse.
+
+Reviewed the pair solver and its consumers in
+`crates/hypercurve/src/straight_skeleton/tangency.rs`,
+`crates/hypercurve/src/straight_skeleton/support_events.rs` and the
+parent `crates/hypercurve/src/straight_skeleton.rs`. The owning contracts
+are wavefront incidence, typed ordering failures and retained event
+provenance (P6, P15, P18, P19). In
+`crates/hypercurve/src/straight_skeleton/tests.rs` the live-cycle fixture
+places the cap centers at (−3, 0) and (3, 0) at time one. Their radii
+reach three at time four. The finite-edge squeeze includes the upper
+time bound and excludes the current time. Both child cycles reuse the
+contact node and retain distinct branches. At time six those branches
+reach (0, 4) and (0, −4). A separate pair test covers nested splice
+ancestry, authored collapse, both argument orders and both orientations.
+
+On the same base, an undecided collapse-time comparison on a six-by-two
+rectangle produced a simultaneous-event degeneracy. The group now
+distinguishes an undecided time, a proved time mismatch and a stale cycle
+position. The fixture also checks the two exact collapse nodes and their
+source indices. For the hidden zero, strict evaluation leaves ordering
+undecided and the explicitly provisional evaluation records its consumed
+terminal.
+
+Corrected the public global-contact query documentation. A polygon with
+a 3–4–5 chamfer has a local edge collapse at (6, 6) at time six. The
+line query still reports the later split at (87, 7) at time seven. A
+mixed contour uses the initial local-event window.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hypercurve/fuzz/fuzz_targets/straight_skeleton.rs` | Four line contours, positive integer similarities and reversal, trajectory count, event queries, graph indices, and contour-to-path replay. The sloping-notch fixture now requires the independently transformed split point, time and source indices. |
+| `crates/hypercurve/fuzz/fuzz_targets/support.rs` | Scoped policy selection, receipt consumption, successful values, conversion of blocked queries to uncertainty reasons, and propagation or panic for other errors. Checked callers in the skeleton, Bézier image and coincidence harnesses. |
+
+Private all-feature library JSON attached prose to 399 named items in
+the parent, 13 in the three-support solver and nine in the tangency
+module. The parent and three-support solver also emitted 103 and two
+derived trait members respectively without individual prose. The parent
+and unit-test file still have sections awaiting whole-file review.
+The finite-edge membership path still compares circular endpoints with
+structural equality before constructing the sweep. The tangent helper
+also maps a zero radial vector and an undecided radius sign to the same
+blocker. Their reachable domains and downstream diagnostics need separate
+witnesses.
+
+Native all-feature and WASI Preview 1 no-default-feature runs each passed
+67 skeleton unit tests and 18 public integration tests. The expanded native
+harness contains all four new test functions and their registrations.
+Inspected the private HTML for the public query, the outgoing radius sign
+and the collapse group. The fuzz target and its shared support module
+have documentation on all eleven items in their private Rustdoc inventory.
+The fuzzer started with 32 fixtures covering both extreme scales and
+translations and both traversals. It completed 1,000 executions with
+coverage instrumentation on the harness. All seven native benchmark groups
+completed one smoke iteration. These runs establish no timing comparison.
+Focused warning-denied Clippy, formatting and the ten audit-scope tests
+passed under the owner's full-matrix waiver. The scope scanner found 4,587
+tracked files, including 2,997 Rust sources. Whole-file review of the
+integration register remains at 112 of 115.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

@@ -79,6 +79,17 @@ fn contour(points: &[(i32, i32)]) -> Contour2 {
     Contour2::try_new(segments).unwrap()
 }
 
+/// Attach the authored index used in circle-lifetime diagnostics.
+fn source_support(
+    source_edge: usize,
+    geometry: ShapePreservingSupport2,
+) -> ShapePreservingSupportRecord2 {
+    ShapePreservingSupportRecord2 {
+        geometry,
+        provenance: StraightSkeletonSupportProvenance2::SourceEdge { source_edge },
+    }
+}
+
 /// Assign each source edge its initial moving support and each junction a time-zero node. Seed
 /// the live cycle with those source indices and no branch selections.
 fn initial_shape_preserving_state(
@@ -93,9 +104,11 @@ fn initial_shape_preserving_state(
         .segments()
         .iter()
         .enumerate()
-        .map(|(source_edge, segment)| ShapePreservingSupportRecord2 {
-            geometry: shape_preserving_support(segment, orientation).unwrap(),
-            provenance: StraightSkeletonSupportProvenance2::SourceEdge { source_edge },
+        .map(|(source_edge, segment)| {
+            source_support(
+                source_edge,
+                shape_preserving_support(segment, orientation).unwrap(),
+            )
         })
         .collect::<Vec<_>>();
     let nodes = contour
@@ -117,6 +130,86 @@ fn initial_shape_preserving_state(
         pair_branch: BTreeMap::new(),
     };
     (records, nodes, active)
+}
+
+/// Opposite ends of a six-by-two rectangle collapse at time one. A second
+/// candidate with an undecided time, a different time, or a stale cycle
+/// position must retain the corresponding cause of failure.
+#[test]
+fn rectangle_edge_collapse_group_preserves_time_and_topology_evidence() {
+    let source = contour(&[(0, 0), (6, 0), (6, 2), (0, 2)]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let provisional = policy == CurveContext::APPROXIMATE_512;
+        for (second_time, second_position, blocker, consumed_terminal) in [
+            (
+                r(1) + crate::test_support::terminally_unresolved_zero(),
+                3,
+                (!provisional).then_some(StraightSkeletonBlocker2::UncertainEventOrdering),
+                provisional,
+            ),
+            (
+                r(1),
+                4,
+                Some(StraightSkeletonBlocker2::InvalidSplitTopology),
+                false,
+            ),
+            (
+                r(2),
+                3,
+                Some(StraightSkeletonBlocker2::DegenerateSimultaneousEvents),
+                false,
+            ),
+            (r(1), 3, None, false),
+        ] {
+            let (records, mut nodes, mut cycle) =
+                initial_shape_preserving_state(&source, RealSign::Positive);
+            let candidates = [
+                EdgeEventCandidate2 {
+                    active_index: 1,
+                    time: r(1),
+                    point: Point2::new(r(5), r(1)),
+                },
+                EdgeEventCandidate2 {
+                    active_index: second_position,
+                    time: second_time,
+                    point: Point2::new(r(1), r(1)),
+                },
+            ];
+            let mut arcs = Vec::new();
+            let receipt = crate::evaluate_under(policy.predicate_policy(), || {
+                apply_shape_preserving_edge_collapses(
+                    &mut nodes,
+                    &mut arcs,
+                    &records,
+                    &mut cycle,
+                    &candidates,
+                    RealSign::Positive,
+                    &policy,
+                )
+                .unwrap()
+            });
+            assert_eq!(!receipt.is_certified(), consumed_terminal);
+            let result = receipt.into_unverified();
+            match blocker {
+                Some(expected) => assert_eq!(result.unwrap_err(), expected),
+                None => {
+                    let advance = result.unwrap();
+                    assert_eq!(advance.time, r(1));
+                    assert_eq!(advance.collapsed_supports, [1, 3]);
+                    assert_eq!(advance.event_nodes.len(), 2);
+                    for (node, candidate) in advance.event_nodes.iter().zip(candidates) {
+                        assert_eq!(nodes[*node].point, candidate.point);
+                        assert_eq!(
+                            nodes[*node].kind,
+                            StraightSkeletonNodeKind2::EdgeEvent {
+                                collapsed_source_edges: vec![candidate.active_index],
+                            }
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Exercise family admission through closed paths, checking the completed graph for supported
@@ -2411,10 +2504,15 @@ fn exact_curved_pair_solver_handles_line_and_circle_tangencies() {
         };
         assert_eq!(time, r(1));
         assert_eq!(point, Point2::new(r(0), r(0)));
-        let tangencies =
-            support_pair_future_tangencies(&first, &second, orientation, &Real::zero(), &policy)
-                .unwrap()
-                .unwrap();
+        let tangencies = support_pair_future_tangencies(
+            &source_support(0, first),
+            &source_support(1, second),
+            orientation,
+            &Real::zero(),
+            &policy,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(tangencies, vec![(r(1), Point2::new(r(0), r(0)))]);
     }
 }
@@ -2710,6 +2808,44 @@ fn general_position_concave_polygon_materializes_exact_split_topology() {
             && arc.end_node() < skeleton.nodes().len()
             && arc.start_node() != arc.end_node()
     }));
+}
+
+/// The lower-left 3–4–5 chamfer vanishes at time six. The polygon query
+/// still reports the original reflex corner hitting the bottom edge at time seven.
+#[test]
+fn line_contact_query_reports_split_after_an_earlier_edge_collapse() {
+    let source = contour(&[
+        (3, 0),
+        (120, 0),
+        (120, 96),
+        (80, 96),
+        (80, 28),
+        (68, 44),
+        (68, 96),
+        (0, 96),
+        (0, 4),
+    ]);
+    let evidence = source.straight_skeleton().unwrap();
+    let graph = evidence.skeleton().unwrap();
+    assert!(graph.nodes().iter().any(|node| node.time() == &r(6)
+        && node.point() == &Point2::from_values(6, 6)
+        && matches!(node.kind(), StraightSkeletonNodeKind2::EdgeEvent { collapsed_source_edges }
+                if collapsed_source_edges == &[8])));
+    let contacts = source.straight_skeleton_global_contact_events().unwrap();
+    let [split] = contacts.as_slice() else {
+        panic!("expected one split: {contacts:?}")
+    };
+    assert_eq!(split.time(), &r(7));
+    assert_eq!(split.point(), &Point2::from_values(87, 7));
+    assert_eq!(
+        split.kind(),
+        &StraightSkeletonGlobalContactKind2::Split {
+            source_vertex: 4,
+            left_source_edge: 3,
+            right_source_edge: 4,
+            hit_source_edge: 0,
+        }
+    );
 }
 
 /// Follow a mixed contour's split candidate onto its finite moving edge and check its
@@ -3214,14 +3350,60 @@ fn circle_tangencies_preserve_undecided_center_separation() {
         .unwrap();
         assert_eq!(terminal.unwrap_err(), expected);
         let tangencies = support_pair_future_tangencies(
-            &first,
-            &second,
+            &source_support(0, first),
+            &source_support(1, second),
             RealSign::Positive,
             &Real::zero(),
             &CurveContext::STRICT,
         )
         .unwrap();
         assert_eq!(tangencies.unwrap_err(), expected);
+    }
+}
+
+/// Reversing traversal changes both signed radii and their rates. Two
+/// generated caps still meet at time four. The same zero-radius intercept
+/// on an authored support requires a collapse, even in the second argument.
+#[test]
+fn circle_pair_at_apex_preserves_authored_and_nested_splice_provenance() {
+    let source = StraightSkeletonSupportProvenance2::SourceEdge { source_edge: 17 };
+    let splice = StraightSkeletonSupportProvenance2::SpliceArc {
+        splice_node: 8,
+        left_source_edge: 2,
+        right_source_edge: 3,
+    };
+    let nested = StraightSkeletonSupportProvenance2::SupportSpliceArc {
+        splice_node: 12,
+        left: Box::new(source.clone()),
+        right: Box::new(splice.clone()),
+    };
+    for (orientation, intercept) in [(RealSign::Positive, 1), (RealSign::Negative, -1)] {
+        let cap = |x, provenance| ShapePreservingSupportRecord2 {
+            geometry: ShapePreservingSupport2::Circle {
+                center: Point2::from_values(x, 0),
+                signed_radius: r(intercept),
+            },
+            provenance,
+        };
+        let left = cap(-3, splice.clone());
+        for origin in [&source, &nested] {
+            let right = cap(3, origin.clone());
+            for (a, b) in [(&left, &right), (&right, &left)] {
+                let result =
+                    support_pair_future_tangencies(a, b, orientation, &r(1), &CurveContext::STRICT)
+                        .unwrap();
+                if origin == &source {
+                    assert_eq!(
+                        result.unwrap_err(),
+                        StraightSkeletonBlocker2::CircularRadiusCollapseRequired {
+                            source_edge: 17
+                        }
+                    );
+                } else {
+                    assert_eq!(result.unwrap(), [(r(4), Point2::from_values(0, 0))]);
+                }
+            }
+        }
     }
 }
 
@@ -3668,6 +3850,135 @@ fn terminal_line_child_requires_live_ridge_incidence() {
             };
             assert_eq!(ridge.kind(), &StraightSkeletonArcKind2::TerminalRidge);
             assert_eq!((ridge.start_node(), ridge.end_node()), (0, 1));
+        }
+    }
+}
+
+/// Two slits end at x = ±3. Their semicircular caps grow from zero radius
+/// at time one and first touch in their interiors at the origin at time four.
+#[test]
+fn opposite_splice_caps_schedule_a_squeeze_from_their_birth() {
+    let p = Point2::from_values;
+    let snapshot = [
+        (-9, -8),
+        (9, -8),
+        (9, -1),
+        (3, -1),
+        (3, 1),
+        (9, 1),
+        (9, 8),
+        (-9, 8),
+        (-9, 1),
+        (-3, 1),
+        (-3, -1),
+        (-9, -1),
+    ];
+    let at_birth = [
+        (-10, -9),
+        (10, -9),
+        (10, 0),
+        (3, 0),
+        (3, 0),
+        (10, 0),
+        (10, 9),
+        (-10, 9),
+        (-10, 0),
+        (-3, 0),
+        (-3, 0),
+        (-10, 0),
+    ];
+    let mut segments = Vec::new();
+    for (i, &(x, y)) in snapshot.iter().enumerate() {
+        let (u, v) = snapshot[(i + 1) % snapshot.len()];
+        segments.push(if matches!(i, 3 | 9) {
+            Segment2::Arc(CircularArc2::try_from_center(p(x, y), p(u, v), p(x, 0), true).unwrap())
+        } else {
+            Segment2::Line(LineSeg2::try_new(p(x, y), p(u, v)).unwrap())
+        });
+    }
+    let (mut records, mut nodes, mut cycle) =
+        initial_shape_preserving_state(&Contour2::try_new(segments).unwrap(), RealSign::Positive);
+    // Recover absolute support equations from the nondegenerate time-two snapshot.
+    for (i, record) in records.iter_mut().enumerate() {
+        match &mut record.geometry {
+            ShapePreservingSupport2::Line { constant, .. } => *constant = &*constant - r(2),
+            ShapePreservingSupport2::Circle { signed_radius, .. } => {
+                *signed_radius = &*signed_radius + r(2);
+                record.provenance = StraightSkeletonSupportProvenance2::SpliceArc {
+                    splice_node: i,
+                    left_source_edge: i - 1,
+                    right_source_edge: i + 1,
+                };
+                nodes[i].kind = StraightSkeletonNodeKind2::SpliceEvent {
+                    source_vertex: i,
+                    left_source_edge: i - 1,
+                    right_source_edge: i + 1,
+                };
+                cycle.pair_start.insert((i, i + 1), i);
+            }
+        }
+        let (x, y) = at_birth[i];
+        nodes[i].point = p(x, y);
+        nodes[i].time = r(1);
+    }
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (current, bound) in [(1, 3), (1, 4), (2, 4), (4, 4)] {
+            let events = next_shape_preserving_cycle_squeeze_before_or_at(
+                &cycle,
+                &records,
+                &nodes,
+                &r(current),
+                &r(bound),
+                RealSign::Positive,
+                &policy,
+            )
+            .unwrap()
+            .unwrap();
+            if current < 4 && bound == 4 {
+                assert_eq!(events.len(), 1);
+                let event = &events[0];
+                assert_eq!((event.first_support, event.second_support), (3, 9));
+                assert_eq!(event.time, r(4));
+                assert_eq!(event.point, p(0, 0));
+                let mut graph = nodes.clone();
+                let (node, children) = materialize_recorded_shape_preserving_squeeze_transition(
+                    &mut graph,
+                    &records,
+                    &cycle,
+                    event,
+                    RealSign::Positive,
+                    &policy,
+                )
+                .unwrap()
+                .unwrap();
+                assert_eq!(
+                    graph[node].kind,
+                    StraightSkeletonNodeKind2::SqueezeEvent {
+                        first: records[3].provenance.clone(),
+                        second: records[9].provenance.clone(),
+                    }
+                );
+                // At time six both radii are five. The two branches reach
+                // the 3–4–5 intersections on opposite sides of the center line.
+                for (child, pair, y) in [(&children[0], (9, 3), 4), (&children[1], (3, 9), -4)] {
+                    assert_eq!(child.pair_start[&pair], node);
+                    let point = tracked_support_pair_point_at_time(
+                        &records[pair.0].geometry,
+                        &records[pair.1].geometry,
+                        &graph[node].point,
+                        &graph[node].time,
+                        &r(6),
+                        RealSign::Positive,
+                        child.pair_branch.get(&pair).copied(),
+                        &policy,
+                    )
+                    .unwrap()
+                    .unwrap();
+                    assert_eq!(point, Some(p(0, y)));
+                }
+            } else {
+                assert!(events.is_empty());
+            }
         }
     }
 }

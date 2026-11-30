@@ -1,13 +1,19 @@
+//! Replay strict line-polygon skeletons under integer similarities and reversal.
+//! Five bytes select the fixture, scale, two translations and traversal.
+//! Check the finite split on the sloping notch, graph references on every
+//! fixture, and the same graph through the contour and path entry points.
 #![no_main]
 
 mod support;
 
 use hypercurve::{
-    BulgeVertex2, Classification, Contour2, Curve2, PredicatePolicy, CurvePath2, Point2, Real,
-    Segment2, StraightSkeletonStage2,
+    BulgeVertex2, Classification, Contour2, Curve2, CurvePath2, Point2, PredicatePolicy, Real,
+    Segment2, StraightSkeletonGlobalContactKind2, StraightSkeletonStage2,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Consecutive vertices of a rectangle, an L, a polygon with a sloping
+/// notch, and a polygon with a rectangular notch. Each ring closes cyclically.
 const FIXTURES: &[&[(i32, i32)]] = &[
     &[(0, 0), (4, 0), (4, 3), (0, 3)],
     &[(0, 0), (3, 0), (3, 1), (1, 1), (1, 3), (0, 3)],
@@ -33,6 +39,9 @@ const FIXTURES: &[&[(i32, i32)]] = &[
     ],
 ];
 
+/// Apply a positive integer scale from 1 through 16, translate each axis
+/// by −128 through 127, and optionally reverse the ordered vertices.
+/// The caller supplies at least five bytes. Zero outgoing bulges give lines.
 fn transformed_fixture(data: &[u8]) -> Contour2 {
     let source = FIXTURES[data[0] as usize % FIXTURES.len()];
     let scale = i32::from(data[1] % 16 + 1);
@@ -87,12 +96,42 @@ fuzz_target!(|data: &[u8]| {
             .expect("fixture splice query remains exact"),
         Classification::Decided(_)
     ));
-    assert!(matches!(
-        support::under_classified_result(&policy, || contour
-            .straight_skeleton_global_contact_events())
-        .expect("fixture contact query remains exact"),
-        Classification::Decided(_)
-    ));
+    let contacts = support::certified_under(&policy, || {
+        contour.straight_skeleton_global_contact_events()
+    })
+    .expect("fixture contacts must be certified");
+    if data[0] as usize % FIXTURES.len() == 2 {
+        // The reflex corner hits the bottom edge at (87/4, 7/4) at time
+        // 7/4. Reversal exchanges its incident supports and renumbers them.
+        let [split] = contacts.as_slice() else {
+            panic!("expected one sloping-notch split")
+        };
+        let scale = i32::from(data[1] % 16 + 1);
+        let time = (Real::from(7 * scale) / Real::from(4)).unwrap();
+        let x = (Real::from(87 * scale) / Real::from(4)).unwrap();
+        assert_eq!(split.time(), &time);
+        assert_eq!(
+            split.point(),
+            &Point2::new(
+                x + Real::from(i32::from(data[2]) - 128),
+                time + Real::from(i32::from(data[3]) - 128),
+            )
+        );
+        let (vertex, left, right, hit) = if data[4] & 1 == 0 {
+            (4, 3, 4, 0)
+        } else {
+            (3, 2, 3, 6)
+        };
+        assert_eq!(
+            split.kind(),
+            &StraightSkeletonGlobalContactKind2::Split {
+                source_vertex: vertex,
+                left_source_edge: left,
+                right_source_edge: right,
+                hit_source_edge: hit,
+            }
+        );
+    }
 
     let contour_evidence = support::under_value(&policy, || contour.straight_skeleton())
         .expect("fixture construction remains exact");
