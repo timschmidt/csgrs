@@ -30372,6 +30372,70 @@ fn selected_pair_subresultant_certifies_an_even_root_after_selected_degree_drop(
     }
 }
 
+/// A pair-selected origin on a unit circle needs a divisor of magnitude one to
+/// turn its radius vector into a unit normal for the next circle.
+#[test]
+fn mapped_radial_frame_checks_its_normal_denominator() {
+    use crate::tests::decided;
+    use std::cmp::Ordering;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = independent_pair_radial_unit_circle(&policy);
+        let frame = circle.data.frame.selected_radial().unwrap();
+        let mapped = &frame.center_parameter;
+        let support = mapped.semicircle_carrier();
+        let build = |denominator| {
+            BezierAlgebraicCuspSemicircle2::from_selected_circle_radial(
+                support,
+                BezierAlgebraicCuspSemicircleParameter2::Mapped(mapped.clone()),
+                denominator,
+                Real::one(),
+                false,
+                &policy,
+            )
+        };
+        for denominator in [Real::from(2), r!(1 / 2), -Real::from(2)] {
+            assert!(matches!(build(denominator), Err(CurveError::Topology(_))));
+        }
+        let unresolved = Real::one() + crate::test_support::terminally_unresolved_zero();
+        // A known support mismatch remains invalid even if the norm comparison cannot decide.
+        assert!(matches!(
+            BezierAlgebraicCuspSemicircle2::from_selected_circle_radial(
+                &circle,
+                BezierAlgebraicCuspSemicircleParameter2::Mapped(mapped.clone()),
+                unresolved.clone(),
+                Real::one(),
+                false,
+                &policy,
+            ),
+            Err(CurveError::Topology(_))
+        ));
+        assert!(matches!(
+            build(unresolved).unwrap(),
+            Classification::Uncertain(UncertaintyReason::RealSign)
+        ));
+        for (denominator, side) in [
+            (Real::one(), Ordering::Less),
+            (-Real::one(), Ordering::Greater),
+        ] {
+            let child = decided(build(denominator.clone()).unwrap()).unwrap();
+            let selected = child.data.frame.selected_radial().unwrap();
+            assert_eq!(selected.normal_denominator, denominator);
+            assert!(Arc::ptr_eq(&selected.center_parameter, mapped));
+            let start = decided(child.point_evidence_at(&Real::zero(), &policy).unwrap());
+            for axis in [Axis2::X, Axis2::Y] {
+                assert_eq!(
+                    start
+                        .compare_coordinate_with_policy(&pt!(0, 0).into(), axis, &policy)
+                        .unwrap()
+                        .into_value(),
+                    Classification::Decided(side)
+                );
+            }
+        }
+    }
+}
+
+/// Select the common origin of two lower unit semicircles over independent quadratic fields.
 fn independent_pair_radial_unit_circle(policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2 {
     let half = r!(1 / 2);
     let fifth = r!(1 / 5);

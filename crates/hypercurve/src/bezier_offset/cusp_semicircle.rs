@@ -172,10 +172,15 @@ impl BezierAlgebraicCuspSemicircle2 {
         })))
     }
 
-    /// Builds a circle centered at one mapped point on an existing selected
-    /// circle, using that source circle's contact radial as the local unit
-    /// frame.  The mapped parameter retains the complete circle-pair branch;
-    /// no Cartesian coordinate or primitive element is constructed.
+    /// Builds a circle centered at a selected point of `support`. Dividing its
+    /// contact radius by `normal_denominator` selects the new unit radial direction.
+    /// A zero divisor is invalid. With a nonzero divisor, a zero output radius
+    /// returns a decided empty option. A nonzero output radius requires equal squared
+    /// magnitudes under strict predicates, including for an already mapped contact.
+    /// A proved mismatch is a topology error and an undecided norm stays uncertain.
+    ///
+    /// A represented parameter uses the certified center displacement. A mapped
+    /// parameter must refer to this support and keeps its selected branch and field.
     pub(crate) fn from_selected_circle_radial(
         support: &Self,
         center_parameter: BezierAlgebraicCuspSemicircleParameter2,
@@ -199,50 +204,53 @@ impl BezierAlgebraicCuspSemicircle2 {
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
         center_parameter.validate_policy(policy)?;
-        if let BezierAlgebraicCuspSemicircleParameter2::Exact(parameter) = &center_parameter {
-            let norm_relation = &normal_denominator * &normal_denominator
-                - support.radial_distance() * support.radial_distance();
-            match real_sign(&norm_relation, &CurveContext::STRICT) {
-                Some(RealSign::Zero) => {}
-                Some(_) => {
-                    return Err(CurveError::Topology(
-                        "a radial unit frame denominator differs from its support radius".into(),
-                    ));
-                }
-                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-            }
-            let center = decided!(support.point_evidence_at(parameter, policy)?, Ok);
-            let support_center = decided!(support.center_point_evidence(policy)?, Ok);
-            // A represented angular value can have a represented radial
-            // displacement while its center remains a jointly selected point.
-            // Query that difference in the source field instead of separating
-            // either center's coordinates or requiring a mapped-root wrapper.
-            let (x, y) = match policy.strict_predicate_pass(|| {
-                common_point_constant_displacement(&center, &support_center, policy)
-            })? {
-                Classification::Decided(Some(displacement)) => displacement,
-                Classification::Decided(None) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                }
-                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-            };
-            return Self::from_retained_center_and_certified_unit_normal(
-                &center,
-                ((x / &normal_denominator)?, (y / &normal_denominator)?),
-                radial_distance,
-                clockwise,
-                policy,
-            );
-        }
-        let BezierAlgebraicCuspSemicircleParameter2::Mapped(center_parameter) = center_parameter
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        if center_parameter.semicircle_carrier() != support {
+        if let BezierAlgebraicCuspSemicircleParameter2::Mapped(mapped) = &center_parameter
+            && mapped.semicircle_carrier() != support
+        {
             return Err(CurveError::Topology(
                 "selected radial center parameter referenced a different support circle".into(),
             ));
         }
+        let norm_relation = &normal_denominator * &normal_denominator
+            - support.radial_distance() * support.radial_distance();
+        match real_sign(&norm_relation, &CurveContext::STRICT) {
+            Some(RealSign::Zero) => {}
+            Some(_) => {
+                return Err(CurveError::Topology(
+                    "a radial unit frame denominator differs from its support radius".into(),
+                ));
+            }
+            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+        }
+        let center_parameter = match center_parameter {
+            BezierAlgebraicCuspSemicircleParameter2::Mapped(mapped) => mapped,
+            BezierAlgebraicCuspSemicircleParameter2::Exact(parameter) => {
+                let center = decided!(support.point_evidence_at(&parameter, policy)?, Ok);
+                let support_center = decided!(support.center_point_evidence(policy)?, Ok);
+                // A represented angular value can have a represented radial
+                // displacement while its center remains a jointly selected point.
+                // Query that difference in the source field instead of separating
+                // either center's coordinates or requiring a mapped-root wrapper.
+                let (x, y) = match policy.strict_predicate_pass(|| {
+                    common_point_constant_displacement(&center, &support_center, policy)
+                })? {
+                    Classification::Decided(Some(displacement)) => displacement,
+                    Classification::Decided(None) => {
+                        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                    }
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                };
+                return Self::from_retained_center_and_certified_unit_normal(
+                    &center,
+                    ((x / &normal_denominator)?, (y / &normal_denominator)?),
+                    radial_distance,
+                    clockwise,
+                    policy,
+                );
+            }
+        };
         Ok(Classification::Decided(Some(Self {
             data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
                 parallel_system_cache: Mutex::default(),

@@ -527,15 +527,17 @@ pub struct BezierParallel2 {
     data: Arc<BezierParallelData2>,
 }
 
-/// Clone-shared rational frame at one certified algebraic parallel cusp.
+/// Shared rational functions for a center and its unit normal at one selected algebraic parameter.
 ///
 /// The frame retains the source point `P`, unit left normal `N`, and common
-/// denominator as power-basis polynomials in the cusp parameter. Every point
+/// denominator as power-basis polynomials in the selected parameter. Every point
 /// `P + d N` on a parallel of the shared source is then one affine combination
 /// of these five vectors. Keeping the frame once avoids rebuilding the same
-/// high-degree products for a cusp join's center and both endpoints.
+/// high-degree products for a cusp join's center and both endpoints. A direct
+/// retained-center construction can supply the same frame without a source parallel.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierParallelAlgebraicCuspFrame2 {
+    /// Common root selection, homogeneous coordinates and any retained source evidence.
     data: Arc<BezierParallelAlgebraicCuspFrameData2>,
 }
 
@@ -545,37 +547,62 @@ pub(crate) struct BezierParallelAlgebraicCuspFrame2 {
 /// flattening it into a primitive element.
 #[derive(Clone, Debug)]
 enum BezierSelectedCircleFrame2 {
-    Rational(BezierParallelAlgebraicCuspFrame2),
-    ParallelNormal(Arc<BezierSelectedParallelNormalFrameData2>),
+    /// Center and oriented unit normal are rational functions of one selected root.
+    Rational(
+        /// Shared coefficients and the parameter at which to evaluate them.
+        BezierParallelAlgebraicCuspFrame2,
+    ),
+    /// Use the regular source tangent to orient the circle at a point on its parallel.
+    ParallelNormal(
+        /// Offset center locus and the parameter that selects its center and source normal.
+        Arc<BezierSelectedParallelNormalFrameData2>,
+    ),
     /// The center is retained point evidence and the parameter-zero radius is
     /// the exact unit left normal of one algebraic chord.  Points in this
     /// frame remain lazy chord-normal/tangent displacements, so independent
     /// endpoint and center fields never need a primitive-element compositum.
-    ChordNormal(Arc<BezierSelectedChordNormalFrameData2>),
+    ChordNormal(
+        /// Independent center evidence and the chord supplying the orthonormal axes.
+        Arc<BezierSelectedChordNormalFrameData2>,
+    ),
     /// The circle center is one mapped point on an existing selected circle,
     /// and its parameter-zero radius is that source circle's certified radial
     /// direction at the same point.  This keeps a genuinely correlated
     /// circle-pair fillet in its existing pair field instead of constructing a
     /// primitive element for the two selected centers and contact radical.
-    SelectedRadial(Arc<BezierSelectedRadialFrameData2>),
+    SelectedRadial(
+        /// Mapped contact and signed divisor selecting the unit radial direction.
+        Arc<BezierSelectedRadialFrameData2>,
+    ),
 }
 
+/// Places a circle at a selected parallel point. The source speed must be nonzero
+/// even when the derivative of the offset locus vanishes at that parameter.
 #[derive(Debug, PartialEq)]
 struct BezierSelectedParallelNormalFrameData2 {
+    /// Parallel evaluated for the center; its source supplies the unit left normal.
     center_support: BezierParallel2,
+    /// Source parameter shared by the offset center and its normal.
     center_parameter: CurveParameter2,
+    /// Retained construction policy checked before consuming this frame.
     policy: CurveContext,
 }
 
+/// A circle frame whose center and oriented reference chord can live in different fields.
 #[derive(Debug, PartialEq)]
 struct BezierSelectedChordNormalFrameData2 {
+    /// Oriented chord whose left normal supplies the parameter-zero direction.
     anchor: BezierAlgebraicChord2,
+    /// Retained point to which the chord-frame displacements are added.
     center: CurvePoint2,
+    /// Retained construction policy checked before consuming this frame.
     policy: CurveContext,
 }
 
+/// Reuses an incident point and its supporting circle to define a new center and radial axis.
 #[derive(Debug)]
 struct BezierSelectedRadialFrameData2 {
+    /// Mapped parameter carrying the new center and its incidence on the parent circle.
     center_parameter: Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
     /// Signed source-circle radius whose quotient with the contact radial is
     /// the parameter-zero unit direction of this frame.
@@ -584,24 +611,36 @@ struct BezierSelectedRadialFrameData2 {
     /// authored coefficient field and replaces much larger independently
     /// rebuilt composita on transformed line/circle predicates.
     similarity_source: Option<Arc<BezierSelectedRadialSimilaritySource2>>,
+    /// Retained construction policy checked before consuming this frame.
     policy: CurveContext,
 }
 
+/// One successful formal equation system for a circle/parallel pair under the recorded policy.
+/// Query range, denominator guards and regularity still require validation by the consumer.
 #[derive(Debug)]
 struct BezierCircleParallelSystemCacheEntry2 {
+    /// Weak identity of the immutable target parallel used to build the equations.
     target: Weak<BezierParallelData2>,
+    /// Requested curve policy of the equation builder.
     policy: CurveContext,
+    /// Effective terminal permission, which can change inside a strict predicate pass.
     permits_approximate_512: bool,
+    /// Pair-owned equations shared across incidence, ordering and tangent queries.
     system: Arc<BezierRecursiveCircleTargetSystem2>,
 }
 
+/// Original radial circle retained when a similarity transports its dependent coordinate field.
 #[derive(Debug)]
 struct BezierSelectedRadialSimilaritySource2 {
+    /// Radial frame before the chain of similarities.
     frame: Arc<BezierSelectedRadialFrameData2>,
+    /// Signed radius of the circle in that frame.
     radial_distance: Real,
+    /// Traversal before reflections in the transport chain.
     clockwise: bool,
 }
 
+/// Homogeneous center and normal coordinates sharing one algebraic parameter selection.
 #[derive(Debug)]
 struct BezierParallelAlgebraicCuspFrameData2 {
     /// Analytic source provenance when this frame was built at a parallel
@@ -620,15 +659,23 @@ struct BezierParallelAlgebraicCuspFrameData2 {
     /// Original retained center image for a directly framed circle. This is a
     /// cache/provenance handle only; the polynomial frame remains authoritative.
     direct_center: Option<RationalBezierAlgebraicPointImage2>,
+    /// Selected real root at which all five polynomials are evaluated.
     parameter: BezierAlgebraicParameter2,
+    /// Power-basis numerator of the frame origin’s X coordinate.
     source_x_numerator: Vec<Real>,
+    /// Power-basis numerator of the frame origin’s Y coordinate.
     source_y_numerator: Vec<Real>,
+    /// Power-basis numerator of the oriented unit normal’s X component.
     normal_x_numerator: Vec<Real>,
+    /// Power-basis numerator of the oriented unit normal’s Y component.
     normal_y_numerator: Vec<Real>,
+    /// Common coordinate denominator, nonzero at the admitted root.
     denominator: Vec<Real>,
 }
 
 impl PartialEq for BezierParallelAlgebraicCuspFrame2 {
+    /// Recognize shared storage or matching source, root, coefficients and normal provenance.
+    /// The optional direct-center cache does not participate.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             || (self.data.parallel == other.data.parallel
@@ -644,6 +691,8 @@ impl PartialEq for BezierParallelAlgebraicCuspFrame2 {
 }
 
 impl PartialEq for BezierSelectedCircleFrame2 {
+    /// Compare like frame variants. A selected-radial frame proves a match here only
+    /// through shared storage; a negative result alone cannot separate geometric circles.
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Rational(first), Self::Rational(second)) => first == second,
@@ -676,21 +725,25 @@ impl PartialEq for BezierSelectedCircleFrame2 {
     }
 }
 
-/// Exact semicircular join centered at an algebraic cusp of an analytic parallel.
+/// Selected semicircle in a retained algebraic frame, including cusp joins and fillet carriers.
 ///
-/// The start point is `C + r N`, the end point is `C - r N`, and `clockwise`
-/// selects which half of the circle is traversed. The carrier is intentionally
-/// one word: its center, radius direction, parameter proof, and all polynomial
-/// products are shared through the cusp frame.
+/// For center `C`, signed radial distance `r` and unit direction `N`, the
+/// diameter endpoints are `C + r N` and `C - r N`. Traversal selects the half.
+/// Clones share both the definition and the pair-equation cache.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircle2 {
+    /// Shared diameter, turn and target-equation cache.
     data: Arc<BezierAlgebraicCuspSemicircleData2>,
 }
 
+/// Oriented diameter and local frame defining one half of a circle.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleData2 {
+    /// Evidence for the center and parameter-zero unit direction.
     frame: BezierSelectedCircleFrame2,
+    /// Signed displacement from the center along that direction at parameter zero.
     radial_distance: Real,
+    /// Selects the clockwise half-turn when true, counterclockwise otherwise.
     clockwise: bool,
     /// A query reuses its circle/target field across incidence, parameter order
     /// and tangent replay. The weak target key does not retain the curve.
@@ -698,6 +751,7 @@ struct BezierAlgebraicCuspSemicircleData2 {
 }
 
 impl PartialEq for BezierAlgebraicCuspSemicircle2 {
+    /// Compare definition identity or matching frame, signed radius and turn, ignoring cached systems.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             || (self.data.frame == other.data.frame
@@ -706,6 +760,8 @@ impl PartialEq for BezierAlgebraicCuspSemicircle2 {
     }
 }
 
+/// Cleared polynomial relations for rational-curve contacts with a one-field semicircle.
+/// Incidence generates candidates; the selected root, domain and half-plane select usable contacts.
 #[derive(Debug)]
 pub(crate) struct BezierAlgebraicCuspCircleRationalSystem2 {
     /// Circle incidence, equal to zero at every contact.
@@ -728,8 +784,16 @@ pub(crate) struct BezierAlgebraicCuspCircleRationalSystem2 {
 /// contact parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum BezierAlgebraicCuspSemicircleParameterBracket2 {
-    Exact(Real),
-    Interval(BezierParameterInterval),
+    /// Contact has a represented parameter value.
+    Exact(
+        /// Value on the oriented semicircle chart.
+        Real,
+    ),
+    /// Contact is located within a certified parameter enclosure.
+    Interval(
+        /// Bounds on the chart parameter; a midpoint is not an exact contact.
+        BezierParameterInterval,
+    ),
 }
 
 /// Pair-shared local-field map from rational-curve contacts to the algebraic
