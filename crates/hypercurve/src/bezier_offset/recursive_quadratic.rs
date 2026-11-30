@@ -565,6 +565,8 @@ pub(super) fn recursive_projective_algebraic_point_source(
     )
 }
 
+/// Import a point through its original guard and image policy, preserving
+/// its homogeneous denominator and selected field when available.
 pub(super) fn recursive_projective_point_source(
     point: &CurvePoint2,
     policy: &CurveContext,
@@ -677,9 +679,7 @@ pub(super) fn recursive_projective_point_source(
             });
         }
         CurvePoint2(CurvePointData2::Similarity(point)) => {
-            if !policy.accepts_retained_policy(point.data.policy) {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            }
+            decided!(point.consume_policy(policy), Ok);
             let source = match recursive_projective_point_source(&point.data.source, policy)? {
                 Classification::Decided(Some(source)) => source,
                 Classification::Decided(None) => return Ok(Classification::Decided(None)),
@@ -763,9 +763,7 @@ pub(super) fn recursive_projective_evidence_denominator_sign(
             .predicate_evaluator(&policy.strict_counterpart())
             .map(|predicate| predicate.map(|predicate| predicate.denominator_sign())),
         CurvePoint2(CurvePointData2::Similarity(point)) => {
-            if !policy.accepts_retained_policy(point.data.policy) {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            }
+            decided!(point.consume_policy(policy), Ok);
             recursive_projective_evidence_denominator_sign(&point.data.source, policy)
         }
         CurvePoint2(CurvePointData2::AlgebraicChordParallel(point)) => {

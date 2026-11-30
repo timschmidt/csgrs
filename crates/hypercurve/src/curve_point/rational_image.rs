@@ -5,14 +5,19 @@ use crate::{
     CurveResult, ExactCurveError, ExactCurveResult, RationalMap2, UncertaintyReason,
 };
 
+/// An admitted image of one correlated point under a rational plane map.
 #[derive(Debug, PartialEq)]
 pub(crate) struct RationalPointImage2 {
+    /// Point supplying both coordinates and their shared selection.
     pub(crate) source: CurvePoint2,
+    /// Both numerators and the common denominator at the original source.
     pub(crate) map: RationalMap2,
+    /// Construction requirement checked before using this image in a predicate.
     policy: CurveContext,
 }
 
 impl RationalPointImage2 {
+    /// Check the original denominator under the active operation policy before publishing the shared point.
     pub(crate) fn construct(
         source: &CurvePoint2,
         map: &RationalMap2,
@@ -37,6 +42,7 @@ impl RationalPointImage2 {
         })
     }
 
+    /// Require a nonzero denominator at the selected source and propagate any reached solver work limit.
     pub(crate) fn validate_map(
         source: &CurvePoint2,
         map: &RationalMap2,
@@ -67,15 +73,10 @@ impl RationalPointImage2 {
 
     /// The sign traversal checks the original guard in its own shared scope.
     pub(crate) fn validate_policy(&self, policy: &CurveContext) -> Classification<()> {
-        if !policy.accepts_retained_policy(self.policy) {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
-        if self.policy.selects_approximate_512() {
-            policy.observe_approximate_512();
-        }
-        Classification::Decided(())
+        policy.consume_retained_policy(self.policy)
     }
 
+    /// Recheck the guard and enclose both quotients using the requested source refinement.
     pub(crate) fn bounds(&self, steps: usize, policy: &CurveContext) -> Classification<Aabb2> {
         // This guard's sign is proved in one scope that also proves, once
         // each, the guard of every image ancestor it is evaluated through.
@@ -111,20 +112,8 @@ impl RationalPointImage2 {
     }
 }
 
-impl CurvePoint2 {
-    /// Identity and constant queries still consume the image's admission.
-    pub(crate) fn validate_rational_image(
-        &self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<()>> {
-        match &self.0 {
-            CurvePointData2::RationalImage(image) => image.validate(policy),
-            _ => Ok(Classification::Decided(())),
-        }
-    }
-}
-
 #[cfg(test)]
+/// Check source admission on identity queries and checked replay.
 mod tests {
     use super::*;
     use crate::{
@@ -134,6 +123,7 @@ mod tests {
     use hypersolve::BivariatePolynomial;
     use std::cmp::Ordering;
 
+    /// Select the point (α, 0) with 2α⁷ = 1 and 3/4 < α < 1.
     fn source() -> CurvePoint2 {
         let alpha = BezierAlgebraicParameter2::try_isolate(
             BezierParameterPolynomial::try_new_power_basis(vec![
@@ -154,6 +144,7 @@ mod tests {
             .affine_point(1.into(), 0.into(), 0.into(), 0.into())
             .unwrap()
     }
+    /// Retain both coordinates with common denominator one.
     fn identity() -> RationalMap2 {
         RationalMap2::new(
             [
@@ -164,6 +155,7 @@ mod tests {
         )
     }
     #[test]
+    /// Compare a seeded qualified image to itself under each policy and check an independently certified control.
     fn rational_point_images_retain_qualification_through_identity_queries() {
         let source = source();
         // A synthetic already-qualified dependency exercises provenance even
@@ -190,6 +182,15 @@ mod tests {
                 Classification::Uncertain(UncertaintyReason::Unsupported)
             ));
         }
+        let policy = CurveContext::APPROXIMATE_512;
+        policy.strict_predicate_pass(|| {
+            let probe = qualified.coincides_with_with_policy(&qualified, &policy);
+            assert_eq!(
+                probe.value,
+                Classification::Uncertain(UncertaintyReason::Unsupported)
+            );
+            assert_eq!(probe.certainty, CurveCertainty::Certified);
+        });
         let exact = crate::provisional(|| source.rational_image(&identity()).unwrap())
             .certified()
             .unwrap();
@@ -205,6 +206,7 @@ mod tests {
         assert_eq!(fresh.certainty, CurveCertainty::Certified);
     }
     #[test]
+    /// Reject a qualified source during strict replay even inside an approximate caller.
     fn rational_point_native_replay_stays_strict_inside_provisional() {
         let qualified = CurvePoint2(CurvePointData2::RationalImage(std::sync::Arc::new(
             RationalPointImage2 {
@@ -223,6 +225,7 @@ mod tests {
         assert!(replay.as_unverified().is_err());
     }
     #[test]
+    /// Require the source guard before evaluating a constant affine form.
     fn rational_point_constant_affine_queries_keep_qualification() {
         let qualified = CurvePoint2(CurvePointData2::RationalImage(std::sync::Arc::new(
             RationalPointImage2 {

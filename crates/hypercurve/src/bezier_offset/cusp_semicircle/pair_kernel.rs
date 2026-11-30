@@ -744,11 +744,13 @@ impl BezierAlgebraicCuspSemicircle2 {
                         parent_radial_scale,
                     ));
                 Some(match relation.source_similarity.as_ref() {
-                    Some(similarity) => CurvePoint2::from(BezierSimilarityPoint2::new(
-                        point,
-                        similarity.clone(),
-                        &relation.pair_map.data.policy,
-                    )),
+                    Some(similarity) => {
+                        CurvePoint2::from(BezierSimilarityPoint2::from_retained_policy(
+                            point,
+                            similarity.clone(),
+                            &relation.pair_map.data.policy,
+                        ))
+                    }
                     None => point,
                 })
             }
@@ -2675,7 +2677,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     }
                 }
             }
-            let point = CurvePoint2::from(BezierSimilarityPoint2::new(
+            let point = CurvePoint2::from(BezierSimilarityPoint2::from_retained_policy(
                 first_center.clone(),
                 Similarity2::try_from_real_affine(
                     Real::one(),

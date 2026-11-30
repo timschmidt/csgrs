@@ -61,6 +61,7 @@ pub(super) fn canonical_affine_form_definition(
     }
 }
 
+/// Extract the slope and intercept of the queried form when the homogeneous weight is constant and higher terms cancel.
 fn affine_image_coefficients(
     x: &[Real],
     y: &[Real],
@@ -90,12 +91,13 @@ fn affine_image_coefficients(
     )))
 }
 
+/// Retain the form as a scalar parameter in its source chart, pulling similarities back before field projection.
 pub(crate) fn point_affine_form_parameter(
     source: &CurvePoint2,
     coefficients: &[Real; 3],
     policy: &CurveContext,
 ) -> CurveResult<Classification<CurveParameter2>> {
-    if let Classification::Uncertain(reason) = source.validate_rational_image(policy)? {
+    if let Classification::Uncertain(reason) = source.validate_image(policy)? {
         return Ok(Classification::Uncertain(reason));
     }
     let [a, b, c] = coefficients;
@@ -193,9 +195,6 @@ pub(crate) fn point_affine_form_parameter(
             };
         }
         CurvePointData2::Similarity(image) => {
-            if !policy.accepts_retained_policy(image.data.policy) {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            }
             let (m00, m01, m10, m11, tx, ty) = image.data.transform.affine_components();
             return point_affine_form_parameter(
                 &image.data.source,
@@ -229,6 +228,7 @@ pub(crate) fn point_affine_form_parameter(
     Ok(recursive)
 }
 
+/// Evaluate an affine numerator over a positive projective denominator, retaining the source identity for selected intersections.
 fn recursive_affine_form_parameter(
     source: &CurvePoint2,
     coefficients: &[Real; 3],
@@ -290,6 +290,7 @@ fn recursive_affine_form_parameter(
     }))
 }
 
+/// Compare a*x + b*y with the given scalar using the original source and its image guards.
 pub(crate) fn point_affine_form_order_to_real(
     point: &CurvePoint2,
     a: &Real,
@@ -297,7 +298,7 @@ pub(crate) fn point_affine_form_order_to_real(
     value: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<std::cmp::Ordering>> {
-    if let Classification::Uncertain(reason) = point.validate_rational_image(policy)? {
+    if let Classification::Uncertain(reason) = point.validate_image(policy)? {
         return Ok(Classification::Uncertain(reason));
     }
     use std::cmp::Ordering;
@@ -352,9 +353,6 @@ pub(crate) fn point_affine_form_order_to_real(
             Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
         },
         CurvePointData2::Similarity(image) => {
-            if !policy.accepts_retained_policy(image.data.policy) {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            }
             let (m00, m01, m10, m11, tx, ty) = image.data.transform.affine_components();
             point_affine_form_order_to_real(
                 &image.data.source,
@@ -386,11 +384,13 @@ pub(crate) fn point_affine_form_order_to_real(
     }
 }
 
+/// Embed the queried value as the first coordinate of an exact similarity, or as an authored point for an admitted constant form.
 pub(crate) fn point_affine_form_image(
     source: &CurvePoint2,
     [a, b, c]: &[Real; 3],
     policy: &CurveContext,
 ) -> CurveResult<Classification<CurvePoint2>> {
+    decided!(source.validate_image(policy)?, Ok);
     let strict = policy.strict_counterpart();
     match real_sign(&Real::dot2_refs([a, b], [a, b]), &strict) {
         Some(RealSign::Zero) => Ok(Classification::Decided(
@@ -415,12 +415,14 @@ pub(crate) fn point_affine_form_image(
     }
 }
 
+/// Enclose the form using the source box and interval arithmetic. A constant on an admitted image has singleton bounds.
 pub(crate) fn point_affine_form_bounds(
     source: &CurvePoint2,
     [a, b, c]: &[Real; 3],
     policy: &CurveContext,
 ) -> CurveResult<Classification<(Real, Real)>> {
     if a.zero_status() == ZeroKnowledge::Zero && b.zero_status() == ZeroKnowledge::Zero {
+        decided!(source.validate_image(policy)?, Ok);
         return Ok(Classification::Decided((c.clone(), c.clone())));
     }
     let bounds = decided!(

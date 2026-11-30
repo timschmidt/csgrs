@@ -7396,7 +7396,7 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                 BezierSelectedCircleFrame2::ChordNormal(Arc::new(
                     BezierSelectedChordNormalFrameData2 {
                         anchor,
-                        center: CurvePoint2::from(BezierSimilarityPoint2::new(
+                        center: CurvePoint2::from(BezierSimilarityPoint2::from_retained_policy(
                             frame.center.clone(),
                             transform.clone(),
                             &frame.policy,
@@ -7567,7 +7567,7 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                 Some(BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
                     BezierAlgebraicCuspSemicircleMappedParameterData2::IncidentPoint {
                         semicircle: self.semicircle(source_carrier, transform)?,
-                        point: CurvePoint2::from(BezierSimilarityPoint2::new(
+                        point: CurvePoint2::from(BezierSimilarityPoint2::from_retained_policy(
                             point.clone(), transform.clone(), policy,
                         )),
                         radial,
@@ -7757,7 +7757,7 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                     companion.transform_similarity_cached(transform, self)?;
                 let transformed_parallel = parallel.transform_similarity(transform)?;
                 let transformed_point = CurvePoint2::from(
-                    BezierSimilarityPoint2::new(point.clone(), transform.clone(), policy),
+                    BezierSimilarityPoint2::from_retained_policy(point.clone(), transform.clone(), policy),
                 );
                 Some(BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
                     BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedCircularTangentContact {
@@ -7783,7 +7783,7 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
             } if semicircle == source_carrier => match anchor_tangent {
                 BezierSelectedChordNormalAnchor2::Represented(anchor_tangent) => {
                     let transformed_point = CurvePoint2::from(
-                        BezierSimilarityPoint2::new(point.clone(), transform.clone(), policy),
+                        BezierSimilarityPoint2::from_retained_policy(point.clone(), transform.clone(), policy),
                     );
                     let transformed_chord = match self.chord(chord, transform, policy)? {
                         Classification::Decided(chord) => chord,
@@ -7810,7 +7810,7 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                 }
                 BezierSelectedChordNormalAnchor2::RetainedChord(anchor) => {
                     let transformed_point = CurvePoint2::from(
-                        BezierSimilarityPoint2::new(point.clone(), transform.clone(), policy),
+                        BezierSimilarityPoint2::from_retained_policy(point.clone(), transform.clone(), policy),
                     );
                     let transformed_chord = match self.chord(chord, transform, policy)? {
                         Classification::Decided(chord) => chord,
@@ -7869,7 +7869,7 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                         chord: transformed_chord,
                         radial_product_sign: *radial_product_sign,
                         point: CurvePoint2::from(
-                            BezierSimilarityPoint2::new(
+                            BezierSimilarityPoint2::from_retained_policy(
                                 point.clone(),
                                 transform.clone(),
                                 policy,
@@ -7901,7 +7901,7 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                         semicircle: self.semicircle(semicircle, transform)?,
                         source: source.clone(),
                         point: CurvePoint2::from(
-                            BezierSimilarityPoint2::new(
+                            BezierSimilarityPoint2::from_retained_policy(
                                 point.data.source.clone(),
                                 combined,
                                 policy,
@@ -7970,7 +7970,7 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                     BezierAlgebraicCuspSemicircleMappedParameterData2::SimilarityTransport {
                         semicircle: self.semicircle(source_carrier, transform)?,
                         source: parameter.clone(),
-                        point: CurvePoint2::from(BezierSimilarityPoint2::new(
+                        point: CurvePoint2::from(BezierSimilarityPoint2::from_retained_policy(
                             point,
                             transform.clone(),
                             &policy,

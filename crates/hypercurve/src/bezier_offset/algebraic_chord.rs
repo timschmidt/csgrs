@@ -2999,11 +2999,7 @@ impl BezierAlgebraicChord2 {
                     delta_y.clone(),
                 )?;
                 Ok(Classification::Decided(CurvePoint2::from(
-                    BezierSimilarityPoint2::new(
-                        endpoint.clone(),
-                        transform,
-                        &policy.retained_object_policy(),
-                    ),
+                    BezierSimilarityPoint2::new(endpoint.clone(), transform, policy),
                 )))
             }
             CurvePoint2(CurvePointData2::Exact(point)) => Ok(Classification::Decided(

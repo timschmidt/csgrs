@@ -716,6 +716,22 @@ impl CurveContext {
         retained.0 == self.0 || retained.0 == self.strict_counterpart().0
     }
 
+    /// Consume a retained image policy for a geometric decision. A qualified
+    /// dependency needs terminal permission in this pass and contributes to
+    /// the enclosing observation even when the decision uses shared storage.
+    pub(crate) fn consume_retained_policy(&self, retained: Self) -> Classification<()> {
+        if !self.accepts_retained_policy(retained) {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        }
+        if retained.selects_approximate_512() {
+            if !self.permits_approximate_512() {
+                return Classification::Uncertain(UncertaintyReason::Unsupported);
+            }
+            self.observe_approximate_512();
+        }
+        Classification::Decided(())
+    }
+
     /// Validates replay admissibility without treating a policy mismatch as
     /// malformed geometry. The consumer still owns certainty observation for
     /// the retained decisions it actually uses.

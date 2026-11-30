@@ -105,6 +105,23 @@ impl CurvePoint2 {
         }
     }
 
+    /// Check the construction evidence used even by identity and constant
+    /// queries. Similarities can retain a policy barrier beneath a locally
+    /// certified transform. Rational images also require the original guard.
+    pub(crate) fn validate_image(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        let mut point = self;
+        while let CurvePointData2::Similarity(image) = &point.0 {
+            if let Classification::Uncertain(reason) = image.consume_policy(policy) {
+                return Ok(Classification::Uncertain(reason));
+            }
+            point = image.source();
+        }
+        match &point.0 {
+            CurvePointData2::RationalImage(image) => image.validate(policy),
+            _ => Ok(Classification::Decided(())),
+        }
+    }
+
     /// Compares the geometric positions while retaining all selected evidence.
     ///
     /// Structural `PartialEq` is a positive identity check. This query also
@@ -379,7 +396,7 @@ impl CurvePoint2 {
     /// under `policy`.
     pub(crate) fn same_point(&self, other: &Self, policy: &CurveContext) -> Classification<bool> {
         for point in [self, other] {
-            match point.validate_rational_image(policy) {
+            match point.validate_image(policy) {
                 Ok(Classification::Decided(())) => {}
                 Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
                 Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),

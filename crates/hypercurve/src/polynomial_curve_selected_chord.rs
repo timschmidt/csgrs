@@ -194,7 +194,7 @@ impl PolynomialCurveBranch2 {
                 Some(transform) => CurvePoint2::from(BezierSimilarityPoint2::new(
                     point.clone(),
                     transform.inverse().map_err(invalid)?,
-                    &policy.retained_object_policy(),
+                    policy,
                 )),
                 None => point.clone(),
             })

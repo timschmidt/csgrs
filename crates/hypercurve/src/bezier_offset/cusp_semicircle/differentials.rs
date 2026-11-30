@@ -123,7 +123,12 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 // A constant center can cancel from a derivative without
                 // upgrading the certainty of the frame that selected it.
                 Ok(Classification::Decided(CurveVector2::joint(
-                    BezierSimilarityPoint2::new(point, identity.clone(), &retained_policy).into(),
+                    BezierSimilarityPoint2::from_retained_policy(
+                        point,
+                        identity.clone(),
+                        &retained_policy,
+                    )
+                    .into(),
                 )))
             },
         )?)

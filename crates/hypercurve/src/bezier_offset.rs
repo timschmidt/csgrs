@@ -44,6 +44,8 @@ mod recursive_quadratic;
 mod represented;
 mod selected_dense;
 mod selected_fiber;
+mod similarity_point;
+pub(crate) use similarity_point::BezierSimilarityPoint2;
 
 pub(crate) use affine_form::*;
 pub use approximation::*;
@@ -3089,9 +3091,13 @@ struct BezierRecursiveQuadraticPairContactFrame2 {
     centers: [BezierRecursiveQuadraticProjectivePoint2; 2],
 }
 
+/// Input forms admitted to the common projective field for point predicates.
 enum BezierRecursiveProjectivePointSource2 {
+    /// Coordinates already available as a pair of exact scalars.
     Exact(Point2),
+    /// Two coordinates expressed over one retained rational-curve parameter.
     Algebraic(RationalBezierAlgebraicPointImage2),
+    /// Homogeneous coordinates retained together in a recursive quadratic field.
     Recursive(BezierRecursiveQuadraticProjectivePoint2),
 }
 
@@ -4734,26 +4740,6 @@ pub(crate) struct BezierAlgebraicChordParallelPoint2 {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAnalyticParallelPoint2 {
     data: Arc<BezierAnalyticParallelPointData2>,
-}
-
-/// One exact retained point transported by a certified planar similarity.
-///
-/// The source evidence remains authoritative and clone-shared.  In particular,
-/// two adjacent selected-fiber fragments that shared one algebraic contact
-/// before transformation still share that contact afterward; no independent
-/// coordinate reconstruction or primitive-element field is introduced.
-/// Compatible transforms compose at construction, so repeated transport keeps
-/// one view of the original field rather than a history of similarity layers.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BezierSimilarityPoint2 {
-    data: Arc<BezierSimilarityPointData2>,
-}
-
-#[derive(Debug, PartialEq)]
-struct BezierSimilarityPointData2 {
-    source: CurvePoint2,
-    transform: Similarity2,
-    policy: CurveContext,
 }
 
 #[derive(Debug)]
@@ -9019,7 +9005,7 @@ pub(crate) fn algebraic_chord_point_coordinate_order(
     policy: &CurveContext,
 ) -> CurveResult<Classification<std::cmp::Ordering>> {
     for point in [first, second] {
-        if let Classification::Uncertain(reason) = point.validate_rational_image(policy)? {
+        if let Classification::Uncertain(reason) = point.validate_image(policy)? {
             return Ok(Classification::Uncertain(reason));
         }
     }
@@ -9892,11 +9878,8 @@ fn represented_point_evidence_coordinates(
         };
     }
     if let CurvePoint2(CurvePointData2::Similarity(point)) = point {
-        if !policy.accepts_retained_policy(point.data.policy) {
-            return Err(CurveError::Topology(
-                "similarity point entered a represented predicate under a different policy".into(),
-            ));
-        }
+        policy.validate_retained_policy(point.data.policy)?;
+        decided!(point.consume_policy(policy), Ok);
         let source = decided!(
             represented_point_evidence_coordinates(&point.data.source, policy)?,
             Ok
@@ -12739,6 +12722,9 @@ pub(crate) fn algebraic_chord_points_linear_order(
     coefficient_y: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<std::cmp::Ordering>> {
+    for point in [first, second] {
+        decided!(point.validate_image(policy)?, Ok);
+    }
     if let CurvePoint2(CurvePointData2::Exact(second)) = second {
         return algebraic_chord_point_linear_order_to_exact(
             first,
@@ -13487,216 +13473,6 @@ fn retained_bounds_axis_order_to_real(
         Classification::Decided(std::cmp::Ordering::Equal)
     } else {
         Classification::Uncertain(UncertaintyReason::Ordering)
-    }
-}
-
-impl BezierSimilarityPoint2 {
-    pub(crate) fn strict_definition(&self) -> Option<(&CurvePoint2, &Similarity2)> {
-        CurveContext::STRICT
-            .accepts_retained_policy(self.data.policy)
-            .then_some((&self.data.source, &self.data.transform))
-    }
-    pub(crate) fn replay_storage_key(&self) -> *const () {
-        Arc::as_ptr(&self.data).cast()
-    }
-
-    pub(crate) fn new(
-        mut source: CurvePoint2,
-        mut transform: Similarity2,
-        policy: &CurveContext,
-    ) -> Self {
-        while let CurvePoint2(CurvePointData2::Similarity(image)) = &source {
-            // Keep incompatible construction evidence visible to predicates;
-            // composing its matrix must not erase a retained policy barrier.
-            if !policy.accepts_retained_policy(image.data.policy) {
-                break;
-            }
-            transform = image.data.transform.then(&transform);
-            source = image.data.source.clone();
-        }
-        Self {
-            data: Arc::new(BezierSimilarityPointData2 {
-                source,
-                transform,
-                policy: *policy,
-            }),
-        }
-    }
-
-    pub(crate) fn shares_storage(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
-            || (self.data.policy == other.data.policy
-                && self.data.transform == other.data.transform
-                && self.data.source.shares_storage(&other.data.source))
-    }
-
-    fn translated(
-        &self,
-        delta_x: &Real,
-        delta_y: &Real,
-        policy: &CurveContext,
-    ) -> CurveResult<Self> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Err(CurveError::Topology(
-                "similarity point was translated under a different predicate policy".into(),
-            ));
-        }
-        Ok(Self::new(
-            self.data.source.clone(),
-            self.data.transform.translated(delta_x, delta_y),
-            &policy.retained_object_policy_with_dependencies([self.data.policy]),
-        ))
-    }
-
-    /// Materializes only the one-field point forms understood by existing
-    /// point-incidence kernels.  The stored similarity carrier remains the
-    /// published construction evidence; this exact affine image is temporary
-    /// predicate input and never becomes APPROXIMATE_512 construction data.
-    fn predicate_point_evidence(
-        &self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Option<CurvePoint2>>> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Err(CurveError::Topology(
-                "similarity point entered a predicate under a different policy".into(),
-            ));
-        }
-        let source = match &self.data.source {
-            CurvePoint2(CurvePointData2::Polynomial(_) | CurvePointData2::RationalImage(_)) => {
-                return Ok(Classification::Decided(None));
-            }
-            CurvePoint2(CurvePointData2::Endpoint(endpoint)) => match endpoint.resolve(policy)? {
-                Classification::Decided(Some(point)) => point,
-                Classification::Decided(None) => return Ok(Classification::Decided(None)),
-                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-            },
-            source @ (CurvePoint2(CurvePointData2::Exact(_))
-            | CurvePoint2(CurvePointData2::Algebraic(_))) => source.clone(),
-            CurvePoint2(CurvePointData2::AnalyticParallel(point)) => {
-                match point.predicate_point_evidence(policy)? {
-                    Classification::Decided(Some(point)) => point,
-                    Classification::Decided(None) => {
-                        return Ok(Classification::Decided(None));
-                    }
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                }
-            }
-            CurvePoint2(CurvePointData2::Similarity(point)) => {
-                match point.predicate_point_evidence(policy)? {
-                    Classification::Decided(Some(point)) => point,
-                    Classification::Decided(None) => {
-                        return Ok(Classification::Decided(None));
-                    }
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                }
-            }
-            CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-            | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_)) => {
-                return Ok(Classification::Decided(None));
-            }
-        };
-        let (m00, m01, m10, m11, tx, ty) = self.data.transform.affine_components();
-        Ok(
-            match BezierAlgebraicChord2::affine_transformed_endpoint(
-                &source, m00, m01, m10, m11, tx, ty, None, None, policy,
-            )? {
-                Classification::Decided(
-                    point @ (CurvePoint2(CurvePointData2::Exact(_))
-                    | CurvePoint2(CurvePointData2::Algebraic(_))),
-                ) => Classification::Decided(Some(point)),
-                Classification::Decided(_) => Classification::Decided(None),
-                Classification::Uncertain(reason) => Classification::Uncertain(reason),
-            },
-        )
-    }
-
-    pub(crate) fn conservative_bounds_refined(
-        &self,
-        refinement_steps: usize,
-        policy: &CurveContext,
-    ) -> Classification<Aabb2> {
-        self.conservative_bounds_refined_impl(refinement_steps, policy, false)
-    }
-
-    fn conservative_local_bounds_refined(
-        &self,
-        refinement_steps: usize,
-        policy: &CurveContext,
-    ) -> Classification<Aabb2> {
-        self.conservative_bounds_refined_impl(refinement_steps, policy, true)
-    }
-
-    fn conservative_bounds_refined_impl(
-        &self,
-        refinement_steps: usize,
-        policy: &CurveContext,
-        local_only: bool,
-    ) -> Classification<Aabb2> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
-        let source = match if local_only {
-            algebraic_chord_endpoint_local_bounds_refined(
-                &self.data.source,
-                refinement_steps,
-                policy,
-            )
-        } else {
-            algebraic_chord_endpoint_bounds_refined(&self.data.source, refinement_steps, policy)
-        } {
-            Classification::Decided(bounds) => bounds,
-            Classification::Uncertain(reason) => {
-                return Classification::Uncertain(reason);
-            }
-        };
-        let corners = [
-            Point2::new(source.min().x().clone(), source.min().y().clone()),
-            Point2::new(source.min().x().clone(), source.max().y().clone()),
-            Point2::new(source.max().x().clone(), source.min().y().clone()),
-            Point2::new(source.max().x().clone(), source.max().y().clone()),
-        ]
-        .map(|point| self.data.transform.transform_point(&point));
-        Aabb2::from_points(corners.iter())
-    }
-
-    pub(crate) fn same_point_evidence(
-        &self,
-        other: &CurvePoint2,
-        policy: &CurveContext,
-    ) -> Classification<bool> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
-        if let CurvePoint2(CurvePointData2::Similarity(other)) = other
-            && policy.accepts_retained_policy(other.data.policy)
-            && self.data.transform == other.data.transform
-        {
-            if self.shares_storage(other) {
-                return Classification::Decided(true);
-            }
-            return self.data.source.same_point(&other.data.source, policy);
-        }
-        if matches!(self.data.source.0, CurvePointData2::Polynomial(_)) {
-            let equality =
-                CurvePoint2::from(self.clone()).same_point_by_coordinate_evidence(other, policy);
-            if hypersolve::work_budget::exhaustion().is_some() {
-                return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-            }
-            if matches!(equality, Classification::Decided(_)) {
-                return equality;
-            }
-        }
-        retained_point_evidence_equality_by_refinement(
-            &CurvePoint2::from(self.clone()),
-            other,
-            policy,
-        )
     }
 }
 

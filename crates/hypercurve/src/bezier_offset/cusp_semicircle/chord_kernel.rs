@@ -5758,7 +5758,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     }
                     None => return Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
                 }
-                CurvePoint2::from(BezierSimilarityPoint2::new(
+                CurvePoint2::from(BezierSimilarityPoint2::from_retained_policy(
                     retained_center.clone(),
                     Similarity2::try_from_real_affine(
                         Real::one(),

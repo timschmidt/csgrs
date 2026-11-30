@@ -47,7 +47,7 @@ fn turn() -> Similarity2 {
     .unwrap()
 }
 
-/// Check the transformed ordinate exactly, bound the abscissa in (3, 4), and replay the selected point definition.
+/// Prove the transformed quintic relation, isolate its abscissa in (3, 4), check the exact ordinate and replay the point.
 fn check_point(point: &CurvePoint2, expected: &CurvePoint2, source_x: i32) {
     // T(x,y)=(3-y,4+x), so the world ordinate is known exactly and
     // the abscissa remains selected in (3,4).
@@ -67,6 +67,23 @@ fn check_point(point: &CurvePoint2, expected: &CurvePoint2, source_x: i32) {
             expected_order
         );
     }
+    // With X = 3 - y, the defining polynomial becomes
+    // (3-X)^5 + 5(3-X) + 5. This checks the selected abscissa independently
+    // of the second construction, even after intersection and replay.
+    let relation = BivariatePolynomial::new(
+        [263, -410, 270, -90, 15, -1]
+            .map(|coefficient| vec![Real::from(coefficient)])
+            .into(),
+    );
+    let one = BivariatePolynomial::new(vec![vec![1.into()]]);
+    assert_eq!(
+        point
+            .rational_form(relation, one)
+            .unwrap()
+            .compare_to_real(&Real::zero())
+            .unwrap(),
+        Ordering::Equal
+    );
     assert!(point.coincides_with(expected).unwrap());
     let replay = point.definition().unwrap().into_point().unwrap();
     assert!(replay.coincides_with(expected).unwrap());
@@ -121,6 +138,9 @@ fn certified_selected_similarity_created_under_approximate_policy_keeps_strict_e
     assert_eq!(topology.result().contacts().len(), 1);
     assert_eq!(topology.first().len(), 2);
     let contact = topology.result().contacts()[0].point();
+    for endpoint in [topology.first()[0].end(), topology.first()[1].start()] {
+        check_point(&endpoint, contact, 0);
+    }
     check_point(
         contact,
         &expected.point_at(&Real::zero().into()).unwrap(),

@@ -1254,38 +1254,44 @@ STRICT. Independent STRICT reference constructions already succeed. P4, P8,
 P9, P15 and P18–P20 require retained evidence to follow the actual consumed
 policy and preserve selected source dependencies through subsequent operations.
 
-The polynomial point and branch similarity construction sites now pass the
+In that increment the polynomial point and branch similarity sites passed the
 existing `retained_object_policy()` result to `BezierSimilarityPoint2::new`.
-The generic constructor is unchanged. Locally exact images retain strict
-replay authority; incompatible approximate source images remain nested, so a
-new local certificate cannot upgrade inherited evidence. Checked point replay
+The generic constructor retained its supplied policy. Locally exact images
+kept strict replay authority. Incompatible source images stayed nested
+to preserve their inherited evidence. Checked point replay
 continues to validate the original source definition and selected fiber.
 
-Two public witnesses keep the same returned points across the policy boundary,
-verify exact affine relations for the selected root of `y^5+5y+5`, replay point
-definitions in memory, and consume them in generated-chord incidence and branch
-subdivision. A new negative unit witness seeds an observed consumed-policy
-receipt on a parent, constructs a locally Certified child, and verifies that
-strict endpoint queries and replay remain blocked. The original generic
-similarity policy-barrier regression passes unchanged. All four focused
-checks pass; this negative witness tests receipt propagation, not a newly
-rounded geometric construction.
+The two public witnesses kept the returned points across the policy boundary,
+checked affine relations for the selected root of `y^5+5y+5`, replayed
+their point definitions in memory and used the points in chord incidence
+and branch subdivision. The negative unit witness seeded an observed
+consumed-policy receipt on a parent and checked strict endpoint evaluation
+and replay of a locally certified child. The generic similarity policy
+barrier regression also passed.
 
-Final checks pass: 2,773 Hypercurve tests (85 suites, 34 existing ignored),
-43 root downstream tests and 3,010 tests across six dependent packages
-(0 ignored). Strict Hypercurve all-target/all-feature MSRV Clippy,
-formatting, 16 matrix guards, 125 capability witnesses, typos, repository budget
-and diff checks pass. Raw failures, source snapshots and exact commands are in
-`docs/evidence/2026-10-27-hypercurve-closure-similarity-policy`, SHA-256 `db95b27ddd9dff1a5f89d3e234a663ea7e66140af57edd77b708c033fb95537c`. All non-receipt source bytes remain identical
-after this receipt.
+The October qualification reported 2,773 Hypercurve tests (85 suites, 34
+existing ignored), 43 root downstream tests and 3,010 tests across six
+dependent packages (none ignored). Its strict Hypercurve MSRV Clippy,
+formatting, 16 matrix guards, 125 capability witnesses, typos, repository
+budget and diff checks passed. The archive index identifies
+`docs/evidence/2026-10-27-hypercurve-closure-similarity-policy` by SHA-256
+`db95b27ddd9dff1a5f89d3e234a663ea7e66140af57edd77b708c033fb95537c`.
+The source comparison applies to that receipt. [Archive index](../../docs/evidence-archive.tsv)
 
-This addresses selected polynomial similarity points, not every retained point
-family. General algebraic operation closure and fresh-process native archive
-replay remain open. Existing counted limits and external timeouts do not bound
-total arithmetic, coefficient growth, retained memory or cancellation. No
-performance improvement is claimed. Full repository pre-push qualification
-remains pending; checks on the separate earlier publication candidate do not
-validate this later source revision.
+Those witnesses qualified selected polynomial similarity points and
+in-memory replay. General algebraic operation closure remained open.
+Counted limits and external timeouts leave total arithmetic, coefficient
+growth, retained memory and cancellation unbounded by that evidence.
+Full repository pre-push qualification was pending for that increment.
+
+The November review reproduced a further policy leak on `f4948c60e`. A
+strict identity query could return true for a point with qualified
+similarity evidence, including beneath a locally certified transform.
+Queries now check image admission before shared-storage and constant-form
+shortcuts. Approved queries record the consumed parent receipt. The
+regression checks coincidence, coordinate order, bounds, affine and
+rational queries on both generations. The strict success fixtures also
+check the transformed quintic equation on the reconstructed split points.
 
 **Shared algebraic image incidence increment (2026-10-27).** On committed
 `4519ec554d`, all eight public pair/chord witnesses reproduce the original

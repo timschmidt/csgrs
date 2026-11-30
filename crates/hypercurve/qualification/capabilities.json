@@ -5609,7 +5609,7 @@
         {
           "stage": "evaluation",
           "outcome": "exact_success",
-          "assertion": "The same returned point admits its exact world ordinate, strict abscissa bounds and equality to an independently constructed STRICT reference."
+          "assertion": "The returned point has world ordinate 4 and abscissa X in (3,4) satisfying (3-X)^5 + 5(3-X) + 5 = 0. It agrees with the separate STRICT construction."
         },
         {
           "stage": "exact_replay",
@@ -5667,7 +5667,7 @@
         {
           "stage": "incidence_order",
           "outcome": "exact_success",
-          "assertion": "A later horizontal line at world y=4 has one contact at source x=0 and splits the retained branch into two pieces."
+          "assertion": "The horizontal line at world y=4 has one contact at source x=0. Both adjacent split endpoints satisfy the transformed quintic and coincide with that contact."
         }
       ],
       "oracle": "The original equation selects alpha uniquely; endpoints are (3-alpha,3) and (3-alpha,5), and the horizontal cut meets the branch once at (3-alpha,4). The same transformed output, rather than a reconstruction under a new policy, supplies the later queries and split.",

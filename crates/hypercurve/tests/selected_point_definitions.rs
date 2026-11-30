@@ -1,3 +1,5 @@
+//! Checked replay and subsequent exact queries on selected planar points.
+
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, Curve2, CurveCertainty, CurveError, CurveParameter2,
@@ -6,9 +8,11 @@ use hypercurve::{
 };
 use std::cmp::Ordering;
 
+/// Form an exact rational from fixture integers with nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Isolate the cubic root of one half between 3/4 and 7/8.
 fn selected() -> BezierParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -25,6 +29,7 @@ fn selected() -> BezierParameter2 {
     )
 }
 
+/// Check both branches of the vertical section at x = 17/4 and replay their selected ordinates in either operand order.
 #[test]
 fn nurbs_coordinate_images_replay_their_shared_selected_root() {
     let p = Point2::from_values;
@@ -48,6 +53,7 @@ fn nurbs_coordinate_images_replay_their_shared_selected_root() {
     ] {
         assert!(contacts.is_complete());
         assert_eq!(contacts.contacts().len(), 2);
+        let mut ordinates = Vec::new();
         for contact in contacts.contacts() {
             let point = contact.point();
             let cold = point.definition().unwrap().into_point().unwrap();
@@ -71,6 +77,7 @@ fn nurbs_coordinate_images_replay_their_shared_selected_root() {
                 .compare_to_real(&Real::one())
                 .unwrap();
             assert_ne!(order, Ordering::Equal);
+            ordinates.push(order);
             // x=17/4 gives y=1 +/- sqrt(1/2) on this quadratic spline.
             let offset = q(1, 2).sqrt().unwrap();
             let y = if order == Ordering::Less {
@@ -83,9 +90,12 @@ fn nurbs_coordinate_images_replay_their_shared_selected_root() {
                     .unwrap()
             );
         }
+        ordinates.sort();
+        assert_eq!(ordinates, [Ordering::Less, Ordering::Greater]);
     }
 }
 
+/// Recover the cubic abscissa and quintic ordinate from the two original supporting lines.
 #[test]
 fn independent_selected_chord_intersection_definition_replays() {
     let x: CurveParameter2 = selected().into();
@@ -145,6 +155,7 @@ fn independent_selected_chord_intersection_definition_replays() {
     }
 }
 
+/// Compare intersection outside the segments under reversal and policy changes, including parallel, coincident and nearly parallel supports.
 #[test]
 fn supporting_line_definition_proves_uniqueness_and_infinite_domain() {
     let p = |x: i32, y: i32| -> hypercurve::CurvePoint2 { Point2::from_values(x, y).into() };
@@ -238,6 +249,7 @@ fn supporting_line_definition_proves_uniqueness_and_infinite_domain() {
     );
 }
 
+/// Keep the common selected parameter through a rational expression, replay and reflection.
 #[test]
 fn correlated_point_definitions_replay_and_preserve_affine_coordinates() {
     let t: CurveParameter2 = selected().into();
@@ -325,12 +337,16 @@ fn correlated_point_definitions_replay_and_preserve_affine_coordinates() {
     }
 }
 
+/// Distinguish a missing denominator, a proved pole and an undefined normal, then replay an admissible point.
 #[test]
 fn point_definition_poles_and_undefined_normals_fail_before_recovery() {
-    for denominator in [
-        vec![],
-        vec![0.into()],
-        vec![(-1).into(), 0.into(), 0.into(), 2.into()],
+    for (denominator, expected) in [
+        (vec![], CurveError::InvalidCurveParameter),
+        (vec![0.into()], CurveError::ZeroRationalPointDenominator),
+        (
+            vec![(-1).into(), 0.into(), 0.into(), 2.into()],
+            CurveError::ZeroRationalPointDenominator,
+        ),
     ] {
         let result = CurvePointDefinition2::RationalExpression {
             parameter: selected(),
@@ -343,9 +359,10 @@ fn point_definition_poles_and_undefined_normals_fail_before_recovery() {
             matches!(
                 result,
                 Err(ExactCurveError::Invalid {
-                    cause: CurveError::InvalidCurveParameter,
-                    ..
-                })
+                    operation: hypercurve::CurveOperation2::Evaluation,
+                    family: Some(hypercurve::CurveFamily2::RationalBezier),
+                    ref cause,
+                }) if cause == &expected
             ),
             "{result:?}"
         );
@@ -360,7 +377,14 @@ fn point_definition_poles_and_undefined_normals_fail_before_recovery() {
         parameter: Real::zero().into(),
     }
     .into_point();
-    assert!(normal.is_err());
+    assert!(matches!(
+        normal,
+        Err(ExactCurveError::Invalid {
+            operation: hypercurve::CurveOperation2::Evaluation,
+            family: Some(hypercurve::CurveFamily2::AnalyticParallel),
+            cause: CurveError::InvalidCurveParameter,
+        })
+    ));
     let point = CurveParameter2::from(selected())
         .affine_point(1.into(), 0.into(), 0.into(), 2.into())
         .unwrap();
@@ -375,6 +399,7 @@ fn point_definition_poles_and_undefined_normals_fail_before_recovery() {
     );
 }
 
+/// Separate endpoints and an interior point from nearby off-support and out-of-range queries on both traversals.
 #[test]
 fn retained_chord_locations_prove_incidence_and_finite_membership() {
     let t: CurveParameter2 = selected().into();
@@ -412,6 +437,7 @@ fn retained_chord_locations_prove_incidence_and_finite_membership() {
     }
 }
 
+/// Reuse an offset point’s projected parameter while evaluating the new point on the receiving line.
 #[test]
 fn affine_line_retraction_does_not_accept_an_off_support_source() {
     let parallel = QuadraticBezier2::new(
@@ -452,6 +478,7 @@ fn affine_line_retraction_does_not_accept_an_off_support_source() {
     );
 }
 
+/// Check quartic trim order in both traversals, reject a collapsed range and certify source regularity on the retained interval.
 #[test]
 fn selected_parallel_subrange_replays_regular_support() {
     let select = |coefficients: &[i32]| {
@@ -507,6 +534,7 @@ fn selected_parallel_subrange_replays_regular_support() {
     assert!(curve.analytic_parallel().is_some());
 }
 
+/// Check both field representations for a supporting-line intersection whose coordinate sum is 1 + √2.
 #[test]
 fn selected_supports_preserve_available_affine_and_rational_query_sources() {
     // A polynomial fiber has the selected-field recipe; a rational image of

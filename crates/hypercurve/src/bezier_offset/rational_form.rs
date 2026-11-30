@@ -836,8 +836,8 @@ impl PointSignScope<'_> {
                 image.rational_query_source(numerator, denominator, policy)
             }
             CurvePointData2::Similarity(image) => {
-                if !policy.accepts_retained_policy(image.data.policy) {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                if let Classification::Uncertain(reason) = image.consume_policy(policy) {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 self.form_source(
                     &image.data.source,
@@ -1094,8 +1094,8 @@ impl<'a> PointSignScope<'a> {
                 Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
             },
             CurvePointData2::Similarity(image) => {
-                if !policy.accepts_retained_policy(image.data.policy) {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                if let Classification::Uncertain(reason) = image.consume_policy(policy) {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 self.polynomial_sign(
                     &image.data.source,
@@ -1243,8 +1243,8 @@ impl PointSignScope<'_> {
                 Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
             },
             CurvePointData2::Similarity(image) => {
-                if !policy.accepts_retained_policy(image.data.policy) {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                if let Classification::Uncertain(reason) = image.consume_policy(policy) {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 self.rational_form_parameter(
                     &image.data.source,

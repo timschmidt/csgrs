@@ -1,3 +1,5 @@
+//! Exact affine-form fixtures on authored points, a selected cubic and signed parallels.
+
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, BezierParameterRange2, CubicBezier2, Curve2, CurveCertainty,
@@ -5,10 +7,12 @@ use hypercurve::{
 };
 use std::cmp::Ordering;
 
+/// Form an exact rational coefficient with a nonzero fixture denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Select the unique real root of 2t³ = 1 between 3/4 and 7/8.
 fn selected() -> BezierParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -25,6 +29,7 @@ fn selected() -> BezierParameter2 {
     )
 }
 
+/// Construct the unit-parameter cubic (t, t³) in Bernstein form.
 fn polynomial() -> Curve2 {
     CubicBezier2::new(
         Point2::from_values(0, 0),
@@ -35,6 +40,7 @@ fn polynomial() -> Curve2 {
     .into()
 }
 
+/// Evaluate the cubic at its selected root while keeping both coordinates correlated.
 fn point() -> CurvePoint2 {
     let parameter = selected();
     assert!(parameter.scalar().is_none());
@@ -43,6 +49,7 @@ fn point() -> CurvePoint2 {
     point
 }
 
+/// Check a singleton affine image and the same constant π on two different sources.
 pub fn authored_and_constant_forms_preserve_exact_values() {
     let point = CurvePoint2::from(Point2::from_values(2, 3));
     let form = point.affine_form(4.into(), (-2).into(), 5.into());
@@ -66,6 +73,7 @@ pub fn authored_and_constant_forms_preserve_exact_values() {
     );
 }
 
+/// Verify 2y = 1, a strictly positive decimal perturbation and inverse similarity on the selected cubic.
 pub fn selected_forms_preserve_root_correlation_and_cancellation() {
     // P(t)=(t,t^3), with 2t^3=1 and 3/4<t<7/8.
     let p = point();
@@ -116,6 +124,7 @@ pub fn selected_forms_preserve_root_correlation_and_cancellation() {
     );
 }
 
+/// Enclose the affine value and recheck the defining identity through strict, approximate and strict policies.
 pub fn selected_form_bounds_and_policy_reuse_keep_exact_meaning() {
     let p = point();
     let form = p.affine_form((-2).into(), 3.into(), 4.into());
@@ -138,6 +147,7 @@ pub fn selected_form_bounds_and_policy_reuse_keep_exact_meaning() {
     }
 }
 
+/// Offset (4t, 4t(1−t)) along its left unit normal on the closed unit interval.
 fn parallel(distance: i32) -> Curve2 {
     let parallel = QuadraticBezier2::new(
         Point2::from_values(0, 0),
@@ -157,6 +167,7 @@ fn parallel(distance: i32) -> Curve2 {
     .unwrap()
 }
 
+/// Compare the two signed parallels at one source parameter against the line x + y = 3.
 pub fn analytic_form_incidence_preserves_the_positive_normal_sheet() {
     let curve = parallel(1);
     let line = Curve2::from(
@@ -188,6 +199,7 @@ pub fn analytic_form_incidence_preserves_the_positive_normal_sheet() {
     assert_eq!(form.compare_to_real(&(-tiny)).unwrap(), Ordering::Greater);
 }
 
+/// Cancel π terms on the selected cubic and enclose the remaining square-root term.
 pub fn symbolic_forms_keep_correlated_coefficients() {
     let point = point();
     let pi = Real::pi();
@@ -205,6 +217,7 @@ pub fn symbolic_forms_keep_correlated_coefficients() {
     assert_ne!(first.compare_to_real(&hi).unwrap(), Ordering::Greater);
 }
 
+/// Check restrictions and reversal, then distinguish a monotone unit interval from a larger interval containing a node.
 pub fn parallel_injectivity_requires_the_consumed_range() {
     let source = parallel(1);
     assert!(source.has_certified_injective_image().unwrap());

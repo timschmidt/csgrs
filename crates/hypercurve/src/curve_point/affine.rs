@@ -15,7 +15,9 @@ use crate::{
 /// not replace the exact value. The view owns a clone of its immutable source.
 #[derive(Clone, Debug)]
 pub struct CurvePointAffineForm2 {
+    /// Retained input whose coordinate dependencies and construction guards govern this query.
     source: CurvePoint2,
+    /// Multipliers of x and y followed by the additive constant.
     coefficients: [Real; 3],
 }
 
@@ -107,6 +109,7 @@ impl CurvePointAffineForm2 {
         })
     }
 
+    /// Move the constant to the comparison value and evaluate the two coordinate terms together.
     fn order_to_real(
         &self,
         value: &Real,
@@ -122,6 +125,7 @@ impl CurvePointAffineForm2 {
         )
     }
 
+    /// Subtract before projection for a shared source, then try scalar, common-direction and image comparisons.
     fn order(&self, other: &Self, policy: &CurveContext) -> CurveResult<Classification<Ordering>> {
         let [a, b, c] = &self.coefficients;
         let [d, e, f] = &other.coefficients;
@@ -183,6 +187,7 @@ impl CurvePointAffineForm2 {
     }
 }
 
+/// Attribute a kernel error or undecided predicate to the public query that requested it.
 fn resolve<T>(
     kind: CurveOperation2,
     operation: impl FnOnce() -> CurveResult<Classification<T>>,

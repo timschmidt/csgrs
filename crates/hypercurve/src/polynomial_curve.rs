@@ -2035,6 +2035,7 @@ impl PolynomialCurveBranch2 {
         }
     }
 
+    /// Reuse a source point only after proving branch incidence and matching the requested abscissa. Otherwise isolate the selected ordinate over that parameter.
     fn query_fiber_point(
         &self,
         value: &CurveParameter2,
@@ -2075,7 +2076,7 @@ impl PolynomialCurveBranch2 {
                             Some(transform) => CurvePoint2::from(BezierSimilarityPoint2::new(
                                 candidate,
                                 transform.inverse().map_err(invalid)?,
-                                &policy.retained_object_policy(),
+                                policy,
                             )),
                             None => candidate,
                         }
@@ -2114,6 +2115,7 @@ impl PolynomialCurveBranch2 {
             .ok_or_else(|| invalid(CurveError::InvalidBezierAlgebraicParameter))
     }
 
+    /// Apply retained rational guards in construction order, then carry the selected point through the outer similarity with its local replay requirement.
     fn map_point(
         &self,
         mut point: CurvePoint2,
@@ -2126,18 +2128,20 @@ impl PolynomialCurveBranch2 {
             Some(transform) => CurvePoint2::from(BezierSimilarityPoint2::new(
                 point,
                 transform.clone(),
-                &policy.retained_object_policy(),
+                policy,
             )),
             None => point,
         })
     }
 
+    /// Reverse traversal while retaining the selected slab, parameter chart and endpoint evidence.
     pub(crate) fn reversed(&self) -> Self {
         let mut result = self.clone();
         result.reversed = !result.reversed;
         result
     }
 
+    /// Compose the branch map in world order and transport both selected endpoints with their inherited construction evidence.
     pub(super) fn transformed(&self, transform: &Similarity2, policy: &CurveContext) -> Self {
         let mut result = self.clone();
         result.transform = Some(
@@ -2149,7 +2153,7 @@ impl PolynomialCurveBranch2 {
             CurvePoint2::from(BezierSimilarityPoint2::new(
                 point,
                 transform.clone(),
-                &policy.retained_object_policy(),
+                policy,
             ))
         });
         result
@@ -2276,10 +2280,31 @@ impl Curve2 {
 }
 
 #[cfg(test)]
+/// Check local and inherited policy receipts on selected polynomial branch endpoints.
 mod policy_tests {
     use super::*;
     use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
 
+    /// Require strict refusal and observe the inherited receipt in a fresh
+    /// approved scope for this individual query.
+    #[track_caller]
+    fn qualified_query<T: std::fmt::Debug>(query: impl Fn() -> ExactCurveResult<T>) -> T {
+        let strict = crate::evaluate_under(hyperlimit::PredicatePolicy::STRICT, &query);
+        assert!(
+            matches!(strict.as_unverified(), Err(ExactCurveError::Blocked(blocker))
+            if blocker.reason() == UncertaintyReason::Unsupported),
+            "{strict:?}"
+        );
+        let approved = crate::evaluate_under(hyperlimit::PredicatePolicy::APPROXIMATE_512, query);
+        assert_eq!(
+            approved.certainty(),
+            crate::CurveCertainty::Approximate512Consumed
+        );
+        approved.into_unverified().unwrap()
+    }
+
+    /// Retain the parent receipt through a locally certified translation and
+    /// consume it in each query on both generations of the selected point.
     #[test]
     fn selected_similarity_keeps_approximate_endpoint_dependencies() {
         let topology = decompose_bivariate_curve(
@@ -2330,6 +2355,49 @@ mod policy_tests {
             )
             .unwrap();
             assert_eq!(child.certainty, crate::CurveCertainty::Certified);
+            for endpoint in [&parent.value.endpoints[0], &child.value.endpoints[0]] {
+                let policy = CurveContext::APPROXIMATE_512;
+                policy.strict_predicate_pass(|| {
+                    let probe = endpoint.coincides_with_with_policy(endpoint, &policy);
+                    assert_eq!(
+                        probe.value,
+                        Classification::Uncertain(UncertaintyReason::Unsupported)
+                    );
+                    assert_eq!(probe.certainty, crate::CurveCertainty::Certified);
+                });
+                let constant = endpoint.affine_form(0.into(), 0.into(), 7.into());
+                let one = hypersolve::BivariatePolynomial::new(vec![vec![1.into()]]);
+                assert!(qualified_query(|| endpoint.coincides_with(endpoint)));
+                assert_eq!(
+                    qualified_query(|| endpoint.compare_coordinate(endpoint, crate::Axis2::X)),
+                    Ordering::Equal
+                );
+                assert_eq!(
+                    qualified_query(|| constant.compare_to_real(&7.into())),
+                    Ordering::Equal
+                );
+                assert_eq!(qualified_query(|| constant.bounds()), (7.into(), 7.into()));
+                assert_eq!(
+                    qualified_query(|| constant.parameter()),
+                    CurveParameter2::from(Real::from(7))
+                );
+                let _ = qualified_query(|| endpoint.bounds());
+                let rational = qualified_query(|| endpoint.rational_form(one.clone(), one.clone()));
+                assert_eq!(
+                    qualified_query(|| rational.compare_to_real(&1.into())),
+                    Ordering::Equal
+                );
+            }
+            let [left, right] = &child.value.endpoints;
+            let x = |point: &CurvePoint2| point.affine_form(1.into(), 0.into(), 0.into());
+            assert_eq!(
+                qualified_query(|| x(left).compare(&x(right))),
+                Ordering::Less
+            );
+            assert_eq!(
+                qualified_query(|| x(right).compare(&x(left))),
+                Ordering::Greater
+            );
             crate::evaluate_under(hyperlimit::PredicatePolicy::STRICT, || {
                 for endpoint in &child.value.endpoints {
                     let query = endpoint

@@ -548,12 +548,12 @@ fn point_similarity_composition_preserves_retained_policy_barriers() {
         &CurveContext::STRICT,
         "similarity policy witness",
     );
-    let approximate = CurvePoint2::from(BezierSimilarityPoint2::new(
+    let approximate = CurvePoint2::from(BezierSimilarityPoint2::from_retained_policy(
         source.clone(),
         translation.clone(),
         &CurveContext::APPROXIMATE_512,
     ));
-    let strict = BezierSimilarityPoint2::new(
+    let strict = BezierSimilarityPoint2::from_retained_policy(
         approximate.clone(),
         translation.clone(),
         &CurveContext::STRICT,
@@ -569,7 +569,7 @@ fn point_similarity_composition_preserves_retained_policy_barriers() {
         Classification::Uncertain(_)
     ));
 
-    let permitted = BezierSimilarityPoint2::new(
+    let permitted = BezierSimilarityPoint2::from_retained_policy(
         CurvePoint2::from(strict),
         translation,
         &CurveContext::APPROXIMATE_512,
@@ -58346,7 +58346,11 @@ fn exact_point_translation_retains_consumed_and_inherited_policies() {
         )
         .unwrap();
         for retained in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let image = BezierSimilarityPoint2::new(source.clone(), translation.clone(), &retained);
+            let image = BezierSimilarityPoint2::from_retained_policy(
+                source.clone(),
+                translation.clone(),
+                &retained,
+            );
             let translated = image
                 .translated(&Real::one(), &Real::one(), &CurveContext::APPROXIMATE_512)
                 .unwrap();

@@ -35174,11 +35174,83 @@ formatting, the ten inventory fixtures and the repository budget passed
 under the session waiver. The file inventory read all 4,587 tracked paths,
 including 2,997 Rust files and 76 manifests.
 
+## Selected similarity point policies and replay diagnostics (30 November 2026)
+
+At `f4948c60e`, a strict query comparing a selected quintic endpoint
+with itself returned certified equality even when the similarity that
+produced it carried an observed approximate decision. The storage
+identity shortcut ran before the similarity policy check. The previous
+negative fixture exercised a nonconstant ordinate and strict replay.
+It now also requires strict refusal and an independent approved receipt
+for each identity, coordinate, affine, bounds and rational query, both
+on the original image and beneath a locally certified translation. In
+an exact-only predicate pass with the approximate context still selected,
+a qualified image remains unavailable for that pass. P4, P8, P9, P15
+and P18–P20 place these checks in Hypercurve's point and predicate owners.
+
+The similarity point constructor records the policy consumed by a new
+construction. Transport of an existing receipt preserves that receipt
+when copying or composing the matrix. Exact circle incidence and
+rectangle classification independently require Certified for exact
+constructions under either requested policy. A first attempt to treat
+the requested policy as consumed failed both existing fixtures. Direct
+represented-coordinate import also reproduced a missing receipt, even
+when its output coordinates were exact rationals. The field import
+fixture checks those coordinates, their projective source and the
+positive homogeneous weight in separate observations.
+
+For the strict success cases the independent world abscissa `X` satisfies
+`(3−X)⁵ + 5(3−X) + 5 = 0` in (3, 4). The horizontal cut at world
+ordinate 4 checks this equation at both reconstructed split endpoints.
+The selected-point replay suite also exposed an outdated failure
+expectation. Its fixture now distinguishes an absent denominator from
+two proved poles and checks the operation and family on the stationary
+nonzero normal failure. A two-contact NURBS section must replay one
+ordinate on each side of 1.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hypercurve/src/bezier_offset/similarity_point.rs` | Shared source and map, policy-sensitive composition, strict definition, replay key, translation, field import, enclosure and equality. |
+| `crates/hypercurve/src/bezier_offset/affine_form.rs` | Pullback, constant guards, homogeneous coefficients, projective scalar evaluation, residual order and interval enclosure. |
+| `crates/hypercurve/src/curve_point/affine.rs` | Public query ownership, coefficient access, parameter and bounds, shared-source subtraction and comparison failure attribution. |
+| `crates/hypercurve/src/curve_point/rational_image.rs` | Original pole guard, publication under a work limit, policy consumption, nested bounds and strict replay inside provisional scopes. |
+| `crates/hypercurve/tests/point_affine_forms.rs` | Six public test registrations and their shared fixtures. |
+| `crates/hypercurve/tests/support/point_affine_forms.rs` | Selected cubic identity, near-distinct order, inverse similarity, symbolic coefficients, signed parallels and range-dependent injectivity. |
+| `crates/hypercurve/tests/selected_point_definitions.rs` | Selected NURBS contacts, independent supporting lines, poles, stationary normals, replayed affine relations, finite membership and regular trims. |
+| `crates/hypercurve/tests/similarity_policy_closure.rs` | Revisited both policy transitions, explicit quintic relation, in-memory replay, chord incidence and adjacent split endpoints. |
+
+The October selected-similarity archive digest, 242 files and 6,278,223
+bytes match its index entries. Its historical qualification counts stay
+attributed to that revision. The changes to the branch, predicate,
+projective import and circle transport owners are targeted reviews.
+
+The native all-feature filters `similarity`, `rational_point_`,
+`exact_point_translation` and `policy` passed 111 distinct Hypercurve
+unit tests. The eight integration suites for affine forms, polynomial
+algebraic similarities, polynomial closure, rational point forms and
+images, selected point definitions, similarity policy closure and SVG
+point replay passed all 76 cases. Five selected-circle policy cases
+and both nine-test HyperBRep suites (`plane_tensor_sections` and
+`selected_planar_images`) passed. The 17 affine, similarity and point
+definition cases also passed with no optional features on Rust 1.95.0
+and with SVG and dispatch tracing on WASI Preview 1. Both release
+qualification fixtures passed with stable source and binary inputs.
+
+The nightly private and hidden library inventory under test configuration
+found attached prose on 57 of 66 named items in the four whole-file
+implementation reviews. The nine remaining members were compiler-derived
+Clone, Debug and PartialEq implementations. The three integration targets
+contained prose on all 20 emitted items across the four reviewed files.
+Expanded harnesses registered six affine, two similarity and nine point
+definition tests. Warning-denied private HTML and focused Clippy passed.
+The 17 matrix guards, ten inventory tests, workspace formatting and
+repository budget passed under the owner's session waiver. The inventory
+read 4,588 tracked paths, including 2,998 Rust files and 76 manifests.
 
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected similarity point policy increment
+Hypercurve future-work ledger at the shared algebraic image incidence increment
 and the interval progress ledger at rational exponent admission. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.
