@@ -16,10 +16,12 @@ use hypersolve::root_isolation::IsolatedRootInterval;
 use hypersolve::symbolic::SymbolId;
 use hypersolve::{BivariatePolynomial, CurveResultantParameter};
 
+/// Construct an exact rational test coefficient with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Select the quintic abscissa in (3/5, 7/10] shared by the parabola and the quintic on its negative sheet.
 fn retained_root() -> AlgebraicRootRepresentation {
     // Eliminating y from y^2=x and y^5+5y+5=x gives this equation.
     // Its unique root in (3/5,7/10) has the negative common ordinate.
@@ -51,6 +53,7 @@ fn retained_root() -> AlgebraicRootRepresentation {
     root
 }
 
+/// Multiply the second equation by the supplied nonzero constant and require one exact negative common ordinate.
 fn check_count(scale: Real) {
     let root = retained_root();
     let g = BivariatePolynomial::new(vec![vec![0.into(), 0.into(), 1.into()], vec![(-1).into()]]);
@@ -79,11 +82,13 @@ fn check_count(scale: Real) {
     assert_eq!(report.distinct_root_count, Some(1));
 }
 
+/// Establish the rational unit-scale control for the selected negative ordinate.
 #[test]
 fn unscaled_quintic_common_fiber_is_exact() {
     check_count(Real::one());
 }
 
+/// Scale all quintic coefficients by the fifth power of the real seventh root of two.
 #[test]
 fn common_fiber_count_preserves_algebraic_constant_scaling() {
     let s = Real::from(2).root_n(7).unwrap();
@@ -93,6 +98,7 @@ fn common_fiber_count_preserves_algebraic_constant_scaling() {
     check_count(fifth);
 }
 
+/// Pull the world quintic back under seventh-root scaling, with an optional perturbation of its leading coefficient.
 fn composed_scaled_quintic(delta: Real) -> BivariatePolynomial {
     use hypersolve::bivariate_arithmetic::bivariate_compose;
     let s = Real::from(2).root_n(7).unwrap();
@@ -115,6 +121,7 @@ fn composed_scaled_quintic(delta: Real) -> BivariatePolynomial {
     bivariate_compose(&world, &x, &y)
 }
 
+/// Count distinct common ordinates in the negative test interval at the retained quintic abscissa.
 fn check_composed_count(f: BivariatePolynomial, count: usize) {
     let g = BivariatePolynomial::new(vec![vec![0.into(), 0.into(), 1.into()], vec![(-1).into()]]);
     let report = count_bivariate_common_fiber_roots_at_algebraic_parameter(
@@ -135,11 +142,13 @@ fn check_composed_count(f: BivariatePolynomial, count: usize) {
     assert_eq!(report.distinct_root_count, Some(count));
 }
 
+/// Recover the common ordinate after constructing scaled coefficients by polynomial composition.
 #[test]
 fn common_fiber_count_preserves_composed_seventh_root_scale() {
     check_composed_count(composed_scaled_quintic(Real::zero()), 1);
 }
 
+/// Require the common root to disappear for both signs of a nonzero leading-coefficient perturbation.
 #[test]
 fn common_fiber_count_keeps_nearby_distinct_composed_equations() {
     let unit = q(1, 1 << 20);
@@ -151,6 +160,7 @@ fn common_fiber_count_keeps_nearby_distinct_composed_equations() {
     }
 }
 
+/// Exchange the coordinate axes and equation order after applying a negative equation scale.
 #[test]
 fn common_fiber_count_keeps_signed_scales_and_transposed_parameters() {
     use hypersolve::bivariate_arithmetic::bivariate_scale;
@@ -191,6 +201,7 @@ fn common_fiber_count_keeps_signed_scales_and_transposed_parameters() {
     }
 }
 
+/// Preserve a factor that vanishes only on the selected fiber and reject a displaced abscissa selector.
 #[test]
 fn common_fiber_count_preserves_vanishing_parameter_factors_and_selector_validation() {
     use hypersolve::bivariate_arithmetic::bivariate_multiply;
@@ -240,6 +251,7 @@ fn common_fiber_count_preserves_vanishing_parameter_factors_and_selector_validat
     );
 }
 
+/// Build an interval-only payload with a declared count of one and replay its structural validation.
 fn declared_root(coefficients: Vec<Real>, lower: Real, upper: Real) -> AlgebraicRootRepresentation {
     let mut root = retained_root();
     root.polynomial_coefficients = coefficients;
@@ -251,6 +263,7 @@ fn declared_root(coefficients: Vec<Real>, lower: Real, upper: Real) -> Algebraic
     root
 }
 
+/// Reject empty and nonunit selections at field admission and fiber counting across policy changes.
 #[test]
 fn selected_root_replay_rejects_empty_and_multiple_isolators() {
     let unit = q(1, 1 << 20);
@@ -273,7 +286,10 @@ fn selected_root_replay_rejects_empty_and_multiple_isolators() {
     ];
     let constant = BivariatePolynomial::new(vec![vec![1.into()]]);
     for root in invalid {
-        assert!(hypersolve::algebraic_fiber::AlgebraicField::new(&root).is_err());
+        assert_eq!(
+            AlgebraicField::new(&root).err(),
+            Some(AlgebraicFieldError::InvalidEvidence)
+        );
         for policy in [
             PredicatePolicy::STRICT,
             PredicatePolicy::APPROXIMATE_512,
@@ -296,6 +312,7 @@ fn selected_root_replay_rejects_empty_and_multiple_isolators() {
     }
 }
 
+/// Count roots of constant fiber equations after admitting upper endpoints, repeated roots and exact nonrational coefficients.
 #[test]
 fn selected_root_replay_preserves_owned_endpoints_repetitions_and_exact_coefficients() {
     let valid = [
@@ -337,6 +354,7 @@ fn selected_root_replay_preserves_owned_endpoints_repetitions_and_exact_coeffici
     }
 }
 
+/// Verify uncached singleton membership for rational, radical and symbolic points at two admission boundaries.
 #[test]
 fn selected_root_replay_checks_uncached_singleton_membership() {
     let constant = BivariatePolynomial::new(vec![vec![1.into()]]);
@@ -369,6 +387,7 @@ fn selected_root_replay_checks_uncached_singleton_membership() {
     }
 }
 
+/// Keep the rootless quadratic as a structural substitution and require field admission to reject both payloads.
 #[test]
 fn structural_negation_does_not_certify_a_selected_field() {
     // Preserve the original structural-negation generator's minimized case.
@@ -397,4 +416,108 @@ fn structural_negation_does_not_certify_a_selected_field() {
             Some(AlgebraicFieldError::InvalidEvidence)
         );
     }
+}
+
+/// Negate proper half-open and singleton selections and consume each image as a new field.
+/// Endpoint roots on either side must keep their original ownership.
+#[test]
+fn negation_preserves_the_selected_root_through_field_admission() {
+    for (polynomial, lower, upper, expected) in [
+        (vec![0.into(), (-1).into(), 1.into()], 0, 1, Real::from(-1)),
+        (
+            vec![0.into(), (-2).into(), 0.into(), 1.into()],
+            0,
+            2,
+            -Real::from(2).sqrt().unwrap(),
+        ),
+        (vec![1.into(), (-2).into(), 1.into()], 0, 1, Real::from(-1)),
+        (vec![(-2).into(), 1.into()], 2, 2, Real::from(-2)),
+    ] {
+        let source = declared_root(polynomial, lower.into(), upper.into());
+        AlgebraicField::new(&source).unwrap();
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let report = arithmetic_algebraic_root_representations(
+                &source,
+                None,
+                AlgebraicRootArithmeticOp::Negate,
+                policy,
+            );
+            assert_eq!(
+                report.status,
+                AlgebraicRootArithmeticStatus::ComputedRepresentation
+            );
+            let image = report.result_representation.unwrap();
+            let mut field = AlgebraicField::new(&image).unwrap();
+            let residual = field
+                .rational_function(
+                    &image,
+                    vec![-expected.clone(), Real::one()],
+                    vec![Real::one()],
+                )
+                .unwrap();
+            assert_eq!(
+                field.sign(&residual).unwrap(),
+                std::cmp::Ordering::Equal,
+                "{image:?}"
+            );
+        }
+    }
+}
+
+/// Reversing ownership must reject both a foreign lower root alone and two owned roots.
+#[test]
+fn negation_rejects_nonunit_boundary_selections() {
+    for coefficients in [
+        vec![0.into(), 1.into()],
+        vec![2.into(), (-3).into(), 1.into()],
+    ] {
+        let root = declared_root(coefficients, 0.into(), 2.into());
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let report = arithmetic_algebraic_root_representations(
+                &root,
+                None,
+                AlgebraicRootArithmeticOp::Negate,
+                policy,
+            );
+            assert_eq!(
+                report.status,
+                AlgebraicRootArithmeticStatus::InvalidEvidence
+            );
+            assert!(report.result_representation.is_none());
+        }
+    }
+}
+
+/// Deny the bisection needed to exclude a foreign lower root, then retry the same payload.
+#[test]
+fn negation_reports_refinement_exhaustion_before_publishing() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+    let root = declared_root(
+        vec![0.into(), (-2).into(), 0.into(), 1.into()],
+        0.into(),
+        2.into(),
+    );
+    let negate = || {
+        arithmetic_algebraic_root_representations(
+            &root,
+            None,
+            AlgebraicRootArithmeticOp::Negate,
+            PredicatePolicy::STRICT,
+        )
+    };
+    let denied = with_budget(WorkBudget::ZERO, || {
+        let report = negate();
+        assert_eq!(
+            report.status,
+            AlgebraicRootArithmeticStatus::BudgetExhausted
+        );
+        assert!(report.result_representation.is_none());
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    let image = with_budget(WorkBudget::UNLIMITED, negate)
+        .result
+        .unwrap()
+        .result_representation
+        .unwrap();
+    AlgebraicField::new(&image).unwrap();
 }

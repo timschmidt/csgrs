@@ -3698,6 +3698,8 @@ fn rational_projective_fiber_equation(
     Some(Cow::Owned(normalized))
 }
 
+/// Count on the selected sheet first. Retry an undecided GCD only when exact constant-scale
+/// normalization yields a different rational equation pair with the same fiber roots.
 fn count_common_fiber_roots(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -4592,6 +4594,7 @@ struct LocalAlgebraicField {
     refinement_steps: usize,
 }
 
+/// Check the stored validation, degree and declared count against the live structural payload.
 fn is_valid_local_algebraic_field_evidence(root: &AlgebraicRootRepresentation) -> bool {
     root.is_valid()
         && root.interval.distinct_root_count == 1
@@ -4599,6 +4602,8 @@ fn is_valid_local_algebraic_field_evidence(root: &AlgebraicRootRepresentation) -
         && algebraic_root_payload_replays_strictly(root)
 }
 
+/// Admit a replayed point witness or prove membership of an uncached singleton or uniqueness
+/// in a proper half-open interval under STRICT. Distinguish a false selection from an undecided proof.
 fn replay_local_algebraic_field_selection(
     root: &AlgebraicRootRepresentation,
 ) -> Result<(), LocalFieldError> {

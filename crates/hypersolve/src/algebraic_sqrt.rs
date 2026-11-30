@@ -122,7 +122,7 @@ pub fn square_root_algebraic_root_representation(
         match algebraic_root_interval_endpoints_are_roots(root, PredicatePolicy::STRICT) {
             Some(false) => {}
             Some(true) => {
-                if let Some(refined) =
+                if let Ok(refined) =
                     refine_reversed_algebraic_root_ownership(root, PredicatePolicy::STRICT)
                 {
                     return square_root_algebraic_root_representation(&refined, branch);

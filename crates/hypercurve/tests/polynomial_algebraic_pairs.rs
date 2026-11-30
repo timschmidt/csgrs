@@ -1,5 +1,6 @@
 //! Shared algebraic similarities preserve selected polynomial pair incidence.
 
+/// Exact ratio literals shared with the curve tests.
 #[macro_use]
 #[path = "../src/test_macros.rs"]
 mod test_macros;
@@ -15,10 +16,12 @@ use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
 use std::cmp::Ordering;
 
+/// Build a rational coordinate or trim bound from integer parts.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Construct a uniform scale with an optional reflection in the vertical axis.
 fn scale(s: Real, reflected: bool) -> Similarity2 {
     Similarity2::try_from_real_affine(
         if reflected { -s.clone() } else { s.clone() },
@@ -31,6 +34,7 @@ fn scale(s: Real, reflected: bool) -> Similarity2 {
     .unwrap()
 }
 
+/// Convert ascending powers of x and y from integer coefficient rows.
 fn polynomial(rows: &[&[i64]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -39,6 +43,7 @@ fn polynomial(rows: &[&[i64]]) -> BivariatePolynomial {
     )
 }
 
+/// Decompose the equation in the fixed box and retain its selected real branches.
 fn curves(equation: BivariatePolynomial) -> Vec<Curve2> {
     let topology = decompose_bivariate_curve(
         &equation,
@@ -55,6 +60,7 @@ fn curves(equation: BivariatePolynomial) -> Vec<Curve2> {
         .to_vec()
 }
 
+/// Evaluate an independent world equation at the selected point and require exact zero.
 fn on(point: &CurvePoint2, equation: &BivariatePolynomial) {
     assert_eq!(
         point
@@ -66,6 +72,7 @@ fn on(point: &CurvePoint2, equation: &BivariatePolynomial) {
     );
 }
 
+/// Check the negative-sheet quintic contact under operand swaps and traversal reversals, then intersect the split pieces again.
 fn check_image(transform: Similarity2, world_f: BivariatePolynomial, world_g: BivariatePolynomial) {
     let f = polynomial(&[&[5, 5, 0, 0, 0, 1], &[-1]]);
     let g = polynomial(&[&[0, 0, 1], &[-1]]);
@@ -166,6 +173,7 @@ fn check_image(transform: Similarity2, world_f: BivariatePolynomial, world_g: Bi
     }
 }
 
+/// Check both world equations after uniform scaling by the square root of two.
 #[test]
 fn polynomial_pairs_consume_shared_algebraic_scale() {
     let s = Real::from(2).sqrt().unwrap();
@@ -195,6 +203,7 @@ fn polynomial_pairs_consume_shared_algebraic_scale() {
     );
 }
 
+/// Translate by independent radicals and check the expanded quintic and parabola at the transported contact.
 #[test]
 fn polynomial_pairs_consume_shared_algebraic_translation() {
     let a = Real::from(3).sqrt().unwrap();
@@ -228,6 +237,7 @@ fn polynomial_pairs_consume_shared_algebraic_translation() {
     );
 }
 
+/// Check both orientation signs and the transformed equations under seventh-root scaling.
 #[test]
 fn polynomial_pairs_keep_higher_degree_images_and_reflections() {
     let s = Real::from(2).root_n(7).unwrap();
@@ -260,6 +270,7 @@ fn polynomial_pairs_keep_higher_degree_images_and_reflections() {
     }
 }
 
+/// Clip a common component at algebraic endpoints under independently expressed equal similarities.
 #[test]
 fn polynomial_pairs_keep_selected_overlaps_under_equal_algebraic_images() {
     let f = curves(polynomial(&[&[0, 0, 1], &[-1]]));
@@ -355,6 +366,7 @@ fn polynomial_pairs_keep_selected_overlaps_under_equal_algebraic_images() {
     }
 }
 
+/// Distinguish tangency, disjoint translated supports and a changed chart after a successful query.
 #[test]
 fn polynomial_pairs_keep_tangency_and_distinct_supports_in_algebraic_images() {
     let f = curves(polynomial(&[&[0, 1], &[0], &[-1]]));
@@ -402,6 +414,7 @@ fn polynomial_pairs_keep_tangency_and_distinct_supports_in_algebraic_images() {
     assert!(a.intersect_curve(&a).unwrap().is_complete());
 }
 
+/// Require actual budget denial, retry the same intersection and replay the split contact under both policies.
 #[test]
 fn polynomial_algebraic_pairs_retry_and_keep_certified_results() {
     let (a, b, point) = {
@@ -461,6 +474,7 @@ fn polynomial_algebraic_pairs_retry_and_keep_certified_results() {
     }
 }
 
+/// Close a selected lower boundary with three segments and apply the supplied fill rule.
 fn band(bottom: Curve2, fill: FillRule) -> CurveRegion2 {
     let top_right = Point2::from_values(1, 1);
     let top_left = Point2::from_values(0, 1);
@@ -474,6 +488,7 @@ fn band(bottom: Curve2, fill: FillRule) -> CurveRegion2 {
     CurveRegion2::try_from_boundary_paths(&[path], fill).unwrap()
 }
 
+/// Reconstruct the intersected bands under both fill rules and check set equality by symmetric difference.
 #[test]
 fn shared_algebraic_polynomial_pairs_feed_region_booleans() {
     let f = polynomial(&[&[5, 5, 0, 0, 0, 1], &[-1]]);
@@ -532,6 +547,7 @@ fn shared_algebraic_polynomial_pairs_feed_region_booleans() {
     }
 }
 
+/// Intersect a chord between two selected ordinates with a quintic after an oblique similarity and reconsume its splits.
 #[test]
 fn oblique_algebraic_images_consume_chords_with_selected_endpoints() {
     let f = curves(polynomial(&[&[5, 5, 0, 0, 0, 1], &[-1]]));

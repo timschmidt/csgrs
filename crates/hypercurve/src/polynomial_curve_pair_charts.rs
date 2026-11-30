@@ -3,13 +3,18 @@ use super::*;
 use crate::bezier_split::CurveParameterDomain2;
 use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale};
 
+/// Bidirectional correspondence between two selected graph charts on a common closed subarc.
 #[derive(Clone, Debug)]
 pub(crate) struct PolynomialPairCorrespondence2 {
+    /// Original branches used to evaluate a world point and recover its parameter in the other chart.
     curves: [Curve2; 2],
+    /// Paired parameter intervals whose corresponding ends describe the same world points.
     ranges: [CurveParameterRange2; 2],
 }
 
 impl PolynomialPairCorrespondence2 {
+    /// Evaluate in the starting chart and locate the point on the opposite branch.
+    /// Return no parameter outside either retained range and propagate unavailable predicates.
     pub(crate) fn map_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -45,6 +50,7 @@ impl PolynomialPairCorrespondence2 {
         })())
     }
 
+    /// Intersect both trims through forward and inverse parameter transport on the selected overlap.
     pub(crate) fn clipped_ranges(
         &self,
         first: &CurveParameterRange2,
@@ -63,16 +69,20 @@ impl PolynomialPairCorrespondence2 {
     }
 }
 
+/// Borrow the implicit branch selected by the polynomial-pair dispatcher.
 fn branch(curve: &Curve2) -> &PolynomialCurveBranch2 {
     curve.polynomial_branch().expect("selected polynomial pair")
 }
+/// Constant denominator for pulling back a polynomial as a rational form.
 fn one() -> BivariatePolynomial {
     BivariatePolynomial::new(vec![vec![Real::one()]])
 }
+/// Use the unit similarity for a branch stored in world coordinates.
 fn identity() -> Similarity2 {
     Similarity2::try_from_real_affine(1.into(), 0.into(), 0.into(), 1.into(), 0.into(), 0.into())
         .expect("the exact identity is a nonsingular similarity")
 }
+/// Compose a polynomial with the exact similarity and take the numerator of its unit-denominator form.
 fn pullback(
     polynomial: &BivariatePolynomial,
     map: &Similarity2,
@@ -82,6 +92,7 @@ fn pullback(
         .map(|(numerator, _)| numerator)
         .ok_or_else(|| blocked(UncertaintyReason::Unsupported))
 }
+/// Insert a cut in exact parameter order, merging only proved equal values.
 fn insert(
     values: &mut Vec<CurveParameter2>,
     value: CurveParameter2,
@@ -96,6 +107,7 @@ fn insert(
     }
     Ok(())
 }
+/// Record a parameter in the single graph span with the identity local chart.
 fn location(parameter: CurveParameter2) -> CurveLocation2 {
     CurveLocation2 {
         span_index: 0,
@@ -104,6 +116,11 @@ fn location(parameter: CurveParameter2) -> CurveLocation2 {
     }
 }
 
+/// Intersect graph charts when their relative similarity has six provably rational coefficients.
+/// Return no dispatch result for retained rational maps or unavailable coefficient normal forms.
+/// A resultant supplies candidates. Common components additionally require transported endpoint cuts
+/// and branch selection on each intervening interval. Both retained curves determine contact parameters
+/// and traversal contributes to the reported tangent sign.
 pub(super) fn intersect(
     first: &Curve2,
     second: &Curve2,

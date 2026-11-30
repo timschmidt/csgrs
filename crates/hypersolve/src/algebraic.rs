@@ -153,7 +153,8 @@ pub enum AlgebraicRootArithmeticStatus {
     /// The operation produced a general exact [`Real`] witness without a
     /// stored rational payload.
     ComputedExactRealWitness,
-    /// The operation produced a new exact represented algebraic root.
+    /// The operation produced an exact representation. Structural negation transports
+    /// the source selection and does not independently certify its declared root count.
     ComputedRepresentation,
     /// One or both inputs were invalid.
     InvalidEvidence,
@@ -1216,13 +1217,16 @@ fn admitted_exact_point_is_represented_root(
 /// rational-witness status, while non-rational results use the exact-`Real`
 /// witness status. When exactly one binary operand is an exact point,
 /// add/subtract/multiply/divide by that scalar is lowered to exact affine or
-/// linear-fractional construction; unary negation is the same structural
-/// operation specialized to `scale = -1`.
+/// linear-fractional construction. Negation substitutes `-x` in the defining
+/// polynomial. For a proper isolator with a root at either endpoint, it
+/// replays and refines the owned selection before exchanging the bounds.
+/// With root-free endpoints the substitution preserves the original root
+/// count, even if the caller supplied an incorrect count.
 /// Independent represented roots use the bounded resultant construction when
 /// supported. These operations transform retained algebraic evidence rather
-/// than sampling approximations. Every comparison, validation, and refinement
-/// obeys `policy`; direct identity and point paths additionally replay their
-/// stored source evidence under `STRICT`, and a STRICT caller never crosses an
+/// than sampling approximations. Direct identity and point paths replay stored
+/// source evidence under `STRICT`, as does endpoint ownership for negation.
+/// Other decisions use the applicable predicate policy. A STRICT caller never crosses an
 /// implicit `APPROXIMATE_512` terminal. Unsupported algebraic arithmetic
 /// remains explicit. This follows the exact-object rule from the
 /// exact-geometric-computation model.
@@ -1279,14 +1283,22 @@ pub fn arithmetic_algebraic_root_representations(
         {
             return stale_arithmetic_input_report(operation);
         }
-        let representation = negate_algebraic_root_representation(left);
-        return algebraic_arithmetic_report(
-            operation,
-            AlgebraicRootArithmeticStatus::ComputedRepresentation,
-            None,
-            Some(representation),
-            None,
-        );
+        return match negate_algebraic_root_representation(left) {
+            Ok(image) => algebraic_arithmetic_report(
+                operation,
+                AlgebraicRootArithmeticStatus::ComputedRepresentation,
+                None,
+                Some(image),
+                None,
+            ),
+            Err(status) => algebraic_arithmetic_report(
+                operation,
+                status,
+                None,
+                None,
+                Some("could not certify root ownership across negation".to_owned()),
+            ),
+        };
     }
     algebraic_arithmetic_report(
         operation,
@@ -2225,7 +2237,7 @@ fn transform_affine_after_ownership_refinement(
     offset: Real,
     policy: PredicatePolicy,
 ) -> AlgebraicRootAffineTransformReport {
-    let Some(refined) = refine_reversed_algebraic_root_ownership(root, policy) else {
+    let Ok(refined) = refine_reversed_algebraic_root_ownership(root, policy) else {
         return algebraic_affine_transform_report(
             AlgebraicRootAffineTransformStatus::Undecided,
             scale,
@@ -2330,16 +2342,19 @@ fn integer_mod_prime(value: &Rational) -> Option<u64> {
 
 /// Boundedly refines a source isolator until reversing it preserves `(l, u]`
 /// root ownership, or until the selected endpoint root becomes an exact point.
+/// Propagates an invalid or nonunit isolator. Inconclusive endpoint predicates
+/// and failure to separate the boundaries within the round limit are undecided.
 pub(crate) fn refine_reversed_algebraic_root_ownership(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
-) -> Option<Box<AlgebraicRootRepresentation>> {
+) -> Result<Box<AlgebraicRootRepresentation>, IsolatedRootRefinementStatus> {
     let mut refined_root = Box::new(root.clone());
     for round in 0..=ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
         if refined_root.interval.exact_root.is_some()
-            || !algebraic_root_interval_endpoints_are_roots(&refined_root, policy)?
+            || !algebraic_root_interval_endpoints_are_roots(&refined_root, policy)
+                .ok_or(IsolatedRootRefinementStatus::Undecided)?
         {
-            return Some(refined_root);
+            return Ok(refined_root);
         }
         if round == ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
             break;
@@ -2357,19 +2372,21 @@ pub(crate) fn refine_reversed_algebraic_root_ownership(
             refinement.status,
             IsolatedRootRefinementStatus::Refined | IsolatedRootRefinementStatus::ExactRoot
         ) {
-            return None;
+            return Err(refinement.status);
         }
-        let interval = refinement.refined_interval?;
+        let interval = refinement
+            .refined_interval
+            .ok_or(IsolatedRootRefinementStatus::Undecided)?;
         if interval == refined_root.interval {
-            return None;
+            return Err(IsolatedRootRefinementStatus::Undecided);
         }
         refined_root.interval = interval;
         refined_root.validation = validate_algebraic_root_representation(&refined_root, policy);
         if !refined_root.is_valid() {
-            return None;
+            return Err(IsolatedRootRefinementStatus::Undecided);
         }
     }
-    None
+    Err(IsolatedRootRefinementStatus::Undecided)
 }
 
 fn exact_affine_image(
@@ -2911,12 +2928,35 @@ fn exact_evaluation_value_sign(value: &Real, policy: PredicatePolicy) -> Option<
     compare_reals(value, &Real::zero(), policy).value()
 }
 
+/// Substitute `-x` while preserving the selected root of a strictly replayed
+/// payload. Singletons own their point. Proper intervals own only their upper
+/// endpoint, so a boundary root requires a new selector before reflection.
 fn negate_algebraic_root_representation(
     root: &AlgebraicRootRepresentation,
-) -> AlgebraicRootRepresentation {
-    // If p(r)=0, then q(x)=p(-x) has root -r. Reflecting the isolating
-    // interval avoids a numeric midpoint estimate and preserves the exact
-    // evidence object that the exact EGC model requires.
+) -> Result<AlgebraicRootRepresentation, AlgebraicRootArithmeticStatus> {
+    let policy = PredicatePolicy::STRICT;
+    let refined;
+    let root = if compare_algebraic_values(&root.interval.lower, &root.interval.upper, policy)
+        .ok_or(AlgebraicRootArithmeticStatus::Undecided)?
+        == Ordering::Less
+        && algebraic_root_interval_endpoints_are_roots(root, policy)
+            .ok_or(AlgebraicRootArithmeticStatus::Undecided)?
+    {
+        refined =
+            refine_reversed_algebraic_root_ownership(root, policy).map_err(
+                |status| match status {
+                    IsolatedRootRefinementStatus::InvalidInterval
+                    | IsolatedRootRefinementStatus::InvalidPolynomial
+                    | IsolatedRootRefinementStatus::NonUnitIsolation => {
+                        AlgebraicRootArithmeticStatus::InvalidEvidence
+                    }
+                    _ => AlgebraicRootArithmeticStatus::Undecided,
+                },
+            )?;
+        &refined
+    } else {
+        root
+    };
     let polynomial_coefficients = root
         .polynomial_coefficients
         .iter()
@@ -2952,7 +2992,7 @@ fn negate_algebraic_root_representation(
         AlgebraicRootValidationStatus::Valid,
         "negation of strictly replayed algebraic-root evidence must validate",
     );
-    representation
+    Ok(representation)
 }
 
 fn represent_one_report(
@@ -6931,6 +6971,7 @@ mod tests {
             }
         }
 
+        /// Check structural substitution and independently count owned quadratic boundary roots by Vieta.
         #[test]
         fn generated_interval_only_negation_reflects_polynomial_and_interval(
             lower in -32_i16..=31,
@@ -6965,18 +7006,45 @@ mod tests {
                 PredicatePolicy::APPROXIMATE_512,
             );
 
-            prop_assert_eq!(
-                report.status,
-                AlgebraicRootArithmeticStatus::ComputedRepresentation
-            );
+            // At an integer endpoint root, Vieta gives the second root with
+            // denominator quadratic. Count distinct owned roots independently.
+            let endpoint = [lower, upper]
+                .into_iter()
+                .find(|&x| (quadratic * x + linear) * x + constant == 0);
+            let mut owned = Vec::new();
+            if let Some(x) = endpoint {
+                let numerators = [quadratic * x, -linear - quadratic * x];
+                owned.extend(numerators.into_iter().filter(|&n| {
+                    quadratic * lower < n && n <= quadratic * upper
+                }));
+                owned.dedup();
+                if owned.len() != 1 {
+                    prop_assert_eq!(report.status, AlgebraicRootArithmeticStatus::InvalidEvidence);
+                    prop_assert!(report.result_representation.is_none());
+                    return Ok(());
+                }
+            }
+            prop_assert_eq!(report.status, AlgebraicRootArithmeticStatus::ComputedRepresentation);
             let representation = report.result_representation.as_ref().unwrap();
             prop_assert_eq!(
                 &representation.polynomial_coefficients,
                 &vec![real(constant), real(-linear), real(quadratic)]
             );
-            prop_assert_eq!(&representation.interval.lower, &real(-upper));
-            prop_assert_eq!(&representation.interval.upper, &real(-lower));
-            prop_assert!(representation.exact_point_witness().is_none());
+            if let Some(n) = owned.first() {
+                let expected = (real(-n) / real(quadratic)).unwrap();
+                let interval = &representation.interval;
+                prop_assert!(real(-upper) <= interval.lower && interval.upper <= real(-lower));
+                if let Some(point) = representation.exact_point_witness() {
+                    prop_assert_eq!(point, &expected);
+                } else {
+                    prop_assert!(interval.lower < expected && expected <= interval.upper);
+                }
+                prop_assert!(crate::algebraic_fiber::AlgebraicField::new(representation).is_ok());
+            } else {
+                prop_assert_eq!(&representation.interval.lower, &real(-upper));
+                prop_assert_eq!(&representation.interval.upper, &real(-lower));
+                prop_assert!(representation.exact_point_witness().is_none());
+            }
         }
 
         #[test]

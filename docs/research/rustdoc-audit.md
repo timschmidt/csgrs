@@ -35247,10 +35247,53 @@ The 17 matrix guards, ten inventory tests, workspace formatting and
 repository budget passed under the owner's session waiver. The inventory
 read 4,588 tracked paths, including 2,998 Rust files and 76 manifests.
 
+## Shared algebraic image incidence and reflected root selection (30 November 2026)
+
+On `c5f3465a4` the selected root of `x(x−1)` on `(0,1]` was one.
+Negation returned the reflected polynomial and the numeric bounds
+`(-1,0]`. A fresh Hypersolve field admitted zero and gave a positive
+sign for the image plus one. This violated P15, P18 and P19 at the
+unary arithmetic boundary. Field admission correctly applied its
+half-open convention. Negation now uses strict source refinement when
+a proper isolator has a boundary root. It preserves singletons, the
+transformed defining polynomial and source identifiers.
+
+| Whole file | Reviewed behavior |
+| --- | --- |
+| `crates/hypercurve/src/polynomial_curve_pair_charts.rs` | Rational relative similarities, selected graph components and contact abscissas, bidirectional overlap transport, traversal and oriented tangent signs. |
+| `crates/hypercurve/tests/polynomial_algebraic_pairs.rs` | All eight public cases including the seventh-root reflection, independent world equations, selected chord endpoints, policy retry and region reconstruction. |
+| `crates/hypersolve/tests/algebraic_common_fiber_scales.rs` | Projective equation scaling, negative ordinate selection, strict field admission, structural substitution and downstream use of reflected roots. |
+
+The Hypersolve arithmetic, decreasing-map and local-field implementation
+reviews cover the affected paths. The three public regressions check
+actual field values under both policies, rejection of empty and multiple
+boundary selections, and typed work denial followed by a successful retry.
+The quadratic generator uses Vieta's formula to count distinct owned
+roots at boundary cases. It retains the numeric reflection and coefficient
+checks for root-free boundaries, including the original rootless seed.
+
+Verified the October archive digest against all 567 files and 23,612,610
+bytes. The October test totals and timeout measurements remain attributed
+to that revision. On the repaired source all 650 Hypersolve library tests
+and 13 common-fiber integration tests passed with all features. The
+negation property also passed with 4,096 generated cases. All 13 integration
+tests passed without default features on Rust 1.95.0 and with all features
+on WASI Preview 1. The release Hypercurve suites for algebraic pairs,
+separate charts and polynomial closure passed 37 cases.
+
+Warning-denied private HTML and focused Clippy passed. The chart library
+JSON had attached prose on all 13 authored items and omitted separate
+prose on two derived trait methods. The test-target JSON contained prose
+on all 15 emitted items in the two test files. Expanded harnesses also
+registered eight curve and thirteen solver tests. Inspected the rendered
+arithmetic entry point, chart correspondence and private intersection
+contract. The 17 capability matrix guards and ten file-inventory tests
+passed under the owner's focused-check waiver.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the shared algebraic image incidence increment
+Hypercurve future-work ledger at the selected native source replay increment
 and the interval progress ledger at rational exponent admission. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.

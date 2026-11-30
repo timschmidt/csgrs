@@ -364,7 +364,7 @@ fn transform_mobius_after_ownership_refinement(
     denominator_offset: Real,
     policy: PredicatePolicy,
 ) -> AlgebraicRootMobiusTransformReport {
-    let Some(refined) = refine_reversed_algebraic_root_ownership(root, policy) else {
+    let Ok(refined) = refine_reversed_algebraic_root_ownership(root, policy) else {
         return mobius_report(
             AlgebraicRootMobiusTransformStatus::Undecided,
             numerator_scale,

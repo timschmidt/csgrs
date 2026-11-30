@@ -1300,9 +1300,9 @@ reproduces `Undecided` in the selected common-fiber solver on that revision.
 Earlier prototypes that admitted the common similarity but lacked the solver
 fallback exceeded the unchanged public hard case’s 300-second external allowance;
 those source snapshots and timeouts are retained.
-A mutated root interval is also accepted as field evidence without an actual
-selected root. These are P15 and
-P17–P20 failures at the curve incidence and selected-field admission boundaries.
+That revision also accepted a mutated interval as field evidence without a
+selected root. These failures concern P15 and P17–P20 at the curve incidence
+and selected-field admission boundaries.
 
 Polynomial pairs now compare their shared invertible similarity coefficients
 by strict value. Chords admit algebraic inverse coordinate forms and consume
@@ -1319,15 +1319,15 @@ Eight curve witnesses cover seventh-root scale/reflection, translation,
 independently equal maps, algebraic trims and overlaps, tangent and near-distinct
 branches, changed transforms, actual zero-budget exhaustion and retry, policy
 transitions, both fill rules, reconstruction, further Booleans, and oblique
-chords with selected endpoints. Ten public solver witnesses cover composed
-coefficients, signed/transposed equations, nearby distinct equations, vanishing
+chords with selected endpoints. The ten October solver witnesses cover
+composed coefficients, signed/transposed equations, nearby distinct equations, vanishing
 parameter factors, valid and invalid selectors, singleton membership, and
 structural-negation handoff. The first full qualification exposed four valid
-singleton regressions and a structural-negation generator regression. Their
-original tests and minimized seed remain unchanged; selection replay now lives
-at field admission, while structural witness arithmetic keeps its contract.
+singleton regressions and a structural-negation generator regression. The
+October repair retained the original tests and minimized seed. Field admission
+replays the selection, and arithmetic can still substitute into structural evidence.
 
-Final checks pass: 1,233 Hypersolve tests (25 suites, none ignored), 2,781
+October qualification passed 1,233 Hypersolve tests (25 suites, none ignored), 2,781
 Hypercurve tests (86 suites, 34 existing ignored), 43 root downstream tests, and
 3,605 tests across nine dependent packages. The six curve consumers account
 for 3,010 of those tests; additional direct solver consumers are Hyperpath,
@@ -1354,6 +1354,16 @@ algebraic offset/corner closure remain open. Counted limits and external timeout
 do not bound all arithmetic, coefficient growth, memory or cancellation. No
 performance improvement is claimed. Full repository pre-push qualification
 remains pending for this later increment.
+
+On 30 November, consuming unary negation as a field exposed a different
+endpoint failure on `c5f3465a4`. Reflecting the bounds of `x(x-1)` on
+`(0,1]` gave `(-1,0]`, which owns zero. Hypersolve now refines a proper
+interval with a boundary root under STRICT before reflecting it. A singleton
+keeps its point. Root-free boundaries allow direct substitution and field
+admission still proves the count on demand. The public regressions cover
+owned, excluded and repeated boundary roots, a singleton, nonunit selectors,
+budget exhaustion and retry. The generated quadratic test checks boundary
+ownership independently using the sum of the roots.
 
 **Selected native source replay increment (2026-10-27).** On committed
 `dca6233549`, an authored quadratic restricted at the selected positive root
