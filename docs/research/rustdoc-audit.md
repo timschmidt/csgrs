@@ -32591,6 +32591,60 @@ atlas HTML build, package formatting, all-target all-feature Clippy, locked
 grid-address fuzz-target build and single fixed-input replay passed. The
 strict pedantic workflow scan reported no findings.
 
+### Root CAD performance atlas (2026-11-29)
+
+Reviewed all of `examples/perf_atlas.rs` against the curve and solid facade,
+lazy expression tree, construction evidence, scalar adapters, interchange
+formats, implicit samplers, grammar cache and performance harness. This is
+development instrumentation under P8, P19 and P37. Its status and resource
+readers must describe the operation actually run and preserve the materialized
+output through the measured return. No geometry kernel changed.
+
+Two regressions failed against the workload at `6e6530f4f`. The grid at eight
+instances built nine cylinders and reported 576 triangles. At 32 it built 36
+and reported 2,304 triangles. The dimensions now factor each advertised
+power of two. The corrected measurements were 512 and 2,048 triangles.
+A sphere copied into fresh buffers for a slice-cache miss changed its sampled
+construction evidence to untracked. Fresh copies now preserve both coordinates
+and construction evidence, with independent coordinate and index storage.
+
+The mesh and planar export callbacks previously discarded the encoded buffers
+before returning their lengths. The adapter callback discarded both output
+arrays. In a native debug resource run, the 8-segment OBJ fixture reported
+3,296 encoded bytes and zero retained bytes before the change. The corrected
+call returned the same 3,296 bytes, retained 3,584 heap bytes, and left zero
+residue after output destruction. The raw scalar adapter returned 26 vertex
+rows and 48 oriented index triples, retaining 5,376 bytes with zero residue
+in this run. Tests check actual payloads, serialized length, replay and
+failure propagation; allocator sizes are observations on this host.
+
+Reviewed the published domains of all workloads, including sampled circle,
+sphere, gear, helix and loft inputs and format-specific coordinate loss. The
+two bordered implicit workloads label the interior resolution; their actual
+sample lattice has two additional positions per axis. The existing metaball
+diagnostics regression verified the 5³ grid for a requested 3³ interior.
+Receipt-bearing construction callbacks require certified local decisions.
+Sphere sections require a single filled loop with no remaining strings or
+paths, and the membership probe requires its known interior result. A tree
+walk independently checks the reported drilling depths. Grammar-cache scope
+setup for the disabled primitive sweep happens outside the measured call.
+
+Cargo metadata confirms the root example is a tested target with twelve
+required features. All eight example regressions passed with those features
+alone and again with all features. The warnings-denied all-feature example
+Clippy check, example formatting, private HTML and nightly private/hidden JSON
+builds passed. Checked the rendered buffer reader and all 37 named local
+source items emitted by the non-test JSON build. The two function-local type
+aliases and test module were reviewed in source; test functions are covered
+by the executable registrations.
+
+Eleven filtered native debug resource runs recorded 80 completed points, six
+explicit `i128` conversion errors, 22 time ceilings and 65 skipped points.
+Checked the instance-to-triangle relation for every completed grid point and
+rendered the grid report. These runs establish workload behavior; they supply
+no cross-version timing comparison. The integration ledger has 21 incoming
+files pending whole-file review.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

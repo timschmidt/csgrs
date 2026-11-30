@@ -22,24 +22,37 @@
 //!
 //! Axes are segment, tooth, hole, layer, slice, sample or triangle counts as
 //! labelled. Every operation except the cache probe runs with grammar caches
-//! disabled, so repeated calls do real work; the cache probe shows what the
-//! default policy retains. With `--resources`, meshes report `Shape { nodes:
+//! disabled on the calling thread. Geometry inputs may still share scalar
+//! graphs and native caches. The cache group uses the default grammar policy
+//! except for its explicitly disabled series. With `--resources`, meshes report `Shape { nodes:
 //! triangles, depth: deepest coordinate expression, bits: largest stored
 //! coordinate rational }`; regions report boundary fragments; lazy CSG
 //! programs report their expression depth; exports report output bytes as
-//! nodes.
+//! nodes. A truncated coordinate walk yields no mesh shape. Region depth counts
+//! retained loops; stack depth counts slices. Resource residue measures net
+//! surviving allocations across the call and drop, including active caches.
+//!
+//! Strict mesh and region operations concern their represented geometry.
+//! Circles, involutes and spheres here have sampled straight edges or planar
+//! faces. Helix and loft fixtures import finite binary64 coordinates. Export
+//! and import exercise each format's coordinate representation and validation;
+//! elapsed time or a successful parse alone supplies no source-fidelity bound.
 //!
 //! Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p csgrs --all-features --example perf_atlas -- --out atlas.json [--quick] [--resources]`.
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
-use csgrs::adapter::{F32, F64, I128, RawReal, ScalarAdapter, ScalarMesh};
+use csgrs::adapter::{
+    AdapterResult, F32, F64, I128, IndexedMeshBuffers, RawReal, ScalarAdapter, ScalarMesh,
+};
 use csgrs::curve::{self, hershey};
 use csgrs::io::{amf, dxf, gerber, gltf, obj, ply, stl, svg};
 use csgrs::solid::cache::{self, CachePolicy};
 use csgrs::solid::{self, SolidExt};
-use csgrs::{GeometryContext, Real, SolidExpr, TriangleMesh};
+use csgrs::{
+    GeometryCertainty, GeometryContext, GeometryOutcome, Real, SolidExpr, TriangleMesh,
+};
 use hypercurve::{BooleanOp as RegionOp, CurveRegion2, OffsetCornerStyle2};
 use hyperlattice::Point3;
 use hypermesh::BooleanOp;
@@ -49,20 +62,25 @@ use perf_atlas::{Atlas, Shape, Shaped, powers_of_two};
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// Require certified local decisions for the receipt-bearing grammar workloads.
 const STRICT: GeometryContext = GeometryContext::STRICT;
 
+/// Embed a signed fixture integer exactly.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Embed a finite binary64 fixture coordinate as its exact binary value.
 fn f(value: f64) -> Real {
     Real::try_from(value).expect("finite coordinate")
 }
 
+/// Form an exact fixture quotient; the denominator must be nonzero.
 fn ratio(numerator: i64, denominator: i64) -> Real {
     (r(numerator) / r(denominator)).expect("nonzero denominator")
 }
 
+/// Use the exact binary values of three finite host coordinates.
 fn p3(x: f64, y: f64, z: f64) -> Point3 {
     Point3::new(f(x), f(y), f(z))
 }
@@ -72,8 +90,7 @@ fn memo<V: Clone>(cache: &mut HashMap<u64, V>, key: f64, build: impl FnOnce() ->
     cache.entry(key.to_bits()).or_insert_with(build).clone()
 }
 
-/// A translated copy of a region: new storage, so no classification or
-/// regularization cached by an earlier call is reused.
+/// Translate one unit along X to provide a fresh region while preserving the loop layout.
 fn fresh_region(region: &CurveRegion2) -> CurveRegion2 {
     curve::translated(region, 1, 0).expect("finite translation")
 }
@@ -103,6 +120,7 @@ where
     Shaped::new(result, |result| result.as_ref().ok().and_then(mesh_shape))
 }
 
+/// Count retained boundary fragments and loops; this reader does not walk scalar graphs.
 fn region_shape(region: &CurveRegion2) -> Shape {
     Shape {
         nodes: region.boundary_loops().iter().map(|l| l.len() as u64).sum(),
@@ -111,6 +129,7 @@ fn region_shape(region: &CurveRegion2) -> Shape {
     }
 }
 
+/// Keep failed region operations visible and defer counting the loops of a completed result.
 fn shaped_region<E>(result: Result<CurveRegion2, E>) -> Shaped<Result<CurveRegion2, E>>
 where
     E: std::fmt::Debug,
@@ -118,11 +137,11 @@ where
     Shaped::new(result, |result| result.as_ref().ok().map(region_shape))
 }
 
-/// Serialized output, reporting its byte length as nodes.
-fn shaped_bytes<E: std::fmt::Debug>(result: Result<usize, E>) -> Shaped<Result<usize, E>> {
+/// Keep the encoded output alive through the heap measurement and count its bytes after the call.
+fn shaped_bytes<B: AsRef<[u8]>, E>(result: Result<B, E>) -> Shaped<Result<B, E>> {
     Shaped::new(result, |result| {
-        result.as_ref().ok().map(|&bytes| Shape {
-            nodes: bytes as u64,
+        result.as_ref().ok().map(|bytes| Shape {
+            nodes: bytes.as_ref().len() as u64,
             depth: 0,
             bits: 0,
         })
@@ -134,11 +153,12 @@ fn sphere(segments: usize) -> TriangleMesh {
     solid::sphere(r(1), segments, segments / 2).expect("valid sphere")
 }
 
+/// Longitude or polygon-side counts from 8 through 256, inclusive.
 fn segments() -> Vec<f64> {
     powers_of_two(3, 8)
 }
 
-/// A rectangular plate with `holes` circular holes of `segments` sides.
+/// Return the uncut square and disjoint polygonal hole tools on a ten-unit pitch.
 fn plate_region(holes: usize, segments: usize) -> (CurveRegion2, Vec<CurveRegion2>) {
     let side = (holes as f64).sqrt().ceil().max(1.0) as usize;
     let pitch = 10.0;
@@ -155,14 +175,21 @@ fn plate_region(holes: usize, segments: usize) -> (CurveRegion2, Vec<CurveRegion
     (plate, holes)
 }
 
-fn region_boolean(
-    a: &CurveRegion2,
-    b: &CurveRegion2,
-    op: RegionOp,
-) -> Result<CurveRegion2, String> {
-    a.boolean_region(b, op).map_err(|e| format!("{e:?}"))
+/// Accept a completed operation only when its local receipt is certified.
+/// The returned mesh retains its separate construction qualifications.
+fn certified_value<T, E: std::fmt::Debug>(
+    result: Result<GeometryOutcome<T>, E>,
+) -> Result<T, String> {
+    let outcome = result.map_err(|error| format!("{error:?}"))?;
+    match outcome.certainty {
+        GeometryCertainty::Certified => Ok(outcome.value),
+        GeometryCertainty::Approximate512Consumed => {
+            Err("strict workload consumed approximate predicates".into())
+        },
+    }
 }
 
+/// Register profile, planar Boolean, offset and triangulation workloads.
 fn sketching(atlas: &mut Atlas) {
     atlas.operation(
         "sketch",
@@ -182,7 +209,7 @@ fn sketching(atlas: &mut Atlas) {
         "sketch",
         "region union grid",
         "segments in A",
-        "Exact union of two overlapping circle regions whose segment counts vary independently.",
+        "Exact union of two overlapping sampled circle polygons whose segment counts vary independently.",
     );
     atlas.grid(
         "circle ∪ circle",
@@ -198,7 +225,7 @@ fn sketching(atlas: &mut Atlas) {
             .expect("valid translation");
             (left, right)
         },
-        |(a, b)| shaped_region(region_boolean(a, b, RegionOp::Union)),
+        |(a, b)| shaped_region(a.boolean_region(b, RegionOp::Union)),
     );
 
     let holes = powers_of_two(0, 7);
@@ -215,7 +242,7 @@ fn sketching(atlas: &mut Atlas) {
         |(plate, holes)| {
             let mut acc = Ok(plate.clone());
             for hole in holes {
-                acc = acc.and_then(|body| region_boolean(&body, hole, RegionOp::Difference));
+                acc = acc.and_then(|body| body.boolean_region(hole, RegionOp::Difference));
             }
             shaped_region(acc)
         },
@@ -227,10 +254,10 @@ fn sketching(atlas: &mut Atlas) {
         |(plate, holes)| {
             let mut tools = Ok(holes[0].clone());
             for hole in &holes[1..] {
-                tools = tools.and_then(|acc| region_boolean(&acc, hole, RegionOp::Union));
+                tools = tools.and_then(|acc| acc.boolean_region(hole, RegionOp::Union));
             }
             shaped_region(
-                tools.and_then(|tools| region_boolean(plate, &tools, RegionOp::Difference)),
+                tools.and_then(|tools| plate.boolean_region(&tools, RegionOp::Difference)),
             )
         },
     );
@@ -291,29 +318,31 @@ fn sketching(atlas: &mut Atlas) {
                     .iter()
                     .skip(1)
                     .try_fold(holes[0].clone(), |acc, hole| {
-                        region_boolean(&acc, hole, RegionOp::Union)
+                        acc.boolean_region(hole, RegionOp::Union)
                     })
                     .expect("disjoint holes");
-                region_boolean(&plate, &tools, RegionOp::Difference)
+                plate
+                    .boolean_region(&tools, RegionOp::Difference)
                     .expect("plate minus holes")
             }))
         },
-        |region| shaped_mesh(curve::try_triangulate(region, STRICT).map(|o| o.into_value())),
+        |region| shaped_mesh(certified_value(curve::try_triangulate(region, STRICT))),
     );
 }
 
+/// Measure polygon-to-mesh construction, sampled sweeps, lofts and primitives.
 fn construction(atlas: &mut Atlas) {
     atlas.operation(
         "construct",
         "extrude",
-        "profile segments or teeth",
+        "profile segments, teeth or holes",
         "Linear extrusion of a regular polygon (segments), an involute gear (teeth) and a plate with holes (hole count).",
     );
     atlas.sweep(
         "regular polygon",
         &powers_of_two(3, 10),
         |n, _| curve::regular_ngon(n as usize, r(1)).expect("valid polygon"),
-        |region| shaped_mesh(curve::try_extrude(region, r(2), STRICT).map(|o| o.into_value())),
+        |region| shaped_mesh(certified_value(curve::try_extrude(region, r(2), STRICT))),
     );
     atlas.sweep(
         "involute gear",
@@ -322,7 +351,7 @@ fn construction(atlas: &mut Atlas) {
             curve::involute_gear(r(1), teeth as usize, r(20), ratio(1, 4), r(0), 4)
                 .expect("valid gear")
         },
-        |region| shaped_mesh(curve::try_extrude(region, r(5), STRICT).map(|o| o.into_value())),
+        |region| shaped_mesh(certified_value(curve::try_extrude(region, r(5), STRICT))),
     );
     let mut plates = HashMap::new();
     atlas.sweep(
@@ -334,12 +363,12 @@ fn construction(atlas: &mut Atlas) {
                 holes
                     .iter()
                     .try_fold(plate, |acc, hole| {
-                        region_boolean(&acc, hole, RegionOp::Difference)
+                        acc.boolean_region(hole, RegionOp::Difference)
                     })
                     .expect("plate minus holes")
             }))
         },
-        |region| shaped_mesh(curve::try_extrude(region, r(3), STRICT).map(|o| o.into_value())),
+        |region| shaped_mesh(certified_value(curve::try_extrude(region, r(3), STRICT))),
     );
 
     atlas.operation(
@@ -354,17 +383,14 @@ fn construction(atlas: &mut Atlas) {
         &powers_of_two(1, 9),
         |n, _| n as usize,
         |&slices| {
-            shaped_mesh(
-                curve::extrude_twisted(
-                    &square,
-                    r(4),
-                    r(90),
-                    [ratio(1, 2), ratio(1, 2)],
-                    slices,
-                    STRICT,
-                )
-                .map(|o| o.into_value()),
-            )
+            shaped_mesh(certified_value(curve::extrude_twisted(
+                &square,
+                r(4),
+                r(90),
+                [ratio(1, 2), ratio(1, 2)],
+                slices,
+                STRICT,
+            )))
         },
     );
 
@@ -386,10 +412,12 @@ fn construction(atlas: &mut Atlas) {
             &powers_of_two(3, 10),
             |n, _| n as usize,
             |&segments| {
-                shaped_mesh(
-                    curve::revolve(&profile, r(degrees), segments, STRICT)
-                        .map(|o| o.into_value()),
-                )
+                shaped_mesh(certified_value(curve::revolve(
+                    &profile,
+                    r(degrees),
+                    segments,
+                    STRICT,
+                )))
             },
         );
     }
@@ -412,7 +440,7 @@ fn construction(atlas: &mut Atlas) {
                 })
                 .collect::<Vec<_>>()
         },
-        |path| shaped_mesh(curve::try_sweep(&wire, path, STRICT).map(|o| o.into_value())),
+        |path| shaped_mesh(certified_value(curve::try_sweep(&wire, path, STRICT))),
     );
 
     atlas.operation(
@@ -446,6 +474,7 @@ fn construction(atlas: &mut Atlas) {
         "segments",
         "Mesh primitives by segment count: sphere (segments x segments/2), cylinder, and torus (segments x segments/2).",
     );
+    /// Fallible mesh generator indexed by the sampled longitude or side count.
     type Primitive = fn(usize) -> Result<TriangleMesh, csgrs::errors::ValidationError>;
     let primitives: [(&str, Primitive); 3] = [
         ("sphere", |s| solid::sphere(r(1), s, s / 2)),
@@ -471,19 +500,16 @@ fn construction(atlas: &mut Atlas) {
         &[4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0],
         |teeth, _| teeth as usize,
         |&teeth| {
-            shaped_mesh(
-                solid::spur_gear_involute(
-                    r(1),
-                    teeth,
-                    r(20),
-                    ratio(1, 4),
-                    r(0),
-                    4,
-                    r(5),
-                    STRICT,
-                )
-                .map(|o| o.into_value()),
-            )
+            shaped_mesh(certified_value(solid::spur_gear_involute(
+                r(1),
+                teeth,
+                r(20),
+                ratio(1, 4),
+                r(0),
+                4,
+                r(5),
+                STRICT,
+            )))
         },
     );
 }
@@ -517,21 +543,54 @@ fn drilled_plate(holes: usize, round: bool) -> (TriangleMesh, Vec<TriangleMesh>)
     (plate, tools)
 }
 
-fn expr_depth(nodes: usize, balanced: bool) -> u64 {
-    if balanced {
-        (nodes as f64).log2().ceil() as u64 + 2
-    } else {
-        nodes as u64 + 1
+/// Build either a chain of differences or a single difference against a balanced tool union.
+/// Count the actual construction levels, including mesh leaves; an empty tool list yields the plate.
+fn drilled_expression(
+    plate: TriangleMesh,
+    tools: Vec<TriangleMesh>,
+    balanced: bool,
+) -> (SolidExpr, u64) {
+    let plate = SolidExpr::from(plate);
+    let tools = tools.into_iter().map(SolidExpr::from);
+    if !balanced {
+        return tools.fold((plate, 1), |(body, depth), tool| {
+            (body.difference(&tool), depth + 1)
+        });
+    }
+    let mut level: Vec<_> = tools.collect();
+    let mut depth = 1;
+    while level.len() > 1 {
+        level = level
+            .chunks(2)
+            .map(|pair| match pair {
+                [a, b] => a.union(b),
+                [a] => a.clone(),
+                _ => unreachable!("nonempty chunks of two"),
+            })
+            .collect();
+        depth += 1;
+    }
+    match level.pop() {
+        Some(tool) => (plate.difference(&tool), depth + 1),
+        None => (plate, 1),
     }
 }
 
+/// Factor each positive power-of-two count into the closest pair of integer grid dimensions.
+fn pattern_dimensions(instances: usize) -> (usize, usize) {
+    assert!(instances.is_power_of_two(), "grid sweep uses powers of two");
+    let rows = 1 << (instances.ilog2() / 2);
+    (rows, instances / rows)
+}
+
+/// Compare mesh Booleans, eager and lazy through-pockets, and disjoint grid instances.
 fn solid_booleans(atlas: &mut Atlas) {
     let sizes = vec![4.0, 6.0, 8.0, 12.0, 16.0, 24.0];
     atlas.operation(
         "solid boolean",
         "union grid",
         "sphere segments",
-        "Exact union of a sphere (segments x segments/2) and a crossing cylinder whose segment counts vary independently.",
+        "Exact union of a tessellated sphere (segments x segments/2) and a crossing polygonal cylinder whose segment counts vary independently.",
     );
     atlas.grid(
         "sphere ∪ cylinder",
@@ -575,7 +634,7 @@ fn solid_booleans(atlas: &mut Atlas) {
         "solid boolean",
         "drilled plate",
         "holes",
-        "A plate minus k square through-pockets: eager differences (one arrangement per pocket), or one lazy SolidExpr program as a linear chain or a balanced union of tools; and eager differences of 16-sided cylinders, whose exact trigonometric coordinates cost far more. Shape depth is the CSG depth.",
+        "A plate minus k square through-pockets: eager differences (one arrangement per pocket), or one lazy SolidExpr program as a linear chain or a balanced union of tools; and eager differences of 16-sided cylinders with exact trigonometric coordinates. Shape depth is the CSG depth.",
     );
     for (kind, round) in [
         ("eager differences", false),
@@ -610,31 +669,10 @@ fn solid_booleans(atlas: &mut Atlas) {
             &holes,
             |k, _| {
                 let (plate, tools) = drilled_plate(k as usize, false);
-                let tools: Vec<SolidExpr> = tools.into_iter().map(SolidExpr::from).collect();
-                let expression = if balanced {
-                    let mut level = tools;
-                    while level.len() > 1 {
-                        level = level
-                            .chunks(2)
-                            .map(|pair| match pair {
-                                [a, b] => a.union(b),
-                                [a] => a.clone(),
-                                _ => unreachable!("chunks of two"),
-                            })
-                            .collect();
-                    }
-                    SolidExpr::from(plate).difference(&level[0])
-                } else {
-                    tools
-                        .iter()
-                        .fold(SolidExpr::from(plate), |acc, tool| acc.difference(tool))
-                };
-                (expression, expr_depth(k as usize, balanced))
+                drilled_expression(plate, tools, balanced)
             },
             |(expression, depth)| {
-                let mesh = expression
-                    .evaluate_with_context(STRICT)
-                    .map(|o| o.into_value());
+                let mesh = certified_value(expression.evaluate_with_context(STRICT));
                 Shaped::new((mesh, *depth), |(mesh, depth)| {
                     let mesh = mesh.as_ref().ok()?;
                     Some(Shape {
@@ -650,22 +688,51 @@ fn solid_booleans(atlas: &mut Atlas) {
         "solid boolean",
         "grid pattern",
         "instances",
-        "Pattern a 16-segment cylinder on a square grid (disjoint copies merged into one mesh).",
+        "Pattern a 16-segment cylinder on a rectangular grid (disjoint copies merged into one mesh).",
     );
     let pin = solid::cylinder(ratio(1, 2), r(2), 16).expect("valid cylinder");
     atlas.sweep(
         "cylinder",
         &powers_of_two(0, 10),
-        |n, _| {
-            let side = n.sqrt().ceil() as usize;
-            (side, (n as usize).div_ceil(side))
-        },
+        |n, _| pattern_dimensions(n as usize),
         |&(rows, columns)| {
             shaped_mesh(solid::distribute_grid(&pin, rows, columns, r(2), r(2)))
         },
     );
 }
 
+/// Slice a sampled closed sphere at an interior height. The fixture must yield
+/// one filled loop and no open strings or paths under the strict context.
+fn sphere_section(mesh: &TriangleMesh, height: Real) -> Result<CurveRegion2, String> {
+    let (region, strings, paths) =
+        certified_value(solid::slice_z_with_context(mesh, height, STRICT))?;
+    if region.len() == 1 && strings.is_empty() && paths.is_empty() {
+        Ok(region)
+    } else {
+        Err(format!(
+            "expected one closed section; got {} loops, {} strings and {} paths",
+            region.len(),
+            strings.len(),
+            paths.len()
+        ))
+    }
+}
+
+/// Check the known strict-interior probe against the generated polyhedron.
+fn interior_probe(mesh: &TriangleMesh) -> Result<(), String> {
+    let inside = certified_value(solid::contains_point_with_context(
+        mesh,
+        &p3(0.1, 0.2, 0.3),
+        STRICT,
+    ))?;
+    if inside {
+        Ok(())
+    } else {
+        Err("known interior probe classified outside".into())
+    }
+}
+
+/// Register sectioning, mass, projection, implicit-surface and engraving workloads.
 fn manufacturing(atlas: &mut Atlas) {
     let sizes = vec![4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 64.0];
     atlas.operation(
@@ -678,7 +745,7 @@ fn manufacturing(atlas: &mut Atlas) {
         "sphere",
         &sizes,
         |s, _| sphere(s as usize),
-        |mesh| shaped_region(solid::slice_z(mesh, ratio(1, 7)).map(|(region, _, _)| region)),
+        |mesh| shaped_region(sphere_section(mesh, ratio(1, 7))),
     );
     atlas.operation(
         "manufacture",
@@ -695,7 +762,7 @@ fn manufacturing(atlas: &mut Atlas) {
             let regions: Result<Vec<CurveRegion2>, _> = (0..layers)
                 .map(|i| {
                     let z = ratio(2 * i as i64 + 1 - layers as i64, layers as i64);
-                    solid::slice_z(&body, z).map(|(region, _, _)| region)
+                    sphere_section(&body, z)
                 })
                 .collect();
             Shaped::new(regions, |regions| {
@@ -723,7 +790,7 @@ fn manufacturing(atlas: &mut Atlas) {
         "manufacture",
         "mass properties",
         "sphere segments",
-        "Exact volume, centre of mass and inertia of a sphere at unit density; shape bits are the stored volume's.",
+        "Exact volume, centre of mass and inertia of the tessellated sphere at unit density; shape bits are the stored volume's.",
     );
     atlas.sweep(
         "sphere",
@@ -768,21 +835,16 @@ fn manufacturing(atlas: &mut Atlas) {
         "manufacture",
         "contains point",
         "sphere segments",
-        "Exact point-in-solid test against a sphere.",
+        "Strict point-in-solid test against a tessellated sphere. Success requires the interior probe to be inside.",
     );
-    atlas.sweep(
-        "sphere",
-        &sizes,
-        |s, _| sphere(s as usize),
-        |mesh| solid::contains_point(mesh, &p3(0.1, 0.2, 0.3)),
-    );
+    atlas.sweep("sphere", &sizes, |s, _| sphere(s as usize), interior_probe);
 
     let resolution = powers_of_two(3, 6);
     atlas.operation(
         "implicit",
         "sdf sphere",
         "samples per axis",
-        "Sample an exact rational sphere field on an n^3 grid and mesh it with Surface Nets.",
+        "Sample the polynomial x² + y² + z² − 1 on an n³ grid and mesh its zero level with Surface Nets.",
     );
     atlas.sweep(
         "sphere field",
@@ -801,8 +863,8 @@ fn manufacturing(atlas: &mut Atlas) {
     atlas.operation(
         "implicit",
         "gyroid infill",
-        "samples per axis",
-        "Gyroid lattice solid inside a cube at growing sample resolution (lattice infill).",
+        "interior samples per axis",
+        "Sample a gyroid wall inside cube bounds with n interior samples per axis. Tetrahedral extraction uses a bordered (n + 2)³ grid.",
     );
     let bounds = solid::cube(r(4)).expect("valid cube");
     atlas.sweep(
@@ -814,8 +876,8 @@ fn manufacturing(atlas: &mut Atlas) {
     atlas.operation(
         "implicit",
         "metaballs",
-        "samples per axis",
-        "Inverse-square metaballs (iso 1, padding 1/2) sampled exactly on an n^3 grid: rings of two and four balls whose centres are on a 1/8 grid, and two balls whose centres are binary64 cosines (long dyadics). Eight balls took 1.2 s (1/8 grid) and 6.6 s (binary64) on a 3^3 grid and are left out.",
+        "interior samples per axis",
+        "Inverse-square metaballs (iso 1, padding 1/2) evaluated on a bordered (n + 2)³ grid and meshed with Surface Nets: rings of two and four balls whose centres are on a 1/8 grid, and two balls whose centres are binary64 cosines (long dyadics).",
     );
     for (kind, count, snapped) in [
         ("2 balls, 1/8-grid centres", 2usize, true),
@@ -869,6 +931,7 @@ fn manufacturing(atlas: &mut Atlas) {
     );
 }
 
+/// Measure serialization byte lengths and parsing of previously exported mesh and planar fixtures.
 fn interchange(atlas: &mut Atlas) {
     let sizes = segments();
     atlas.operation(
@@ -877,19 +940,20 @@ fn interchange(atlas: &mut Atlas) {
         "sphere segments",
         "Serialize a sphere (segments x segments/2) to each mesh format; shape nodes are output bytes.",
     );
-    type Export = fn(&TriangleMesh) -> Result<usize, csgrs::io::IoError>;
+    /// Return the complete encoded mesh, reusing the UTF-8 allocation for text formats.
+    type Export = fn(&TriangleMesh) -> Result<Vec<u8>, csgrs::io::IoError>;
     let exports: [(&str, Export); 7] = [
-        ("STL binary", |m| {
-            stl::to_stl_binary(m, "part").map(|b| b.len())
+        ("STL binary", |m| stl::to_stl_binary(m, "part")),
+        ("STL ASCII", |m| {
+            stl::to_stl_ascii(m, "part").map(String::into_bytes)
         }),
-        ("STL ASCII", |m| stl::to_stl_ascii(m, "part").map(|s| s.len())),
-        ("OBJ", |m| obj::to_obj(m, "part").map(|s| s.len())),
-        ("PLY", |m| ply::to_ply(m, "part").map(|s| s.len())),
+        ("OBJ", |m| obj::to_obj(m, "part").map(String::into_bytes)),
+        ("PLY", |m| ply::to_ply(m, "part").map(String::into_bytes)),
         ("AMF", |m| {
-            amf::to_amf(m, "part", "millimeter").map(|s| s.len())
+            amf::to_amf(m, "part", "millimeter").map(String::into_bytes)
         }),
-        ("glTF", |m| gltf::to_gltf(m, "part").map(|s| s.len())),
-        ("DXF", |m| dxf::to_dxf(m).map(|b| b.len())),
+        ("glTF", |m| gltf::to_gltf(m, "part").map(String::into_bytes)),
+        ("DXF", dxf::to_dxf),
     ];
     for (kind, export) in exports {
         atlas.sweep(
@@ -918,7 +982,7 @@ fn interchange(atlas: &mut Atlas) {
         "import",
         "mesh import",
         "sphere segments",
-        "Parse a sphere exported to each format back into an exact mesh (with vertex welding and validation).",
+        "Parse the encoded coordinates and faces of an exported sphere into a native mesh. Each format applies its own validation and coordinate precision.",
     );
     atlas.sweep(
         "STL binary",
@@ -939,25 +1003,26 @@ fn interchange(atlas: &mut Atlas) {
         |text| shaped_mesh(gltf::from_gltf(text.as_bytes()).map(|import| import.mesh)),
     );
 
-    let teeth = powers_of_two(3, 12);
-    let gear = |sides: f64| curve::regular_ngon(sides as usize, r(10)).expect("valid polygon");
+    let sides = powers_of_two(3, 12);
+    let polygon =
+        |sides: f64| curve::regular_ngon(sides as usize, r(10)).expect("valid polygon");
     atlas.operation(
         "export",
         "2D export",
         "polygon sides",
-        "Serialize a regular polygon (exact trigonometric vertices) to SVG and Gerber; shape nodes are output bytes. An 8-tooth involute gear took 162 ms to export and 3.3 s to re-import as SVG, so gears are left out.",
+        "Serialize a regular polygon (exact trigonometric vertices) to SVG and Gerber; shape nodes are output bytes.",
     );
     atlas.sweep(
         "SVG",
-        &teeth,
-        |t, _| gear(t),
-        |region| shaped_bytes(svg::export_svg(region, &[], &[]).map(|s| s.len())),
+        &sides,
+        |t, _| polygon(t),
+        |region| shaped_bytes(svg::export_svg(region, &[], &[])),
     );
     atlas.sweep(
         "Gerber",
-        &teeth,
-        |t, _| gear(t),
-        |region| shaped_bytes(gerber::export_gerber(region).map(|b| b.len())),
+        &sides,
+        |t, _| polygon(t),
+        |region| shaped_bytes(gerber::export_gerber(region)),
     );
     atlas.operation(
         "import",
@@ -967,18 +1032,19 @@ fn interchange(atlas: &mut Atlas) {
     );
     atlas.sweep(
         "SVG",
-        &teeth,
-        |t, _| svg::export_svg(&gear(t), &[], &[]).expect("SVG export"),
+        &sides,
+        |t, _| svg::export_svg(&polygon(t), &[], &[]).expect("SVG export"),
         |text| shaped_region(svg::import_svg(text).map(|(region, _, _)| region)),
     );
     atlas.sweep(
         "Gerber",
-        &teeth,
-        |t, _| gerber::export_gerber(&gear(t)).expect("Gerber export"),
+        &sides,
+        |t, _| gerber::export_gerber(&polygon(t)).expect("Gerber export"),
         |bytes| shaped_region(gerber::import_gerber(bytes).map(|(region, _, _)| region)),
     );
 }
 
+/// Build equal-radius sampled sphere operands with a diagonal translation in adapter units.
 fn adapter_union<A: ScalarAdapter>(
     segments: usize,
     radius: A::Scalar,
@@ -995,6 +1061,7 @@ where
     (a, b)
 }
 
+/// Time native mesh union through an adapter with preconstructed exact operands.
 fn adapter_union_sweep<A: ScalarAdapter>(
     atlas: &mut Atlas,
     kind: &str,
@@ -1011,6 +1078,19 @@ fn adapter_union_sweep<A: ScalarAdapter>(
     );
 }
 
+/// Keep converted vertex rows and oriented index triples alive during the resource observation.
+fn adapter_buffers<A: ScalarAdapter>(
+    mesh: &ScalarMesh<A>,
+) -> Shaped<AdapterResult<IndexedMeshBuffers<A::Scalar>>> {
+    Shaped::new(mesh.vertices_and_indices(), |result| {
+        result.as_ref().ok().map(|(_, triangles)| Shape {
+            nodes: triangles.len() as u64,
+            ..Shape::default()
+        })
+    })
+}
+
+/// Materialize both indexed buffers; retain conversion failures for nonrepresentable coordinates.
 fn adapter_buffers_sweep<A: ScalarAdapter>(atlas: &mut Atlas, kind: &str, radius: A::Scalar)
 where
     A::Scalar: Clone,
@@ -1022,13 +1102,11 @@ where
             ScalarMesh::<A>::sphere(radius.clone(), s as usize, s as usize / 2)
                 .expect("valid sphere")
         },
-        |mesh| {
-            mesh.vertices_and_indices()
-                .map(|(vertices, _)| vertices.len())
-        },
+        adapter_buffers,
     );
 }
 
+/// Compare exact native operations and terminal conversions for the four host scalar interfaces.
 fn adapters(atlas: &mut Atlas) {
     atlas.operation(
         "adapter",
@@ -1044,7 +1122,7 @@ fn adapters(atlas: &mut Atlas) {
         "adapter",
         "adapter buffers",
         "sphere segments",
-        "Convert an exact sphere (segments x segments/2, trigonometric coordinates) to each backend's scalar vertex and index buffers (i128 fails: the coordinates are not integral).",
+        "Convert an exact sphere (segments x segments/2, trigonometric coordinates) to owned vertex and triangle-index buffers. Shape nodes count index triples. Float adapters project coordinates; i128 refuses coordinates without a represented integer value.",
     );
     adapter_buffers_sweep::<RawReal>(atlas, "raw Real", r(1));
     adapter_buffers_sweep::<F64>(atlas, "f64", 1.0);
@@ -1052,23 +1130,32 @@ fn adapters(atlas: &mut Atlas) {
     adapter_buffers_sweep::<I128>(atlas, "i128", 4);
 }
 
+/// Copy the sphere's coordinate and index buffers for an independent slice-cache input.
+fn fresh_sphere(segments: usize) -> TriangleMesh {
+    let mesh = sphere(segments);
+    TriangleMesh::from_construction(
+        mesh.positions.to_vec(),
+        mesh.triangles.to_vec(),
+        mesh.construction_evidence(),
+    )
+}
+
+/// Compare grammar caching policies and slice fresh buffer identities under the default limits.
 fn caches(atlas: &mut Atlas) {
     atlas.operation(
         "cache",
         "sphere primitive cache",
         "sphere segments",
-        "The same sphere primitive with grammar caching disabled (real work) and with the default policy (repeat calls are cache hits; residue shows retained entries).",
+        "The same sphere primitive with grammar caching disabled (real work) and with the default policy (repeat calls can reuse the primitive; residue counts net surviving heap bytes).",
     );
-    atlas.sweep(
-        "cache disabled",
-        &segments(),
-        |s, _| s as usize,
-        |&s| {
-            cache::with_policy(CachePolicy::DISABLED, || {
-                shaped_mesh(solid::sphere(r(1), s, s / 2))
-            })
-        },
-    );
+    cache::with_policy(CachePolicy::DISABLED, || {
+        atlas.sweep(
+            "cache disabled",
+            &segments(),
+            |s, _| s as usize,
+            |&s| shaped_mesh(solid::sphere(r(1), s, s / 2)),
+        );
+    });
     atlas.sweep(
         "default cache",
         &segments(),
@@ -1079,19 +1166,17 @@ fn caches(atlas: &mut Atlas) {
         "cache",
         "slice cache retention",
         "sphere segments",
-        "Slice a fresh sphere under the default policy: every call misses (new storage identity) but retains an entry; residue is the retained slice.",
+        "Slice a fresh sphere under the default policy: new mesh buffers cause cache misses; up to eight slice entries are retained and residue reports net surviving heap bytes.",
     );
     atlas.sweep(
         "default cache",
         &segments(),
-        |s, _| {
-            let mesh = sphere(s as usize);
-            TriangleMesh::new(mesh.positions.to_vec(), mesh.triangles.to_vec())
-        },
-        |mesh| shaped_region(solid::slice_z(mesh, ratio(1, 7)).map(|(region, _, _)| region)),
+        |s, _| fresh_sphere(s as usize),
+        |mesh| shaped_region(sphere_section(mesh, ratio(1, 7))),
     );
 }
 
+/// Register ordinary sweeps inside a disabled grammar-cache scope, restore defaults and write the report.
 fn main() {
     let mut atlas = Atlas::from_args("csgrs");
     cache::with_policy(CachePolicy::DISABLED, || {
@@ -1106,4 +1191,136 @@ fn main() {
     // across calls (a per-call scope would evict entries on leaving it).
     caches(&mut atlas);
     atlas.finish();
+}
+
+/// Acceptance witnesses for the CAD geometry and magnitudes reported by this example.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// Every point on the production grid sweep contains its advertised number of pins.
+    #[test]
+    fn grid_dimensions_match_every_instance_count() {
+        for magnitude in powers_of_two(0, 10) {
+            let count = magnitude as usize;
+            let (rows, columns) = pattern_dimensions(count);
+            assert_eq!(rows * columns, count);
+        }
+    }
+
+    /// A fresh slice-cache key must retain the sampled sphere's construction evidence.
+    #[test]
+    fn fresh_slice_source_keeps_geometry_and_evidence() {
+        let original = sphere(8);
+        let copy = fresh_sphere(8);
+        assert_eq!(copy, original);
+        assert!(!Arc::ptr_eq(&copy.positions, &original.positions));
+        assert!(!Arc::ptr_eq(&copy.triangles, &original.triangles));
+        assert_eq!(copy.construction_evidence(), original.construction_evidence());
+    }
+    /// Eight disjoint 16-sided cylinders contribute exactly eight copies of every triangle.
+    #[test]
+    fn eight_instance_grid_materializes_its_reported_triangle_count() {
+        let pin = solid::cylinder(ratio(1, 2), r(2), 16).unwrap();
+        let (rows, columns) = pattern_dimensions(8);
+        let mesh = solid::distribute_grid(&pin, rows, columns, r(2), r(2)).unwrap();
+        assert_eq!(pin.triangles.len(), 64);
+        assert_eq!(mesh_shape(&mesh).unwrap().nodes, 512);
+        assert_eq!(mesh.construction_evidence(), pin.construction_evidence());
+    }
+
+    /// The interior query and the single filled section both reject successful but wrong geometry.
+    #[test]
+    fn sphere_queries_check_their_geometric_answers() {
+        let body = sphere(4);
+        interior_probe(&body).unwrap();
+        assert!(interior_probe(&body.translated(5, 0, 0).unwrap()).is_err());
+        let equator = sphere_section(&body, r(0)).unwrap();
+        assert_eq!(equator.filled_area().unwrap(), Some(r(2)));
+        assert!(sphere_section(&body, r(2)).is_err());
+    }
+
+    /// A strict-series result must reject a qualified receipt even when geometry is available.
+    #[test]
+    fn strict_series_requires_certified_local_decisions() {
+        for (certainty, accepted) in [
+            (GeometryCertainty::Certified, true),
+            (GeometryCertainty::Approximate512Consumed, false),
+        ] {
+            assert_eq!(
+                certified_value(Ok::<_, ()>(GeometryOutcome {
+                    value: 7,
+                    certainty
+                }))
+                .is_ok(),
+                accepted
+            );
+        }
+        assert!(
+            certified_value::<(), _>(Err("undecided"))
+                .unwrap_err()
+                .contains("undecided")
+        );
+    }
+
+    /// Walk the actual Boolean tree to check chain and balanced depths, including an unpaired tool.
+    #[test]
+    fn drill_depth_matches_the_built_expression() {
+        use csgrs::SolidExprChild::{Left, Right};
+        for count in [0, 1, 2, 3, 5, 8] {
+            for balanced in [false, true] {
+                let (plate, tools) = drilled_plate(count, false);
+                let (expr, depth) = drilled_expression(plate, tools, balanced);
+                let mut paths = vec![Vec::new()];
+                let mut observed = 0;
+                while let Some(path) = paths.pop() {
+                    if expr.node_at(&path).is_some() {
+                        observed = observed.max(1 + path.len() as u64);
+                        for child in [Left, Right] {
+                            let mut next = path.clone();
+                            next.push(child);
+                            paths.push(next);
+                        }
+                    }
+                }
+                assert_eq!(depth, observed);
+            }
+        }
+    }
+    /// The resource callback owns the actual STL through measurement, including its header and faces.
+    #[test]
+    fn export_shape_preserves_the_serialized_result() {
+        use perf_atlas::Outcome;
+        let mesh = sphere(4);
+        let export = shaped_bytes(stl::to_stl_binary(&mesh, "part"));
+        let bytes = export.value.as_ref().unwrap();
+        let n = mesh.triangles.len();
+        assert_eq!(bytes.len(), 84 + 50 * n);
+        assert_eq!(export.shape().unwrap().nodes, bytes.len() as u64);
+        assert_eq!(stl::from_stl(bytes).unwrap().triangles.len(), n);
+        let failed = shaped_bytes(Err::<Vec<u8>, _>("write failed"));
+        assert!(!failed.succeeded());
+        assert_eq!(failed.shape(), None);
+    }
+    /// Resource output retains both buffer contents; refused integer projection has no output shape.
+    #[test]
+    fn adapter_shape_preserves_vertices_and_oriented_indices() {
+        use perf_atlas::Outcome;
+        let source = sphere(8);
+        let observed = adapter_buffers(&ScalarMesh::<RawReal>::from_native(source.clone()));
+        assert_eq!(observed.shape().unwrap().nodes, 48);
+        let (vertices, triangles) = observed.value.unwrap();
+        assert_eq!(vertices.len(), 26);
+        assert_eq!(triangles.len(), 48);
+        for (xyz, point) in vertices.iter().zip(source.positions.iter()) {
+            assert_eq!([&xyz[0], &xyz[1], &xyz[2]], [&point.x, &point.y, &point.z]);
+        }
+        for (indices, face) in triangles.iter().zip(source.triangles.iter()) {
+            assert_eq!(indices.map(|i| i as usize), face.indices());
+        }
+        let refused = adapter_buffers(&ScalarMesh::<I128>::from_native(source));
+        assert!(!refused.succeeded());
+        assert_eq!(refused.shape(), None);
+    }
 }

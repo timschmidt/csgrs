@@ -28,9 +28,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "d00f5ec6185b8d463e01916314b41e1362fe327cb1ae38b12f25fcb590a73bb7",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "a75fa3d83c3593088e499369d4c55e7ad256c7911a0597437fdb90299225b6ca",
-      "generated_scope": "Root workspace admission, separate workspaces, feature and profile declarations, explicit targets and release documentation selection reviewed. Verified the Bevy export in the rendered release module index. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
+      "review_base_revision": "6e6530f4f",
+      "reviewed_sha256": "cd55c69a38d04e19a7f13a7fad014dd06f95e78698ed37f37e3e447940acf3e2",
+      "generated_scope": "Root workspace admission, separate workspaces, feature and profile declarations, explicit targets and release documentation selection reviewed. Verified the Bevy export in the rendered release module index. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Confirmed Cargo registers the root atlas as a tested example with its twelve required features."
     },
     {
       "path": "INTERVAL_REFACTOR_PROGRESS.md",
@@ -928,8 +928,11 @@
     {
       "path": "examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "a080114d9227844b7981070f82516c3fca91a3d92c3ad96158f963547bebdbbc"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "a080114d9227844b7981070f82516c3fca91a3d92c3ad96158f963547bebdbbc",
+      "review_base_revision": "6e6530f4f",
+      "reviewed_sha256": "dac5e0b44f97c5e8de667ccd6b4a5e6e9d8f2122b11d622fa095a11051bbcd12",
+      "generated_scope": "Reviewed all CAD fixture generators, registration, shape and status callbacks, policy scopes and the new regressions. Checked private example Rustdoc, executable test registrations, resource reports, source sampling evidence, planar section completeness, mesh cardinality and ownership of serialized bytes and indexed buffers."
     },
     {
       "path": "scripts/perf-atlas/README.md",
