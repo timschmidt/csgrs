@@ -17,7 +17,9 @@ use crate::{
 /// for a deliberately static coordinate model.
 #[derive(Clone, Debug)]
 pub struct ReferenceFrame {
+    /// Verbatim nonblank realization identifier used for frame matching.
     name: Arc<str>,
+    /// Optional TT Julian year compared under the consuming context policy.
     epoch: Option<Real>,
 }
 
@@ -45,6 +47,8 @@ impl ReferenceFrame {
         self.epoch.as_ref()
     }
 
+    /// Require identical names and matching epoch presence. Two supplied epochs must compare
+    /// equal under the context policy.
     pub(crate) fn compatible(
         &self,
         other: &Self,
@@ -74,10 +78,15 @@ impl ReferenceFrame {
 /// reference surface, not a datum realization or a physical accuracy claim.
 #[derive(Clone, Debug)]
 pub struct Ellipsoid {
+    /// Semi-axis of the equatorial circle, in metres.
     equatorial: Length,
+    /// Semi-axis along the rotation axis, in metres.
     polar: Length,
+    /// Squared equatorial radius reused in forward normal coordinates.
     equatorial_squared: Real,
+    /// Squared polar radius reused in the forward axial coordinate.
     polar_squared: Real,
+    /// Retained positivity decisions for both input radii.
     receipt: Receipt,
 }
 
@@ -120,6 +129,8 @@ impl Ellipsoid {
     pub fn grs80(context: &mut Context) -> Result<Self> {
         Self::earth_definition("298.257222101", context)
     }
+    /// Derive the polar radius from the exact decimal inverse flattening and the 6,378,137 m
+    /// equatorial radius.
     fn earth_definition(inverse_flattening: &str, context: &mut Context) -> Result<Self> {
         context.checkpoint()?;
         let a = Real::from(6_378_137);
@@ -140,6 +151,8 @@ impl Ellipsoid {
         &self.receipt
     }
 
+    /// Compare the equatorial and polar radii in order, recording their orderings under the
+    /// context policy.
     pub(crate) fn compatible(
         &self,
         other: &Self,
@@ -167,12 +180,19 @@ impl Ellipsoid {
 /// Geodetic latitude, longitude and ellipsoidal height on a named reference.
 #[derive(Clone, Debug)]
 pub struct GeodeticPosition {
+    /// Angle of the surface normal above the equatorial plane and its domain evidence.
     pub(crate) latitude: Latitude,
+    /// Azimuthal coordinate including its wrapping and any inverse chart relation.
     pub(crate) longitude: Longitude,
+    /// Signed displacement along the surface normal, in metres.
     pub(crate) height: Length,
+    /// Shared spheroid defining the foot of the surface normal.
     pub(crate) ellipsoid: Arc<Ellipsoid>,
+    /// Realization and coordinate epoch of the terrestrial axes.
     pub(crate) reference: ReferenceFrame,
+    /// Transformation or ingress evidence including inherited numerical and input qualification.
     pub(crate) receipt: Receipt,
+    /// Construction recipe used to replay the selected inverse where applicable.
     pub(crate) source: GeodeticSource,
 }
 
@@ -235,7 +255,8 @@ impl GeodeticPosition {
     /// With `d = hypot(a cos(phi), b sin(phi))`, the surface meridian point is
     /// `(a² cos(phi)/d, b² sin(phi)/d)`. Height adds the unit surface normal.
     /// This form supports oblate/prolate/spherical models and uses the native
-    /// stable hypot primitive. No inverse-uniqueness claim is made.
+    /// stable hypot primitive. A closest-point inverse with nonapproximate
+    /// evidence can replay its original Cartesian coordinates directly.
     pub fn to_ecef(&self, context: &mut Context) -> Result<EcefPosition> {
         context.checkpoint()?;
         let coordinates = if let GeodeticSource::EcefClosest { position, .. } = &self.source
@@ -262,6 +283,8 @@ impl GeodeticPosition {
         })
     }
 
+    /// Resolve the ellipsoid surface normal and signed normal height into ECEF coordinates
+    /// using the stored squared radii.
     fn evaluate_forward(&self, context: &mut Context) -> Result<Point3> {
         let phi = self.latitude.angle().as_radians();
         let lambda = self.longitude.angle().as_radians();
@@ -289,9 +312,16 @@ pub enum GeodeticSource {
     /// Explicit geodetic ingress, qualified by its input receipt.
     Input,
     /// Inverse of retained spherical/pseudo-Mercator coordinates and parameters.
-    SphericalMercator(Arc<crate::ProjectedPosition<crate::SphericalMercator>>),
+    SphericalMercator(
+        /// Immutable spherical or pseudo-Mercator point and prepared definition used by the
+        /// inverse.
+        Arc<crate::ProjectedPosition<crate::SphericalMercator>>,
+    ),
     /// Inverse of retained ellipsoidal Mercator coordinates and parameters.
-    EllipsoidalMercator(Arc<crate::ProjectedPosition<crate::EllipsoidalMercator>>),
+    EllipsoidalMercator(
+        /// Immutable ellipsoidal Mercator point and surface used by the inverse.
+        Arc<crate::ProjectedPosition<crate::EllipsoidalMercator>>,
+    ),
     /// Inverse of spherical transverse coordinates, with any selected pole meridian.
     SphericalTransverseMercator {
         /// Retained projected source and prepared chart.
@@ -314,17 +344,27 @@ pub enum EcefSource {
     /// Explicit Cartesian input, qualified by the receipt's input record.
     Input,
     /// Original geodetic source, including its exact surface and pole meridian.
-    Geodetic(Arc<GeodeticPosition>),
+    Geodetic(
+        /// Normal coordinates used by the forward map, with height, surface and receipt.
+        Arc<GeodeticPosition>,
+    ),
     /// Original anchored local source and its prepared frame.
-    Local(Arc<crate::LocalPosition>),
+    Local(
+        /// Anchor-bound position used by the local-to-ECEF transform.
+        Arc<crate::LocalPosition>,
+    ),
 }
 
 /// Geocentric Cartesian position in metres, with reference identity and evidence.
 #[derive(Clone, Debug)]
 pub struct EcefPosition {
+    /// Earth-centred Cartesian point in metres in the stated terrestrial axes.
     pub(crate) coordinates: Point3,
+    /// Realization and optional coordinate epoch of the point.
     pub(crate) reference: ReferenceFrame,
+    /// Evidence for input or conversion to these coordinates.
     pub(crate) receipt: Receipt,
+    /// Ingress or retained geometric source from which the coordinates were derived.
     pub(crate) source: EcefSource,
 }
 
@@ -365,9 +405,13 @@ impl EcefPosition {
 /// ECEF free displacement vector in metres; origin translation does not apply.
 #[derive(Clone, Debug)]
 pub struct EcefVector {
+    /// Free Cartesian displacement in metres along the terrestrial axes.
     pub(crate) coordinates: Vector3,
+    /// Realization and optional coordinate epoch of the vector basis.
     pub(crate) reference: ReferenceFrame,
+    /// Ingress or rotation evidence for the vector components.
     pub(crate) receipt: Receipt,
+    /// Local displacement retained after inverse rotation. Direct ECEF ingress leaves this empty.
     pub(crate) source: Option<Arc<crate::LocalVector>>,
 }
 

@@ -20,7 +20,10 @@ pub enum PoleMeridian {
     /// Return an ambiguity instead of choosing a local meridian.
     Reject,
     /// Retain this longitude as the selected meridian for local axes.
-    Use(Longitude),
+    Use(
+        /// Chosen pole meridian, including any qualification inherited from a transverse inverse.
+        Longitude,
+    ),
 }
 
 /// Applies the selected closest-point inverse atomically to a batch.
@@ -149,7 +152,10 @@ impl EcefPosition {
     }
 }
 
-// rho and abs(z) are positive; a != b. Axis limits were handled by the caller.
+/// Recover normal latitude in radians and signed height in metres away from the axes
+/// of a nonspherical spheroid. The radial distance and absolute axial coordinate are
+/// positive. The ordering of the radii selects the oblate or prolate formula.
+/// Record the cubic and cancellation-avoidance branch comparisons in the caller’s evidence.
 fn general_inverse(
     rho: &Real,
     z: &Real,

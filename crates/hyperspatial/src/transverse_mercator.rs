@@ -31,6 +31,7 @@ pub struct TransverseMercatorParameters {
     pub false_northing: Length,
     /// Required longitude convention.
     pub longitude_policy: TransverseLongitudePolicy,
+    /// Receipt of the UTM selection when the parameters came from a zone and hemisphere.
     pub(crate) provenance: Option<Receipt>,
 }
 
@@ -53,12 +54,18 @@ impl TransverseMercatorParameters {
     }
 }
 
+/// Validated spherical chart shared by projected positions and cloned handles.
 #[derive(Debug)]
 struct Definition {
+    /// Validated spherical surface supplying the projection radius.
     sphere: Arc<Ellipsoid>,
+    /// Required terrestrial frame and optional epoch.
     reference: ReferenceFrame,
+    /// Stored central meridian, latitude of origin, offsets, scale and longitude policy.
     parameters: TransverseMercatorParameters,
+    /// Radius in metres multiplied by the positive dimensionless scale.
     scale_radius: Real,
+    /// Preparation evidence including any inherited meridian or UTM selection.
     receipt: Receipt,
 }
 
@@ -69,7 +76,10 @@ struct Definition {
 /// explicit. Heights and reference identity pass through unchanged. This is
 /// the spherical component, not an ellipsoidal TM or UTM implementation.
 #[derive(Clone, Debug)]
-pub struct SphericalTransverseMercator(Arc<Definition>);
+pub struct SphericalTransverseMercator(
+    /// Prepared chart shared by identity across input, forward and inverse operations.
+    Arc<Definition>,
+);
 
 impl SphericalTransverseMercator {
     /// Prepares a positive spherical radius and scale with explicit chart policy.
@@ -132,6 +142,8 @@ impl SphericalTransverseMercator {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
+    /// Resolve longitude relative to the central meridian. Enforce wrapping and the closed
+    /// chart unless the retained inverse proves its range.
     fn delta(
         &self,
         longitude: &Longitude,
@@ -214,6 +226,8 @@ impl SphericalTransverseMercator {
         })
     }
 
+    /// Remove physical offsets and scale, then restore the latitude of origin to obtain
+    /// dimensionless eta and xi.
     fn normalized(&self, coordinates: &Point3) -> Result<(Real, Real)> {
         Ok((
             ((&coordinates.x - self.parameters().false_easting.as_metres())
@@ -224,6 +238,9 @@ impl SphericalTransverseMercator {
         ))
     }
 
+    /// Check the physical northing against both strip endpoints. Return the normalized
+    /// coordinate and an edge flag, substituting an exact endpoint only after a
+    /// nonapproximate equality.
     fn northing_domain(
         &self,
         northing: &Real,
@@ -333,10 +350,14 @@ impl SphericalTransverseMercator {
         } else {
             None
         };
+        /// Construction selected before the inverse receipt is available.
         enum LatitudeRecipe {
-            Pole(Angle),
-            Retained(Latitude),
-            Tangent(Real),
+            /// Signed pole angle determined from the chart northing.
+            Pole(#[doc = "Latitude of the selected geographic pole."] Angle),
+            /// Latitude supplied by a forward projection with nonapproximate evidence.
+            Retained(#[doc = "Original latitude with its domain and inverse relations."] Latitude),
+            /// Principal latitude determined by the finite tangent from chart inversion.
+            Tangent(#[doc = "Tangent of the selected open-domain latitude."] Real),
         }
         let (recipe, delta) = if at_pole {
             let sign = context.compare(
@@ -426,10 +447,14 @@ impl SphericalTransverseMercator {
     }
 }
 
+/// Construct the exact positive bound shared by latitude, relative longitude and normalized
+/// northing.
 fn half_pi() -> Result<Real> {
     Ok((Real::pi() / Real::from(2))?)
 }
 
+/// Compare the absolute angle to half pi. Return interior or endpoint ordering and reject a
+/// value outside the closed chart.
 fn closed_chart(
     claim: &'static str,
     angle: &Real,
@@ -444,6 +469,8 @@ fn closed_chart(
     }
 }
 
+/// Compute dimensionless transverse easting and northing for a nonpolar source in the closed
+/// chart. The vanishing hypotenuse identifies a singular equatorial edge.
 fn chart_forward(
     phi: &Real,
     delta: &Real,
@@ -472,6 +499,9 @@ fn chart_forward(
     Ok((eta, xi))
 }
 
+/// Recover tangent latitude and relative longitude from normalized eta and xi away from
+/// geographic poles. Large eastings use negative exponentials. The two evaluation domains
+/// overlap around unit magnitude.
 fn chart_inverse(
     eta: &Real,
     xi: &Real,

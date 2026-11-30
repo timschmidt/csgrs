@@ -32955,6 +32955,54 @@ workspace formatting passed. The broader unoptimized package run was stopped
 during the unrelated complex Jacobi corpus under the session waiver. Nineteen
 files from the main integration still await whole-file review.
 
+## Hyperspatial library Rustdoc and spherical inverse replay (29 November 2026)
+
+Completed the library source review in `crates/hyperspatial/src/lib.rs`,
+`crates/hyperspatial/src/geodesy.rs`, `crates/hyperspatial/src/inverse.rs`,
+`crates/hyperspatial/src/utm.rs`, `crates/hyperspatial/src/mercator.rs`,
+`crates/hyperspatial/src/mercator_common.rs`,
+`crates/hyperspatial/src/ellipsoidal_mercator.rs` and
+`crates/hyperspatial/src/transverse_mercator.rs`. Together with the five
+preceding module records, these cover all thirteen library source files.
+The docs describe both closest-point cubic branches, axis and meridian
+selection, false origins, the spherical and spheroidal latitude laws,
+chart range and joint coordinate proof reuse, and the half-open UTM
+boundaries. The expanded transverse inverse includes the function-local
+latitude construction enum, its three variants and their payloads. The
+library now enables Clippy’s private-item documentation lint in the
+existing warnings-denied package check.
+
+On `d5305b844`, the strict comparison after spherical reprojection at a
+changed scale and false northing could not prove the exact result 3,079.
+The spherical inverse now retains its isometric latitude with unit axis
+ratio. The regression in `crates/hyperspatial/tests/mercator.rs` checks
+independently bounded angle values and exact replay, including both signs
+at 10^320. A second witness checks that a pseudo-Mercator inverse on an
+oblate surface still uses the spherical equation, while a subsequent
+ellipsoidal projection applies its own eccentricity correction. The
+qualification and costs are recorded in
+`crates/hyperspatial/docs/admission/e2-mercator.md` and
+`docs/research/feature-tradeoffs.md`.
+
+Native x86-64 and wasm32-unknown-unknown private HTML and private/hidden
+JSON built with warnings denied, each with default and all features.
+All four library inventories have attached documentation for 395/395
+declarations and 18/18 authored trait implementation members. The 88
+additional emitted methods without attached prose are 40 derived Debug
+formatters, 35 Clone methods, ten PartialEq comparisons and three compiler
+Eq marker checks. Inspected private rendered entries for the shared
+Mercator forward path, transverse inverse, retained transverse coordinates
+and closest-point formula.
+
+Both native feature configurations passed 72 focused tests and all eight
+README doctests. Eight independent README source consumers also ran,
+all 484 scale/latitude representation pairs passed the projection workflow,
+and the all-target all-feature Clippy check passed. Matched release cost and
+the higher single-point heap and stack readings are in the feature tradeoff
+ledger. The WASM checks built the library and documentation. These results
+cover the library, with separate records for the atlas and selected tests.
+Other test, benchmark, fuzz and support files still require review.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

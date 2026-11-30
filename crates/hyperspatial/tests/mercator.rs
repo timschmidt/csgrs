@@ -1,3 +1,6 @@
+//! Spherical and pseudo-Mercator domain, exact replay and reference-frame contracts.
+
+/// Shared represented coordinates, policies and certified comparisons.
 mod common;
 use common::*;
 use hyperlattice::Point3;
@@ -5,8 +8,10 @@ use hyperspatial::*;
 use std::{cmp::Ordering, sync::Arc};
 
 #[path = "../../hyperreal/tests/support/representations.rs"]
+/// Scalar-owner fixtures that exercise distinct exact and computable representations.
 mod scalar_cases;
 
+/// Require a strict proof that the absolute difference is below 10^-30.
 fn close(actual: &Real, expected: &Real) {
     assert_eq!(
         hyperlimit::compare_reals(
@@ -19,6 +24,7 @@ fn close(actual: &Real, expected: &Real) {
     );
 }
 
+/// Prepare a unit-radius Greenwich chart with the requested seam policy.
 fn sphere_projection(policy: LongitudePolicy, ctx: &mut Context) -> SphericalMercator {
     let surface = Arc::new(Ellipsoid::sphere(Length::metres(Real::one()), ctx).unwrap());
     SphericalMercator::new(
@@ -30,6 +36,8 @@ fn sphere_projection(policy: LongitudePolicy, ctx: &mut Context) -> SphericalMer
     .unwrap()
 }
 
+/// Reimport the coordinates into the same chart to exercise inversion without a retained
+/// forward source.
 fn fresh_projection(
     point: &ProjectedPosition<SphericalMercator>,
     ctx: &mut Context,
@@ -40,6 +48,8 @@ fn fresh_projection(
         .unwrap()
 }
 
+/// Rebuild a geodetic position from its coordinate objects, preserving latitude evidence
+/// while replacing the top-level source recipe.
 fn fresh_geodetic(point: &GeodeticPosition, ctx: &mut Context) -> GeodeticPosition {
     GeodeticPosition::new(
         point.latitude().clone(),
@@ -53,6 +63,7 @@ fn fresh_geodetic(point: &GeodeticPosition, ctx: &mut Context) -> GeodeticPositi
     .unwrap()
 }
 
+/// Project the equator and consume the inverse as both Cartesian and local geometry.
 #[test]
 fn web_mercator_equator_preserves_exact_height_and_source() {
     let mut ctx = context();
@@ -89,6 +100,8 @@ fn web_mercator_equator_preserves_exact_height_and_source() {
     );
 }
 
+/// Use sinh(ln(2)) = 3/4 to check fresh inverse latitude, shifted longitude and Earth-centred
+/// coordinates.
 #[test]
 fn independent_logarithmic_inverse_and_false_origin_match_analytic_coordinates() {
     let mut ctx = context();
@@ -136,6 +149,8 @@ fn independent_logarithmic_inverse_and_false_origin_match_analytic_coordinates()
     assert_ne!(projection.receipt().certainty(), Certainty::Approximate);
 }
 
+/// Check a published projected location and invert the finite Web tile boundary without
+/// latitude clipping.
 #[test]
 fn proj_published_web_example_and_tile_boundary_are_independent_checks() {
     let mut ctx = context();
@@ -189,6 +204,8 @@ fn proj_published_web_example_and_tile_boundary_are_independent_checks() {
     );
 }
 
+/// Exercise both endpoints of the relative longitude strip, multiple turns and a shifted
+/// central meridian.
 #[test]
 fn seam_policies_and_exact_offsets_keep_their_distinct_meanings() {
     let mut ctx = context();
@@ -279,6 +296,8 @@ fn seam_policies_and_exact_offsets_keep_their_distinct_meanings() {
     );
 }
 
+/// Check pole singularities, invalid scale and the distinct failures for chart,
+/// terrestrial-frame and surface mismatch.
 #[test]
 fn poles_scale_and_reference_mismatches_fail_without_fabricating_coordinates() {
     let mut ctx = context();
@@ -356,6 +375,8 @@ fn poles_scale_and_reference_mismatches_fail_without_fabricating_coordinates() {
     }
 }
 
+/// Exercise fresh inverse evaluation across scalar construction families and unrolled turns
+/// beyond binary64 range.
 #[test]
 fn scalar_families_and_large_unrolled_longitude_use_native_values() {
     let mut ctx = context();
@@ -418,6 +439,7 @@ fn scalar_families_and_large_unrolled_longitude_use_native_values() {
     }
 }
 
+/// Follow a qualified epoch comparison through inverse projection and an anchored frame.
 #[test]
 fn inherited_approximate_epoch_and_input_qualification_survive_inverse_and_local_use() {
     let mut strict = context();
@@ -474,6 +496,8 @@ fn inherited_approximate_epoch_and_input_qualification_survive_inverse_and_local
     }
 }
 
+/// Check atomic batch failure, shared budgets, cancellation and increasing evidence depth on
+/// replay.
 #[test]
 fn batches_budgets_cancellation_and_repeated_composition_preserve_the_contract() {
     let mut ctx = context();
@@ -572,4 +596,83 @@ fn batches_budgets_cancellation_and_repeated_composition_preserve_the_contract()
         assert_ne!(current.receipt().certainty(), Certainty::Approximate);
     }
     assert!(current.receipt().depth() > projected[0].receipt().depth());
+}
+
+/// A finite isometric latitude stays strictly inside the poles. A fresh
+/// geodetic carrier must preserve its defining relation across chart changes.
+#[test]
+fn spherical_inverse_retains_open_latitude_and_scaled_northing() {
+    let mut ctx = context();
+    let projection = sphere_projection(LongitudePolicy::Unrolled, &mut ctx);
+    let mut parameters = MercatorParameters::greenwich(LongitudePolicy::Unrolled);
+    parameters.scale = 3.into();
+    parameters.false_northing = Length::metres(7.into());
+    let shifted = SphericalMercator::new(
+        projection.ellipsoid().clone(),
+        reference(),
+        parameters,
+        &mut ctx,
+    )
+    .unwrap();
+    let half_pi = (Real::pi() / Real::from(2)).unwrap();
+    let south_pole = -&half_pi;
+    for (psi, pole) in [
+        (r("1024"), &half_pi),
+        (r("-1024"), &south_pole),
+        (r("1e320"), &half_pi),
+        (r("-1e320"), &south_pole),
+    ] {
+        let point = projection
+            .position(
+                Point3::new(0.into(), psi.clone(), (-5).into()),
+                input(),
+                &mut ctx,
+            )
+            .unwrap();
+        let inverse = projection.unproject(&point, &mut ctx).unwrap();
+        // The gap to the signed pole is 2 atan(exp(-|psi|)), below 1e-30 for these fixtures.
+        close(inverse.latitude().angle().as_radians(), pole);
+        let rebuilt = fresh_geodetic(&inverse, &mut ctx);
+        let projected = shifted.project(&rebuilt, &mut ctx).unwrap();
+        equal(
+            &projected.coordinates().y,
+            &(Real::from(7) + Real::from(3) * &psi),
+        );
+        equal(&projected.coordinates().z, &Real::from(-5));
+        assert_ne!(projected.receipt().certainty(), Certainty::Approximate);
+    }
+}
+
+/// The pseudo-Mercator inverse uses the spherical equation even on an oblate
+/// input. Ellipsoidal forward projection must still apply its own correction.
+#[test]
+fn pseudo_mercator_replay_respects_the_latitude_law() {
+    let mut ctx = context();
+    let surface = Arc::new(
+        Ellipsoid::from_axes(Length::metres(5.into()), Length::metres(3.into()), &mut ctx).unwrap(),
+    );
+    let parameters = MercatorParameters::greenwich(LongitudePolicy::Unrolled);
+    let spherical =
+        SphericalMercator::new(surface.clone(), reference(), parameters.clone(), &mut ctx).unwrap();
+    let ellipsoidal = EllipsoidalMercator::new(surface, reference(), parameters, &mut ctx).unwrap();
+    let psi = Real::from(2).ln().unwrap();
+    let y = Real::from(5) * &psi;
+    let point = spherical
+        .position(
+            Point3::new(0.into(), y.clone(), 11.into()),
+            input(),
+            &mut ctx,
+        )
+        .unwrap();
+    let inverse = spherical.unproject(&point, &mut ctx).unwrap();
+    let fresh = fresh_geodetic(&inverse, &mut ctx);
+    equal(
+        &spherical.project(&fresh, &mut ctx).unwrap().coordinates().y,
+        &y,
+    );
+    // At sinh(psi)=3/4, sin(phi)=3/5 and e=4/5.
+    let expected = y - Real::from(4) * r("0.48").atanh().unwrap();
+    let projected = ellipsoidal.project(&fresh, &mut ctx).unwrap();
+    close(&projected.coordinates().y, &expected);
+    equal(&projected.coordinates().z, &Real::from(11));
 }

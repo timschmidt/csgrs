@@ -58,7 +58,10 @@ use crate::mercator_common::{self, Definition, Mercator};
 /// are excluded; there is no Web tile clipping. Heights and reference identity
 /// pass through unchanged. Clones share an immutable prepared identity.
 #[derive(Clone, Debug)]
-pub struct SphericalMercator(Arc<Definition>);
+pub struct SphericalMercator(
+    /// Shared pseudo-Mercator or spherical definition identifying its projected coordinates.
+    Arc<Definition>,
+);
 
 impl SphericalMercator {
     /// Prepares `x = E0 + ak delta_lon`, `y = N0 + ak asinh(tan(latitude))`.
@@ -166,25 +169,32 @@ impl SphericalMercator {
 }
 
 impl Mercator for SphericalMercator {
+    /// Receipt label for the spherical forward map.
     const FORWARD: &'static str = "spherical Mercator forward";
+    /// Receipt label for the spherical inverse map.
     const INVERSE: &'static str = "spherical Mercator inverse";
+    /// Borrow the chart definition shared by clones and retained projected sources.
     fn definition(&self) -> &Arc<Definition> {
         &self.0
     }
+    /// Reuse the defining northing for unit axis ratio, or evaluate asinh(tan(phi)).
     fn isometric(&self, latitude: &Latitude) -> Result<Real> {
         if let Some(psi) = latitude.isometric_for(&Real::one()) {
             return Ok(psi.clone());
         }
         Ok(latitude.angle().as_radians().clone().tan()?.asinh()?)
     }
+    /// Invert normalized northing with unit axis ratio and retain its defining relation and
+    /// open-domain evidence.
     fn inverse_latitude(
         &self,
         psi: Real,
         parent: Receipt,
         context: &mut Context,
     ) -> Result<Latitude> {
-        Latitude::derived(Angle::radians(psi.sinh()?.atan()?), parent, context)
+        Latitude::inverse_isometric(psi, Real::one(), parent, context)
     }
+    /// Extract the projected source for a spherical inverse, when present.
     fn original(source: &GeodeticPosition) -> Option<&ProjectedPosition<Self>> {
         if let GeodeticSource::SphericalMercator(original) = source.source() {
             Some(original)
@@ -192,6 +202,7 @@ impl Mercator for SphericalMercator {
             None
         }
     }
+    /// Keep the projected coordinates and chart as the source of the geodetic result.
     fn retain(source: Arc<ProjectedPosition<Self>>) -> GeodeticSource {
         GeodeticSource::SphericalMercator(source)
     }
@@ -204,9 +215,13 @@ impl Mercator for SphericalMercator {
 /// substituting an unrelated prepared definition or losing source qualification.
 #[derive(Clone, Debug)]
 pub struct ProjectedPosition<P> {
+    /// Easting, northing and ellipsoidal height in metres.
     pub(crate) coordinates: Point3,
+    /// Prepared chart whose identity is checked before unprojection.
     pub(crate) projection: P,
+    /// Joint evidence from chart preparation and ingress or transformation.
     pub(crate) receipt: Receipt,
+    /// Geodetic point retained by forward projection. Fresh projected ingress has none.
     pub(crate) source: Option<Arc<GeodeticPosition>>,
 }
 

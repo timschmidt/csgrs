@@ -14,6 +14,45 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperspatial spherical inverse latitude replay (29 November 2026)
+
+On `d5305b844`, a fresh spherical inverse with normalized northing 1,024
+lost the defining relation after rebuilding the geodetic position. The
+strict comparison of its reprojected northing with 3,079 at scale 3 and
+false northing 7 was undecided. The unit-ratio inverse-isometric construction
+now preserves this relation, including at normalized northings ±10^320.
+
+The existing `crates/hyperspatial/benches/mercator.rs` workflow prepares a
+Web Mercator point, projects, reimports, inverts, consumes ECEF/local
+coordinates and checks displayed values and certainty. Two release processes
+per revision each completed five trials of 100 evaluations on native x86-64
+with rustc 1.100.0. The median trial cost per evaluation was 1,178 µs before
+and 878 µs after. Both development clients used the same benchmark source
+and dependencies. Their executable sizes were 3,067,936 and 3,043,728 bytes.
+
+The release atlas measured fresh spherical inverse batches with its default
+seed and a single instrumented call after warmup. Coordinates were displayed
+and the exact output with evidence stayed alive through heap measurement.
+The table shows the first integer-metre point.
+
+| Measure | Previous | Revised |
+| --- | ---: | ---: |
+| Requested heap peak (bytes) | 4,048 | 6,912 |
+| Retained heap (bytes) | 3,824 | 2,128 |
+| Residue after drop (bytes) | 0 | 0 |
+| Allocations / reallocations | 312 / 10 | 1,563 / 24 |
+| Stack high-water reading (bytes) | 8,192 | 12,288 |
+
+This was the only matched point with a larger peak or stack reading in
+the 31 completed pairs. The matched power-of-two batches reached 1,024
+points for integer and binary64 metres and 256 for forward-converted inputs.
+The largest revised peak among them was 2,183,680 requested bytes. The
+single-call quick harness used a 1 GiB heap ceiling and a 1 GiB alternate
+stack reservation. These are development measurements. Deployment headroom,
+concurrent peak and total process RSS were not measured. Keep the shared
+inverse law for its exact replay capability. Revisit small-batch allocation
+cost at the next release review.
+
 ### HyperSDF interval comparison evidence (29 November 2026)
 
 A public field enclosure carries the successful comparisons that selected

@@ -16,7 +16,7 @@ Hyperlattice points. No external runtime projection dependency is permitted.
 For positive scale `k`, false easting/northing `E0,N0`, central longitude `L0`,
 and latitude `phi` strictly between the poles, define
 `E = E0 + ak(L-L0)` and `N = N0 + ak asinh(tan(phi))`.
-The inverse uses `phi = atan(sinh((N-N0)/(ak)))` and
+The inverse latitude satisfies `phi = atan(sinh((N-N0)/(ak)))`, with
 `L = L0 + (E-E0)/(ak)`. These native stable forms are documented by
 [PROJ Mercator](https://proj.org/en/stable/operations/projections/merc.html).
 [PROJ Web Mercator](https://proj.org/en/stable/operations/projections/webmerc.html)
@@ -167,3 +167,16 @@ clipping and nonlinear geometry images; formal verification, infinite-domain
 and 100% coverage, scalar memory/work bounds, release packaging and actual
 binding consumers; datum/data operations and the astronomy stages. The full
 development goal remains active.
+
+### Spherical inverse latitude replay
+
+For fresh projected ingress, the inverse retains normalized northing
+`psi = (N-N0)/(ak)` and evaluates the native inverse isometric latitude at
+unit axis ratio. This is the same open-domain angle as `atan(sinh(psi))`.
+A cloned latitude can therefore reproject under a new scale or false northing
+without reconstructing psi from a near-polar angle. Pseudo-Mercator also uses
+unit ratio here because its forward latitude law is spherical. The source
+ellipsoid and terrestrial frame remain part of the compatibility checks. The
+latitude receipt records
+`inverse isometric latitude: open domain` and inherits the inverse projection
+receipt. Work checkpoint counts and evidence depth follow this construction.

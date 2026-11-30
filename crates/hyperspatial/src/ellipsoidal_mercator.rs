@@ -8,11 +8,15 @@ use hyperlattice::Point3;
 use hyperreal::Real;
 use std::{cmp::Ordering, sync::Arc};
 
+/// Prepared correction to spherical isometric latitude, selected by comparing the two axes.
 #[derive(Clone, Debug)]
 enum Correction {
+    /// Equal axes give zero correction.
     Sphere,
-    Oblate(Real),
-    Prolate(Real),
+    /// Subtract e atanh(e sin(phi)) from spherical isometric latitude.
+    Oblate(#[doc = "Eccentricity sqrt(1 − (b/a)²)."] Real),
+    /// Add c atan(c sin(phi)) to spherical isometric latitude.
+    Prolate(#[doc = "Positive continuation sqrt((b/a)² − 1)."] Real),
 }
 
 /// Prepared ellipsoidal Mercator with exact represented parameters and inverse.
@@ -23,8 +27,11 @@ enum Correction {
 /// Clones share an immutable prepared identity. No datum or registry lookup occurs.
 #[derive(Clone, Debug)]
 pub struct EllipsoidalMercator {
+    /// Shared chart identity, scale and validation evidence.
     definition: Arc<Definition>,
+    /// Polar/equatorial ratio used in inverse evaluation and structural replay.
     axis_ratio: Real,
+    /// Prepared branch and eccentricity factor for the forward isometric latitude.
     correction: Correction,
 }
 
@@ -139,11 +146,16 @@ impl EllipsoidalMercator {
 }
 
 impl Mercator for EllipsoidalMercator {
+    /// Receipt label for the ellipsoidal forward map.
     const FORWARD: &'static str = "ellipsoidal Mercator forward";
+    /// Receipt label for the ellipsoidal inverse map.
     const INVERSE: &'static str = "ellipsoidal Mercator inverse";
+    /// Borrow the chart definition shared by clones and retained projected sources.
     fn definition(&self) -> &Arc<Definition> {
         &self.definition
     }
+    /// Reuse the defining northing for a matching axis ratio, or apply the prepared correction
+    /// to asinh(tan(phi)).
     fn isometric(&self, latitude: &Latitude) -> Result<Real> {
         if let Some(psi) = latitude.isometric_for(&self.axis_ratio) {
             return Ok(psi.clone());
@@ -156,6 +168,8 @@ impl Mercator for EllipsoidalMercator {
             Correction::Prolate(c) => spherical + c * (c * phi.clone().sin()).atan()?,
         })
     }
+    /// Invert normalized northing with the prepared polar/equatorial ratio and retain its
+    /// defining relation and open-domain evidence.
     fn inverse_latitude(
         &self,
         psi: Real,
@@ -164,6 +178,7 @@ impl Mercator for EllipsoidalMercator {
     ) -> Result<Latitude> {
         Latitude::inverse_isometric(psi, self.axis_ratio.clone(), parent, context)
     }
+    /// Extract the projected source for a ellipsoidal inverse, when present.
     fn original(source: &GeodeticPosition) -> Option<&ProjectedPosition<Self>> {
         if let GeodeticSource::EllipsoidalMercator(original) = source.source() {
             Some(original)
@@ -171,6 +186,7 @@ impl Mercator for EllipsoidalMercator {
             None
         }
     }
+    /// Keep the projected coordinates and chart as the source of the geodetic result.
     fn retain(source: Arc<ProjectedPosition<Self>>) -> GeodeticSource {
         GeodeticSource::EllipsoidalMercator(source)
     }

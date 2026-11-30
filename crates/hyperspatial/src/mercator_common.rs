@@ -8,32 +8,48 @@ use hyperlattice::Point3;
 use hyperreal::Real;
 use std::{cmp::Ordering, sync::Arc};
 
+/// Immutable chart parameters and validation evidence shared by a prepared projection.
 #[derive(Debug)]
 pub(crate) struct Definition {
+    /// Source surface used for compatibility checks and the equatorial scale.
     pub(crate) ellipsoid: Arc<Ellipsoid>,
+    /// Terrestrial realization and optional epoch required of incoming geodetic points.
     pub(crate) reference: ReferenceFrame,
+    /// Chart origin, offsets and longitude policy used in both directions.
     pub(crate) parameters: MercatorParameters,
+    /// Product of equatorial radius and the validated positive scale, in metres.
     scale_radius: Real,
+    /// Definition evidence inherited by points produced or imported in the chart.
     pub(crate) receipt: Receipt,
 }
 
-// Private family dispatch: public callers cannot supply unchecked inverse laws.
+/// Internal latitude laws and source recipes for the two longitudinal Mercator families.
 pub(crate) trait Mercator: Clone {
+    /// Operation name recorded when publishing a projected position.
     const FORWARD: &'static str;
+    /// Operation name recorded when recovering geodetic coordinates.
     const INVERSE: &'static str;
+    /// Borrow the shared chart handle used for scale, domain checks and prepared identity.
     fn definition(&self) -> &Arc<Definition>;
+    /// Return the family-specific dimensionless northing for an interior latitude.
     fn isometric(&self, latitude: &Latitude) -> Result<Real>;
+    /// Recover latitude from normalized northing and inherit the parent inverse receipt.
     fn inverse_latitude(
         &self,
         psi: Real,
         parent: Receipt,
         context: &mut Context,
     ) -> Result<Latitude>;
+    /// Borrow a retained projected input of this family when the geodetic point came from its
+    /// inverse.
     fn original(source: &GeodeticPosition) -> Option<&ProjectedPosition<Self>>;
+    /// Bind the projected point to the inverse construction recipe for this family.
     fn retain(source: Arc<ProjectedPosition<Self>>) -> GeodeticSource;
 }
 
 impl Definition {
+    /// Check positive scale and attach the supplied family decisions, surface and meridian
+    /// receipts.
     pub(crate) fn new(
         ellipsoid: Arc<Ellipsoid>,
         reference: ReferenceFrame,
@@ -63,6 +79,8 @@ impl Definition {
             receipt,
         }))
     }
+    /// Require relative longitude in the half-open interval from minus pi inclusive to pi
+    /// exclusive.
     fn principal_domain(
         &self,
         delta: &Real,
@@ -82,6 +100,8 @@ impl Definition {
         Ok(())
     }
 
+    /// Remove false easting and scale, enforce the selected strip and restore the central
+    /// meridian.
     fn inverse_longitude(
         &self,
         easting: &Real,
@@ -96,6 +116,9 @@ impl Definition {
     }
 }
 
+/// Validate frame, surface, open latitude and longitude treatment. A certified
+/// same-definition inverse can replay its stored coordinates. Otherwise apply the family law
+/// and current chart parameters.
 pub(crate) fn project<P: Mercator>(
     projection: &P,
     source: &GeodeticPosition,
@@ -172,6 +195,8 @@ pub(crate) fn project<P: Mercator>(
     })
 }
 
+/// Import three projected coordinates in metres after validating the easting for this chart.
+/// Record explicit ingress provenance.
 pub(crate) fn position<P: Mercator>(
     projection: &P,
     coordinates: Point3,
@@ -196,6 +221,9 @@ pub(crate) fn position<P: Mercator>(
     })
 }
 
+/// Require the same prepared chart and recover longitude under its seam convention. Reuse a
+/// certified forward latitude or invert normalized northing. Retain height, origin and
+/// evidence.
 pub(crate) fn unproject<P: Mercator>(
     projection: &P,
     source: &ProjectedPosition<P>,

@@ -16,7 +16,10 @@ pub enum Hemisphere {
 
 /// Validated UTM zone identifier in 1..=60; this integer is not a coordinate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UtmZone(u8);
+pub struct UtmZone(
+    /// Validated one-based zone identifier used for the central-meridian formula.
+    u8,
+);
 
 impl UtmZone {
     /// Validates a zone identifier, without selecting a zone for a coordinate.
@@ -45,9 +48,13 @@ impl UtmZone {
 /// UPS and out-of-area fallbacks are not implicit.
 #[derive(Clone, Debug)]
 pub struct UtmSelection {
+    /// Chosen zone after applying the Norway and Svalbard boundaries.
     zone: UtmZone,
+    /// Sign convention used to choose false northing, with zero latitude in the north.
     hemisphere: Hemisphere,
+    /// Original geodetic input including its frame and positional qualification.
     source: Arc<GeodeticPosition>,
+    /// Consumed latitude and longitude comparisons with the input receipt as parent.
     receipt: Receipt,
 }
 
@@ -220,6 +227,8 @@ impl UtmSelection {
     }
 }
 
+/// Test a half-open interval of whole-degree endpoints, recording the lower
+/// comparison first and the upper comparison only when needed.
 fn interval(
     claim: &'static str,
     value: &Real,
