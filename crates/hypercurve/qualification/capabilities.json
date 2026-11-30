@@ -5436,6 +5436,93 @@
       "timeout_seconds": 300
     },
     {
+      "id": "mapped_selected_chord_overlap",
+      "target": "polynomial_closure_composition",
+      "test": "mapped_selected_line_components_never_become_empty_successes",
+      "owner": "Hypercurve polynomial line sections and chord parameter correspondence",
+      "properties": [
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20"
+      ],
+      "domain": "Selected graph y = a on [0,1], where a is the root of a^5 + a = 1 in (0,1). The rational image (u + u^2/4, y) meets finite generated chords at that height.",
+      "origins": [
+        "selected_implicit",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "A common-component proof and certified injectivity put the branch on one monotone line interval. Its endpoints bound the chord parameters where an inverse can exist.",
+      "claims": [
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "Both operand orders publish one closed overlap with paired endpoints and correct orientation. A chord beginning at X=5/4 has one endpoint contact."
+        },
+        {
+          "stage": "restriction_reconstruction",
+          "outcome": "exact_success",
+          "assertion": "The split branch intersects a longer chord and retains source parameters 1/2 and 2 sqrt(2) - 2."
+        },
+        {
+          "stage": "incidence_order",
+          "outcome": "successful_empty",
+          "assertion": "A finite chord beginning at X=3/2 is strictly beyond the whole image."
+        },
+        {
+          "stage": "incidence_order",
+          "outcome": "unsupported",
+          "assertion": "The folded map X=u-u^2 on the same closed interval cannot use a single injective correspondence."
+        },
+        {
+          "stage": "resource_recovery",
+          "outcome": "exhausted",
+          "assertion": "Zero counted work records a positive unsatisfied request and produces a typed blocker before a fresh attempt succeeds."
+        }
+      ],
+      "oracle": "Invert X=u+u^2/4 independently at X=0, 9/16 and 1. Compare paired source and chord evaluations to the original selected ordinate at exact abscissas. The entire image ends at X=5/4.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "folded_segment_two_preimages",
+      "target": "polynomial_closure_composition",
+      "test": "nonlinear_point_location_never_publishes_an_incomplete_preimage_set",
+      "owner": "Hypercurve polynomial point locations",
+      "properties": [
+        "P15",
+        "P17",
+        "P19"
+      ],
+      "domain": "The rational image (u^2,v) of a selected graph v=0 on [-1,1], queried at its own image of u=1/2.",
+      "origins": [
+        "generated",
+        "selected_implicit"
+      ],
+      "families": [
+        "ImplicitPolynomial"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "The retained point identifies one visit, while incidence must enumerate every distinct source parameter in the active domain.",
+      "claims": [
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "Exactly two isolated locations contain both source abscissas in either traversal."
+        }
+      ],
+      "oracle": "The two real solutions of u^2=1/4 are -1/2 and 1/2 and both lie in the closed source interval.",
+      "timeout_seconds": 300
+    },
+    {
       "id": "guarded_algebraic_image_composition",
       "target": "polynomial_closure_composition",
       "test": "guarded_rational_maps_compose_with_algebraic_similarity_sections",

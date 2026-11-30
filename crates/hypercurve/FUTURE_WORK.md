@@ -1231,13 +1231,20 @@ and diff checks pass. Raw attempts and qualification are in `docs/evidence/2026-
 SHA-256 `309880681d97f5bf8760866eea8009a38f0d1764bb4340f13e136d73e8da4499`. All non-receipt bytes remain identical to the qualified
 snapshot after this receipt.
 
-These are bounded composition cases, not general algebraic closure or a new
-native region archive format. Broader selected supports, coefficient fields,
-nonlinear maps, offsets and corner edits retain their recorded gaps. Counted
-work and external fixture timeouts do not establish total arithmetic, expression
-growth, retained-memory or cancellation bounds. No performance improvement is
-claimed. The separate publication candidate is excluded, and full repository
-pre-push qualification of this integration remains pending.
+The October qualification covered the three named cases and in-memory
+point replay. It left broader selected supports, coefficient fields,
+nonlinear maps, offsets and corner edits open. Counted work and external
+fixture timeouts did not bound total arithmetic, expression growth,
+retained memory or cancellation.
+
+The 30 November review also exercised the later nonlinear-map cases in
+the composition suite. The folded segment must return both preimages
+of its selected point. For the common-line chord case, the branch now
+uses a certified shared component and an injectivity proof to clip in
+the chord chart and invert on the selected graph. The fixture covers a
+partial overlap, reconstructed input, an endpoint contact, disjoint
+segments and a folded map whose single correspondence remains unsupported.
+The qualification catalog records the two domains separately.
 
 **Selected similarity point policy increment (2026-10-27).** On committed
 `2395ba77d8`, two public witnesses produce Certified selected-quintic points

@@ -8,10 +8,21 @@ use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
 use std::cmp::Ordering;
 
+/// Build a bivariate polynomial from integer rows indexed by ascending powers of x and y.
+fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
+    BivariatePolynomial::new(
+        rows.iter()
+            .map(|row| row.iter().copied().map(Real::from).collect())
+            .collect(),
+    )
+}
+
+/// Exact fixture ratio with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Check the face of a selected quintic point after clipping, subtraction, quarter turn and policy changes.
 #[test]
 fn selected_face_probes_keep_quintic_ordinates_and_policy_receipts() {
     // p(y)=y^5+5y+5 has one real root alpha in (-1,0), since p'>0,
@@ -160,15 +171,9 @@ fn selected_face_probes_keep_quintic_ordinates_and_policy_receipts() {
     }
 }
 
+/// Retain the guard, source chart, crossing orientation and overlap after splitting a mapped line.
 #[test]
 fn guarded_rational_maps_compose_with_algebraic_similarity_sections() {
-    let polynomial = |rows: &[&[i32]]| {
-        BivariatePolynomial::new(
-            rows.iter()
-                .map(|r| r.iter().copied().map(Real::from).collect())
-                .collect(),
-        )
-    };
     let equation = polynomial(&[&[2, 1]]);
     let topology = decompose_bivariate_curve(
         &equation,
@@ -270,10 +275,12 @@ fn guarded_rational_maps_compose_with_algebraic_similarity_sections() {
     }
 }
 
+/// Orient a native finite segment from its first endpoint to its second.
 fn line(a: Point2, b: Point2) -> Curve2 {
     LineSeg2::try_new(a, b).unwrap().into()
 }
 
+/// Form a counterclockwise rectangle with nonzero fill from increasing coordinate bounds.
 fn rectangle(x0: Real, x1: Real, y0: Real, y1: Real) -> CurveRegion2 {
     let vertices = [
         Point2::new(x0.clone(), y0.clone()),
@@ -291,6 +298,7 @@ fn rectangle(x0: Real, x1: Real, y0: Real, y1: Real) -> CurveRegion2 {
     .unwrap()
 }
 
+/// Rebuild a clipped rectangle bounded by two selected roots on the closed source limits.
 #[test]
 fn closed_domain_components_remain_filled_boundaries_after_boolean_reconstruction() {
     // The two selected components y=0 and y=1 lie on the closed source bounds.
@@ -434,13 +442,6 @@ fn closed_domain_components_remain_filled_boundaries_after_boolean_reconstructio
 /// are x in [-1/2, 1/2].
 #[test]
 fn similarity_certified_rational_images_trim_inside_regions() {
-    let polynomial = |rows: &[&[i32]]| {
-        BivariatePolynomial::new(
-            rows.iter()
-                .map(|r| r.iter().copied().map(Real::from).collect())
-                .collect(),
-        )
-    };
     let topology = decompose_bivariate_curve(
         &polynomial(&[&[0, 1], &[0], &[-1]]),
         &BivariateCurveDomain {
@@ -471,22 +472,7 @@ fn similarity_certified_rational_images_trim_inside_regions() {
     )
     .unwrap();
     let direct = branch.transform_similarity(&similarity).unwrap();
-    let square = CurvePath2::try_new(vec![
-        Curve2::from(
-            LineSeg2::try_new(Point2::from_values(-1, -1), Point2::from_values(1, -1)).unwrap(),
-        ),
-        Curve2::from(
-            LineSeg2::try_new(Point2::from_values(1, -1), Point2::from_values(1, 1)).unwrap(),
-        ),
-        Curve2::from(
-            LineSeg2::try_new(Point2::from_values(1, 1), Point2::from_values(-1, 1)).unwrap(),
-        ),
-        Curve2::from(
-            LineSeg2::try_new(Point2::from_values(-1, 1), Point2::from_values(-1, -1)).unwrap(),
-        ),
-    ])
-    .unwrap();
-    let region = CurveRegion2::try_from_boundary_paths(&[square], FillRule::NonZero).unwrap();
+    let region = rectangle((-1).into(), 1.into(), (-1).into(), 1.into());
     for curve in [&mapped, &direct] {
         let fragments = curve.trim_inside_region_with_parameters(&region).unwrap();
         assert_eq!(fragments.len(), 1);
@@ -502,13 +488,6 @@ fn similarity_certified_rational_images_trim_inside_regions() {
 /// where the mapped abscissa ±2x reaches the square's sides.
 #[test]
 fn affine_rational_images_trim_inside_regions() {
-    let polynomial = |rows: &[&[i32]]| {
-        BivariatePolynomial::new(
-            rows.iter()
-                .map(|r| r.iter().copied().map(Real::from).collect())
-                .collect(),
-        )
-    };
     let topology = decompose_bivariate_curve(
         &polynomial(&[&[0, 1], &[0], &[-1]]),
         &BivariateCurveDomain {
@@ -520,22 +499,7 @@ fn affine_rational_images_trim_inside_regions() {
     .unwrap();
     let set = PolynomialCurveSet2::from_topology(topology, Default::default()).unwrap();
     let branch = &set.curves()[0];
-    let square = CurvePath2::try_new(vec![
-        Curve2::from(
-            LineSeg2::try_new(Point2::from_values(-1, -1), Point2::from_values(1, -1)).unwrap(),
-        ),
-        Curve2::from(
-            LineSeg2::try_new(Point2::from_values(1, -1), Point2::from_values(1, 1)).unwrap(),
-        ),
-        Curve2::from(
-            LineSeg2::try_new(Point2::from_values(1, 1), Point2::from_values(-1, 1)).unwrap(),
-        ),
-        Curve2::from(
-            LineSeg2::try_new(Point2::from_values(-1, 1), Point2::from_values(-1, -1)).unwrap(),
-        ),
-    ])
-    .unwrap();
-    let region = CurveRegion2::try_from_boundary_paths(&[square], FillRule::NonZero).unwrap();
+    let region = rectangle((-1).into(), 1.into(), (-1).into(), 1.into());
     let mut crossings = Vec::new();
     for scale in [2, -2] {
         // (u, v) -> (scale u, v).
@@ -565,16 +529,13 @@ fn affine_rational_images_trim_inside_regions() {
         assert_eq!(relation.contacts().len(), 1, "scale {scale}");
         crossings.push(relation.contacts()[0].tangent_cross_sign());
     }
-    // A reflecting map reverses the image's orientation against the line.
-    let [stretched, reflected] = [crossings[0], crossings[1]];
-    assert!(stretched.is_some_and(|sign| sign != hyperreal::RealSign::Zero));
+    // det((scale, 2u), (0, 2)) = 2 * scale.
     assert_eq!(
-        reflected,
-        stretched.map(|sign| match sign {
-            hyperreal::RealSign::Positive => hyperreal::RealSign::Negative,
-            hyperreal::RealSign::Negative => hyperreal::RealSign::Positive,
-            hyperreal::RealSign::Zero => hyperreal::RealSign::Zero,
-        })
+        crossings,
+        [
+            Some(hyperreal::RealSign::Positive),
+            Some(hyperreal::RealSign::Negative)
+        ]
     );
 }
 
@@ -585,13 +546,6 @@ fn affine_rational_images_trim_inside_regions() {
 /// evaluating to its contact point.
 #[test]
 fn nonlinear_rational_images_intersect_lines_through_pullbacks() {
-    let polynomial = |rows: &[&[i32]]| {
-        BivariatePolynomial::new(
-            rows.iter()
-                .map(|r| r.iter().copied().map(Real::from).collect())
-                .collect(),
-        )
-    };
     let topology = decompose_bivariate_curve(
         &polynomial(&[&[0, 1], &[0], &[-1]]),
         &BivariateCurveDomain {
@@ -633,26 +587,7 @@ fn nonlinear_rational_images_intersect_lines_through_pullbacks() {
     );
     // Inside [-1, 1]^2 the image Y = 2X^2 keeps |X| <= sqrt(2)/2: one
     // fragment whose source abscissas are exactly -+sqrt(2)/2.
-    let square = CurvePath2::try_new(vec![
-        line(
-            (Real::from(-1), Real::from(-1)),
-            (Real::from(1), Real::from(-1)),
-        ),
-        line(
-            (Real::from(1), Real::from(-1)),
-            (Real::from(1), Real::from(1)),
-        ),
-        line(
-            (Real::from(1), Real::from(1)),
-            (Real::from(-1), Real::from(1)),
-        ),
-        line(
-            (Real::from(-1), Real::from(1)),
-            (Real::from(-1), Real::from(-1)),
-        ),
-    ])
-    .unwrap();
-    let region = CurveRegion2::try_from_boundary_paths(&[square], FillRule::NonZero).unwrap();
+    let region = rectangle((-1).into(), 1.into(), (-1).into(), 1.into());
     let fragments = mapped.trim_inside_region_with_parameters(&region).unwrap();
     assert_eq!(fragments.len(), 1);
     // The ends are selected roots without a scalar parameter view; their
@@ -710,13 +645,6 @@ fn nonlinear_rational_images_intersect_lines_through_pullbacks() {
 /// Distinct nonlinear maps keep the typed frontier.
 #[test]
 fn injective_nonlinear_images_intersect_in_their_shared_source_chart() {
-    let polynomial = |rows: &[&[i32]]| {
-        BivariatePolynomial::new(
-            rows.iter()
-                .map(|r| r.iter().copied().map(Real::from).collect())
-                .collect(),
-        )
-    };
     let domain = BivariateCurveDomain {
         first: [(-1).into(), 1.into()],
         second: [(-1).into(), 1.into()],
@@ -758,12 +686,12 @@ fn injective_nonlinear_images_intersect_in_their_shared_source_chart() {
                 .tangent_cross_sign()
         })
     };
-    let expected = signs(&source, 0);
-    assert!(
-        expected
-            .iter()
-            .all(|sign| sign.is_some_and(|sign| sign != hyperreal::RealSign::Zero))
-    );
+    // det((1, 2u), (1, -2u)) = -4u at u = -1/2 and 1/2.
+    let expected = [
+        Some(hyperreal::RealSign::Positive),
+        Some(hyperreal::RealSign::Negative),
+    ];
+    assert_eq!(signs(&source, 0), expected);
     for s in [1, -1] {
         let (first, second) = (
             up.rational_image(&map(s)).unwrap(),
@@ -825,13 +753,6 @@ fn injective_nonlinear_images_intersect_in_their_shared_source_chart() {
 /// the map's Jacobian times the source tangent.
 #[test]
 fn injective_nonlinear_images_keep_loop_orientation() {
-    let polynomial = |rows: &[&[i32]]| {
-        BivariatePolynomial::new(
-            rows.iter()
-                .map(|r| r.iter().copied().map(Real::from).collect())
-                .collect(),
-        )
-    };
     // 2x² + 2y² - 1.
     let topology = decompose_bivariate_curve(
         &polynomial(&[&[-1, 0, 2], &[0], &[2]]),
@@ -874,19 +795,13 @@ fn injective_nonlinear_images_keep_loop_orientation() {
     }
 }
 
+/// Retain the isolated origin of a sum-of-squares pullback and its zero crossing sign.
 #[test]
 fn nonlinear_line_pullback_keeps_isolated_contacts() {
     // Y=x²+y² pulls the line Y=0 back to the isolated source point (0,0).
     // On the source branch y=0 the image is the parabola (x,x²).
-    let polynomial = |rows: Vec<Vec<i32>>| {
-        BivariatePolynomial::new(
-            rows.into_iter()
-                .map(|r| r.into_iter().map(Real::from).collect())
-                .collect(),
-        )
-    };
     let topology = decompose_bivariate_curve(
-        &polynomial(vec![vec![0, 1]]),
+        &polynomial(&[&[0, 1]]),
         &BivariateCurveDomain {
             first: [(-1).into(), 1.into()],
             second: [(-1).into(), 1.into()],
@@ -897,10 +812,10 @@ fn nonlinear_line_pullback_keeps_isolated_contacts() {
     let set = PolynomialCurveSet2::from_topology(topology, Default::default()).unwrap();
     let map = hypercurve::RationalMap2::new(
         [
-            polynomial(vec![vec![0], vec![1]]),
-            polynomial(vec![vec![0, 0, 1], vec![0], vec![1]]),
+            polynomial(&[&[0], &[1]]),
+            polynomial(&[&[0, 0, 1], &[0], &[1]]),
         ],
-        polynomial(vec![vec![1]]),
+        polynomial(&[&[1]]),
     );
     let curve = set.curves()[0].rational_image(&map).unwrap();
     let cut = line(Point2::from_values(-2, 0), Point2::from_values(2, 0));
@@ -920,23 +835,23 @@ fn nonlinear_line_pullback_keeps_isolated_contacts() {
     );
 }
 
+/// Require one injectivity proof covering both rectangles before sharing their source incidences.
 #[test]
 fn nonlinear_shared_chart_requires_joint_injectivity() {
     // Complex squaring identifies (x,0) and (-x,0). It is injective on each
     // source rectangle separately, but not on their union: the image spans
     // coincide on X in [1,9]. Separate local certificates cannot prove that
     // their source intersections enumerate all image intersections.
-    let polynomial = |rows: Vec<Vec<Real>>| BivariatePolynomial::new(rows);
     let map = hypercurve::RationalMap2::new(
         [
-            polynomial(vec![
+            BivariatePolynomial::new(vec![
                 vec![0.into(), 0.into(), (-1).into()],
                 vec![0.into()],
                 vec![1.into()],
             ]),
-            polynomial(vec![vec![0.into()], vec![0.into(), 2.into()]]),
+            BivariatePolynomial::new(vec![vec![0.into()], vec![0.into(), 2.into()]]),
         ],
-        polynomial(vec![vec![1.into()]]),
+        BivariatePolynomial::new(vec![vec![1.into()]]),
     );
     let image = |low: i32, high: i32| {
         let domain = BivariateCurveDomain {
@@ -951,7 +866,7 @@ fn nonlinear_shared_chart_requires_joint_injectivity() {
         };
         map.certify_injective_on(&bounds).unwrap();
         let topology = decompose_bivariate_curve(
-            &polynomial(vec![vec![0.into(), 1.into()]]),
+            &BivariatePolynomial::new(vec![vec![0.into(), 1.into()]]),
             &domain,
             Default::default(),
         )
@@ -968,17 +883,11 @@ fn nonlinear_shared_chart_requires_joint_injectivity() {
     );
 }
 
+/// Intersect a restricted chain of rational images through reversal, reflection and point replay.
 #[test]
 fn nonlinear_map_chains_keep_sections_after_restriction_reversal_and_reflection() {
-    let poly = |rows: Vec<Vec<i32>>| {
-        BivariatePolynomial::new(
-            rows.into_iter()
-                .map(|row| row.into_iter().map(Real::from).collect())
-                .collect(),
-        )
-    };
     let topology = decompose_bivariate_curve(
-        &poly(vec![vec![0, 1], vec![0], vec![-1]]),
+        &polynomial(&[&[0, 1], &[0], &[-1]]),
         &BivariateCurveDomain {
             first: [(-1).into(), 1.into()],
             second: [(-1).into(), 2.into()],
@@ -990,10 +899,10 @@ fn nonlinear_map_chains_keep_sections_after_restriction_reversal_and_reflection(
     let shear = |sign: i32| {
         hypercurve::RationalMap2::new(
             [
-                poly(vec![vec![0], vec![sign]]),
-                poly(vec![vec![0, sign], vec![0], vec![sign]]),
+                polynomial(&[&[0], &[sign]]),
+                polynomial(&[&[0, sign], &[0], &[sign]]),
             ],
-            poly(vec![vec![sign]]),
+            polynomial(&[&[sign]]),
         )
     };
     // y=x² -> Y=3X², retaining both shear definitions and a negative weight.
@@ -1055,6 +964,7 @@ fn nonlinear_map_chains_keep_sections_after_restriction_reversal_and_reflection(
     }
 }
 
+/// Check both source parameters at the two crossings of reflected and translated parabolas.
 #[test]
 fn distinct_affine_charts_intersect_with_each_original_parameter() {
     // y=x² and its reflected/translated image Y=1/2-X² meet exactly at
@@ -1121,6 +1031,7 @@ fn distinct_affine_charts_intersect_with_each_original_parameter() {
     }
 }
 
+/// Require both inverse visits on the folded image of a segment, also after reversal.
 #[test]
 fn nonlinear_point_location_never_publishes_an_incomplete_preimage_set() {
     // (x,y)->(x²,y) visits (1/4,0) at both x=-1/2 and x=1/2 on y=0.
@@ -1145,29 +1056,27 @@ fn nonlinear_point_location_never_publishes_an_incomplete_preimage_set() {
     );
     let curve = set.curves()[0].rational_image(&map).unwrap();
     let point = curve.point_at(&q(1, 2).into()).unwrap();
-    match curve.point_locations(&point) {
-        Ok(hypercurve::CurvePointLocations2::Locations(locations)) => {
-            assert_eq!(locations.len(), 2);
-            for expected in [q(-1, 2), q(1, 2)] {
-                assert!(locations.iter().any(|location| {
-                    location
-                        .parameter()
-                        .unwrap()
-                        .compare(&expected.clone().into())
-                        .unwrap()
-                        == Ordering::Equal
-                }));
-            }
+    for curve in [curve.clone(), curve.reversed().unwrap()] {
+        let hypercurve::CurvePointLocations2::Locations(locations) =
+            curve.point_locations(&point).unwrap()
+        else {
+            panic!("the folded branch visits the point at exactly two abscissas");
+        };
+        assert_eq!(locations.len(), 2);
+        for expected in [q(-1, 2), q(1, 2)] {
+            assert!(locations.iter().any(|location| {
+                location
+                    .parameter()
+                    .unwrap()
+                    .compare(&expected.clone().into())
+                    .unwrap()
+                    == Ordering::Equal
+            }));
         }
-        Err(hypercurve::ExactCurveError::Blocked(blocker)) => {
-            assert_eq!(blocker.reason(), hypercurve::UncertaintyReason::Unsupported)
-        }
-        other => panic!(
-            "expected the complete preimage set or an explicit implementation blocker: {other:?}"
-        ),
     }
 }
 
+/// Intersect finite chords at a selected quintic height under rational maps, including a negative weight.
 #[test]
 fn nonlinear_images_intersect_chords_with_selected_coefficients() {
     // a is the unique root of a^5+a=1 in (0,1). The image of y=x²
@@ -1207,15 +1116,8 @@ fn nonlinear_images_intersect_chords_with_selected_coefficients() {
     .into_point()
     .unwrap();
     let chord = Curve2::try_line(alpha.clone(), end).unwrap();
-    let polynomial = |rows: Vec<Vec<i32>>| {
-        BivariatePolynomial::new(
-            rows.into_iter()
-                .map(|row| row.into_iter().map(Real::from).collect())
-                .collect(),
-        )
-    };
     let topology = decompose_bivariate_curve(
-        &polynomial(vec![vec![0, 1], vec![0], vec![-1]]),
+        &polynomial(&[&[0, 1], &[0], &[-1]]),
         &BivariateCurveDomain {
             first: [0.into(), 1.into()],
             second: [(-1).into(), 2.into()],
@@ -1226,10 +1128,10 @@ fn nonlinear_images_intersect_chords_with_selected_coefficients() {
     let set = PolynomialCurveSet2::from_topology(topology, Default::default()).unwrap();
     let map = hypercurve::RationalMap2::new(
         [
-            polynomial(vec![vec![0], vec![1]]),
-            polynomial(vec![vec![0, 1], vec![0], vec![1]]),
+            polynomial(&[&[0], &[1]]),
+            polynomial(&[&[0, 1], &[0], &[1]]),
         ],
-        polynomial(vec![vec![1]]),
+        polynomial(&[&[1]]),
     );
     let curve = set.curves()[0].rational_image(&map).unwrap();
     let denied =
@@ -1325,10 +1227,7 @@ fn nonlinear_images_intersect_chords_with_selected_coefficients() {
                     assert_eq!(
                         contact
                             .point()
-                            .rational_form(
-                                polynomial(vec![vec![0, 1], vec![0], vec![-2]]),
-                                polynomial(vec![vec![1]])
-                            )
+                            .rational_form(polynomial(&[&[0, 1], &[0], &[-2]]), polynomial(&[&[1]]))
                             .unwrap()
                             .compare_to_real(&Real::zero())
                             .unwrap(),
@@ -1418,11 +1317,8 @@ fn nonlinear_images_intersect_chords_with_selected_coefficients() {
     let rational_chord = Curve2::try_line(height, end).unwrap();
     let rational = set.curves()[0]
         .rational_image(&hypercurve::RationalMap2::new(
-            [
-                polynomial(vec![vec![0], vec![-1]]),
-                polynomial(vec![vec![0, -1]]),
-            ],
-            polynomial(vec![vec![-1], vec![-1]]),
+            [polynomial(&[&[0], &[-1]]), polynomial(&[&[0, -1]])],
+            polynomial(&[&[-1], &[-1]]),
         ))
         .unwrap();
     let relation = rational.intersect_curve(&rational_chord).unwrap();
@@ -1432,10 +1328,7 @@ fn nonlinear_images_intersect_chords_with_selected_coefficients() {
     assert_eq!(
         contact
             .point()
-            .rational_form(
-                polynomial(vec![vec![0, 1], vec![0, -1], vec![-1]]),
-                polynomial(vec![vec![1]])
-            )
+            .rational_form(polynomial(&[&[0, 1], &[0, -1], &[-1]]), polynomial(&[&[1]]))
             .unwrap()
             .compare_to_real(&Real::zero())
             .unwrap(),
@@ -1467,6 +1360,7 @@ fn nonlinear_images_intersect_chords_with_selected_coefficients() {
     }
 }
 
+/// Require a closed, invertible overlap for an injective nonlinear image and retain the blocker for a fold.
 #[test]
 fn mapped_selected_line_components_never_become_empty_successes() {
     let equation = BivariatePolynomial::new(vec![vec![
@@ -1489,21 +1383,23 @@ fn mapped_selected_line_components_never_become_empty_successes() {
     }
     .into_point()
     .unwrap();
-    let endpoint = hypercurve::CurvePointDefinition2::Similarity {
-        source: alpha.clone(),
-        transform: Similarity2::try_from_real_affine(
-            1.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            1.into(),
-            0.into(),
-        )
-        .unwrap(),
-    }
-    .into_point()
-    .unwrap();
-    let chord = Curve2::try_line(alpha, endpoint).unwrap();
+    let at_x = |x: Real| {
+        hypercurve::CurvePointDefinition2::Similarity {
+            source: alpha.clone(),
+            transform: Similarity2::try_from_real_affine(
+                1.into(),
+                0.into(),
+                0.into(),
+                1.into(),
+                x,
+                0.into(),
+            )
+            .unwrap(),
+        }
+        .into_point()
+        .unwrap()
+    };
+    let chord = Curve2::try_line(alpha.clone(), at_x(1.into())).unwrap();
     let topology = decompose_bivariate_curve(
         &equation,
         &BivariateCurveDomain {
@@ -1522,15 +1418,113 @@ fn mapped_selected_line_components_never_become_empty_successes() {
         BivariatePolynomial::new(vec![vec![4.into()]]),
     );
     let curve = set.curves()[0].rational_image(&map).unwrap();
-    // Both finite supports contain the entire segment (0,a)--(1,a).
-    // The current zero-resultant route is an implementation gap, not empty.
-    match curve.intersect_curve(&chord) {
-        Ok(result) => assert!(result.is_complete() && !result.overlaps().is_empty()),
-        Err(hypercurve::ExactCurveError::Blocked(blocker)) => {
-            assert_eq!(blocker.reason(), hypercurve::UncertaintyReason::Unsupported)
-        }
-        other => {
-            panic!("expected a retained overlap or its explicit implementation blocker: {other:?}")
+    let denied = hypersolve::work_budget::with_budget(
+        hypersolve::work_budget::WorkBudget::ZERO,
+        || {
+            assert!(matches!(curve.intersect_curve(&chord),
+            Err(hypercurve::ExactCurveError::Blocked(blocker)) if blocker.reason() == hypercurve::UncertaintyReason::BudgetExhausted));
+        },
+    );
+    let exhausted = denied.result.unwrap_err();
+    assert_eq!((exhausted.limit(), exhausted.used()), (0, 0));
+    assert!(exhausted.requested() > 0);
+
+    // X = u + u²/4 increases from 0 to 5/4. Its inverse at X=1 is
+    // 2√2 − 2, while both operands keep the same selected quintic ordinate.
+    let upper = Real::from(2) * Real::from(2).sqrt().unwrap() - Real::from(2);
+    for (branch, segment, reversed) in [
+        (curve.clone(), chord.clone(), false),
+        (curve.reversed().unwrap(), chord.clone(), true),
+        (curve.clone(), chord.reversed().unwrap(), true),
+        (
+            curve.clone(),
+            Curve2::try_line(at_x(1.into()), alpha.clone()).unwrap(),
+            true,
+        ),
+    ] {
+        for (first, second, branch_first) in [(&branch, &segment, true), (&segment, &branch, false)]
+        {
+            let result = first.intersect_curve(second).unwrap();
+            assert!(result.is_complete());
+            assert!(result.contacts().is_empty());
+            let [shared] = result.overlaps() else {
+                panic!("one connected overlap")
+            };
+            assert_eq!(
+                shared.orientation(),
+                if reversed {
+                    hypercurve::CurveOverlapOrientation2::Reversed
+                } else {
+                    hypercurve::CurveOverlapOrientation2::Same
+                }
+            );
+            assert!(shared.includes_start() && shared.includes_end());
+            let (branch_range, chord_range) = if branch_first {
+                (shared.first_range(), shared.second_range())
+            } else {
+                (shared.second_range(), shared.first_range())
+            };
+            let mut abscissas = Vec::new();
+            for (u, t) in [
+                (branch_range.start(), chord_range.start()),
+                (branch_range.end(), chord_range.end()),
+            ] {
+                let low = u.compare(&Real::zero().into()).unwrap() == Ordering::Equal;
+                let expected = if low {
+                    &alpha
+                } else {
+                    assert_eq!(u.compare(&upper.clone().into()).unwrap(), Ordering::Equal);
+                    &at_x(Real::one())
+                };
+                abscissas.push(low);
+                for p in [branch.point_at(u).unwrap(), segment.point_at(t).unwrap()] {
+                    assert!(p.coincides_with(expected).unwrap());
+                }
+            }
+            let starts_at_low = first.start().coincides_with(&alpha).unwrap();
+            assert_eq!(abscissas, [starts_at_low, !starts_at_low]);
         }
     }
+    // Reuse the clipped branch as an operand. A chord extending past the
+    // branch must be clipped before asking for an inverse at its far end.
+    let cut = curve.intersection_topology(&chord).unwrap();
+    assert_eq!((cut.first().len(), cut.second().len()), (2, 1));
+    let longer = Curve2::try_line(at_x(q(9, 16)), at_x(2.into())).unwrap();
+    let next = longer.intersect_curve(&cut.first()[0]).unwrap();
+    assert!(next.is_complete());
+    let [shared] = next.overlaps() else {
+        panic!("clipped overlap")
+    };
+    assert_eq!(
+        shared
+            .second_range()
+            .start()
+            .compare(&q(1, 2).into())
+            .unwrap(),
+        Ordering::Equal
+    );
+    assert_eq!(
+        shared.second_range().end().compare(&upper.into()).unwrap(),
+        Ordering::Equal
+    );
+
+    for (start, count) in [(q(5, 4), 1), (q(3, 2), 0)] {
+        let segment = Curve2::try_line(at_x(start), at_x(2.into())).unwrap();
+        let result = segment.intersect_curve(&curve).unwrap();
+        assert!(result.is_complete() && result.overlaps().is_empty());
+        assert_eq!(result.contacts().len(), count);
+        if let [contact] = result.contacts() {
+            assert!(contact.point().coincides_with(&at_x(q(5, 4))).unwrap());
+        }
+    }
+    // X = u − u² folds at one half on this same branch. A single
+    // parameter correspondence cannot describe the two visits.
+    let folded = set.curves()[0]
+        .rational_image(&hypercurve::RationalMap2::new(
+            [polynomial(&[&[], &[1], &[-1]]), polynomial(&[&[0, 1]])],
+            polynomial(&[&[1]]),
+        ))
+        .unwrap();
+    assert!(matches!(folded.intersect_curve(&chord),
+        Err(hypercurve::ExactCurveError::Blocked(blocker)) if blocker.reason() == hypercurve::UncertaintyReason::Unsupported));
 }

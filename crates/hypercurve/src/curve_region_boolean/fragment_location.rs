@@ -66,6 +66,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         )
     }
 
+    /// Locate an open split fragment in the other operand using certified separation or an interior witness.
+    /// Complete pair incidence must already split it wherever it could change faces.
     pub(super) fn fragment_location(
         &self,
         carrier_index: usize,
@@ -279,6 +281,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
     }
 
+    /// Use an endpoint off the other boundary to locate a split chord. A retained endpoint box
+    /// can supply a representative only after every opposite boundary enclosure is disjoint.
     pub(super) fn classify_chord_endpoint_off_other_boundary(
         &self,
         carrier_index: usize,
@@ -409,6 +413,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Ok(last_reason.map(Classification::Uncertain))
     }
 
+    /// Try direct and ray classification, then probe with the original selected point when needed.
     pub(super) fn classify_point_evidence_off_boundary(
         &self,
         owner_carrier_index: usize,
@@ -468,14 +473,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Classifies retained multi-field point evidence without materializing a
     /// rounded coordinate pair.
     ///
-    /// A rational point outside a certified outer box is joined to the target
+    /// An exact point outside a certified outer box is joined to the target
     /// by one retained algebraic chord. Complete pair replay against the
     /// selected operand then identifies the last transverse boundary crossing.
     /// The boundary's certified filled side determines which face contains the
-    /// target. Four exterior corners are the fast candidates. If all are
-    /// degenerate, `2n+1` distinct points on one certified exterior line
-    /// exclude every direction through the `n` loop vertices and every
-    /// direction that can overlap one of the `n` retained line images.
+    /// target. Loop parity instead groups crossings at equal probe parameters.
+    /// Polynomial boundaries first try four axis directions using a represented
+    /// target coordinate. Other boundaries try the four corners and `2n+1`
+    /// points on an exterior line first, where `n` is the carrier count.
+    /// If every direction is degenerate or undecidable the result is uncertain.
     pub(super) fn classify_retained_point_off_boundary_by_probe(
         &self,
         owner_carrier_index: usize,
@@ -509,6 +515,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         )
     }
 
+    /// Test the selected graph incidence, then try finite exterior chords. Each usable probe
+    /// needs complete incidence and exact crossing order for the requested face or parity decision.
     pub(super) fn classify_retained_point_off_boundary_by_probe_once(
         &self,
         owner_carrier_index: usize,
@@ -936,6 +944,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Ok(Classification::Uncertain(last_reason))
     }
 
+    /// Prove a carrier disjoint from the other operand’s bounds using cached strict enclosures.
+    /// An inconclusive comparison leaves classification to the point and arrangement predicates.
     pub(super) fn carrier_bounds_are_outside_other_region(&self, carrier_index: usize) -> bool {
         // This entire path is an optional fragment-classification shortcut.
         // If exact bounds cannot separate the operands, the authoritative
@@ -1023,6 +1033,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Select a strict interior source parameter and evaluate its point on the carrier.
     pub(super) fn fragment_representative(
         &self,
         carrier_index: usize,
@@ -1054,6 +1065,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Ok((parameter, representative))
     }
 
+    /// Apply the Boolean operation on each side of a split fragment, resolving boundary ownership by overlap.
     pub(super) fn fragment_action(
         &self,
         carrier_index: usize,
@@ -1082,6 +1094,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
     }
 
+    /// Find the overlap covering this whole fragment and let its first operand own any published boundary.
     pub(super) fn shared_fragment_action(
         &self,
         carrier_index: usize,

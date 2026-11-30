@@ -10,14 +10,14 @@ pub(crate) struct PolynomialChordCorrespondence2 {
     branch: Curve2,
     /// Line support and endpoints used to construct point-based chord parameters.
     chord: BezierAlgebraicChord2,
-    /// Affine form recovering the graph abscissa from a world point on the common line.
-    source_x: [Real; 3],
+    /// Affine inverse abscissa, when available. A certified injective nonlinear
+    /// branch recovers its unique source parameter by selected point incidence.
+    source_x: Option<[Real; 3]>,
     /// Whether forward transport starts on the chord.
     chord_first: bool,
-    /// First operand's active domain at overlap construction.
-    first_range: CurveParameterRange2,
-    /// Second operand's active domain at overlap construction.
-    second_range: CurveParameterRange2,
+    /// Chord domain admitted for transport. For a nonlinear inverse, these are
+    /// the images of the two source bounds in increasing source-parameter order.
+    chord_range: CurveParameterRange2,
 }
 
 impl PolynomialChordCorrespondence2 {
@@ -33,12 +33,17 @@ impl PolynomialChordCorrespondence2 {
                 .as_algebraic_chord()
                 .ok_or(CurveError::InvalidCurveParameter)?
                 .point();
-            return Ok(crate::bezier_offset::point_affine_form_parameter(
-                point,
-                &self.source_x,
-                policy,
-            )?
-            .map(Some));
+            if let Some(source_x) = &self.source_x {
+                return Ok(crate::bezier_offset::point_affine_form_parameter(
+                    point, source_x, policy,
+                )?
+                .map(Some));
+            }
+            let branch = self
+                .branch
+                .polynomial_branch()
+                .expect("selected polynomial graph");
+            return ExactCurveError::classify_result(branch.point_parameter(point, policy));
         }
         let point = match self.branch.point_at_with_policy(parameter, policy) {
             Ok(point) => point.into_value(),
@@ -61,9 +66,15 @@ impl PolynomialChordCorrespondence2 {
         second: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<(CurveParameterRange2, CurveParameterRange2)>>> {
+        let branch_range = self.branch.parameter_domain();
+        let (first_range, second_range) = if self.chord_first {
+            (&self.chord_range, branch_range)
+        } else {
+            (branch_range, &self.chord_range)
+        };
         crate::bezier_split::clip_corresponding_parameter_ranges(
-            &self.first_range,
-            &self.second_range,
+            first_range,
+            second_range,
             first,
             second,
             policy,
@@ -264,45 +275,60 @@ fn shared(
     branch_curve: &Curve2,
     line_curve: &Curve2,
     chord: &BezierAlgebraicChord2,
-    source_x: [Real; 3],
+    source_x: Option<[Real; 3]>,
     branch_first: bool,
     policy: &CurveContext,
 ) -> ExactCurveResult<CurveIntersectionResult2> {
-    let (first_range, second_range) = if branch_first {
-        (
-            branch_curve.parameter_domain().clone(),
-            line_curve.parameter_domain().clone(),
-        )
+    // For a nonlinear inverse, a chord endpoint outside the branch has no
+    // preimage. First bound the correspondence by the entire branch image on
+    // the common line. Both operand orders then clip before requesting inverses.
+    let chord_range = if source_x.is_none() {
+        let parameter = |endpoint| {
+            chord
+                .parameter_at_certified_support_point(endpoint, policy)
+                .map(CurveParameter2::from_algebraic_chord)
+                .map_err(invalid)
+        };
+        let (start, end) = if branch_curve.source_traversal_is_reversed() {
+            (branch_curve.end(), branch_curve.start())
+        } else {
+            (branch_curve.start(), branch_curve.end())
+        };
+        CurveParameterRange2::new_validated(parameter(start)?, parameter(end)?)
     } else {
-        (
-            line_curve.parameter_domain().clone(),
-            branch_curve.parameter_domain().clone(),
-        )
+        line_curve.parameter_domain().clone()
+    };
+    let (first_curve, second_curve) = if branch_first {
+        (branch_curve, line_curve)
+    } else {
+        (line_curve, branch_curve)
     };
     let source = Arc::new(PolynomialChordCorrespondence2 {
         branch: branch_curve.clone(),
         chord: chord.clone(),
         source_x,
         chord_first: !branch_first,
-        first_range: first_range.clone(),
-        second_range: second_range.clone(),
+        chord_range,
     });
     let correspondence = CurveOverlapCorrespondence2::PolynomialChord(source.clone());
-    if let Some((mut first, mut second)) =
-        decided(correspondence.clipped_ranges(&first_range, &second_range, policy))?
-    {
-        if if branch_first {
-            branch_curve.source_traversal_is_reversed()
-        } else {
-            line_curve.source_traversal_is_reversed()
-        } {
+    if let Some((mut first, mut second)) = decided(correspondence.clipped_ranges(
+        first_curve.parameter_domain(),
+        second_curve.parameter_domain(),
+        policy,
+    ))? {
+        if first_curve.source_traversal_is_reversed() {
             first = CurveParameterRange2::new_validated(first.end().clone(), first.start().clone());
             second =
                 CurveParameterRange2::new_validated(second.end().clone(), second.start().clone());
         }
-        let start = coordinate(chord.start(), &source.source_x, policy)?;
-        let end = coordinate(chord.end(), &source.source_x, policy)?;
-        let reversed = (order(&start, &end, policy)? == Ordering::Greater)
+        let direction = if let Some(source_x) = &source.source_x {
+            let start = coordinate(chord.start(), source_x, policy)?;
+            let end = coordinate(chord.end(), source_x, policy)?;
+            order(&start, &end, policy)?
+        } else {
+            order(source.chord_range.start(), source.chord_range.end(), policy)?
+        };
+        let reversed = (direction == Ordering::Greater)
             ^ branch_curve.source_traversal_is_reversed()
             ^ line_curve.source_traversal_is_reversed();
         return Ok(publish(
@@ -322,19 +348,32 @@ fn shared(
             }],
         ));
     }
-    for parameter in [
-        branch_curve.parameter_domain().start(),
-        branch_curve.parameter_domain().end(),
+    for (parameter, image_bound) in [
+        (
+            branch_curve.parameter_domain().start(),
+            source.chord_range.start(),
+        ),
+        (
+            branch_curve.parameter_domain().end(),
+            source.chord_range.end(),
+        ),
     ] {
         for boundary in [
             line_curve.parameter_domain().start(),
             line_curve.parameter_domain().end(),
         ] {
-            let Some(mapped) = decided(source.map_parameter(boundary, !branch_first, policy))?
-            else {
-                continue;
+            let matches = if source.source_x.is_none() {
+                // These bounds already pair the source endpoint with its
+                // image. Even a completely disjoint chord needs no inverse.
+                order(image_bound, boundary, policy)? == Ordering::Equal
+            } else {
+                let Some(mapped) = decided(source.map_parameter(boundary, !branch_first, policy))?
+                else {
+                    continue;
+                };
+                order(parameter, &mapped, policy)? == Ordering::Equal
             };
-            if order(parameter, &mapped, policy)? == Ordering::Equal {
+            if matches {
                 let point = branch_curve
                     .point_at_with_policy(parameter, policy)?
                     .into_value();
@@ -389,9 +428,22 @@ fn intersect_certified(
         // A nonlinear image has no source coordinate forms. Its chord still
         // meets it through the branch's pullback of an exact world support.
         let Some(line) = world_support(chord, policy)? else {
-            let points = branch.mapped_selected_chord_sections(chord, policy)?;
-            return chord_contacts(branch, chord, line_curve, points, branch_first, policy)
-                .map(Some);
+            if let Some(points) = branch.mapped_selected_chord_sections(chord, policy)? {
+                return chord_contacts(branch, chord, line_curve, points, branch_first, policy)
+                    .map(Some);
+            }
+            // A continuous injective map of a closed interval into a line is
+            // strictly monotone there. Its endpoints bound its entire image.
+            if !branch.has_injective_parameter_coordinate()
+                && branch.injective_image_orientation().is_none()
+            {
+                return Err(ExactCurveError::blocked(
+                    CurveOperation2::Intersection,
+                    CurveFamily2::ImplicitPolynomial,
+                    UncertaintyReason::Unsupported,
+                ));
+            }
+            return shared(branch_curve, line_curve, chord, None, branch_first, policy).map(Some);
         };
         let Some(sections) = branch.line_sections(&line, policy)? else {
             return Ok(None);
@@ -423,7 +475,7 @@ fn intersect_certified(
                         branch_curve,
                         line_curve,
                         chord,
-                        source_x,
+                        Some(source_x),
                         branch_first,
                         policy,
                     )
@@ -442,7 +494,7 @@ fn intersect_certified(
                     branch_curve,
                     line_curve,
                     chord,
-                    source_x,
+                    Some(source_x),
                     branch_first,
                     policy,
                 )
@@ -459,7 +511,7 @@ fn intersect_certified(
                 branch_curve,
                 line_curve,
                 chord,
-                source_x,
+                Some(source_x),
                 branch_first,
                 policy,
             )

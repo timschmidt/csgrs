@@ -121,7 +121,11 @@ impl PolynomialCurveSource2 {
 /// components without materializing their ordinates. Other finite generated
 /// chords use exact coefficient-field substitution, original branch selection
 /// and point-based chord parameters. A global component identity and a checked
-/// slab sample establish overlap; singular tangent signs may remain unknown.
+/// slab sample establish overlap. A selected chord can also overlap an injective
+/// rational image when the pulled-back line contains the entire selected branch.
+/// Its finite interval is clipped on the chord and each required inverse is
+/// checked on the original branch. Retracing images need their own monotone
+/// pieces. Singular tangent signs may remain unknown.
 /// A common line component keeps its overlap correspondence; other selected
 /// branches keep their finite contacts with that component. Selected
 /// polynomial pairs also intersect in a shared rational similarity chart,

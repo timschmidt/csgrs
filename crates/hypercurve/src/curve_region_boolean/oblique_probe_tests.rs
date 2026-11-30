@@ -18,10 +18,12 @@ use crate::{
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
 
+/// Construct an exact rational coordinate with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Retain the selected graph branches over the fixture abscissas from −1 to 1.
 fn branches(equation: BivariatePolynomial, y: [i32; 2]) -> PolynomialCurveSet2 {
     let topology = decompose_bivariate_curve(
         &equation,
@@ -35,6 +37,7 @@ fn branches(equation: BivariatePolynomial, y: [i32; 2]) -> PolynomialCurveSet2 {
     PolynomialCurveSet2::from_topology(topology, Default::default()).unwrap()
 }
 
+/// Join two exact fixture vertices in traversal order.
 fn line(start: Point2, end: Point2) -> Curve2 {
     LineSeg2::try_new(start, end).unwrap().into()
 }
@@ -85,6 +88,7 @@ fn probe_once(
     path: &CurvePath2,
     point: &Point2,
     index: usize,
+    kind: RetainedPointProbeClassification,
 ) -> Classification<RegionPointLocation> {
     let region =
         CurveRegion2::try_from_boundary_paths(std::slice::from_ref(path), FillRule::NonZero)
@@ -96,12 +100,13 @@ fn probe_once(
         0,
         point.clone().into(),
         CurveRegionBooleanOperand2::First,
-        RetainedPointProbeClassification::FilledRegion,
+        kind,
     );
     FORCED_PROBE_CANDIDATE.with(|forced| forced.set(None));
     location.unwrap()
 }
 
+/// Check each exterior direction against analytically interior points, including reversed traversal.
 #[test]
 fn no_single_probe_direction_misclassifies_polynomial_interiors() {
     // Independently: (3/16)^2 = 9/256 < 1/8 < 1/4, and
@@ -119,29 +124,45 @@ fn no_single_probe_direction_misclassifies_polynomial_interiors() {
         ("loose cubic", cubic_path([-4, 4]), cubic_inside),
     ];
     for (label, path, inside) in cases {
-        let mut decided = 0;
-        // Each path has three carriers: 2*3+1 fallbacks, four corners and
-        // four axis probes. Indices past the last candidate are empty.
-        for index in 0..16 {
-            match probe_once(&path, &inside, index) {
-                Classification::Decided(RegionPointLocation::Inside) => decided += 1,
-                Classification::Decided(location) => {
-                    panic!("{label}: probe candidate {index} classified {location:?}")
+        for kind in [
+            RetainedPointProbeClassification::FilledRegion,
+            RetainedPointProbeClassification::LoopParity,
+        ] {
+            let mut decided = 0;
+            // Each path has three carriers: 2*3+1 fallbacks, four corners and
+            // four axis probes. Indices past the last candidate are empty.
+            for index in 0..16 {
+                match probe_once(&path, &inside, index, kind) {
+                    Classification::Decided(RegionPointLocation::Inside) => decided += 1,
+                    Classification::Decided(location) => {
+                        panic!("{label}: probe candidate {index} classified {location:?}")
+                    }
+                    Classification::Uncertain(_) => {}
                 }
-                Classification::Uncertain(_) => {}
             }
+            assert!(decided > 0, "{label}: some probe direction must decide");
         }
-        assert!(decided > 0, "{label}: some probe direction must decide");
     }
 }
 
+/// Require the oblique probe meeting the cubic with third-order contact to decline.
 #[test]
 fn original_oblique_cubic_probe_refuses_its_odd_order_contact() {
     // Corner 0 of the tight enclosure is (-2, -4), so this probe is y = 2x.
     // Its one contact with the graph is uncertified; ignoring it would report
     // no crossing and an outside point.
-    assert!(matches!(
-        probe_once(&cubic_path([-3, 3]), &Point2::new(q(1, 2), 1.into()), 0),
-        Classification::Uncertain(_)
-    ));
+    for kind in [
+        RetainedPointProbeClassification::FilledRegion,
+        RetainedPointProbeClassification::LoopParity,
+    ] {
+        assert!(matches!(
+            probe_once(
+                &cubic_path([-3, 3]),
+                &Point2::new(q(1, 2), 1.into()),
+                0,
+                kind
+            ),
+            Classification::Uncertain(_)
+        ));
+    }
 }

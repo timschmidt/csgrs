@@ -35102,10 +35102,83 @@ formatting and the ten file-inventory fixtures passed under the session
 waiver. The scope tool read all 4,587 tracked files, including 2,997 Rust
 files and 76 Cargo manifests. These counts describe the inventory only.
 
+## Selected-branch composition and nonlinear chord overlaps (30 November 2026)
+
+On `d45ccc01e`, two composition assertions allowed either a complete
+geometric answer or Unsupported. Requiring exact success on the original
+fixtures reproduced one blocker. The image of a selected segment under
+`X = u²` already returned both preimages of `X = 1/4`. The image
+`(u + u²/4, a)` of the horizontal graph at the selected root of
+`a⁵ + a = 1` still returned Unsupported for a chord on the same line.
+Both positive outcomes now have mandatory regressions. The polynomial
+section and parameter-correspondence owners carry the incidence, provenance,
+restriction and resource obligations under P15 and P17–P20.
+
+The existing component projection and selected slab can prove that a
+whole branch maps to the chord line. When the map is also certified
+injective on the branch, continuity makes the chord parameter strictly
+monotone over the closed interval. Its endpoint images therefore give
+the whole interval on the support. The correspondence clips there before
+requesting an inverse on the original branch. An affine inverse still
+uses its existing coordinate form. A singular or folding map needs an
+independent branch injectivity proof or a decomposition into monotone pieces.
+
+For `0 ≤ u ≤ 1`, the independent inverse of `X = u + u²/4` gives
+`u = 1/2` at `X = 9/16` and `u = 2√2 − 2` at `X = 1`. The image ends
+at `X = 5/4`. The fixture checks closed paired endpoints at the selected
+height, both operand orders, reversal, a chord authored in descending order,
+a second intersection after splitting, an endpoint contact and a strictly
+disjoint chord. The folded map `X = u − u²` still reports Unsupported for
+this correspondence. Zero counted work reports exhaustion and retry succeeds.
+The point-location fixture separately requires both visits in either traversal.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hypercurve/src/polynomial_curve_mapped_chord.rs` | Joint endpoint field, homogeneous pullback, zero-resultant reuse, component projection, source and guard validation, oriented tangent signs and exhaustion. |
+| `crates/hypercurve/src/polynomial_curve_chord.rs` | Rechecked the earlier whole-file audit against the new bidirectional correspondence, clipping bounds and singleton handling. |
+| `crates/hypercurve/src/polynomial_curve_mapped_components.rs` | Constant-image query, original guard census, excluded endpoints and equality on a surviving interval. |
+| `crates/hypercurve/src/curve_region_boolean/fragment_location.rs` | Split-fragment representatives, strict separation, cached enclosures, finite probe order, loop parity, material-side classification and ownership of shared boundaries. |
+| `crates/hypercurve/src/curve_region_boolean/oblique_probe_tests.rs` | Forced directions for independently known interior points and the cubic odd-order contact. Both filled-region and loop-parity classification are now exercised. |
+| `crates/hypercurve/tests/polynomial_closure_composition.rs` | All fifteen public cases, including closed-domain boundaries, selected face evidence, guarded maps, source-chart admission, selected chord incidence, reconstruction and retry. |
+
+The selected-composition section in the Hypercurve future-work ledger now
+distinguishes the October results from the later nonlinear witnesses. Its
+historical digest matches the archive index. The capability catalog has
+distinct entries for the nonlinear chord and the two-visit point. The
+parent Boolean module and polynomial branch owner received a targeted
+review of their probe and incidence contracts.
+
+The all-feature private and hidden Rustdoc inventory with test configuration
+found prose on 70 of 74 named items in the five library and unit-test
+files. The remaining four were derived trait methods. The integration
+target had documentation on all five emitted items. Expanded harnesses
+registered fifteen integration tests and two forced-probe tests. The HTML
+build includes the selected component proof, the chord correspondence
+bounds and the loop-parity probe order.
+
+All 105 tests passed in eight native Hypercurve integration suites using
+`cargo test --locked -p hypercurve --all-features` with the targets
+`polynomial_closure_composition`, `polynomial_algebraic_similarities`,
+`polynomial_generated_lines`, `polynomial_point_locations`,
+`polynomial_selected_chords`, `polynomial_line_components`,
+`rational_image_locations` and `polynomial_region_admission`. Both
+`--lib oblique_probe_tests` cases passed. HyperBRep passed all eighteen
+`plane_tensor_sections` and `selected_planar_images` cases. All fifteen
+composition tests also passed on Rust 1.95.0 and WASI Preview 1.
+
+The release capability driver checked both new catalog entries and the
+existing independent-quintic endpoint fixture. Each selected test ran and
+passed with stable source and binary inputs. All seventeen driver guards
+passed. Focused Clippy, private HTML with warnings denied, workspace
+formatting, the ten inventory fixtures and the repository budget passed
+under the session waiver. The file inventory read all 4,587 tracked paths,
+including 2,997 Rust files and 76 manifests.
+
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected-branch composition increment
+Hypercurve future-work ledger at the selected similarity point policy increment
 and the interval progress ledger at rational exponent admission. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.

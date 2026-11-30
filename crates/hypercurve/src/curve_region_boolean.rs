@@ -199,9 +199,12 @@ fn carrier_bounds_refinement_invariant(carrier: &RegionCarrier) -> bool {
     }
 }
 
+/// Select the boundary information needed from a complete exterior probe.
 #[derive(Clone, Copy)]
 enum RetainedPointProbeClassification {
+    /// Locate the face using the last crossing and its certified material side.
     FilledRegion,
+    /// Count crossing groups of one simple loop to decide geometric nesting.
     LoopParity,
 }
 
@@ -1070,6 +1073,8 @@ mod regularized_face_winding_tests {
     }
 }
 
+/// Enclose all active carrier ranges at one refinement level. Retry incomplete
+/// bounds through 512 refinement steps. An empty carrier list has no outer box.
 fn retained_probe_outer_bounds(
     carriers: &[RegionCarrier],
     policy: &CurveContext,
@@ -1116,6 +1121,7 @@ fn retained_probe_outer_bounds(
     Classification::Uncertain(last_reason)
 }
 
+/// Enumerate the four padded corners, then distinct points on the padded left exterior line.
 fn retained_probe_exterior_candidate(bounds: &Aabb2, index: usize) -> Option<crate::Point2> {
     let one = Real::one();
     Some(match index {

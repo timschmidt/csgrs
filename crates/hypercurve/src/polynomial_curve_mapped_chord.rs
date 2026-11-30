@@ -12,6 +12,7 @@ use hypersolve::ordered_field_resultant::{
     resultant_bivariate_ordered_field, resultant_bivariate_perturbation_ordered_field,
 };
 
+/// A scalar rational query over a selected point, retaining its joint field.
 type Form = CurvePointRationalForm2;
 
 /// Proof state for one coordinate section of one immutable source/query/map
@@ -20,11 +21,14 @@ type Form = CurvePointRationalForm2;
 /// proof declines. Never retain this state across requests or native replay.
 #[derive(Clone, Copy, Default)]
 pub(super) struct CommonSectionAttempt2 {
+    /// Whether this request may spend work on component projection.
     enabled: bool,
+    /// Whether this same request already proved its ordinary resultant zero.
     zero_resultant: bool,
 }
 
 impl CommonSectionAttempt2 {
+    /// Permit component projection on the first attempt when ordinary elimination vanishes.
     pub(super) const fn complete() -> Self {
         Self {
             enabled: true,
@@ -32,37 +36,48 @@ impl CommonSectionAttempt2 {
         }
     }
 
+    /// Allow the fallback to reuse the original request’s zero-resultant proof.
     pub(super) fn enable(&mut self) {
         self.enabled = true;
     }
 }
 
+/// Ordered-field operations for elimination with the chord endpoint’s selected coordinates.
 struct Coefficients<'a> {
+    /// Point that supplies the field for lifting real constants.
     origin: &'a CurvePoint2,
 }
 impl hypersolve::OrderedFieldPolynomialContext<Form> for Coefficients<'_> {
+    /// Propagate geometry, field and resource failures through elimination.
     type Error = ExactCurveError;
+    /// Lift a real value to a constant query in the selected field.
     fn constant(&mut self, value: &Real) -> ExactCurveResult<Form> {
         form(
             self.origin,
             BivariatePolynomial::new(vec![vec![value.clone()]]),
         )
     }
+    /// Add both rational queries, retaining the required defining points.
     fn add(&mut self, a: &Form, b: &Form) -> ExactCurveResult<Form> {
         a.add(b)
     }
+    /// Multiply both rational queries in their selected fields.
     fn multiply(&mut self, a: &Form, b: &Form) -> ExactCurveResult<Form> {
         a.multiply(b)
     }
+    /// Multiply a query by an exact real scalar.
     fn scale(&mut self, value: &Form, scale: &Real) -> ExactCurveResult<Form> {
         value.scaled(scale)
     }
+    /// Order the selected value against zero.
     fn sign(&mut self, value: &Form) -> ExactCurveResult<Ordering> {
         value.compare_to_real(&Real::zero())
     }
+    /// Use the same exact comparison for this filter and propagate a decision failure.
     fn sign_if_separated(&mut self, value: &Form) -> ExactCurveResult<Option<Ordering>> {
         self.sign(value).map(Some)
     }
+    /// Preserve the coefficient values and their original scale.
     fn normalize_positive_scale(&mut self, _: &mut [Form]) {}
 }
 
@@ -103,6 +118,8 @@ fn combination(
         .collect()
 }
 
+/// Evaluate the source polynomials at a selected graph point before combining them
+/// with the coefficients in the endpoint field.
 fn evaluate(
     point: &CurvePoint2,
     polynomials: [&BivariatePolynomial; 3],
@@ -113,16 +130,16 @@ fn evaluate(
 }
 
 impl PolynomialCurveBranch2 {
-    /// Complete isolated contacts with a selected chord, through the original
-    /// source branch. Unselected common components retain isolated projection
-    /// candidates; continuous selected contact still needs a correspondence.
+    /// Section the image by the supporting line of a selected chord. Return
+    /// isolated contacts or `None` when the entire selected graph maps to the
+    /// line. The caller must clip both domains and prove parameter transport.
     /// The local elimination budget counts coefficient
     /// calls and matrix entries; it is not a total arithmetic or memory bound.
     pub(crate) fn mapped_selected_chord_sections(
         &self,
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
-    ) -> ExactCurveResult<Vec<PolynomialLineSection2>> {
+    ) -> ExactCurveResult<Option<Vec<PolynomialLineSection2>>> {
         chord.validate_policy(policy).map_err(invalid)?;
         let [ax, ay] = coordinates(chord.start())?;
         let [bx, by] = coordinates(chord.end())?;
@@ -134,7 +151,14 @@ impl PolynomialCurveBranch2 {
             dx.scaled(&Real::from(-1))?,
             dx.multiply(&ay)?.subtract(&dy.multiply(&ax)?)?,
         ];
-        self.mapped_selected_line_sections(chord.start(), coefficients, true, policy)
+        self.mapped_selected_line_sections_with_map(
+            chord.start(),
+            coefficients,
+            true,
+            policy,
+            None,
+            &mut CommonSectionAttempt2::complete(),
+        )
     }
 
     /// A selected coordinate level through a foreign point uses the same
@@ -155,26 +179,20 @@ impl PolynomialCurveBranch2 {
             coordinates(point)?[axis].scaled(&Real::from(-1))?,
         ];
         coefficients[axis] = constant(Real::one())?;
-        self.mapped_selected_line_sections_with_map(point, coefficients, false, policy, map, common)
-    }
-
-    fn mapped_selected_line_sections(
-        &self,
-        origin: &CurvePoint2,
-        coefficients: [Form; 3],
-        classify_tangents: bool,
-        policy: &CurveContext,
-    ) -> ExactCurveResult<Vec<PolynomialLineSection2>> {
         self.mapped_selected_line_sections_with_map(
-            origin,
+            point,
             coefficients,
-            classify_tangents,
+            false,
             policy,
-            None,
-            &mut CommonSectionAttempt2::complete(),
-        )
+            map,
+            common,
+        )?
+        .ok_or_else(|| blocked(UncertaintyReason::Unsupported))
     }
 
+    /// Eliminate the ordinate in the selected endpoint field and validate candidates
+    /// in the original graph. A zero on the selected branch in a projection-free
+    /// interval certifies a shared line component. A zero resultant alone cannot.
     fn mapped_selected_line_sections_with_map(
         &self,
         origin: &CurvePoint2,
@@ -183,7 +201,7 @@ impl PolynomialCurveBranch2 {
         policy: &CurveContext,
         map: Option<&crate::RationalMap2>,
         common: &mut CommonSectionAttempt2,
-    ) -> ExactCurveResult<Vec<PolynomialLineSection2>> {
+    ) -> ExactCurveResult<Option<Vec<PolynomialLineSection2>>> {
         let (nx, wx) = self
             .mapped_coordinate_form(0, map)
             .ok_or_else(|| blocked(UncertaintyReason::Unsupported))?;
@@ -311,7 +329,7 @@ impl PolynomialCurveBranch2 {
                 if evaluate(&point, [&x, &y, &w], &coefficients)?.compare_to_real(&Real::zero())?
                     == Ordering::Equal
                 {
-                    return Err(blocked(UncertaintyReason::Unsupported));
+                    return Ok(None);
                 }
                 roots
             }
@@ -421,6 +439,6 @@ impl PolynomialCurveBranch2 {
                 cross,
             });
         }
-        Ok(sections)
+        Ok(Some(sections))
     }
 }
