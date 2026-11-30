@@ -7,16 +7,17 @@
 //! `cargo run --release -p hypersolve --all-features --example perf_atlas -- --out atlas.json`.
 //!
 //! Every polynomial is stored with ascending coefficients. Inputs are built
-//! outside the timer. Work budgets and graph/arithmetic budgets are generous so
-//! that, except in the explicit "work budget" group, a failed point is a
-//! genuine refusal (undecided, depth limit, domain error), not exhaustion.
+//! in setup callbacks. Timed callbacks include the conversions or analysis named
+//! by each series. Graph, arithmetic and refinement limits can stop a point.
+//! A completed proposal or modular filter has only its documented evidence.
 use std::sync::Arc;
 
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::{Rational, Real};
 use hypersolve::expression_program::{
     CoefficientRequest, ExpressionBudget, ExpressionProgram, TaylorAffineMap, TaylorAffineModel,
-    TaylorAffineRow, TaylorModel, TaylorNoiseModel, TaylorPolynomialModel, TaylorRequest,
+    TaylorAffineRow, TaylorError, TaylorModel, TaylorNoiseModel, TaylorPolynomialError,
+    TaylorPolynomialModel, TaylorRequest,
 };
 use hypersolve::work_budget::{
     CancellationToken, WorkBudget, with_budget, with_cancellable_budget,
@@ -27,11 +28,11 @@ use hypersolve::{
     AlgebraicRootComparisonStatus, AlgebraicRootMobiusTransformStatus,
     AlgebraicRootPolynomialEvaluationStatus, AlgebraicRootPolynomialImageStatus,
     AlgebraicRootRefinementComparisonConfig, AlgebraicRootRepresentation,
-    AlgebraicRootSquareRootStatus, BernsteinRootCountStatus, BernsteinSubdivisionConfig,
-    BernsteinSubdivisionStatus, BivariatePolynomial, Constraint, ConvergenceReason,
-    CurveIntersectionResultantConfig, CurveIntersectionResultantStatus, CurveResultantParameter,
-    DenseLinearBackend, DescartesRootCountStatus, ExactAffineRankStatus, Expr,
-    IntervalBoxCertificationPackage, IntervalBoxCertificationStatus, IsolatedRootInterval,
+    AlgebraicRootRepresentationStatus, AlgebraicRootSquareRootStatus, BernsteinRootCountStatus,
+    BernsteinSubdivisionConfig, BernsteinSubdivisionStatus, BivariatePolynomial, Constraint,
+    ConvergenceReason, CurveIntersectionResultantConfig, CurveIntersectionResultantStatus,
+    CurveResultantParameter, DenseLinearBackend, DescartesRootCountStatus, ExactAffineRankStatus,
+    Expr, IntervalBoxCertificationPackage, IntervalBoxCertificationStatus, IsolatedRootInterval,
     IsolatedRootRefinementStatus, LinearBackend, ModularCoprimality,
     MultivariateQuadraticKrawczykStatus, PolynomialParametricCurve2, PredicatePolicy, Problem,
     ProposalEngineKind, RootIsolationConfig, RootIsolationStatus, SimplexProjectionStatus,
@@ -108,7 +109,7 @@ fn program_shape(program: &ExpressionProgram) -> Option<perf_atlas::Shape> {
     })
 }
 
-/// Largest stored representation over exact results.
+/// Maximum scalar shape across exact outputs, omitted if the bounded traversal cannot finish.
 fn reals_shape(values: &[Real]) -> Option<perf_atlas::Shape> {
     perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Maximum)
 }
@@ -121,10 +122,12 @@ const MIN_PRECISION: i32 = -256;
 
 // ---------------------------------------------------------------- scalars ---
 
+/// Lift a signed fixture integer into an exact scalar.
 fn int(n: i64) -> Real {
     Real::new(Rational::new(n))
 }
 
+/// Build a reduced exact ratio. All callers supply a positive denominator.
 fn frac(n: i64, d: u64) -> Real {
     Real::new(Rational::fraction(n, d).expect("nonzero denominator"))
 }
@@ -143,6 +146,7 @@ fn big(rng: &mut Rng, bits: u32) -> BigInt {
     BigInt::from_biguint(sign, BigUint::new(rng.limbs(bits)))
 }
 
+/// Preserve every magnitude bit when lifting an integer coefficient into the solver.
 fn big_real(value: BigInt) -> Real {
     Real::new(Rational::from_bigint(value))
 }
@@ -152,31 +156,37 @@ fn rand_int(rng: &mut Rng, bits: u32) -> Real {
     big_real(big(rng, bits))
 }
 
-/// A random signed rational whose numerator and denominator have `bits` bits.
+/// Draw a numerator with at least one magnitude bit and a denominator with at least two.
+/// Both use the requested width above those minima. Reduction may shorten either component.
 fn rand_rational(rng: &mut Rng, bits: u32) -> Real {
     let numerator = big(rng, bits);
     let denominator = BigUint::new(rng.limbs(bits.max(2)));
     Real::new(Rational::from_bigint_fraction(numerator, denominator).expect("nonzero"))
 }
 
+/// Construct the positive exact square root shared by quadratic-field fixtures.
 fn sqrt2() -> Real {
     int(2).sqrt().expect("positive radicand")
 }
 
+/// Enclose the ordered integer endpoints multiplied by the same binary power.
 fn d(lower: i64, upper: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(lower.into(), upper.into(), exponent).expect("ordered dyadic interval")
 }
 
+/// Start one expression stage with ten million structural entries and one billion work units.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(10_000_000, 1_000_000_000)
 }
 
+/// Start a dyadic stage with a 2^22-bit magnitude cap and 2^62 work units.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(1 << 22, 1 << 62)
 }
 
 // ------------------------------------------------------------ polynomials ---
 
+/// Convolve two nonempty ascending integer coefficient vectors without narrowing the product.
 fn imul(a: &[BigInt], b: &[BigInt]) -> Vec<BigInt> {
     let mut out = vec![BigInt::from(0); a.len() + b.len() - 1];
     for (i, x) in a.iter().enumerate() {
@@ -194,10 +204,12 @@ fn from_factors(factors: &[(BigInt, BigInt)]) -> Vec<BigInt> {
     })
 }
 
+/// Lift an ascending integer polynomial coefficient by coefficient, preserving zero terms.
 fn reals(coefficients: &[BigInt]) -> Vec<Real> {
     coefficients.iter().cloned().map(big_real).collect()
 }
 
+/// Convolve two nonempty scalar polynomials without requiring rational coefficients.
 fn rmul(a: &[Real], b: &[Real]) -> Vec<Real> {
     let mut out = vec![Real::zero(); a.len() + b.len() - 1];
     for (i, x) in a.iter().enumerate() {
@@ -217,10 +229,10 @@ fn wilkinson(degree: usize) -> Vec<BigInt> {
 }
 
 /// Mignotte's polynomial `x^d - 2 (a x - 1)^2`: two real roots within about
-/// `a^-(d+2)/2` of `1/a`, the classical separation stress case.
-fn mignotte(degree: usize, a: i64) -> Vec<BigInt> {
-    let degree = degree.max(3);
-    let a = BigInt::from(a);
+/// `a^(-(d+2)/2)` of `1/a`, the classical separation stress case.
+fn mignotte(degree: usize, a: impl Into<BigInt>) -> Vec<BigInt> {
+    assert!(degree >= 2);
+    let a = a.into();
     let mut out = vec![BigInt::from(0); degree + 1];
     out[0] = BigInt::from(-2);
     out[1] = BigInt::from(4) * &a;
@@ -229,25 +241,56 @@ fn mignotte(degree: usize, a: i64) -> Vec<BigInt> {
     out
 }
 
+/// Set the degree-eight cluster coefficient to exactly 2^k at every plotted magnitude.
+fn mignotte_cluster(k: u32) -> Vec<BigInt> {
+    mignotte(8, BigInt::from(1) << k)
+}
+
 /// Roots `1/2` and `1/2 + 2^-k`, plus `-1, ..., -(degree - 2)`.
 fn close_pair(degree: usize, k: u32) -> Vec<BigInt> {
+    assert!(degree >= 2 && k >= 1);
     let two_k = BigInt::from(1) << k as usize;
-    let mut factors = vec![(BigInt::from(2), BigInt::from(1)), (&two_k * 2, &two_k + 1)];
-    for i in 1..=degree.saturating_sub(2) as i64 {
+    let mut factors = vec![
+        (BigInt::from(2), BigInt::from(1)),
+        (two_k.clone(), (&two_k >> 1) + 1),
+    ];
+    for i in 1..=(degree - 2) as i64 {
         factors.push((BigInt::from(1), BigInt::from(-i)));
     }
     from_factors(&factors)
 }
 
+/// Draw a nonzero signed integer for every power through the requested degree.
 fn dense_int(rng: &mut Rng, degree: usize, bits: u32) -> Vec<Real> {
     (0..=degree).map(|_| rand_int(rng, bits)).collect()
 }
 
+/// Draw a nonzero rational at every power, including the leading coefficient.
 fn dense_rational(rng: &mut Rng, degree: usize, bits: u32) -> Vec<Real> {
     (0..=degree).map(|_| rand_rational(rng, bits)).collect()
 }
 
-/// `x^degree - c`.
+/// Build p²q at exactly the requested degree (at least two), allowing a constant cofactor.
+fn repeated_factor_polynomial(degree: usize, rng: &mut Rng) -> Vec<Real> {
+    let p = dense_int(rng, (degree / 4).max(1), 16);
+    let q = dense_int(rng, degree - 2 * (p.len() - 1), 16);
+    rmul(&rmul(&p, &p), &q)
+}
+
+/// Build q²+1 on an even-degree axis, optionally with a double root at 1/3.
+fn nonnegative_polynomial(degree: usize, touching: bool, rng: &mut Rng) -> Vec<Real> {
+    let q = dense_int(rng, degree / 2 - usize::from(touching), 16);
+    let mut positive = rmul(&q, &q);
+    positive[0] += Real::one();
+    if touching {
+        let factor = [frac(-1, 3), Real::one()];
+        rmul(&rmul(&factor, &factor), &positive)
+    } else {
+        positive
+    }
+}
+
+/// Construct the monic polynomial `x^degree - c` for positive degree.
 fn radical(degree: usize, c: i64) -> Vec<Real> {
     let mut out = vec![Real::zero(); degree + 1];
     out[0] = int(-c);
@@ -255,15 +298,16 @@ fn radical(degree: usize, c: i64) -> Vec<Real> {
     out
 }
 
-/// Builds a random polynomial.
+/// Construct ascending coefficients during fixture setup, using the supplied deterministic stream when needed.
 type MakePoly = fn(&mut Rng) -> Vec<Real>;
-/// Builds a fixed polynomial.
+/// Construct the same ascending polynomial on every invocation.
 type FixedPoly = fn() -> Vec<Real>;
 
 /// Polynomial degrees: geometric, with intermediate steps so that a cliff
 /// does not overshoot the single-call ceiling by a large factor.
 const DEGREES: [f64; 10] = [2.0, 4.0, 8.0, 16.0, 24.0, 32.0, 48.0, 64.0, 96.0, 128.0];
 
+/// Named input families used by the isolation and root-count degree sweeps.
 const POLY_KINDS: [&str; 4] = [
     "dense 32-bit",
     "rational 16-bit",
@@ -271,6 +315,7 @@ const POLY_KINDS: [&str; 4] = [
     "Mignotte a=16",
 ];
 
+/// Construct a named degree sweep fixture. Sparse and clustered families require degree at least two.
 fn poly(kind: &str, degree: usize, rng: &mut Rng) -> Vec<Real> {
     match kind {
         "dense 32-bit" => dense_int(rng, degree, 32),
@@ -278,10 +323,11 @@ fn poly(kind: &str, degree: usize, rng: &mut Rng) -> Vec<Real> {
         "Wilkinson" => reals(&wilkinson(degree)),
         "Mignotte a=16" => reals(&mignotte(degree, 16)),
         "sparse trinomial" => {
+            assert!(degree >= 2);
             let mut out = vec![Real::zero(); degree + 1];
             out[0] = rand_int(rng, 32);
-            out[(degree / 2).max(1)] = rand_int(rng, 32);
-            out[degree] = out[degree].clone() + rand_int(rng, 32);
+            out[degree / 2] = rand_int(rng, 32);
+            out[degree] = rand_int(rng, 32);
             out
         }
         other => unreachable!("unknown polynomial kind {other}"),
@@ -301,11 +347,13 @@ fn fuzz_poly(max_degree: f64, rng: &mut Rng) -> Vec<Real> {
             dense_rational(rng, degree, bits)
         }
         2 => reals(&wilkinson(degree)),
-        3 => reals(&mignotte(degree, rng.range(2, 64))),
-        _ => poly("sparse trinomial", degree.max(2), rng),
+        3 if degree >= 2 => reals(&mignotte(degree, rng.range(2, 64))),
+        _ if degree >= 2 => poly("sparse trinomial", degree, rng),
+        _ => dense_int(rng, 1, 32),
     }
 }
 
+/// Build a sum of coefficient-weighted powers, omitting structural zeros and preserving an empty sum as zero.
 fn poly_expr(coefficients: &[Real], x: &Expr) -> Expr {
     let mut terms = coefficients
         .iter()
@@ -327,10 +375,13 @@ fn poly_expr(coefficients: &[Real], x: &Expr) -> Expr {
 
 /// One univariate equality row `p(x) = 0` in its own problem.
 struct Univariate {
+    /// Owns the symbol binding and the active equality used for extraction.
     problem: Problem,
+    /// Residual passed to the row-specific isolation and counting APIs.
     expr: Expr,
 }
 
+/// Bind the source polynomial to the sole variable in equality row zero.
 fn univariate(coefficients: Vec<Real>) -> Univariate {
     let mut problem = Problem::default();
     let variable = problem.add_variable("x", Real::zero());
@@ -340,44 +391,68 @@ fn univariate(coefficients: Vec<Real>) -> Univariate {
     Univariate { problem, expr }
 }
 
-fn isolated(status: &RootIsolationStatus) -> bool {
-    matches!(
+/// Keep the native status as the failure reason when a workload misses its declared outcome.
+fn completed<S: PartialEq>(status: S, accepted: &[S]) -> Result<(), S> {
+    if accepted.contains(&status) {
+        Ok(())
+    } else {
+        Err(status)
+    }
+}
+
+/// Accept all completed isolation outcomes, including the empty real locus.
+/// Preserve the solver status when isolation could not complete.
+fn isolation_complete(status: RootIsolationStatus) -> Result<(), RootIsolationStatus> {
+    completed(
         status,
-        RootIsolationStatus::Isolated
-            | RootIsolationStatus::MultipleRoot
-            | RootIsolationStatus::NoRealRoots
+        &[
+            RootIsolationStatus::Isolated,
+            RootIsolationStatus::MultipleRoot,
+            RootIsolationStatus::NoRealRoots,
+        ],
     )
 }
 
-fn isolate(u: &Univariate) -> bool {
-    isolated(&isolate_univariate_polynomial_expr(0, &u.expr, &u.problem, POLICY).status)
+/// Isolate the single equality under the atlas policy and retain its completion status.
+fn isolate(u: &Univariate) -> Result<(), RootIsolationStatus> {
+    isolation_complete(isolate_univariate_polynomial_expr(0, &u.expr, &u.problem, POLICY).status)
 }
 
-fn intervals(u: &Univariate) -> Vec<IsolatedRootInterval> {
-    isolate_univariate_polynomial_expr(0, &u.expr, &u.problem, POLICY).intervals
+/// Select the indexed certified root from setup. A rootless input or a refused
+/// isolation must reach the report before the timed refinement can start.
+fn refinement_input(coefficients: &[Real], index: usize) -> Result<IsolatedRootInterval, String> {
+    let u = univariate(coefficients.to_vec());
+    let report = isolate_univariate_polynomial_expr(0, &u.expr, &u.problem, POLICY);
+    isolation_complete(report.status).map_err(|status| format!("setup isolation: {status:?}"))?;
+    report
+        .intervals
+        .into_iter()
+        .nth(index)
+        .ok_or_else(|| format!("setup: no real root at index {index}"))
 }
 
-/// Represented real roots of `p`, in ascending order.
-fn roots_of(coefficients: Vec<Real>) -> Vec<AlgebraicRootRepresentation> {
+/// Select the last represented real root, preserving a rootless row or a representation refusal.
+fn top_root(
+    coefficients: Vec<Real>,
+) -> Result<AlgebraicRootRepresentation, AlgebraicRootRepresentationStatus> {
     let u = univariate(coefficients);
-    let analysis = u.problem.analyze();
-    represent_univariate_algebraic_roots(
-        &analysis,
+    let mut report = represent_univariate_algebraic_roots(
+        &u.problem.analyze(),
         RootIsolationConfig {
             policy: POLICY,
             ..RootIsolationConfig::default()
         },
     )
-    .into_iter()
-    .flat_map(|report| report.roots)
-    .collect()
-}
-
-/// The largest real root of `p`.
-fn top_root(coefficients: Vec<Real>) -> AlgebraicRootRepresentation {
-    roots_of(coefficients)
+    .pop()
+    .expect("one active polynomial equality");
+    completed(
+        report.status,
+        &[AlgebraicRootRepresentationStatus::Represented],
+    )?;
+    report
+        .roots
         .pop()
-        .expect("polynomial has a real root")
+        .ok_or(AlgebraicRootRepresentationStatus::InvalidEvidence)
 }
 
 /// Bisection steps applied to operand roots before algebraic-number
@@ -385,13 +460,18 @@ fn top_root(coefficients: Vec<Real>) -> AlgebraicRootRepresentation {
 /// or overlap a resultant's other roots) are not what is measured.
 const REFINEMENT_STEPS: usize = 32;
 
-/// The largest real root of `p`, refined by [`REFINEMENT_STEPS`] bisections.
+/// Request up to [`REFINEMENT_STEPS`] bisections of the largest real root.
+/// An exact point or an unsuccessful refinement retains the original representation.
 fn refined_root(coefficients: Vec<Real>) -> AlgebraicRootRepresentation {
-    refined_represented_root(&top_root(coefficients), REFINEMENT_STEPS)
+    refined_represented_root(
+        &top_root(coefficients).expect("fixture has a real root"),
+        REFINEMENT_STEPS,
+    )
 }
 
 // --------------------------------------------------------- bivariate etc. ---
 
+/// Fill monomials of total degree at most the requested limit in a square coefficient grid.
 fn bivariate_dense(
     rng: &mut Rng,
     degree: usize,
@@ -408,6 +488,7 @@ fn bivariate_dense(
     BivariatePolynomial::new(grid)
 }
 
+/// Convolve both power indices of two nonempty rectangular coefficient grids for exact-division fixtures.
 fn bivariate_mul(a: &BivariatePolynomial, b: &BivariatePolynomial) -> BivariatePolynomial {
     let (ar, ac) = (a.coefficients.len(), a.coefficients[0].len());
     let (br, bc) = (b.coefficients.len(), b.coefficients[0].len());
@@ -425,6 +506,7 @@ fn bivariate_mul(a: &BivariatePolynomial, b: &BivariatePolynomial) -> BivariateP
     BivariatePolynomial::new(out)
 }
 
+/// Allow resultant degree through 65,536 while retaining the package’s other default limits.
 fn resultant_config() -> CurveIntersectionResultantConfig {
     CurveIntersectionResultantConfig {
         max_resultant_degree: 1 << 16,
@@ -432,6 +514,7 @@ fn resultant_config() -> CurveIntersectionResultantConfig {
     }
 }
 
+/// Draw a square matrix of independent entries in the named integer, rational or quadratic field.
 fn matrix(kind: &str, n: usize, bits: u32, rng: &mut Rng) -> Vec<Vec<Real>> {
     let root = sqrt2();
     (0..n)
@@ -521,7 +604,9 @@ fn quadratic_system(
     (problem, symbols, roots)
 }
 
-/// Diagonally dominant affine system `A x = A r` with rational solution `r`.
+/// Start with a strictly diagonally dominant matrix and exact right-hand side `A r`.
+/// The deficient series keeps floor(n/2) independent rows and duplicates them,
+/// using a zero row when n = 1.
 fn affine_system(
     n: usize,
     rank_deficient: bool,
@@ -551,7 +636,9 @@ fn affine_system(
                 .collect()
         })
         .collect();
-    if rank_deficient {
+    if rank_deficient && n == 1 {
+        rows[0][0] = 0;
+    } else if rank_deficient {
         for i in n / 2..n {
             rows[i] = rows[i - n / 2].clone();
         }
@@ -577,6 +664,7 @@ fn affine_system(
     (problem, symbols)
 }
 
+/// Attach the common radius to each symbol in binding order for interval certification.
 fn balls(symbols: &[SymbolId], radius: &Real) -> Vec<VariableBall> {
     symbols
         .iter()
@@ -589,37 +677,42 @@ fn balls(symbols: &[SymbolId], radius: &Real) -> Vec<VariableBall> {
 
 // ------------------------------------------------------------ expressions ---
 
+/// Expression families shared across compilation, evaluation and differentiation.
 const EXPR_KINDS: [&str; 4] = [
     "Horner chain",
-    "balanced product tree",
+    "balanced sum of products",
     "transcendental chain",
     "multivariate quadratic",
 ];
 
+/// Refer to the indexed input slot of a small atlas expression.
 fn var(i: usize) -> Expr {
     Expr::anonymous_symbol(SymbolId(i as u32))
 }
 
+/// Build an unsimplified binary sum in the source expression tree.
 fn add(a: Expr, b: Expr) -> Expr {
     Expr::Add(Box::new(a), Box::new(b))
 }
 
+/// Build an unsimplified binary product in the source expression tree.
 fn mul(a: Expr, b: Expr) -> Expr {
     Expr::Mul(Box::new(a), Box::new(b))
 }
 
-fn balanced(leaves: &[Expr]) -> Expr {
+/// Recursively sum contiguous halves of the leaves. The empty sum is zero.
+fn balanced_sum(leaves: &[Expr]) -> Expr {
     match leaves {
-        [] => Expr::int(1),
+        [] => Expr::zero(),
         [one] => one.clone(),
         _ => {
             let (left, right) = leaves.split_at(leaves.len() / 2);
-            add(balanced(left), balanced(right))
+            add(balanced_sum(left), balanced_sum(right))
         }
     }
 }
 
-/// One source expression of about `size` operation nodes, and its variables.
+/// Build a source and ordered variables for `size` construction steps. Each family adds its own number of operations per step.
 fn expression(kind: &str, size: usize) -> (Expr, Vec<SymbolId>) {
     match kind {
         "Horner chain" => {
@@ -629,12 +722,12 @@ fn expression(kind: &str, size: usize) -> (Expr, Vec<SymbolId>) {
             }
             (e, vec![SymbolId(0)])
         }
-        "balanced product tree" => {
+        "balanced sum of products" => {
             let leaves: Vec<Expr> = (0..size.max(1))
                 .map(|i| mul(var(i % 4), var((i + 1) % 4)))
                 .collect();
             (
-                balanced(&leaves),
+                balanced_sum(&leaves),
                 (0..4).map(|i| SymbolId(i as u32)).collect(),
             )
         }
@@ -655,7 +748,7 @@ fn expression(kind: &str, size: usize) -> (Expr, Vec<SymbolId>) {
                 .map(|i| add(mul(var(i), var((i + 1) % n)), mul(var(i), var(i))))
                 .collect();
             (
-                balanced(&leaves),
+                balanced_sum(&leaves),
                 (0..n).map(|i| SymbolId(i as u32)).collect(),
             )
         }
@@ -663,6 +756,7 @@ fn expression(kind: &str, size: usize) -> (Expr, Vec<SymbolId>) {
     }
 }
 
+/// Compile one of the predefined source families with its ordered bindings during setup.
 fn program(kind: &str, size: usize) -> ExpressionProgram {
     let (e, variables) = expression(kind, size);
     ExpressionProgram::compile(&[e], &variables, &mut graph()).expect("compiles")
@@ -686,8 +780,10 @@ fn boxes(count: usize, width: u32) -> Vec<DyadicInterval> {
 
 // ------------------------------------------------------------------ Taylor ---
 
+/// Univariate model sources with polynomial, reciprocal, radical and transcendental behavior.
 const TAYLOR_KINDS: [&str; 4] = ["1/(1−x)", "sin(x)·cos(x)", "sqrt(2+x)", "(1+x)^8 expanded"];
 
+/// Build a single-variable source, retaining the reciprocal guard and principal square-root branch where applicable.
 fn taylor_source(kind: &str) -> Expr {
     let x = var(0);
     match kind {
@@ -706,6 +802,7 @@ fn taylor_source(kind: &str) -> Expr {
     }
 }
 
+/// Compile one Taylor source against variable zero under a fresh graph budget.
 fn taylor_program(kind: &str) -> ExpressionProgram {
     ExpressionProgram::compile(&[taylor_source(kind)], &[SymbolId(0)], &mut graph())
         .expect("compiles")
@@ -721,10 +818,12 @@ fn taylor_request(n: usize, order: usize, k: i32) -> TaylorRequest {
     }
 }
 
-fn taylor_model(program: &ExpressionProgram, request: TaylorRequest) -> Option<TaylorModel> {
-    program
-        .taylor_model(request, &mut graph(), &mut arithmetic())
-        .ok()
+/// Build the requested certified model and retain the graph, domain or arithmetic refusal for the atlas.
+fn taylor_model(
+    program: &ExpressionProgram,
+    request: TaylorRequest,
+) -> Result<TaylorModel, TaylorError> {
+    program.taylor_model(request, &mut graph(), &mut arithmetic())
 }
 
 /// `m` outputs `sin(x + j) * x` of one variable, order 2 on `[-1/16, 1/16]`.
@@ -737,6 +836,7 @@ fn multi_output_model(m: usize) -> Arc<TaylorModel> {
     Arc::new(taylor_model(&program, taylor_request(1, 2, 4)).expect("model"))
 }
 
+/// Draw a dense integer observation map with inclusive coefficients and offsets from −8 through 8.
 fn affine_map(inputs: usize, outputs: usize, rng: &mut Rng) -> TaylorAffineMap {
     TaylorAffineMap {
         input_count: inputs,
@@ -749,6 +849,7 @@ fn affine_map(inputs: usize, outputs: usize, rng: &mut Rng) -> TaylorAffineMap {
     }
 }
 
+/// Run the selected solver series and publish the atlas through the shared command-line harness.
 fn main() {
     let mut atlas = Atlas::from_args("hypersolve");
     univariate_operations(&mut atlas);
@@ -763,6 +864,7 @@ fn main() {
     atlas.finish();
 }
 
+/// Measure isolation, counting and refinement, including clustered roots and decided negative predicates.
 fn univariate_operations(atlas: &mut Atlas) {
     let degrees = DEGREES.to_vec();
     let group = "univariate roots";
@@ -771,7 +873,7 @@ fn univariate_operations(atlas: &mut Atlas) {
         group,
         "isolate real roots",
         "polynomial degree",
-        "Sturm isolation of every distinct real root of one exact polynomial row, including extraction from the expression tree and square-free reduction. Wilkinson has huge coefficients and well-separated roots; Mignotte has two roots about 16^-(d+2)/2 apart.",
+        "Sturm isolation of every distinct real root of one exact polynomial row, including extraction from the expression tree and square-free reduction. Wilkinson has huge coefficients and well-separated roots; Mignotte has two roots separated on the scale of 16^(-(d+2)/2).",
     );
     for kind in POLY_KINDS {
         atlas.sweep(
@@ -798,7 +900,7 @@ fn univariate_operations(atlas: &mut Atlas) {
     atlas.operation(
         group,
         "isolate by root separation",
-        "log2 of root gap (gap = 2^-k)",
+        "negative log2 of root gap (gap = 2^-k)",
         "Sturm isolation of a polynomial with roots 1/2 and 1/2 + 2^-k (plus well-separated roots -1, -2, ... up to the degree). Bisection depth grows with k.",
     );
     let separations = powers_of_two(0, 10);
@@ -810,10 +912,16 @@ fn univariate_operations(atlas: &mut Atlas) {
             isolate,
         );
     }
+    atlas.operation(
+        group,
+        "isolate Mignotte cluster",
+        "coefficient exponent k (a = 2^k)",
+        "Isolates the roots of x^8 − 2(a x − 1)^2 as the exact integer a grows.",
+    );
     atlas.sweep(
         "Mignotte degree 8, a = 2^k",
         &powers_of_two(0, 7),
-        |k, _| univariate(reals(&mignotte(8, 1i64 << (k as u32).min(62)))),
+        |k, _| univariate(reals(&mignotte_cluster(k as u32))),
         isolate,
     );
 
@@ -865,8 +973,11 @@ fn univariate_operations(atlas: &mut Atlas) {
             &degrees,
             |m, rng| univariate(poly(kind, m as usize, rng)),
             |u| {
-                count_descartes_univariate_polynomial_expr(0, &u.expr, &u.problem, POLICY).status
-                    == DescartesRootCountStatus::Counted
+                completed(
+                    count_descartes_univariate_polynomial_expr(0, &u.expr, &u.problem, POLICY)
+                        .status,
+                    &[DescartesRootCountStatus::Counted],
+                )
             },
         );
     }
@@ -883,16 +994,18 @@ fn univariate_operations(atlas: &mut Atlas) {
             &degrees,
             |m, rng| (univariate(poly(kind, m as usize, rng)), int(m as i64 + 1)),
             |(u, r)| {
-                count_bernstein_univariate_polynomial_interval_expr(
-                    0,
-                    &u.expr,
-                    &u.problem,
-                    -r.clone(),
-                    r.clone(),
-                    POLICY,
+                completed(
+                    count_bernstein_univariate_polynomial_interval_expr(
+                        0,
+                        &u.expr,
+                        &u.problem,
+                        -r.clone(),
+                        r.clone(),
+                        POLICY,
+                    )
+                    .status,
+                    &[BernsteinRootCountStatus::Counted],
                 )
-                .status
-                    == BernsteinRootCountStatus::Counted
             },
         );
     }
@@ -909,19 +1022,21 @@ fn univariate_operations(atlas: &mut Atlas) {
             &powers_of_two(1, 6),
             |m, rng| (univariate(poly(kind, m as usize, rng)), int(m as i64 + 1)),
             |(u, r)| {
-                subdivide_bernstein_univariate_polynomial_interval_expr(
-                    0,
-                    &u.expr,
-                    &u.problem,
-                    -r.clone(),
-                    r.clone(),
-                    BernsteinSubdivisionConfig {
-                        policy: POLICY,
-                        max_depth: 96,
-                    },
+                completed(
+                    subdivide_bernstein_univariate_polynomial_interval_expr(
+                        0,
+                        &u.expr,
+                        &u.problem,
+                        -r.clone(),
+                        r.clone(),
+                        BernsteinSubdivisionConfig {
+                            policy: POLICY,
+                            max_depth: 96,
+                        },
+                    )
+                    .status,
+                    &[BernsteinSubdivisionStatus::Completed],
                 )
-                .status
-                    == BernsteinSubdivisionStatus::Completed
             },
         );
     }
@@ -944,31 +1059,25 @@ fn univariate_operations(atlas: &mut Atlas) {
             &powers_of_two(0, 10),
             |m, rng| {
                 let coefficients = make_poly(rng);
-                let u = univariate(coefficients.clone());
-                let all = intervals(&u);
-                let interval = all
-                    .iter()
-                    .filter(|i| i.exact_root.is_none() && i.distinct_root_count == 1)
-                    .nth(if kind.starts_with("Mignotte") { 1 } else { 0 })
-                    .or_else(|| all.first())
-                    .cloned()
-                    .expect("a real root");
+                let interval =
+                    refinement_input(&coefficients, usize::from(kind.starts_with("Mignotte")));
                 (coefficients, interval, m as usize)
             },
             |(p, interval, steps)| {
                 let report = refine_isolated_univariate_polynomial_interval(
                     p,
-                    interval,
+                    interval.as_ref().map_err(Clone::clone)?,
                     RootIsolationConfig {
                         policy: POLICY,
                         max_interval_width: None,
                         max_refinement_steps: *steps,
                     },
                 );
-                matches!(
-                    report.status,
-                    IsolatedRootRefinementStatus::Refined | IsolatedRootRefinementStatus::ExactRoot
-                )
+                match report.status {
+                    IsolatedRootRefinementStatus::Refined
+                    | IsolatedRootRefinementStatus::ExactRoot => Ok(()),
+                    other => Err(format!("refinement: {other:?}")),
+                }
             },
         );
     }
@@ -980,7 +1089,7 @@ fn univariate_operations(atlas: &mut Atlas) {
         "p / gcd(p, p') by exact polynomial gcd and division.",
     );
     let square_free_kinds = [
-        "square-free dense 32-bit",
+        "random dense 32-bit",
         "p²·q (dense)",
         "Wilkinson² (all double)",
     ];
@@ -991,12 +1100,8 @@ fn univariate_operations(atlas: &mut Atlas) {
             |m, rng| {
                 let degree = m as usize;
                 match kind {
-                    "square-free dense 32-bit" => dense_int(rng, degree, 32),
-                    "p²·q (dense)" => {
-                        let p = dense_int(rng, (degree / 4).max(1), 16);
-                        let q = dense_int(rng, (degree / 2).max(1), 16);
-                        rmul(&rmul(&p, &p), &q)
-                    }
+                    "random dense 32-bit" => dense_int(rng, degree, 32),
+                    "p²·q (dense)" => repeated_factor_polynomial(degree, rng),
                     _ => {
                         let w = wilkinson((degree / 2).max(1));
                         reals(&imul(&w, &w))
@@ -1024,14 +1129,12 @@ fn univariate_operations(atlas: &mut Atlas) {
             &degrees,
             |m, rng| {
                 let degree = m as usize;
-                let q = dense_int(rng, (degree / 2).max(1), 16);
-                let mut positive = rmul(&q, &q);
-                positive[0] = positive[0].clone() + Real::one();
                 match kind {
-                    "q² + 1 on [-2, 2] (true)" => (positive, int(-2), int(2)),
+                    "q² + 1 on [-2, 2] (true)" => {
+                        (nonnegative_polynomial(degree, false, rng), int(-2), int(2))
+                    }
                     "(x − 1/3)²·(q² + 1) (touching)" => {
-                        let factor = [frac(-1, 3), Real::one()];
-                        (rmul(&rmul(&factor, &factor), &positive), int(-2), int(2))
+                        (nonnegative_polynomial(degree, true, rng), int(-2), int(2))
                     }
                     _ => (
                         reals(&wilkinson(degree)),
@@ -1076,6 +1179,7 @@ fn univariate_operations(atlas: &mut Atlas) {
     }
 }
 
+/// Measure exact polynomial reduction, elimination and composition across degree and coefficient-size sweeps.
 fn polynomial_algebra(atlas: &mut Atlas) {
     let degrees = DEGREES.to_vec();
     let group = "polynomial algebra";
@@ -1121,7 +1225,7 @@ fn polynomial_algebra(atlas: &mut Atlas) {
         "Exact univariate gcd of two polynomials of degree d.",
     );
     for kind in [
-        "coprime dense 32-bit",
+        "independent dense 32-bit",
         "shared factor deg d/2 (integer)",
         "shared factor deg d/2 (rational)",
     ] {
@@ -1143,15 +1247,21 @@ fn polynomial_algebra(atlas: &mut Atlas) {
         group,
         "modular coprimality",
         "operand degree",
-        "Modular-image coprimality filter; success when the filter decides (coprime or common factor likely).",
+        "Modular-image coprimality filter; success requires a coprimality certificate. CommonFactorLikely and Inconclusive retain their native status.",
     );
-    for kind in ["coprime dense 32-bit", "shared factor deg d/2 (integer)"] {
+    for kind in [
+        "independent dense 32-bit",
+        "shared factor deg d/2 (integer)",
+    ] {
         atlas.sweep(
             kind,
             &degrees,
             |m, rng| shared_factor_pair(kind, m as usize, rng),
             |(a, b)| {
-                univariate_polynomials_modular_coprimality(a, b) != ModularCoprimality::Inconclusive
+                completed(
+                    univariate_polynomials_modular_coprimality(a, b),
+                    &[ModularCoprimality::Coprime],
+                )
             },
         );
     }
@@ -1238,10 +1348,11 @@ fn polynomial_algebra(atlas: &mut Atlas) {
     }
 }
 
+/// Generate independent operands or multiply both cofactors by one shared integer or rational polynomial.
 fn shared_factor_pair(kind: &str, degree: usize, rng: &mut Rng) -> (Vec<Real>, Vec<Real>) {
     let half = (degree / 2).max(1);
     match kind {
-        "coprime dense 32-bit" => (dense_int(rng, degree, 32), dense_int(rng, degree, 32)),
+        "independent dense 32-bit" => (dense_int(rng, degree, 32), dense_int(rng, degree, 32)),
         "shared factor deg d/2 (integer)" => {
             let g = dense_int(rng, half, 16);
             (
@@ -1259,6 +1370,7 @@ fn shared_factor_pair(kind: &str, degree: usize, rng: &mut Rng) -> (Vec<Real>, V
     }
 }
 
+/// Generate independent operands or enforce a common integer root for the zero-resultant workload.
 fn resultant_pair(kind: &str, degree: usize, rng: &mut Rng) -> (Vec<Real>, Vec<Real>) {
     match kind {
         "integer 8-bit" => (dense_int(rng, degree, 8), dense_int(rng, degree, 8)),
@@ -1278,13 +1390,14 @@ fn resultant_pair(kind: &str, degree: usize, rng: &mut Rng) -> (Vec<Real>, Vec<R
     }
 }
 
+/// Measure comparisons, arithmetic and images of represented roots with their original defining data.
 fn algebraic_numbers(atlas: &mut Atlas) {
     let group = "algebraic numbers";
 
     atlas.operation(
         group,
         "compare close roots",
-        "log2 of separation (≈ 2^-k)",
+        "radicand difference exponent k (difference = 2^-k)",
         "Orders the positive roots of x^n − 2 and x^n − (2 + 2^-k) by alternating interval refinement (up to 4096 rounds of 8 bisections), or by the sign of their difference.",
     );
     for (kind, n, by_difference) in [
@@ -1299,7 +1412,10 @@ fn algebraic_numbers(atlas: &mut Atlas) {
             |k, _| {
                 let mut shifted = radical(n, 2);
                 shifted[0] = -(int(2) + dyadic_real(1, k as u32));
-                (top_root(radical(n, 2)), top_root(shifted))
+                (
+                    top_root(radical(n, 2)).expect("positive radicand"),
+                    top_root(shifted).expect("positive shifted radicand"),
+                )
             },
             |(left, right)| {
                 let config = AlgebraicRootRefinementComparisonConfig {
@@ -1316,7 +1432,7 @@ fn algebraic_numbers(atlas: &mut Atlas) {
                         .comparison
                         .status
                 };
-                status == AlgebraicRootComparisonStatus::Compared
+                completed(status, &[AlgebraicRootComparisonStatus::Compared])
             },
         );
     }
@@ -1325,7 +1441,7 @@ fn algebraic_numbers(atlas: &mut Atlas) {
         group,
         "root arithmetic",
         "defining degree n (operands x^n − 2, x^n − 3)",
-        "Exact arithmetic on two represented roots (operands pre-refined by 32 bisections); the result's defining polynomial has degree up to n², built by resultants. From n = 4 (degree 16) the bounded resultant package refuses (genuine Undecided).",
+        "Exact arithmetic on two represented roots (operands with up to 32 setup bisections); the result's defining polynomial has degree up to n², built by resultants. The report retains the arithmetic status when the package cannot construct the result.",
     );
     let degrees = ladder(1, 8, 8);
     for (kind, op) in [
@@ -1344,11 +1460,13 @@ fn algebraic_numbers(atlas: &mut Atlas) {
                 )
             },
             move |(left, right)| {
-                matches!(
+                completed(
                     arithmetic_algebraic_root_representations(left, Some(right), op, POLICY).status,
-                    AlgebraicRootArithmeticStatus::ComputedExactRationalWitness
-                        | AlgebraicRootArithmeticStatus::ComputedExactRealWitness
-                        | AlgebraicRootArithmeticStatus::ComputedRepresentation
+                    &[
+                        AlgebraicRootArithmeticStatus::ComputedExactRationalWitness,
+                        AlgebraicRootArithmeticStatus::ComputedExactRealWitness,
+                        AlgebraicRootArithmeticStatus::ComputedRepresentation,
+                    ],
                 )
             },
         );
@@ -1357,13 +1475,11 @@ fn algebraic_numbers(atlas: &mut Atlas) {
         "add/multiply, random monic roots of degree ≤ m",
         &ladder(1, 6, 6),
         |m, rng| {
-            let root = |rng: &mut Rng| loop {
+            let root = |rng: &mut Rng| {
                 let degree = rng.range(1, m as i64) as usize;
                 let mut p = dense_int(rng, degree, 8);
                 p[degree] = Real::one();
-                if let Some(r) = roots_of(p).pop() {
-                    break refined_represented_root(&r, REFINEMENT_STEPS);
-                }
+                top_root(p).map(|r| refined_represented_root(&r, REFINEMENT_STEPS))
             };
             let op = if rng.coin() {
                 AlgebraicRootArithmeticOp::Add
@@ -1373,12 +1489,21 @@ fn algebraic_numbers(atlas: &mut Atlas) {
             (root(rng), root(rng), op)
         },
         |(left, right, op)| {
-            matches!(
+            let left = left
+                .as_ref()
+                .map_err(|s| format!("left operand setup: {s:?}"))?;
+            let right = right
+                .as_ref()
+                .map_err(|s| format!("right operand setup: {s:?}"))?;
+            completed(
                 arithmetic_algebraic_root_representations(left, Some(right), *op, POLICY).status,
-                AlgebraicRootArithmeticStatus::ComputedExactRationalWitness
-                    | AlgebraicRootArithmeticStatus::ComputedExactRealWitness
-                    | AlgebraicRootArithmeticStatus::ComputedRepresentation
+                &[
+                    AlgebraicRootArithmeticStatus::ComputedExactRationalWitness,
+                    AlgebraicRootArithmeticStatus::ComputedExactRealWitness,
+                    AlgebraicRootArithmeticStatus::ComputedRepresentation,
+                ],
             )
+            .map_err(|s| format!("{s:?}"))
         },
     );
 
@@ -1386,7 +1511,7 @@ fn algebraic_numbers(atlas: &mut Atlas) {
         group,
         "binary root transform",
         "defining degree n (operands x^n − 2, x^n − 3)",
-        "Resultant-based image of two represented roots (pre-refined by 32 bisections) under +/×, with image isolation and validation. From n = 4 the bounded package reports UnsupportedDegree.",
+        "Resultant-based image of two represented roots (with up to 32 setup bisections) under +/×, with image isolation and validation. The package reports its degree limit when reached.",
     );
     for (kind, op) in [
         ("add", AlgebraicRootArithmeticOp::Add),
@@ -1402,8 +1527,10 @@ fn algebraic_numbers(atlas: &mut Atlas) {
                 )
             },
             move |(left, right)| {
-                transform_algebraic_roots_binary(left, right, op, POLICY).status
-                    == AlgebraicRootBinaryTransformStatus::Transformed
+                completed(
+                    transform_algebraic_roots_binary(left, right, op, POLICY).status,
+                    &[AlgebraicRootBinaryTransformStatus::Transformed],
+                )
             },
         );
     }
@@ -1412,24 +1539,26 @@ fn algebraic_numbers(atlas: &mut Atlas) {
         group,
         "square root of a root",
         "defining degree n",
-        "Represents the positive square root of a represented positive root (pre-refined by 32 bisections). n = 1 is the exact rational point 3.",
+        "Represents the positive square root of a represented positive root (with up to 32 setup bisections). n = 1 is the exact rational point 3.",
     );
-    for kind in ["x^n − 3", "x^n − x − 1"] {
+    for (kind, first_power) in [("x^n − 3", 0), ("x^n − x − 1", 1)] {
         atlas.sweep(
             kind,
-            &powers_of_two(0, 6),
+            &powers_of_two(first_power, 6),
             |m, _| {
                 let n = m as usize;
-                let mut p = radical(n.max(1), 3);
+                let mut p = radical(n, 3);
                 if kind == "x^n − x − 1" {
-                    p = radical(n.max(2), 1);
+                    p = radical(n, 1);
                     p[1] = int(-1);
                 }
                 refined_root(p)
             },
             |root| {
-                square_root_algebraic_root_representation(root, 1).status
-                    == AlgebraicRootSquareRootStatus::Transformed
+                completed(
+                    square_root_algebraic_root_representation(root, 1).status,
+                    &[AlgebraicRootSquareRootStatus::Transformed],
+                )
             },
         );
     }
@@ -1448,7 +1577,7 @@ fn algebraic_numbers(atlas: &mut Atlas) {
         group,
         "evaluate polynomial at root",
         "evaluated polynomial degree",
-        "Sign/enclosure of a random 16-bit polynomial at a represented root pre-refined by 32 bisections (exact witness or certified interval).",
+        "Sign/enclosure of a random 16-bit polynomial at a represented root with up to 32 setup bisections (exact witness or certified interval).",
     );
     for (kind, defining) in root_kinds {
         atlas.sweep(
@@ -1456,12 +1585,14 @@ fn algebraic_numbers(atlas: &mut Atlas) {
             &powers_of_two(1, 7),
             |m, rng| (refined_root(defining()), dense_int(rng, m as usize, 16)),
             |(root, p)| {
-                matches!(
+                completed(
                     evaluate_polynomial_at_algebraic_root(root, p, POLICY).status,
-                    AlgebraicRootPolynomialEvaluationStatus::EvaluatedExactRationalWitness
-                        | AlgebraicRootPolynomialEvaluationStatus::EvaluatedExactRealWitness
-                        | AlgebraicRootPolynomialEvaluationStatus::IntervalCertifiedPositive
-                        | AlgebraicRootPolynomialEvaluationStatus::IntervalCertifiedNegative
+                    &[
+                        AlgebraicRootPolynomialEvaluationStatus::EvaluatedExactRationalWitness,
+                        AlgebraicRootPolynomialEvaluationStatus::EvaluatedExactRealWitness,
+                        AlgebraicRootPolynomialEvaluationStatus::IntervalCertifiedPositive,
+                        AlgebraicRootPolynomialEvaluationStatus::IntervalCertifiedNegative,
+                    ],
                 )
             },
         );
@@ -1490,12 +1621,16 @@ fn algebraic_numbers(atlas: &mut Atlas) {
     }
     atlas.sweep(
         "∛2, vanishing predicate",
-        &powers_of_two(1, 7),
+        &powers_of_two(2, 7),
         |m, rng| {
             let root = refined_root(radical(3, 2));
             let predicate = rmul(
                 &root.polynomial_coefficients,
-                &dense_int(rng, m as usize, 16),
+                &dense_int(
+                    rng,
+                    m as usize - (root.polynomial_coefficients.len() - 1),
+                    16,
+                ),
             );
             (
                 root.polynomial_coefficients.clone(),
@@ -1518,8 +1653,10 @@ fn algebraic_numbers(atlas: &mut Atlas) {
             &ladder(1, 16, 8),
             |m, rng| (refined_root(defining()), dense_int(rng, m as usize, 8)),
             |(root, image)| {
-                transform_algebraic_root_polynomial_image(root, image, POLICY).status
-                    == AlgebraicRootPolynomialImageStatus::Transformed
+                completed(
+                    transform_algebraic_root_polynomial_image(root, image, POLICY).status,
+                    &[AlgebraicRootPolynomialImageStatus::Transformed],
+                )
             },
         );
     }
@@ -1537,18 +1674,33 @@ fn algebraic_numbers(atlas: &mut Atlas) {
             |m, _| refined_root(radical(m as usize, 2)),
             move |root| {
                 if kind == "affine" {
-                    transform_algebraic_root_affine(root, frac(3, 2), frac(1, 3), POLICY).status
-                        == AlgebraicRootAffineTransformStatus::Transformed
+                    completed(
+                        transform_algebraic_root_affine(root, frac(3, 2), frac(1, 3), POLICY)
+                            .status,
+                        &[AlgebraicRootAffineTransformStatus::Transformed],
+                    )
+                    .map_err(|e| format!("{e:?}"))
                 } else {
-                    transform_algebraic_root_mobius(root, int(3), int(1), int(2), int(5), POLICY)
-                        .status
-                        == AlgebraicRootMobiusTransformStatus::Transformed
+                    completed(
+                        transform_algebraic_root_mobius(
+                            root,
+                            int(3),
+                            int(1),
+                            int(2),
+                            int(5),
+                            POLICY,
+                        )
+                        .status,
+                        &[AlgebraicRootMobiusTransformStatus::Transformed],
+                    )
+                    .map_err(|e| format!("{e:?}"))
                 }
             },
         );
     }
 }
 
+/// Measure bivariate, parametric and constrained trivariate elimination and exact bivariate division.
 fn elimination(atlas: &mut Atlas) {
     let group = "elimination";
     let degrees = [
@@ -1572,14 +1724,16 @@ fn elimination(atlas: &mut Atlas) {
             &degrees,
             |m, rng| bivariate_pair(kind, m as usize, 0, rng),
             |(f, g)| {
-                resultant_bivariate_polynomial_system(
-                    f,
-                    g,
-                    CurveResultantParameter::First,
-                    resultant_config(),
+                completed(
+                    resultant_bivariate_polynomial_system(
+                        f,
+                        g,
+                        CurveResultantParameter::First,
+                        resultant_config(),
+                    )
+                    .status,
+                    &[CurveIntersectionResultantStatus::Constructed],
                 )
-                .status
-                    == CurveIntersectionResultantStatus::Constructed
             },
         );
     }
@@ -1589,14 +1743,16 @@ fn elimination(atlas: &mut Atlas) {
         ("coefficient bits", &powers_of_two(0, 8)),
         |degree, bits, rng| bivariate_pair("dense", degree as usize, bits as u32, rng),
         |(f, g)| {
-            resultant_bivariate_polynomial_system(
-                f,
-                g,
-                CurveResultantParameter::First,
-                resultant_config(),
+            completed(
+                resultant_bivariate_polynomial_system(
+                    f,
+                    g,
+                    CurveResultantParameter::First,
+                    resultant_config(),
+                )
+                .status,
+                &[CurveIntersectionResultantStatus::Constructed],
             )
-            .status
-                == CurveIntersectionResultantStatus::Constructed
         },
     );
 
@@ -1630,14 +1786,16 @@ fn elimination(atlas: &mut Atlas) {
                 (curve(rng), curve(rng))
             },
             |(a, b)| {
-                resultant_parametric_curve_intersection(
-                    a,
-                    b,
-                    CurveResultantParameter::First,
-                    resultant_config(),
+                completed(
+                    resultant_parametric_curve_intersection(
+                        a,
+                        b,
+                        CurveResultantParameter::First,
+                        resultant_config(),
+                    )
+                    .status,
+                    &[CurveIntersectionResultantStatus::Constructed],
                 )
-                .status
-                    == CurveIntersectionResultantStatus::Constructed
             },
         );
     }
@@ -1687,19 +1845,22 @@ fn elimination(atlas: &mut Atlas) {
                 (TrivariatePolynomial::new(tensor), constraint)
             },
             |(polynomial, constraint)| {
-                resultant_trivariate_polynomial_univariate_constraint(
-                    polynomial,
-                    constraint,
-                    TrivariatePolynomialAxis::Third,
-                    resultant_config(),
+                completed(
+                    resultant_trivariate_polynomial_univariate_constraint(
+                        polynomial,
+                        constraint,
+                        TrivariatePolynomialAxis::Third,
+                        resultant_config(),
+                    )
+                    .status,
+                    &[TrivariateConstraintResultantStatus::Constructed],
                 )
-                .status
-                    == TrivariateConstraintResultantStatus::Constructed
             },
         );
     }
 }
 
+/// Generate two dense triangular grids or the sparse pair selected for the elimination sweep.
 fn bivariate_pair(
     kind: &str,
     degree: usize,
@@ -1731,6 +1892,23 @@ fn bivariate_pair(
     }
 }
 
+/// Require a zero residual in every sparse row and preserve assembly or sign failures.
+fn replay_candidate(
+    n: usize,
+    terms: &[SparseResidualTerm],
+    rhs: &[Real],
+    x: &[Real],
+) -> Result<(), String> {
+    let replay = replay_sparse_linear_residuals(n, n, terms, rhs, x, MIN_PRECISION)
+        .map_err(|e| format!("{e:?}"))?;
+    if replay.accepted {
+        Ok(())
+    } else {
+        Err("nonzero sparse residual".into())
+    }
+}
+
+/// Measure dense and sparse exact solves, residual replay, simplex projection and a floating proposal step.
 fn linear_algebra(atlas: &mut Atlas) {
     let group = "linear algebra";
     let dims = [
@@ -1813,9 +1991,8 @@ fn linear_algebra(atlas: &mut Atlas) {
                 (n, terms, rhs)
             },
             move |(n, terms, rhs)| match kind {
-                "general" => {
-                    solve_sparse_linear_system_bareiss(*n, *n, terms, rhs, MIN_PRECISION).is_ok()
-                }
+                "general" => solve_sparse_linear_system_bareiss(*n, *n, terms, rhs, MIN_PRECISION)
+                    .map(|_| ()),
                 "pattern-preserving" => solve_sparse_linear_system_bareiss_pattern_preserving(
                     *n,
                     *n,
@@ -1823,7 +2000,7 @@ fn linear_algebra(atlas: &mut Atlas) {
                     rhs,
                     MIN_PRECISION,
                 )
-                .is_ok(),
+                .map(|_| ()),
                 _ => solve_sparse_linear_system_bareiss_minimum_degree(
                     *n,
                     *n,
@@ -1831,7 +2008,7 @@ fn linear_algebra(atlas: &mut Atlas) {
                     rhs,
                     MIN_PRECISION,
                 )
-                .is_ok(),
+                .map(|_| ()),
             },
         );
     }
@@ -1851,9 +2028,7 @@ fn linear_algebra(atlas: &mut Atlas) {
                 let (terms, rhs, solution) = tridiagonal(n, rational, rng);
                 (n, terms, rhs, solution)
             },
-            |(n, terms, rhs, x)| {
-                replay_sparse_linear_residuals(*n, *n, terms, rhs, x, MIN_PRECISION).is_ok()
-            },
+            |(n, terms, rhs, x)| replay_candidate(*n, terms, rhs, x),
         );
     }
 
@@ -1863,7 +2038,7 @@ fn linear_algebra(atlas: &mut Atlas) {
         "matrix dimension",
         "Lossy dense f64 damped normal-equation proposal step (Levenberg damping 1e-9).",
     );
-    for kind in ["random well-conditioned", "Hilbert (ill-conditioned)"] {
+    for kind in ["random shifted diagonal", "Hilbert (ill-conditioned)"] {
         atlas.sweep(
             kind,
             &powers_of_two(0, 8),
@@ -1922,13 +2097,15 @@ fn linear_algebra(atlas: &mut Atlas) {
                     .collect::<Vec<_>>()
             },
             |vertices| {
-                project_origin_onto_simplex(vertices)
-                    .is_ok_and(|r| r.status == SimplexProjectionStatus::Certified)
+                let report = project_origin_onto_simplex(vertices).map_err(|e| format!("{e:?}"))?;
+                completed(report.status, &[SimplexProjectionStatus::Certified])
+                    .map_err(|e| format!("{e:?}"))
             },
         );
     }
 }
 
+/// Measure candidate and box decisions, rank analysis and numerical solver termination for planted systems.
 fn certification(atlas: &mut Atlas) {
     let group = "certification";
     let dims = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0];
@@ -1951,7 +2128,11 @@ fn certification(atlas: &mut Atlas) {
             |problem| {
                 let analysis = problem.analyze();
                 let report = certify_candidate(&analysis, &context_from_problem(problem));
-                report.all_satisfied() || report.has_certified_violation()
+                if report.all_satisfied() || report.has_certified_violation() {
+                    Ok(())
+                } else {
+                    Err("candidate certification undecided")
+                }
             },
         );
     }
@@ -1960,7 +2141,7 @@ fn certification(atlas: &mut Atlas) {
         group,
         "quadratic Krawczyk box",
         "number of variables",
-        "Interval Krawczyk existence/uniqueness test for n coupled quadratics on a box around a candidate offset by 1/64. The radius-1/2 box is too wide to contract (genuine refusal).",
+        "Interval Krawczyk existence/uniqueness test for n coupled quadratics on a box around a candidate offset by 1/64. The wider box tests whether the package can still certify contraction.",
     );
     for (kind, root, radius) in [
         ("rational, radius 1/16", "rational", frac(1, 16)),
@@ -1976,14 +2157,16 @@ fn certification(atlas: &mut Atlas) {
             },
             |(problem, balls)| {
                 let analysis = problem.analyze();
-                certify_multivariate_quadratic_krawczyk_box(
-                    &analysis,
-                    &context_from_problem(problem),
-                    balls,
-                    POLICY,
+                completed(
+                    certify_multivariate_quadratic_krawczyk_box(
+                        &analysis,
+                        &context_from_problem(problem),
+                        balls,
+                        POLICY,
+                    )
+                    .status,
+                    &[MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot],
                 )
-                .status
-                    == MultivariateQuadraticKrawczykStatus::CertifiedUniqueRoot
             },
         );
     }
@@ -1992,16 +2175,12 @@ fn certification(atlas: &mut Atlas) {
         group,
         "interval box certification",
         "number of variables",
-        "Interval-box residual certification with the retained multivariate-quadratic enclosure package. Success means decided. A box around a root cannot be decided (its residual enclosures contain zero: genuine Unknown); a box 1/2 away from the root proves a violation.",
+        "Interval-box residual certification with the retained multivariate-quadratic enclosure package. Success means decided. The centered and displaced boxes exercise enclosures containing and excluding zero.",
     );
     for (kind, root, offset) in [
         ("rational, box excludes root", "rational", frac(1, 2)),
         ("√2-shifted, box excludes root", "√2", frac(1, 2)),
-        (
-            "rational, box around root (undecidable)",
-            "rational",
-            frac(1, 64),
-        ),
+        ("rational, box around root", "rational", frac(1, 64)),
     ] {
         atlas.sweep(
             kind,
@@ -2020,10 +2199,12 @@ fn certification(atlas: &mut Atlas) {
                     POLICY,
                 )
                 .status;
-                matches!(
+                completed(
                     status,
-                    IntervalBoxCertificationStatus::Certified
-                        | IntervalBoxCertificationStatus::Violation
+                    &[
+                        IntervalBoxCertificationStatus::Certified,
+                        IntervalBoxCertificationStatus::Violation,
+                    ],
                 )
             },
         );
@@ -2044,9 +2225,16 @@ fn certification(atlas: &mut Atlas) {
         },
         |(problem, balls)| {
             let analysis = problem.analyze();
-            certify_affine_krawczyk_box(&analysis, &context_from_problem(problem), balls, POLICY)
-                .status
-                == AffineKrawczykStatus::CertifiedUniqueRoot
+            completed(
+                certify_affine_krawczyk_box(
+                    &analysis,
+                    &context_from_problem(problem),
+                    balls,
+                    POLICY,
+                )
+                .status,
+                &[AffineKrawczykStatus::CertifiedUniqueRoot],
+            )
         },
     );
 
@@ -2057,7 +2245,7 @@ fn certification(atlas: &mut Atlas) {
         "Exact rank analysis of the affine rows of a problem.",
     );
     for (kind, deficient) in [("full rank", false), ("rank n/2 (duplicated rows)", true)] {
-        // The rank-deficient path is super-exponential in n; keep its steps small.
+        // Rank certification may enumerate many minors on duplicated rows.
         let deficient_dims = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
         atlas.sweep(
             kind,
@@ -2068,8 +2256,10 @@ fn certification(atlas: &mut Atlas) {
             },
             |m, rng| affine_system(m as usize, deficient, &Real::zero(), rng).0,
             |problem| {
-                analyze_exact_affine_rank(&problem.analyze(), MIN_PRECISION).status
-                    == ExactAffineRankStatus::Certified
+                completed(
+                    analyze_exact_affine_rank(&problem.analyze(), MIN_PRECISION).status,
+                    &[ExactAffineRankStatus::Certified],
+                )
             },
         );
     }
@@ -2120,22 +2310,7 @@ fn nonlinear_proposal(
     }
 }
 
-/// The public atlas outcome must retain a solver failure reason even when an
-/// ordinary zero-residual control succeeds without taking a step.
-#[cfg(test)]
-#[test]
-fn nonlinear_atlas_preserves_solver_status() {
-    use perf_atlas::Outcome;
-    let mut problem = Problem::default();
-    let engine = ProposalEngineKind::Bfgs;
-    assert!(nonlinear_proposal(&problem, engine).succeeded());
-    let huge = Real::from(2).powi_i64(1024).unwrap();
-    problem.add_constraint(Constraint::equality("huge", Expr::real(huge)));
-    let failed = nonlinear_proposal(&problem, engine);
-    assert!(!failed.succeeded());
-    assert_eq!(failed.reason().as_deref(), Some("EvaluationFailed"));
-}
-
+/// Measure compilation, replay, evaluation and differentiation with setup and output diagnostics around each timed call.
 fn expression_programs(atlas: &mut Atlas) {
     let group = "expression programs";
     let sizes = powers_of_two(0, 11);
@@ -2143,7 +2318,7 @@ fn expression_programs(atlas: &mut Atlas) {
     atlas.operation(
         group,
         "compile",
-        "expression size (operations)",
+        "expression construction steps",
         "Compiles one source expression tree into a flat validated program (includes source traversal and deduplication).",
     );
     for kind in EXPR_KINDS {
@@ -2163,7 +2338,7 @@ fn expression_programs(atlas: &mut Atlas) {
     atlas.operation(
         group,
         "replay definition",
-        "expression size (operations)",
+        "expression construction steps",
         "Validates and rebuilds a program from its owned definition (includes cloning the definition).",
     );
     for kind in EXPR_KINDS {
@@ -2183,7 +2358,7 @@ fn expression_programs(atlas: &mut Atlas) {
     atlas.operation(
         group,
         "evaluate exact (Real)",
-        "expression size (operations)",
+        "expression construction steps",
         "Exact Real evaluation at x_i = (i+1)/3. Transcendental results stay symbolic/lazy; rational Horner values grow by ~1.6 bits per step.",
     );
     for kind in EXPR_KINDS {
@@ -2221,7 +2396,7 @@ fn expression_programs(atlas: &mut Atlas) {
     atlas.operation(
         group,
         "evaluate tree (Expr::eval_real)",
-        "expression size (operations)",
+        "expression construction steps",
         "Recursive exact evaluation of the source tree with a hash-map binding, for comparison with program evaluation.",
     );
     for kind in EXPR_KINDS {
@@ -2246,7 +2421,7 @@ fn expression_programs(atlas: &mut Atlas) {
     atlas.operation(
         group,
         "evaluate dyadic interval",
-        "expression size (operations)",
+        "expression construction steps",
         "Certified dyadic interval image on boxes of width 2^-20 at output precision 2^-64.",
     );
     for kind in EXPR_KINDS {
@@ -2292,7 +2467,7 @@ fn expression_programs(atlas: &mut Atlas) {
     atlas.operation(
         group,
         "float proposal estimate",
-        "expression size (operations)",
+        "expression construction steps",
         "Lossy f64 evaluation of a prepared float-proposal schedule.",
     );
     for kind in EXPR_KINDS {
@@ -2316,33 +2491,25 @@ fn expression_programs(atlas: &mut Atlas) {
     atlas.operation(
         group,
         "symbolic derivative (Expr)",
-        "expression size (operations)",
-        "Expr::derivative with respect to the first variable (tree rewriting, no simplification).",
+        "expression construction steps",
+        "Expr::derivative with respect to the first variable (tree rewriting with local simplification).",
     );
     for kind in EXPR_KINDS {
         atlas.sweep(
             kind,
             &powers_of_two(0, 9),
             |m, _| expression(kind, m as usize).0,
-            |e| {
-                let derivative = e.derivative(SymbolId(0));
-                std::hint::black_box(&derivative);
-                true
-            },
+            |e| Some(e.derivative(SymbolId(0))),
         );
     }
 
-    let jacobian_kinds = [
-        "chain Σ x_i x_{i+1}",
-        "dense Σ_{i,j} x_i x_j",
-        "sin(x_i)·x_{i+1}",
-    ];
+    let jacobian_kinds = ["x_i x_{i+1} + x_i", "Σ_j x_i x_j", "sin(x_i)·x_{i+1}"];
     let jacobian_source = |kind: &str, n: usize| -> ExpressionProgram {
         let sources: Vec<Expr> = (0..n)
             .map(|i| match kind {
-                "chain Σ x_i x_{i+1}" => add(mul(var(i), var((i + 1) % n)), var(i)),
-                "dense Σ_{i,j} x_i x_j" => {
-                    balanced(&(0..n).map(|j| mul(var(i), var(j))).collect::<Vec<_>>())
+                "x_i x_{i+1} + x_i" => add(mul(var(i), var((i + 1) % n)), var(i)),
+                "Σ_j x_i x_j" => {
+                    balanced_sum(&(0..n).map(|j| mul(var(i), var(j))).collect::<Vec<_>>())
                 }
                 _ => mul(var(i).sin(), var((i + 1) % n)),
             })
@@ -2398,7 +2565,7 @@ fn expression_programs(atlas: &mut Atlas) {
     atlas.operation(
         group,
         "program composition",
-        "outer expression size (operations)",
+        "outer expression construction steps",
         "Composes an outer one-variable program with one output of an inner program, as a shared flat DAG.",
     );
     for (kind, outer_kind) in [
@@ -2427,6 +2594,7 @@ fn expression_programs(atlas: &mut Atlas) {
     }
 }
 
+/// Measure coefficient programs, certified models, enclosure and composition as order, width or dimension varies.
 fn taylor_models(atlas: &mut Atlas) {
     let group = "Taylor models";
     let orders = [
@@ -2468,7 +2636,7 @@ fn taylor_models(atlas: &mut Atlas) {
         group,
         "Taylor model by order",
         "Taylor order",
-        "Certified univariate Taylor model (exact coefficients plus dyadic remainder) on [-1/16, 1/16]. For 1/(1−x) from order 10 the unsimplified high-order derivative's denominator enclosure contains zero, so the model is refused (genuine ContainsZero).",
+        "Certified univariate Taylor model (exact coefficients plus dyadic remainder) on [-1/16, 1/16]. Higher derivatives can introduce denominator enclosures containing zero. A refused point retains the Taylor error.",
     );
     for kind in TAYLOR_KINDS {
         atlas.sweep(
@@ -2532,7 +2700,7 @@ fn taylor_models(atlas: &mut Atlas) {
             &[1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0],
             |m, _| {
                 let n = m as usize;
-                let source = balanced(
+                let source = balanced_sum(
                     &(0..n)
                         .map(|i| mul(var(i).sin(), var((i + 1) % n)))
                         .collect::<Vec<_>>(),
@@ -2559,11 +2727,11 @@ fn taylor_models(atlas: &mut Atlas) {
             |m, _| taylor_model(&taylor_program(kind), taylor_request(1, m as usize, 4)),
             |model| {
                 // A missing model means its construction was refused.
-                model.as_ref().and_then(|model| {
-                    model
-                        .enclose_on(&[d(0, 1, -5)], &mut graph(), &mut arithmetic())
-                        .ok()
-                })
+                model.as_ref().map_err(Clone::clone)?.enclose_on(
+                    &[d(0, 1, -5)],
+                    &mut graph(),
+                    &mut arithmetic(),
+                )
             },
         );
     }
@@ -2702,7 +2870,7 @@ fn taylor_models(atlas: &mut Atlas) {
                     &mut graph(),
                 )
                 .expect("compiles");
-                let inner_model = taylor_model(&inner_program, taylor_request(1, order, 4));
+                let inner_model = taylor_model(&inner_program, taylor_request(1, order, 4))?;
                 let outer_model = taylor_model(
                     &outer_program,
                     TaylorRequest {
@@ -2711,24 +2879,59 @@ fn taylor_models(atlas: &mut Atlas) {
                         order,
                         precision: -64,
                     },
-                );
-                inner_model
-                    .zip(outer_model)
-                    .map(|(i, o)| (Arc::new(i), Arc::new(o)))
+                )?;
+                Ok::<_, TaylorError>((Arc::new(inner_model), Arc::new(outer_model)))
             },
             |models| {
                 // A missing model means the outer or inner construction was refused.
-                models.as_ref().and_then(|(inner, outer)| {
-                    inner
-                        .clone()
-                        .compose(outer.clone(), &mut graph(), &mut arithmetic())
-                        .ok()
-                })
+                let (inner, outer) = models
+                    .as_ref()
+                    .map_err(|e| TaylorPolynomialError::Taylor(e.clone()))?;
+                inner
+                    .clone()
+                    .compose(outer.clone(), &mut graph(), &mut arithmetic())
             },
         );
     }
 }
 
+/// Require the promised width on every positive-width root enclosure. The solver
+/// also stops at its step cap, even when that leaves a wider certified interval.
+fn budgeted_isolation(u: &Univariate, units: usize, steps: usize) -> Result<(), String> {
+    let width = dyadic_real(1, 32);
+    let report = with_budget(
+        WorkBudget {
+            refinements: units,
+            ..WorkBudget::UNLIMITED
+        },
+        || {
+            isolate_univariate_polynomial_expr_with_config(
+                0,
+                &u.expr,
+                &u.problem,
+                RootIsolationConfig {
+                    policy: POLICY,
+                    max_interval_width: Some(width.clone()),
+                    max_refinement_steps: steps,
+                },
+            )
+        },
+    )
+    .result
+    .map_err(|error| format!("{error:?}"))?;
+    isolation_complete(report.status).map_err(|error| format!("{error:?}"))?;
+    if report
+        .intervals
+        .iter()
+        .all(|i| i.exact_root.is_some() || (&i.upper - &i.lower) <= width)
+    {
+        Ok(())
+    } else {
+        Err("requested root width was not reached".into())
+    }
+}
+
+/// Compare monitored and unmonitored isolation and sweep root-refinement allowances at fixed target width.
 fn work_budgets(atlas: &mut Atlas) {
     let group = "work budgets";
 
@@ -2736,7 +2939,7 @@ fn work_budgets(atlas: &mut Atlas) {
         group,
         "isolation under a refinement budget",
         "admitted root-refinement units",
-        "Isolates and refines every root to width 2^-32 inside with_budget. Small budgets fail with typed exhaustion (intended, shown as errors); the curve flattens once the budget suffices.",
+        "Isolates and refines every root to width 2^-32 inside with_budget. A denied refinement retains its budget receipt. The 64-step cap can leave an interval wider than requested.",
     );
     let budget_kinds: [(&str, FixedPoly); 3] = [
         ("Mignotte deg 16, a=16", || reals(&mignotte(16, 16))),
@@ -2748,31 +2951,7 @@ fn work_budgets(atlas: &mut Atlas) {
             kind,
             &powers_of_two(0, 14),
             |m, _| (univariate(make_poly()), m as usize),
-            |(u, units)| {
-                with_budget(
-                    WorkBudget {
-                        refinements: *units,
-                        ..WorkBudget::UNLIMITED
-                    },
-                    || {
-                        isolated(
-                            &isolate_univariate_polynomial_expr_with_config(
-                                0,
-                                &u.expr,
-                                &u.problem,
-                                RootIsolationConfig {
-                                    policy: POLICY,
-                                    max_interval_width: Some(dyadic_real(1, 32)),
-                                    max_refinement_steps: 64,
-                                },
-                            )
-                            .status,
-                        )
-                    },
-                )
-                .result
-                .unwrap_or(false)
-            },
+            |(u, units)| budgeted_isolation(u, *units, 64),
         );
     }
 
@@ -2782,25 +2961,32 @@ fn work_budgets(atlas: &mut Atlas) {
         "polynomial degree",
         "The same dense 32-bit isolation with no budget scope, an unlimited budget scope, and a cancellable unlimited scope.",
     );
+    let common_seed = atlas.rng("budget scope overhead", "dense 32-bit");
     for kind in ["no scope", "unlimited budget", "cancellable"] {
         atlas.sweep(
             kind,
             &powers_of_two(1, 6),
-            |m, rng| {
+            |m, _| {
                 (
-                    univariate(dense_int(rng, m as usize, 32)),
+                    univariate(dense_int(&mut common_seed.clone(), m as usize, 32)),
                     CancellationToken::new(),
                 )
             },
             move |(u, token)| match kind {
-                "no scope" => isolate(u),
+                "no scope" => isolate(u).map_err(|e| format!("{e:?}")),
                 "unlimited budget" => with_budget(WorkBudget::UNLIMITED, || isolate(u))
                     .result
-                    .unwrap_or(false),
+                    .map_err(|e| format!("{e:?}"))
+                    .and_then(|r| r.map_err(|e| format!("{e:?}"))),
                 _ => with_cancellable_budget(WorkBudget::UNLIMITED, token, || isolate(u))
                     .result
-                    .unwrap_or(false),
+                    .map_err(|e| format!("{e:?}"))
+                    .and_then(|r| r.map_err(|e| format!("{e:?}"))),
             },
         );
     }
 }
+
+#[cfg(test)]
+#[path = "perf_atlas/tests.rs"]
+mod tests;

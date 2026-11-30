@@ -666,9 +666,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "ce9f112fbaa73e129eef9e12c66a7268f58419f74ac17822b8f14d301c689912",
-      "review_base_revision": "6f4057d93",
-      "reviewed_sha256": "ef0ecb2d139809fff138a55307001d286b1456ce354925c8651b21e75fc18a97",
-      "generated_scope": "Reviewed layered expression/Taylor and serde features, target-specific WASI dev dependencies, package include list and example/benchmark gates. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Verified the benchmark-report development feature in locked Cargo metadata and compiled the benchmark consumers. The README regression uses an existing workspace-resolved TOML parser as a dev dependency and compares the published table with the actual feature declarations."
+      "review_base_revision": "662af6057",
+      "reviewed_sha256": "f200f30d4431b61a16aea5685af798ecf551083901480de06d4600631a8c4929",
+      "generated_scope": "Reviewed layered expression/Taylor and serde features, target-specific WASI dev dependencies, package include list and example/benchmark gates. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Verified the benchmark-report development feature in locked Cargo metadata and compiled the benchmark consumers. The README regression uses an existing workspace-resolved TOML parser as a dev dependency and compares the published table with the actual feature declarations. The feature-gated atlas example now participates in the normal test selection. Its harness passed with minimum features, all features and on WASI Preview 1."
     },
     {
       "path": "crates/hypersolve/README.md",
@@ -727,8 +727,11 @@
     {
       "path": "crates/hypersolve/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "26ab64882b09e9ba2aae7b5d6e0b19afdb4422743ca0f7323eee03c3cf36a007"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "26ab64882b09e9ba2aae7b5d6e0b19afdb4422743ca0f7323eee03c3cf36a007",
+      "generated_scope": "Reviewed all nine operation groups, input builders, measurement callbacks, report statuses, feature gates and CLI entry point. The warning-denied private JSON build found documentation on all 88 emitted items. The test harness exercises 14 documented tests reviewed in the companion module. Native resource reports cover the Mignotte cluster, modular filter, derivative and refinement budget series. These samples make no whole-atlas performance claim.",
+      "review_base_revision": "662af6057",
+      "reviewed_sha256": "59b0e0577d1606ba700396950dc782a98d3dd25fd6ea7ebcb7ba906a4bd84d38"
     },
     {
       "path": "crates/hypersolve/src/expression_program.rs",
@@ -942,9 +945,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "9a939fda20ffb920db75f0b42e3312da496df1e191e0decc8300d4c0d1c18c78",
-      "review_base_revision": "f34119c12",
-      "reviewed_sha256": "6ccbd3446792dad4aeff5a55dcb0454a5e0cea38811c2cf0e36ae968ed84a66d",
-      "generated_scope": "Read the entire historical migration guide, including the modeling rename tables, receipts, interchange versions, resource failures, feature flags and archived qualification records. Verified local destinations and anchors, checked the historical rename diff, and exercised the current placement, session and receipt contracts. Historical timings and serialized baselines belong to their dated qualification records."
+      "review_base_revision": "662af6057",
+      "reviewed_sha256": "2e69ae8ca6a7d91dfdfaeb6a4a853f381292b114f08e5f3ea398eb3e8ddb0fb5",
+      "generated_scope": "Read the entire historical migration guide, including the modeling rename tables, receipts, interchange versions, resource failures, feature flags and archived qualification records. Verified local destinations and anchors, checked the historical rename diff, and exercised the current placement, session and receipt contracts. Historical timings and serialized baselines belong to their dated qualification records. Verified the Hypersolve atlas transition against exact fixture tests, measured outputs and the previous generator formulas."
     },
     {
       "path": "docs/RELEASE.md",

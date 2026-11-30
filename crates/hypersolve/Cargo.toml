@@ -114,6 +114,7 @@ required-features = ["interval-program"]
 
 [[example]]
 name = "perf_atlas"
+test = true
 required-features = ["interval-lattice", "taylor-composition", "taylor-noise", "float-proposal-program"]
 
 [[bench]]

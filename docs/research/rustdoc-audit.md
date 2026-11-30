@@ -34033,6 +34033,47 @@ individually attached documentation. The standalone test bodies were
 reviewed in source. Warning-denied private HTML and targeted Clippy,
 workspace formatting and the ten scope tests passed.
 
+## Hypersolve performance atlas (30 November 2026)
+
+Reviewed all of `crates/hypersolve/examples/perf_atlas.rs` and
+`crates/hypersolve/examples/perf_atlas/tests.rs`, covering the scalar and
+polynomial generators, every setup and timed callback in the nine operation
+groups, model composition, resource diagnostics and the feature-gated
+test harness. The example owns the workload and its published outcome.
+P5, P6 and P39 apply to its finite input axes, failure reasons and claims
+of completion.
+
+At `662af6057` exact substitution failed at the advertised second root,
+the degree-two Mignotte vector had a cubic coefficient, and a seeded draw
+bounded to degree one returned four coefficients. The repaired gap fixtures
+cover exponents 1 through 1024 at selected points. The Mignotte coefficient
+axis now reaches 2^128. Planted factors retain the advertised total degree.
+An absent root is observable during operand preparation. The sparse replay
+requires every residual to vanish, and an isolated interval must meet the
+budget workload’s requested width or carry an exact root witness.
+The atlas now distinguishes a denied refinement from a completed
+isolation that stopped short of that width.
+
+The 14 example regressions passed natively with all features and with
+the four minimum example features, and on WASI Preview 1 with the minimum
+features. The represented-root, affine-rank and Taylor-composition
+integration tests passed (63 tests). Private Rustdoc HTML and JSON and
+warning-denied example Clippy passed. All 88 named local items emitted
+by the private JSON build have attached documentation. The test-only
+module and test bodies were reviewed in source and executed separately.
+The three ceiling-outcome and five resource-report renderer tests passed.
+
+In four native quick resource runs, all eight cluster points completed.
+Ten modular points proved coprimality and ten reported
+`CommonFactorLikely`. The budget series had 25 completed points and 20
+denied refinements with budget receipts. The derivative series completed
+34 points with retained output, reached two ceilings and skipped four
+subsequent points. These are workload outcomes on one host. They do not
+establish relative speed or a universal solver completion bound.
+
+This brings whole-file review of the integration list to 111 of 115 entries.
+The repository-wide source and generated-documentation reviews remain open.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

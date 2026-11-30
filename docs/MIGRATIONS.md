@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypersolve performance atlas fixtures and outcomes (2026-11-30)
+
+Regenerate baselines for root separation, Mignotte coefficients, polynomial
+degree, affine rank and budget-scope overhead. Earlier close-pair points at
+exponent `k` measured a gap of `2^-(k+1)`. The degree-eight Mignotte
+coefficient sweep now has its own operation and reaches `a = 2^128`.
+The three scope-overhead series use identical polynomial coefficients at
+each degree. Monic arithmetic fuzz samples report a rootless operand during
+setup. The expression series formerly labeled `balanced product tree` is
+`balanced sum of products`. Expression magnitudes count construction steps.
+The symbolic derivative resource series retains its output tree.
+
+A modular coprimality success now requires a certificate. Shared-factor
+indications appear with the reason `CommonFactorLikely`. Root-refinement
+points require the advertised width or an exact point witness. Taylor
+construction, solver refusal and budget exhaustion now carry reasons in
+the report. Timing and resource comparisons should use matching fixtures
+and completion criteria.
+
 ## Hypercurve circular straight-skeleton trajectories and terminal pairs (2026-11-30)
 
 Callers inspecting a trajectory or graph arc should handle a line at a
