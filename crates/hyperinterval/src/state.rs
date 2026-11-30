@@ -38,7 +38,8 @@ pub enum IntervalError {
     NonDyadicEndpoint,
     /// An exact or outward-rounded endpoint is not representable.
     Overflow,
-    /// Strict division cannot consume a denominator containing zero.
+    /// A required denominator can be zero. This includes strict division by a
+    /// zero-containing interval and a rational exponent with denominator zero.
     ContainsZero,
     /// The input has no points in the real domain of the requested function.
     EmptyDomain,
@@ -55,7 +56,8 @@ pub enum IntervalError {
     /// A declared intermediate-size reservation exceeds its configured limit.
     #[cfg(feature = "dyadic")]
     SizeExhausted,
-    /// The floating-point environment cannot support the certified backend.
+    /// The compiled target and enabled features lack qualification for nonempty
+    /// strict IEEE ingress. The backend decides this independently of the rounding mode.
     UnqualifiedEnvironment,
 }
 
@@ -127,7 +129,26 @@ pub enum MidpointRounding {
 /// An image enclosure together with its source-domain qualification.
 ///
 /// This payload does not itself certify an arbitrary user-supplied enclosure.
-/// Consumers must retain the contract of the operation that produced it.
+/// Coverage describes the input to the operation that produced this result.
+/// Passing `range` to another operation, or serializing only its endpoints,
+/// leaves the earlier coverage with the caller. A complete image can still
+/// require outward rounding on the chosen endpoint grid.
+#[cfg_attr(
+    feature = "fixed",
+    doc = "
+```
+use hyperinterval::{DomainCoverage, FixedInterval};
+type I = FixedInterval<i32, 0>;
+let clipped = I::new(-1, 2).unwrap().sqrt().unwrap();
+let whole = I::new(0, 2).unwrap().sqrt().unwrap();
+assert_eq!(clipped.range.bounds(), Some((0, 2)));
+assert_eq!(clipped.range, whole.range);
+assert_eq!(clipped.domain, DomainCoverage::Partial);
+assert_eq!(whole.domain, DomainCoverage::Complete);
+assert_eq!(clipped.range.sqrt().unwrap().domain, DomainCoverage::Complete);
+```
+"
+)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RangeEnclosure<I> {
     /// Enclosure of the defined image.

@@ -1,3 +1,4 @@
+//! Check eight fixed grids and both IEEE widths against GMP and MPFR, including typed failure after replay.
 #![no_main]
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
@@ -9,6 +10,7 @@ mod fixed_oracle;
 mod oracle;
 
 fuzz_target!(|data: [u64; 2]| {
+    /// Feed the same input words to each fixed-point configuration as signed numerators.
     macro_rules! fixed {
         ($ty:ty, $($frac:literal),*) => {$({
             let a=data[0] as $ty;
@@ -21,18 +23,24 @@ fuzz_target!(|data: [u64; 2]| {
     }
     fixed!(i32, 0, 15, 30, 31);
     fixed!(i64, 0, 30, 62, 63);
+    /// Decode both endpoint words, check their directed root image, then classify squaring after replay.
     macro_rules! ieee {
-        ($float:ty, $bits:ty, $interval:ident, $root:ident) => {{
+        ($float:ty, $bits:ty, $interval:ident, $root:ident, $from:ident) => {{
             let a = <$float>::from_bits(data[0] as $bits);
             let b = <$float>::from_bits(data[1] as $bits);
-            let (x, y) = ($interval::point(a), $interval::point(b));
-            if !a.is_finite() {
-                assert_eq!(x, Err(IntervalError::NonFiniteEndpoint));
-            }
-            if !b.is_finite() {
-                assert_eq!(y, Err(IntervalError::NonFiniteEndpoint));
-            }
-            if let (Ok(x), Ok(y)) = (x, y) {
+            let point = |value: $float| {
+                let result = $interval::point(value);
+                if !$interval::backend_supported() {
+                    assert_eq!(result, Err(IntervalError::UnqualifiedEnvironment));
+                    None
+                } else if value.is_finite() {
+                    Some(result.unwrap())
+                } else {
+                    assert_eq!(result, Err(IntervalError::NonFiniteEndpoint));
+                    None
+                }
+            };
+            if let (Some(x), Some(y)) = (point(a), point(b)) {
                 let result = x.hull(&y).sqrt();
                 if a.max(b) < 0.0 {
                     assert_eq!(result, Err(IntervalError::EmptyDomain));
@@ -60,7 +68,12 @@ fuzz_target!(|data: [u64; 2]| {
                     assert_eq!(restored, result.range);
                     // Finite squaring may legitimately overflow for a rounded
                     // upper root of MAX. A successful square contains the source.
-                    if let Ok(square) = restored.square() {
+                    let upper_squared = rug::Rational::$from(upper).unwrap().square();
+                    let maximum = rug::Rational::$from(<$float>::MAX).unwrap();
+                    if upper_squared > maximum {
+                        assert_eq!(restored.square(), Err(IntervalError::Overflow));
+                    } else {
+                        let square = restored.square().unwrap();
                         assert!(
                             x.hull(&y)
                                 .intersection(&$interval::new(0.0, <$float>::MAX).unwrap())
@@ -71,6 +84,6 @@ fuzz_target!(|data: [u64; 2]| {
             }
         }};
     }
-    ieee!(f32, u32, F32Enclosure, sqrt_f32);
-    ieee!(f64, u64, F64Enclosure, sqrt_f64);
+    ieee!(f32, u32, F32Enclosure, sqrt_f32, from_f32);
+    ieee!(f64, u64, F64Enclosure, sqrt_f64, from_f64);
 });

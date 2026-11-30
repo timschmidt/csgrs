@@ -34489,6 +34489,83 @@ focused Clippy, private Rustdoc and the scope scanner regressions passed.
 The full cross-GMP WASI runner and AArch64 execution were outside this
 focused run. The integration register remains at 112 of 115 whole files.
 
+## Principal square-root enclosures and their domain receipts (30 November 2026)
+
+Reviewed these Hyperinterval files against `8aace0d52` and the resulting
+changes. P1, P3, P5, P6 and P19 apply to outward endpoints, domain clipping,
+resource refusal and reuse. Also checked the root paths in `dyadic.rs`,
+`fixed_arithmetic.rs`, `ieee.rs` and `float.rs`.
+
+| File | Whole-file review |
+| --- | --- |
+| `crates/hyperinterval/src/sqrt.rs` | Shared unsigned floor and ceiling, including the ceiling of the root of the maximum u128. |
+| `crates/hyperinterval/src/state.rs` | Typed errors and their sources, operation-local domain coverage, rounding choices and sign-set union. |
+| `crates/hyperinterval/tests/primitive_roots.rs` | Both fixed widths at all 96 valid scales, both IEEE widths, signed zero, subnormals, extrema, domain errors and replay. |
+| `crates/hyperinterval/tests/square_roots.rs` | Dyadic and rational grids, neighboring squares, complete and clipped images, per-stage refusals and generated operands. |
+| `crates/hyperinterval/tests/support/primitive_sqrt_oracle.rs` | Directed IEEE projections of MPFR roots, canonical zero and adjacent-float squared inequalities. |
+| `crates/hyperinterval/tests/support/fixed_sqrt_oracle.rs` | Exact GMP inequalities for tight lattice bounds and the threshold beyond which fixed upper storage overflows. |
+| `crates/hyperinterval/tests/support/sqrt_oracle.rs` | GMP containment, neighboring grid cells, grid alignment and sufficient precision for the independent directed MPFR checks. |
+| `crates/hyperinterval/tests/support/dyadic_oracle.rs` | Exact transfer of signed mantissas, including binary scale, to GMP. |
+| `crates/hyperinterval/tests/support/rational_coordinate.rs` | Exact x-coordinate of an intersection with a horizontal line, retaining its potentially unreduced ratio. |
+| `crates/hyperinterval/tests/support/rational_sqrt_sources.rs` | Three representations for root admission, stored reduction width, optional cache warming and independently known lower grid coordinates. |
+| `crates/hyperinterval/tests/monotone_ingress.rs` | Exponential, logarithm, arctangent and root ingress, cold and warm reduction charges, partial domains and exact reuse of outward endpoints. |
+| `crates/hyperinterval/tests/fractional_power_ingress.rs` | Shared and separate generated endpoints, invalid exponent denominators, exact work cutoffs and square root through the rational-power consumer. |
+| `crates/hyperinterval/tests/periodic_ingress.rs` | All four periodic functions, both endpoint positions, ordered debits, directed cells, cold dispatch and warm retry. |
+| `crates/hyperinterval/fuzz/fuzz_targets/primitive_roots.rs` | Fixed and IEEE ingress, typed domain failures, tight roots and square overflow after replay. |
+| `crates/hyperinterval/fuzz/fuzz_targets/square_roots.rs` | Five input words select dyadic and rational intervals and output grids. A second root and a square consume the decoded result. |
+| `crates/hyperinterval/conformance/primitive_root_cost.rs` | Six fixed grids and each qualified IEEE width, domain receipt, endpoint checks and owned timed images. |
+| `crates/hyperinterval/conformance/sqrt_cost.rs` | Two input families, four source intervals and four requested grids, coverage and endpoint checks before timing. |
+
+For the odd integer `r = 2^4096 + 1`, the old fixed-precision MPFR check
+rejected the correct upper endpoint at `r² − 1`. The exact GMP endpoint and
+neighbor checks had succeeded. The oracle now uses enough significand bits
+to represent both returned grid coordinates and their squares. Directed input
+rounding therefore stays between the squared bounds even at a perfect
+square. The regression requires the tight unit-grid bounds at `r² − 1`,
+`r²` and `r² + 1` independently of both reference calculations.
+
+The new domain example obtains identical ranges for square roots of
+[−1,2] and [0,2] while preserving their different coverage receipts.
+For the maximum finite IEEE input, a root succeeds with complete coverage,
+and squaring the decoded enclosure overflows at both widths. The fuzzer
+now checks successful finite ingress and uses the GMP square of the upper
+endpoint to distinguish required completion from genuine overflow.
+
+The base IEEE-only root harness listed zero tests under qualified WASI
+Preview 1. The full scalar runner now requires each portable IEEE root
+case and the wide dyadic witness in its guest report. On stable it passed
+299 guest tests and nine OS-dependent host tests, compared 450 rational
+dispatch rows, and completed five native-parent to fresh-guest replays.
+Rebuilt the GMP/MPFR libraries for 32-bit WASI in temporary storage. The
+unqualified configuration also passed its three IEEE root cases. Checked
+the final shared fixture module from its monotone, fractional-power,
+periodic and projection consumers on the host and in WASI.
+
+The all-feature library JSON for the square-root helper and shared state
+contains 50 documented items and 17 derived trait members without separate
+prose. The five private test-target inventories contain 50 documented
+entries and four derived members without attached prose, counting shared
+fixtures per target. Used Cargo's checked package library and dependency
+search paths for these nightly test-target inventories. Inspected the
+rendered public coverage example, normalized dyadic grid contract and
+private unsigned root helper. Function-local items and test bodies were
+reviewed in source and the affected tests executed.
+
+Native root, float, fractional-power, ingress and domain suites passed,
+as did all 18 Hyperinterval doctests and ten downstream norm/replay tests.
+Rust 1.88 passed the 16 applicable library and root tests and checked the
+allocation-free fixed/IEEE library for Cortex-M4. Each of the two seeded
+root fuzzers completed 12,000 AddressSanitizer runs with leak detection
+disabled. The release probes produced all 960 primitive and 640 dyadic
+or rational samples. The unqualified WASI primitive probe produced its
+720 fixed samples. No timing comparison was made. Focused Clippy, formatting
+and the scope scanner regressions passed under the owner's check waiver.
+
+Reviewed both square-root sections of `INTERVAL_REFACTOR_PROGRESS.md`
+against the historical and current kernels, probe dimensions, and the two
+archive digests, byte counts and file counts. Exponential admission onward
+remains open. The integration register remains at 112 of 115 whole files.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

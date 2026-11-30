@@ -5,8 +5,12 @@ use hyperinterval::{
     DomainCoverage, DyadicBudget, DyadicInterval, ExtendedInterval, IntervalError, IntervalSet2,
     RangeEnclosure, RationalInterval,
 };
-include!("support/rational_coordinate.rs");
+use hyperreal::Rational;
+#[path = "support/rational_coordinate.rs"]
+mod rational_coordinate;
+use rational_coordinate::coordinate;
 
+/// Evaluate once and, when tracing is enabled, require the operation to produce no scalar dispatch events.
 fn without_dispatch<T>(evaluate: impl FnOnce() -> T) -> T {
     #[cfg(feature = "dispatch-trace")]
     {
@@ -20,15 +24,21 @@ fn without_dispatch<T>(evaluate: impl FnOnce() -> T) -> T {
     evaluate()
 }
 
+/// Periodic maps sharing the generated-rational admission fixtures.
 #[derive(Clone, Copy, Debug)]
 enum Function {
+    /// Sine image on the retained dyadic grid.
     Sin,
+    /// Cosine image on the retained dyadic grid.
     Cos,
+    /// Tangent image with possible pole-separated components.
     Tan,
+    /// Cotangent image with possible pole-separated components.
     Cot,
 }
 
 impl Function {
+    /// Evaluate on the 2^-8 grid and retain finite or split components and coverage.
     fn image(
         self,
         input: &RationalInterval,
@@ -47,6 +57,7 @@ impl Function {
     }
 }
 
+/// Reject an oversized endpoint in either position before the source is reduced.
 #[test]
 fn stored_widths_and_work_are_checked_before_either_source_is_reduced() {
     use Function::*;
@@ -79,6 +90,7 @@ fn stored_widths_and_work_are_checked_before_either_source_is_reduced() {
     }
 }
 
+/// Check the same directed grid cells across ratio representations and retry at the exact work cutoff.
 #[test]
 fn equivalent_stored_sources_preserve_each_certified_range_and_retry() {
     use Function::*;
@@ -118,6 +130,7 @@ fn equivalent_stored_sources_preserve_each_certified_range_and_retry() {
     }
 }
 
+/// Check remaining work after each denied reduction and verify cold and warm dispatches on retry.
 #[test]
 fn reduction_of_the_left_endpoint_waits_for_the_right_endpoint_reservation() {
     use Function::*;

@@ -2,13 +2,14 @@
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
-use hyperinterval::{DyadicBudget, DyadicInterval, RationalInterval};
+use hyperinterval::{DomainCoverage, DyadicBudget, DyadicInterval, RationalInterval};
 use hyperreal::Rational;
 use std::{hint::black_box, time::Instant};
 #[cfg(not(target_env = "msvc"))]
 #[path = "../tests/support/sqrt_oracle.rs"]
 mod sqrt_oracle;
 
+/// Time complete dyadic and rational square-root images at four grids and verify the domain for each input.
 fn main() {
     println!("backend,case,precision,sample,elapsed_ns,completed_images");
     for (name, a, b) in [
@@ -37,9 +38,18 @@ fn main() {
                             .unwrap()
                     }
                 };
+                let result = work();
+                assert_eq!(
+                    result.domain,
+                    if a < 0 {
+                        DomainCoverage::Partial
+                    } else {
+                        DomainCoverage::Complete
+                    }
+                );
                 #[cfg(not(target_env = "msvc"))]
                 sqrt_oracle::verify(
-                    &work().range,
+                    &result.range,
                     rug::Rational::from((a.max(0), 65536)),
                     rug::Rational::from((b, 65536)),
                     precision,

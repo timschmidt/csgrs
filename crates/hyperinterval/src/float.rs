@@ -478,6 +478,8 @@ macro_rules! enclosure {
             /// Negative source members are excluded with `Partial` coverage;
             /// strictly negative nonempty input returns `EmptyDomain`. Empty
             /// maps to empty with `Complete` coverage on every target.
+            /// The upper endpoint can round above the true root. Squaring that
+            /// enclosure can overflow even when its original source was finite.
             pub fn sqrt(&self) -> Result<RangeEnclosure<Self>, IntervalError> {
                 let Some((a, b)) = self.bits() else {
                     return Ok(RangeEnclosure {

@@ -846,9 +846,10 @@ nonempty input. No existing consumer dispatch or scalar kernel was changed.
 For positive n/d after exact binary scaling, let q=floor(n/d). Then
 floor(sqrt(n/d))=floor(sqrt(q)); the upper endpoint is the same exactly when
 n/d is integral and q is a square, otherwise it is one grid unit higher.
-Monotonicity on the clipped nonnegative domain selects endpoint images. The
-shared existing scaled-quotient helper and num-bigint integer square root
-supply these operations. No rounded source interval substitutes for the input.
+Monotonicity on the clipped nonnegative domain selects endpoint images. The implementation at `0b9798d02`
+used the shared scaled-quotient helper and num-bigint integer square root.
+The current kernel uses the quotient and remainder of the admitted scaled
+ratio directly, so a discarded fractional part still forces the ceiling up. No rounded source interval substitutes for the input.
 Num-bigint may use a float proposal for a Newton seed when its std feature is
 unified; integer iteration establishes the result. That proposal is not an
 accepted endpoint certificate.
@@ -886,7 +887,7 @@ branch denominator is reported. Report/export and diagnostic dump succeeded;
 both mismatches identify excluded Rug OptRational::parts records, not a
 Hyperinterval function. Full coverage remains open.
 
-All 640 cost samples complete on Rust 1.99 x86_64 Linux: four input widths,
+All 640 cost samples complete on Rust 1.99 x86_64 Linux: four source intervals,
 four grid exponents and both backends, each with 1,024 warmups followed by
 20 samples of 1,024 owned outputs. Inputs and independent GMP/MPFR checks are
 outside the timed loop; budget creation and output destruction are inside.
@@ -967,7 +968,7 @@ there is no reported branch denominator. Diagnostic dump identifies three
 excluded Rug OptRational::parts profile mismatches. Report/export/dump all
 complete; full coverage remains open.
 
-The cost probe completed all 960 samples across four source widths and eight
+The cost probe completed all 960 samples across four source intervals and eight
 endpoint configurations, each with 4,096 warmups then 30 samples of 8,192
 owned images. Independent exact checks precede timing. The crate performance
 ledger contains the complete median table. No comparative improvement or

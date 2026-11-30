@@ -1,14 +1,11 @@
+//! Fixed and IEEE principal roots, directed endpoints, clipped domains and reuse of decoded ranges.
 #![cfg(any(feature = "fixed", feature = "float-enclosure"))]
-#[cfg(all(
-    feature = "float-enclosure",
-    not(target_env = "msvc"),
-    target_arch = "x86_64"
-))]
+#[cfg(all(feature = "float-enclosure", not(target_env = "msvc")))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
-#[cfg(any(feature = "fixed", target_arch = "x86_64"))]
 use hyperinterval::{DomainCoverage, IntervalError};
 
+/// Check clipping, wholly undefined input and a ceiling outside signed storage at maximum scale.
 #[cfg(feature = "fixed")]
 #[test]
 fn fixed_root_domain_and_extreme_scales() {
@@ -38,10 +35,19 @@ fn fixed_root_domain_and_extreme_scales() {
     );
 }
 
-#[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+/// Check qualification and empty behavior, then exercise clipping and an exactly representable subnormal input root.
+#[cfg(feature = "float-enclosure")]
 #[test]
 fn ieee_root_domain_and_subnormals() {
     use hyperinterval::{F32Enclosure as F, F64Enclosure as D};
+    let empty = D::empty().sqrt().unwrap();
+    assert!(empty.range.is_empty());
+    assert_eq!(empty.domain, DomainCoverage::Complete);
+    if !D::backend_supported() {
+        assert_eq!(F::point(1.0), Err(IntervalError::UnqualifiedEnvironment));
+        assert_eq!(D::point(1.0), Err(IntervalError::UnqualifiedEnvironment));
+        return;
+    }
     let result = D::new(-1.0, 4.0).unwrap().sqrt().unwrap();
     assert_eq!(result.range.bounds(), Some((0.0, 2.0)));
     assert_eq!(result.domain, DomainCoverage::Partial);
@@ -49,23 +55,20 @@ fn ieee_root_domain_and_subnormals() {
         F::new(-2.0, -1.0).unwrap().sqrt(),
         Err(IntervalError::EmptyDomain)
     );
-    assert!(D::empty().sqrt().unwrap().range.is_empty());
     let result = D::point(f64::from_bits(1)).unwrap().sqrt().unwrap();
     assert_eq!(result.range.bounds().unwrap().0.to_bits(), (486u64) << 52);
     assert!(result.range.is_singleton());
 }
 
-#[cfg(all(
-    feature = "float-enclosure",
-    target_arch = "x86_64",
-    not(target_env = "msvc")
-))]
+#[cfg(all(feature = "float-enclosure", not(target_env = "msvc")))]
 #[path = "support/primitive_sqrt_oracle.rs"]
 mod oracle;
 
+/// Check every supported fraction width using exact GMP inequalities on adjacent lattice points.
 #[cfg(all(feature = "fixed", not(target_env = "msvc")))]
 #[test]
 fn fixed_all_scales_match_independent_gmp_tightness() {
+    /// Check interval and singleton extrema at each listed scale.
     macro_rules! run {
         ($ty:ty, $($frac:literal),*) => {$({
             for a in -8..=16 {
@@ -93,13 +96,18 @@ fn fixed_all_scales_match_independent_gmp_tightness() {
     );
 }
 
-#[cfg(all(
-    feature = "float-enclosure",
-    target_arch = "x86_64",
-    not(target_env = "msvc")
-))]
+/// Check tight directed bounds across all finite exponent fields and seeded signed intervals.
+#[cfg(all(feature = "float-enclosure", not(target_env = "msvc")))]
 #[test]
 fn ieee_all_exponents_and_random_images_match_directed_mpfr() {
+    if !hyperinterval::F64Enclosure::backend_supported() {
+        assert_eq!(
+            hyperinterval::F64Enclosure::point(1.0),
+            Err(IntervalError::UnqualifiedEnvironment)
+        );
+        return;
+    }
+    /// Use this width’s exact bit patterns and directed endpoint oracle.
     macro_rules! run {
         ($ty:ty, $bits:ty, $interval:ident, $root:ident, $f:literal, $maximum:literal) => {{
             use hyperinterval::$interval;
@@ -109,6 +117,7 @@ fn ieee_all_exponents_and_random_images_match_directed_mpfr() {
                 assert_eq!((a.to_bits(), b.to_bits()), oracle::$root(value).unwrap());
                 assert_eq!(x.domain, DomainCoverage::Complete);
             };
+            check(-0.0);
             for exponent in 0..$maximum {
                 for tail in [
                     0,
@@ -151,6 +160,7 @@ fn ieee_all_exponents_and_random_images_match_directed_mpfr() {
     run!(f64, u64, F64Enclosure, sqrt_f64, 52, 2047u64);
 }
 
+/// Decode the fixed root and verify enclosure after both a square and a second root followed by a fourth power.
 #[cfg(all(feature = "fixed", feature = "serde"))]
 #[test]
 fn fixed_root_replay_and_further_operation_enclose_source() {
@@ -170,30 +180,52 @@ fn fixed_root_replay_and_further_operation_enclose_source() {
 #[path = "support/fixed_sqrt_oracle.rs"]
 mod fixed_oracle;
 
-#[cfg(all(feature = "float-enclosure", feature = "serde", target_arch = "x86_64"))]
+/// Check wire equality, finite-square overflow and enclosure after repeated operations at both IEEE widths.
+#[cfg(all(feature = "float-enclosure", feature = "serde"))]
 #[test]
 fn ieee_root_replay_and_composition_keep_source_enclosed() {
+    /// Replay and consume generated enclosures at one wire width.
     macro_rules! run {
-        ($interval:ident) => {{
+        ($interval:ident, $float:ty) => {{
             use hyperinterval::$interval;
-            let source = $interval::new(0.25, 7.0).unwrap();
-            let result = source.sqrt().unwrap();
-            let bytes = serde_json::to_vec(&result.range).unwrap();
-            let restored: $interval = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(restored, result.range);
-            assert_eq!(serde_json::to_vec(&restored).unwrap(), bytes);
-            assert!(source.subset_of(&restored.square().unwrap()));
-            let root = restored.sqrt().unwrap().range;
-            assert!(source.subset_of(&root.checked_pow(4).unwrap()));
-            assert!(
-                restored
-                    .mul(&restored.reciprocal().unwrap())
-                    .unwrap()
-                    .contains_point(1.0)
-                    .unwrap()
+            let empty = $interval::empty().sqrt().unwrap();
+            let bytes = serde_json::to_vec(&empty.range).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<$interval>(&bytes).unwrap(),
+                empty.range
             );
+            if !$interval::backend_supported() {
+                assert_eq!(
+                    $interval::point(0.25),
+                    Err(IntervalError::UnqualifiedEnvironment)
+                );
+            } else {
+                let maximum = $interval::point(<$float>::MAX).unwrap();
+                let rooted = maximum.sqrt().unwrap();
+                assert_eq!(rooted.domain, DomainCoverage::Complete);
+                let restored: $interval =
+                    serde_json::from_slice(&serde_json::to_vec(&rooted.range).unwrap()).unwrap();
+                assert_eq!(restored, rooted.range);
+                assert_eq!(restored.square(), Err(IntervalError::Overflow));
+                let source = $interval::new(0.25, 7.0).unwrap();
+                let result = source.sqrt().unwrap();
+                let bytes = serde_json::to_vec(&result.range).unwrap();
+                let restored: $interval = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(restored, result.range);
+                assert_eq!(serde_json::to_vec(&restored).unwrap(), bytes);
+                assert!(source.subset_of(&restored.square().unwrap()));
+                let root = restored.sqrt().unwrap().range;
+                assert!(source.subset_of(&root.checked_pow(4).unwrap()));
+                assert!(
+                    restored
+                        .mul(&restored.reciprocal().unwrap())
+                        .unwrap()
+                        .contains_point(1.0)
+                        .unwrap()
+                );
+            }
         }};
     }
-    run!(F32Enclosure);
-    run!(F64Enclosure);
+    run!(F32Enclosure, f32);
+    run!(F64Enclosure, f64);
 }

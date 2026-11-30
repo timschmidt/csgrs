@@ -1,3 +1,4 @@
+//! Generate rational and dyadic domains, verify tight roots at the chosen grid, then replay and square a second root.
 #![no_main]
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;

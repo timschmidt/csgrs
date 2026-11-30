@@ -2,6 +2,7 @@
 use hyperinterval::{DomainCoverage, IntervalError};
 use rug::Rational;
 
+/// Check a valid fixed-scale input against exact GMP squares, including negative-domain and upper-storage failures.
 pub fn fixed(
     a: i64,
     b: i64,

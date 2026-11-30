@@ -96,6 +96,8 @@ impl DyadicInterval {
     /// Exact integer division, square root and a square check establish
     /// the directed bounds. Reservations precede scaling, root extraction and verification;
     /// see [`DyadicBudget`] for the accounting units and exclusions.
+    /// The returned interval can normalize to a coarser exponent when both grid
+    /// coordinates share a power of two. Zero still incurs a small reservation.
     pub fn sqrt(
         &self,
         precision: i32,
@@ -945,7 +947,8 @@ mod bridge {
     impl RationalInterval {
         /// Tight outward grid enclosure of the principal square root.
         ///
-        /// Requires the `dyadic` feature. Output spacing is `2^precision`.
+        /// Requires the `dyadic` feature. Endpoints round to the grid with spacing
+        /// `2^precision`. Their normalized storage exponent can differ from `precision`.
         /// Negative source points are excluded with `Partial` coverage; a
         /// strictly negative nonempty input returns `EmptyDomain`. Empty maps
         /// to empty with `Complete` coverage. Scaling, integer division and

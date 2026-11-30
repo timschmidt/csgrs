@@ -10,14 +10,19 @@ use hyperreal::Rational;
 mod rational_coordinate;
 use rational_coordinate::coordinate;
 
+/// Monotone functions exercised with the same exact rational fixtures and output grid.
 #[derive(Debug, Clone, Copy)]
 enum Operation {
+    /// Exponential with a finite dyadic enclosure.
     Exp,
+    /// Natural logarithm, which can return a ray after clipping at zero.
     Log,
+    /// Principal arctangent with a finite dyadic enclosure.
     Atan,
 }
 
 impl Operation {
+    /// Evaluate on the 2^-8 grid and wrap finite results while preserving their domain receipts.
     fn image(
         self,
         input: &RationalInterval,
@@ -35,6 +40,7 @@ impl Operation {
     }
 }
 
+/// Verify directed endpoint cells and retry at exactly the observed work requirement.
 #[test]
 fn generated_endpoints_match_directed_cells_and_the_exact_work_cutoff() {
     use Operation::*;
@@ -73,8 +79,8 @@ fn generated_endpoints_match_directed_cells_and_the_exact_work_cutoff() {
     }
 }
 
+/// Check admission before cold reduction and count cache reuse on a successful retry.
 #[test]
-
 fn denial_on_a_cold_source_precedes_reduction_and_preserves_a_retry() {
     use Operation::*;
     for op in [Exp, Log, Atan] {
@@ -145,6 +151,7 @@ fn denial_on_a_cold_source_precedes_reduction_and_preserves_a_retry() {
     }
 }
 
+/// Reject or clip excluded generated endpoints before reserving their reduction.
 #[test]
 fn logarithm_leaves_excluded_generated_bounds_untouched() {
     let invalid = RationalInterval::point(coordinate(6., -3.));
@@ -161,6 +168,7 @@ fn logarithm_leaves_excluded_generated_bounds_untouched() {
     );
 }
 
+/// Reject the oversized second source without a wide cross-product comparison.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn a_refused_second_endpoint_cannot_multiply_unadmitted_coefficients() {
@@ -194,6 +202,7 @@ fn a_refused_second_endpoint_cannot_multiply_unadmitted_coefficients() {
     }
 }
 
+/// Use rounded endpoints in subsequent functions and check the newly introduced zero in the logarithm domain.
 #[test]
 fn materialized_outward_images_reenter_the_elementary_kernels() {
     let source = RationalInterval::new(coordinate(10., 2.), coordinate(6., 3.)).unwrap();
@@ -239,6 +248,7 @@ fn materialized_outward_images_reenter_the_elementary_kernels() {
 #[path = "support/rational_sqrt_sources.rs"]
 mod rational_sqrt_sources;
 
+/// Check both endpoint reduction reservations, exact work cutoffs and square the returned dyadic image.
 #[test]
 fn generated_square_root_images_retry_and_compose() {
     let budget = || DyadicBudget::new(16384, 100_000_000_000);

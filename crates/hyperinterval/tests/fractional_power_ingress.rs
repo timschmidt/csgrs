@@ -3,8 +3,12 @@
 use hyperinterval::{
     DomainCoverage, DyadicBudget, DyadicInterval, ExtendedInterval, IntervalError, RationalInterval,
 };
-include!("support/rational_coordinate.rs");
+use hyperreal::Rational;
+#[path = "support/rational_coordinate.rs"]
+mod rational_coordinate;
+use rational_coordinate::coordinate;
 
+/// Reject a wide generated base before cold reduction and check the cube-root image on retry.
 #[test]
 fn generated_base_must_fit_before_reduction() {
     for warm in [false, true] {
@@ -48,6 +52,7 @@ fn generated_base_must_fit_before_reduction() {
     }
 }
 
+/// Reserve both possible reductions before warming either cache and verify the successful cube-root bounds.
 #[test]
 fn both_endpoint_reductions_are_admitted_before_either_cache_is_warmed() {
     let left = coordinate(6., -8.);
@@ -97,6 +102,7 @@ fn both_endpoint_reductions_are_admitted_before_either_cache_is_warmed() {
     assert_eq!(exact.remaining_work(), 0);
 }
 
+/// Validate the exponent denominator before returning the constant-one image on a zero numerator.
 #[test]
 fn trivial_powers_keep_domain_precedence_and_skip_source_reduction() {
     let base = RationalInterval::point(coordinate(281_474_976_710_662., -3.));
@@ -118,6 +124,7 @@ fn trivial_powers_keep_domain_precedence_and_skip_source_reduction() {
     );
 }
 
+/// Compare exact branches on canonical and generated coefficients, including the two stored-width reduction charges.
 #[test]
 fn reductions_add_exactly_the_stored_width_charge_across_power_branches() {
     for (lo, hi, n, d) in [(-8, 27, 1, 3), (-8, 27, -1, 3), (-8, 4, 1, 2), (2, 9, 3, 2)] {
@@ -145,6 +152,7 @@ fn reductions_add_exactly_the_stored_width_charge_across_power_branches() {
 #[path = "support/rational_sqrt_sources.rs"]
 mod rational_sqrt_sources;
 
+/// Reject a wide endpoint without a canonicalization dispatch and consume each admitted source as both sqrt and power 1/2.
 #[test]
 fn generated_square_root_endpoints_are_admitted_before_use() {
     let budget = || DyadicBudget::new(16384, 100_000_000_000);

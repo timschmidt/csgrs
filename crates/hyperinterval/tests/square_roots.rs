@@ -1,16 +1,20 @@
+//! Domain coverage, resource admission and tight outward roots on requested dyadic grids.
 #![cfg(feature = "dyadic")]
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 use hyperinterval::{DomainCoverage, DyadicBudget, DyadicInterval, IntervalError};
 
+/// Give each ordinary image an independent stage-width and cumulative work allowance.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(16384, 100_000_000_000)
 }
+/// Build a dyadic fixture from integer mantissas and a common binary exponent.
 fn d(a: i64, b: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), exponent).unwrap()
 }
 
+/// Distinguish empty, undefined, clipped and complete images at ordinary and extreme precisions.
 #[test]
 fn square_root_reports_domain_and_preserves_empty() {
     for precision in [i32::MIN, -128, 0, 32, i32::MAX] {
@@ -40,6 +44,7 @@ fn square_root_reports_domain_and_preserves_empty() {
     }
 }
 
+/// Exercise scale, extraction and shared-work refusals, followed by exact fresh-budget retries.
 #[test]
 fn budgets_refuse_before_growth_and_allow_independent_retry() {
     let x = d(2, 3, 0);
@@ -96,6 +101,7 @@ fn budgets_refuse_before_growth_and_allow_independent_retry() {
     );
 }
 
+/// Check nested grids and consume a decoded root in a fourth power and reciprocal product.
 #[cfg(feature = "serde")]
 #[test]
 fn replay_refinement_and_further_operations_preserve_enclosures() {
@@ -119,6 +125,7 @@ fn replay_refinement_and_further_operations_preserve_enclosures() {
 #[path = "support/sqrt_oracle.rs"]
 mod sqrt_oracle;
 
+/// Check outward endpoints and their immediate neighbors with independent GMP and MPFR arithmetic.
 #[cfg(not(target_env = "msvc"))]
 mod independent {
     use super::sqrt_oracle::{q, verify};
@@ -126,6 +133,7 @@ mod independent {
     #[cfg(feature = "rational")]
     use rug::{Integer, Rational as Q};
 
+    /// Check grid tightness over small intervals, extreme scales and neighbors of exact squares.
     #[test]
     fn dyadic_roots_are_tight_on_small_large_and_near_square_inputs() {
         for a in -8..=16 {
@@ -173,6 +181,26 @@ mod independent {
         }
     }
 
+    /// Exercise both neighbors and the exact square of an odd 4097-bit root.
+    #[test]
+    fn wide_exact_square_and_neighbors_have_tight_grid_bounds() {
+        use num_bigint::BigInt;
+        let root = (BigInt::from(1) << 4096usize) + 1;
+        let square: BigInt = &root * &root;
+        for delta in [-1, 0, 1] {
+            let input: BigInt = &square + delta;
+            let source = DyadicInterval::point(input.clone(), 0).unwrap();
+            let result = source.sqrt(0, &mut budget()).unwrap();
+            let expected =
+                DyadicInterval::new(&root + delta.min(0), &root + delta.max(0), 0).unwrap();
+            assert_eq!(result.range, expected);
+            assert_eq!(result.domain, DomainCoverage::Complete);
+            let exact = q(&input, 0);
+            verify(&result.range, exact.clone(), exact, 0);
+        }
+    }
+
+    /// Use exact fractions near zero and either side of one to detect premature source rounding.
     #[cfg(feature = "rational")]
     #[test]
     fn rational_roots_are_tight_without_rounding_the_source_first() {
@@ -257,6 +285,7 @@ mod independent {
     }
 }
 
+/// Require the clipped range and domain receipt, and retry after the second endpoint exhausts work.
 #[cfg(feature = "rational")]
 #[test]
 fn rational_domain_and_second_endpoint_failure_are_portable() {

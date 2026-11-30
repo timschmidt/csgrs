@@ -63,6 +63,9 @@ def require_guest_oracles(guest, supports_real):
         "arctangent": ["directed_mpfr_across_reductions_and_scales"],
         "dyadic_bisection": ["both_children_match_integer_midpoint_and_preserve_the_source"],
         "trigonometry": ["periodic_extrema_and_exact_sources_match_mpfr"],
+        "primitive_roots": ["ieee_root_domain_and_subnormals", "ieee_all_exponents_and_random_images_match_directed_mpfr",
+                            "ieee_root_replay_and_composition_keep_source_enclosed"],
+        "square_roots": ["independent::wide_exact_square_and_neighbors_have_tight_grid_bounds"],
         "order_images": ["ieee_images_match_enumerated_exact_inputs", "ieee_order_images_keep_extreme_finite_bits",
                          "generated_order_images_replay_and_remain_operands"],
         "float": [f"{width}::{case}" for width in ("binary32", "binary64") for case in (
