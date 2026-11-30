@@ -9,6 +9,9 @@
 //! through exact residual definitions or return explicit uncertainty. See the
 //! crate README for the MNA, circuit-simulation, and exact-computation sources.
 
+// Rustdoc follows router borrows into selected polynomial fields to render auto traits.
+#![cfg_attr(doc, recursion_limit = "256")]
+
 /// Hypercircuit accepts only strictly certified scalar, route, and topology decisions.
 pub(crate) const PREDICATE_POLICY: hyperlimit::PredicatePolicy =
     hyperlimit::PredicatePolicy::STRICT;

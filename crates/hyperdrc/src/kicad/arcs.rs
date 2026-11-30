@@ -12,15 +12,10 @@ use crate::geometry::{RuleGeometryProvenance, SourceGridFacts, SourceUnit};
 
 use super::ParsedPoint2;
 
-/// Recover a circle center, start point, and signed sweep angle from three arc points.
-///
-/// The midpoint decides whether the shorter counter-clockwise sweep or the
-/// complementary clockwise sweep represents the KiCad arc. This is the same
-/// circumcircle construction used by the board-graphics parser; degenerate or
-/// non-finite triples return `None` so callers can skip malformed graphics
-/// without synthesizing fallback geometry.
-///
-/// Uses the common circular-arc construction and orientation predicate.
+/// Lift finite binary coordinates for the orientation test and reconstruct the
+/// projected circumcircle. The signed sweep in degrees passes through `mid`.
+/// Returns `None` for a failed lift, unresolved orientation, collinear points,
+/// or non-finite input or output.
 #[cfg(test)]
 pub(super) fn arc_center_start_angle(
     start: [f64; 2],
@@ -33,14 +28,11 @@ pub(super) fn arc_center_start_angle(
     arc_center_start_angle_checked(start, mid, end, exact_arc_orientation(start, mid, end)?)
 }
 
-/// Recover an arc while retaining KiCad decimal-token exactness for degeneracy.
-///
-/// This is the parser-aware companion to [`arc_center_start_angle`]. The
-/// returned center and sweep are still `f64` compatibility geometry for the
-/// existing polygon stroker, but the collinearity decision consumes retained
-/// decimal-token [`Real`](https://github.com/timschmidt/csgrs/tree/main/crates/hyperreal) values
-/// whenever possible so the
-/// topology predicate retains source precision.
+/// Use the retained KiCad coordinates to test collinearity, then construct
+/// the center, original start and signed sweep in degrees for the polygon
+/// stroker using the projected binary coordinates. The sweep through the
+/// midpoint can exceed 180 degrees in either direction. An unresolved or zero
+/// orientation, non-finite input, or unusable projected circle returns `None`.
 pub(super) fn arc_center_start_angle_source(
     start: &ParsedPoint2,
     mid: &ParsedPoint2,
@@ -60,6 +52,9 @@ pub(super) fn arc_center_start_angle_source(
     )
 }
 
+/// Reject a proved zero orientation and reconstruct the circumcircle in binary
+/// arithmetic. Select the counterclockwise sweep if it contains the projected
+/// midpoint and the complementary clockwise sweep otherwise.
 fn arc_center_start_angle_checked(
     start: [f64; 2],
     mid: [f64; 2],
@@ -109,6 +104,7 @@ fn arc_center_start_angle_checked(
     angle.is_finite().then_some((center, start, angle))
 }
 
+/// Wrap the difference of two finite `atan2` angles into one counterclockwise turn in radians.
 fn positive_angle_delta(start: f64, end: f64) -> f64 {
     let mut delta = end - start;
     while delta < 0.0 {
@@ -120,18 +116,14 @@ fn positive_angle_delta(start: f64, end: f64) -> f64 {
     delta
 }
 
+/// Require both projected coordinates to be finite before consuming the point.
 fn all_finite(point: [f64; 2]) -> bool {
     point[0].is_finite() && point[1].is_finite()
 }
 
+/// Decide orientation after lifting each finite binary coordinate with its primitive provenance.
 #[cfg(test)]
 fn exact_arc_orientation(start: [f64; 2], mid: [f64; 2], end: [f64; 2]) -> Option<Sign> {
-    // The circumcircle denominator is twice the orientation determinant of the
-    // three arc points. Its zero/nonzero status controls whether a KiCad arc is
-    // geometrically well-defined, so the degeneracy decision belongs to the
-    // exact predicate layer rather than an f64 epsilon. The subsequent center
-    // and angle are still parser/rendering-edge approximations.
-    //
     let provenance = RuleGeometryProvenance::new(
         "kicad-arc-orientation",
         SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter),
@@ -142,6 +134,7 @@ fn exact_arc_orientation(start: [f64; 2], mid: [f64; 2], end: [f64; 2]) -> Optio
     orient2(&start, &mid, &end, PREDICATE_POLICY).value()
 }
 
+/// Return the strict orientation decision on the three retained coordinate pairs, if resolved.
 fn exact_arc_orientation_source(
     start: &ParsedPoint2,
     mid: &ParsedPoint2,
@@ -153,10 +146,12 @@ fn exact_arc_orientation_source(
     orient2(&start, &mid, &end, PREDICATE_POLICY).value()
 }
 
+/// Share the retained source scalars with the predicate layer.
 fn exact_point(point: &ParsedPoint2) -> Point2 {
     Point2::new(point.exact[0].clone(), point.exact[1].clone())
 }
 
+/// Lift both binary coordinates through the geometry provenance, propagating a failed conversion.
 #[cfg(test)]
 fn lift_point(point: [f64; 2], provenance: RuleGeometryProvenance) -> Option<Point2> {
     Some(Point2::new(
@@ -165,17 +160,20 @@ fn lift_point(point: [f64; 2], provenance: RuleGeometryProvenance) -> Option<Poi
     ))
 }
 
+/// Exercise source-coordinate degeneracy and the signed sweep delivered to the stroker.
 #[cfg(test)]
 mod tests {
     use super::{arc_center_start_angle, arc_center_start_angle_source};
     use crate::kicad::xy_from_child_source;
     use crate::sexp;
 
+    /// A non-finite projected coordinate precludes constructing a circumcircle.
     #[test]
     fn arc_center_start_angle_rejects_non_finite_inputs() {
         assert!(arc_center_start_angle([f64::NAN, 0.0], [1.0, 1.0], [2.0, 0.0]).is_none());
     }
 
+    /// A small nonzero orientation survives ingestion of decimal KiCad coordinates.
     #[test]
     fn arc_center_start_angle_source_uses_decimal_token_exactness() {
         // hyperlimit owns the orientation predicate laws; this test only checks
@@ -192,5 +190,37 @@ mod tests {
         assert!(arc.0[0].is_finite());
         assert!(arc.0[1].is_finite());
         assert!(arc.2.is_finite());
+    }
+
+    /// Reversing a major arc preserves its center and reverses the 270-degree sweep.
+    #[test]
+    fn source_midpoint_selects_major_sweep_in_both_directions() {
+        let parsed = sexp::parse("(gr_arc (start 1 0) (mid -1 0) (end 0 -1))").unwrap();
+        let start = xy_from_child_source(&parsed, "start").unwrap();
+        let mid = xy_from_child_source(&parsed, "mid").unwrap();
+        let end = xy_from_child_source(&parsed, "end").unwrap();
+        assert_eq!(
+            arc_center_start_angle_source(&start, &mid, &end),
+            Some(([0.0, 0.0], [1.0, 0.0], 270.0))
+        );
+        assert_eq!(
+            arc_center_start_angle_source(&end, &mid, &start),
+            Some(([0.0, 0.0], [0.0, -1.0], -270.0))
+        );
+    }
+
+    /// A noncollinear decimal triple can project to a line in the stroker.
+    #[test]
+    fn source_orientation_does_not_guarantee_a_finite_projected_circle() {
+        let parsed =
+            sexp::parse("(gr_arc (start 1 1) (mid 2 2.0000000000000000001) (end 3 3))").unwrap();
+        let start = xy_from_child_source(&parsed, "start").unwrap();
+        let mid = xy_from_child_source(&parsed, "mid").unwrap();
+        let end = xy_from_child_source(&parsed, "end").unwrap();
+        assert_eq!(
+            super::exact_arc_orientation_source(&start, &mid, &end),
+            Some(super::Sign::Negative)
+        );
+        assert_eq!(arc_center_start_angle_source(&start, &mid, &end), None);
     }
 }

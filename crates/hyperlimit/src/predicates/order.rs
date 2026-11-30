@@ -2,7 +2,7 @@
 //!
 //! These helpers are predicates rather than algebra: ordering is a decision
 //! about scalar values, so its local certainty belongs in
-//! [`PredicateOutcome`](crate::PredicateOutcome). Approximate terminals retain
+//! [`crate::PredicateOutcome`]. Approximate terminals retain
 //! their qualification; a later exact comparison does not reconstruct source
 //! provenance lost before these calls.
 //!

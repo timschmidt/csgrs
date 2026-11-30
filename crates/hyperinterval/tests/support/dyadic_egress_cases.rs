@@ -2,8 +2,11 @@
 use hyperinterval::{DyadicBudget, DyadicInterval, F32Enclosure, F64Enclosure, IntervalError};
 use num_bigint::BigInt;
 
+/// Check outward endpoint bits and overflow for signed dyadic points at both
+/// float widths. Return the number of successful assertions across the two formats.
 pub fn verify() -> u32 {
     let mut count = 0;
+    /// Instantiate the signed rounding and overflow witnesses for one IEEE binary format.
     macro_rules! cases {
         ($carrier:ident,$fraction:literal,$bias:literal,$minimum:literal,$sign:expr) => {{
             let one = ($bias as u64) << $fraction;

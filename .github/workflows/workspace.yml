@@ -31,6 +31,14 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - name: Test Rustdoc inventory scope and item attribution
+        run: |
+          python3 -B scripts/test-rustdoc-fields.py
+          python3 -B scripts/test-rustdoc-scope.py
+      - name: Build private library documentation for every workspace member
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --workspace --lib --all-features --no-deps --document-private-items
       - name: Check every member and target
         run: cargo check --locked --workspace --all-targets
 

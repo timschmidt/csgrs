@@ -3,11 +3,13 @@
 
 use hyperinterval::{DomainCoverage, F32Enclosure, F64Enclosure, IntervalError};
 
+/// Trap the freestanding consumer when an ABI assertion or an unexpected error fires.
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     core::arch::wasm32::unreachable()
 }
 
+/// Map primitive interval failures to ABI status values 16 through 21. Other errors trap.
 fn error_code(error: IntervalError) -> u64 {
     match error {
         IntervalError::NonFiniteEndpoint => 16,
@@ -20,12 +22,16 @@ fn error_code(error: IntervalError) -> u64 {
     }
 }
 
+/// Return the binary32 backend qualification in bit zero and binary64 in bit one.
 #[unsafe(no_mangle)]
 pub extern "C" fn qualification() -> u32 {
     u32::from(F32Enclosure::backend_supported())
         | (u32::from(F64Enclosure::backend_supported()) << 1)
 }
 
+/// Export width-specific arithmetic, set queries and cross-format conversion
+/// using raw IEEE endpoint bits. Selectors zero, one and two request status,
+/// lower and upper bounds for arithmetic and conversion. Invalid selectors trap.
 macro_rules! query {
     ($function:ident, $properties:ident, $interval:ty, $float:ty, $bits:ty, $conversion:ident, $convert:ident) => {
         /// Exact set facts and width ordering. Bit 63 marks a typed error code.

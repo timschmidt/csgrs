@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Inventory documentation on named local items emitted by one private Rustdoc build.
+
+Repeat --source for exact compiler span paths. --json groups counts by source,
+kind, declared visibility and role. It lists missing docs and identifies the
+crate and Rustdoc format. Exit 1 for missing docs or absent source selectors,
+2 for an invalid inventory. Anonymous records (principally impls and imports)
+are counted separately. Trait implementations can inherit documentation; this
+tool measures documentation attached to the emitted item itself.
+"""
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import sys
+
+
+def item_coverage(report, sources, *, fields_only=False):
+    """Count local declarations and anonymous records, attributing trait members via impl item IDs."""
+    if report["includes_private"] is not True:
+        raise ValueError("build this inventory with --document-private-items")
+    index = report["index"]
+    root = index[str(report["root"])]
+    if "module" not in root["inner"]:
+        raise ValueError("inventory root must be a module")
+    local = {key: item for key, item in index.items() if item["crate_id"] == root["crate_id"]}
+    trait_members = {}
+    if not fields_only:
+        for item in local.values():
+            inner = item["inner"]
+            implementation = inner.get("impl") if isinstance(inner, dict) else None
+            if implementation is None or implementation["trait"] is None:
+                continue
+            role = ("derived trait member" if "automatically_derived" in item["attrs"]
+                    else "trait implementation member")
+            for member in implementation["items"]:
+                trait_members[str(member)] = role
+
+    seen = set()
+    totals = Counter()
+    documented = Counter()
+    anonymous = Counter()
+    missing = []
+    for key, item in local.items():
+        span = item.get("span")
+        source = span.get("filename") if span else None
+        if sources and source not in sources:
+            continue
+        if source is not None:
+            seen.add(source)
+        inner = item["inner"]
+        if isinstance(inner, str):
+            kind = inner  # Unit variants such as extern_type have no JSON payload.
+        else:
+            kind, = inner
+        if fields_only and kind != "struct_field":
+            continue
+        source_label = source or "<unknown>"
+        if item["name"] is None and kind != "struct_field":
+            anonymous[source_label, kind] += 1
+            continue
+        role = trait_members.get(key, "declaration")
+        visibility = item.get("visibility", "unspecified") if fields_only else item["visibility"]
+        if isinstance(visibility, dict):
+            visibility, = visibility
+        group = (source_label, kind, visibility, role)
+        totals[group] += 1
+        docs = item["docs"]
+        if docs is not None and not isinstance(docs, str):
+            raise ValueError(f"invalid docs for item {key}")
+        if docs and docs.strip():
+            documented[group] += 1
+        else:
+            line = span["begin"][0] if span else None
+            missing.append({"source": source_label, "line": line, "kind": kind,
+                            "visibility": visibility, "role": role, "name": item["name"]})
+
+    return {
+        "crate": root["name"],
+        "rustdoc_format": report.get("format_version"),
+        "groups": [{"source": source, "kind": kind, "visibility": visibility, "role": role, "total": total,
+                    "documented": documented[source, kind, visibility, role]}
+                   for (source, kind, visibility, role), total in sorted(totals.items())],
+        "anonymous": [{"source": source, "kind": kind, "total": total}
+                      for (source, kind), total in sorted(anonymous.items())],
+        "missing": sorted(missing, key=lambda row: (row["source"], row["line"] or 0,
+                                                    row["kind"], row["name"] or "", row["role"])),
+        "absent_sources": sorted(sources - seen),
+    }
+
+
+def diagnostics(coverage, *, fields_only=False):
+    """Render selected documentation gaps with source locations and missing path selectors."""
+    for row in coverage["missing"]:
+        kind = "field" if fields_only else row["kind"]
+        role = "" if row["role"] == "declaration" else f" ({row['role']})"
+        yield f"{row['source']}:{row['line'] or '?'}: undocumented {kind} {row['name']}{role}"
+    for path in coverage["absent_sources"]:
+        yield f"source absent from local inventory: {path}"
+
+
+def main():
+    """Read one compiler artifact, print its coverage and distinguish gaps from unreadable input."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("inventory", type=Path)
+    parser.add_argument("--source", action="append", default=[], metavar="PATH")
+    parser.add_argument("--json", action="store_true", help="write a machine-readable inventory")
+    args = parser.parse_args()
+    try:
+        with args.inventory.open(encoding="utf-8") as stream:
+            coverage = item_coverage(json.load(stream), set(args.source))
+    except (OSError, LookupError, TypeError, ValueError, AttributeError) as error:
+        parser.exit(2, f"Invalid rustdoc inventory: {error}\n")
+    if args.json:
+        print(json.dumps(coverage, indent=2, ensure_ascii=False))
+    else:
+        for message in diagnostics(coverage):
+            print(message, file=sys.stderr)
+        count = sum(row["total"] for row in coverage["groups"])
+        print(f"{count - len(coverage['missing'])}/{count} documented local items; "
+              f"{sum(row['total'] for row in coverage['anonymous'])} anonymous records")
+    return int(bool(coverage["missing"] or coverage["absent_sources"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

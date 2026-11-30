@@ -76,6 +76,29 @@ source is absent. Test the checker with `python3 scripts/test-rustdoc-fields.py`
 Review macro expansions and configurations omitted by the supplied inventory
 separately.
 
+### Checking documentation on all emitted items
+
+Use the same compiler JSON with `scripts/check_rustdoc_items.py`. The JSON
+report groups local named declarations and tuple fields by compiler source,
+item kind, declared visibility and role. Trait implementation members and
+members of automatically derived implementations have their own counts. An
+item may inherit prose from a trait. The count measures docs attached to that
+specific item. Anonymous imports and implementations have separate totals.
+Declared visibility alone cannot tell whether a public re-export reaches a
+private module's item.
+
+```sh
+python3 -B scripts/check_rustdoc_items.py "$CARGO_TARGET_DIR/doc/hypercurve.json" \
+    --source crates/hypercurve/src/bezier_offset.rs --json
+```
+
+Exit 0 means every selected named item has nonblank docs and each requested
+source occurred in the local index. Exit 1 reports gaps. Exit 2 reports an
+unreadable or invalid inventory. Each file describes one compiler invocation.
+Non-library targets, other platforms, feature subsets and function-local
+definitions require their own checks. Read generated and inherited prose in
+context before awarding semantic review credit.
+
 ## Main integration and expanded repair scope (28 November 2026)
 
 The owner has now authorized merging main and repairing implementation defects,
@@ -32645,11 +32668,195 @@ rendered the grid report. These runs establish workload behavior; they supply
 no cross-version timing comparison. The integration ledger has 21 incoming
 files pending whole-file review.
 
+## Selected-circle normals, KiCad sweeps and private library inventories
+
+P14 and P15 require typed uncertainty and retained contact provenance. P17–P19
+apply when the resulting circle is consumed by a further operation. At base
+`734d9806a`, a selected circle built at a mapped algebraic contact
+accepted a divisor of two for a unit support circle. Dividing the radius
+vector by two gives a vector of length one half. Its use as the next circle's
+unit normal violates the exact radius contract. The represented-parameter
+path already checked squared magnitudes. The mapped path now checks the same
+relation strictly while preserving the shared selection. The test in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` failed on the base
+implementation. It covers both terminal policies, over- and undersized
+divisors, either sign, an undecided equality and downstream coordinate
+ordering for both valid orientations. A second regression pairs a parameter
+from a different circle with an undecided norm. It requires the known invalid
+support reference to remain a topology error. Six radial and public fillet consumer
+tests and all 34 stationary-fillet tests passed.
+
+Reviewed the frame and cache declarations from
+`BezierParallelAlgebraicCuspFrame2` through
+`BezierAlgebraicCuspSemicircleParameterBracket2` in
+`crates/hypercurve/src/bezier_offset.rs` against construction, comparison and
+incidence consumers. The base inventory lacked prose on 32 fields, eight
+structures, four variants and three handwritten trait methods in that span.
+All now have attached docs in both workspace configurations. Nineteen derived
+methods in the span have no separately attached prose. The rest of this source
+file remains in review.
+
+Read `crates/hyperdrc/src/kicad/arcs.rs` throughout, including the test
+helpers. Decimal orientation is decided under the strict policy. The
+compatibility stroker projects the circumcenter and signed sweep to binary
+floating point. Four parser and geometry tests passed, including reversed
+270-degree sweeps and a noncollinear decimal triple whose projection is
+collinear. All seven local items in the non-test library inventory have docs.
+The production page formerly linked to a helper available only in tests.
+
+In Hyperlimit, module docs for D-dimensional predicates and ordering now
+resolve their links by qualified Rust paths. In Hypercircuit, the all-feature
+private HTML build previously exhausted Rustdoc's default recursion limit
+while deriving the router search context's unwind-safety information through
+Hypersolve's selected field. The documentation build uses a limit of 256.
+The workspace workflow builds private library HTML with all features and
+warnings denied. This exact selection succeeded with stable Rust 1.100.0.
+The workflow also runs the scope and item-checker regressions.
+
+The nightly private and hidden JSON inventories include all 25 host libraries
+in the primary workspace. Each count below is attached nonblank docs over
+local items of that role. Anonymous records include imports and impl blocks.
+The compiler's earlier `--show-coverage` table uses a different denominator.
+
+| Configuration | Declarations | Non-derived trait impl members | Derived trait members | Anonymous records |
+| --- | ---: | ---: | ---: | ---: |
+| Workspace defaults | 30,343 / 48,667 | 856 / 1,448 | 0 / 10,842 | 220,298 |
+| All workspace features | 36,769 / 58,242 | 1,089 / 2,018 | 0 / 14,151 | 312,395 |
+| Nested defaults | 1,603 / 2,180 | 29 / 174 | 0 / 640 | 5,392 |
+| Nested all features | 1,628 / 2,293 | 31 / 176 | 0 / 649 | 8,370 |
+
+The tracked scope contains 4,573 files, including 2,984 Rust sources and
+76 Cargo manifests. The 19 nested library targets comprise eleven native
+libraries and eight WASM libraries. The WASM default builds use
+`wasm32-unknown-unknown`, and the all-feature builds use `wasm32-wasip1`.
+The OpenSCAD corpus worker has only a binary target. Native and WASM
+conformance libraries use their own frozen manifests and lockfiles.
+
+Generate primary reports with
+`RUSTDOCFLAGS="-Zunstable-options --document-hidden-items --output-format json" cargo +nightly doc --frozen --workspace --lib --no-deps --document-private-items`.
+Save the JSON for each library before repeating with `--all-features`.
+For a nested package add its `--manifest-path`, select the library with
+`-p`, and supply the WASM target where applicable. These counts use JSON
+format 61 on nightly `8006091eb`. Cargo's selected features and target
+determine what the compiler emits.
+
+| Library | Documented declarations with defaults | Documented declarations with all features |
+| --- | ---: | ---: |
+| `csgrs` | 1,643 / 1,643 | 1,923 / 1,923 |
+| `csgrs_ffi` | 444 / 444 | 444 / 444 |
+| `hyperbrep` | 1,765 / 4,591 | 1,828 / 4,693 |
+| `hyperbrep_io` | 369 / 840 | 369 / 840 |
+| `hypercircuit` | 1,970 / 2,977 | 5,373 / 8,721 |
+| `hypercurve` | 5,101 / 12,467 | 5,129 / 12,499 |
+| `hyperdrc` | 2,140 / 4,034 | 2,140 / 4,034 |
+| `hyperdynamics` | 1 / 1 | 883 / 1,129 |
+| `hyperevolution` | 275 / 294 | 275 / 294 |
+| `hypergraphics` | 189 / 270 | 189 / 270 |
+| `hyperinterval` | 69 / 91 | 639 / 923 |
+| `hyperlattice` | 1,029 / 1,029 | 1,032 / 1,032 |
+| `hyperlattice_interval` | 204 / 204 | 217 / 217 |
+| `hyperlimit` | 1,410 / 1,410 | 1,423 / 1,423 |
+| `hypermesh` | 583 / 1,574 | 583 / 1,574 |
+| `hyperpack` | 840 / 1,075 | 840 / 1,075 |
+| `hyperparts` | 923 / 923 | 923 / 923 |
+| `hyperpath` | 2,248 / 3,294 | 2,248 / 3,294 |
+| `hyperphysics` | 696 / 782 | 725 / 828 |
+| `hyperreal` | 2,823 / 2,823 | 3,093 / 3,093 |
+| `hypersdf` | 889 / 909 | 1,000 / 1,033 |
+| `hypersolve` | 4,151 / 5,948 | 4,707 / 6,612 |
+| `hyperspatial` | 237 / 395 | 237 / 395 |
+| `hypertri` | 180 / 485 | 338 / 762 |
+| `perf_atlas` | 164 / 164 | 211 / 211 |
+| `centered_interval_wasm` | 8 / 8 | 8 / 8 |
+| `exactcore_hyper_comparison` | 76 / 175 | 81 / 213 |
+| `hyperreal_verification_dependencies` | 1 / 1 | 1 / 1 |
+| `hypervoxel` | 1,235 / 1,342 | 1,249 / 1,362 |
+| `interval_dyadic_wasm_conformance` | 4 / 4 | 4 / 4 |
+| `interval_fixed_lattice_wasm` | 9 / 9 | 9 / 9 |
+| `interval_float_wasm_conformance` | 11 / 11 | 11 / 11 |
+| `interval_foc_conformance` | 42 / 42 | 42 / 42 |
+| `interval_foc_wasm_consumer` | 5 / 5 | 5 / 5 |
+| `interval_layout_conformance` | 24 / 24 | 24 / 24 |
+| `interval_layout_wasm` | 6 / 6 | 6 / 6 |
+| `interval_measurement_conformance` | 2 / 2 | 2 / 2 |
+| `interval_measurement_wasm` | 2 / 2 | 2 / 2 |
+| `interval_real_bridge_wasm_conformance` | 8 / 8 | 8 / 8 |
+| `voxelis` | 136 / 477 | 136 / 523 |
+| `voxelis_bevy` | 1 / 1 | 1 / 1 |
+| `voxelis_math` | 6 / 6 | 6 / 6 |
+| `voxelis_memory` | 17 / 32 | 23 / 41 |
+| `voxelis_voxelize` | 10 / 25 | 10 / 25 |
+
+Alumina FOC used firmware `2d68e82b7341db7b747b20e4ad1455a4c1113a00`.
+The measurement clients also used Interface
+`ef5061183e4ccb741bb0e85fda253d1921232170`. Historical Interface
+`f5341f36803ad77c856313315d67ac8b3bb63f9a` cannot compile against the
+current solver because its evidence encoder omits `ConstraintKind::GreaterThan`.
+The compatible revision covers that variant. Temporary sibling directories
+allowed the actual client sources and lockfiles to resolve. The native Bevy
+adapter needed the ALSA development metadata. The native comparison needed
+MPFR headers and external exactCorelib
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838`. All 85 oracle input hashes
+matched the archived comparison manifest. The nightly nested builds reported
+existing manifest warnings in the voxel workspace and a deprecation in the
+external firmware. These builds establish compiler inventory, not execution
+of either external application.
+
+The dyadic egress fixture checks signed binary32 and binary64 outward bounds
+and overflow. The translated-root fixture certifies rational bounds before
+and after cancellation, work exhaustion and retry. The WASM float consumer
+exports bitwise queries and backend qualification. Reviewed their shared
+fixtures and export definitions in
+`crates/hyperinterval/tests/support/dyadic_egress_cases.rs`,
+`crates/hyperinterval/tests/support/real_dyadic_lifecycle.rs`,
+`crates/hyperinterval/conformance/wasm-float/src/lib.rs` and
+`crates/hyperinterval/conformance/wasm-real-bridge/src/lib.rs`. The dyadic,
+float and real-bridge consumers have attached docs on all 4, 11 and 8
+emitted local named items respectively on freestanding WASM with defaults and
+WASI Preview 1 with all features. Native dyadic float egress and real lifecycle
+tests passed.
+
+Read `crates/hyperinterval/tests/real_dyadic_lifecycle.rs` and
+`crates/hyperinterval/tests/dyadic_float_egress.rs`, including the binary32
+and binary64 macro expansions. The native portable check now requires all
+56 signed rounding and overflow cases counted by the shared fixture. Reviewed
+the independent rational transfer and directed MPFR oracle in
+`crates/hyperinterval/tests/support/dyadic_oracle.rs` and
+`crates/hyperinterval/tests/support/float_oracle.rs`. All 28 affected native
+tests passed across dyadic affine arithmetic, float egress, midpoint/radius,
+rational projection and cancellation/retry. Both edited test targets built
+private HTML with warnings denied using the owning library metadata from the
+matching Cargo check. Direct `cargo rustdoc --test` required the explicit
+`--extern hyperinterval` described in the integration-test inventory method.
+Verified the rendered exact-rational and binary32 rounding helpers.
+
+The standalone measurement entry in
+`crates/hyperinterval/conformance/alumina-measurements/wasm/src/lib.rs` now
+documents denominator and sign failures, the two endpoints included in the
+digest, and its use as a fixture comparison. The compatible external checkouts
+are recorded in `crates/hyperinterval/conformance/alumina-measurements/README.md`.
+The library root in `crates/hypervoxel/voxelis-bevy/src/lib.rs` identifies the
+two examples that contain the actual demonstrations. Both library roots and
+the measurement export have attached documentation in their two inventories.
+
+After the final Hypercurve edit, all 48 tests selected by `radial` passed,
+including strict and approximate recursive diameter-chord intersections and
+reentry into the corner kernel after a projective chamfer. Both stationary
+fillet region compositions passed on that edit. The nine selected SVG replay
+tests also passed during the batch, including fresh-process projection and
+retry after byte exhaustion. Hypercurve Clippy with SVG and warnings denied,
+workspace formatting, five item-checker tests, nine file-scope tests and
+`zizmor --pedantic --strict-collection .` passed. Private HTML inspection
+included the router search context, KiCad arc reader and selected circle frame.
+The 21 incoming files awaiting whole-file review remain in the integration
+ledger. The per-library counts give no whole-file review credit.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
 Consult existing whole-file records before selecting the next batch, and maintain
-review records with each batch. Establish automated public/private item coverage across manifests
-and features without confusing that metric with semantic review. Review every
+review records with each batch. Extend the library inventories to feature subsets,
+additional platforms and non-library targets. Inspect generated and function-local
+items that these builds omit. Review every
 remaining tracked file before claiming completion. Commit and push documentation
 batches after focused checks under the owner's session-specific waiver.

@@ -1,3 +1,5 @@
+//! Verify outward bounds and cancellation isolation using clones of one translated square root.
+
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use hyperreal::{Rational, Real};
 use std::sync::{
@@ -5,14 +7,19 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// Give each conversion a fresh 2,048-bit limit and one billion work units.
 pub fn budget() -> DyadicBudget {
     DyadicBudget::new(2048, 1_000_000_000)
 }
 
+/// Construct the irrational fixture sqrt(109) − 7/5 before evaluating its bounds.
 pub fn translated_root() -> Real {
     Real::from(109).sqrt().unwrap() - Real::from(Rational::fraction(7, 5).unwrap())
 }
 
+/// Enclose the translated root at the requested precision and convert the endpoints
+/// to rationals. Undo the translation, check both endpoints lie between 10 and
+/// 11, and verify their squares strictly bracket 109.
 pub fn check_bounds(value: &Real, precision: i32) {
     let range = DyadicInterval::from_real(value, precision, &mut budget())
         .unwrap()
@@ -28,6 +35,7 @@ pub fn check_bounds(value: &Real, precision: i32) {
     assert!(upper < Rational::from(11));
 }
 
+/// Require a cancelled reader to report an unavailable enclosure at the requested precision.
 pub fn check_cancelled(value: &Real, precision: i32) {
     assert_eq!(
         DyadicInterval::from_real(value, precision, &mut budget()),
@@ -35,6 +43,8 @@ pub fn check_cancelled(value: &Real, precision: i32) {
     );
 }
 
+/// Exercise a cold cancelled clone, shared cached bounds, work exhaustion and
+/// retries at several precisions. Dropping the resumed reader leaves the original usable.
 pub fn check_retry() {
     let value = translated_root();
     let mut reader = value.clone();

@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Regression checks for source attribution and numbered fields in rustdoc JSON."""
+"""Regression checks for documentation inventory scope and compiler item attribution."""
 
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from check_rustdoc_fields import field_coverage
+from check_rustdoc_items import item_coverage
 
 
 class FieldCoverageTests(unittest.TestCase):
@@ -17,6 +23,8 @@ class FieldCoverageTests(unittest.TestCase):
             return {
                 "crate_id": crate,
                 "name": name,
+                "visibility": "default",
+                "attrs": [],
                 "docs": docs,
                 "inner": {kind: {}},
                 "span": {"filename": "src/lib.rs", "begin": [4, 1]},
@@ -42,6 +50,12 @@ class FieldCoverageTests(unittest.TestCase):
         self.report["index"]["3"]["docs"] = "Source traversal of the selected arc."
         self.assertEqual(field_coverage(self.report, scope), (2, []))
 
+    def test_unlocated_field_is_counted_without_a_source_selector(self):
+        """Unlocated tuple fields still belong to their crate-wide inventory."""
+        del self.report["index"]["3"]["span"]
+        self.assertEqual(field_coverage(self.report, set()), (2, ["<unknown>:?: undocumented field 0"]))
+        self.assertEqual(field_coverage(self.report, {"src/lib.rs"}), (1, []))
+
     def test_missing_source_and_public_only_inventory(self):
         """A mistyped selector or a public-only build cannot pass the private check."""
         self.assertEqual(field_coverage(self.report, {"missing.rs"}),
@@ -49,6 +63,60 @@ class FieldCoverageTests(unittest.TestCase):
         self.report["includes_private"] = False
         with self.assertRaisesRegex(ValueError, "document-private-items"):
             field_coverage(self.report, set())
+
+    def test_inventory_preserves_generated_members_and_visibility(self):
+        """Private helpers and generated trait members remain separate from dependency items."""
+        index = self.report["index"]
+        index["6"] = dict(index["2"], name="helper", docs=" ", inner={"function": {}},
+                          visibility={"restricted": {"path": "::geometry", "parent": 1}})
+        index["7"] = dict(index["6"], name="clone", span=None)
+        index["8"] = dict(index["1"], name=None, attrs=["automatically_derived"],
+                          inner={"impl": {"trait": {"path": "Clone"}, "items": [7]}})
+        index["9"] = dict(index["1"], name=None, inner={"use": {"name": "Arc"}})
+        index["10"] = dict(index["1"], name="hook", docs=None, inner={"function": {}})
+        index["11"] = dict(index["8"], attrs=[], inner={"impl": {"trait": {"path": "Hook"}, "items": [10]}})
+        index["12"] = dict(index["5"], name="Limits", visibility="public", inner={"trait": {}})
+        index["13"] = dict(index["5"], name="Opaque", inner="extern_type", visibility="public")
+        result = item_coverage(self.report, set())
+        missing = {(row["name"], row["role"], row["visibility"]) for row in result["missing"]}
+        self.assertEqual(missing, {
+            ("example", "declaration", "default"), ("0", "declaration", "default"),
+            ("helper", "declaration", "restricted"), ("clone", "derived trait member", "restricted"),
+            ("hook", "trait implementation member", "default")
+        })
+        self.assertEqual(sum(row["total"] for row in result["groups"]), 9)
+        self.assertEqual(sum(row["documented"] for row in result["groups"]), 4)
+        self.assertEqual([(row["kind"], row["total"]) for row in result["anonymous"]],
+                         [("impl", 2), ("use", 1)])
+        self.assertEqual(next(row for row in result["missing"] if row["name"] == "clone")["source"],
+                         "<unknown>")
+
+    def test_json_cli_distinguishes_missing_docs_sources_and_invalid_input(self):
+        """One invocation audits exactly the selected local span paths from one build."""
+        index = self.report["index"]
+        index["1"]["docs"] = "Geometry operations."
+        index["3"]["docs"] = "Selected root."
+        index["4"]["span"] = {"filename": "dependency.rs", "begin": [1, 1]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "inventory.json"
+            cmd = [sys.executable, str(Path(__file__).with_name("check_rustdoc_items.py")), str(path)]
+            path.write_text(json.dumps(self.report), encoding="utf-8")
+            clean = subprocess.run(cmd + ["--json", "--source", "src/lib.rs"], capture_output=True, text=True)
+            self.assertEqual(clean.returncode, 0, clean.stderr)
+            self.assertEqual(json.loads(clean.stdout)["missing"], [])
+            absent = subprocess.run(cmd + ["--json", "--source", "dependency.rs"], capture_output=True, text=True)
+            self.assertEqual(absent.returncode, 1)
+            self.assertEqual(json.loads(absent.stdout)["absent_sources"], ["dependency.rs"])
+            index["5"]["docs"] = None
+            path.write_text(json.dumps(self.report), encoding="utf-8")
+            gap = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(gap.returncode, 1)
+            self.assertIn("src/lib.rs:4: undocumented variant Arc", gap.stderr)
+            self.report["includes_private"] = False
+            path.write_text(json.dumps(self.report), encoding="utf-8")
+            invalid = subprocess.run(cmd + ["--json"], capture_output=True, text=True)
+            self.assertEqual(invalid.returncode, 2)
+            self.assertIn("--document-private-items", invalid.stderr)
 
 
 if __name__ == "__main__":

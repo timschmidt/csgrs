@@ -2,7 +2,14 @@
 
 This unpublished standalone package checks the exact arithmetic boundary between
 Alumina's unit-bearing `BoundedMeasurement` and Hyperinterval. Keep `csgrs`,
-`alumina-interface` and `alumina-firmware` beside each other. From the CSGRS root:
+`alumina-interface` and `alumina-firmware` beside each other. The path dependencies
+in the lockfile do not pin those checkouts. The private library audit used
+Interface `ef5061183e4ccb741bb0e85fda253d1921232170` and firmware
+`2d68e82b7341db7b747b20e4ad1455a4c1113a00`. Interface's schedule evidence
+encoder must handle Hypersolve's `ConstraintKind::GreaterThan` to compile with
+the current solver.
+
+From the CSGRS root:
 
 ```sh
 cargo +1.95.0 test --locked --manifest-path crates/hyperinterval/conformance/alumina-measurements/Cargo.toml --features trace -- --nocapture

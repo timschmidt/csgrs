@@ -1,3 +1,4 @@
+//! Check directed dyadic projection to IEEE endpoints, resource charges and further arithmetic.
 #![cfg(all(feature = "dyadic", feature = "float-enclosure"))]
 use hyperinterval::{DyadicBudget, DyadicInterval, F32Enclosure, F64Enclosure, IntervalError};
 #[cfg(all(not(target_env = "msvc"), target_arch = "x86_64"))]
@@ -13,6 +14,7 @@ mod independent;
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 
+/// Grant each ordinary oracle conversion 16,384 magnitude bits and one billion work units.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000)
 }
@@ -20,20 +22,25 @@ fn budget() -> DyadicBudget {
 #[path = "support/dyadic_egress_cases.rs"]
 mod portable;
 
+/// Run the shared signed rounding and overflow witnesses on a qualified backend.
 #[test]
 fn independent_exact_cases() {
     if F64Enclosure::backend_supported() {
-        assert!(portable::verify() > 20);
+        assert_eq!(portable::verify(), 56);
     }
 }
 
+/// Instantiate the same resource, round-trip and oracle checks for each binary format.
 macro_rules! cases {
     ($module:ident, $carrier:ident, $float:ty, $bits:ty, $fraction:literal, $bias:literal, $round:ident) => {
+        /// Checks specialized to the endpoint format supplied by the macro invocation.
         mod $module {
             use super::*;
+            /// Extract exact endpoint encodings while preserving an empty result.
             fn bits(value: $carrier) -> Option<($bits, $bits)> {
                 value.bounds().map(|(a, b)| (a.to_bits(), b.to_bits()))
             }
+            /// Check empty and unqualified inputs, exact charge thresholds and fresh-budget retry.
             #[test]
             fn empty_qualification_budget_and_retry() {
                 assert!(
@@ -76,6 +83,8 @@ macro_rules! cases {
                 );
                 assert_eq!(source, input);
             }
+            /// Round-trip three significands at every finite exponent and both signs.
+            /// Consume an outward-rounded sum again and replay it when serde is enabled.
             #[test]
             fn every_exponent_roundtrips_and_generated_bounds_compose() {
                 if !$carrier::backend_supported() {
@@ -127,6 +136,8 @@ macro_rules! cases {
                     );
                 }
             }
+            /// Compare 6,000 deterministic signed mantissa intervals with independently
+            /// directed MPFR bounds or the corresponding finite-range overflow.
             #[cfg(all(not(target_env = "msvc"), target_arch = "x86_64"))]
             #[test]
             fn arbitrary_mantissas_match_directed_mpfr() {
@@ -165,6 +176,7 @@ macro_rules! cases {
 cases!(binary32, F32Enclosure, f32, u32, 23, 127, round_f32);
 cases!(binary64, F64Enclosure, f64, u64, 52, 1023, round_f64);
 
+/// Require success and qualification failures alike to leave the exact-real dispatch trace empty.
 #[cfg(all(feature = "rational", feature = "dispatch-trace"))]
 #[test]
 fn no_exact_real_dispatch() {
