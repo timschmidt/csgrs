@@ -38,3 +38,7 @@ harness = false
 [[bench]]
 name = "replay_micro"
 harness = false
+
+[[example]]
+name = "perf_atlas"
+test = true

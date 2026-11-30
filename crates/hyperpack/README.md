@@ -168,8 +168,11 @@ trace counts, objective, and replay.
   `multistart_order_3d`, `reinsert_unplaced_order_3d`, and `empty_bins_3d`
   expose bounded neighborhood search and reproducible termination reports.
 - `branch_and_bound_one_bin_3d` is a limit-bearing fixed-orientation solver for
-  small one-bin instances. `ExactSearchStatus3::Unknown` means an item or node
-  limit prevented exhaustive proof.
+  small one-bin instances. It first tries face-induced origins, then branches
+  on axis separations when those proposals run out. A feasible result carries
+  exact replay. An impossible capacity bound or exhaustive separation search
+  can prove infeasibility. Item and node limits and undecided comparisons can
+  leave the result `Unknown`; the report’s `blocker` identifies the cause.
 
 ### Irregular convex sheets
 

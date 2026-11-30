@@ -1,5 +1,21 @@
 # Migrations
 
+## Hyperpack one-bin search and replay (2026-11-30)
+
+Recompute stored infeasibility decisions from the face-origin search. A
+capacity violation remains sufficient, but exhausting candidate origins in
+a fixed order could miss a feasible packing. The revised solver uses its
+remaining nodes to explore pairwise axis separations. A small node budget
+can therefore return `Unknown` where an older run returned `Infeasible`.
+Read the new `ExactSearchReport3::blocker` field for the item limit, node
+limit or unresolved predicate. Update report literals and exhaustive
+destructuring to account for this field.
+
+Construct positive extents with `AxisBox3::new`. One-bin search and
+feasibility replay now check public extents on entry, even when no items
+are placed. Handle `PackError::NonPositiveDimension` for a zero, negative
+or uncertified extent, and `PackError::DuplicateItem` for repeated ids.
+
 ## Hypercurve signed bulges, finite similarities and exact SVG paths (2026-11-29)
 
 Reflections now reverse a circular arc’s retained bulge along with its

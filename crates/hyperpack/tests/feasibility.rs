@@ -26,7 +26,7 @@ use hyperpack::{
     verify_support_3d,
 };
 use hyperpack::{BinEmptyingConfig3, BinEmptyingStatus3};
-use hyperpack::{ExactSearchLimit3, ExactSearchStatus3};
+use hyperpack::{ExactSearchBlocker3, ExactSearchLimit3, ExactSearchStatus3};
 use hyperpack::{
     ItemWeight3, LoadLimit3, SupportPolicy3, SupportStatus3, verify_direct_stack_load_3d,
 };
@@ -2320,6 +2320,201 @@ fn bounded_exact_search_finds_small_feasible_packing() {
     assert_eq!(incumbent.objective.unplaced_items, 0);
 }
 
+/// The upright strip starts on a face of the horizontal strip, which the
+/// descending-volume proposal visits last. All three boxes fit simultaneously.
+#[test]
+fn bounded_exact_search_accepts_a_face_of_a_later_item() {
+    let bin = Bin3 {
+        size: AxisBox3::new(r(4), r(3), r(1)).unwrap(),
+    };
+    let items = [
+        item("square", 2, 2, 1),
+        item("upright", 1, 3, 1),
+        item("flat", 3, 1, 1),
+    ];
+    let witness = [
+        placement("square", 0, 0, 0),
+        placement("upright", 3, 0, 0),
+        placement("flat", 0, 2, 0),
+    ];
+    let replay = verify_packing_3d(&bin, &items, &witness).unwrap();
+    assert_eq!(replay.feasibility.status, FeasibilityStatus::Feasible);
+    assert_eq!(replay.objective.placed_items, 3);
+    let limit = ExactSearchLimit3 {
+        max_items: 3,
+        max_nodes: 256,
+    };
+    let small = branch_and_bound_one_bin_3d(
+        &bin,
+        &items,
+        ExactSearchLimit3 {
+            max_nodes: 3,
+            ..limit
+        },
+    )
+    .unwrap();
+    assert_eq!(small.status, ExactSearchStatus3::Unknown);
+    assert_eq!(small.nodes, 3);
+    assert_eq!(small.blocker, Some(ExactSearchBlocker3::NodeLimit));
+    assert!(small.incumbent.is_none());
+    let report = branch_and_bound_one_bin_3d(&bin, &items, limit).unwrap();
+    assert_eq!(report.status, ExactSearchStatus3::Feasible);
+    assert_eq!(report.incumbent.unwrap().objective.placed_items, 3);
+}
+
+/// Axis separations also recover the later-face witness in the yz plane with half-unit extents.
+#[test]
+fn bounded_exact_search_separates_fractional_depths_and_heights() {
+    let scaled = |width, height| AxisBox3::new(q(1, 2), q(width, 2), q(height, 2)).unwrap();
+    let bin = Bin3 { size: scaled(4, 3) };
+    let items =
+        [("square", 2, 2), ("upright", 1, 3), ("flat", 3, 1)].map(|(id, width, height)| Item3 {
+            id: ItemId::new(id).unwrap(),
+            size: scaled(width, height),
+        });
+    let report = branch_and_bound_one_bin_3d(
+        &bin,
+        &items,
+        ExactSearchLimit3 {
+            max_items: 3,
+            max_nodes: 256,
+        },
+    )
+    .unwrap();
+    assert_eq!(report.status, ExactSearchStatus3::Feasible);
+    let replay = report.incumbent.unwrap();
+    assert_eq!(replay.feasibility.status, FeasibilityStatus::Feasible);
+    assert_eq!(replay.objective.used_volume, q(10, 8));
+    assert_eq!(replay.objective.placed_items, 3);
+}
+
+/// An unresolved angle-addition identity at a bin face is a predicate blocker with nodes to spare.
+#[test]
+fn bounded_exact_search_distinguishes_an_undecided_face() {
+    let residual = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    let bin = Bin3 {
+        size: AxisBox3::new(r(2) + residual, r(1), r(1)).unwrap(),
+    };
+    let report = branch_and_bound_one_bin_3d(
+        &bin,
+        &[item("box", 2, 1, 1)],
+        ExactSearchLimit3 {
+            max_items: 1,
+            max_nodes: 32,
+        },
+    )
+    .unwrap();
+    assert_eq!(report.status, ExactSearchStatus3::Unknown);
+    assert_eq!(
+        report.blocker,
+        Some(ExactSearchBlocker3::UndecidedPredicate)
+    );
+    assert!(report.nodes < 32);
+    assert!(report.incumbent.is_none());
+}
+
+/// Exhaust a grid-cell oracle for all triples of the five given rectangle shapes.
+/// Fixed integer extents admit integer origins by rounding a feasible layout's
+/// origins down: each integer-length axis separation and wall bound survives.
+#[test]
+fn bounded_exact_search_matches_grid_occupancy() {
+    let bin = Bin3 {
+        size: AxisBox3::new(r(4), r(3), r(1)).unwrap(),
+    };
+    let sizes = [(2, 2), (1, 3), (3, 1), (3, 2), (2, 1)];
+    let positions = sizes.map(|(width, height)| {
+        let mut masks = Vec::new();
+        for y in 0..=3 - height {
+            for x in 0..=4 - width {
+                let mut occupied = 0_u16;
+                for row in y..y + height {
+                    for column in x..x + width {
+                        occupied |= 1 << (4 * row + column);
+                    }
+                }
+                masks.push(occupied);
+            }
+        }
+        masks
+    });
+    for a in 0..sizes.len() {
+        for b in 0..sizes.len() {
+            for c in 0..sizes.len() {
+                let feasible = positions[a].iter().any(|&left| {
+                    positions[b].iter().any(|&middle| {
+                        left & middle == 0
+                            && positions[c]
+                                .iter()
+                                .any(|&right| (left | middle) & right == 0)
+                    })
+                });
+                let items = [("a", a), ("b", b), ("c", c)]
+                    .map(|(id, index)| item(id, sizes[index].0, sizes[index].1, 1));
+                let report = branch_and_bound_one_bin_3d(
+                    &bin,
+                    &items,
+                    ExactSearchLimit3 {
+                        max_items: 3,
+                        max_nodes: 512,
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    report.status,
+                    if feasible {
+                        ExactSearchStatus3::Feasible
+                    } else {
+                        ExactSearchStatus3::Infeasible
+                    },
+                    "{items:?}"
+                );
+                assert_eq!(report.incumbent.is_some(), feasible);
+            }
+        }
+    }
+}
+
+/// Positive capacity and distinct ids must hold even when capacity or budget would end search early.
+#[test]
+fn bounded_exact_search_validates_public_dimensions_and_ids() {
+    let bin = Bin3 {
+        size: AxisBox3::new(r(1), r(1), r(1)).unwrap(),
+    };
+    let limit = ExactSearchLimit3 {
+        max_items: 0,
+        max_nodes: 0,
+    };
+    let invalid = Item3 {
+        id: ItemId::new("bad").unwrap(),
+        size: AxisBox3 {
+            x: r(0),
+            y: r(2),
+            z: r(1),
+        },
+    };
+    assert_eq!(
+        verify_packing_3d(&bin, std::slice::from_ref(&invalid), &[]),
+        Err(PackError::NonPositiveDimension)
+    );
+    let invalid_bin = Bin3 {
+        size: invalid.size.clone(),
+    };
+    assert_eq!(
+        verify_packing_3d(&invalid_bin, &[], &[]),
+        Err(PackError::NonPositiveDimension)
+    );
+    assert_eq!(
+        branch_and_bound_one_bin_3d(&bin, &[invalid], limit),
+        Err(PackError::NonPositiveDimension)
+    );
+    assert_eq!(
+        branch_and_bound_one_bin_3d(&bin, &[item("same", 2, 1, 1), item("same", 1, 1, 1)], limit),
+        Err(PackError::DuplicateItem)
+    );
+}
+
 #[test]
 fn bounded_exact_search_reports_bound_violation_and_limits() {
     let bin = Bin3 {
@@ -2349,7 +2544,9 @@ fn bounded_exact_search_reports_bound_violation_and_limits() {
 
     assert_eq!(infeasible.status, ExactSearchStatus3::Infeasible);
     assert_eq!(infeasible.nodes, 0);
+    assert_eq!(infeasible.blocker, None);
     assert_eq!(unknown.status, ExactSearchStatus3::Unknown);
+    assert_eq!(unknown.blocker, Some(ExactSearchBlocker3::ItemLimit));
     assert!(unknown.incumbent.is_none());
 }
 

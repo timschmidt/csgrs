@@ -12,6 +12,17 @@
   `DuplicateLoadLimit`, and `MissingBin`. The enum is exhaustive, so `match`
   expressions over it must handle the new variants.
 
+### Fixed
+
+- Bounded one-bin cuboid search can now find packings that need a face from a
+  later item in proposal order. After corner proposals run out, it searches
+  pairwise axis separations within the same node budget. The new
+  `ExactSearchReport3::blocker` identifies which limit or undecided predicate
+  outcome prevented a decision.
+- One-bin cuboid search and geometric replay validate public bin and item
+  extents even for empty proposals. Nonpositive or uncertified dimensions
+  return `PackError::NonPositiveDimension`.
+
 ### Added
 
 - Exact verification beyond single-bin 3D replay: `verify_packing_1d` for

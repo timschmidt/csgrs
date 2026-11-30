@@ -1,4 +1,7 @@
-//! Packing APIs over every pair of Hyperreal representations.
+//! Cross eight positive scalar representatives in both orders to exercise
+//! one-bin packing consumers. The two boxes touch on x. The fixed matrix
+//! checks item accounting, pair counts, output presence and heuristic visit
+//! counts. It runs for each invocation regardless of the supplied bytes.
 
 #![no_main]
 
@@ -15,6 +18,7 @@ use hyperpack::{
 use hyperreal::{Rational, Real, StructuralKind};
 use libfuzzer_sys::fuzz_target;
 
+/// Construct and replay a fixed-orientation proposal for the two generated boxes.
 type Heuristic = fn(&Bin3, &[Item3]) -> hyperpack::PackResult<hyperpack::CuboidHeuristicReport3>;
 
 fuzz_target!(|_data: &[u8]| {
@@ -98,14 +102,17 @@ fuzz_target!(|_data: &[u8]| {
     }
 });
 
+/// Require certified positive extents for each generated box or container.
 fn dimensions(x: Real, y: Real, z: Real) -> AxisBox3 {
     AxisBox3::new(x, y, z).expect("all representatives are positive")
 }
 
+/// Distinguish the two placements and their ordered scalar indices in replay reports.
 fn item_id(prefix: &str, left: usize, right: usize) -> ItemId {
     ItemId::new(format!("{prefix}-{left}-{right}")).expect("nonempty id")
 }
 
+/// Create one positive expression per expected structural kind and check its classification before use.
 fn representative_values() -> Vec<Real> {
     let pi_squared = &Real::pi() * &Real::pi();
     let values = vec![

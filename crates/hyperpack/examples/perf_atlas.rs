@@ -5,40 +5,41 @@
 //!
 //! Axes:
 //! - **part count**: items packed or replayed, for every operation;
-//! - **container fill fraction**: total item area (volume) over sheet area
-//!   (bin volume), in percent, from sparse sheets to over-full ones where
-//!   items must be rejected;
-//! - **part complexity**: item mix (uniform squares/cubes, mixed sizes, long
-//!   strips or plates) and, for irregular nesting, contour vertex count.
+//! - **requested fill** sizes a square or cube from total area or volume.
+//!   The integer side is rounded up and accommodates the longest part. For
+//!   polygons the sizing area is the sum of the enclosing circle squares.
+//! - **part complexity** varies the item dimensions and convex contour vertex count.
 //!
-//! Containers are square sheets (cubic bins) sized from the requested fill
-//! fraction, 70% unless the sweep varies it. Every heuristic result is
-//! replayed exactly by the library; a call fails when that replay is not
-//! `Feasible` or search ends without a decision. In resource runs, results
-//! report their retained proposal size (`nodes`: candidates plus retained
-//! free rectangles/boxes, placements, pairs or disjunctions) and the largest
-//! placed coordinate in bits.
+//! A constructive heuristic may leave items unplaced. Its placed subset must
+//! replay as feasible. The bounded solver must decide the whole inventory.
+//! Resource runs count candidates and free regions for heuristic reports,
+//! placements for order search, domains and disjunctions for model export,
+//! and obstacle boundary segments for cache construction. Coordinate widths
+//! cover retained placement origins whose scalar traversals finish.
 //!
 //! Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hyperpack --all-features --example perf_atlas -- --out atlas.json [--quick] [--resources]`.
 use hypercurve::{Contour2, LineSeg2, Point2, Segment2};
 use hyperpack::{
     AxisBox3, Bin3, CuboidHeuristicReport3, CuboidPortfolioBudget3, ExactSearchLimit3,
-    ExactSearchStatus3, FeasibilityStatus, IrregularPacking2, IrregularSheetItem2,
-    IrregularSheetPlacement2, Item3, ItemId, LocalSearchConfig3, MultistartConfig3,
-    OrderEvaluation3, PackResult, Placement3, Real, Rect2, ReinsertUnplacedConfig3, SheetBin2,
-    SheetHeuristicReport2, SheetItem2, SheetPlacement2, SheetPortfolioBudget2, StockBin1,
-    StockItem1, StockPlacement1, SupportPolicy3, TabuSearchConfig3,
+    FeasibilityStatus, IrregularPacking2, IrregularSheetItem2, IrregularSheetPlacement2, Item3,
+    ItemId, LocalSearchConfig3, MultistartConfig3, OrderEvaluation3, PackResult, Placement3, Real,
+    Rect2, ReinsertUnplacedConfig3, SheetBin2, SheetHeuristicReport2, SheetItem2, SheetPlacement2,
+    SheetPortfolioBudget2, StockBin1, StockItem1, StockPlacement1, SupportPolicy3,
+    TabuSearchConfig3,
 };
 use perf_atlas::{Atlas, Checked, Rng, Shape, Shaped, ladder, powers_of_two};
 
+/// Count process allocations for resource-mode packing measurements.
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// Lift an integer fixture dimension or offset into exact scalar arithmetic.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Build a nonempty, deterministic source identifier from the fixture family and index.
 fn id(prefix: &str, index: usize) -> ItemId {
     ItemId::new(format!("{prefix}-{index:05}")).expect("non-empty id")
 }
@@ -57,18 +58,25 @@ const SHEET_KINDS: [&str; 3] = ["uniform squares", "mixed rectangles", "long str
 /// 3D item mixes.
 const CUBOID_KINDS: [&str; 3] = ["uniform cubes", "mixed cuboids", "flat plates"];
 
+/// Generated rectangular inventory and its common fixed-orientation sheet.
 #[derive(Clone)]
 struct Sheet {
+    /// Exact integer-sided sheet sized from the requested area fill.
     bin: SheetBin2,
+    /// Source items with deterministic identifiers in generation order.
     items: Vec<SheetItem2>,
 }
 
+/// Generated cuboid inventory and its common fixed-orientation bin.
 #[derive(Clone)]
 struct Cuboids {
+    /// Exact integer-sided bin sized from the requested volume fill.
     bin: Bin3,
+    /// Source boxes with deterministic identifiers in generation order.
     items: Vec<Item3>,
 }
 
+/// Draw positive integer width and height for the named square, strip or mixed workload.
 fn rect_dims(kind: &str, rng: &mut Rng) -> (i64, i64) {
     match kind {
         "uniform squares" => (4, 4),
@@ -77,6 +85,7 @@ fn rect_dims(kind: &str, rng: &mut Rng) -> (i64, i64) {
     }
 }
 
+/// Draw positive integer extents for the cube, plate or mixed-box workload.
 fn box_dims(kind: &str, rng: &mut Rng) -> (i64, i64, i64) {
     match kind {
         "uniform cubes" => (2, 2, 2),
@@ -85,7 +94,7 @@ fn box_dims(kind: &str, rng: &mut Rng) -> (i64, i64, i64) {
     }
 }
 
-/// `n` items of `kind` on a square sheet whose area is `total / fill`.
+/// Generate a square sheet by rounding up the side implied by requested area fill and the longest edge.
 fn sheet(kind: &str, n: usize, fill_percent: f64, rng: &mut Rng) -> Sheet {
     let dims: Vec<(i64, i64)> = (0..n).map(|_| rect_dims(kind, rng)).collect();
     let area: i64 = dims.iter().map(|(w, h)| w * h).sum();
@@ -101,7 +110,7 @@ fn sheet(kind: &str, n: usize, fill_percent: f64, rng: &mut Rng) -> Sheet {
     }
 }
 
-/// `n` items of `kind` in a cubic bin whose volume is `total / fill`.
+/// Generate a cubic bin by rounding up the side implied by requested volume fill and the longest edge.
 fn cuboids(kind: &str, n: usize, fill_percent: f64, rng: &mut Rng) -> Cuboids {
     let dims: Vec<(i64, i64, i64)> = (0..n).map(|_| box_dims(kind, rng)).collect();
     let volume: i64 = dims.iter().map(|(x, y, z)| x * y * z).sum();
@@ -126,18 +135,20 @@ fn cuboids(kind: &str, n: usize, fill_percent: f64, rng: &mut Rng) -> Cuboids {
     }
 }
 
-/// A known-feasible grid layout of `n` 2x2 squares with `gap` between them
-/// (gap 0 is a 100% fill; gap 1 about 44%). `overlap` moves the last item
-/// onto its neighbour so replay must find the conflict.
+/// Exact square-grid replay fixture, with a possibly partial final row.
 #[derive(Clone)]
 struct Layout2 {
+    /// Enclosing sheet, including padding at unused grid cells.
     bin: SheetBin2,
+    /// One two-by-two square per source identifier.
     items: Vec<SheetItem2>,
+    /// Grid origins, with the final two coincident for the overlap case.
     placements: Vec<SheetPlacement2>,
 }
 
+/// Fill rows of squares at pitch 2 + gap, optionally co-locating the final pair inside the sheet.
 fn grid_layout_2d(n: usize, gap: i64, overlap: bool) -> Layout2 {
-    let columns = (n as f64).sqrt().ceil() as i64;
+    let columns = ((n as f64).sqrt().ceil() as i64).max(1);
     let rows = (n as i64 + columns - 1) / columns;
     let pitch = 2 + gap;
     let bin = SheetBin2::new(Rect2::new(r(columns * pitch), r(rows.max(1) * pitch)).unwrap());
@@ -155,7 +166,7 @@ fn grid_layout_2d(n: usize, gap: i64, overlap: bool) -> Layout2 {
         .collect();
     if overlap && n > 1 {
         let last = placements.len() - 1;
-        placements[last].x = placements[last - 1].x.clone() + r(1);
+        placements[last].x = placements[last - 1].x.clone();
         placements[last].y = placements[last - 1].y.clone();
     }
     Layout2 {
@@ -165,10 +176,16 @@ fn grid_layout_2d(n: usize, gap: i64, overlap: bool) -> Layout2 {
     }
 }
 
+/// Exact slab stack for containment, clearance and support workloads.
 #[derive(Clone)]
 struct Layout3 {
+    /// Whether every pair has an axis gap of at least one on this fixture.
+    unit_gap: bool,
+    /// Enclosing bin sized for every occupied layer.
     bin: Bin3,
+    /// One two-by-two unit-height slab per identifier.
     items: Vec<Item3>,
+    /// Lower corners in layer order, optionally duplicating the preceding origin.
     placements: Vec<Placement3>,
 }
 
@@ -211,14 +228,16 @@ fn grid_layout_3d(n: usize, gap: i64, overlap: bool) -> Layout3 {
         };
     }
     Layout3 {
+        unit_gap: n <= 1 || (gap >= 1 && !overlap && n <= per_layer as usize),
         bin,
         items,
         placements,
     }
 }
 
+/// Gap and overlap settings shared by stock, sheet and slab replay.
 const REPLAY_KINDS: [(&str, i64, bool); 3] = [
-    ("tight grid (100% fill)", 0, false),
+    ("touching grid", 0, false),
     ("spaced grid", 1, false),
     ("one overlap", 0, true),
 ];
@@ -243,6 +262,7 @@ fn expect(status: FeasibilityStatus, overlap: bool) -> Checked<FeasibilityStatus
 /// `t = tan(theta / 2)` rounded to 1/1024 at evenly spaced angles, so they
 /// are distinct, in counter-clockwise order and therefore convex.
 fn convex_contour(vertices: usize, scale: i64) -> Contour2 {
+    /// Denominator used to quantize the half-angle parameter before exact evaluation.
     const D: i64 = 1024;
     let k = vertices.max(3);
     let mut previous = i64::MIN;
@@ -272,14 +292,16 @@ fn convex_contour(vertices: usize, scale: i64) -> Contour2 {
     Contour2::try_new(segments).expect("convex contour")
 }
 
+/// Convex line contours and the square sheet used for translation-only proposals.
 #[derive(Clone)]
 struct Nesting {
+    /// Integer sheet sized from enclosing circle diameters.
     bin: SheetBin2,
+    /// Individually identified rational polygons in generation order.
     items: Vec<IrregularSheetItem2>,
 }
 
-/// `n` convex parts of `vertices` vertices and random radius 1..4 on a
-/// square sheet at the given fill (by bounding-box area).
+/// Draw radii from 1 through 4 and size the sheet using each circle’s enclosing square.
 fn nesting(n: usize, vertices: usize, fill_percent: f64, rng: &mut Rng) -> Nesting {
     let mut area = 0;
     let mut longest = 1;
@@ -344,35 +366,34 @@ fn placements_shape(placements: &[Placement3]) -> Option<Shape> {
     })
 }
 
-fn sheet_checked(
-    report: PackResult<SheetHeuristicReport2>,
-) -> Shaped<Checked<SheetHeuristicReport2>> {
+/// Retain the proposed subset and its resource reader only after feasible sheet replay.
+fn sheet_checked(report: Checked<SheetHeuristicReport2>) -> Shaped<Checked<SheetHeuristicReport2>> {
     let checked = match report {
         Ok(report) if report.replay.status == FeasibilityStatus::Feasible => Ok(report),
         Ok(report) => Err(format!("replay {:?}", report.replay.status)),
-        Err(error) => Err(format!("{error:?}")),
+        Err(error) => Err(error),
     };
     Shaped::new(checked, sheet_shape)
 }
 
+/// Retain the proposed subset and its resource reader only after feasible cuboid replay.
 fn cuboid_checked(
-    report: PackResult<CuboidHeuristicReport3>,
+    report: Checked<CuboidHeuristicReport3>,
 ) -> Shaped<Checked<CuboidHeuristicReport3>> {
     let checked = match report {
         Ok(report) if report.replay.feasibility.status == FeasibilityStatus::Feasible => Ok(report),
         Ok(report) => Err(format!("replay {:?}", report.replay.feasibility.status)),
-        Err(error) => Err(format!("{error:?}")),
+        Err(error) => Err(error),
     };
     Shaped::new(checked, cuboid_shape)
 }
 
 /// Retain placements and their shape only for a replay classified as feasible.
-fn order_checked(best: &OrderEvaluation3) -> Shaped<Checked<Vec<Placement3>>> {
-    let checked = if best.replay.feasibility.status == FeasibilityStatus::Feasible {
-        Ok(best.placements.clone())
-    } else {
-        Err(format!("replay {:?}", best.replay.feasibility.status))
-    };
+fn order_checked(best: Checked<OrderEvaluation3>) -> Shaped<Checked<Vec<Placement3>>> {
+    let checked = best.and_then(|best| match best.replay.feasibility.status {
+        FeasibilityStatus::Feasible => Ok(best.placements),
+        status => Err(format!("replay {status:?}")),
+    });
     Shaped::new(checked, |placements| {
         placements.as_ref().ok().and_then(|p| placements_shape(p))
     })
@@ -382,9 +403,12 @@ fn order_checked(best: &OrderEvaluation3) -> Shaped<Checked<Vec<Placement3>>> {
 // Operations
 // ---------------------------------------------------------------------------
 
+/// One fixed-orientation rectangular proposal and its exact replay report.
 type Sheet2Fn = fn(&SheetBin2, &[SheetItem2]) -> PackResult<SheetHeuristicReport2>;
+/// One fixed-orientation cuboid proposal and its exact replay report.
 type Cuboid3Fn = fn(&Bin3, &[Item3]) -> PackResult<CuboidHeuristicReport3>;
 
+/// Series names paired with the shelf, skyline, MaxRects and guillotine entry points.
 const SHEET_HEURISTICS: [(&str, Sheet2Fn); 13] = [
     ("shelf_nfdh", hyperpack::shelf_next_fit_decreasing_height_2d),
     (
@@ -413,6 +437,7 @@ const SHEET_HEURISTICS: [(&str, Sheet2Fn); 13] = [
     ),
 ];
 
+/// Series names paired with the ten constructive cuboid entry points.
 const CUBOID_HEURISTICS: [(&str, Cuboid3Fn); 10] = [
     (
         "ffd_volume",
@@ -458,6 +483,25 @@ const FILLS: [f64; 10] = [
     10.0, 25.0, 40.0, 55.0, 70.0, 80.0, 90.0, 100.0, 115.0, 150.0,
 ];
 
+/// Require the exact unit-clearance decision predicted by grid pitch and layer occupancy.
+fn unit_clearance(layout: &Layout3) -> Checked<hyperpack::ClearanceReport3> {
+    let report = hyperpack::verify_clearance_3d(&layout.items, &layout.placements, r(1))
+        .map_err(|e| format!("{e:?}"))?;
+    let wanted = if layout.unit_gap {
+        hyperpack::ClearanceStatus3::Satisfied
+    } else {
+        hyperpack::ClearanceStatus3::Violated
+    };
+    if report.status != wanted {
+        return Err(format!(
+            "clearance {:?}, expected {wanted:?}",
+            report.status
+        ));
+    }
+    Ok(report)
+}
+
+/// Register exact grid containment, overlap, unit clearance and full-base support measurements.
 fn replay(atlas: &mut Atlas) {
     let counts = powers_of_two(0, 13);
 
@@ -505,7 +549,7 @@ fn replay(atlas: &mut Atlas) {
         "replay",
         "verify_packing_1d",
         "part count",
-        "Exact 1D stock-cutting replay of unit-gap cuts along one bar.",
+        "Exact 1D stock-cutting replay of length-two cuts with the selected gap or overlap along one bar.",
     );
     for (kind, gap, overlap) in REPLAY_KINDS {
         atlas.sweep(
@@ -555,10 +599,7 @@ fn replay(atlas: &mut Atlas) {
             // An overlap needs two parts.
             &counts[usize::from(overlap)..],
             |n, _| grid_layout_3d(n as usize, gap, overlap),
-            |l| {
-                hyperpack::verify_clearance_3d(&l.items, &l.placements, Real::zero())
-                    .map(|report| report.pairs.len())
-            },
+            unit_clearance,
         );
     }
 
@@ -576,12 +617,17 @@ fn replay(atlas: &mut Atlas) {
             |n, _| grid_layout_3d(n as usize, gap, overlap),
             |l| {
                 hyperpack::verify_support_3d(&l.items, &l.placements, SupportPolicy3::FullBase)
-                    .map(|report| report.evidence.len())
+                    .map_err(|e| format!("{e:?}"))
+                    .and_then(|report| match report.status {
+                        hyperpack::SupportStatus3::Satisfied => Ok(report),
+                        status => Err(format!("support {status:?}")),
+                    })
             },
         );
     }
 }
 
+/// Measure rectangular proposals across item mixes, requested fills and seeded random sheets.
 fn heuristics_2d(atlas: &mut Atlas) {
     let counts = powers_of_two(1, 12);
     for (name, heuristic) in SHEET_HEURISTICS {
@@ -589,14 +635,14 @@ fn heuristics_2d(atlas: &mut Atlas) {
             "sheet heuristics",
             name,
             "part count",
-            "Constructive 2D rectangle packing at 70% sheet fill, then exact replay; fails unless the replay is feasible.",
+            "Constructive 2D rectangle packing at 70% requested sheet fill, then exact replay; fails unless the replay is feasible.",
         );
         for kind in SHEET_KINDS {
             atlas.sweep(
                 kind,
                 &counts,
                 |n, rng| sheet(kind, n as usize, 70.0, rng),
-                |s| sheet_checked(heuristic(&s.bin, &s.items)),
+                |s| sheet_checked(heuristic(&s.bin, &s.items).map_err(|e| format!("{e:?}"))),
             );
         }
     }
@@ -612,14 +658,14 @@ fn heuristics_2d(atlas: &mut Atlas) {
             "sheet heuristics",
             &format!("{name} vs fill"),
             "fill percent",
-            &format!("{parts} parts of each mix on sheets from 10% to 150% fill; above 100% items are rejected, and the replay of the placed subset must still be feasible."),
+            &format!("{parts} parts of each mix on sheets from 10% to 150% fill; over-full sheets require rejections, and the replay of the placed subset must still be feasible."),
         );
         for kind in SHEET_KINDS {
             atlas.sweep(
                 kind,
                 &FILLS,
                 |fill, rng| sheet(kind, parts, fill, rng),
-                |s| sheet_checked(heuristic(&s.bin, &s.items)),
+                |s| sheet_checked(heuristic(&s.bin, &s.items).map_err(|e| format!("{e:?}"))),
             );
         }
         if name == "maxrects_bssf" {
@@ -628,7 +674,7 @@ fn heuristics_2d(atlas: &mut Atlas) {
                 ("part count", &powers_of_two(2, 10)),
                 ("fill percent", &[25.0, 55.0, 80.0, 100.0, 150.0]),
                 |n, fill, rng| sheet("mixed rectangles", n as usize, fill, rng),
-                |s| sheet_checked(heuristic(&s.bin, &s.items)),
+                |s| sheet_checked(heuristic(&s.bin, &s.items).map_err(|e| format!("{e:?}"))),
             );
         }
     }
@@ -645,10 +691,16 @@ fn heuristics_2d(atlas: &mut Atlas) {
             let fill = 30.0 + 90.0 * rng.unit();
             sheet("mixed rectangles", n as usize, fill, rng)
         },
-        |s| sheet_checked(hyperpack::maxrects_best_short_side_fit_2d(&s.bin, &s.items)),
+        |s| {
+            sheet_checked(
+                hyperpack::maxrects_best_short_side_fit_2d(&s.bin, &s.items)
+                    .map_err(|e| format!("{e:?}")),
+            )
+        },
     );
 }
 
+/// Measure cuboid proposals across item mixes, requested fills and seeded random bins.
 fn heuristics_3d(atlas: &mut Atlas) {
     let counts = powers_of_two(1, 11);
     for (name, heuristic) in CUBOID_HEURISTICS {
@@ -656,14 +708,14 @@ fn heuristics_3d(atlas: &mut Atlas) {
             "cuboid heuristics",
             name,
             "part count",
-            "Constructive 3D cuboid packing at 70% bin fill, then exact replay; fails unless the replay is feasible.",
+            "Constructive 3D cuboid packing at 70% requested bin fill, then exact replay; fails unless the replay is feasible.",
         );
         for kind in CUBOID_KINDS {
             atlas.sweep(
                 kind,
                 &counts,
                 |n, rng| cuboids(kind, n as usize, 70.0, rng),
-                |c| cuboid_checked(heuristic(&c.bin, &c.items)),
+                |c| cuboid_checked(heuristic(&c.bin, &c.items).map_err(|e| format!("{e:?}"))),
             );
         }
     }
@@ -682,7 +734,7 @@ fn heuristics_3d(atlas: &mut Atlas) {
                 kind,
                 &FILLS,
                 |fill, rng| cuboids(kind, 64, fill, rng),
-                |c| cuboid_checked(heuristic(&c.bin, &c.items)),
+                |c| cuboid_checked(heuristic(&c.bin, &c.items).map_err(|e| format!("{e:?}"))),
             );
         }
     }
@@ -700,19 +752,92 @@ fn heuristics_3d(atlas: &mut Atlas) {
             cuboids("mixed cuboids", n as usize, fill, rng)
         },
         |c| {
-            cuboid_checked(hyperpack::cuboid_extreme_point_decreasing_volume_3d(
-                &c.bin, &c.items,
-            ))
+            cuboid_checked(
+                hyperpack::cuboid_extreme_point_decreasing_volume_3d(&c.bin, &c.items)
+                    .map_err(|e| format!("{e:?}")),
+            )
         },
     );
 }
 
+/// A bounded search over a generated box inventory, preserving failure or the selected evaluation.
+type OrderSearch = fn(&Cuboids) -> Checked<OrderEvaluation3>;
+
+/// Each scheduler returns its selected order to the same replay and resource check.
+const ORDER_SEARCHES: [(&str, &str, OrderSearch); 4] = [
+    (
+        "local_search_order_3d",
+        "Swap-neighbourhood search with up to four passes of sixteen neighbours.",
+        |c| {
+            hyperpack::local_search_order_3d(
+                &c.bin,
+                &c.items,
+                LocalSearchConfig3 {
+                    max_steps: 4,
+                    max_neighbors_per_step: 16,
+                },
+            )
+            .map(|report| report.best)
+            .map_err(|e| format!("{e:?}"))
+        },
+    ),
+    (
+        "tabu_search_order_3d",
+        "Four tabu steps of up to sixteen neighbours with tenure four.",
+        |c| {
+            hyperpack::tabu_search_order_3d(
+                &c.bin,
+                &c.items,
+                TabuSearchConfig3 {
+                    max_steps: 4,
+                    max_neighbors_per_step: 16,
+                    tabu_tenure: 4,
+                },
+            )
+            .map(|report| report.best)
+            .map_err(|e| format!("{e:?}"))
+        },
+    ),
+    (
+        "multistart_order_3d",
+        "Eight deterministically seeded orders, each packed and replayed.",
+        |c| {
+            hyperpack::multistart_order_3d(
+                &c.bin,
+                &c.items,
+                MultistartConfig3 { seed: 7, starts: 8 },
+            )
+            .map_err(|e| format!("{e:?}"))?
+            .best
+            .map(|best| best.evaluation)
+            .ok_or_else(|| "no evaluation".into())
+        },
+    ),
+    (
+        "reinsert_unplaced_order_3d",
+        "Move unplaced items earlier, in two passes of up to sixteen trials.",
+        |c| {
+            hyperpack::reinsert_unplaced_order_3d(
+                &c.bin,
+                &c.items,
+                ReinsertUnplacedConfig3 {
+                    max_passes: 2,
+                    max_trials_per_pass: 16,
+                },
+            )
+            .map(|report| report.best)
+            .map_err(|e| format!("{e:?}"))
+        },
+    ),
+];
+
+/// Measure portfolio selection, replayed order improvements and bounded whole-bin decisions.
 fn portfolios_and_search(atlas: &mut Atlas) {
     atlas.operation(
         "portfolio",
         "auto_sheet_portfolio_2d",
         "part count",
-        "Every 2D heuristic in the portfolio, best exact replay kept, at 70% fill.",
+        "Every 2D heuristic in the portfolio, best exact replay kept, at 70% requested fill.",
     );
     for kind in SHEET_KINDS {
         atlas.sweep(
@@ -720,15 +845,21 @@ fn portfolios_and_search(atlas: &mut Atlas) {
             &powers_of_two(1, 10),
             |n, rng| sheet(kind, n as usize, 70.0, rng),
             |s| {
-                hyperpack::auto_sheet_portfolio_2d(
-                    &s.bin,
-                    &s.items,
-                    SheetPortfolioBudget2 {
-                        max_algorithms: usize::MAX,
-                    },
+                sheet_checked(
+                    hyperpack::auto_sheet_portfolio_2d(
+                        &s.bin,
+                        &s.items,
+                        SheetPortfolioBudget2 {
+                            max_algorithms: usize::MAX,
+                        },
+                    )
+                    .map_err(|e| format!("{e:?}"))
+                    .and_then(|report| {
+                        report
+                            .best
+                            .ok_or_else(|| format!("no selected replay: {:?}", report.status))
+                    }),
                 )
-                .map(|report| report.best.is_some())
-                .unwrap_or(false)
             },
         );
     }
@@ -736,7 +867,7 @@ fn portfolios_and_search(atlas: &mut Atlas) {
         "portfolio",
         "auto_cuboid_portfolio_3d",
         "part count",
-        "Every 3D heuristic in the portfolio, best exact replay kept, at 70% fill.",
+        "Every 3D heuristic in the portfolio, best exact replay kept, at 70% requested fill.",
     );
     for kind in CUBOID_KINDS {
         atlas.sweep(
@@ -744,127 +875,39 @@ fn portfolios_and_search(atlas: &mut Atlas) {
             &powers_of_two(1, 9),
             |n, rng| cuboids(kind, n as usize, 70.0, rng),
             |c| {
-                hyperpack::auto_cuboid_portfolio_3d(
-                    &c.bin,
-                    &c.items,
-                    CuboidPortfolioBudget3 {
-                        max_algorithms: usize::MAX,
-                    },
+                cuboid_checked(
+                    hyperpack::auto_cuboid_portfolio_3d(
+                        &c.bin,
+                        &c.items,
+                        CuboidPortfolioBudget3 {
+                            max_algorithms: usize::MAX,
+                        },
+                    )
+                    .map_err(|e| format!("{e:?}"))
+                    .and_then(|report| {
+                        report
+                            .best
+                            .ok_or_else(|| format!("no selected replay: {:?}", report.status))
+                    }),
                 )
-                .map(|report| report.best.is_some())
-                .unwrap_or(false)
             },
         );
     }
 
     let counts = powers_of_two(1, 8);
-    // Over-full bins leave unplaced items, so the searches have work to do.
-    let search_kinds = [
-        ("mixed cuboids, 90% fill", 90.0),
-        ("mixed cuboids, 120% fill", 120.0),
-    ];
-    atlas.operation(
-        "order search",
-        "local_search_order_3d",
-        "part count",
-        "Swap-neighbourhood order search over extreme-point packing: at most 4 steps of 16 neighbours, each an exact replay.",
-    );
-    for (kind, fill) in search_kinds {
-        atlas.sweep(
-            kind,
-            &counts,
-            |n, rng| cuboids("mixed cuboids", n as usize, fill, rng),
-            |c| {
-                hyperpack::local_search_order_3d(
-                    &c.bin,
-                    &c.items,
-                    LocalSearchConfig3 {
-                        max_steps: 4,
-                        max_neighbors_per_step: 16,
-                    },
-                )
-                .map_err(|e| format!("{e:?}"))
-                .map(|report| order_checked(&report.best))
-            },
-        );
-    }
-    atlas.operation(
-        "order search",
-        "tabu_search_order_3d",
-        "part count",
-        "Tabu order search: 4 steps of 16 neighbours with tenure 4.",
-    );
-    for (kind, fill) in search_kinds {
-        atlas.sweep(
-            kind,
-            &counts,
-            |n, rng| cuboids("mixed cuboids", n as usize, fill, rng),
-            |c| {
-                hyperpack::tabu_search_order_3d(
-                    &c.bin,
-                    &c.items,
-                    TabuSearchConfig3 {
-                        max_steps: 4,
-                        max_neighbors_per_step: 16,
-                        tabu_tenure: 4,
-                    },
-                )
-                .map_err(|e| format!("{e:?}"))
-                .map(|report| order_checked(&report.best))
-            },
-        );
-    }
-    atlas.operation(
-        "order search",
-        "multistart_order_3d",
-        "part count",
-        "Eight seeded random orders, each packed and replayed exactly.",
-    );
-    for (kind, fill) in search_kinds {
-        atlas.sweep(
-            kind,
-            &counts,
-            |n, rng| cuboids("mixed cuboids", n as usize, fill, rng),
-            |c| {
-                hyperpack::multistart_order_3d(
-                    &c.bin,
-                    &c.items,
-                    MultistartConfig3 { seed: 7, starts: 8 },
-                )
-                .map_err(|e| format!("{e:?}"))
-                .and_then(|report| {
-                    report
-                        .best
-                        .map(|best| order_checked(&best.evaluation))
-                        .ok_or_else(|| "no evaluation".to_owned())
-                })
-            },
-        );
-    }
-    atlas.operation(
-        "order search",
-        "reinsert_unplaced_order_3d",
-        "part count",
-        "Move unplaced items earlier in the order: 2 passes of at most 16 trials.",
-    );
-    for (kind, fill) in search_kinds {
-        atlas.sweep(
-            kind,
-            &counts,
-            |n, rng| cuboids("mixed cuboids", n as usize, fill, rng),
-            |c| {
-                hyperpack::reinsert_unplaced_order_3d(
-                    &c.bin,
-                    &c.items,
-                    ReinsertUnplacedConfig3 {
-                        max_passes: 2,
-                        max_trials_per_pass: 16,
-                    },
-                )
-                .map_err(|e| format!("{e:?}"))
-                .map(|report| order_checked(&report.best))
-            },
-        );
+    for &(name, description, search) in &ORDER_SEARCHES {
+        atlas.operation("order search", name, "part count", description);
+        for (kind, fill) in [
+            ("mixed cuboids, 90% fill", 90.0),
+            ("mixed cuboids, 120% fill", 120.0),
+        ] {
+            atlas.sweep(
+                kind,
+                &counts,
+                |n, rng| cuboids("mixed cuboids", n as usize, fill, rng),
+                |c| order_checked(search(c)),
+            );
+        }
     }
 
     atlas.operation(
@@ -907,17 +950,18 @@ fn portfolios_and_search(atlas: &mut Atlas) {
                     },
                 )
                 .map_err(|e| format!("{e:?}"))
-                .and_then(|report| match report.status {
-                    ExactSearchStatus3::Unknown => {
-                        Err(format!("node budget exhausted after {}", report.nodes))
+                .and_then(|report| match report.blocker {
+                    Some(blocker) => {
+                        Err(format!("{blocker:?} after {} search nodes", report.nodes))
                     }
-                    _ => Ok(report.nodes),
+                    None => Ok(report.nodes),
                 })
             },
         );
     }
 }
 
+/// Measure capacity and pair decisions, inventory analysis, no-overlap exports and snapshot lengths.
 fn bounds_and_models(atlas: &mut Atlas) {
     let counts = powers_of_two(1, 14);
     let pair_counts = powers_of_two(1, 12);
@@ -925,28 +969,36 @@ fn bounds_and_models(atlas: &mut Atlas) {
         "bounds",
         "capacity_bounds_2d",
         "part count",
-        "Exact area and per-item fit bound for a sheet at 70% fill.",
+        "Exact area and per-item fit bound for a sheet at 70% requested fill.",
     );
     for kind in SHEET_KINDS {
         atlas.sweep(
             kind,
             &counts,
             |n, rng| sheet(kind, n as usize, 70.0, rng),
-            |s| hyperpack::capacity_bounds_2d(&s.bin, &s.items).checked_items,
+            |s| {
+                let report = hyperpack::capacity_bounds_2d(&s.bin, &s.items);
+                report.status == hyperpack::CapacityBoundStatus::Satisfied
+                    && report.checked_items == s.items.len()
+            },
         );
     }
     atlas.operation(
         "bounds",
         "capacity_bounds_3d",
         "part count",
-        "Exact volume and per-item fit bound for a bin at 70% fill.",
+        "Exact volume and per-item fit bound for a bin at 70% requested fill.",
     );
     for kind in CUBOID_KINDS {
         atlas.sweep(
             kind,
             &counts,
             |n, rng| cuboids(kind, n as usize, 70.0, rng),
-            |c| hyperpack::capacity_bounds_3d(&c.bin, &c.items).checked_items,
+            |c| {
+                let report = hyperpack::capacity_bounds_3d(&c.bin, &c.items);
+                report.status == hyperpack::CapacityBoundStatus::Satisfied
+                    && report.checked_items == c.items.len()
+            },
         );
     }
     atlas.operation(
@@ -960,7 +1012,11 @@ fn bounds_and_models(atlas: &mut Atlas) {
             kind,
             &pair_counts,
             |n, rng| sheet(kind, n as usize, 70.0, rng),
-            |s| hyperpack::pair_incompatibilities_2d(&s.bin, &s.items).checked_pairs,
+            |s| {
+                let report = hyperpack::pair_incompatibilities_2d(&s.bin, &s.items);
+                report.unknown_pairs == 0
+                    && report.checked_pairs == s.items.len() * (s.items.len() - 1) / 2
+            },
         );
     }
     atlas.operation(
@@ -974,7 +1030,11 @@ fn bounds_and_models(atlas: &mut Atlas) {
             kind,
             &pair_counts,
             |n, rng| cuboids(kind, n as usize, 70.0, rng),
-            |c| hyperpack::pair_incompatibilities_3d(&c.bin, &c.items).checked_pairs,
+            |c| {
+                let report = hyperpack::pair_incompatibilities_3d(&c.bin, &c.items);
+                report.unknown_pairs == 0
+                    && report.checked_pairs == c.items.len() * (c.items.len() - 1) / 2
+            },
         );
     }
     atlas.operation(
@@ -1091,6 +1151,20 @@ fn bounds_and_models(atlas: &mut Atlas) {
     );
 }
 
+/// Accept only complete pair caches for these convex fixtures, keeping construction diagnostics.
+fn convex_cache(items: &[IrregularSheetItem2]) -> Checked<IrregularPacking2> {
+    let packing = IrregularPacking2::new(items).map_err(|e| format!("{e:?}"))?;
+    let pairs = items.len() * items.len().saturating_sub(1) / 2;
+    if packing.ready_pair_count() != pairs {
+        return Err(format!(
+            "{} of {pairs} obstacles ready",
+            packing.ready_pair_count()
+        ));
+    }
+    Ok(packing)
+}
+
+/// Measure pair-cache construction, cached translations and independent grid replay for convex contours.
 fn nesting_ops(atlas: &mut Atlas) {
     let vertex_kinds = [4usize, 8, 16, 32];
     atlas.operation(
@@ -1105,21 +1179,18 @@ fn nesting_ops(atlas: &mut Atlas) {
             &powers_of_two(1, 8),
             |n, rng| nesting(n as usize, vertices, 70.0, rng),
             |nest| {
-                Shaped::new(
-                    IrregularPacking2::new(&nest.items).map_err(|e| format!("{e:?}")),
-                    |packing| {
-                        packing.as_ref().ok().map(|p| Shape {
-                            nodes: p
-                                .pairs()
-                                .values()
-                                .filter_map(|pair| pair.obstacle())
-                                .map(|o| o.boundary().segments().len() as u64)
-                                .sum(),
-                            depth: 0,
-                            bits: 0,
-                        })
-                    },
-                )
+                Shaped::new(convex_cache(&nest.items), |packing| {
+                    packing.as_ref().ok().map(|p| Shape {
+                        nodes: p
+                            .pairs()
+                            .values()
+                            .filter_map(|pair| pair.obstacle())
+                            .map(|o| o.boundary().segments().len() as u64)
+                            .sum(),
+                        depth: 0,
+                        bits: 0,
+                    })
+                })
             },
         );
     }
@@ -1128,14 +1199,14 @@ fn nesting_ops(atlas: &mut Atlas) {
         ("part count", &powers_of_two(1, 6)),
         ("vertices per part", &[4.0, 8.0, 16.0, 32.0, 64.0]),
         |n, vertices, rng| nesting(n as usize, vertices as usize, 70.0, rng),
-        |nest| IrregularPacking2::new(&nest.items).is_ok(),
+        |nest| convex_cache(&nest.items),
     );
 
     atlas.operation(
         "irregular nesting",
         "IrregularPacking2::bottom_left",
         "part count",
-        "Translation-only bottom-left nesting from cached no-fit vertices at 50% bounding-box fill; every candidate is an exact replay. The no-fit cache is built outside the timer.",
+        "Translation-only bottom-left nesting from cached no-fit vertices at 50% requested enclosing-square fill; every candidate is an exact replay. The no-fit cache is built outside the timer.",
     );
     for vertices in [4usize, 8, 16] {
         atlas.sweep(
@@ -1143,13 +1214,14 @@ fn nesting_ops(atlas: &mut Atlas) {
             &powers_of_two(1, 7),
             |n, rng| {
                 let nest = nesting(n as usize, vertices, 50.0, rng);
-                let packing = IrregularPacking2::new(&nest.items).expect("convex parts");
+                let packing = convex_cache(&nest.items);
                 (nest.bin, packing)
             },
             |(bin, packing)| {
                 packing
-                    .bottom_left(bin)
-                    .map_err(|e| format!("{e:?}"))
+                    .as_ref()
+                    .map_err(Clone::clone)
+                    .and_then(|packing| packing.bottom_left(bin).map_err(|e| format!("{e:?}")))
                     .and_then(|report| match report.replay.status {
                         FeasibilityStatus::Feasible => Ok(report.placements.len()),
                         status => Err(format!("replay {status:?}")),
@@ -1161,20 +1233,21 @@ fn nesting_ops(atlas: &mut Atlas) {
         "irregular nesting",
         "bottom_left vs fill",
         "fill percent",
-        "Bottom-left nesting of 5 octagonal parts on sheets from 10% to 150% bounding-box fill.",
+        "Bottom-left nesting of 5 octagonal parts on sheets from 10% to 150% requested enclosing-square fill.",
     );
     atlas.sweep(
         "8-gon parts",
         &FILLS,
         |fill, rng| {
             let nest = nesting(5, 8, fill, rng);
-            let packing = IrregularPacking2::new(&nest.items).expect("convex parts");
+            let packing = convex_cache(&nest.items);
             (nest.bin, packing)
         },
         |(bin, packing)| {
             packing
-                .bottom_left(bin)
-                .map_err(|e| format!("{e:?}"))
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|packing| packing.bottom_left(bin).map_err(|e| format!("{e:?}")))
                 .and_then(|report| match report.replay.status {
                     FeasibilityStatus::Feasible => Ok(report.placements.len()),
                     status => Err(format!("replay {status:?}")),
@@ -1193,7 +1266,7 @@ fn nesting_ops(atlas: &mut Atlas) {
             &powers_of_two(1, 7),
             |n, rng| {
                 let nest = nesting(n as usize, vertices, 50.0, rng);
-                let packing = IrregularPacking2::new(&nest.items).expect("convex parts");
+                let packing = convex_cache(&nest.items);
                 let columns = n.sqrt().ceil() as i64;
                 let rows = (n as i64 + columns - 1) / columns;
                 let placements: Vec<IrregularSheetPlacement2> = nest
@@ -1211,8 +1284,13 @@ fn nesting_ops(atlas: &mut Atlas) {
             },
             |(bin, packing, placements)| {
                 packing
-                    .verify(bin, placements)
-                    .map_err(|e| format!("{e:?}"))
+                    .as_ref()
+                    .map_err(Clone::clone)
+                    .and_then(|packing| {
+                        packing
+                            .verify(bin, placements)
+                            .map_err(|e| format!("{e:?}"))
+                    })
                     .and_then(|report| match report.status {
                         FeasibilityStatus::Feasible => Ok(report.no_overlap_checks),
                         status => Err(format!("replay {status:?}")),
@@ -1222,6 +1300,7 @@ fn nesting_ops(atlas: &mut Atlas) {
     }
 }
 
+/// Run the selected workload families and write the report using the shared atlas CLI.
 fn main() {
     let mut atlas = Atlas::from_args("hyperpack");
     replay(&mut atlas);
@@ -1234,9 +1313,80 @@ fn main() {
 }
 
 #[cfg(test)]
-/// Packing-specific checks for the resource report's coordinate traversal.
+/// Check packing decisions and retained evidence at the atlas callback boundary.
 mod tests {
     use super::*;
+
+    /// Every registered scheduler preserves its shape or the diagnostic for an undecided replay.
+    #[test]
+    fn order_search_outcomes_follow_selected_replay() {
+        use perf_atlas::Outcome;
+        let c = cuboids("uniform cubes", 1, 100.0, &mut Rng::new(1));
+        for (name, _, search) in ORDER_SEARCHES {
+            let mut best = search(&c).unwrap();
+            let valid = order_checked(Ok(best.clone()));
+            assert!(valid.succeeded(), "{name}");
+            assert_eq!(valid.shape().unwrap().nodes, 1, "{name}");
+            best.replay.feasibility.status = FeasibilityStatus::Unknown;
+            let unknown = order_checked(Ok(best));
+            assert!(!unknown.succeeded(), "{name}");
+            assert!(unknown.reason().unwrap().contains("Unknown"));
+            assert_eq!(unknown.shape(), None);
+        }
+        assert!(!order_checked(Err("missing evaluation".into())).succeeded());
+    }
+
+    /// Touching neighbours and stacked layers violate unit clearance. Spaced floor neighbours satisfy it.
+    #[test]
+    fn clearance_sweep_measures_one_unit() {
+        use hyperpack::ClearanceStatus3::{Satisfied, Violated};
+        for (n, gap, overlap, expected) in [
+            (1, 0, false, Satisfied),
+            (2, 0, false, Violated),
+            (2, 1, false, Satisfied),
+            (5, 1, false, Violated),
+            (2, 0, true, Violated),
+        ] {
+            let report = unit_clearance(&grid_layout_3d(n, gap, overlap)).unwrap();
+            assert_eq!(report.required_clearance, r(1));
+            assert_eq!(report.status, expected);
+            assert_eq!(report.pairs.len(), n * (n - 1) / 2);
+        }
+    }
+
+    /// Moving a square across a row boundary must exercise overlap after containment succeeds.
+    #[test]
+    fn overlap_fixture_stays_inside_the_sheet() {
+        let l = grid_layout_2d(3, 0, true);
+        let report = hyperpack::verify_packing_2d(&l.bin, &l.items, &l.placements).unwrap();
+        assert_eq!(report.status, FeasibilityStatus::Infeasible);
+        assert_eq!(report.containment_checks, 3);
+        assert!(report.no_overlap_checks > 0);
+    }
+
+    /// An inventory can exist with a blocked no-fit pair. The cache workload requires every obstacle.
+    #[test]
+    fn cache_workload_rejects_blocked_pairs() {
+        let mut items = nesting(2, 4, 70.0, &mut Rng::new(1)).items;
+        assert_eq!(convex_cache(&items).unwrap().ready_pair_count(), 1);
+        let vertices =
+            [(0, 0), (2, 0), (1, 1), (2, 2), (0, 2)].map(|(x, y)| Point2::from_values(x, y));
+        items[0].shape = Contour2::try_new(
+            (0..vertices.len())
+                .map(|i| {
+                    Segment2::Line(
+                        LineSeg2::try_new(
+                            vertices[i].clone(),
+                            vertices[(i + 1) % vertices.len()].clone(),
+                        )
+                        .unwrap(),
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+        assert_eq!(convex_cache(&items).unwrap_err(), "0 of 1 obstacles ready");
+    }
 
     /// A graph larger than the placement reader's 1,024-node limit suppresses
     /// the shape, even when the other coordinates have known widths.

@@ -12,14 +12,14 @@ use std::collections::BTreeMap;
 use hyperreal::Real;
 
 use crate::heuristic2d::nonnegative;
-use crate::{Bin3, Item3, ItemId, PackError, PackResult, Placement3, model::unique_item_map};
+use crate::{Bin3, Item3, ItemId, PackError, PackResult, Placement3};
 
 /// Replay status for a proposed packing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FeasibilityStatus {
-    /// All exact checks passed.
+    /// The checks requested for the supplied placements passed.
     Feasible,
-    /// An exact containment or overlap check failed.
+    /// A required geometry or item-accounting condition was violated.
     Infeasible,
     /// A comparison could not be certified.
     Unknown,
@@ -69,9 +69,14 @@ pub struct PackingVerification3 {
 }
 
 impl FeasibilityReplay3 {
-    /// Replays placements against exact bin containment and pairwise no-overlap.
+    /// Check distinct inventory ids and certified positive dimensions, then
+    /// closed bin containment and pairwise interior disjointness. The first
+    /// undecided or failed geometric check ends replay. An encountered unknown
+    /// placement id is [`PackError::MissingItem`]. This method checks the
+    /// supplied subset and allows multiple placements of the same declared id
+    /// when their interiors are disjoint.
     pub fn replay(bin: &Bin3, items: &[Item3], placements: &[Placement3]) -> PackResult<Self> {
-        let item_map = unique_item_map(items, |item| item.id.clone())?;
+        let item_map = bin.validated_items(items)?;
         let mut facts = Vec::new();
         let mut containment_checks = 0;
         let mut no_overlap_checks = 0;
@@ -158,7 +163,9 @@ impl FeasibilityReplay3 {
 /// enforces the current core model's implicit quantity-one item semantics:
 /// every declared item should appear exactly once. Duplicate placements are
 /// infeasible even if their boxes do not overlap, because they claim the same
-/// source item twice.
+/// source item twice. Missing items are reported in source order and do not
+/// invalidate a feasible subset. Used volume counts every placement, including
+/// duplicates; waste can therefore be negative on an invalid layout.
 pub fn verify_packing_3d(
     bin: &Bin3,
     items: &[Item3],
@@ -217,7 +224,8 @@ pub fn verify_packing_3d(
     })
 }
 
-fn contains(bin: &Bin3, item: &Item3, placement: &Placement3) -> Option<bool> {
+/// Decide closed bin containment for one translated, fixed-orientation item.
+pub(crate) fn contains(bin: &Bin3, item: &Item3, placement: &Placement3) -> Option<bool> {
     crate::predicate::decide_all!(
         nonnegative(&placement.x),
         nonnegative(&placement.y),
@@ -228,7 +236,8 @@ fn contains(bin: &Bin3, item: &Item3, placement: &Placement3) -> Option<bool> {
     )
 }
 
-fn disjoint(
+/// Decide interior disjointness along any axis, accepting shared faces.
+pub(crate) fn disjoint(
     left_item: &Item3,
     left: &Placement3,
     right_item: &Item3,
@@ -244,6 +253,7 @@ fn disjoint(
     )
 }
 
+/// Decide a closed scalar bound under the packing predicate policy.
 fn leq(left: &Real, right: &Real) -> Option<bool> {
     Some(!crate::predicate::compare(left, right)?.is_gt())
 }

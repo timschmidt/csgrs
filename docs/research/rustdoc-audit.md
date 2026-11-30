@@ -33169,6 +33169,65 @@ widths, rounded from exact rational differences. All ten scope tests passed.
 Of the 115 incoming files, 97 have matching current reviews and 18 await
 whole-file review.
 
+## Hyperpack one-bin proof, replay and performance atlas (30 November 2026)
+
+Reviewed the whole of `crates/hyperpack/src/solver.rs`,
+`crates/hyperpack/src/model.rs`, `crates/hyperpack/src/replay.rs` and
+`crates/hyperpack/examples/perf_atlas.rs`. The review traced the public
+search through capacity admission, proposal ordering, exact containment
+and separation, item accounting and incumbent replay. It covered all atlas
+generators, timing callbacks, post-call shape readers and local test items.
+The separate fuzz target, manifest and README were also read in full,
+including `crates/hyperpack/fuzz/fuzz_targets/packing_invariants.rs`.
+
+At `d6017d541`, exact replay accepted three unit-height boxes in a 4 × 3
+base. The 2 × 2 square starts at (0, 0), the 1 × 3 strip at (3, 0), and the
+3 × 1 strip at (0, 2). The solver nevertheless returned `Infeasible` after
+three nodes. Exhausting fixed-order corner proposals missed the far face of
+the later strip. The new solver finds a replayed packing in ten nodes.
+Its fallback branches over the six possible separations of an overlapping
+pair. Positive extents make a directed cycle impossible. In an acyclic
+axis graph the longest path gives a lower bound attained by the earliest
+layout. A wall violation at that layout closes the branch, and an undecided
+comparison remains a typed blocker. Limits are shared across both searches.
+
+A cell-occupancy oracle covers 125 ordered triples in the 4 × 3 base.
+Rounding origins down preserves integer-length axis separations, so the
+grid suffices for those fixtures. Regressions also exercise fractional
+depths and heights, the node-limited retry, duplicate ids, invalid public
+extents, an empty placement list and a symbolic face with an unresolved
+angle-addition identity. The report distinguishes item limit, node limit
+and undecided predicate. Measured proof costs, including the slower
+incompatible pair, are in the
+[feature tradeoff ledger](feature-tradeoffs.md#hyperpack-bounded-cuboid-feasibility-30-november-2026).
+
+The old resource CLI reported eight successful local-order points with
+absent shapes. The revised CLI measured shapes for all eight, including
+two placements with a four-bit maximum on the first 90% requested-fill
+point. All four order schedulers now send their selected evaluation
+through the same checked callback. Regressions also cover a deliberately
+undecided replay, positive clearance on touching and spaced layouts,
+containment of the square-grid overlap, a blocked convex obstacle cache
+and a truncated coordinate graph. The quick unit-clearance CLI completed
+23 points across three series before their ceilings.
+
+All-feature private Rustdoc JSON covered 50 authored declarations in the
+model, 27 in replay, 51 in the solver, and 57 in the example. The 67 other
+named methods in those inventories are ordinary derives. Reviewed the
+function-local contour denominator and the five expanded example test
+registrations separately. The fuzz manifest’s private JSON covered its
+five emitted authored declarations. Its fixed 64 ordered scalar pairs
+check completion and accounting across ten constructive heuristics; two
+uninstrumented libFuzzer executions exercised the matrix. This establishes
+no coverage-guided fuzzing result.
+
+The all-feature Hyperpack suite passed 165 tests, including the atlas harness
+registered in the manifest. Focused Clippy, private HTML and JSON with
+warnings denied, both format checks, the locked fuzz target check and the
+ten integration-register checks passed. The integrated-file register now
+has 98 matching current reviews out of 115. Other Hyperpack sources and
+the remaining repository-wide review obligations retain their prior scope.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

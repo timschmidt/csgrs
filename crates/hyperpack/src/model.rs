@@ -8,7 +8,10 @@ use crate::{PackError, PackResult};
 
 /// Stable item id.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct ItemId(String);
+pub struct ItemId(
+    /// Nonempty source text used verbatim for ordering and inventory lookup.
+    String,
+);
 
 /// Axis-aligned exact box dimensions.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,7 +33,7 @@ pub struct Item3 {
     pub size: AxisBox3,
 }
 
-/// Exact bin/sheet/container volume.
+/// Fixed-orientation container with its lower corner at the coordinate origin.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bin3 {
     /// Bin size.
@@ -87,7 +90,7 @@ pub enum HeuristicFamily {
 pub struct FreeSpaceReport3 {
     /// Free boxes retained by a heuristic or exact replay.
     pub boxes: Vec<AxisBox3>,
-    /// Whether free-space coverage is exact.
+    /// Producer’s claim about coverage of free space by the retained box dimensions.
     pub exact: bool,
 }
 
@@ -102,7 +105,8 @@ pub struct LowerBoundReport {
     pub method: String,
 }
 
-/// Proposal and replay report for a packing.
+/// Proposed placements, producer metadata and optional bound evidence.
+/// Use [`crate::verify_packing_3d`] for the separate feasibility decision.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PackingReport3 {
     /// Proposal heuristic family.
@@ -118,7 +122,7 @@ pub struct PackingReport3 {
 }
 
 impl ItemId {
-    /// Creates a non-empty item id.
+    /// Preserve the supplied text verbatim, returning [`PackError::EmptyIdentifier`] for an empty string.
     pub fn new(value: impl Into<String>) -> PackResult<Self> {
         let value = value.into();
         if value.is_empty() {
@@ -134,9 +138,17 @@ impl ItemId {
 }
 
 impl AxisBox3 {
-    /// Creates positive exact dimensions.
+    /// Require three certified strictly positive extents, returning
+    /// [`PackError::NonPositiveDimension`] for a nonpositive or undecided sign.
     pub fn new(x: Real, y: Real, z: Real) -> PackResult<Self> {
-        for value in [&x, &y, &z] {
+        let size = Self { x, y, z };
+        size.validate()?;
+        Ok(size)
+    }
+
+    /// Check each public extent before using positive lengths in a proof.
+    pub(crate) fn validate(&self) -> PackResult<()> {
+        for value in [&self.x, &self.y, &self.z] {
             match crate::predicate::sign(value) {
                 Some(RealSign::Positive) => {}
                 Some(RealSign::Negative | RealSign::Zero) | None => {
@@ -144,15 +156,31 @@ impl AxisBox3 {
                 }
             }
         }
-        Ok(Self { x, y, z })
+        Ok(())
     }
 
-    /// Exact volume.
+    /// Multiply the current three extents in exact scalar arithmetic.
     pub fn volume(&self) -> Real {
         &self.x * &self.y * &self.z
     }
 }
 
+impl Bin3 {
+    /// Index a quantity-one inventory and certify positive box and container extents.
+    pub(crate) fn validated_items<'a>(
+        &self,
+        items: &'a [Item3],
+    ) -> PackResult<BTreeMap<ItemId, &'a Item3>> {
+        let map = unique_item_map(items, |item| item.id.clone())?;
+        self.size.validate()?;
+        for item in items {
+            item.size.validate()?;
+        }
+        Ok(map)
+    }
+}
+
+/// Index borrowed inventory by source identity, returning a typed error on duplicate keys.
 #[inline]
 pub(crate) fn unique_item_map<T, F>(items: &[T], mut item_id: F) -> PackResult<BTreeMap<ItemId, &T>>
 where

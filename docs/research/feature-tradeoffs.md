@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpack bounded cuboid feasibility (30 November 2026)
+
+The face-origin search at `d6017d541` rejected a feasible arrangement of
+three boxes. The revised solver can spend its remaining nodes on pairwise
+axis separations. Each search branch keeps its ordering choices on an
+explicit stack and materializes only its current earliest layout.
+
+A release client on x86-64 (Xeon E5-2680 v2, rustc 1.100.0, default features)
+called the public solver with integer dimensions, a 12-item ceiling and
+500 nodes. Each timing point is the median across four alternating trials
+per revision, each with seven timed batches. Separate
+warm resource calls retain the returned report through the heap reading.
+
+| Fixture | Previous decision and time | Revised decision and time | Nodes before / after | Peak heap bytes before / after |
+| --- | --- | --- | ---: | ---: |
+| Twelve 2 × 2 × 1 boxes in 24 × 2 × 2 | Feasible, 228.3 µs | Feasible, 234.1 µs | 13 / 13 | 44,168 / 43,976 |
+| 2 × 2, 1 × 3 and 3 × 1 in 4 × 3, all unit height | Incorrectly infeasible, 9.7 µs | Feasible, 27.5 µs | 3 / 10 | 3,341 / 3,293 |
+| Two 3 × 2 × 1 boxes in 4 × 3 × 1 | Infeasible by corner rejection, 3.6 µs | Infeasible by separation proof, 10.4 µs | 2 / 9 | 1,763 / 1,732 |
+
+The first row completes the same geometric task and tests 140 candidate
+origins on both revisions. The other two rows change the decision or its
+proof. Total bytes requested rose from 46,184 to 47,590 on the row,
+3,941 to 13,689 on the three-box fixture, and 1,763 to 6,640 on the
+incompatible pair. Measured stack stayed at 12,288, 4,096 and 4,096 bytes
+respectively. The linked development client changed from 4,643,224 to
+4,623,200 bytes. Shipped image sizes were unmeasured. Retain the complete
+branch argument and remeasure difficult negative instances at the next
+coordinated release.
+
 ### Hypercurve finite similarities, reflected arcs and SVG replay (30 November 2026)
 
 Finite similarity admission now decides the absolute tolerance comparisons

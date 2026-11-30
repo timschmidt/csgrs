@@ -123,7 +123,8 @@ pub use snapshot::{
     snapshot_sheet_2d_text, snapshot_stock_1d_binary, snapshot_stock_1d_text,
 };
 pub use solver::{
-    ExactSearchLimit3, ExactSearchReport3, ExactSearchStatus3, branch_and_bound_one_bin_3d,
+    ExactSearchBlocker3, ExactSearchLimit3, ExactSearchReport3, ExactSearchStatus3,
+    branch_and_bound_one_bin_3d,
 };
 pub use stock::{
     StockBin1, StockItem1, StockObjective1, StockPlacement1, StockVerification1, verify_packing_1d,

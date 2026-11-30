@@ -440,15 +440,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "25b09f6e8e34eae2132080a610d3d2b31fd78fec0d893ebd08332ec214dfc38e",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "27dd98c929ca7dbe30ce985ad06108b1eee64adfe8c116cd63a21193d076ba96",
-      "generated_scope": "Reviewed curve and scalar dependencies, trace forwarding, feasibility and replay benchmarks. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
+      "review_base_revision": "d6017d541",
+      "reviewed_sha256": "af71244beecd4c378d4170bf22b3b9a04bb2084bd4216a365534fee9207593d9",
+      "generated_scope": "Reviewed curve and scalar dependencies, trace forwarding, feasibility and replay benchmarks. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. Confirmed the registered example harness executes all five packing-specific atlas tests."
     },
     {
       "path": "crates/hyperpack/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "6a8a7c4e3db6b38f2d9796db380dc9c6757bf2a9ce42a31a64b55c4529677f38"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "6a8a7c4e3db6b38f2d9796db380dc9c6757bf2a9ce42a31a64b55c4529677f38",
+      "generated_scope": "Read the complete fixture generators, replay and search callbacks, all sweep/grid/fuzz registrations, resource readers and example tests. Checked default and all-feature private Rustdoc, expanded harness registrations and the public CLI resource reports for clearance and local order search. Fixed replay completion and resource shape, unit clearance, grid overlap, support, convex cache and bound checks.",
+      "review_base_revision": "d6017d541",
+      "reviewed_sha256": "8539447ed0dc0eb61a86f102287645b78ee3b739d3242a283d25d01213b67378"
     },
     {
       "path": "crates/hyperparts/Cargo.toml",
@@ -930,9 +933,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "c8f8f2fe197d8a882c252b870139b70e03f09c916a0c288eb2814c5cc0bbc958",
-      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical. Reviewed the subsequent Hyperspatial inverse and Hypercurve junction entries against their recorded release measurements. The finite similarity and SVG entry records a fresh matched client comparison.",
-      "review_base_revision": "aced5a61c",
-      "reviewed_sha256": "40027c7a9ffa30724f3096850a2158f2731f1f1e413611231964a6c0bbc51736"
+      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical. Reviewed the subsequent Hyperspatial inverse and Hypercurve junction entries against their recorded release measurements. The finite similarity and SVG entry records a fresh matched client comparison. Reviewed the bounded cuboid search entry against matched release-client outcomes, node counts, heap, stack and development image measurements.",
+      "review_base_revision": "d6017d541",
+      "reviewed_sha256": "bfb86ca34e4155ab97d2f3ab853b8323086e9ba5c846015f81075d062ba9f392"
     },
     {
       "path": "examples/perf_atlas.rs",
