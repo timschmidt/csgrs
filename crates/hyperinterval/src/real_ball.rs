@@ -1,3 +1,4 @@
+//! Closed balls around exact real centers, with rational radii and certified membership.
 use crate::{DyadicBudget, DyadicInterval, IntervalError, RationalInterval};
 use hyperreal::{Rational, Real};
 
@@ -19,7 +20,9 @@ pub enum BallRelation {
 /// those operations need certified magnitude bounds on the centers first.
 #[derive(Clone, Debug)]
 pub struct RealBall {
+    /// Exact center retained across enclosure requests and affine operations.
     center: Real,
+    /// Nonnegative half-width in the same units as the center.
     radius: Rational,
 }
 
@@ -114,33 +117,53 @@ impl RealBall {
     /// `point - center`. Overlap alone returns `Unresolved`; it cannot certify
     /// either membership or equality. An exact rational displacement resolves
     /// either side of a closed boundary even when it is off the dyadic grid.
-    /// Unavailable evaluation is a typed error.
+    /// Exact rational displacements need no refinement. For symbolic displacement
+    /// the caller's two abort flags are inspected before and after enclosure.
+    /// A single flag can be forwarded into Hyperreal evaluation. When both
+    /// operands have distinct flags, the other flag is observed at the
+    /// boundaries and cannot promise immediate interruption. Observed cancellation
+    /// or unavailable evaluation returns `EnclosureUnavailable`.
     pub fn classify_point(
         &self,
         point: &Real,
         precision: i32,
     ) -> Result<BallRelation, IntervalError> {
         let mut translated = point - &self.center;
-        // Rational translation does not carry the point's abort flag, so
-        // reattach it before refining the displacement.
-        if let Some(signal) = point.abort_signal()
-            && translated.exact_rational_ref().is_none()
+        let allowed = RationalInterval::from_nominal_uncertainty(&Rational::zero(), &self.radius)?;
+        if let Some(exact) = translated.exact_rational_ref() {
+            return Ok(if allowed.contains_point(exact) {
+                BallRelation::Contained
+            } else {
+                BallRelation::Excluded
+            });
+        }
+
+        let query_signal = point.abort_signal();
+        let center_signal = self.center.abort_signal();
+        let cancelled = || {
+            [query_signal, center_signal]
+                .into_iter()
+                .flatten()
+                .any(|flag| flag.load(core::sync::atomic::Ordering::Relaxed))
+        };
+        if cancelled() {
+            return Err(IntervalError::EnclosureUnavailable);
+        }
+        // Keep the translation's inherited signal when its arithmetic path
+        // supplied one. Other paths can attach one source flag to the result.
+        if translated.abort_signal().is_none()
+            && let Some(signal) = query_signal.or(center_signal)
         {
             translated.abort(signal.clone());
         }
-        let displacement = Self::point(translated);
-        let difference = displacement.to_rational(precision)?;
-        let allowed = RationalInterval::from_nominal_uncertainty(&Rational::zero(), &self.radius)?;
+        let difference = Self::point(translated).to_rational(precision)?;
+        if cancelled() {
+            return Err(IntervalError::EnclosureUnavailable);
+        }
         Ok(if difference.subset_of(&allowed) {
             BallRelation::Contained
         } else if difference.disjoint(&allowed) {
             BallRelation::Excluded
-        } else if let Some(exact) = displacement.center().exact_rational_ref() {
-            if allowed.contains_point(exact) {
-                BallRelation::Contained
-            } else {
-                BallRelation::Excluded
-            }
         } else {
             BallRelation::Unresolved
         })

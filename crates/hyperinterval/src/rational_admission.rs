@@ -3,8 +3,8 @@ use crate::{DyadicBudget, IntervalError, RationalInterval};
 use core::cmp::Ordering;
 use hyperreal::Rational;
 
-// A canonical accessor may run a GCD and two divisions on the stored parts.
-// Admit both possible reductions before either accessor can warm its cache.
+/// Reserve pending canonical reductions in operand order before reading either
+/// canonical fraction. A second refusal leaves any successful first debit in place.
 pub(crate) fn reserve_reductions(
     left: &Rational,
     right: &Rational,
@@ -16,6 +16,9 @@ pub(crate) fn reserve_reductions(
     Ok(())
 }
 
+/// Charge three quadratic stages at the stored part width for a potentially
+/// unreduced fraction. Canonical storage requires zero work here. The reservation
+/// is independent of any separately cached canonical value.
 pub(crate) fn reserve_reduction(
     source: &Rational,
     budget: &mut DyadicBudget,
@@ -44,6 +47,7 @@ pub(crate) fn reserve_reduction(
 /// whole-work or total-heap bound for rational arithmetic.
 #[derive(Debug)]
 pub struct RationalArithmetic<'a> {
+    /// Caller-owned bit ceiling and remaining work shared with subsequent conversions.
     budget: &'a mut DyadicBudget,
 }
 
@@ -56,6 +60,7 @@ impl DyadicBudget {
 }
 
 impl RationalArithmetic<'_> {
+    /// Reserve quadratic stages at the combined raw operand width, including an optional carry bit.
     fn admit(
         &mut self,
         left: &Rational,
@@ -117,8 +122,8 @@ impl RationalArithmetic<'_> {
     }
 }
 
-// Reserve both coefficient copies and any GCD and two exact divisions before
-// accessing the canonical fraction. Cache warmth does not affect this charge.
+/// Charge two linear coefficient copies before any necessary canonical reduction
+/// for a monotone endpoint evaluation. A later refusal retains the copy debit.
 pub(crate) fn reserve_monotone_source(
     x: &Rational,
     budget: &mut DyadicBudget,
@@ -132,10 +137,11 @@ pub(crate) fn reserve_monotone_source(
     Ok(())
 }
 
-// Both inputs stay live, so shared storage proves equality. For two small
-// fractions, Hyperreal's word products fit in u128; larger reduced fractions
-// have unique signed coefficients. Distinct unreduced encodings may require
-// cross products. Admit those products before asking Hyperreal for equality.
+/// Decide whether a monotone operation can reuse its first endpoint image.
+/// Shared live storage proves equality and differing signs prove inequality.
+/// Word-sized inputs need no wide arithmetic reservation. For larger equal-sign
+/// operands, charge linear work for comparing reduced parts, or quadratic work
+/// for the possible cross-products of distinct unreduced encodings.
 #[inline(never)]
 pub(crate) fn same_monotone_source(
     first: &Rational,

@@ -6,26 +6,27 @@
 //! interval shape (point, narrow, wide, straddling zero, rays), output grid
 //! precision and distance to a domain edge or pole.
 //!
-//! Every dyadic call gets a fresh `DyadicBudget` with limits far above what the
-//! sweeps need, so budget exhaustion is never what is measured. Rational
-//! results are reduced to canonical form inside the timed call, Hyperreal's
-//! per-object rational memo slots are filled with throwaway partners before
-//! timing, and Hyperreal values are rebuilt in each call, so no deferred or
-//! memoized work is skipped.
+//! Budgeted operations start with 2^30 magnitude bits per stage and u64::MAX
+//! cumulative work units. Setup and Hyperreal evaluation have separate costs.
+//! The harness regenerates operands outside timing. Rational output readers
+//! force canonical parts during the callback. Real conversion callbacks build
+//! their expression from the supplied rational inside the measurement.
 //!
-//! Run through `scripts/perf-atlas/run.sh`, or directly:
+//! Run through `scripts/perf-atlas/run.sh` or use
 //! `cargo run --release -p hyperinterval --all-features --example perf_atlas -- --out atlas.json`.
 //!
-//! Resource runs (`--resources`) report result shapes for exact backends:
-//! `nodes` counts interval components (two for split sets and bisections),
-//! `bits` is the largest endpoint mantissa (dyadic) or numerator plus
-//! denominator (rational). Fixed-size backends report no shape.
+//! In resource reports, nodes count nonempty output components or a returned
+//! scalar. Bits measure the largest stored endpoint mantissa or the largest
+//! canonical rational numerator-plus-denominator bit count. Extended ends
+//! contribute no coefficient bits. Fixed-size results omit shape. Sweep and
+//! fuzz diagnostics retain reported domain coverage and ball membership.
+//! Series that need preconstructed IEEE enclosures require a qualified target.
 use std::hint::black_box;
 
 use hyperinterval::{
-    DyadicBudget, DyadicInterval, ExtendedInterval, F32Enclosure, F64Enclosure,
-    F64ProposalInterval, FixedInterval, IntegerRange, IntervalSet2, MidpointRounding,
-    RationalInterval, RealBall, integer_quotient_bounds,
+    BallRelation, DomainCoverage, DyadicBudget, DyadicInterval, ExtendedInterval, F32Enclosure,
+    F64Enclosure, F64ProposalInterval, FixedInterval, IntegerRange, IntervalError, IntervalSet2,
+    MidpointRounding, RangeEnclosure, RationalInterval, RealBall, integer_quotient_bounds,
 };
 use hyperreal::{Rational, Real};
 use num_bigint::{BigInt, BigUint};
@@ -35,72 +36,161 @@ use perf_atlas::{Atlas, Rng, Shaped, powers_of_two};
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// Signed 64-bit lattice with 32 fractional bits for the fixed-point series.
 type Q32 = FixedInterval<i64, 32>;
+/// Connected dyadic set with optional infinite bounds.
 type Extended = ExtendedInterval<DyadicInterval>;
+/// Normalized union of at most two connected dyadic components.
 type Split = IntervalSet2<DyadicInterval>;
 
 /// Default output grid for rounded results: spacing 2^-64.
 const GRID: i32 = -64;
 
-/// Limits far above anything the sweeps reach, so exhaustion is never measured.
+/// Start an independent per-stage bit limit and cumulative work counter.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(1 << 30, u64::MAX)
 }
 
-/// Success of a fallible call; the result stays observable to the optimizer.
-fn ok<T, E>(result: Result<T, E>) -> bool {
-    let succeeded = result.is_ok();
-    let _ = black_box(result);
-    succeeded
+/// Consume the payload inside the measurement and retain any typed failure for the report.
+fn ok<T, E>(result: Result<T, E>) -> Result<(), E> {
+    result.map(|value| drop(black_box(value)))
+}
+
+/// Evidence attached to a completed sweep or fuzz point after measurement.
+enum Receipt {
+    /// Ordinary arithmetic has no separate domain or membership qualification.
+    None,
+    /// Portion of the input on which the function was defined.
+    Domain(
+        /// Coverage supplied by the interval operation.
+        DomainCoverage,
+    ),
+    /// Certified membership or an unresolved comparison at the requested precision.
+    Membership(
+        /// Relation returned by the real-ball classifier.
+        BallRelation,
+    ),
+}
+
+impl perf_atlas::Outcome for Receipt {
+    /// A receipt qualifies the operation whose own result supplies the completion status.
+    fn succeeded(&self) -> bool {
+        true
+    }
+
+    /// Format the native classification only when the harness inspects its outcome.
+    fn success_note(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Domain(d) => Some(format!("{d:?}")),
+            Self::Membership(r) => Some(format!("{r:?}")),
+        }
+    }
+}
+
+/// Keep the native error or a classification from a fixed-size result without a shape reader.
+fn noted<T>(
+    result: Result<T, IntervalError>,
+    note: impl FnOnce(&T) -> Receipt,
+) -> (Result<(), IntervalError>, Receipt) {
+    let receipt = result.as_ref().map_or(Receipt::None, note);
+    (ok(result), receipt)
+}
+
+/// A measured inclusion or order predicate whose fixture requires a true answer.
+fn expect_true(result: Result<bool, IntervalError>) -> (Result<bool, IntervalError>, bool) {
+    let matches = result == Ok(true);
+    (result, matches)
 }
 
 /// An exact interval result kept for the resource atlas's shape reader.
 /// Wrapping is a move; the reader runs only after the measured call.
 enum Image {
-    Dyadic(DyadicInterval),
-    Halves(Option<[DyadicInterval; 2]>),
-    Extended(Extended),
-    Split(Split),
-    Rational(RationalInterval),
-    Scalar(Rational),
+    /// A bounded interval or canonical empty.
+    Dyadic(
+        /// Canonical shared-scale bounds.
+        DyadicInterval,
+    ),
+    /// Closed parts returned by midpoint bisection.
+    Halves(
+        /// No parts for an indivisible or empty input.
+        Option<[DyadicInterval; 2]>,
+    ),
+    /// A connected set with finite or infinite ends.
+    Extended(
+        /// Normalized connected range.
+        Extended,
+    ),
+    /// A normalized image which can retain a pole gap.
+    Split(
+        /// Ordered connected components.
+        Split,
+    ),
+    /// An empty or bounded exact rational interval.
+    Rational(
+        /// Canonical endpoints are read after evaluation.
+        RationalInterval,
+    ),
+    /// A single exact measurement such as width or midpoint.
+    Scalar(
+        /// Reduced coefficient pair.
+        Rational,
+    ),
 }
 
+/// Move native interval outputs into the shared deferred shape reader.
 trait IntoImage {
+    /// Retain a domain qualification when the operation reports one.
+    fn receipt(&self) -> Receipt {
+        Receipt::None
+    }
+
+    /// Move the exact range or optional subdivision without reducing it further.
     fn image(self) -> Image;
 }
 impl IntoImage for DyadicInterval {
+    /// Retain both mantissas and their shared grid.
     fn image(self) -> Image {
         Image::Dyadic(self)
     }
 }
 impl IntoImage for Option<[DyadicInterval; 2]> {
+    /// Keep the distinction between absent halves and two returned pieces.
     fn image(self) -> Image {
         Image::Halves(self)
     }
 }
 impl IntoImage for Extended {
+    /// Retain finite and infinite ends.
     fn image(self) -> Image {
         Image::Extended(self)
     }
 }
 impl IntoImage for Split {
+    /// Retain the components selected by normalization.
     fn image(self) -> Image {
         Image::Split(self)
     }
 }
 impl IntoImage for RationalInterval {
+    /// Keep exact endpoints available to the canonical size reader.
     fn image(self) -> Image {
         Image::Rational(self)
     }
 }
-impl<I: IntoImage> IntoImage for hyperinterval::RangeEnclosure<I> {
+impl<I: IntoImage> IntoImage for RangeEnclosure<I> {
+    /// The source coverage accompanies the image even after the range is unwrapped.
+    fn receipt(&self) -> Receipt {
+        Receipt::Domain(self.domain)
+    }
+
+    /// Move the enclosed range to its native shape reader.
     fn image(self) -> Image {
         self.range.image()
     }
 }
 
-/// `nodes`: interval components; `bits`: largest endpoint mantissa (dyadic)
-/// or numerator plus denominator (rational).
+/// Count one bounded component and its largest stored mantissa, or zero for empty.
 fn dyadic_shape(x: &DyadicInterval) -> perf_atlas::Shape {
     x.bounds()
         .map_or(perf_atlas::Shape::default(), |(a, b, _)| {
@@ -112,6 +202,7 @@ fn dyadic_shape(x: &DyadicInterval) -> perf_atlas::Shape {
         })
 }
 
+/// Count rays and the full line as one component, measuring only finite coefficients.
 fn extended_shape(x: &Extended) -> perf_atlas::Shape {
     use hyperinterval::ExtendedIntervalView as View;
     match x.view() {
@@ -124,10 +215,12 @@ fn extended_shape(x: &Extended) -> perf_atlas::Shape {
     }
 }
 
+/// Sum canonical numerator magnitude and denominator bit lengths, including denominator one.
 fn scalar_bits(q: &Rational) -> u64 {
     q.numerator().bits() + q.denominator().bits()
 }
 
+/// Sum component counts and keep the largest coefficient and depth across parts.
 fn combine(parts: impl IntoIterator<Item = perf_atlas::Shape>) -> perf_atlas::Shape {
     parts
         .into_iter()
@@ -139,6 +232,7 @@ fn combine(parts: impl IntoIterator<Item = perf_atlas::Shape>) -> perf_atlas::Sh
 }
 
 impl Image {
+    /// Describe a retained range, subdivision or scalar, counting an absent subdivision as zero pieces.
     fn shape(&self) -> perf_atlas::Shape {
         match self {
             Self::Dyadic(x) => dyadic_shape(x),
@@ -163,48 +257,39 @@ impl Image {
     }
 }
 
-/// A fallible interval result with its shape.
-type Out = Shaped<Result<Image, hyperinterval::IntervalError>>;
-/// An optional exact result with its shape.
-type Exact = Shaped<Option<Image>>;
+/// A retained exact result with a component and coefficient-size reader.
+type Exact = Shaped<Result<Image, IntervalError>>;
+/// A measured interval operation and any qualification of its source domain.
+type Out = (Exact, Receipt);
 
-fn img<T: IntoImage>(result: Result<T, hyperinterval::IntervalError>) -> Out {
-    Shaped::new(result.map(IntoImage::image), |r| {
-        r.as_ref().ok().map(Image::shape)
-    })
+/// Read structural size only after the measured callback succeeds.
+fn shaped(result: Result<Image, IntervalError>) -> Exact {
+    Shaped::new(result, |r| r.as_ref().ok().map(Image::shape))
 }
 
-fn some<T: IntoImage>(result: Option<T>) -> Exact {
-    Shaped::new(result.map(IntoImage::image), |r| {
-        r.as_ref().map(Image::shape)
-    })
+/// Extract the range while the original domain evidence is still available.
+fn img<T: IntoImage>(result: Result<T, IntervalError>) -> Out {
+    let receipt = result.as_ref().map_or(Receipt::None, IntoImage::receipt);
+    (shaped(result.map(IntoImage::image)), receipt)
 }
 
-/// A rational interval reduced to canonical form inside the timed call.
-fn settled(x: Option<RationalInterval>) -> Exact {
-    some(x.inspect(|x| {
-        black_box(settle(x));
+/// Force canonical endpoint parts during measurement, preserving the operation's error.
+fn settled(x: Result<RationalInterval, IntervalError>) -> Exact {
+    shaped(x.map(|x| {
+        black_box(settle(&x));
+        Image::Rational(x)
     }))
 }
 
-fn scalar_shape(q: &Option<Rational>) -> Option<perf_atlas::Shape> {
-    q.as_ref().map(|q| perf_atlas::Shape {
-        nodes: 1,
-        depth: 0,
-        bits: scalar_bits(q),
-    })
-}
-
-/// A rational scalar reduced to canonical form inside the timed call.
-fn settled_scalar(q: Option<Rational>) -> Exact {
-    let q = q.map(|q| {
+/// Force canonical scalar parts during measurement and retain them for shape inspection.
+fn settled_scalar(q: Result<Rational, IntervalError>) -> Exact {
+    shaped(q.map(|q| {
         black_box(scalar_bits(&q));
         Image::Scalar(q)
-    });
-    Shaped::new(q, |r| r.as_ref().map(Image::shape))
+    }))
 }
 
-/// `lo..=hi` in steps, always including `hi`.
+/// Sample an ordered inclusive integer axis with a positive stride, appending the last endpoint.
 fn steps(lo: i32, hi: i32, step: usize) -> Vec<f64> {
     let mut values: Vec<f64> = (lo..=hi).step_by(step).map(f64::from).collect();
     if values.last() != Some(&f64::from(hi)) {
@@ -213,10 +298,12 @@ fn steps(lo: i32, hi: i32, step: usize) -> Vec<f64> {
     values
 }
 
+/// Concatenate disjoint axis segments in the order supplied.
 fn join(parts: &[Vec<f64>]) -> Vec<f64> {
     parts.concat()
 }
 
+/// Draw a positive integer with exactly max(bits, 1) magnitude bits.
 fn big(rng: &mut Rng, bits: u32) -> BigInt {
     BigInt::from(BigUint::new(rng.limbs(bits)))
 }
@@ -226,11 +313,12 @@ fn odd(rng: &mut Rng, bits: u32) -> BigInt {
     big(rng, bits) | BigInt::from(1u8)
 }
 
+/// Endpoint recipes relative to a positive sampled mantissa and a common scale.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
     /// `[x, x]`.
     Point,
-    /// `[x, x + 2 ulp]`.
+    /// Positive anchor plus two units on the generated integer grid.
     Narrow,
     /// `[x, ~2x]`.
     Wide,
@@ -247,6 +335,7 @@ enum Shape {
 /// Four labelled input shapes.
 type Kinds = [(&'static str, Shape); 4];
 
+/// General shapes used for arithmetic and inclusion, including a zero crossing.
 const SHAPES: Kinds = [
     ("point", Shape::Point),
     ("narrow (2 ulp)", Shape::Narrow),
@@ -262,6 +351,7 @@ const NONZERO: Kinds = [
     ("negative wide", Shape::Negative),
 ];
 
+/// Construct ordered signed endpoints from a positive odd anchor and optional independent width.
 fn mantissas(shape: Shape, bits: u32, rng: &mut Rng) -> (BigInt, BigInt) {
     let m = odd(rng, bits);
     match shape {
@@ -281,16 +371,16 @@ fn mantissas(shape: Shape, bits: u32, rng: &mut Rng) -> (BigInt, BigInt) {
     }
 }
 
-/// A dyadic interval of the given shape whose `bits`-bit mantissas put its
-/// magnitude in `[2^k, 2^(k+2))`.
+/// Scale the positive anchor to `[2^k, 2^(k+1))` before constructing the selected
+/// signed shape. A generated width can add a bit to the far endpoint.
 fn dyadic(shape: Shape, bits: u32, k: i32, rng: &mut Rng) -> DyadicInterval {
     let bits = bits.max(1);
     let (lo, hi) = mantissas(shape, bits, rng);
     DyadicInterval::new(lo, hi, k - (bits as i32 - 1)).expect("ordered endpoints")
 }
 
-/// A rational interval of the given shape with `bits`-bit numerators over a
-/// shared odd `bits`-bit denominator (so endpoints are not dyadic), scaled by 2^k.
+/// Scale an ordered pair over a shared odd denominator by 2^k. The anchor and
+/// denominator have max(bits, 2) bits before scaling. Cancellation can yield integers.
 fn rational(shape: Shape, bits: u32, k: i32, rng: &mut Rng) -> RationalInterval {
     let bits = bits.max(2);
     let (lo, hi) = mantissas(shape, bits, rng);
@@ -309,11 +399,21 @@ fn rational(shape: Shape, bits: u32, k: i32, rng: &mut Rng) -> RationalInterval 
     }
 }
 
+/// Extract the exact singleton from the scaled rational recipe, including any reduction.
 fn rational_point(bits: u32, k: i32, rng: &mut Rng) -> Rational {
     rational(Shape::Point, bits, k, rng)
         .lower()
         .expect("point")
         .clone()
+}
+
+/// The first equal-width positive ratio is in (1/2, 2). Scaling an
+/// independent ratio by four puts it above two without pre-comparing operands.
+fn ordered_pair(m: f64, rng: &mut Rng) -> (Rational, Rational) {
+    (
+        rational_point(m as u32, 0, rng),
+        rational_point(m as u32, 2, rng),
+    )
 }
 
 /// Bits of the canonical endpoint parts: forces deferred reductions.
@@ -326,11 +426,13 @@ fn settle(x: &RationalInterval) -> u64 {
     })
 }
 
+/// Draw a shape from the general palette or the zero-excluding denominator palette.
 fn random_shape(rng: &mut Rng, nonzero: bool) -> Shape {
     let shapes: &Kinds = if nonzero { &NONZERO } else { &SHAPES };
     shapes[rng.below(4) as usize].1
 }
 
+/// Register operations and emit the selected timing or resource report using harness arguments.
 fn main() {
     let mut atlas = Atlas::from_args("hyperinterval");
     dyadic_arithmetic(&mut atlas);
@@ -345,9 +447,12 @@ fn main() {
     atlas.finish();
 }
 
+/// A budgeted two-operand measurement with a deferred result shape.
 type DyadicBinary = fn(&DyadicInterval, &DyadicInterval, &mut DyadicBudget) -> Out;
+/// A single-operand measurement using the supplied cumulative budget.
 type DyadicUnary = fn(&DyadicInterval, &mut DyadicBudget) -> Out;
 
+/// Sweep alignment, product growth, quotient grid precision and exact affine arithmetic.
 fn dyadic_arithmetic(atlas: &mut Atlas) {
     let bits = powers_of_two(0, 16);
     let fuzz_bits = powers_of_two(0, 12);
@@ -373,7 +478,7 @@ fn dyadic_arithmetic(atlas: &mut Atlas) {
         ),
         (
             "dyadic div",
-            "Outward quotient hull on the 2^-64 grid by exact integer floor/ceiling division; the denominator has the same shape but never contains zero.",
+            "Outward quotient hull on the 2^-64 grid by exact integer floor/ceiling division; the denominator is positive wide for the zero-straddling series and otherwise matches the numerator shape.",
             true,
             |a, b, g| img(a.div(b, GRID, g)),
         ),
@@ -476,7 +581,7 @@ fn dyadic_arithmetic(atlas: &mut Atlas) {
         "dyadic arithmetic",
         "dyadic add by exponent gap",
         "exponent gap g (second operand ≈ 2^g)",
-        "Exact sum of a 64-bit interval near 1 and one near 2^g: alignment shifts the finer operand by g bits. Exact zero keeps the other operand's grid and needs no shift.",
+        "Exact sum of a 64-bit interval near 1 and one near 2^g: alignment shifts the coarser operand by g bits. Exact zero keeps the other operand's grid and needs no shift.",
     );
     let gaps = powers_of_two(0, 20);
     for (label, shape) in [
@@ -603,6 +708,7 @@ fn dyadic_arithmetic(atlas: &mut Atlas) {
     }
 }
 
+/// Measure grid changes, interval widths and splits, and order or inclusion at separated scales.
 fn dyadic_measurements(atlas: &mut Atlas) {
     let bits = powers_of_two(0, 16);
     let ops: [(&str, &str, DyadicUnary); 5] = [
@@ -652,7 +758,7 @@ fn dyadic_measurements(atlas: &mut Atlas) {
         "dyadic measurements",
         "dyadic regrid (refine)",
         "grid refinement bits s",
-        "Exact re-expression of a 64-bit interval near 1 on a grid 2^s times finer (a left shift of both mantissas).",
+        "Request a grid 2^s times finer. The canonical interval already lies on it, so regrid charges for copying the stored mantissas and returns a clone.",
     );
     for (label, shape) in SHAPES {
         atlas.sweep(
@@ -670,7 +776,7 @@ fn dyadic_measurements(atlas: &mut Atlas) {
         "dyadic relations",
         "dyadic relations by exponent gap",
         "exponent gap g (second operand ≈ 2^g)",
-        "Exact order and inclusion queries between a 64-bit point near 1 and a 64-bit operand near 2^g (a zero-straddling interval for inclusion, a point for order). Each call answers true.",
+        "Exact order and inclusion queries between a 64-bit point near 1 and a 64-bit operand near 2^g (a zero-straddling interval for inclusion, a point for order). Inclusion and left-of are true. Singleton comparison returns Less.",
     );
     let gaps = powers_of_two(0, 20);
     atlas.sweep(
@@ -682,7 +788,7 @@ fn dyadic_measurements(atlas: &mut Atlas) {
                 dyadic(Shape::Straddle, 64, g as i32, rng),
             )
         },
-        |(a, b)| a.subset_of(b, &mut budget()).unwrap_or(false),
+        |(a, b)| expect_true(a.subset_of(b, &mut budget())),
     );
     atlas.sweep(
         "contains_point",
@@ -695,7 +801,7 @@ fn dyadic_measurements(atlas: &mut Atlas) {
         },
         |(a, b)| {
             let (m, _, e) = a.bounds().expect("point");
-            b.contains_point(m, e, &mut budget()).unwrap_or(false)
+            expect_true(b.contains_point(m, e, &mut budget()))
         },
     );
     atlas.sweep(
@@ -707,7 +813,7 @@ fn dyadic_measurements(atlas: &mut Atlas) {
                 dyadic(Shape::Point, 64, g as i32, rng),
             )
         },
-        |(a, b)| a.strictly_left_of(b, &mut budget()).unwrap_or(false),
+        |(a, b)| expect_true(a.strictly_left_of(b, &mut budget())),
     );
     atlas.sweep(
         "compare_singleton",
@@ -718,7 +824,7 @@ fn dyadic_measurements(atlas: &mut Atlas) {
                 dyadic(Shape::Point, 64, g as i32, rng),
             )
         },
-        |(a, b)| ok(a.compare_singleton(b, &mut budget())),
+        |(a, b)| expect_true(a.compare_singleton(b, &mut budget()).map(|o| o.is_lt())),
     );
 
     atlas.operation(
@@ -738,7 +844,7 @@ fn dyadic_measurements(atlas: &mut Atlas) {
                     .expect("hull");
                 (a, b)
             },
-            |(a, b)| a.subset_of(b, &mut budget()).unwrap_or(false),
+            |(a, b)| expect_true(a.subset_of(b, &mut budget())),
         );
     }
     atlas.operation(
@@ -762,9 +868,12 @@ fn dyadic_measurements(atlas: &mut Atlas) {
     }
 }
 
+/// Two exact interval operands with canonicalized output or a typed failure.
 type RationalBinary = fn(&RationalInterval, &RationalInterval) -> Exact;
+/// One exact interval operand with a canonical interval or scalar result.
 type RationalUnary = fn(&RationalInterval) -> Exact;
 
+/// Measure exact endpoint operations and shared-budget scalar admission on rational fixtures.
 fn rational_arithmetic(atlas: &mut Atlas) {
     let bits = powers_of_two(1, 14);
     let grid_bits = powers_of_two(1, 12);
@@ -773,31 +882,31 @@ fn rational_arithmetic(atlas: &mut Atlas) {
             "rational add",
             "Exact sum of rational intervals near 1 whose endpoints have numerators and denominators of the given size, reduced to canonical form.",
             false,
-            |a, b| settled(Some(a.add(b))),
+            |a, b| settled(Ok(a.add(b))),
         ),
         (
             "rational mul",
             "Exact product hull, reduced to canonical form.",
             false,
-            |a, b| settled(Some(a.mul(b))),
+            |a, b| settled(Ok(a.mul(b))),
         ),
         (
             "rational div",
             "Exact quotient hull (product with the reciprocal); the denominator never contains zero.",
             true,
-            |a, b| settled(a.div(b).ok()),
+            |a, b| settled(a.div(b)),
         ),
         (
             "rational hull",
             "Exact hull: endpoint comparisons by cross-multiplication.",
             false,
-            |a, b| settled(Some(a.hull(b))),
+            |a, b| settled(Ok(a.hull(b))),
         ),
         (
             "rational min_image",
             "Exact image of min(x, y) over independent members.",
             false,
-            |a, b| settled(Some(a.min_image(b))),
+            |a, b| settled(Ok(a.min_image(b))),
         ),
     ];
     for (name, description, nonzero_right, op) in binary {
@@ -860,31 +969,31 @@ fn rational_arithmetic(atlas: &mut Atlas) {
             "rational square",
             "Exact pointwise square, reduced to canonical form.",
             &SHAPES,
-            |x| settled(Some(x.square())),
+            |x| settled(Ok(x.square())),
         ),
         (
             "rational reciprocal",
             "Exact reciprocal of a nonzero interval.",
             &NONZERO,
-            |x| settled(x.reciprocal().ok()),
+            |x| settled(x.reciprocal()),
         ),
         (
             "rational midpoint",
             "Exact midpoint, reduced to canonical form.",
             &SHAPES,
-            |x| settled_scalar(x.midpoint()),
+            |x| settled_scalar(x.midpoint().ok_or(IntervalError::EmptyDomain)),
         ),
         (
             "rational width",
             "Exact width, reduced to canonical form.",
             &SHAPES,
-            |x| settled_scalar(x.width()),
+            |x| settled_scalar(x.width().ok_or(IntervalError::EmptyDomain)),
         ),
         (
             "rational abs",
             "Exact absolute-value image.",
             &SHAPES,
-            |x| settled(Some(x.abs())),
+            |x| settled(Ok(x.abs())),
         ),
     ];
     for (name, description, shapes, op) in unary {
@@ -917,7 +1026,7 @@ fn rational_arithmetic(atlas: &mut Atlas) {
                     rational_point(m, 0, rng),
                 )
             },
-            |(x, s, o)| settled(Some(x.affine(s, o))),
+            |(x, s, o)| settled(Ok(x.affine(s, o))),
         );
     }
 
@@ -925,7 +1034,7 @@ fn rational_arithmetic(atlas: &mut Atlas) {
         "rational arithmetic",
         "rational checked_pow by exponent",
         "integer exponent |n|",
-        "Exact x^n for an interval near 1 with 16-bit parts. Hyperreal's eager-power growth guard refuses nontrivial exponents above 255 whose estimated result exceeds 65,536 bits, so the largest exponents (n = 4096, and n = 2048 for the wide kind whose upper endpoint has larger parts) fail by design: a genuine refusal, not a slow path. Exponents up to 64 use Hyperreal's direct integer-power kernel; larger ones multiply through reduced products.",
+        "Exact x^n for an interval near 1 with 16-bit parts. Hyperreal's eager-power growth guard refuses nontrivial exponents above 255 whose estimated result exceeds 65,536 bits, so the outcome at large exponents depends on the generated ratio parts and zero/unit shortcuts. The diagnostic records any refusal.",
     );
     let exponents = powers_of_two(0, 12);
     for (label, shape, sign) in [
@@ -938,7 +1047,7 @@ fn rational_arithmetic(atlas: &mut Atlas) {
             label,
             &exponents,
             |n, rng| (rational(shape, 16, 0, rng), sign * n as i64),
-            |(x, n)| settled(x.checked_pow(*n).ok()),
+            |(x, n)| settled(x.checked_pow(*n)),
         );
     }
 
@@ -958,34 +1067,28 @@ fn rational_arithmetic(atlas: &mut Atlas) {
         ok(budget().rational().compare(a, b))
     });
     atlas.sweep("add", &bits, pair, |(a, b)| {
-        let r = budget().rational().add(a, b).ok();
-        black_box(r.as_ref().map(|r| r.numerator().bits()));
-        Shaped::new(r, scalar_shape)
+        settled_scalar(budget().rational().add(a, b))
     });
     atlas.sweep("mul", &bits, pair, |(a, b)| {
-        let r = budget().rational().mul(a, b).ok();
-        black_box(r.as_ref().map(|r| r.numerator().bits()));
-        Shaped::new(r, scalar_shape)
+        settled_scalar(budget().rational().mul(a, b))
     });
-    atlas.sweep(
-        "interval (ordered pair)",
-        &bits,
-        |m, rng| {
-            (
-                rational_point(m as u32, 0, rng),
-                rational_point(m as u32, 1, rng),
-            )
-        },
-        |(a, b)| ok(budget().rational().interval(a.clone(), b.clone())),
-    );
+    atlas.sweep("interval (ordered pair)", &bits, ordered_pair, |(a, b)| {
+        ok(budget().rational().interval(a.clone(), b.clone()))
+    });
 }
 
+/// Dyadic function image at a signed output-grid exponent under a caller-owned budget.
 type DyadicFn = fn(&DyadicInterval, i32, &mut DyadicBudget) -> Out;
+/// Budgeted grid enclosure computed directly from exact rational source endpoints.
 type RationalFn = fn(&RationalInterval, i32, &mut DyadicBudget) -> Out;
 
+/// One elementary operation with its available backends, domain fixtures and precision sweep.
 struct Function {
+    /// Operation name used to select and group its series.
     name: &'static str,
+    /// Budgeted image of the dyadic fixture at the requested grid spacing.
     dyadic: DyadicFn,
+    /// Direct rational-source callback when this series exercises that backend.
     rational: Option<RationalFn>,
     /// Argument exponents k, |x| ≈ 2^k.
     exponents: Vec<f64>,
@@ -996,35 +1099,42 @@ struct Function {
     extra: Option<(&'static str, Shape, DyadicFn)>,
     /// Argument exponent for the precision sweep.
     home: i32,
+    /// Mathematical domain and reduction details printed with the argument sweep.
     note: &'static str,
 }
 
+/// Positive point, positive interval and negative point fixtures.
 const SIGNED: [(&str, Shape); 3] = [
     ("point", Shape::Point),
     ("wide (x..2x)", Shape::Wide),
     ("negative point", Shape::NegativePoint),
 ];
+/// Signed shapes used with negative argument exponents to stay inside the open unit interval.
 const BOUNDED: [(&str, Shape); 4] = [
     ("point", Shape::Point),
     ("wide (x..2x)", Shape::Wide),
     ("negative point", Shape::NegativePoint),
     ("straddles zero", Shape::Straddle),
 ];
+/// Positive shapes and an interval from zero for partial-domain log or acosh.
 const FROM_ZERO: [(&str, Shape); 3] = [
     ("point", Shape::Point),
     ("wide (x..2x)", Shape::Wide),
     ("[0, x] (Partial domain)", Shape::FromZero),
 ];
+/// Principal square-root fixtures including mixed negative and nonnegative members.
 const ROOT: [(&str, Shape); 3] = [
     ("point", Shape::Point),
     ("wide (x..2x)", Shape::Wide),
     ("straddles zero (Partial)", Shape::Straddle),
 ];
 
+/// Evaluate the signed real cube root through the exact rational exponent one third.
 fn cbrt(x: &DyadicInterval, p: i32, g: &mut DyadicBudget) -> Out {
     img(x.pow_rational(&BigInt::from(1u8), &BigInt::from(3u8), p, g))
 }
 
+/// Pair the implemented elementary enclosures with argument scales and domain-specific series.
 fn functions() -> Vec<Function> {
     vec![
         Function {
@@ -1045,7 +1155,7 @@ fn functions() -> Vec<Function> {
             kinds: &FROM_ZERO,
             extra: None,
             home: 0,
-            note: "Exact binary reduction makes the cost nearly flat in k; an interval reaching zero yields a lower-unbounded image with Partial coverage.",
+            note: "The kernel reduces the binary scale before series evaluation; an interval reaching zero yields a lower-unbounded image with Partial coverage.",
         },
         Function {
             name: "sqrt",
@@ -1166,6 +1276,7 @@ fn functions() -> Vec<Function> {
     ]
 }
 
+/// Vary argument size and grid precision independently, including large periodic arguments.
 fn elementary(atlas: &mut Atlas) {
     let precisions = powers_of_two(3, 13);
     for f in functions() {
@@ -1271,7 +1382,7 @@ fn elementary(atlas: &mut Atlas) {
         "elementary",
         "periodic reduction of huge arguments",
         "argument exponent k (x ≈ 2^k)",
-        "sin and tan on the 2^-64 grid of 53-bit arguments near 2^k for very large k: certified reduction needs pi to about k + 64 bits (tan stops at 2^13: one call at 2^14 takes about 15 s). A wide interval longer than a period short-circuits to the full range.",
+        "sin and tan on the 2^-64 grid of 53-bit arguments near 2^k for very large k: certified reduction needs pi to about k + 64 bits (the tangent series stops at 2^13). A wide interval longer than a period short-circuits to the full range.",
     );
     let huge = powers_of_two(6, 14);
     atlas.sweep(
@@ -1300,13 +1411,14 @@ fn elementary(atlas: &mut Atlas) {
     );
 }
 
+/// Sweep odd root degree and signed exponent numerators, retaining qualified branch images.
 fn powers(atlas: &mut Atlas) {
     let degrees: Vec<f64> = (1..=12).map(|j| f64::from((1u32 << j) + 1)).collect();
     atlas.operation(
         "powers and roots",
         "pow_rational by root degree",
         "root degree q (x^(1/q))",
-        "x^(1/q) on the 2^-64 grid for 53-bit arguments in [1, 2); odd q = 2^j + 1 admits negative bases. Integer relations certify the bounds, so candidate powers have about 64·q bits.",
+        "x^(1/q) on the 2^-64 grid for arguments of order one; odd q = 2^j + 1 admits negative bases. Integer relations certify the bounds, so candidate powers have about 64·q bits.",
     );
     for (label, shape) in SIGNED {
         atlas.sweep(
@@ -1340,7 +1452,7 @@ fn powers(atlas: &mut Atlas) {
         "powers and roots",
         "pow_rational by exponent numerator",
         "exponent numerator n (x^(n/3))",
-        "x^(n/3) on the 2^-64 grid for 53-bit arguments in [1, 2): results reach about n/3 integer bits and the cube relation involves x^n.",
+        "x^(n/3) on the 2^-64 grid for arguments of order one: result bit growth depends on the base and exponent and the cube relation involves x^n.",
     );
     let numerators = powers_of_two(0, 12);
     for (label, shape, sign) in [
@@ -1380,21 +1492,25 @@ fn powers(atlas: &mut Atlas) {
     );
 }
 
+/// Construct the exact displacement 2^-d for a nonnegative integral atlas coordinate.
 fn unit(d: f64) -> DyadicInterval {
     DyadicInterval::point(BigInt::from(1u8), -(d as i32)).expect("point")
 }
 
+/// Construct the exact singleton 1 − 2^-d without floating-point subtraction.
 fn below_one(d: f64) -> DyadicInterval {
     let d = d as u32;
     DyadicInterval::point((BigInt::from(1u8) << d) - 1u8, -(d as i32)).expect("point")
 }
 
+/// Construct the exact singleton 1 + 2^-d without floating-point addition.
 fn above_one(d: f64) -> DyadicInterval {
     let d = d as u32;
     DyadicInterval::point((BigInt::from(1u8) << d) + 1u8, -(d as i32)).expect("point")
 }
 
-/// Singleton lower and upper bounds of pi/2, 2^-(d+80) apart.
+/// Double the tight bounds of atan(1) at grid exponent −d−80. The resulting
+/// singleton bounds bracket π/2 and are exactly 2^(-d-79) apart.
 fn half_pi(d: f64) -> (DyadicInterval, DyadicInterval) {
     let quarter = DyadicInterval::point(BigInt::from(1u8), 0)
         .expect("one")
@@ -1408,13 +1524,14 @@ fn half_pi(d: f64) -> (DyadicInterval, DyadicInterval) {
     )
 }
 
+/// Measure narrowing distances to poles, domain boundaries and the anchors log(1) and exp(0).
 fn domain_edges(atlas: &mut Atlas) {
     let distances = powers_of_two(1, 12);
     atlas.operation(
         "domain edges",
         "tan and cot near poles",
         "pole distance d (2^-d from the pole)",
-        "Deliberately approaches poles: tan at pi/2 - 2^-d (|tan| ≈ 2^d) and across pi/2, cot at 2^-d and across 0. Results need about d extra bits; straddling inputs return split images with Partial coverage.",
+        "Deliberately approaches poles: tan at a certified dyadic lower bound for pi/2 minus 2^-d (|tan| ≈ 2^d) and across pi/2, cot at 2^-d and across 0. Results need about d extra bits; straddling inputs return split images with Partial coverage.",
     );
     atlas.sweep(
         "tan below pi/2",
@@ -1484,9 +1601,9 @@ fn domain_edges(atlas: &mut Atlas) {
 
     atlas.operation(
         "domain edges",
-        "log and exp near their fixed points",
+        "log near one and exp near zero",
         "distance d (argument 1 + 2^-d, or 2^-d for exp)",
-        "log just above 1 and across 1, log of the rational 1 + 1/(3·2^d), and exp at 2^-d: results are about 2^-d away from their value at the fixed point, probing cancellation.",
+        "log just above 1 and across 1, log of the rational 1 + 1/(3·2^d), and exp at 2^-d: results are about 2^-d away from log(1) = 0 or exp(0) = 1, probing cancellation.",
     );
     atlas.sweep(
         "log at 1 + 2^-d",
@@ -1524,10 +1641,12 @@ fn domain_edges(atlas: &mut Atlas) {
     );
 }
 
+/// Make a positive dyadic singleton with the supplied mantissa width and binade.
 fn point(m: f64, k: i32, rng: &mut Rng) -> DyadicInterval {
     dyadic(Shape::Point, m as u32, k, rng)
 }
 
+/// Embed a bounded dyadic recipe near one in the connected extended carrier.
 fn finite(shape: Shape, m: f64, rng: &mut Rng) -> Extended {
     Extended::from_finite(dyadic(shape, m as u32, 0, rng))
 }
@@ -1544,6 +1663,7 @@ fn ray_pair(m: f64, k: i32, rng: &mut Rng) -> Split {
     .expect("split set")
 }
 
+/// Exercise pole-crossing images, rays, split-set inclusion, hull and reflection.
 fn extended_sets(atlas: &mut Atlas) {
     let bits = powers_of_two(0, 14);
     let group = "extended and split sets";
@@ -1612,7 +1732,7 @@ fn extended_sets(atlas: &mut Atlas) {
         group,
         "extended functions of rays",
         "argument exponent k (ray end ≈ ±2^k)",
-        "Elementary images of closed rays with a 53-bit end near 2^k on the 2^-64 grid: exp of (-∞, x] (k ≤ 12, since exp(2^16) takes tens of seconds), atan of [x, ∞), cube root of [x, ∞) and sin of [x, ∞) (the full range [-1, 1]).",
+        "Elementary images of closed rays with a 53-bit end near 2^k on the 2^-64 grid: exp of (-∞, x] (k ≤ 12), atan of [x, ∞), cube root of [x, ∞) and sin of [x, ∞) (the full range [-1, 1]).",
     );
     let ks = steps(-32, 32, 4);
     atlas.sweep(
@@ -1651,12 +1771,13 @@ fn extended_sets(atlas: &mut Atlas) {
         ok(a.overlaps(b, &mut budget()))
     });
     atlas.sweep("subset_of", &bits, sets, |(a, b)| {
-        a.subset_of(b, &mut budget()).unwrap_or(false)
+        expect_true(a.subset_of(b, &mut budget()))
     });
     atlas.sweep("hull", &bits, sets, |(a, _)| img(a.hull(&mut budget())));
     atlas.sweep("neg", &bits, sets, |(a, _)| img(a.neg(&mut budget())));
 }
 
+/// Encode 2^k exactly for finite binary64 exponents from −1074 through 1023.
 fn pow2_f64(k: i32) -> f64 {
     if k >= -1022 {
         f64::from_bits(((k + 1023) as u64) << 52)
@@ -1665,6 +1786,7 @@ fn pow2_f64(k: i32) -> f64 {
     }
 }
 
+/// Encode 2^k exactly for finite binary32 exponents from −149 through 127.
 fn pow2_f32(k: i32) -> f32 {
     if k >= -126 {
         f32::from_bits(((k + 127) as u32) << 23)
@@ -1673,8 +1795,9 @@ fn pow2_f32(k: i32) -> f32 {
     }
 }
 
-/// Endpoints in `[2^k, 2^(k+1))`: a point, or a wide `[x, ~1.5x]`.
-fn f64_iv(k: i32, wide: bool, rng: &mut Rng) -> F64Enclosure {
+/// Sample finite binary64 endpoints near 2^k. At the subnormal limit the upper
+/// endpoint can round to the next binade. Proposal and certified ingress share these bits.
+fn f64_bounds(k: i32, wide: bool, rng: &mut Rng) -> (f64, f64) {
     let s = pow2_f64(k);
     let lo = s * (1.0 + 0.25 * rng.unit());
     let hi = if wide {
@@ -1682,9 +1805,16 @@ fn f64_iv(k: i32, wide: bool, rng: &mut Rng) -> F64Enclosure {
     } else {
         lo
     };
+    (lo, hi)
+}
+
+/// Construct a certified interval on a target qualified for IEEE ingress.
+fn f64_iv(k: i32, wide: bool, rng: &mut Rng) -> F64Enclosure {
+    let (lo, hi) = f64_bounds(k, wide, rng);
     F64Enclosure::new(lo, hi).expect("finite ordered")
 }
 
+/// Build a finite point or wider binary32 enclosure on a qualified target. Subnormal rounding can change the endpoint binade.
 fn f32_iv(k: i32, wide: bool, rng: &mut Rng) -> F32Enclosure {
     let s = pow2_f32(k);
     let lo = s * (1.0 + 0.25 * rng.unit() as f32);
@@ -1696,8 +1826,9 @@ fn f32_iv(k: i32, wide: bool, rng: &mut Rng) -> F32Enclosure {
     F32Enclosure::new(lo, hi).expect("finite ordered")
 }
 
+/// Build a native binary64 proposal from the sampled finite endpoints.
 fn proposal_iv(k: i32, wide: bool, rng: &mut Rng) -> F64ProposalInterval {
-    let (lo, hi) = f64_iv(k, wide, rng).bounds().expect("nonempty");
+    let (lo, hi) = f64_bounds(k, wide, rng);
     F64ProposalInterval::new(lo, hi).expect("finite ordered")
 }
 
@@ -1721,14 +1852,27 @@ fn int_iv(k: i32, wide: bool, rng: &mut Rng) -> IntegerRange<i64> {
     IntegerRange::new(lo, hi).expect("ordered")
 }
 
+/// Combine binary64 subnormal and ordinary argument exponents through 1020.
 fn f64_exponents() -> Vec<f64> {
     join(&[steps(-1074, -1022, 13), steps(-960, 1020, 60)])
 }
 
+/// Combine binary32 subnormal and ordinary argument exponents through 124.
 fn f32_exponents() -> Vec<f64> {
     join(&[steps(-149, -126, 6), steps(-120, 124, 8)])
 }
 
+/// A preconstructed IEEE interval is a valid fixture only on a qualified target.
+/// Leave that series empty elsewhere. Direct conversion probes can still report refusal.
+fn qualified_axis(axis: &[f64]) -> &[f64] {
+    if F64Enclosure::backend_supported() {
+        axis
+    } else {
+        &[]
+    }
+}
+
+/// Compare arithmetic on IEEE enclosures, native proposals and checked integer or fixed lattices.
 fn primitive_backends(atlas: &mut Atlas) {
     let f64_k = f64_exponents();
     let f32_k = f32_exponents();
@@ -1745,13 +1889,13 @@ fn primitive_backends(atlas: &mut Atlas) {
     );
     atlas.sweep(
         "f32 enclosure",
-        &f32_k,
+        qualified_axis(&f32_k),
         |k, rng| (f32_iv(k as i32, true, rng), f32_iv(k as i32, true, rng)),
         |(a, b)| ok(a.add(b)),
     );
     atlas.sweep(
         "f64 enclosure",
-        &f64_k,
+        qualified_axis(&f64_k),
         |k, rng| (f64_iv(k as i32, true, rng), f64_iv(k as i32, true, rng)),
         |(a, b)| ok(a.add(b)),
     );
@@ -1787,13 +1931,13 @@ fn primitive_backends(atlas: &mut Atlas) {
     );
     atlas.sweep(
         "f32 enclosure",
-        &f32_k,
+        qualified_axis(&f32_k),
         |k, rng| (f32_iv(k as i32, true, rng), f32_iv(0, true, rng)),
         |(a, b)| ok(a.mul(b)),
     );
     atlas.sweep(
         "f64 enclosure",
-        &f64_k,
+        qualified_axis(&f64_k),
         |k, rng| (f64_iv(k as i32, true, rng), f64_iv(0, true, rng)),
         |(a, b)| ok(a.mul(b)),
     );
@@ -1820,17 +1964,17 @@ fn primitive_backends(atlas: &mut Atlas) {
         group,
         "primitive div",
         axis,
-        "Quotient of a wide interval near 2^k by a wide interval near 1 (integers: exact i128 floor/ceiling quotient bounds by a 20-bit divisor).",
+        "Quotient of a wide interval near 2^k by a wide interval near 1 (integers: exact i128 floor/ceiling quotient bounds by a divisor near 2^20).",
     );
     atlas.sweep(
         "f32 enclosure",
-        &f32_k,
+        qualified_axis(&f32_k),
         |k, rng| (f32_iv(k as i32, true, rng), f32_iv(0, true, rng)),
         |(a, b)| ok(a.div(b)),
     );
     atlas.sweep(
         "f64 enclosure",
-        &f64_k,
+        qualified_axis(&f64_k),
         |k, rng| (f64_iv(k as i32, true, rng), f64_iv(0, true, rng)),
         |(a, b)| ok(a.div(b)),
     );
@@ -1865,13 +2009,13 @@ fn primitive_backends(atlas: &mut Atlas) {
     );
     atlas.sweep(
         "f32 enclosure",
-        &steps(-125, 124, 8),
+        qualified_axis(&steps(-125, 124, 8)),
         |k, rng| f32_iv(k as i32, true, rng),
         |a| ok(a.reciprocal()),
     );
     atlas.sweep(
         "f64 enclosure",
-        &steps(-1020, 1020, 60),
+        qualified_axis(&steps(-1020, 1020, 60)),
         |k, rng| f64_iv(k as i32, true, rng),
         |a| ok(a.reciprocal()),
     );
@@ -1890,47 +2034,47 @@ fn primitive_backends(atlas: &mut Atlas) {
     );
     atlas.sweep(
         "f32 enclosure",
-        &f32_k,
+        qualified_axis(&f32_k),
         |k, rng| f32_iv(k as i32, true, rng),
-        |a| ok(a.sqrt()),
+        |a| noted(a.sqrt(), |image| Receipt::Domain(image.domain)),
     );
     atlas.sweep(
         "f64 enclosure",
-        &f64_k,
+        qualified_axis(&f64_k),
         |k, rng| f64_iv(k as i32, true, rng),
-        |a| ok(a.sqrt()),
+        |a| noted(a.sqrt(), |image| Receipt::Domain(image.domain)),
     );
     atlas.sweep(
         "Q31.32 fixed",
         &q_k,
         |k, rng| q32_iv(k as i32, true, rng),
-        |a| ok(a.sqrt()),
+        |a| noted(a.sqrt(), |image| Receipt::Domain(image.domain)),
     );
     atlas.sweep(
         "f64 straddles zero",
-        &f64_k,
+        qualified_axis(&f64_k),
         |k, rng| {
             let (lo, hi) = f64_iv(k as i32, true, rng).bounds().expect("nonempty");
             F64Enclosure::new(-lo, hi).expect("ordered")
         },
-        |a| ok(a.sqrt()),
+        |a| noted(a.sqrt(), |image| Receipt::Domain(image.domain)),
     );
 
     atlas.operation(
         group,
         "primitive square",
         axis,
-        "Zero-aware square of a wide interval near 2^k, within the range where the square is representable.",
+        "Zero-aware square of a wide interval near 2^k, including underflow to an enclosure between zero and the least positive lattice point.",
     );
     atlas.sweep(
         "f32 enclosure",
-        &steps(-149, 62, 6),
+        qualified_axis(&steps(-149, 62, 6)),
         |k, rng| f32_iv(k as i32, true, rng),
         |a| ok(a.square()),
     );
     atlas.sweep(
         "f64 enclosure",
-        &steps(-1074, 510, 32),
+        qualified_axis(&steps(-1074, 510, 32)),
         |k, rng| f64_iv(k as i32, true, rng),
         |a| ok(a.square()),
     );
@@ -1957,7 +2101,7 @@ fn primitive_backends(atlas: &mut Atlas) {
     let near_one = 1.0 + 2f64.powi(-20);
     atlas.sweep(
         "f32 enclosure",
-        &exponents,
+        qualified_axis(&exponents),
         |n, _| {
             let base = F32Enclosure::new(1.0, near_one as f32).expect("ordered");
             (base, n as u32)
@@ -1966,7 +2110,7 @@ fn primitive_backends(atlas: &mut Atlas) {
     );
     atlas.sweep(
         "f64 enclosure",
-        &exponents,
+        qualified_axis(&exponents),
         |n, _| (F64Enclosure::new(1.0, near_one).expect("ordered"), n as u32),
         |(a, n)| ok(a.checked_pow(*n)),
     );
@@ -1990,17 +2134,17 @@ fn primitive_backends(atlas: &mut Atlas) {
         group,
         "primitive affine",
         axis,
-        "scale·x + offset for a wide interval near 2^k, scale 1.5 and an offset near 2^k, rounded once after exact accumulation (integers: factor 3).",
+        "scale·x + offset for a wide interval near 2^k, scale 1.5 and an offset near 2^k, with exact accumulation before rounding on enclosure backends (integers: factor 3). The proposal performs native multiply and add separately.",
     );
     atlas.sweep(
         "f32 enclosure",
-        &f32_k,
+        qualified_axis(&f32_k),
         |k, rng| (f32_iv(k as i32, true, rng), 1.5f32, pow2_f32(k as i32)),
         |(a, s, o)| ok(a.affine(*s, *o)),
     );
     atlas.sweep(
         "f64 enclosure",
-        &f64_k,
+        qualified_axis(&f64_k),
         |k, rng| (f64_iv(k as i32, true, rng), 1.5f64, pow2_f64(k as i32)),
         |(a, s, o)| ok(a.affine(*s, *o)),
     );
@@ -2037,13 +2181,13 @@ fn primitive_backends(atlas: &mut Atlas) {
     );
     atlas.sweep(
         "f32 enclosure",
-        &f32_k,
+        qualified_axis(&f32_k),
         |k, rng| f32_iv(k as i32, true, rng),
         |a| ok(a.midpoint_enclosure()),
     );
     atlas.sweep(
         "f64 enclosure",
-        &f64_k,
+        qualified_axis(&f64_k),
         |k, rng| f64_iv(k as i32, true, rng),
         |a| ok(a.midpoint_enclosure()),
     );
@@ -2068,13 +2212,13 @@ fn primitive_backends(atlas: &mut Atlas) {
     );
     atlas.sweep(
         "f32 enclosure",
-        &f32_k,
+        qualified_axis(&f32_k),
         |k, rng| (f32_iv(k as i32, true, rng), f32_iv(k as i32, true, rng)),
         |(a, b)| a.subset_of(&a.hull(b)),
     );
     atlas.sweep(
         "f64 enclosure",
-        &f64_k,
+        qualified_axis(&f64_k),
         |k, rng| (f64_iv(k as i32, true, rng), f64_iv(k as i32, true, rng)),
         |(a, b)| a.subset_of(&a.hull(b)),
     );
@@ -2099,7 +2243,7 @@ fn primitive_backends(atlas: &mut Atlas) {
     );
     atlas.fuzz(
         "f64 enclosure",
-        &steps(-1060, 1000, 120),
+        qualified_axis(&steps(-1060, 1000, 120)),
         |k, rng| {
             let ka = (k as i32 + rng.range(-8, 8) as i32).clamp(-1074, 1010);
             let kb = rng.range(-8, 8) as i32;
@@ -2108,25 +2252,28 @@ fn primitive_backends(atlas: &mut Atlas) {
             (f64_iv(ka, wa, rng), f64_iv(kb, wb, rng), op)
         },
         |(a, b, op)| match op {
-            0 => ok(a.add(b)),
-            1 => ok(a.mul(b)),
-            2 => ok(a.div(b)),
-            _ => ok(a.sqrt()),
+            0 => (ok(a.add(b)), Receipt::None),
+            1 => (ok(a.mul(b)), Receipt::None),
+            2 => (ok(a.div(b)), Receipt::None),
+            _ => noted(a.sqrt(), |image| Receipt::Domain(image.domain)),
         },
     );
 }
 
+/// Exact model radius 2^-40 for all real-ball conversion and membership fixtures.
 fn small_radius() -> Rational {
     Rational::from_bigint_fraction(BigInt::from(1u8), BigUint::from(1u8) << 40usize)
         .expect("nonzero")
 }
 
-/// A ball with a fresh symbolic center sqrt(q), so no evaluation is cached.
+/// Build a new center from the square root of nonnegative q and attach radius 2^-40.
+/// Hyperreal may simplify the center when q is an exact square.
 fn sqrt_ball(q: &Rational) -> RealBall {
     let center = Real::new(q.clone()).sqrt().expect("sqrt");
     RealBall::new(center, small_radius()).expect("ball")
 }
 
+/// Measure directed projections, exact ingress, symbolic-center enclosures and fixed rescaling.
 fn conversions(atlas: &mut Atlas) {
     let bits = powers_of_two(0, 16);
     let group = "conversions";
@@ -2149,7 +2296,7 @@ fn conversions(atlas: &mut Atlas) {
                 let (lo, hi) = mantissas(shape, 64, rng);
                 DyadicInterval::new(lo, hi, sign * e as i32).expect("ordered")
             },
-            |x| settled(x.to_rational(&mut budget()).ok()),
+            |x| settled(x.to_rational(&mut budget())),
         );
     }
 
@@ -2157,7 +2304,7 @@ fn conversions(atlas: &mut Atlas) {
         group,
         "rational to_dyadic by part bits",
         "numerator/denominator bits",
-        "Outward enclosure on the 2^-64 grid of a rational interval near 1 with non-dyadic endpoints (scaled integer division).",
+        "Outward enclosure on the 2^-64 grid of a rational interval near 1 before reduction (odd denominators may cancel).",
     );
     for (label, shape) in SHAPES {
         atlas.sweep(
@@ -2172,7 +2319,7 @@ fn conversions(atlas: &mut Atlas) {
         group,
         "dyadic from_rational by precision",
         "output precision bits p (grid 2^-p)",
-        "Tight outward dyadic enclosure of a non-dyadic rational point near 1 on finer and finer grids.",
+        "Tight outward dyadic enclosure of a rational point near 1 (an odd denominator can cancel) on finer and finer grids.",
     );
     for (label, parts) in [
         ("16-bit parts", 16u32),
@@ -2222,7 +2369,7 @@ fn conversions(atlas: &mut Atlas) {
         group,
         "IEEE enclosures from rational by part bits",
         "numerator/denominator bits",
-        "Tightest f32/f64 enclosure of a non-dyadic rational interval near 1 (directed division and IEEE projection).",
+        "Tightest f32/f64 enclosure of a rational interval near 1 with an initially odd denominator (directed division and IEEE projection).",
     );
     for (label, shape, single) in [
         ("f32 from point", Shape::Point, true),
@@ -2253,25 +2400,25 @@ fn conversions(atlas: &mut Atlas) {
     let f64_k = f64_exponents();
     atlas.sweep(
         "f64 to_dyadic",
-        &f64_k,
+        qualified_axis(&f64_k),
         |k, rng| f64_iv(k as i32, true, rng),
         |x| img(x.to_dyadic(&mut budget())),
     );
     atlas.sweep(
         "f64 to_rational",
-        &f64_k,
+        qualified_axis(&f64_k),
         |k, rng| f64_iv(k as i32, true, rng),
-        |x| settled(Some(x.to_rational())),
+        |x| settled(Ok(x.to_rational())),
     );
     atlas.sweep(
         "DyadicInterval::from_f64",
         &f64_k,
-        |k, rng| f64_iv(k as i32, false, rng).bounds().expect("nonempty").0,
+        |k, rng| f64_bounds(k as i32, false, rng).0,
         |x| img(DyadicInterval::from_f64(*x, &mut budget())),
     );
     atlas.sweep(
         "f32 to_f64_enclosure",
-        &f32_exponents(),
+        qualified_axis(&f32_exponents()),
         |k, rng| f32_iv(k as i32, true, rng),
         |x| ok(x.to_f64_enclosure()),
     );
@@ -2280,25 +2427,21 @@ fn conversions(atlas: &mut Atlas) {
         group,
         "enclosures of Hyperreal values",
         "precision bits p (grid 2^-p)",
-        "DyadicInterval::from_real and RationalInterval::from_real of values built in each call from a 53-bit rational q near 1 (no Hyperreal cache reuse): sqrt(q), exp(q) and q itself. Hyperreal's own evaluation is outside the DyadicBudget.",
+        "DyadicInterval::from_real and RationalInterval::from_real of values built in each call from a q near 1 generated from 53-bit ratio parts: sqrt(q), exp(q) and q itself. Hyperreal's own evaluation is outside the DyadicBudget.",
     );
     let precisions = powers_of_two(3, 14);
     let input = |p: f64, rng: &mut Rng| (rational_point(53, 0, rng), -(p as i32));
     atlas.sweep("sqrt(q) → dyadic", &precisions, input, |(q, p)| {
-        some(
-            Real::new(q.clone())
-                .sqrt()
-                .ok()
-                .and_then(|r| DyadicInterval::from_real(&r, *p, &mut budget()).ok()),
-        )
+        img(Real::new(q.clone())
+            .sqrt()
+            .map_err(IntervalError::Scalar)
+            .and_then(|r| DyadicInterval::from_real(&r, *p, &mut budget())))
     });
     atlas.sweep("exp(q) → dyadic", &precisions, input, |(q, p)| {
-        some(
-            Real::new(q.clone())
-                .exp()
-                .ok()
-                .and_then(|r| DyadicInterval::from_real(&r, *p, &mut budget()).ok()),
-        )
+        img(Real::new(q.clone())
+            .exp()
+            .map_err(IntervalError::Scalar)
+            .and_then(|r| DyadicInterval::from_real(&r, *p, &mut budget())))
     });
     atlas.sweep("q → dyadic", &precisions, input, |(q, p)| {
         img(DyadicInterval::from_real(
@@ -2315,8 +2458,8 @@ fn conversions(atlas: &mut Atlas) {
             settled(
                 Real::new(q.clone())
                     .sqrt()
-                    .ok()
-                    .and_then(|r| RationalInterval::from_real(&r, *p).ok()),
+                    .map_err(IntervalError::Scalar)
+                    .and_then(|r| RationalInterval::from_real(&r, *p)),
             )
         },
     );
@@ -2325,16 +2468,16 @@ fn conversions(atlas: &mut Atlas) {
         group,
         "real ball enclosures",
         "precision bits p (grid 2^-p)",
-        "RealBall with a symbolic center sqrt(q) built in each call (q a 53-bit rational near 1) and radius 2^-40: dyadic and rational enclosures, and classification of a nearby rational point. The rational-center kind needs no evaluation.",
+        "RealBall with a symbolic center sqrt(q) built in each call (q a 53-bit rational near 1) and radius 2^-40: dyadic and rational enclosures, and classification of an independently drawn rational point of comparable magnitude. The rational-center kind needs no evaluation.",
     );
     atlas.sweep("sqrt center → dyadic", &precisions, input, |(q, p)| {
         img(sqrt_ball(q).to_dyadic(*p, &mut budget()))
     });
     atlas.sweep("sqrt center → rational", &precisions, input, |(q, p)| {
-        settled(sqrt_ball(q).to_rational(*p).ok())
+        settled(sqrt_ball(q).to_rational(*p))
     });
     atlas.sweep(
-        "classify nearby point",
+        "classify independent rational point",
         &precisions,
         |p, rng| {
             (
@@ -2343,7 +2486,12 @@ fn conversions(atlas: &mut Atlas) {
                 -(p as i32),
             )
         },
-        |(q, point, p)| ok(sqrt_ball(q).classify_point(&Real::new(point.clone()), *p)),
+        |(q, point, p)| {
+            noted(
+                sqrt_ball(q).classify_point(&Real::new(point.clone()), *p),
+                |r| Receipt::Membership(*r),
+            )
+        },
     );
     atlas.sweep(
         "rational center → dyadic",
@@ -2365,8 +2513,112 @@ fn conversions(atlas: &mut Atlas) {
     let make = |k: f64, rng: &mut Rng| q32_iv(k as i32, true, rng);
     atlas.sweep("rescale to Q·16", &q_k, make, |x| ok(x.rescale::<16>()));
     atlas.sweep("to_dyadic", &q_k, make, |x| img(x.to_dyadic(&mut budget())));
-    atlas.sweep("to_rational", &q_k, make, |x| {
-        settled(Some(x.to_rational()))
-    });
+    atlas.sweep("to_rational", &q_k, make, |x| settled(Ok(x.to_rational())));
     atlas.sweep("integer_points", &q_k, make, |x| ok(x.integer_points()));
+}
+
+/// Regression witnesses for the input recipes and the atlas reporting boundary.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use perf_atlas::Outcome;
+
+    /// An interval labeled ordered must reach successful admission for every seed.
+    #[test]
+    fn ordered_pair_meets_admission_precondition() {
+        for seed in 1..=1024 {
+            let (lo, hi) = ordered_pair(8.0, &mut Rng::new(seed));
+            assert!(lo <= hi, "reversed endpoints at seed {seed}");
+        }
+    }
+
+    /// A successful restricted image must publish its exact source-domain receipt.
+    #[test]
+    fn qualified_images_report_coverage_and_shape() {
+        for (lo, note) in [(-1, "Partial"), (0, "Complete")] {
+            let x = DyadicInterval::new(lo.into(), 4.into(), 0).unwrap();
+            let result = img(x.sqrt(GRID, &mut budget()));
+            assert!(result.succeeded());
+            assert_eq!(result.success_note().as_deref(), Some(note));
+            assert_eq!(result.shape().unwrap().nodes, 1);
+        }
+    }
+
+    /// Preserve the refusal that distinguishes exhaustion from an invalid input.
+    #[test]
+    fn primitive_refusal_keeps_reason() {
+        let result = ok(Q32::new(2, 1));
+        assert!(!result.succeeded());
+        assert_eq!(result.reason().as_deref(), Some("ReversedEndpoints"));
+    }
+    /// An unavailable subdivision, empty image and a pole gap have distinct result shapes.
+    #[test]
+    fn shape_counts_returned_components_and_keeps_refusals_separate() {
+        let single = unit(3.0);
+        let whole = DyadicInterval::new((-1).into(), 1.into(), 0).unwrap();
+        for (report, count) in [
+            (img(single.bisect(&mut budget())), 0),
+            (img(whole.bisect(&mut budget())), 2),
+            (img(whole.intersection(&above_one(3.0), &mut budget())), 0),
+            (
+                img(Extended::from_finite(whole).reciprocal(GRID, &mut budget())),
+                2,
+            ),
+        ] {
+            assert!(report.succeeded());
+            assert_eq!(report.shape().unwrap().nodes, count);
+        }
+        let refused = img(single.regrid(-100, &mut DyadicBudget::new(0, 0)));
+        assert!(!refused.succeeded());
+        assert!(refused.shape().is_none());
+        assert_eq!(refused.reason().as_deref(), Some("SizeExhausted"));
+    }
+
+    /// The classifier can complete at coarse precision with membership still unresolved.
+    #[test]
+    fn ball_notes_preserve_the_relation_at_each_precision() {
+        let ball = sqrt_ball(&Rational::from(2));
+        let near = Real::from(Rational::fraction(7, 5).unwrap());
+        for (query, precision, note) in [
+            (&near, 0, "Unresolved"),
+            (&near, -64, "Excluded"),
+            (ball.center(), -64, "Contained"),
+        ] {
+            let result = noted(ball.classify_point(query, precision), |r| {
+                Receipt::Membership(*r)
+            });
+            assert!(result.succeeded());
+            assert_eq!(result.success_note().as_deref(), Some(note));
+        }
+    }
+
+    /// The certified pole bracket doubles both coefficients' scale from the atan grid.
+    #[test]
+    fn half_pi_bracket_has_the_documented_width() {
+        for d in [2.0, 16.0, 64.0] {
+            let (lo, hi) = half_pi(d);
+            assert_eq!(hi.sub(&lo, &mut budget()).unwrap(), unit(d + 79.0));
+        }
+    }
+
+    /// Proposal fixtures require only native finite endpoints, including subnormals.
+    #[test]
+    fn native_proposals_are_independent_of_enclosure_qualification() {
+        for k in [-1074, -1022, 0, 1020] {
+            let bounds = f64_bounds(k, true, &mut Rng::new(17));
+            assert_eq!(
+                proposal_iv(k, true, &mut Rng::new(17)).estimates(),
+                Some(bounds)
+            );
+        }
+        let axis = [1.0, 2.0];
+        assert_eq!(
+            qualified_axis(&axis).len(),
+            if F64Enclosure::backend_supported() {
+                2
+            } else {
+                0
+            }
+        );
+    }
 }

@@ -390,8 +390,11 @@
     {
       "path": "crates/hyperinterval/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "280df4a6e49a12158310018201c1931cd1bd744d79c3e16bcafcd44b5b239af0"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "280df4a6e49a12158310018201c1931cd1bd744d79c3e16bcafcd44b5b239af0",
+      "review_base_revision": "c53e5e56e",
+      "reviewed_sha256": "d2c10a04210200599b0d0e6b26e3d75f8a823240d8c8259181f9831a66c86cac",
+      "generated_scope": "Reviewed every fixture, callback, axis, outcome, private helper and shape field. Checked the emitted private declarations and authored trait methods, native resource reports, and WASI test harnesses with certified IEEE ingress both enabled and disabled. Seven maintained tests cover domain and membership receipts, failures, split and empty shapes, ordered rational inputs, pole bracket width and native proposals."
     },
     {
       "path": "crates/hyperlattice-interval/examples/perf_atlas.rs",

@@ -1,3 +1,4 @@
+//! Cancellation through nonzero rational translation in real-ball membership queries.
 #![cfg(feature = "real-ball")]
 
 use hyperinterval::{BallRelation, IntervalError, RealBall};
@@ -7,6 +8,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// Repeat refusal and retry with the same square root as query and center, for zero and positive radii.
 #[test]
 fn membership_preserves_cancellation_through_nonzero_rational_translation() {
     // |sqrt(2) - 7/5| < 1/4 follows by squaring the two positive endpoints.

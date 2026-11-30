@@ -1,10 +1,13 @@
+//! Shared size and work admission for exact rational operations followed by dyadic conversion.
 #![cfg(all(feature = "rational", feature = "dyadic"))]
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use hyperreal::Rational;
 use num_bigint::{BigInt, BigUint};
+/// Fresh admission counter for fits, charge measurement and independent retries.
 fn b() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Check signed fractions by integer cross-products and consume exact sums as dyadic enclosures.
 #[test]
 fn admitted_operations_match_independent_integer_formulas_and_compose() {
     for a in -8_i64..=8 {
@@ -50,6 +53,7 @@ fn admitted_operations_match_independent_integer_formulas_and_compose() {
         }
     }
 }
+/// Replay a mixed chain at its measured charge, one unit short and twice the charge.
 #[test]
 fn exact_admission_limits_are_shared_with_conversions_and_retry() {
     let x = Rational::fraction(13, 17).unwrap();
@@ -86,6 +90,7 @@ fn exact_admission_limits_are_shared_with_conversions_and_retry() {
     assert_eq!(exact.rational().sub(&y, &y).unwrap(), Rational::zero());
     assert_eq!(exact.remaining_work(), 0);
 }
+/// Exercise oversized operands and unreduced line-intersection coordinates with cold and warm caches.
 #[test]
 fn large_and_unreduced_operands_are_admitted_before_cache_work() {
     for bits in [128_usize, 4096, 131072] {

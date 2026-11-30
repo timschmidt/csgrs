@@ -33803,6 +33803,58 @@ as Hypercurve and Hypersolve. Native fork and timeout support is retained.
 Private HTML, warning-denied targeted Clippy, workspace formatting and all
 ten integration-register and scope tests passed under the owner’s waiver.
 
+## Hyperinterval atlas, real-ball membership and rational admission (30 November 2026)
+
+Reviewed the whole Hyperinterval `examples/perf_atlas.rs` and its manifest,
+`src/real_ball.rs`, `src/rational_admission.rs`, the `rational_admission`,
+`real_ball_boundary`, `real_ball_enclosure`, `real_bridge` and
+`translated_real_ball_signal` test targets, and `tests/support/rational_oracle.rs`.
+Traced input generation, shape readers, error and coverage forwarding, shared
+budget debits, source cancellation and the directed MPFR/GMP comparisons.
+The main-integration register now has 107 whole-file reviews of 115 entries.
+
+At `c53e5e56e` the ordered rational fixture reversed its endpoints at seed 34
+and eight-bit width. Independent equal-width ratios lie in (1/2, 2), so
+scaling the second ratio by four now orders the endpoints without warming
+a pair comparison. The original atlas also lost the partial square-root
+domain and the specific reversed-endpoints error. All three cases failed
+before the corrections. Additional witnesses cover zero-piece bisection,
+empty intersections, two rays, exhaustion without a shape, the doubled
+atan(1) grid width, all three membership relations and subnormal proposals.
+A positive result from the membership *operation* can still carry an
+unresolved geometric relation. Fine dyadic regridding copies canonical
+mantissas. The initial odd denominator of a rational fixture can cancel.
+
+A separately signalled query used to hide an active stop on a square-root
+center and returned `Excluded`. A regression now requires
+`EnclosureUnavailable`, followed by successful retry on the same operands.
+Exact rational displacement uses closed rational membership directly,
+including non-dyadic boundaries at both extreme signed grid exponents.
+Hyperreal has one flag slot on a derived expression. Both source flags are
+checked around symbolic evaluation, with no latency bound on interruption.
+
+Private all-feature Rustdoc JSON found 127 documented authored atlas items
+and two derived methods without attached docs. The two owner modules had 32
+documented authored items and six such derived methods. The five standalone
+test-source inventories covered their ten emitted items, plus both emitted
+items in the shared rational oracle. Test-harness-only declarations were
+reviewed in source and exercised separately. The warning-denied private HTML
+build, focused Clippy, workspace formatting and ten scope tests passed.
+
+The focused native all-feature targets passed 25 tests, including seven atlas
+regressions, and the real-ball feature subset passed eight. The standalone
+WASI Preview 1 atlas test executable passed seven tests in each IEEE feature
+configuration. Four additional standalone WASI targets passed eleven tests.
+On the unqualified build the ordinary primitive-add report ran 39 native
+proposal, 31 fixed-point and 31 integer points and recorded empty IEEE axes.
+
+Quick native resource reports contained 107 complete and 39 partial primitive
+square roots, 84 successful regrid points, 56 successful rational admission
+points and 48 successful real-ball points. Of 52 rational-power points, 46
+completed, four reported scalar exhaustion, one reached the sampling ceiling
+and one was skipped. These development-profile runs verify report semantics.
+They establish no comparative performance claim.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

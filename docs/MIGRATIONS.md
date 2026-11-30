@@ -1,5 +1,27 @@
 # Migrations
 
+## Hyperinterval membership and atlas reports (2026-11-30)
+
+`RealBall::classify_point` checks both source cancellation flags around
+symbolic refinement. An observed request returns `EnclosureUnavailable`.
+Clearing the request allows a fresh call. An exact rational displacement
+settles closed-ball membership directly at every grid exponent.
+
+Hyperinterval atlas consumers can read domain coverage and ball membership
+from a successful sweep or fuzz point's diagnostic slot. A completed
+classification can report `Unresolved`. A failed interval operation retains
+its native error. Resource shape counts the nonempty output components or a
+scalar. Grids retain the harness's existing status and shape format.
+
+The operation formerly labeled `log and exp near their fixed points` is now
+`log near one and exp near zero`. The real-ball series formerly labeled
+`classify nearby point` is now `classify independent rational point`.
+The harness seeds fixtures by operation and series name, so regenerate those
+series when comparing revisions. The ordered rational interval series now
+draws the upper endpoint in (2, 8) and the lower endpoint in (1/2, 2).
+Preconstructed IEEE enclosure series have empty axes on unqualified targets.
+Native proposal and direct conversion series still run there.
+
 ## Hypercircuit nonlinear solves and atlas coordinates (2026-11-30)
 
 `solve_piecewise_linear` still selects the first certified, uniquely solved

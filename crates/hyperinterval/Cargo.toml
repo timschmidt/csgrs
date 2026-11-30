@@ -62,6 +62,7 @@ gmp-mpfr-sys = { version = "1.7", default-features = false, features = ["force-c
 
 [[example]]
 name = "perf_atlas"
+test = true
 required-features = ["integer", "fixed", "float-enclosure", "float-proposal", "real-ball"]
 
 [[example]]

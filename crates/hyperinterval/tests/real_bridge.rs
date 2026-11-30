@@ -1,3 +1,4 @@
+//! Exact-center enclosure and arithmetic checks against independently directed MPFR and GMP bounds.
 #![cfg(feature = "real-ball")]
 
 #[cfg(not(target_env = "msvc"))]
@@ -13,13 +14,16 @@ use hyperreal::{Rational, Real};
 #[path = "support/rational_oracle.rs"]
 mod rational_oracle;
 
+/// Allow 4096 magnitude bits per stage and one billion cumulative units for conversions.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(4096, 1_000_000_000)
 }
+/// Construct an exact signed fraction from fixture integers with positive denominator.
 fn r(n: i64, d: u64) -> Rational {
     Rational::fraction(n, d).unwrap()
 }
 
+/// Check radius transport, coarse uncertainty, conversion admission and repeated center evaluation.
 #[test]
 fn real_ball_operations_retain_radius_and_uncertain_membership() {
     let root = Real::from(2).sqrt().unwrap();
@@ -82,7 +86,7 @@ fn real_ball_operations_retain_radius_and_uncertain_membership() {
                 .unwrap()
         )
     );
-    // Coarse -> fine -> coarse and mutation of a returned owned enclosure.
+    // Revisit the coarse grid after refining and transforming a previously returned enclosure.
     for p in [0, -32, -128, 0] {
         let bridge = DyadicInterval::from_real(ball.center(), p, &mut budget()).unwrap();
         let imported = bridge.to_rational(&mut budget()).unwrap();
@@ -97,6 +101,7 @@ fn real_ball_operations_retain_radius_and_uncertain_membership() {
     }
 }
 
+/// Native GMP endpoint arithmetic and directed 512-bit MPFR bounds on targets with Rug.
 #[cfg(not(target_env = "msvc"))]
 mod mpfr {
     use super::*;
@@ -106,12 +111,14 @@ mod mpfr {
     };
 
     use crate::rational_oracle::mpq;
+    /// Require each interval endpoint to contain the independent directed bound on its own side.
     fn assert_encloses(range: &RationalInterval, lo: &Mpq, hi: &Mpq) {
         let (a, b) = range.bounds().unwrap();
         assert!(mpq(a) <= *lo, "lower {a} excludes {lo}");
         assert!(mpq(b) >= *hi, "upper {b} excludes {hi}");
     }
 
+    /// Check both signs of scaling, rational-radius expansion and concurrent reads of a shared center.
     #[test]
     fn real_bridges_enclose_independently_directed_mpfr_bounds() {
         crate::mpfr_cache::cleanup_on_thread_exit();
@@ -176,6 +183,7 @@ mod mpfr {
         }
     }
 
+    /// Compare exact images over all ordered pairs from five rationals with GMP endpoint formulas.
     #[test]
     fn rational_arithmetic_matches_independent_gmp_endpoints() {
         let inputs = [

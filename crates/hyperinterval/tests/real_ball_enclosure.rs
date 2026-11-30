@@ -1,3 +1,4 @@
+//! Composition, cancellation and retry for rational and symbolic closed balls.
 #![cfg(feature = "real-ball")]
 
 use hyperinterval::{BallRelation, IntervalError, RationalInterval, RealBall};
@@ -7,6 +8,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// Use residues modulo three to derive each grid bound after reflection, addition and subtraction.
 #[test]
 fn reflected_ball_enclosures_keep_both_closed_endpoints_after_composition() {
     let third = Rational::fraction(1, 3).unwrap();
@@ -35,6 +37,7 @@ fn reflected_ball_enclosures_keep_both_closed_endpoints_after_composition() {
     }
 }
 
+/// Check both orders of a zero and a square-root operand with cold and prewarmed center caches.
 #[test]
 fn unavailable_symbolic_displacement_can_be_retried_in_both_orders() {
     for warm in [false, true] {
