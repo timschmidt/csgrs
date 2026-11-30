@@ -51,3 +51,7 @@ harness = false
 name = "certified_flow"
 harness = false
 required-features = ["certified-flow"]
+
+[[example]]
+name = "perf_atlas"
+test = true

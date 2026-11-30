@@ -32851,6 +32851,55 @@ included the router search context, KiCad arc reader and selected circle frame.
 The 21 incoming files awaiting whole-file review remain in the integration
 ledger. The per-library counts give no whole-file review credit.
 
+## Hyperphysics atlas outputs and mutable box bounds (29 November 2026)
+
+Reviewed the full workload registry, exact fixtures, result readers and feature
+selection in `crates/hyperphysics/examples/perf_atlas.rs` and
+`crates/hyperphysics/Cargo.toml`. On `821d3e8ae`, the mesh conversion returned
+only its triangle count to the resource harness. The fluid reader inspected
+only mass, and property resolution retained a formatted status. With default
+seed 6840307140498817025 in quick resource mode, the first integer cube
+(12 triangles) went from zero retained bytes to 6,424 with all 12 triangles
+in the output. One integer density assertion went from 10 bytes to 403 with
+its source retained. For one integer particle the maximum scalar width rose
+from two bits to three when the reader included momentum. These are native
+debug-build observations of the completed outputs under P36 and P37.
+
+Four permanent example tests check exact geometry and report evidence. Seed
+194 formerly repeated a projected vertex in the 700-vertex fixture. The
+test now requires 700 distinct points on the specified sphere. The others
+exercise mesh order and inertia, mass and all three momentum components,
+property provenance and conflict, nonintegral rational density and the signs
+of contact gaps and cure margins. The GJK fixtures check the expected
+classification for each placement. In the all-feature quick resource run
+all 16 operations registered. Across the sweeps 587 points returned OK, 28
+hit the time ceiling and the runner skipped 76. The spring grid timed 42 of
+48 cells and emitted 39 resource records. No cell flagged an error.
+
+Reviewed `crates/hyperphysics/src/contact.rs`,
+`crates/hyperphysics/tests/contact.rs` and their ordered-bound dependencies
+in `crates/hyperphysics/src/shape.rs` and `crates/hyperphysics/src/error.rs`.
+On the base revision, reversing the public X bounds after construction
+produced a successful intersecting contact with penetration distances
+[-1, 5, 5]. Box queries now check up to three current bound comparisons per
+operand before consuming the box. The regression covers both operand orders,
+point location, support, disjointness, GJK and recovery after a valid edit
+(P4, P6). Other witnesses distinguish undecided order from proved reversal
+and check the opposing-face distances for containment and a collapsed slab.
+
+Private HTML and nightly private/hidden JSON built with warnings denied in
+both configurations. The atlas had documentation attached to 68/68 named
+items with default features and 72/72 with all features. The contact module
+had 25/25 authored items with attached documentation. Nine derived Clone,
+Debug and PartialEq methods inherit their trait documentation. Inspected the
+rendered mesh, fluid, flow, box and contact pages. Hyperphysics passed 79
+package tests with default features and 91 with all features, including the
+four example tests in each. All-target all-feature Clippy, workspace
+formatting, the standalone physics fuzz-target build check and the package
+file-list check passed. The downstream no-default-feature solid expression
+suite passed 11 tests with one ignored. Twenty files from the main
+integration still await whole-file review.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

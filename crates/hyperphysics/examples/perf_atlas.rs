@@ -16,23 +16,26 @@
 //! (integer, binary64, rational, irrational) and configurations (separated,
 //! overlapping, touching, near-touching).
 //!
-//! With `--resources`, results report their exact structure: `nodes` is the
-//! element count where the result has one (contacts, triangles, GJK support
-//! queries, certified flow segments) and otherwise the summed expression
-//! nodes of the result's scalars; `depth` is the deepest scalar expression
-//! (GJK reports its iteration count) and `bits` the largest stored rational.
+//! Resource readers inspect the retained result after the measured call.
+//! Scalar readers sum expression nodes across their selected coordinates and
+//! report maximum depth and payload bits. Each walk allows up to 2^20 nodes.
+//! Contact collections, meshes, mass certificates and property reports use
+//! contact, triangle or source counts for nodes. GJK uses support queries,
+//! iterations and squared-distance width. Flow counts segments and attempts.
+//! A successful binary64 display is a terminal view of selected exact outputs.
 //!
 //! Run through `scripts/perf-atlas/run.sh`, or directly:
 //! `cargo run --release -p hyperphysics --all-features --example perf_atlas -- --out atlas.json [--quick] [--resources]`.
 use hyperlimit::PredicatePolicy;
 use hyperphysics::{
     AabbContactReport3, AxisAlignedBox3, BeerLambertSlabReport, ClosedTriangleMesh3,
-    ContactClassification, CureStatus, ExactSupportMap3, ExposureMode, FluidFixture3,
-    FluidMaterial, FluidParticle3, FluidPolicy, ForceAccumulator3, ForceContribution3,
-    GjkClassification3, GjkQueryReport3, LumpedRcThermalStepReport, LumpedThermalNode,
-    MassPropertyReport3, MaterialAssertion, MaterialPropertyGraph, MaterialPropertyKind,
-    MaterialState, OpticalMedium, PhotochemicalConcentrations, PhysicsResult,
-    PropertyResolutionStatus, PropertyValue, Real, SourceSpec, StepReplayReport3, Triangle3,
+    ContactClassification, CureStatus, ExactSupportMap3, ExposureMode, FluidConservationReport3,
+    FluidFixture3, FluidMaterial, FluidParticle3, FluidPolicy, FluidReportStatus,
+    ForceAccumulator3, ForceContribution3, GjkClassification3, GjkQueryReport3,
+    LumpedRcThermalStepReport, LumpedThermalNode, MassPropertyReport3, MaterialAssertion,
+    MaterialPropertyGraph, MaterialPropertyKind, MaterialState, OpticalMedium,
+    PhotochemicalConcentrations, PhysicsResult, PropertyResolutionStatus, PropertyValue, Real,
+    ResolvedPropertyReport, SourceSpec, StepReplayReport3, SymmetricInertia3, Triangle3,
     VatPhotopolymerWorkingCurve, Vector3, WorkingCurveReport, gjk_query_3d,
     triangle_mesh_uniform_density_mass_properties,
 };
@@ -43,18 +46,22 @@ use perf_atlas::{Atlas, Checked, Rng, Shape, Shaped, ladder, powers_of_two};
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
+/// Lift a signed integer to an exact fixture scalar.
 fn int(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct a reduced rational fixture value. The supplied denominator must be nonzero.
 fn frac(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Lift the finite binary64 input with its exact dyadic value.
 fn dyadic(value: f64) -> Real {
     Real::try_from(value).expect("finite input")
 }
 
+/// Construct the exact nonnegative square root of a nonnegative fixture integer.
 fn sqrt(value: i64) -> Real {
     int(value).sqrt().expect("nonnegative radicand")
 }
@@ -71,11 +78,15 @@ fn pow2_neg(k: u32) -> Real {
     out
 }
 
+/// Assemble exact Cartesian components in the order consumed by the physics kernels.
 fn v3(x: Real, y: Real, z: Real) -> Vector3 {
     Vector3::new([x, y, z])
 }
 
-/// A scalar near `value` in one representation.
+/// Build fixture coordinates from a finite small seed. Integer seeds round to the
+/// nearest integer, binary64 seeds retain their exact bits, and rational seeds
+/// round on a grid with a sampled denominator from 1024 to 2048. Irrational
+/// seeds add sqrt(2) to the rounded integer. Unknown label prefixes panic.
 fn scalar(kind: &str, value: f64, rng: &mut Rng) -> Real {
     match kind {
         k if k.starts_with("integer") => int(value.round() as i64),
@@ -91,12 +102,12 @@ fn scalar(kind: &str, value: f64, rng: &mut Rng) -> Real {
 
 // ------------------------------------------------------------------ shapes
 
-/// Sum of expression nodes, deepest expression and largest stored rational.
+/// Sum per-scalar node counts and take maximum depth and payload bits. An incomplete walk yields no shape.
 fn reals_shape<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<Shape> {
     perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Sum)
 }
 
-/// Display every value as `f64`, forcing lazily represented results.
+/// Request a lossy binary64 view of each selected scalar, stopping on conversion failure.
 fn displayed<'a>(values: impl IntoIterator<Item = &'a Real>) -> bool {
     values
         .into_iter()
@@ -132,12 +143,17 @@ fn vector_shape(v: &Option<Vector3>) -> Option<Shape> {
     reals_shape(vector_reals(v))
 }
 
-/// Count non-separated reports and measure overlap values from every report.
+/// Count touching and intersecting reports and measure overlap values from every report.
 fn contacts_shape(result: &PhysicsResult<Vec<AabbContactReport3>>) -> Option<Shape> {
     let reports = result.as_ref().ok()?;
     let contacts = reports
         .iter()
-        .filter(|r| r.classification != ContactClassification::Separated)
+        .filter(|r| {
+            matches!(
+                r.classification,
+                ContactClassification::Touching | ContactClassification::Intersecting
+            )
+        })
         .count();
     Some(Shape {
         nodes: contacts as u64,
@@ -155,22 +171,47 @@ fn gjk_shape(result: &Checked<GjkQueryReport3>) -> Option<Shape> {
     })
 }
 
-/// Report certificate triangle count and measure volume, mass and center of mass.
+/// Borrow each distinct entry of a symmetric tensor in diagonal then off-diagonal order.
+fn tensor_reals(tensor: &SymmetricInertia3) -> [&Real; 6] {
+    [
+        &tensor.xx, &tensor.yy, &tensor.zz, &tensor.xy, &tensor.xz, &tensor.yz,
+    ]
+}
+
+/// Select all scalar fields of the mass report, including both reference frames for inertia.
+fn mass_reals(report: &MassPropertyReport3) -> impl Iterator<Item = &Real> {
+    [
+        &report.density,
+        &report.volume,
+        &report.signed_volume,
+        &report.mass,
+    ]
+    .into_iter()
+    .chain(vector_reals(&report.center_of_mass))
+    .chain(tensor_reals(&report.inertia_about_origin))
+    .chain(tensor_reals(&report.inertia_about_center_of_mass))
+}
+
+/// Count certificate facets and measure the maximum scalar depth and width.
 fn mass_shape(result: &PhysicsResult<MassPropertyReport3>) -> Option<Shape> {
     let report = result.as_ref().ok()?;
-    let com = vector_reals(&report.center_of_mass);
     Some(Shape {
         nodes: report.certificate.triangle_count as u64,
-        ..reals_shape([&report.volume, &report.mass].into_iter().chain(com))?
+        ..reals_shape(mass_reals(report))?
     })
 }
 
-fn mass_displayed(report: &MassPropertyReport3) -> bool {
-    displayed(
-        [&report.volume, &report.mass]
-            .into_iter()
-            .chain(vector_reals(&report.center_of_mass)),
-    )
+/// Return the validated soup itself so its position and triangle buffers remain live for heap measurement.
+fn validated_soup(
+    mesh: &ClosedTriangleMesh3,
+) -> Shaped<hypermesh::HypermeshResult<hypermesh::TriangleMesh>> {
+    Shaped::new(mesh.to_hypermesh_exact(), |result| {
+        let mesh = result.as_ref().ok()?;
+        Some(Shape {
+            nodes: mesh.triangles.len() as u64,
+            ..reals_shape(mesh.positions.iter().flat_map(|p| [&p.x, &p.y, &p.z]))?
+        })
+    })
 }
 
 /// Measure the returned temperature and net heat rate.
@@ -196,6 +237,7 @@ fn cure_shape(result: &Checked<WorkingCurveReport>) -> Option<Shape> {
 
 // ------------------------------------------------------------- integration
 
+/// Force laws and time-step choices registered for the single-body horizon sweep.
 const STEP_KINDS: [&str; 4] = [
     "constant force, dyadic dt",
     "spring, dyadic dt",
@@ -203,17 +245,28 @@ const STEP_KINDS: [&str; 4] = [
     "damped spring, rational dt",
 ];
 
+/// Initial state and fixed coefficients for repeated velocity-first Euler updates.
 struct Oscillator {
+    /// Positive inertial mass in the replay.
     mass: Real,
+    /// Positive fixed time step.
     dt: Real,
+    /// Multiplier of negative displacement in the spring force.
     stiffness: Real,
+    /// Multiplier of negative velocity in the damping force.
     damping: Real,
+    /// Starting Cartesian position.
     position: Vector3,
+    /// Starting Cartesian velocity.
     velocity: Vector3,
+    /// Requested horizon in time steps.
     steps: usize,
+    /// Select constant downward force in place of the spring and damper.
     constant: bool,
 }
 
+/// Start mass two at (1, −2, 3) with velocity (0, 1, 0). The label selects
+/// gravity or a spring and optional damping, and a time step of 1/16 or 1/10.
 fn oscillator(kind: &str, steps: usize) -> Oscillator {
     let rational = kind.ends_with("rational dt");
     Oscillator {
@@ -264,6 +317,8 @@ fn step(o: &Oscillator, position: Vector3, velocity: Vector3) -> PhysicsResult<S
     )
 }
 
+/// Advance the oscillator from its initial state and retain the final report.
+/// A zero count also runs the first step. Any failed replay ends the chain.
 fn horizon(o: &Oscillator) -> PhysicsResult<StepReplayReport3> {
     let mut report = step(o, o.position.clone(), o.velocity.clone())?;
     for _ in 1..o.steps {
@@ -278,11 +333,16 @@ fn horizon(o: &Oscillator) -> PhysicsResult<StepReplayReport3> {
 
 /// A chain of unit-mass bodies joined by springs to their neighbours.
 struct Chain {
+    /// Initial body positions in neighbour order.
     positions: Vec<Vector3>,
+    /// Initial velocities in the same order as the positions.
     velocities: Vec<Vector3>,
+    /// Common time step of 1/10.
     dt: Real,
 }
 
+/// Generate a line of unit masses with perturbed XY positions, X velocities
+/// and a shared rational time step. Scalar construction follows the named series.
 fn chain(kind: &str, n: usize, rng: &mut Rng) -> Chain {
     let positions = (0..n)
         .map(|i| {
@@ -303,7 +363,8 @@ fn chain(kind: &str, n: usize, rng: &mut Rng) -> Chain {
     }
 }
 
-/// `steps` exact symplectic steps of every body in the chain.
+/// Advance all bodies synchronously using the previous positions for both
+/// spring forces. Return the final reports for at least one step.
 fn chain_steps(c: &Chain, steps: usize) -> PhysicsResult<Vec<StepReplayReport3>> {
     let mut positions = c.positions.clone();
     let mut velocities = c.velocities.clone();
@@ -358,6 +419,8 @@ fn boxes(kind: &str, n: usize) -> Vec<AxisAlignedBox3> {
         .collect()
 }
 
+/// Classify each unordered pair once in input order. Propagate the first error
+/// and return an empty collection for fewer than two boxes.
 fn all_pairs(boxes: &[AxisAlignedBox3]) -> PhysicsResult<Vec<AabbContactReport3>> {
     let mut out = Vec::new();
     for (i, left) in boxes.iter().enumerate() {
@@ -396,15 +459,29 @@ fn box_pair(kind: &str, gap: Real) -> (AxisAlignedBox3, AxisAlignedBox3) {
     (left, right)
 }
 
+/// Keep the strict separation report and propagate shape errors or an unexpected contact.
+fn separated_contact(a: &AxisAlignedBox3, b: &AxisAlignedBox3) -> Checked<AabbContactReport3> {
+    let report = AabbContactReport3::classify(a, b).map_err(|e| format!("{e:?}"))?;
+    if report.classification != ContactClassification::Separated {
+        return Err(format!(
+            "expected separation, got {:?}",
+            report.classification
+        ));
+    }
+    Ok(report)
+}
+
 /// A convex polytope with every vertex on a sphere: rational points from the
 /// inverse stereographic projection, so the hull is exact and all vertices
 /// are extreme. The north pole is always a vertex.
-#[derive(Clone)]
 struct Polytope {
+    /// Nonempty support candidates, including the north pole.
     vertices: Vec<Vector3>,
 }
 
 impl ExactSupportMap3 for Polytope {
+    /// Scan all vertices under strict dot-product ordering. A tie retains the
+    /// earliest maximum and an unresolved comparison returns an unknown diagnostic.
     fn support_point_exact(&self, direction: &Vector3) -> PhysicsResult<Vector3> {
         let mut best = &self.vertices[0];
         let mut best_dot = best.dot(direction);
@@ -422,17 +499,24 @@ impl ExactSupportMap3 for Polytope {
     }
 }
 
+/// Sample distinct lattice pairs for inverse stereographic projection onto the
+/// sphere about `centre`. The pole occupies one entry. The radius must be
+/// positive and the remaining entries must fit the 8193-by-8193 chart grid.
 fn polytope(n: usize, radius: i64, centre: &Vector3, rng: &mut Rng) -> Polytope {
+    // This chart has 8193 choices per lattice coordinate, plus the north pole.
+    assert!(radius > 0 && n > 0 && n - 1 <= 8193 * 8193);
+    let mut sampled = std::collections::BTreeSet::new();
     let mut vertices = vec![v3(
         centre[0].clone(),
         centre[1].clone(),
         centre[2].clone() + int(radius),
     )];
-    for _ in 1..n {
-        let (u, w) = (
-            frac(rng.range(-4096, 4096), 1024),
-            frac(rng.range(-4096, 4096), 1024),
-        );
+    while vertices.len() < n {
+        let pair = (rng.range(-4096, 4096), rng.range(-4096, 4096));
+        if !sampled.insert(pair) {
+            continue;
+        }
+        let (u, w) = (frac(pair.0, 1024), frac(pair.1, 1024));
         let s = &u * &u + &w * &w;
         let den = s.clone() + Real::one();
         let point = [u.clone() * int(2), w.clone() * int(2), s - Real::one()]
@@ -465,16 +549,26 @@ fn polytope_and_box(kind: &str, n: usize, rng: &mut Rng) -> (Polytope, AxisAlign
     (p, b)
 }
 
-fn gjk<A: ExactSupportMap3, B: ExactSupportMap3>(a: &A, b: &B) -> Checked<GjkQueryReport3> {
+/// Run the bounded owner query and require the known closed-set relation.
+/// Unexpected or unresolved classifications retain the termination reason in the diagnostic.
+fn gjk<A: ExactSupportMap3, B: ExactSupportMap3>(
+    a: &A,
+    b: &B,
+    expected: GjkClassification3,
+) -> Checked<GjkQueryReport3> {
     let report = gjk_query_3d(a, b).map_err(|e| format!("{e:?}"))?;
-    if report.classification == GjkClassification3::Unknown {
-        return Err(format!("unknown: {:?}", report.termination));
+    if report.classification != expected {
+        return Err(format!(
+            "expected {expected:?}, got {:?} ({:?})",
+            report.classification, report.termination
+        ));
     }
     Ok(report)
 }
 
 // -------------------------------------------------------------------- mass
 
+/// Three coordinate models for a cube and a disjoint integer tetrahedron fixture.
 const MESH_KINDS: [&str; 4] = [
     "integer lattice",
     "rational (i/k)",
@@ -484,7 +578,7 @@ const MESH_KINDS: [&str; 4] = [
 
 /// The closed surface of a cube subdivided `k` x `k` per face, outward
 /// oriented, with lattice coordinates mapped by `coordinate`; or, for the
-/// tetra soup kind, `2k^2` disjoint unit tetrahedra.
+/// tetra soup kind, `3k^2` disjoint unit tetrahedra.
 fn mesh_triangles(kind: &str, k: usize) -> Vec<Triangle3> {
     let k = k.max(1) as i64;
     if kind.starts_with("tetra") {
@@ -551,6 +645,8 @@ fn subdivisions(triangles: f64) -> usize {
 
 // ------------------------------------------------------------------ fields
 
+/// Prepare a node at 300 with ambient temperature 293 and heat capacity five.
+/// Return the node, ambient temperature, resistance, power and time step.
 fn rc_node(kind: &str) -> (LumpedThermalNode, Real, Real, Real, Real) {
     let (temperature, resistance, power, dt) = match kind {
         "dyadic" => (int(300), dyadic(0.5), int(10), pow2_neg(3)),
@@ -561,6 +657,8 @@ fn rc_node(kind: &str) -> (LumpedThermalNode, Real, Real, Real, Real) {
     (node, int(293), resistance, power, dt)
 }
 
+/// Feed each reported temperature into the next Euler replay. Keep the last
+/// report, running at least one step, and propagate the first thermal error.
 fn rc_steps(kind: &str, steps: usize) -> PhysicsResult<LumpedRcThermalStepReport> {
     let (mut node, ambient, resistance, power, dt) = rc_node(kind);
     let mut report = None;
@@ -578,6 +676,8 @@ fn rc_steps(kind: &str, steps: usize) -> PhysicsResult<LumpedRcThermalStepReport
     Ok(report.expect("at least one step"))
 }
 
+/// Generate particles with positive masses, seeded XYZ positions
+/// and velocities, and smoothing length 1/10 in a water fixture using the SPH policy.
 fn fluid(kind: &str, n: usize, rng: &mut Rng) -> FluidFixture3 {
     let material = FluidMaterial::new("water", int(1000), frac(1, 1000)).expect("valid fluid");
     let mut fixture = FluidFixture3::new("tank", material, FluidPolicy::Sph);
@@ -603,6 +703,28 @@ fn fluid(kind: &str, n: usize, rng: &mut Rng) -> FluidFixture3 {
     fixture
 }
 
+/// Keep the exact mass and momentum report across the heap window and display all four scalars.
+fn conservation(fixture: &FluidFixture3) -> Shaped<Checked<FluidConservationReport3>> {
+    let report = fixture.conservation_report();
+    let result = if report.status != FluidReportStatus::Exact {
+        Err(format!("conservation status {:?}", report.status))
+    } else if displayed(conservation_reals(&report)) {
+        Ok(report)
+    } else {
+        Err("conservation display failed".into())
+    };
+    Shaped::new(result, |r| {
+        reals_shape(conservation_reals(r.as_ref().ok()?))
+    })
+}
+
+/// Borrow total mass followed by the three components of total linear momentum.
+fn conservation_reals(report: &FluidConservationReport3) -> impl Iterator<Item = &Real> {
+    std::iter::once(&report.total_mass).chain(vector_reals(&report.total_momentum))
+}
+
+/// Construct a layer whose thickness differs from the exact working-curve cure
+/// depth by 2^-k. The registered exponents keep the thickness positive.
 fn working_curve(kind: &str, k: u32) -> VatPhotopolymerWorkingCurve {
     let (exposure, critical, penetration) = match kind {
         "e-based exposure" => (int(10) * Real::e() * Real::e(), int(10), frac(1, 10)),
@@ -633,6 +755,8 @@ fn working_curve(kind: &str, k: u32) -> VatPhotopolymerWorkingCurve {
     .expect("valid working curve")
 }
 
+/// Generate absorbing media with rational, dyadic or square-root coefficients,
+/// index of refraction 3/2, and positive rational thickness at most 1/10.
 fn slabs(kind: &str, n: usize, rng: &mut Rng) -> Vec<(OpticalMedium, Real)> {
     (0..n)
         .map(|i| {
@@ -648,12 +772,14 @@ fn slabs(kind: &str, n: usize, rng: &mut Rng) -> Vec<(OpticalMedium, Real)> {
         .collect()
 }
 
+/// Attribute each density to a distinct sheet. The agreeing fixtures reduce to
+/// 7850, 23551/3 or sqrt(2). The conflicting series alternates two integers.
 fn assertions(kind: &str, n: usize) -> MaterialPropertyGraph {
     let mut graph = MaterialPropertyGraph::default();
     for i in 0..n {
         let value = match kind {
             "agreeing integers" => int(7850),
-            "agreeing rational forms" => frac(7850 * (i as i64 + 1), i as u64 + 1),
+            "agreeing rational forms" => frac(23551 * (i as i64 + 1), 3 * (i as u64 + 1)),
             "agreeing irrational forms" => {
                 // sqrt(8 m^2) / (2 m) = sqrt(2), written differently each time.
                 let m = i as i64 + 1;
@@ -673,6 +799,37 @@ fn assertions(kind: &str, n: usize) -> MaterialPropertyGraph {
     graph
 }
 
+/// Retain all sources and evidence of agreement or conflict. A single assertion always agrees.
+fn resolve_density(
+    graph: &MaterialPropertyGraph,
+    kind: &str,
+) -> Shaped<Checked<ResolvedPropertyReport>> {
+    let report = graph.resolve(&MaterialPropertyKind::Density);
+    let expected = if kind == "conflicting" && graph.assertions().len() > 1 {
+        PropertyResolutionStatus::Conflict
+    } else {
+        PropertyResolutionStatus::ExactKnown
+    };
+    let result = if report.status == expected {
+        Ok(report)
+    } else {
+        Err(format!("expected {expected:?}, got {:?}", report.status))
+    };
+    Shaped::new(result, |result| {
+        let report = result.as_ref().ok()?;
+        let value = match &report.value {
+            Some(PropertyValue::ExactScalar(value)) => Some(value.as_ref()),
+            None => None,
+            _ => return None,
+        };
+        Some(Shape {
+            nodes: report.sources.len() as u64,
+            ..reals_shape(value)?
+        })
+    })
+}
+
+/// Certify constant-force evolution of point states and initial boxes over dyadic horizons.
 #[cfg(feature = "certified-flow")]
 mod flow {
     use hyperdynamics::field::{
@@ -687,12 +844,16 @@ mod flow {
 
     use super::{int, v3};
 
+    /// Scale ordered integer endpoint mantissas by the same power of two.
     fn d(lower: i64, upper: i64, exponent: i32) -> DyadicInterval {
         DyadicInterval::new(lower.into(), upper.into(), exponent).expect("ordered interval")
     }
 
     /// A constant-force point mass and a horizon of `steps` steps of `2^step`
     /// from an initial box of half-width `2^width` (a point when `None`).
+    /// Registered widths are small negative exponents and step counts fit i64.
+    /// Model construction and integration each receive a fresh default budget.
+    /// Only a completed native evolution is reported as success.
     pub fn evolve(steps: u64, step: i32, width: Option<i32>) -> Checked<PointMassEvolution3> {
         let mut forces = ForceAccumulator3::default();
         forces.push(ForceContribution3 {
@@ -725,6 +886,7 @@ mod flow {
         }
     }
 
+    /// Count accepted segments and recorded attempts after completion. No scalar widths are measured.
     pub fn shape(result: &Checked<PointMassEvolution3>) -> Option<perf_atlas::Shape> {
         let evolution = result.as_ref().ok()?;
         Some(perf_atlas::Shape {
@@ -735,6 +897,7 @@ mod flow {
     }
 }
 
+/// Register deterministic sweeps and the chain grid, then emit the selected timing or resource report.
 fn main() {
     let mut atlas = Atlas::from_args("hyperphysics");
 
@@ -802,9 +965,9 @@ fn main() {
         "integration",
         "force accumulation",
         "contribution count",
-        "Exact sum of n force contributions; irrational contributions are distinct square roots, so the sum grows as an expression.",
+        "Exact sum of n force contributions; the square-root series uses the consecutive radicands 2 through n+1, including perfect squares.",
     );
-    for kind in ["integer", "binary64", "rational", "irrational (√p)"] {
+    for kind in ["integer", "binary64", "rational", "square roots (√(i+2))"] {
         atlas.sweep(
             kind,
             &powers_of_two(0, 12),
@@ -812,7 +975,7 @@ fn main() {
                 let mut forces = ForceAccumulator3::default();
                 for i in 0..n as i64 {
                     let c = |rng: &mut Rng| {
-                        if kind.starts_with("irrational") {
+                        if kind.starts_with("square roots") {
                             sqrt(i + 2)
                         } else {
                             scalar(kind, rng.unit() * 100.0 - 50.0, rng)
@@ -841,7 +1004,7 @@ fn main() {
             "integration",
             "certified point-mass flow",
             "steps",
-            "Certified interval evolution of a constant-force point mass over n steps (Hyperdynamics Picard proposals); the request must complete.",
+            "Certified interval evolution of a constant-force point mass over n maximum-step lengths. Adaptive subdivision can use extra accepted steps or fail to complete.",
         );
         for (kind, step, width) in [
             ("point, step 2^-2", -2, None),
@@ -883,7 +1046,7 @@ fn main() {
     atlas.operation(
         "contact",
         "AABB contact near touching",
-        "gap (2^-k)",
+        "gap exponent k (gap = 2^-k)",
         "Classify two unit boxes separated by 2^-k, in an integer frame or offset by an irrational constant, which the strict predicate must resolve.",
     );
     for kind in ["integer frame", "√2 frame", "π frame"] {
@@ -891,11 +1054,7 @@ fn main() {
             kind,
             &gaps,
             |k, _| box_pair(kind, pow2_neg(k as u32)),
-            |(a, b)| {
-                AabbContactReport3::classify(a, b)
-                    .map(|r| r.classification == ContactClassification::Separated)
-                    .unwrap_or(false)
-            },
+            |(a, b)| separated_contact(a, b),
         );
     }
 
@@ -905,55 +1064,52 @@ fn main() {
         "vertex count",
         "Exact GJK between a convex polytope with n rational vertices on a sphere (support by exact comparison) and a box, in four configurations.",
     );
-    for kind in [
-        "separated",
-        "intersecting",
-        "touching (vertex on face)",
-        "near-touching (2^-40)",
+    for (kind, expected) in [
+        ("separated", GjkClassification3::Separated),
+        ("intersecting", GjkClassification3::Intersecting),
+        (
+            "touching (vertex on face)",
+            GjkClassification3::Intersecting,
+        ),
+        ("near-touching (2^-40)", GjkClassification3::Separated),
     ] {
         atlas.sweep(
             kind,
             &powers_of_two(2, 10),
             |n, rng| polytope_and_box(kind, n as usize, rng),
-            |(p, b)| Shaped::new(gjk(p, b), gjk_shape),
+            |(p, b)| Shaped::new(gjk(p, b, expected), gjk_shape),
         );
     }
 
     atlas.operation(
         "contact",
         "GJK near touching",
-        "gap (2^-k)",
-        "Exact GJK between two shapes separated by 2^-k: unit boxes in an integer or √2 frame, and a 64-vertex polytope above a box.",
+        "gap exponent k (gap = 2^-k)",
+        "Exact GJK between two shapes separated by 2^-k: unit boxes in an integer or √2 frame, and a box above a 64-vertex polytope.",
     );
-    for kind in ["boxes, integer frame", "boxes, √2 frame", "polytope vs box"] {
+    for kind in ["boxes, integer frame", "boxes, √2 frame"] {
         atlas.sweep(
             kind,
             &gaps,
-            |k, rng| {
-                let gap = pow2_neg(k as u32);
-                if kind == "polytope vs box" {
-                    let p = polytope(64, 4, &v3(Real::zero(), Real::zero(), Real::zero()), rng);
-                    let bottom = int(4) + gap;
-                    let b = AxisAlignedBox3::new(
-                        v3(int(-1), int(-1), bottom.clone()),
-                        v3(int(1), int(1), bottom + int(2)),
-                    )
-                    .expect("ordered box");
-                    (Some(p), b.clone(), b)
-                } else {
-                    let (a, b) = box_pair(kind, gap);
-                    (None, a, b)
-                }
-            },
-            |(p, a, b)| {
-                let report = match p {
-                    Some(p) => gjk(p, b),
-                    None => gjk(a, b),
-                };
-                Shaped::new(report, gjk_shape)
-            },
+            |k, _| box_pair(kind, pow2_neg(k as u32)),
+            |(a, b)| Shaped::new(gjk(a, b, GjkClassification3::Separated), gjk_shape),
         );
     }
+    atlas.sweep(
+        "polytope vs box",
+        &gaps,
+        |k, rng| {
+            let p = polytope(64, 4, &Vector3::zero(), rng);
+            let bottom = int(4) + pow2_neg(k as u32);
+            let b = AxisAlignedBox3::new(
+                v3(int(-1), int(-1), bottom.clone()),
+                v3(int(1), int(1), bottom + int(2)),
+            )
+            .expect("ordered box");
+            (p, b)
+        },
+        |(p, b)| Shaped::new(gjk(p, b, GjkClassification3::Separated), gjk_shape),
+    );
 
     // ---------------------------------------------------------------- mass
 
@@ -977,7 +1133,7 @@ fn main() {
             },
             |mesh| {
                 let report = mesh.uniform_density_mass_properties(int(7850));
-                let shown = report.as_ref().is_ok_and(mass_displayed);
+                let shown = report.as_ref().is_ok_and(|r| displayed(mass_reals(r)));
                 (shown, Shaped::new(report, mass_shape))
             },
         );
@@ -987,7 +1143,7 @@ fn main() {
         "mass",
         "mass properties (Hypermesh, cached)",
         "triangle count",
-        "Mass properties of a native Hypermesh mesh: conversion, then the exact integrals. Each input is fresh, so the 8-entry thread-local report cache, keyed by buffer identity, always misses and keeps the last 8 meshes alive.",
+        "Mass properties of a native Hypermesh mesh: convert fresh native buffers back to physics triangles and integrate. The thread-local report cache retains up to eight pairs of position and triangle buffers with their density and report.",
     );
     for kind in ["integer lattice", "rational (i/k)"] {
         atlas.sweep(
@@ -1001,7 +1157,7 @@ fn main() {
             },
             |mesh| {
                 let report = triangle_mesh_uniform_density_mass_properties(mesh, int(7850));
-                let shown = report.as_ref().is_ok_and(mass_displayed);
+                let shown = report.as_ref().is_ok_and(|r| displayed(mass_reals(r)));
                 (shown, Shaped::new(report, mass_shape))
             },
         );
@@ -1021,7 +1177,7 @@ fn main() {
                 ClosedTriangleMesh3::new(mesh_triangles(kind, subdivisions(m)))
                     .expect("nonempty mesh")
             },
-            |mesh| mesh.to_hypermesh_exact().map(|m| m.triangles.len()),
+            validated_soup,
         );
     }
 
@@ -1059,14 +1215,7 @@ fn main() {
             kind,
             &powers_of_two(0, 14),
             |n, rng| fluid(kind, n as usize, rng),
-            |fixture| {
-                let report = fixture.conservation_report();
-                let total: Checked<Real> = Ok(report.total_mass.clone());
-                let momentum_shown = vector_reals(&report.total_momentum)
-                    .iter()
-                    .all(|r| r.to_f64_lossy().is_some());
-                (momentum_shown, Shaped::new(total, real_shape))
-            },
+            conservation,
         );
     }
 
@@ -1074,22 +1223,30 @@ fn main() {
     atlas.operation(
         "fields",
         "photopolymer cure margin",
-        "distance to threshold (2^-k)",
+        "margin exponent k (absolute margin = 2^-k)",
         "Vat-photopolymer working-curve replay (C_d = D_p ln(E/E_c)) for a layer 2^-k thinner or thicker than the cure depth; the cure decision is a strict sign of the margin.",
     );
-    for kind in ["rational exposure", "e-based exposure", "below threshold"] {
+    for (kind, expected) in [
+        ("rational exposure", CureStatus::ClearsLayer),
+        ("e-based exposure", CureStatus::ClearsLayer),
+        ("below threshold", CureStatus::UnderCured),
+    ] {
         atlas.sweep(
             kind,
             &margins,
             |k, _| working_curve(kind, k as u32),
             |curve| {
-                let report = curve.replay().map_err(|e| format!("{e:?}")).and_then(|r| {
-                    match r.decision.status {
-                        CureStatus::Unknown => Err("cure decision unknown".to_string()),
-                        _ => Ok(r),
+                let result = curve.replay().map_err(|e| format!("{e:?}")).and_then(|r| {
+                    if r.decision.status == expected {
+                        Ok(r)
+                    } else {
+                        Err(format!(
+                            "expected {expected:?}, got {:?}",
+                            r.decision.status
+                        ))
                     }
                 });
-                Shaped::new(report, cure_shape)
+                Shaped::new(result, cure_shape)
             },
         );
     }
@@ -1100,7 +1257,7 @@ fn main() {
         "slab count",
         "Exact optical depth of n absorbing slabs, then the stack's transmittance exp(-sum) displayed as f64.",
     );
-    for kind in ["rational", "binary64", "irrational (√p)"] {
+    for kind in ["rational", "binary64", "square roots (√(i+2))"] {
         atlas.sweep(
             kind,
             &powers_of_two(0, 10),
@@ -1140,15 +1297,148 @@ fn main() {
             kind,
             &powers_of_two(0, 12),
             |n, _| assertions(kind, n as usize),
-            |graph| {
-                let report = graph.resolve(&MaterialPropertyKind::Density);
-                match report.status {
-                    PropertyResolutionStatus::Unknown => Err("resolution unknown".to_string()),
-                    status => Ok(format!("{status:?}")),
-                }
-            },
+            |graph| resolve_density(graph, kind),
         );
     }
 
     atlas.finish();
+}
+
+/// Independent expectations for the fixtures and the payloads observed by the atlas.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use perf_atlas::Outcome;
+
+    /// Seed 194 repeats stereographic lattice coordinates at entries 94 and 699 without deduplication.
+    #[test]
+    fn polytope_axis_counts_distinct_extreme_points() {
+        let poly = polytope(700, 4, &Vector3::zero(), &mut Rng::new(194));
+        assert_eq!(poly.vertices.len(), 700);
+        let mut unique = std::collections::BTreeSet::new();
+        for vertex in &poly.vertices {
+            assert_eq!(vertex.dot(vertex), int(16));
+            let xyz =
+                vector_reals(vertex).map(|r| r.exact_rational_normal_form().unwrap().to_string());
+            assert!(unique.insert(xyz), "duplicate vertex in the reported count");
+        }
+    }
+
+    /// The converted cube retains every oriented facet and both inertia tensors have exact expectations.
+    #[test]
+    fn mass_and_soup_keep_geometry_for_the_next_consumer() {
+        let mesh = ClosedTriangleMesh3::new(mesh_triangles("integer lattice", 2)).unwrap();
+        let output = validated_soup(&mesh);
+        assert_eq!(output.shape().unwrap().nodes, 48);
+        let soup = output.value.unwrap();
+        assert_eq!(soup.positions.len(), 144);
+        for (face, indices) in mesh.triangles().iter().zip(soup.triangles.iter()) {
+            for (v, i) in face.vertices().iter().zip(indices.indices()) {
+                assert_eq!(soup.positions[i].to_vector(), *v);
+            }
+        }
+        let report = triangle_mesh_uniform_density_mass_properties(&soup, Real::one()).unwrap();
+        assert_eq!(report.mass, int(8));
+        assert_eq!(report.center_of_mass, v3(int(1), int(1), int(1)));
+        assert_eq!(report.inertia_about_origin.xx, frac(64, 3));
+        assert_eq!(report.inertia_about_center_of_mass.xx, frac(16, 3));
+        assert_eq!(report.inertia_about_center_of_mass.xy, int(0));
+        assert!(!report.certificate.orientation_was_negative);
+        let tetrahedra =
+            ClosedTriangleMesh3::new(mesh_triangles("tetra soup (integer)", 2)).unwrap();
+        let report = tetrahedra
+            .uniform_density_mass_properties(Real::one())
+            .unwrap();
+        assert_eq!(report.certificate.triangle_count, 48);
+        assert_eq!(report.volume, int(2));
+        assert_eq!(
+            report.center_of_mass,
+            v3(frac(45, 4), frac(1, 4), frac(1, 4))
+        );
+    }
+
+    /// Keep all momentum components and every conflicting source through the result measurement.
+    #[test]
+    fn conservation_and_density_retain_evidence() {
+        let mut fixture = fluid("integer", 2, &mut Rng::new(1));
+        fixture.particles[0].mass = int(2);
+        fixture.particles[0].velocity = v3(int(3), int(-4), int(8));
+        fixture.particles[1].mass = int(5);
+        fixture.particles[1].velocity = v3(int(1), int(4), int(-1));
+        let output = conservation(&fixture);
+        let report = output.value.as_ref().unwrap();
+        assert_eq!(report.total_mass, int(7));
+        assert_eq!(report.total_momentum, v3(int(11), int(12), int(11)));
+        assert_eq!(report.particle_count, 2);
+        assert_eq!(output.shape().unwrap().bits, 5); // Four numerator bits and one denominator bit.
+        for n in [1, 3] {
+            let graph = assertions("conflicting", n);
+            let output = resolve_density(&graph, "conflicting");
+            assert_eq!(output.shape().unwrap().nodes, n as u64);
+            let result = output.value.unwrap();
+            assert_eq!(
+                result.sources,
+                graph
+                    .assertions()
+                    .iter()
+                    .map(|a| a.source.clone())
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(result.value.is_some(), n == 1);
+            assert_eq!(
+                result.status,
+                if n == 1 {
+                    PropertyResolutionStatus::ExactKnown
+                } else {
+                    PropertyResolutionStatus::Conflict
+                }
+            );
+        }
+        assert!(!resolve_density(&assertions("agreeing integers", 3), "conflicting").succeeded());
+        let resolved = resolve_density(
+            &assertions("agreeing rational forms", 3),
+            "agreeing rational forms",
+        )
+        .value
+        .unwrap();
+        assert_eq!(
+            resolved.value,
+            Some(PropertyValue::exact_scalar(frac(23551, 3)))
+        );
+    }
+
+    /// Known separated and closed-contact inputs cannot pass as each other, including far below f64 resolution.
+    #[test]
+    fn gap_workloads_require_the_expected_side() {
+        let (a, b) = box_pair("√2 frame", pow2_neg(128));
+        assert!(separated_contact(&a, &b).is_ok());
+        let report = gjk(&a, &b, GjkClassification3::Separated).unwrap();
+        assert_eq!(
+            hyperlimit::compare_reals(
+                &report.squared_distance.unwrap(),
+                &pow2_neg(256),
+                PredicatePolicy::STRICT
+            )
+            .value(),
+            Some(std::cmp::Ordering::Equal)
+        );
+        assert!(gjk(&a, &b, GjkClassification3::Intersecting).is_err());
+        let (a, b) = box_pair("integer frame", Real::zero());
+        assert!(separated_contact(&a, &b).is_err());
+        assert!(gjk(&a, &b, GjkClassification3::Intersecting).is_ok());
+        for (kind, sign, expected) in [
+            ("rational exposure", 1, CureStatus::ClearsLayer),
+            ("e-based exposure", 1, CureStatus::ClearsLayer),
+            ("below threshold", -1, CureStatus::UnderCured),
+        ] {
+            let report = working_curve(kind, 64).replay().unwrap();
+            assert_eq!(report.decision.status, expected);
+            let margin = report.decision.margin.unwrap();
+            let want = int(sign) * pow2_neg(64);
+            assert_eq!(
+                hyperlimit::compare_reals(&margin, &want, PredicatePolicy::STRICT).value(),
+                Some(std::cmp::Ordering::Equal)
+            );
+        }
+    }
 }

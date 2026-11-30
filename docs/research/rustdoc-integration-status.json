@@ -485,15 +485,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "a68c05cda198ad4ca07c178f5e90f4ad1c6930989bd79c72ca298d9048ddc234",
-      "review_base_revision": "1231dceea",
-      "reviewed_sha256": "a15290611e8f02a395ce911f9e7a135d8f9a311eb76c4ba0ee777bfb7c313d9a",
-      "generated_scope": "Reviewed optional flow feature and benchmark, trace forwarding and development-only interval dependencies. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example."
+      "review_base_revision": "821d3e8ae",
+      "reviewed_sha256": "f46df6905d6988813483d0ab5c1ef9f2930db22e11539816077c5dbdc733778d",
+      "generated_scope": "Reviewed optional flow feature and benchmark, trace forwarding and development-only interval dependencies. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The atlas dev-dependency enables the shared exact-scalar reader. Checked the all-feature example. The atlas example runs its regressions in the normal package tests with default and all features. The package file list excludes development examples."
     },
     {
       "path": "crates/hyperphysics/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "bb38a37c1967b7a5bf78271bb39994e6a4ab507c9d00a79af950e976f144be7d"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "bb38a37c1967b7a5bf78271bb39994e6a4ab507c9d00a79af950e976f144be7d",
+      "review_base_revision": "821d3e8ae",
+      "reviewed_sha256": "4baf87ffc623636dda0a59962a76c5de881e9c9904c30fafdb99ed9d9a007dd1",
+      "generated_scope": "Reviewed every registered workload, fixture, result reader and the optional certified-flow module. Inspected private HTML and inventories in both configurations and exercised all sixteen operations in the all-feature resource runner. Four example regressions cover distinct rational support vertices, retained mesh and mass results, fluid and material evidence, and exact fixture sides. See rustdoc-audit.md for measured limits."
     },
     {
       "path": "crates/hyperreal/CHANGELOG.md",
