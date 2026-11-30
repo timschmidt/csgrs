@@ -1,0 +1,237 @@
+//! Regressions for qualification and resource evidence published by the atlas.
+
+use super::*;
+use hyperlimit::{RefinementNeed, Sign};
+use perf_atlas::Outcome;
+
+/// Two decisions at the same stage can have different certainty.
+#[test]
+fn refined_decisions_keep_their_certainty() {
+    for certainty in [Certainty::Exact, Certainty::Approximate] {
+        let receipt = PredicateOutcome::decided(false, certainty, Escalation::Refined);
+        for note in [
+            receipt.staged().success_note(),
+            receipt.decided().success_note(),
+        ] {
+            assert_eq!(note, Some(format!("{certainty:?}")));
+        }
+    }
+}
+
+/// An unresolved batch retains its length, maximum stage and the first missing decision.
+#[test]
+fn failed_batch_keeps_shape_and_reason() {
+    let result = batch(vec![
+        PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Exact),
+        PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Filter),
+        PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided),
+    ]);
+    assert!(!result.succeeded());
+    let shape = result.shape().expect("shape of returned batch");
+    assert_eq!((shape.nodes, shape.depth), (3, 4));
+    let reason = result.reason().unwrap();
+    for part in ["1", "Unsupported", "Filter"] {
+        assert!(reason.contains(part), "{reason}");
+    }
+}
+
+/// A batch note separates the three certainty classes, even when all cases have values.
+#[test]
+fn completed_batches_count_each_qualification() {
+    let results = batch(vec![
+        PredicateOutcome::decided(Sign::Zero, Certainty::Approximate, Escalation::Refined),
+        PredicateOutcome::decided(Sign::Negative, Certainty::Filtered, Escalation::Filter),
+        PredicateOutcome::decided(Sign::Positive, Certainty::Exact, Escalation::Structural),
+    ]);
+    assert!(results.succeeded());
+    assert_eq!(
+        results.success_note().as_deref(),
+        Some("Exact 1, Filtered 1, Approximate 1")
+    );
+    let empty = batch(Vec::new());
+    assert!(empty.succeeded());
+    assert_eq!(empty.shape().unwrap(), perf_atlas::Shape::default());
+}
+
+/// Zero has a native reciprocal error. A nonzero ratio retains the scalar output and certainty.
+#[test]
+fn reciprocal_reports_domain_and_scalar_shape() {
+    for policy in [STRICT, APPROX] {
+        let failed = measured_reciprocal(&Real::zero(), policy);
+        assert_eq!(failed.reason().as_deref(), Some("DivideByZero"));
+        assert_eq!(failed.shape(), None);
+        let ok = measured_reciprocal(&Real::from(4), policy);
+        assert!(ok.succeeded());
+        assert!(ok.success_note().is_some());
+        let Staged::Predicate(PredicateOutcome::Decided { value, .. }) = &ok.value else {
+            panic!("missing value")
+        };
+        assert_eq!(value.exact_rational(), Rational::fraction(1, 4).ok());
+        assert_eq!(ok.shape(), reals_shape([value]));
+    }
+}
+
+/// Dependent coincident planes cannot supply a projective point; parallel distinct planes can meet at infinity.
+#[test]
+fn projective_intersection_requires_nonzero_minors() {
+    let plane = |x, y, z, d| {
+        Plane3::new(
+            Point3::new(Real::from(x), Real::from(y), Real::from(z)),
+            Real::from(d),
+        )
+    };
+    let a = plane(1i32, 0i32, 0i32, 0i32);
+    let b = plane(0, 1, 0, 0);
+    assert!(checked_projective(intersect_three_planes(&a, &b, &a)).is_err());
+    let infinity = checked_projective(intersect_three_planes(&a, &b, &plane(1, 0, 0, -1))).unwrap();
+    assert!(infinity.w.definitely_zero());
+    assert!(!infinity.z.definitely_zero());
+    let finite = checked_projective(intersect_three_planes(&a, &b, &plane(0, 0, 1, -2))).unwrap();
+    assert_eq!(
+        finite.to_affine_point().unwrap().z.exact_rational(),
+        Some(Rational::new(2))
+    );
+}
+
+/// A perfectly decided infeasible system fails a workload promising a feasible witness.
+#[test]
+fn feasibility_requires_the_planted_relation() {
+    let left = Plane3::new(Point3::new(1.into(), 0.into(), 0.into()), 0.into());
+    let right = Plane3::new(Point3::new((-1).into(), 0.into(), 0.into()), 1.into());
+    for policy in [STRICT, APPROX] {
+        let feasible = measured_feasibility(std::slice::from_ref(&right), policy);
+        assert!(feasible.succeeded());
+        let Staged::Predicate(PredicateOutcome::Decided { value, .. }) = feasible.0 else {
+            panic!("missing witness")
+        };
+        assert!(value.witness.unwrap().x >= Real::one());
+        let rejected = measured_feasibility(&[left.clone(), right.clone()], policy);
+        assert!(!rejected.succeeded());
+        assert_eq!(
+            rejected.reason().as_deref(),
+            Some("expected feasible halfspaces")
+        );
+    }
+}
+
+/// The relation alone cannot replace a missing crossing point or a corrupted parameter ratio.
+#[test]
+fn crossing_requires_complete_event() {
+    let plane = Plane3::new(Point3::new(1.into(), 0.into(), 0.into()), 0.into());
+    let a = Point3::new((-1).into(), 3.into(), 0.into());
+    let b = Point3::new(2.into(), 6.into(), 0.into());
+    let crossing = checked_crossing(intersect_segment_with_plane(&plane, &a, &b, STRICT)).unwrap();
+    assert_eq!(
+        crossing.point.as_ref().unwrap().y.exact_rational(),
+        Some(Rational::new(4))
+    );
+    let mut damaged = crossing.clone();
+    damaged.point = None;
+    assert!(
+        checked_crossing(damaged)
+            .unwrap_err()
+            .contains("MissingProperCrossingConstruction")
+    );
+    let mut damaged = crossing;
+    damaged.parameter_ratio = None;
+    assert!(checked_crossing(damaged).is_err());
+    assert!(checked_crossing(intersect_segment_with_plane(&plane, &b, &b, STRICT)).is_err());
+}
+
+/// Unit remainders and composite residuals such as 25 can defeat a prime-only search.
+#[test]
+fn small_three_square_inputs_complete() {
+    assert_eq!(two_squares(&Int::from(9)), None);
+    for n in (1..=130).filter(|n| matches!(n % 4, 1 | 2)) {
+        let target = Int::from(n);
+        let v = three_squares(&target, &mut Rng::new(10));
+        assert_eq!(dot(&v, &v), target);
+    }
+}
+
+/// Malformed lengths must never decode to a ragged simplex and an empty query.
+#[test]
+fn dimension_decoder_checks_every_row() {
+    assert!(nd_rows(vec![Real::zero(); 7], 1).is_none());
+    assert!(nd_rows(vec![Real::zero(); 9], 2).is_none());
+    assert!(nd_rows(Vec::new(), 1).is_none());
+    let (simplex, query) = nd_sphere_build((0..8).map(Real::from).collect());
+    assert_eq!(simplex.len(), 3);
+    assert!(simplex.iter().all(|row| row.len() == 2));
+    assert_eq!(query, vec![Real::from(6), Real::from(7)]);
+}
+
+/// Coordinates and lengths share exact dyadic conversion at both binary64 boundaries.
+#[test]
+fn scaled_lattice_preserves_exact_binary64_values_only() {
+    let one = Int::one();
+    assert_eq!(scaled_f64(&one, -1074), Some(f64::from_bits(1)));
+    assert_eq!(scaled_f64(&(-&one), -1074), Some(-f64::from_bits(1)));
+    assert_eq!(scaled_f64(&Int::from(2), -1075), Some(f64::from_bits(1)));
+    assert_eq!(scaled_f64(&Int::from(3), -1075), None);
+    assert_eq!(scaled_f64(&one, 1024), None);
+    assert_eq!(scaled_f64(&one, i64::MIN), None);
+    assert_eq!(scaled_f64(&Int::zero(), i64::MAX), Some(0.0));
+    assert_eq!(scaled_f64(&((&one << 53) + 1), 0), None);
+    assert_eq!(scaled_f64(&(&one << 54), -54), Some(1.0));
+}
+
+/// Flipping the denominator sign negates the rational, including after reduction.
+#[test]
+fn rational_fixture_keeps_denominator_sign() {
+    assert_eq!(
+        ratio(&Int::from(4), &Int::from(-6)),
+        Rational::fraction(-2, 3).unwrap()
+    );
+    assert_eq!(
+        ratio(&Int::from(-4), &Int::from(-6)),
+        Rational::fraction(2, 3).unwrap()
+    );
+}
+
+/// Reference and native planar determinant probes use identical binary coordinates at each level.
+#[test]
+fn paired_binary64_orientation_agrees_at_exact_degeneracy_and_nearby() {
+    let atlas = Atlas::new("hyperlimit", perf_atlas::Config::quick(), None);
+    let stream = fixture_stream(&atlas, "orient2", Kind::F64);
+    for k in [0.0, 48.0, DEG] {
+        let mut native_rng = stream(k);
+        let points = orient2_points(&mut native_rng, level(k));
+        let frame = Frame::new(Kind::F64, ORIENT2_BITS, 0, &mut native_rng);
+        let input = In2::new(Kind::F64, frame.points(&points), geo2_3);
+        let mut ref_rng = stream(k);
+        let ref_points = orient2_points(&mut ref_rng, level(k));
+        let reference = raw2(
+            &Frame::new(Kind::F64, ORIENT2_BITS, 0, &mut ref_rng),
+            &ref_points,
+        );
+        assert_eq!(points, ref_points);
+        let det = finite_reference(robust::orient2d(
+            c2(reference[0]),
+            c2(reference[1]),
+            c2(reference[2]),
+        ))
+        .unwrap();
+        let expected = if det < 0.0 {
+            Sign::Negative
+        } else if det > 0.0 {
+            Sign::Positive
+        } else {
+            Sign::Zero
+        };
+        assert_eq!(expected == Sign::Zero, k == DEG);
+        input.run(|g, _| {
+            for (point, xy) in g.p.iter().zip(reference) {
+                assert_eq!(point.x.to_f64_exact_dyadic(), Some(xy[0]));
+                assert_eq!(point.y.to_f64_exact_dyadic(), Some(xy[1]));
+            }
+            assert_eq!(
+                orient2(&g.p[0], &g.p[1], &g.p[2], STRICT).value(),
+                Some(expected)
+            );
+        });
+    }
+    for invalid in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert!(finite_reference(invalid).is_err());
+    }
+}

@@ -432,8 +432,11 @@
     {
       "path": "crates/hyperlimit/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "cdc0006da2b089f1c778b590a26562fee508878201a2bd92c6b238b13ff89fb0"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "cdc0006da2b089f1c778b590a26562fee508878201a2bd92c6b238b13ff89fb0",
+      "generated_scope": "Reconciled all current-source changes with the four preceding whole-file audit tranches. Reviewed the receipt adapters, certainty and shape reporting in every callback, failure diagnostics, frame conversions, squared-norm and dimension fixtures, projective validity and geometric witness checks. All 257 emitted authored items have attached docs. Ten derived trait methods lack individually attached text. Test-only bodies were reviewed in source. Twelve atlas tests passed with all and no default features natively, and with no default features on WASI.",
+      "review_base_revision": "8ab682346",
+      "reviewed_sha256": "39400aa645c2322411c4e4ef868f390456e46fd47e7bfb5c6991688d7d2ff24c"
     },
     {
       "path": "crates/hyperlimit/scripts/coverage.sh",
@@ -945,9 +948,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "9a939fda20ffb920db75f0b42e3312da496df1e191e0decc8300d4c0d1c18c78",
-      "review_base_revision": "662af6057",
-      "reviewed_sha256": "2e69ae8ca6a7d91dfdfaeb6a4a853f381292b114f08e5f3ea398eb3e8ddb0fb5",
-      "generated_scope": "Read the entire historical migration guide, including the modeling rename tables, receipts, interchange versions, resource failures, feature flags and archived qualification records. Verified local destinations and anchors, checked the historical rename diff, and exercised the current placement, session and receipt contracts. Historical timings and serialized baselines belong to their dated qualification records. Verified the Hypersolve atlas transition against exact fixture tests, measured outputs and the previous generator formulas."
+      "review_base_revision": "8ab682346",
+      "reviewed_sha256": "d8682beec2e2ffe6bedf4a72624e088f822c2095678dd45411545501ae6d2025",
+      "generated_scope": "Read the entire historical migration guide, including the modeling rename tables, receipts, interchange versions, resource failures, feature flags and archived qualification records. Verified local destinations and anchors, checked the historical rename diff, and exercised the current placement, session and receipt contracts. Historical timings and serialized baselines belong to their dated qualification records. Verified the Hypersolve atlas transition against exact fixture tests, measured outputs and the previous generator formulas. Checked the Hyperlimit atlas migration against paired fixtures, predicate receipts, original and repaired batch probes, projective validity and witness replay."
     },
     {
       "path": "docs/RELEASE.md",

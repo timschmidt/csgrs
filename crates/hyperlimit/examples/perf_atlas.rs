@@ -13,12 +13,11 @@
 //! harness regenerates those Input objects outside timing for each call; symbolic
 //! reconstruction remains inside timing. Neither strategy proves all kernel/shared
 //! caches are cold. Selecting a policy and obtaining a value do not establish
-//! a certified receipt or an
-//! independently correct geometric answer.
+//! an independently correct geometric answer.
 //!
 //! Atlas success flags depend on each callback's return contract. For example,
-//! Option records presence and bool records truth, while numeric reference returns
-//! use the atlas's always-success implementation. Failure marks are not a uniform
+//! Option records presence and bool records truth, while the numeric reference
+//! requires a finite determinant. Failure marks are not a uniform
 //! typed account of kernel refusal, and timings alone do not validate results.
 //!
 //! Run through `scripts/perf-atlas/run.sh`, or directly with
@@ -27,7 +26,7 @@
 //! no total generation/work/memory bound is enforced by the helpers below.
 //!
 //! Resource runs (`--resources`) report the escalation stage that decided
-//! each predicate as the shape's `depth` (0 structural, 1 filter, 2 exact,
+//! staged predicates as the shape's `depth` (0 structural, 1 filter, 2 exact,
 //! 3 refined, 4 undecided); batches report their size as `nodes`.
 //! Constructions and `reciprocal_real` report the stored expression size of
 //! their exact coordinates (`Real::representation_size`).
@@ -35,7 +34,7 @@ use std::cell::OnceCell;
 use std::sync::OnceLock;
 
 use hyperlimit::{
-    Escalation, PredicateOutcome, RefinementNeed, SegmentPlaneRelation,
+    Certainty, Escalation, PredicateOutcome, SegmentPlaneRelation,
     classify_homogeneous_point_plane, classify_point_segment3, classify_triangle3_degeneracy,
     compare_point3_lexicographic, insphere3_batch,
 };
@@ -63,120 +62,288 @@ use hyperlimit::{insphere3_batch_parallel, orient2_batch_parallel};
 use hyperreal::Rational;
 use num::bigint::{BigInt, BigUint};
 use num::{Integer, One, Signed, ToPrimitive, Zero};
-use perf_atlas::{Atlas, Rng, Shaped, powers_of_two};
+use perf_atlas::{Atlas, Outcome, Rng, Shaped, powers_of_two};
 
 /// Heap accounting for `--resources` runs; only this atlas binary installs it.
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
-/// Why a timed call did not produce its intended result.
-#[derive(Debug)]
-#[allow(
-    dead_code,
-    reason = "fields are read through Debug as the point's failure reason"
-)]
-enum Unsettled {
-    /// The predicate returned `PredicateOutcome::Unknown`.
-    Unknown {
-        needed: RefinementNeed,
-        stage: Escalation,
-    },
-    /// A call without a `PredicateOutcome` missed its expected answer.
-    Missed(&'static str),
+/// Measured value together with the evidence available at the producing API.
+enum Staged<T> {
+    /// The native decision, including its certainty or unresolved need.
+    Predicate(
+        /// Outcome of the measured predicate.
+        PredicateOutcome<T>,
+    ),
+    /// A completed check whose source API has no predicate receipt.
+    Plain(
+        /// Value returned by the unstaged operation.
+        T,
+    ),
+    /// Failure of a fixture expectation or a filter that supplied no decision.
+    Missed(
+        /// Explanation displayed for this point.
+        &'static str,
+    ),
+    /// Scalar construction failed before it could return a predicate outcome.
+    ScalarError(
+        /// Native scalar failure, such as division by zero.
+        hyperreal::Problem,
+    ),
 }
 
-/// A predicate result with the escalation stage that decided it.
-type Staged<T> = Shaped<Result<(T, Option<Escalation>), Unsettled>>;
+/// Recreate the same fixture stream at a given magnitude across comparable
+/// implementations, independently of display labels and earlier skipped points.
+fn fixture_stream(atlas: &Atlas, family: &str, kind: Kind) -> impl Fn(f64) -> Rng + use<> {
+    let base = atlas.rng(family, kind.label()).next_u64();
+    move |magnitude| Rng::new(base ^ magnitude.to_bits().rotate_left(17))
+}
 
-/// Escalation stage as a depth: 0 structural, 1 filter, 2 exact, 3 refined,
-/// 4 undecided.
-fn stage_shape(stage: Option<Escalation>) -> Option<perf_atlas::Shape> {
-    let depth = match stage? {
+/// The numeric reference can supply a sign only when its determinant is finite.
+fn finite_reference(value: f64) -> Result<f64, &'static str> {
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err("nonfinite reference determinant")
+    }
+}
+
+/// Map a predicate stage to the published resource-depth convention.
+fn stage_depth(stage: Escalation) -> u64 {
+    match stage {
         Escalation::Structural => 0,
         Escalation::Filter => 1,
         Escalation::Exact => 2,
         Escalation::Refined => 3,
         Escalation::Undecided => 4,
-    };
-    Some(perf_atlas::Shape {
-        nodes: 1,
-        depth,
-        bits: 0,
-    })
-}
-
-trait Stage<T> {
-    /// The outcome with its deciding stage, for the resource atlas.
-    fn staged(self) -> Staged<T>;
-    /// As `staged`, dropping the value for uniform signatures.
-    fn decided(self) -> Staged<()>;
-}
-impl<T> Stage<T> for PredicateOutcome<T> {
-    fn staged(self) -> Staged<T> {
-        let result = match self {
-            PredicateOutcome::Decided { value, stage, .. } => Ok((value, Some(stage))),
-            PredicateOutcome::Unknown { needed, stage } => {
-                Err(Unsettled::Unknown { needed, stage })
-            }
-        };
-        Shaped::new(result, |r| match r {
-            Ok((_, stage)) => stage_shape(*stage),
-            Err(Unsettled::Unknown { stage, .. }) => stage_shape(Some(*stage)),
-            Err(Unsettled::Missed(_)) => None,
-        })
-    }
-    fn decided(self) -> Staged<()> {
-        let result = match self {
-            PredicateOutcome::Decided { stage, .. } => Ok(((), Some(stage))),
-            PredicateOutcome::Unknown { needed, stage } => {
-                Err(Unsettled::Unknown { needed, stage })
-            }
-        };
-        Shaped::new(result, |r| match r {
-            Ok((_, stage)) => stage_shape(*stage),
-            Err(Unsettled::Unknown { stage, .. }) => stage_shape(Some(*stage)),
-            Err(Unsettled::Missed(_)) => None,
-        })
     }
 }
 
-/// A plain check without a stage: `expected` names the answer it missed.
-fn plain(ok: bool, expected: &'static str) -> Staged<()> {
-    let result = if ok {
-        Ok(((), None))
-    } else {
-        Err(Unsettled::Missed(expected))
-    };
-    Shaped::new(result, |_| None)
+/// Read the stage that decided a value or stopped a proof.
+fn outcome_stage<T>(outcome: &PredicateOutcome<T>) -> Escalation {
+    match outcome {
+        PredicateOutcome::Decided { stage, .. } | PredicateOutcome::Unknown { stage, .. } => *stage,
+    }
 }
 
-/// A batch of outcomes: `nodes` is the batch size, `depth` the latest stage.
-/// Success is checked inside the timed call, as a caller would.
-fn batch(
-    out: Vec<PredicateOutcome<hyperlimit::Sign>>,
-) -> Shaped<Result<Vec<PredicateOutcome<hyperlimit::Sign>>, Unsettled>> {
-    let result = if out.iter().all(|o| o.value().is_some()) {
-        Ok(out)
-    } else {
-        Err(Unsettled::Missed("every case decided"))
-    };
-    Shaped::new(result, |r| {
-        let out = r.as_ref().ok()?;
-        let depth = out
-            .iter()
-            .filter_map(|o| match *o {
-                PredicateOutcome::Decided { stage, .. }
-                | PredicateOutcome::Unknown { stage, .. } => stage_shape(Some(stage)),
-            })
-            .map(|shape| shape.depth)
-            .max()
-            .unwrap_or(0);
+impl<T> Outcome for Staged<T> {
+    /// Accept a decided value (including false) or an explicitly successful unstaged check.
+    fn succeeded(&self) -> bool {
+        matches!(
+            self,
+            Self::Predicate(PredicateOutcome::Decided { .. }) | Self::Plain(_)
+        )
+    }
+
+    /// Keep approximate, filtered and exact results distinguishable in the point diagnostics.
+    fn success_note(&self) -> Option<String> {
+        match self {
+            Self::Predicate(PredicateOutcome::Decided { certainty, .. }) => {
+                Some(format!("{certainty:?}"))
+            }
+            _ => None,
+        }
+    }
+
+    /// Preserve a native scalar error, unresolved predicate need and stage, or fixture failure.
+    fn reason(&self) -> Option<String> {
+        match self {
+            Self::Predicate(PredicateOutcome::Unknown { needed, stage }) => {
+                Some(format!("{needed:?} at {stage:?}"))
+            }
+            Self::Missed(reason) => Some((*reason).to_owned()),
+            Self::ScalarError(error) => Some(format!("{error:?}")),
+            _ => None,
+        }
+    }
+
+    /// Count one predicate and its stopping stage. Unstaged calls supply no predicate depth.
+    fn shape(&self) -> Option<perf_atlas::Shape> {
+        let Self::Predicate(outcome) = self else {
+            return None;
+        };
         Some(perf_atlas::Shape {
-            nodes: out.len() as u64,
-            depth,
+            nodes: 1,
+            depth: stage_depth(outcome_stage(outcome)),
             bits: 0,
         })
+    }
+}
+
+/// Adapt native predicate outcomes to the atlas without rerunning the decision.
+trait Stage<T> {
+    /// Keep the decision value and its qualification.
+    fn staged(self) -> Staged<T>;
+    /// Discard the payload when differently typed callbacks share a series signature.
+    fn decided(self) -> Staged<()>;
+}
+
+impl<T> Stage<T> for PredicateOutcome<T> {
+    /// Move the full native record into the measurement result.
+    fn staged(self) -> Staged<T> {
+        Staged::Predicate(self)
+    }
+
+    /// Erase only the value. Certainty, escalation and unresolved need remain observable.
+    fn decided(self) -> Staged<()> {
+        Staged::Predicate(match self {
+            Self::Decided {
+                certainty, stage, ..
+            } => PredicateOutcome::decided((), certainty, stage),
+            Self::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
+        })
+    }
+}
+
+/// Retained batch and the first index that failed the timed completeness check.
+struct Batch {
+    /// Results in source order, including unknown cases.
+    outcomes: Vec<PredicateOutcome<hyperlimit::Sign>>,
+    /// First undecided case, or None when every case produced a value.
+    first_unknown: Option<usize>,
+}
+
+impl Outcome for Batch {
+    /// Empty batches and batches of decisions complete successfully.
+    fn succeeded(&self) -> bool {
+        self.first_unknown.is_none()
+    }
+
+    /// Count each native qualification in a completed batch.
+    fn success_note(&self) -> Option<String> {
+        if !self.succeeded() {
+            return None;
+        }
+        let (mut exact, mut filtered, mut approximate) = (0usize, 0usize, 0usize);
+        for outcome in &self.outcomes {
+            if let PredicateOutcome::Decided { certainty, .. } = outcome {
+                match certainty {
+                    Certainty::Exact => exact += 1,
+                    Certainty::Filtered => filtered += 1,
+                    Certainty::Approximate => approximate += 1,
+                }
+            }
+        }
+        Some(format!(
+            "Exact {exact}, Filtered {filtered}, Approximate {approximate}"
+        ))
+    }
+
+    /// Identify the first undecided source case and preserve the native refusal.
+    fn reason(&self) -> Option<String> {
+        let index = self.first_unknown?;
+        let PredicateOutcome::Unknown { needed, stage } = self.outcomes[index] else {
+            return None;
+        };
+        Some(format!("case {index}: {needed:?} at {stage:?}"))
+    }
+
+    /// Count every returned case and the largest stopping depth, including failed batches.
+    fn shape(&self) -> Option<perf_atlas::Shape> {
+        Some(perf_atlas::Shape {
+            nodes: self.outcomes.len() as u64,
+            depth: self
+                .outcomes
+                .iter()
+                .map(|o| stage_depth(outcome_stage(o)))
+                .max()
+                .unwrap_or(0),
+            bits: 0,
+        })
+    }
+}
+
+/// Check completion during the measured call and retain the results for the shared harness.
+fn batch(outcomes: Vec<PredicateOutcome<hyperlimit::Sign>>) -> Batch {
+    let first_unknown = outcomes
+        .iter()
+        .position(|o| matches!(o, PredicateOutcome::Unknown { .. }));
+    Batch {
+        outcomes,
+        first_unknown,
+    }
+}
+
+/// Preserve both refusal layers while measuring the successful reciprocal's stored scalar size.
+fn measured_reciprocal(x: &Real, policy: PredicatePolicy) -> Shaped<Staged<Real>> {
+    let result = match reciprocal_real(x, policy) {
+        Ok(outcome) => outcome.staged(),
+        Err(error) => Staged::ScalarError(error),
+    };
+    Shaped::new(result, |result| match result {
+        Staged::Predicate(PredicateOutcome::Decided { value, .. }) => reals_shape([value]),
+        _ => None,
     })
+}
+
+/// Require at least one certified nonzero projective coordinate. A zero weight is
+/// valid at infinity. An undecided coordinate matters only if none proves nonzero.
+fn checked_projective(
+    point: hyperlimit::HomogeneousPoint3,
+) -> Result<hyperlimit::HomogeneousPoint3, &'static str> {
+    let mut unresolved = false;
+    let nonzero = [&point.w, &point.x, &point.y, &point.z]
+        .into_iter()
+        .any(|coordinate| match classify_real_sign(coordinate, STRICT) {
+            PredicateOutcome::Decided {
+                value: hyperlimit::Sign::Zero,
+                ..
+            } => false,
+            PredicateOutcome::Decided { .. } => true,
+            PredicateOutcome::Unknown { .. } => {
+                unresolved = true;
+                false
+            }
+        });
+    if nonzero {
+        return Ok(point);
+    }
+    Err(if unresolved {
+        "projective nonzero predicate undecided"
+    } else {
+        "all-zero homogeneous coordinates"
+    })
+}
+
+/// Check the planted feasible relation and replay the returned witness against
+/// every input halfspace using the strict policy. Keep both decision receipts.
+fn measured_feasibility(
+    planes: &[Plane3],
+    policy: PredicatePolicy,
+) -> (Staged<hyperlimit::HalfspaceFeasibilityReport>, Staged<()>) {
+    let outcome = classify_halfspace_feasibility3(planes, policy);
+    let check = match &outcome {
+        PredicateOutcome::Unknown { .. } => Staged::Plain(()),
+        PredicateOutcome::Decided { value, .. }
+            if value.status == hyperlimit::HalfspaceFeasibility::Feasible =>
+        {
+            match value.validate_against_planes(planes, STRICT) {
+                PredicateOutcome::Decided { value: false, .. } => {
+                    Staged::Missed("feasible witness failed strict membership replay")
+                }
+                replay => replay.decided(),
+            }
+        }
+        _ => Staged::Missed("expected feasible halfspaces"),
+    };
+    (outcome.staged(), check)
+}
+
+/// Require the planted proper crossing and validate the retained parameter and ratio under STRICT.
+fn checked_crossing(
+    crossing: hyperlimit::SegmentPlaneIntersection,
+) -> Result<hyperlimit::SegmentPlaneIntersection, String> {
+    if crossing.relation == SegmentPlaneRelation::ProperCrossing {
+        crossing
+            .validate(STRICT)
+            .map(|()| crossing)
+            .map_err(|e| format!("{e:?}"))
+    } else {
+        Err(format!(
+            "{:?}, construction failure {:?}",
+            crossing.relation, crossing.construction_failure
+        ))
+    }
 }
 
 /// Largest stored expression over exact values, as the hyperreal atlas reads it.
@@ -281,7 +448,7 @@ fn small_primes() -> &'static [u32] {
 /// supplies no arbitrary-size primality proof or certified bound for those bases.
 /// A true result is candidate evidence for fixture search, not a general primality
 /// certificate. Modular exponentiation has no independent work limit.
-fn is_prime(n: &Int) -> bool {
+fn is_probable_prime(n: &Int) -> bool {
     if *n < Int::from(2) {
         return false;
     }
@@ -313,18 +480,23 @@ fn is_prime(n: &Int) -> bool {
     true
 }
 
-/// Find x,y with x²+y²=p using a square root of -1 and Euclidean reduction.
-///
-/// The intended input is a positive prime p≡1 mod 4. Searches bases without a
-/// limit, selects the smaller modular root, then performs a Cornacchia-style
-/// reduction and integer square root. It asserts the final sum-of-squares identity.
-/// Preconditions are not validated here; invalid/composite candidates can hang or
-/// panic. Callers use probable-prime screening, so that assertion remains necessary.
-fn two_squares(p: &Int) -> (Int, Int) {
+/// Seek a Cornacchia decomposition for a screened candidate congruent to one
+/// modulo four. A composite can pass the screen. Stop at the end of the residue
+/// classes and return a pair only if its squared norm is exactly p.
+fn two_squares(p: &Int) -> Option<(Int, Int)> {
+    if p.is_one() {
+        return Some((Int::one(), Int::zero()));
+    }
+    if !p.is_positive() || p % 4u32 != Int::one() {
+        return None;
+    }
     let e = (p - 1) >> 2u32;
     let minus_one = p - 1;
     let mut c = Int::from(2);
     let mut r = loop {
+        if &c >= p {
+            return None;
+        }
         let r = c.modpow(&e, p);
         if &r * &r % p == minus_one {
             break r;
@@ -341,32 +513,45 @@ fn two_squares(p: &Int) -> (Int, Int) {
         b = t;
     }
     let y = (p - &b * &b).sqrt();
-    assert_eq!(&b * &b + &y * &y, *p, "two-squares decomposition");
-    (b, y)
+    (&b * &b + &y * &y == *p).then_some((b, y))
 }
 
-/// Search for x²+y²+z²=n by reducing a random square to a prime-candidate remainder.
-///
-/// For positive n≡1 or 2 mod 4, samples x below floor(sqrt(n)), adjusts its parity,
-/// and seeks a positive remainder congruent to one mod four that passes is_prime.
-/// The two_squares assertion checks the accepted remainder. No attempt/time budget
-/// or universal termination guarantee is enforced: even small admissible residues
-/// such as n=1 or n=2 cannot succeed through this search. Zero/negative or other
-/// invalid inputs can panic or loop; production fixtures use large positive n.
+/// Search for a three-square representation of positive n congruent to one or
+/// two modulo four. Try random prime remainders first, with one handled directly.
+/// If that shortcut finds no witness, enumerate x and scan y upwards and z
+/// downwards for the residual. The three-square theorem guarantees a witness in
+/// this domain. Enumeration is finite but can be impractical for large integers.
 fn three_squares(n: &Int, rng: &mut Rng) -> [Int; 3] {
+    assert!(n.is_positive() && matches!((n % 4u32).to_u32(), Some(1 | 2)));
     let root = n.sqrt();
     let want_even_x = n.is_odd();
-    loop {
+    for _ in 0..256 {
         let mut x = big(rng, root.bits() as u32) % &root;
         if x.is_even() != want_even_x {
             x += 1;
         }
         let m = n - &x * &x;
-        if m.is_positive() && (&m % 4u32) == Int::one() && is_prime(&m) {
-            let (y, z) = two_squares(&m);
+        if (m.is_one() || (m.is_positive() && &m % 4u32 == Int::one() && is_probable_prime(&m)))
+            && let Some((y, z)) = two_squares(&m)
+        {
             return [x, y, z];
         }
     }
+    let mut x = Int::zero();
+    while x <= root {
+        let remainder = n - &x * &x;
+        let mut y = Int::zero();
+        let mut z = remainder.sqrt();
+        while y <= z {
+            match (&y * &y + &z * &z).cmp(&remainder) {
+                std::cmp::Ordering::Equal => return [x, y, z],
+                std::cmp::Ordering::Less => y += 1,
+                std::cmp::Ordering::Greater => z -= 1,
+            }
+        }
+        x += 1;
+    }
+    unreachable!("one and two modulo four are three-square residues")
 }
 
 /// Permute integer coordinates using descending swaps, then independently choose their signs.
@@ -669,7 +854,7 @@ struct Circle {
 /// None selects a fourth on-circle point. Some(k) starts with relative_delta, then
 /// steps outward in its sign until the new squared radius passes probable-prime
 /// screening and a checked two-squares decomposition. Search changes the initial
-/// perturbation; no exact proximity bound, iteration bound, or primality certificate
+/// perturbation; no exact proximity bound, configured work ceiling, or primality certificate
 /// is returned. Successful decomposition preserves the claimed radial identity.
 fn near_cocircular2(rng: &mut Rng, k: Option<u32>) -> Circle {
     let center: [Int; 2] = rand_vec(rng, 51);
@@ -689,8 +874,9 @@ fn near_cocircular2(rng: &mut Rng, k: Option<u32>) -> Circle {
             let step = sign_of(&delta);
             loop {
                 let n = &m + &delta;
-                if (&n % 4u32) == Int::one() && is_prime(&n) {
-                    let (x, y) = two_squares(&n);
+                if (n.is_one() || ((&n % 4u32) == Int::one() && is_probable_prime(&n)))
+                    && let Some((x, y)) = two_squares(&n)
+                {
                     break add(&center, &scatter([x, y], rng));
                 }
                 delta += &step;
@@ -722,7 +908,7 @@ struct Sphere {
 /// squared quaternion norm, then translates by a 50-bit center. Rejection sampling
 /// requires the first four table sites to have nonzero tetrahedron determinant.
 /// None chooses another site on that sphere. Some(k) adjusts a signed relative
-/// perturbation to residue one/two mod four, then searches a three-squares query.
+/// perturbation to residue one/two mod four, then constructs a three-square witness for that norm.
 /// The exact radius is nine times quaternion norm; returned squared radius is its
 /// square. Searches have no attempt bound and proximity is nominal, not certified.
 fn near_cospherical3(rng: &mut Rng, k: Option<u32>) -> Sphere {
@@ -994,12 +1180,10 @@ fn dyadic(n: &Int, exponent: i64) -> Rational {
     }
 }
 
-/// Construct n/|d| exactly, panicking if d is zero.
-///
-/// The denominator sign is discarded, so negative d is not interpreted as the signed
-/// quotient n/d. All intended fixture denominator callers supply positive values.
+/// Construct n/d with its exact sign. The fixture denominator must be nonzero.
 fn ratio(n: &Int, d: &Int) -> Rational {
-    Rational::from_bigint_fraction(n.clone(), d.magnitude().clone()).expect("nonzero denominator")
+    let numerator = if d.is_negative() { -n } else { n.clone() };
+    Rational::from_bigint_fraction(numerator, d.magnitude().clone()).expect("nonzero denominator")
 }
 
 /// Wrap an arbitrary-size integer as an exact rational Real without float conversion.
@@ -1007,20 +1191,17 @@ fn int_real(n: &Int) -> Real {
     Real::new(Rational::from_bigint(n.clone()))
 }
 
-/// Scale a binary64 value by 2^e using repeated exponent chunks of magnitude 500.
-///
-/// Multiplication can overflow to infinity or underflow/round; this is not a checked
-/// exact-scaling API. The number of iterations grows with |e| and has no work cap.
-fn ldexp(mut x: f64, mut e: i64) -> f64 {
-    while e > 500 {
-        x *= 2f64.powi(500);
-        e -= 500;
+/// Convert a signed lattice integer times 2^shift only when binary64 can represent
+/// it exactly. Check the leading exponent before allocating a large power of two.
+fn scaled_f64(n: &Int, shift: i64) -> Option<f64> {
+    if n.is_zero() {
+        return Some(0.0);
     }
-    while e < -500 {
-        x *= 2f64.powi(-500);
-        e += 500;
+    let high = i128::from(n.bits()) - 1 + i128::from(shift);
+    if !(-1074..=1023).contains(&high) {
+        return None;
     }
-    x * 2f64.powi(e as i32)
+    dyadic(n, shift).dyadic_to_f64_exact()
 }
 
 /// Representation-specific lattice scale/translation recipe and dimensional conversion helpers.
@@ -1033,8 +1214,7 @@ fn ldexp(mut x: f64, mut e: i64) -> f64 {
 ///
 /// For admitted non-overflowing values these are positive similarities, but stored
 /// bit/magnitude metadata are nominal rather than validated bounds on every input.
-/// Different scalar/length methods have different binary64 checks; they do not
-/// collectively provide a general checked transform API.
+/// Binary64 coordinates and lengths both require exact finite representability.
 struct Frame {
     /// Recipe controlling coordinate construction and scale/offset conventions.
     kind: Kind,
@@ -1105,14 +1285,10 @@ impl Frame {
 
     /// Convert a widened lattice coordinate to binary64 and apply the frame's dyadic shift.
     ///
-    /// Asserts magnitude bit length≤53 and shift≥-1074 before ldexp. Does not check
-    /// upper overflow or final finiteness; coord subsequently rejects nonfinite imports.
-    /// Any widening translation inherits lattice's three-axis bound.
+    /// Coordinate conversion accepts exact subnormals and rejects rounding or
+    /// overflow during fixture setup. Widening uses the selected axis translation.
     fn f64(&self, axis: usize, n: &Int) -> f64 {
-        let n = self.lattice(axis, n);
-        assert!(n.bits() <= 53, "f64 lattice value exceeds 53 bits");
-        assert!(self.shift() >= -1074, "f64 lattice value underflows");
-        ldexp(n.to_f64().expect("53-bit value"), self.shift())
+        scaled_f64(&self.lattice(axis, n), self.shift()).expect("exact finite binary64 coordinate")
     }
 
     /// Return (sqrt(2),sqrt(3)) for Algebraic or (pi,e) for Transcendental; panic for other kinds.
@@ -1161,16 +1337,16 @@ impl Frame {
 
     /// Apply coordinate scale to a difference component, omitting all translations.
     ///
-    /// F64 asserts ≤53 magnitude bits and imports ldexp's result, but has no lower
-    /// exponent guard: underflow can become zero and nonfinite values panic on import.
+    /// F64 checks the scaled dyadic value before importing it. Rounding or overflow
+    /// fails fixture setup.
     /// Integer ignores the dyadic exponent; rational and symbolic recipes retain exact
     /// scale definitions. Trig kinds reach atoms and panic.
     fn length(&self, n: &Int) -> Term {
         let n = self.widen_factor() * n;
         match self.kind {
             Kind::F64 => {
-                assert!(n.bits() <= 53);
-                Term::Ready(Real::try_from(ldexp(n.to_f64().unwrap(), self.shift())).unwrap())
+                let value = scaled_f64(&n, self.shift()).expect("exact finite binary64 length");
+                Term::Ready(Real::try_from(value).expect("finite by construction"))
             }
             Kind::Integer => Term::Ready(int_real(&n)),
             Kind::Rational => Term::Ready(Real::new(
@@ -1220,7 +1396,7 @@ impl Frame {
     ///
     /// Widening changes offset to W·offset-normal·T. Subsequent scaling and subtraction
     /// of normal paired with the kind's translation produce the new offset. F64 uses
-    /// an exact dyadic rational without the coordinate f64 width guard. Trig kinds
+    /// an exact dyadic rational without binary64 conversion. Trig kinds
     /// panic through atoms; no normal nonzero or finite-output validation is added.
     fn offset(&self, normal: &[Int; 3], offset: &Int) -> Term {
         let off = match &self.widen {
@@ -1479,7 +1655,7 @@ type In3 = Input<Geo<Point3>>;
 // ---------------------------------------------------------------------------
 // The four determinant predicates.
 
-/// Nominal planar orientation lattice width; actual f64 coordinates still pass Frame width assertions.
+/// Nominal planar orientation lattice width; actual f64 coordinates still pass exact binary64 conversion checks.
 const ORIENT2_BITS: u32 = 48;
 /// Nominal spatial orientation lattice width before unimodular mixing and conversion checks.
 const ORIENT3_BITS: u32 = 44;
@@ -1509,9 +1685,9 @@ struct Det {
     make2: Option<Lattice<2>>,
     /// Optional spatial generator used only when make2 is absent.
     make3: Option<Lattice<3>>,
-    /// Planar callback retaining an optional decision and escalation stage, but no certainty receipt.
+    /// Planar callback retaining the stage and native certainty or unresolved reason.
     run2: fn(&Geo<Point2>, PredicatePolicy) -> Staged<hyperlimit::Sign>,
-    /// Spatial callback retaining an optional decision and escalation stage, but no certainty receipt.
+    /// Spatial callback retaining the stage and native certainty or unresolved reason.
     run3: fn(&Geo<Point3>, PredicatePolicy) -> Staged<hyperlimit::Sign>,
 }
 
@@ -1558,8 +1734,7 @@ fn no3(_: &Geo<Point3>, _: PredicatePolicy) -> Staged<hyperlimit::Sign> {
 /// Return the four determinant registry entries in orientation/circle/sphere order.
 ///
 /// Each selects exactly one dimensional generator; the other callback panics.
-/// Callbacks index the required point count and return only the outcome value,
-/// dropping certainty and Unknown reasons. kmax is 96,132,92,92 respectively;
+/// Callbacks index the required points and retain the native decision or refusal. kmax is 96,132,92,92 respectively;
 /// standard finite axes later cap it at 96. No record-consistency validation occurs.
 fn dets() -> [Det; 4] {
     [
@@ -1610,10 +1785,9 @@ impl Det {
     /// Register a dimensional sweep with lattice level k(m) and the supplied frame constructor.
     ///
     /// Prefers make2 if both generators are present; does nothing if neither exists.
-    /// Builds sites before drawing frame parameters. Atlas seeds by operation and label,
-    /// regenerates inputs outside timing by default, then times Input::run; symbolic
-    /// reconstruction happens inside that call. Option presence marks only the initial
-    /// probe's success, without a sign/receipt assertion. Builder/callback consistency
+    /// Builds sites before drawing the frame, using the family, kind and magnitude to
+    /// match direct, prepared and reference fixtures. Symbolic reconstruction occurs
+    /// inside Input::run. A decided probe records its qualification. Builder consistency
     /// and valid levels are caller obligations; no local resource limit is imposed.
     fn sweep(
         &self,
@@ -1624,13 +1798,15 @@ impl Det {
         k: impl Fn(f64) -> Option<u32>,
         frame: impl Fn(f64, &mut Rng) -> Frame,
     ) {
+        let stream = fixture_stream(atlas, self.name, kind);
         if let Some(make) = self.make2 {
             let run = self.run2;
             let build = self.build2();
             atlas.sweep(
                 label,
                 axis,
-                |m, rng| {
+                |m, _| {
+                    let rng = &mut stream(m);
                     let pts = make(rng, k(m));
                     In2::new(kind, frame(m, rng).points(&pts), build)
                 },
@@ -1642,7 +1818,8 @@ impl Det {
             atlas.sweep(
                 label,
                 axis,
-                |m, rng| {
+                |m, _| {
+                    let rng = &mut stream(m);
                     let pts = make(rng, k(m));
                     In3::new(kind, frame(m, rng).points(&pts), build)
                 },
@@ -1772,12 +1949,11 @@ impl Det {
 
     /// Register robust's adaptive binary64 determinant using this family's lattice/frame recipe.
     ///
-    /// Dispatches only the four known names, panicking otherwise. It constructs the
-    /// frame before sites, unlike the Hyperlimit sweep; the reference label also selects
-    /// a different RNG stream. Thus it does not run on the exact same sampled inputs.
-    /// Raw numeric outcomes always count as success in the shared atlas, without a
-    /// cross-library sign comparison, finiteness check, or certainty receipt.
+    /// The four registered references draw sites and frame from the same stream
+    /// and in the same order as the native binary64 sweeps. A nonfinite numeric
+    /// answer fails the probe. The reference API supplies no predicate receipt.
     fn reference(&self, atlas: &mut Atlas, axis: &[f64]) {
+        let stream = fixture_stream(atlas, self.name, Kind::F64);
         let base = self.base;
         let frame = move |rng: &mut Rng| Frame::new(Kind::F64, base, 0, rng);
         let label = "robust f64 (reference)";
@@ -1785,26 +1961,50 @@ impl Det {
             "orient2" => atlas.sweep(
                 label,
                 axis,
-                |m, rng| raw2(&frame(rng), &orient2_points(rng, level(m))),
-                |p| robust::orient2d(c2(p[0]), c2(p[1]), c2(p[2])),
+                |m, _| {
+                    let rng = &mut stream(m);
+                    let pts = orient2_points(rng, level(m));
+                    raw2(&frame(rng), &pts)
+                },
+                |p| finite_reference(robust::orient2d(c2(p[0]), c2(p[1]), c2(p[2]))),
             ),
             "orient3" => atlas.sweep(
                 label,
                 axis,
-                |m, rng| raw3(&frame(rng), &orient3_points(rng, level(m))),
-                |p| robust::orient3d(c3(p[0]), c3(p[1]), c3(p[2]), c3(p[3])),
+                |m, _| {
+                    let rng = &mut stream(m);
+                    let pts = orient3_points(rng, level(m));
+                    raw3(&frame(rng), &pts)
+                },
+                |p| finite_reference(robust::orient3d(c3(p[0]), c3(p[1]), c3(p[2]), c3(p[3]))),
             ),
             "incircle2" => atlas.sweep(
                 label,
                 axis,
-                |m, rng| raw2(&frame(rng), &incircle_points(rng, level(m))),
-                |p| robust::incircle(c2(p[0]), c2(p[1]), c2(p[2]), c2(p[3])),
+                |m, _| {
+                    let rng = &mut stream(m);
+                    let pts = incircle_points(rng, level(m));
+                    raw2(&frame(rng), &pts)
+                },
+                |p| finite_reference(robust::incircle(c2(p[0]), c2(p[1]), c2(p[2]), c2(p[3]))),
             ),
             "insphere3" => atlas.sweep(
                 label,
                 axis,
-                |m, rng| raw3(&frame(rng), &insphere_points(rng, level(m))),
-                |p| robust::insphere(c3(p[0]), c3(p[1]), c3(p[2]), c3(p[3]), c3(p[4])),
+                |m, _| {
+                    let rng = &mut stream(m);
+                    let pts = insphere_points(rng, level(m));
+                    raw3(&frame(rng), &pts)
+                },
+                |p| {
+                    finite_reference(robust::insphere(
+                        c3(p[0]),
+                        c3(p[1]),
+                        c3(p[2]),
+                        c3(p[3]),
+                        c3(p[4]),
+                    ))
+                },
             ),
             _ => unreachable!(),
         }
@@ -1813,22 +2013,23 @@ impl Det {
     /// Register approximate and strict trigonometric circle/sphere sweeps; ignore other names.
     ///
     /// Source sites use rational-angle sine/cosine identities. Both series rebuild terms
-    /// within the timed callback, but their labels yield different sampled inputs.
-    /// Only value presence is recorded; the method does not assert which policy decides
-    /// an identity, whether a decision is approximate, or agreement between series.
+    /// within the timed callback from the same source parameters for both policies.
+    /// Each decided value reports its certainty. The policy alone cannot predict the
+    /// result or its qualification.
     fn trig(&self, atlas: &mut Atlas, axis: &[f64]) {
+        let stream = fixture_stream(atlas, self.name, Kind::Trig);
         for kind in [Kind::Trig, Kind::TrigStrict] {
             match self.name {
                 "incircle2" => atlas.sweep(
                     kind.label(),
                     axis,
-                    |m, rng| In2::new(kind, trig_circle(rng, level(m)), geo2_4),
+                    |m, _| In2::new(kind, trig_circle(&mut stream(m), level(m)), geo2_4),
                     |input| input.run(self.run2),
                 ),
                 "insphere3" => atlas.sweep(
                     kind.label(),
                     axis,
-                    |m, rng| In3::new(kind, trig_sphere(rng, level(m)), geo3_5),
+                    |m, _| In3::new(kind, trig_sphere(&mut stream(m), level(m)), geo3_5),
                     |input| input.run(self.run3),
                 ),
                 _ => {}
@@ -1841,15 +2042,15 @@ impl Det {
     /// Prepared builders derive line orientation, plane evidence, or lifted-circle/sphere
     /// evidence outside the measured callback. Orientation preparation is consumed by
     /// line/plane sidedness APIs, so its output type differs from the direct Sign result.
-    /// Both sides retain value presence only and never assert corresponding results.
+    /// Both sides report the original qualification.
     ///
-    /// Direct and prepared labels select different RNG streams; they are not paired
-    /// queries on identical source geometry. Under the default harness, each timed call
+    /// Direct and prepared operations share the source stream. Each timed call
     /// receives regenerated ready geometry/evidence rather than repeatedly reusing one
     /// object. Unknown names panic in prepared dispatch; malformed registry data or
     /// fixture generation can also panic or run without a per-call timeout.
     fn prepared(&self, atlas: &mut Atlas, axis: &[f64]) {
         for kind in [Kind::F64, Kind::Rational] {
+            let stream = fixture_stream(atlas, self.name, kind);
             let base = self.base;
             let frame = move |rng: &mut Rng| Frame::new(kind, base, 0, rng);
             self.sweep(
@@ -1865,7 +2066,8 @@ impl Det {
                 "orient2" => atlas.sweep(
                     &label,
                     axis,
-                    |m, rng| {
+                    |m, _| {
+                        let rng = &mut stream(m);
                         let pts = orient2_points(rng, level(m));
                         Input::new(kind, frame(rng).points(&pts), |v| {
                             let g = geo::<Point2>(v, 3, 0);
@@ -1883,7 +2085,8 @@ impl Det {
                 "orient3" => atlas.sweep(
                     &label,
                     axis,
-                    |m, rng| {
+                    |m, _| {
+                        let rng = &mut stream(m);
                         let pts = orient3_points(rng, level(m));
                         Input::new(kind, frame(rng).points(&pts), |v| {
                             let g = geo::<Point3>(v, 4, 0);
@@ -1900,7 +2103,8 @@ impl Det {
                 "incircle2" => atlas.sweep(
                     &label,
                     axis,
-                    |m, rng| {
+                    |m, _| {
+                        let rng = &mut stream(m);
                         let pts = incircle_points(rng, level(m));
                         Input::new(kind, frame(rng).points(&pts), |v| {
                             let g = geo::<Point2>(v, 4, 0);
@@ -1918,7 +2122,8 @@ impl Det {
                 "insphere3" => atlas.sweep(
                     &label,
                     axis,
-                    |m, rng| {
+                    |m, _| {
+                        let rng = &mut stream(m);
                         let pts = insphere_points(rng, level(m));
                         Input::new(kind, frame(rng).points(&pts), |v| {
                             let g = geo::<Point3>(v, 5, 0);
@@ -2005,16 +2210,12 @@ fn c3(p: [f64; 3]) -> robust::Coord3D<f64> {
 /// Exponent sweeps request -1000..=960 in steps of 40; grids request -1000..=1000
 /// in steps of 125. Bit sweeps use thirteen sizes from 64 through 4096, integer
 /// grids use powers 64..4096, and transcendental grids stop at 512. Prepared/direct
-/// series use separate label-derived RNG streams and do not compare identical inputs
-/// or assert equivalent outputs. Integer framing ignores magnitude scaling, so the
+/// series use identical source fixtures. Each operation reports its own result. Integer framing ignores magnitude scaling, so the
 /// shared near-one prose does not apply to its raw lattice coordinates.
 ///
-/// The emitted description strings retain qualitative timing/refusal claims such as
-/// a cliff near k≈50 and STRICT refusing trig degeneracy. This registration does
-/// not measure/assert those claims or certify the receipts behind decided values.
-/// Atlas may stop or skip later samples; None/error statuses do not preserve all
-/// kernel reasons, and success flags inspect only the initial probe. No complete
-/// geometric qualification or uniform practical bound follows from registration.
+/// A point records the measured decision, qualification and stopping stage.
+/// Atlas ceilings can skip later points. Timing depends on the selected inputs
+/// and cannot establish a universal cost or decision threshold.
 fn determinant_predicates(atlas: &mut Atlas) {
     let exponents: Vec<f64> = (-1000..=960).step_by(40).map(f64::from).collect();
     let grid_exponents: Vec<f64> = (-1000..=1000).step_by(125).map(f64::from).collect();
@@ -2030,7 +2231,7 @@ fn determinant_predicates(atlas: &mut Atlas) {
         let base = det.base;
         let axis = degeneracy_axis(det.kmax);
         let trig = if matches!(det.name, "incircle2" | "insphere3") {
-            " Trig kinds place points by cos/sin, so an exactly degenerate input hides cos² + sin² = 1: STRICT refuses it (flagged), APPROXIMATE_512 settles it with an approximate certificate."
+            " Trigonometric sites use sine and cosine. Inspect the returned stage and certainty for each policy."
         } else {
             ""
         };
@@ -2039,7 +2240,7 @@ fn determinant_predicates(atlas: &mut Atlas) {
             &format!("{} by degeneracy", det.name),
             DEGENERACY,
             &format!(
-                "{} with coordinates near 1, as the configuration approaches degeneracy. Filter failure shows as a cliff near k ≈ 50; symbolic kinds rebuild their coordinates in every call (a few µs).{trig}",
+                "{} across lattice degeneracy levels and coordinate frames. Symbolic kinds rebuild coordinates inside each call.{trig}",
                 det.what
             ),
         );
@@ -2168,30 +2369,31 @@ fn determinant_predicates(atlas: &mut Atlas) {
 // ---------------------------------------------------------------------------
 // d-dimensional predicates.
 
-/// Infer the smallest positive d with d²+d≥input length and partition into d+1 rows of at most d scalars.
-///
-/// Intended inputs contain exactly d(d+1) entries. No equality or shape validation
-/// occurs: short/malformed input produces ragged or empty rows, and empty input
-/// returns two empty rows. Dimension search and allocations have no separate bound.
-fn nd_build(v: Vec<Real>) -> Vec<Vec<Real>> {
-    // (d + 1) points of dimension d: d^2 + d terms.
-    let d = (1..).find(|d| d * d + d >= v.len()).unwrap();
+/// Decode d+extra rows of exactly d scalars. For extra=1 or 2, the
+/// integer square root of the valid length is d. Reject truncated layouts.
+fn nd_rows(v: Vec<Real>, extra: usize) -> Option<Vec<Vec<Real>>> {
+    let d = v.len().isqrt();
+    if d == 0 || !v.len().is_multiple_of(d) || v.len() / d != d + extra {
+        return None;
+    }
     let mut it = v.into_iter();
-    (0..=d).map(|_| it.by_ref().take(d).collect()).collect()
+    Some(
+        (0..d + extra)
+            .map(|_| it.by_ref().take(d).collect())
+            .collect(),
+    )
 }
 
-/// Infer the smallest positive d with d²+2d≥input length, then decode simplex rows and a leftover query.
-///
-/// Consumes up to d values for each of d+1 rows; all leftovers form the query.
-/// The intended exact count is d(d+2), but malformed/short input yields ragged rows
-/// or a short/empty query without validation. Empty input gives two empty simplex
-/// rows and an empty query. No independent dimension/allocation budget is enforced.
+/// Bind the affine-simplex fixture to d+1 rows after checking its exact dimensions.
+fn nd_build(v: Vec<Real>) -> Vec<Vec<Real>> {
+    nd_rows(v, 1).expect("orientation fixture needs d(d+1) scalars")
+}
+
+/// Separate the last d-vector as the query after checking the entire sphere fixture.
 fn nd_sphere_build(v: Vec<Real>) -> (Vec<Vec<Real>>, Vec<Real>) {
-    // (d + 1) simplex points and a query: d^2 + 2d terms.
-    let d = (1..).find(|d| d * d + 2 * d >= v.len()).unwrap();
-    let mut it = v.into_iter();
-    let simplex = (0..=d).map(|_| it.by_ref().take(d).collect()).collect();
-    (simplex, it.collect())
+    let mut rows = nd_rows(v, 2).expect("sphere fixture needs d(d+2) scalars");
+    let query = rows.pop().expect("validated query row");
+    (rows, query)
 }
 
 /// Build d random 44-bit coordinate rows and a final row controlling affine dependence.
@@ -2242,21 +2444,20 @@ fn nd_terms(frame: &Frame, pts: &[Vec<Int>]) -> Vec<Term> {
 ///
 /// Orientation rows cover generic, exact affine dependence, and a one-unit last-axis
 /// perturbation of 44-bit bases. An extra f64 series returns affine_independent_d's
-/// `Option<bool>`; Some(false) counts as atlas success. Every callback discards certainty
-/// and Unknown reasons, and no expected sign or independence value is asserted.
+/// decision. Decided false is a completed test of independence. Each probe retains
+/// its qualification or unresolved reason. The known sign is not checked independently.
 ///
 /// Sphere fixtures use a 44-bit center and positive odd 40-bit radius with a full
 /// axis simplex. Queries lie inside at the negative half-radius rounded toward the
-/// center, exactly on the sphere, or one unit outside. The reused near-series label
-/// k≈44 describes the orientation base, not this radius-relative sphere gap, which
-/// is on the scale of 2^-40. Frame inputs are built outside the timer; symbolic
+/// center, exactly on the sphere, or one unit outside. A unit radial step has
+/// relative scale about 2^-40. Frame inputs are built outside the timer; symbolic
 /// terms are rebuilt by Input::run during timing. Atlas's sampling/stopping rules
 /// can omit later dimensions and do not enforce a timeout within a call.
 fn nd_predicates(atlas: &mut Atlas) {
     let dims: Vec<f64> = (2..=9).map(f64::from).collect();
     let series: [(&str, Kind, Option<i64>); 7] = [
         ("f64, generic", Kind::F64, None),
-        ("f64, near (δ=1, k≈44)", Kind::F64, Some(1)),
+        ("f64, one lattice step (δ=1)", Kind::F64, Some(1)),
         ("f64, degenerate", Kind::F64, Some(0)),
         ("integer, near (δ=1)", Kind::Integer, Some(1)),
         ("rational, near (δ=1)", Kind::Rational, Some(1)),
@@ -2267,7 +2468,7 @@ fn nd_predicates(atlas: &mut Atlas) {
         "d-dimensional",
         "orient_d by dimension",
         "dimension d",
-        "Sign of the (d+1)-point orientation determinant in R^d with 44-bit lattice coordinates: generic, one lattice step off a hyperplane, and exactly on it. The last series is affine_independent_d on the near inputs.",
+        "Sign of the (d+1)-point orientation determinant in R^d with 44-bit lattice coordinates: generic, an affine combination displaced by one last-axis unit, and exact affine dependence. The last series is affine_independent_d on the near inputs.",
     );
     for (label, kind, delta) in series {
         atlas.sweep(
@@ -2432,12 +2633,11 @@ fn perp(u: &[Int; 2]) -> [Int; 2] {
 /// the sentinel. Circle/line and circle/segment rows use endpoints site±perp(w),
 /// where w=site-center, and pass the original or perturbed squared radius through
 /// Shape::squared. The unperturbed segment contains the exact tangent point.
-/// These rows still generate and discard an extra perturbed circle query, inheriting
-/// its unbounded decomposition search even when the requested radius is unperturbed.
+/// Tangency recipes use only unperturbed support sites, so their setup avoids a
+/// decomposition search for an unrelated query.
 ///
-/// All callbacks take only the predicate value, discarding certainty and Unknown
-/// reasons. Some counts as atlas success without checking the relation; no exact
-/// expectation or replay assertion is made. Generation, conversion, and timing
+/// Each callback reports its native decision or refusal. Completion measures the
+/// availability of a classification without an independent relation check. Generation, conversion, and timing
 /// limitations are inherited from derived and the source lattice helpers.
 fn composite_2d(atlas: &mut Atlas) {
     let axis = degeneracy_axis(96);
@@ -2461,7 +2661,7 @@ fn composite_2d(atlas: &mut Atlas) {
         "2D composites",
         "classify_segment_intersection",
         DEGENERACY,
-        "Two segments where an endpoint of the second lies ≈2^-k (relative) from the first segment's interior; degenerate is a T-junction.",
+        "Two segments with a controlled planar orientation determinant. The degenerate endpoint is a T-junction.",
     );
     derived(
         atlas,
@@ -2481,7 +2681,7 @@ fn composite_2d(atlas: &mut Atlas) {
         "2D composites",
         "classify_point_triangle",
         DEGENERACY,
-        "Point against a triangle, ≈2^-k (relative) from the interior of one edge; degenerate is on the edge.",
+        "Point against a triangle with a controlled determinant at one edge. The degenerate point lies on that edge.",
     );
     derived(
         atlas,
@@ -2531,7 +2731,7 @@ fn composite_2d(atlas: &mut Atlas) {
             "Circle against a line (segment) at distance R from the center, with R^2 perturbed by ≈2^-k (relative); degenerate is tangency.",
         );
         let make: fn(&mut Rng, Option<u32>) -> Shape<2> = |rng, k| {
-            let c = near_cocircular2(rng, Some(0));
+            let c = near_cocircular2(rng, None);
             let w = sub(&c.points[0], &c.center);
             let a = add(&c.points[0], &perp(&w));
             let b = sub(&c.points[0], &perp(&w));
@@ -2593,8 +2793,8 @@ fn composite_2d(atlas: &mut Atlas) {
 /// sphere/sphere uses ordinary radii R/3 and R-R/3, perturbing the second by a
 /// relative_delta at k+2. R is divisible by three, so their unperturbed sum equals
 /// the center separation R. The called API classifies closed balls using ordinary
-/// radii; it does not classify surface-sphere intersections. These last two rows
-/// still generate an unused perturbed query and inherit its unbounded search.
+/// radii. These last two rows select an additional on-sphere site directly and
+/// avoid solving an unrelated perturbed three-squares problem.
 ///
 /// Point/segment distance uses endpoints a,a+2h and query a+h+h×r. Its projection
 /// is the exact segment midpoint and its squared distance is |h×r|². Parallel h,r
@@ -2607,10 +2807,10 @@ fn composite_2d(atlas: &mut Atlas) {
 ///
 /// The homogeneous row builds three planes through one lattice point and a fourth
 /// with a controlled residual. It never rejects dependent first-three normals, so
-/// their minors can be the all-zero carrier. The callback tests Boolean incidence,
-/// not the sidedness asserted by the report string, and Some(false) still counts as
-/// success. Ready-input construction occurs outside timing; symbolic construction
-/// occurs inside Input::run. No validity or unique-intersection check is performed.
+/// their minors can be the all-zero carrier. Setup checks projective validity
+/// under STRICT. The timed predicate checks incidence, including a decided false
+/// answer. Ready-input construction occurs outside timing and symbolic construction
+/// occurs inside Input::run.
 ///
 /// Box fixtures have positive extents, a signed x gap, overlapping y intervals,
 /// and identical z intervals. Their point query is the second box's minimum,
@@ -2619,10 +2819,9 @@ fn composite_2d(atlas: &mut Atlas) {
 /// corner along coordinate signs that increase the magnitude of the plane residual;
 /// its sentinel gives corner contact. Nonzero residual is not unit-normal distance.
 ///
-/// Every predicate callback discards receipts and Unknown reasons through value().
-/// The atlas checks Option presence on its initial probe without asserting any
-/// classification, validating reports, or replaying constructions. Unbounded source
-/// searches, frame width assertions, and shared timing limitations still apply.
+/// Predicate callbacks report the classification’s certainty or reason for refusal.
+/// Decision presence alone supplies no independent oracle for the resulting relation. Unbounded source
+/// searches, exact binary64 conversion checks, and shared timing limitations still apply.
 fn composite_3d(atlas: &mut Atlas) {
     let axis = degeneracy_axis(96);
     let sphere_axis = degeneracy_axis(92);
@@ -2652,7 +2851,7 @@ fn composite_3d(atlas: &mut Atlas) {
         "3D composites",
         "classify_point_triangle3",
         DEGENERACY,
-        "Point above the interior of a 3D triangle at relative distance ≈2^-k from its plane.",
+        "Point against a 3D triangle with a controlled tetrahedral determinant after shearing.",
     );
     derived(
         atlas,
@@ -2682,7 +2881,7 @@ fn composite_3d(atlas: &mut Atlas) {
         "3D composites",
         "classify_point_tetrahedron",
         DEGENERACY,
-        "Point ≈2^-k (relative) from the interior of one face of a well-shaped tetrahedron.",
+        "Point against a tetrahedron with a controlled determinant at one face.",
     );
     derived(
         atlas,
@@ -2701,7 +2900,7 @@ fn composite_3d(atlas: &mut Atlas) {
         "3D composites",
         "classify_segment_triangle3_intersection",
         DEGENERACY,
-        "Segment from a point ≈2^-k (relative) off a triangle's interior to a far point; degenerate is an endpoint on the triangle.",
+        "Segment from a determinant-controlled site to an apex. The degenerate endpoint lies on the triangle.",
     );
     derived(
         atlas,
@@ -2720,7 +2919,7 @@ fn composite_3d(atlas: &mut Atlas) {
         "3D composites",
         "classify_ray_triangle3_intersection",
         DEGENERACY,
-        "Ray whose origin lies ≈2^-k (relative) off a triangle's interior, pointing away along the normal side.",
+        "Ray from a determinant-controlled site in a direction with positive normal pairing.",
     );
     derived(
         atlas,
@@ -2746,7 +2945,7 @@ fn composite_3d(atlas: &mut Atlas) {
         "3D composites",
         "classify_triangle_triangle3",
         DEGENERACY,
-        "Two triangles where a vertex of the second lies ≈2^-k (relative) off the first's interior and the rest is on one side.",
+        "Two triangles with a controlled tetrahedral determinant at one vertex of the second triangle.",
     );
     derived(
         atlas,
@@ -2814,7 +3013,7 @@ fn composite_3d(atlas: &mut Atlas) {
         &axis,
         SPHERE_BITS,
         |rng, k| {
-            let s = near_cospherical3(rng, Some(0));
+            let s = near_cospherical3(rng, None);
             let r2 = match k {
                 None => s.radius_squared.clone(),
                 Some(k) => &s.radius_squared + relative_delta(&s.radius_squared, k, rng),
@@ -2840,7 +3039,7 @@ fn composite_3d(atlas: &mut Atlas) {
         &degeneracy_axis(44),
         SPHERE_BITS,
         |rng, k| {
-            let s = near_cospherical3(rng, Some(0));
+            let s = near_cospherical3(rng, None);
             let r1 = &s.radius / 3;
             let mut r2 = &s.radius - &r1;
             if let Some(k) = k {
@@ -2859,7 +3058,7 @@ fn composite_3d(atlas: &mut Atlas) {
         "3D composites",
         "compare_point_segment3_distance_squared",
         DEGENERACY,
-        "Squared distance from a point to a segment interior compared with a threshold that differs by ≈2^-k (relative).",
+        "Squared point-to-segment distance compared with a perturbed threshold. The threshold can be negative for a collinear draw.",
     );
     derived(
         atlas,
@@ -2982,7 +3181,7 @@ fn composite_3d(atlas: &mut Atlas) {
         "3D composites",
         "classify_homogeneous_point_plane",
         DEGENERACY,
-        "Side of an explicit plane for the homogeneous intersection point of three other planes, the plane passing ≈2^-k (relative, k ≤ 72) from it. The point is constructed outside the timer for exact kinds.",
+        "Incidence of a validated homogeneous intersection of three planes with a fourth plane at the prescribed lattice residual. The point is constructed outside the timer for exact kinds.",
     );
     for kind in KINDS {
         atlas.sweep(
@@ -3007,12 +3206,15 @@ fn composite_3d(atlas: &mut Atlas) {
                 Input::new(kind, terms, |v| {
                     let g = geo::<Point3>(v, 0, 4);
                     let point = intersect_three_planes(&g.planes[0], &g.planes[1], &g.planes[2]);
-                    (g, point)
+                    (g, checked_projective(point))
                 })
             },
             |input| {
-                input.run(|(g, point), pol| {
-                    classify_homogeneous_point_plane(point, &g.planes[3], pol).staged()
+                input.run(|(g, point), pol| match point {
+                    Ok(point) => {
+                        classify_homogeneous_point_plane(point, &g.planes[3], pol).staged()
+                    }
+                    Err(reason) => Staged::Missed(reason),
                 })
             },
         );
@@ -3054,7 +3256,7 @@ fn composite_3d(atlas: &mut Atlas) {
         "boxes",
         "classify_point_aabb3",
         DEGENERACY,
-        "Point ≈2^-k of the box extent (k ≤ 44) from a box face; degenerate is on the face.",
+        "Second box minimum against the first box. The query shares its minimum z. An overlap along x can yield boundary membership.",
     );
     derived(
         atlas,
@@ -3315,21 +3517,20 @@ impl Pair {
 /// Five pair-based operations use all SCALARS, levels 0..52 for F64 or 0..96 for
 /// other kinds in steps of four, followed by the equality sentinel. Pair::values
 /// builds the Reals inside each timed callback. The first four callbacks return
-/// whether a decision exists; the interval-sign filter returns its optional sign.
-/// Neither checks the expected order/sign/location or retains the certainty receipt.
+/// whether a decision exists, with its certainty. The interval-sign filter
+/// distinguishes a declined filter from a returned sign or native unknown.
 /// At exact equality the ball `[b-a,b+a]` and interval `[b-a,b]` touch zero and have
 /// no uniform sign; a declined filter is recorded as a failed atlas probe.
 ///
 /// The certified_interval_sign name and report string do not promise a certified
-/// receipt: that API can consume approximation under its policy, and this callback
-/// discards the qualification. Source x/y relative gaps are transformed nonlinearly
+/// receipt. The atlas exposes the certainty returned under the selected policy. Source x/y relative gaps are transformed nonlinearly
 /// by square root or logarithm rather than imposing the report's exact output ratio.
 ///
 /// Reciprocal series use rational, square-root, and ln(1+x) operands with numerator
 /// and denominator bit widths 8,16,...,8192. The positive rational ratio lies strictly
 /// between 1/2 and 2, but reduction can shrink its parts. Scalar construction is timed;
-/// APPROX is used for every reciprocal, with errors and Unknown both mapped to None
-/// and successful receipts dropped. No inverse identity or source replay is checked.
+/// APPROX is used for every reciprocal. Scalar domain errors, unresolved sign
+/// decisions and successful certainty receipts reach the report. No inverse identity or source replay is checked.
 fn scalar_predicates(atlas: &mut Atlas) {
     let axis = degeneracy_axis(96);
     let f64_axis = degeneracy_axis(52);
@@ -3338,7 +3539,7 @@ fn scalar_predicates(atlas: &mut Atlas) {
     let ops: [(&str, &str, Run); 4] = [
         (
             "compare_reals",
-            "Order of a and b = a(1 + 2^-k); degenerate pairs are equal values written differently (sqrt(x)sqrt(y) vs sqrt(xy), ln x + ln y vs ln xy). Roots and logarithms are built in the call.",
+            "Order of the two scalar recipes after perturbing their rational or binary64 inputs. Degenerate pairs can be equal values written differently (sqrt(x)sqrt(y) vs sqrt(xy), ln x + ln y vs ln xy). Roots and logarithms are built in the call.",
             |a, b, pol| compare_reals(a, b, pol).decided(),
         ),
         (
@@ -3384,7 +3585,7 @@ fn scalar_predicates(atlas: &mut Atlas) {
         "scalars",
         "certified_interval_sign",
         DEGENERACY,
-        "Certified sign of the interval [b - a, b], whose lower end is ≈2^-k (relative) above zero, from endpoint facts; None (flagged) means the filter did not certify a sign, as for the degenerate interval that touches zero.",
+        "Sign of [b − a, b] under the selected policy. A returned sign carries its certainty. An interval touching zero can leave the filter without a uniform sign.",
     );
     for kind in SCALARS {
         let axis = if kind == Scalar::F64 {
@@ -3400,7 +3601,7 @@ fn scalar_predicates(atlas: &mut Atlas) {
                 let (a, b) = pair.values();
                 match certified_interval_sign(&(&b - &a), &b, pair.kind.policy()) {
                     Some(outcome) => outcome.staged(),
-                    None => Shaped::new(Err(Unsettled::Missed("a certified sign")), |_| None),
+                    None => Staged::Missed("interval filter returned no sign"),
                 }
             },
         );
@@ -3410,7 +3611,7 @@ fn scalar_predicates(atlas: &mut Atlas) {
         "scalars",
         "reciprocal_real",
         "operand bits",
-        "Exact reciprocal after certifying the operand nonzero, for operands with parts of b bits.",
+        "Reciprocal under APPROXIMATE_512, preserving the operand sign decision’s certainty. Input numerator and denominator have b bits before reduction.",
     );
     let bits = powers_of_two(3, 13);
     for kind in [Scalar::Rational, Scalar::Sqrt, Scalar::Ln] {
@@ -3428,10 +3629,7 @@ fn scalar_predicates(atlas: &mut Atlas) {
                     Scalar::Ln => (&x + &Real::one()).ln().unwrap(),
                     _ => x,
                 };
-                Shaped::new(
-                    reciprocal_real(&x, APPROX).ok().and_then(|o| o.value()),
-                    |r| r.as_ref().and_then(|r| reals_shape([r])),
-                )
+                measured_reciprocal(&x, APPROX)
             },
         );
     }
@@ -3516,17 +3714,16 @@ fn convex_planes(kind: Kind, n: usize, rng: &mut Rng) -> In3 {
 /// exact convexity, containment, area, or analytic-circle fidelity test is made.
 ///
 /// Point/halfspace uses 4..4096 planes and feasibility uses 4..256. Both reuse
-/// convex_planes, whose center proves nonempty intersection but not boundedness as
-/// the feasibility report string claims. The feasibility callback ignores that known
-/// center and accepts any returned report, without checking feasibility or its witness.
+/// convex_planes, whose planted center proves nonempty intersection. The feasibility
+/// callback requires a feasible report and strict membership replay of its witness.
 /// No scalar-inclusive polynomial running-time bound is established here.
 ///
 /// Support DOP rows use 4..8192 random spatial points and thirteen fixed unnormalized
 /// integer axes (three coordinate, four body-diagonal, six face-diagonal directions).
 /// Axes and their Vec allocation are rebuilt inside the timed callback. Repeated
 /// timing loops also include dropping the returned carrier; the initial probe stops
-/// timing before that drop. Only Option presence is checked,
-/// not support extrema, source incidence, or certainty. Input regeneration, symbolic
+/// timing before that drop. The callback records the decision receipt without
+/// independent extrema or source-incidence checks. Input regeneration, symbolic
 /// reconstruction, and atlas stopping limitations apply to every series.
 fn polygons(atlas: &mut Atlas) {
     let sizes = powers_of_two(2, 14);
@@ -3536,17 +3733,17 @@ fn polygons(atlas: &mut Atlas) {
     let ops: [(&str, &str, RingRun); 4] = [
         (
             "ring_area_sign",
-            "Sign of the area of a strictly convex n-gon with 46-bit lattice vertices.",
+            "Sign of the oriented area of a ring of rounded lattice sites.",
             |ring, _, pol| ring_area_sign(ring, pol).decided(),
         ),
         (
             "ring_convexity",
             "Local convexity of the same n-gon (one orientation per vertex).",
-            |ring, _, pol| {
-                plain(
-                    ring_convexity(ring, pol) == hyperlimit::RingConvexity::LocallyConvex,
-                    "locally convex",
-                )
+            |ring, _, pol| match ring_convexity(ring, pol) {
+                hyperlimit::RingConvexity::LocallyConvex => Staged::Plain(()),
+                hyperlimit::RingConvexity::Degenerate => Staged::Missed("degenerate ring"),
+                hyperlimit::RingConvexity::MixedTurns => Staged::Missed("mixed turns"),
+                hyperlimit::RingConvexity::Unknown => Staged::Missed("unknown convexity"),
             },
         ),
         (
@@ -3598,14 +3795,14 @@ fn polygons(atlas: &mut Atlas) {
         "polygons and sets",
         "classify_halfspace_feasibility3",
         "plane count n",
-        "Feasibility of n bounded 3D halfspaces (feasible, with an exact witness); the active-set search is polynomial in n.",
+        "Feasibility of n halfspaces sharing an interior point. Success includes strict replay of the returned witness against every plane.",
     );
     for kind in kinds {
         atlas.sweep(
             kind.label(),
             &powers_of_two(2, 8),
             |n, rng| convex_planes(kind, n as usize, rng),
-            |input| input.run(|g, pol| classify_halfspace_feasibility3(&g.planes, pol).staged()),
+            |input| input.run(|g, pol| measured_feasibility(&g.planes, pol)),
         );
     }
 
@@ -3665,14 +3862,14 @@ fn polygons(atlas: &mut Atlas) {
 /// The example does not recheck that the returned point lies on either support.
 ///
 /// Three-plane construction generates each plane through a separately drawn point,
-/// then widens their offsets consistently. No rank or homogeneous-carrier validity
-/// check occurs: the result is unconditionally wrapped in Some, so all-zero or
-/// infinite carriers also count as successful probes. Policy is unused in that call.
+/// then widens their offsets consistently. The callback strictly verifies a nonzero
+/// homogeneous tuple and admits valid points at infinity.
 ///
 /// Segment/plane starts with nonzero residual t and n2=n·n, then displaces the other
 /// endpoint by -sign(t)*(floor(|t|/n2)+2)*n. Its residual has the opposite strict
-/// sign, proving a source crossing. The callback checks ProperCrossing only; it does
-/// not inspect/replay the returned point, parameter, or construction evidence.
+/// sign, proving a source crossing. The callback requires ProperCrossing and validates the event
+/// under STRICT, including its parameter ratio. This local check does not replay
+/// point-on-source incidence.
 ///
 /// Integer, Rational, Algebraic, and Transcendental recipes all use their ordinary
 /// APPROX policy where needed. Widening sizes are nominal, not enforced output-bit
@@ -3740,15 +3937,12 @@ fn constructions(atlas: &mut Atlas) {
             |input| {
                 input.run(|g, _| {
                     Shaped::new(
-                        Some(intersect_three_planes(
+                        checked_projective(intersect_three_planes(
                             &g.planes[0],
                             &g.planes[1],
                             &g.planes[2],
                         )),
-                        |r| {
-                            r.as_ref()
-                                .and_then(|p| reals_shape([&p.x, &p.y, &p.z, &p.w]))
-                        },
+                        |r| r.as_ref().ok().and_then(|p| reals_shape(p.coordinates())),
                     )
                 })
             },
@@ -3779,11 +3973,7 @@ fn constructions(atlas: &mut Atlas) {
                 input.run(|g, pol| {
                     let crossing =
                         intersect_segment_with_plane(&g.planes[0], &g.p[0], &g.p[1], pol);
-                    let result = if crossing.relation == SegmentPlaneRelation::ProperCrossing {
-                        Ok(crossing)
-                    } else {
-                        Err(Unsettled::Missed("a proper crossing"))
-                    };
+                    let result = checked_crossing(crossing);
                     Shaped::new(result, |r| {
                         let p = r.as_ref().ok()?.point.as_ref()?;
                         reals_shape([&p.x, &p.y, &p.z])
@@ -3802,19 +3992,18 @@ fn constructions(atlas: &mut Atlas) {
 /// Orientation counts are powers of two 1..16384; in-sphere counts are 1..4096.
 /// Each orientation level is drawn by remainder reduction into 0..=96 and each
 /// sphere level into 0..=92, without the exact-degeneracy sentinel. The report's
-/// uniform wording is not a distribution proof. Source generation can search
-/// without an iteration bound, and frame width assertions still apply.
+/// draws use remainder reduction. Source generation can search
+/// without an iteration bound, and exact binary64 conversion checks still apply.
 ///
 /// Extracts Ready geometry during setup; warm here means Input retained already-built
 /// values, not that predicates have run or all global caches have been reset. The
 /// atlas regenerates the vector outside each call with default settings. Timed work
-/// includes batch output allocation, scanning for decision presence, and dropping
-/// that output. Every outcome must have a value for the initial probe to succeed;
+/// includes batch allocation and a scan for the first unknown. The resource
+/// probe retains all outcomes through the shape read. Each case must decide;
 /// values and receipts are not compared with independent expected results.
 ///
-/// BATCH_MODES selects sequential and feature-gated parallel APIs. Different labels
-/// produce separate RNG streams, so these rows do not compare identical batches or
-/// prove sequential/parallel agreement. Later timing-loop results are not revalidated
+/// BATCH_MODES selects sequential and feature-gated parallel APIs. Both use
+/// identical source batches at each size. Later timing-loop results are not revalidated
 /// by Atlas, and timing ceilings do not interrupt an individual call.
 fn batches(atlas: &mut Atlas) {
     let sizes = powers_of_two(0, 14);
@@ -3822,9 +4011,10 @@ fn batches(atlas: &mut Atlas) {
         "batches",
         "orient2 batch",
         "batch size",
-        "orient2_batch over cases with mixed distance to degeneracy (k uniform in 0..96), sequential and rayon-parallel; time is per batch.",
+        "orient2_batch over cases with mixed distance to degeneracy (k drawn in 0..96), sequential and rayon-parallel; time is per batch.",
     );
     for kind in [Kind::F64, Kind::Rational] {
+        let stream = fixture_stream(atlas, "orient2 batch", kind);
         for parallel in BATCH_MODES {
             let label = format!(
                 "{} {}",
@@ -3834,7 +4024,8 @@ fn batches(atlas: &mut Atlas) {
             atlas.sweep(
                 &label,
                 &sizes,
-                |n, rng| {
+                |n, _| {
+                    let rng = &mut stream(n);
                     (0..n as usize)
                         .map(|_| {
                             let k = rng.below(97) as u32;
@@ -3866,9 +4057,10 @@ fn batches(atlas: &mut Atlas) {
         "batches",
         "insphere3 batch",
         "batch size",
-        "insphere3_batch over cases with mixed distance to degeneracy (k uniform in 0..92), sequential and rayon-parallel; time is per batch.",
+        "insphere3_batch over cases with mixed distance to degeneracy (k drawn in 0..92), sequential and rayon-parallel; time is per batch.",
     );
     for kind in [Kind::F64, Kind::Rational] {
+        let stream = fixture_stream(atlas, "insphere3 batch", kind);
         for parallel in BATCH_MODES {
             let label = format!(
                 "{} {}",
@@ -3878,7 +4070,8 @@ fn batches(atlas: &mut Atlas) {
             atlas.sweep(
                 &label,
                 &powers_of_two(0, 12),
-                |n, rng| {
+                |n, _| {
+                    let rng = &mut stream(n);
                     (0..n as usize)
                         .map(|_| {
                             let k = rng.below(93) as u32;
@@ -3927,7 +4120,7 @@ const BATCH_MODES: [bool; 1] = [false];
 /// Unknown arguments panic; output-file write failures panic. finish writes directly
 /// to the destination rather than publishing atomically. Registered series remain
 /// subject to filters/stopping rules, and no total timeout encloses fixture searches.
-/// Does not call reuse_inputs or run a correctness/receipt/replay verification pass.
+/// Uses the default fresh-input mode. Each workload declares its own completion requirements.
 fn main() {
     let mut atlas = Atlas::from_args("hyperlimit");
     determinant_predicates(&mut atlas);
@@ -3940,3 +4133,7 @@ fn main() {
     batches(&mut atlas);
     atlas.finish();
 }
+
+#[cfg(test)]
+#[path = "perf_atlas/tests.rs"]
+mod tests;

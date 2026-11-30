@@ -34074,6 +34074,60 @@ establish relative speed or a universal solver completion bound.
 This brings whole-file review of the integration list to 111 of 115 entries.
 The repository-wide source and generated-documentation reviews remain open.
 
+## Hyperlimit atlas qualification and comparison fixtures (30 November 2026)
+
+Reconciled every change to `crates/hyperlimit/examples/perf_atlas.rs` since
+the four whole-file reviews ending at `9514cf3da`. This includes the
+integration’s callback conversions and the subsequent shared scalar shape
+reader. Reviewed the new `crates/hyperlimit/examples/perf_atlas/tests.rs`
+and the selection of the example harness in `crates/hyperlimit/Cargo.toml`.
+The owning layer is the measurement example. The acceptance properties are
+exact ingress, bounded or disclosed fixture work, failure evidence and local
+certainty (P1, P5, P6, P8–P11 and P39).
+
+At `8ab682346` an approximate terminal and an exact refinement both lost
+their certainty note. A three-case batch containing two unresolved outcomes
+lost its size, greatest stage and first unresolved need. Both regressions
+failed on that revision. The adapters now read the native results, including
+all cases in an incomplete batch. The successful reciprocal retains its
+scalar output. Its error path distinguishes a scalar domain error from an
+unknown predicate.
+
+Compared matched binary64 inputs for planar orientation at finite and
+degenerate levels, checked finite and infinite projective intersections
+and rejected the all-zero carrier produced by coincident planes. The
+halfspace workload requires the planted feasible relation and a strict
+witness replay. Crossing tests exercise a missing point and a missing
+parameter ratio. A strict local crossing validation checks the recorded
+event and has the source-incidence limitations of the underlying API.
+
+The fixture tests also cover denominator signs, representable subnormals,
+underflow, overflow, malformed dimension layouts and the exact three-square
+identity on every positive integer congruent to one or two modulo four
+through 130. The prime-remainder shortcut now has an exhaustive fallback.
+Other lattice and symbolic fixture work still has no whole-call cost bound.
+
+All twelve tests passed with all features and no default features natively
+and with no default features on WASI Preview 1. WASI initially failed in
+the fork-based test dependency. It now uses the in-process property runner
+and the single-threaded Criterion configuration already used by Hypersolve.
+The native and WASI benchmark targets compiled. Twenty downstream batch,
+dimension, retained-report and halfspace tests passed natively.
+
+Native quick resource runs completed all 104 direct/prepared orientation,
+33 reciprocal and 28 projective intersection points. Thirteen halfspace
+and 55 batch points completed. Ceilings and prediction accounted for the
+remaining points. Every completed batch’s certainty counts and shape node
+count matched its source size. These runs do not compare performance across
+revisions. Warning-denied example Clippy and private HTML passed. Private
+JSON attached docs to 257 of 267 named local items. The other ten are
+derived trait methods. The test-only bodies were reviewed and exercised
+separately.
+
+Whole-file review now covers 112 of the 115 integration entries. Historical
+counts and results in the preceding four Hyperlimit atlas records apply to
+their stated revisions.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

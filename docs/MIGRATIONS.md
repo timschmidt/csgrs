@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperlimit performance atlas receipts and fixtures (2026-11-30)
+
+Regenerate timing and resource baselines for the predicate atlas. Direct,
+prepared and binary64 reference determinant sweeps now use the same sites
+and frame at a given magnitude. The two trigonometric policies share
+source parameters. Sequential and parallel batches use the same cases.
+
+A decision’s diagnostic gives its native certainty. A completed batch
+counts exact, filtered and approximate decisions. An incomplete batch
+retains its size and largest stopping stage and identifies its first
+unresolved case. Grid cells retain the shared atlas format, which has
+no text slot for these diagnostics. Reciprocal errors retain the native
+scalar failure or the unresolved predicate reason.
+
+The homogeneous intersection and incidence series now require a certified
+nonzero projective tuple. Points at infinity remain admissible. Halfspace
+feasibility includes strict membership replay of the returned witness.
+Segment–plane crossing includes strict validation of the retained event.
+Binary64 lattice coordinates and lengths require exact representability,
+including at subnormal magnitudes.
+
 ## Hypersolve performance atlas fixtures and outcomes (2026-11-30)
 
 Regenerate baselines for root separation, Mignotte coefficients, polynomial
