@@ -57,6 +57,7 @@ impl Contour2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
+        self.validate_connections(policy)?;
         let boxes = self
             .segments()
             .iter()

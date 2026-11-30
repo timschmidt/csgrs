@@ -1392,7 +1392,7 @@ impl Contour2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<StraightSkeletonVertexTrajectory2>>> {
-        let Some(area) = self.signed_area()? else {
+        let Some(area) = self.signed_area_with_policy(policy)? else {
             return Ok(Classification::Uncertain(
                 crate::UncertaintyReason::Unsupported,
             ));
@@ -1466,7 +1466,7 @@ impl Contour2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<StraightSkeletonLocalArcEvent2>>> {
-        let Some(area) = self.signed_area()? else {
+        let Some(area) = self.signed_area_with_policy(policy)? else {
             return Ok(Classification::Uncertain(
                 crate::UncertaintyReason::Unsupported,
             ));
@@ -1624,7 +1624,7 @@ impl Contour2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<StraightSkeletonSpliceEvent2>>> {
-        let Some(area) = self.signed_area()? else {
+        let Some(area) = self.signed_area_with_policy(policy)? else {
             return Ok(Classification::Uncertain(
                 crate::UncertaintyReason::Unsupported,
             ));
@@ -1793,7 +1793,7 @@ impl Contour2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<StraightSkeletonGlobalContactEvent2>>> {
-        let Some(area) = self.signed_area()? else {
+        let Some(area) = self.signed_area_with_policy(policy)? else {
             return Ok(Classification::Uncertain(
                 crate::UncertaintyReason::Unsupported,
             ));
@@ -2126,6 +2126,7 @@ impl Contour2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<StraightSkeletonResult2> {
+        self.validate_connections(policy)?;
         let source_edge_count = self.segments().len();
         let blocked = |stage, blocker| StraightSkeletonResult2 {
             stage,
@@ -2183,7 +2184,7 @@ impl Contour2 {
             }
         }
 
-        let Some(area) = self.signed_area()? else {
+        let Some(area) = self.signed_area_with_policy(policy)? else {
             return Ok(blocked(
                 StraightSkeletonStage2::InputValidation,
                 StraightSkeletonBlocker2::UnsupportedSignedArea,
@@ -2407,7 +2408,7 @@ impl Contour2 {
         // endpoints. A nondegenerate circle and its chord line have no third
         // intersection, so this family is simple without asking the generic
         // contact classifier to distinguish its two adjacency contacts.
-        let Some(area) = self.signed_area()? else {
+        let Some(area) = self.signed_area_with_policy(policy)? else {
             return Ok(blocked(StraightSkeletonBlocker2::UnsupportedSignedArea));
         };
         let orientation = match real_sign(&area, policy) {
@@ -2592,7 +2593,7 @@ impl Contour2 {
                 )));
             }
         }
-        let Some(area) = self.signed_area()? else {
+        let Some(area) = self.signed_area_with_policy(policy)? else {
             return Ok(Some(blocked_shape_preserving_evidence(
                 self.segments().len(),
                 StraightSkeletonStage2::InputValidation,

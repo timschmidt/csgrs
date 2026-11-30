@@ -1,12 +1,20 @@
 //! Closed contour topology.
 
-use std::{cmp::Ordering, sync::Arc, sync::OnceLock};
+use std::{
+    cmp::Ordering,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+};
 
-use hyperreal::{Real, ZeroKnowledge};
+use hyperreal::Real;
 
 use crate::bbox::{Aabb2, aabb_decided_misses_point, decided_contour_aabb, decided_segment_aabb};
-use crate::classify::{classify_oriented_line, compare_reals, is_zero};
-use crate::curve_string::merge_adjacent_line_segments;
+use crate::classify::{classify_oriented_line, compare_reals};
+use crate::curve_string::{
+    merge_adjacent_line_segments, validate_segment_connections, validate_segment_junction,
+};
 use crate::{
     BulgeVertex2, Classification, CurveContext, CurveError, CurveResult, CurveString2, LineSeg2,
     LineSide, Point2, Segment2, UncertaintyReason,
@@ -15,9 +23,9 @@ use crate::{
 /// Fill rule used when classifying contour interiors.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FillRule {
-    /// Non-zero winding rule.
+    /// A point off the boundary is inside when its winding number is nonzero.
     NonZero,
-    /// Even-odd winding rule.
+    /// A point off the boundary is inside when its winding number is odd.
     EvenOdd,
 }
 
@@ -33,12 +41,22 @@ pub enum ContourPointLocation {
 }
 
 /// A closed sequence of connected native segments.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Contour2 {
+    /// Directed segments in the supplied boundary order.
     curve: CurveString2,
+    /// Rule for turning the oriented winding number into interior membership.
     fill_rule: FillRule,
+    /// Proof of adjacency and closure. Checked loops start with this set.
+    /// Successful exact validation fills it for unchecked loops.
+    connections_validated: AtomicBool,
+    /// Policy required to reuse a retained loop's junction decisions before exact revalidation.
+    connection_policy: Option<CurveContext>,
+    /// Signed Green integral evaluated on demand and shared by clones.
     signed_area_cache: Arc<OnceLock<CurveResult<Option<Real>>>>,
+    /// Cached first moment about the y axis, with any integration failure.
     signed_x_first_moment_cache: Arc<OnceLock<CurveResult<Option<Real>>>>,
+    /// Lossless dyadic line bounds when the complete boundary admits that filter.
     exact_dyadic_line_aabbs_cache: Arc<OnceLock<Option<Arc<ExactDyadicLineAabbs>>>>,
 }
 
@@ -47,13 +65,18 @@ pub struct Contour2 {
 /// These bounds may reject candidates, but never replace exact segment predicates.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ExactF64Aabb {
+    /// Least endpoint abscissa.
     pub(crate) min_x: f64,
+    /// Least endpoint ordinate.
     pub(crate) min_y: f64,
+    /// Greatest endpoint abscissa.
     pub(crate) max_x: f64,
+    /// Greatest endpoint ordinate.
     pub(crate) max_y: f64,
 }
 
 impl ExactF64Aabb {
+    /// Strict separation along either axis excludes contact. Touching bounds remain candidates.
     pub(crate) fn is_disjoint(self, other: Self) -> bool {
         self.max_x < other.min_x
             || other.max_x < self.min_x
@@ -65,11 +88,13 @@ impl ExactF64Aabb {
 /// Shared certified bounds and sweep order for an all-line contour.
 #[derive(Debug)]
 pub(crate) struct ExactDyadicLineAabbs {
+    /// Enclosure of all segment bounds.
     pub(crate) contour: ExactF64Aabb,
+    /// Per-segment enclosure in the original boundary order.
     pub(crate) segments: Vec<ExactF64Aabb>,
-    // Bit 0 selects max x for the source start; bit 1 selects max y. Together
-    // with the exact bounds this reconstructs both directed endpoints without
-    // retaining four duplicate binary64 coordinates per segment.
+    /// Bits 0 and 1 select maximum x and y for the source start. Together
+    /// with the exact bounds this reconstructs both directed endpoints without
+    /// retaining four duplicate binary64 coordinates per segment.
     start_at_max: Vec<u8>,
     /// Segment indices ordered by exact dyadic minimum x. The low 16 bits hold
     /// the ordered segment index and the high 16 bits hold the segment with the
@@ -79,6 +104,7 @@ pub(crate) struct ExactDyadicLineAabbs {
 }
 
 impl ExactDyadicLineAabbs {
+    /// Recover the directed start and end from the exact bounds and two orientation bits.
     pub(crate) fn segment_endpoints(&self, index: usize) -> [[f64; 2]; 2] {
         debug_assert_eq!(self.segments.len(), self.start_at_max.len());
         let bounds = self.segments[index];
@@ -96,16 +122,19 @@ impl ExactDyadicLineAabbs {
         [[start_x, start_y], [end_x, end_y]]
     }
 
+    /// Decode the original segment index in the low half of a sweep entry.
     #[inline]
     pub(crate) const fn ordered_segment_index(packed_entry: u32) -> usize {
         (packed_entry as u16) as usize
     }
 
+    /// Decode the index attaining the greatest right bound in the sweep prefix.
     #[inline]
     fn prefix_max_segment_index(packed_entry: u32) -> usize {
         ((packed_entry >> 16) as u16) as usize
     }
 
+    /// Skip the longest sorted prefix whose right bounds are strictly below the query x. Without a packed index, start at zero.
     #[inline]
     pub(crate) fn first_possible_x_overlap(&self, min_x: f64) -> usize {
         let Some(order) = &self.min_x_order_with_prefix_max else {
@@ -117,7 +146,24 @@ impl ExactDyadicLineAabbs {
     }
 }
 
+impl Clone for Contour2 {
+    /// Copy the ordered segments and any established junction proof. Boundary
+    /// integrals and conservative line bounds remain shared across clones.
+    fn clone(&self) -> Self {
+        Self {
+            curve: self.curve.clone(),
+            fill_rule: self.fill_rule,
+            connections_validated: AtomicBool::new(self.connections_validated.load(Relaxed)),
+            connection_policy: self.connection_policy,
+            signed_area_cache: self.signed_area_cache.clone(),
+            signed_x_first_moment_cache: self.signed_x_first_moment_cache.clone(),
+            exact_dyadic_line_aabbs_cache: self.exact_dyadic_line_aabbs_cache.clone(),
+        }
+    }
+}
+
 impl PartialEq for Contour2 {
+    /// Compare ordered segment data and fill rule, independently of caches and validation history.
     fn eq(&self, other: &Self) -> bool {
         self.curve == other.curve && self.fill_rule == other.fill_rule
     }
@@ -136,31 +182,75 @@ impl Contour2 {
     ) -> CurveResult<Self> {
         let curve = CurveString2::try_new(segments)?;
         validate_closed_curve_string(&curve)?;
-        Ok(Self {
+        Ok(Self::from_curve_string(
             curve,
             fill_rule,
-            signed_area_cache: Arc::new(OnceLock::new()),
-            signed_x_first_moment_cache: Arc::new(OnceLock::new()),
-            exact_dyadic_line_aabbs_cache: Arc::new(OnceLock::new()),
-        })
+            Some(CurveContext::STRICT),
+        ))
     }
 
-    /// Constructs a closed contour without checking connectivity or closure.
+    /// Store the supplied segments and fill rule without proving their junctions.
+    /// Queries that consume the closed boundary check adjacency and closure on use.
+    /// The segment accessors expose the supplied sequence directly.
     pub fn new_unchecked(curve: CurveString2, fill_rule: FillRule) -> Self {
+        Self::from_curve_string(curve, fill_rule, None)
+    }
+
+    /// Allocate fresh geometry caches and retain the caller's junction evidence.
+    fn from_curve_string(
+        curve: CurveString2,
+        fill_rule: FillRule,
+        connection_policy: Option<CurveContext>,
+    ) -> Self {
         Self {
             curve,
             fill_rule,
+            connections_validated: AtomicBool::new(connection_policy == Some(CurveContext::STRICT)),
+            connection_policy,
             signed_area_cache: Arc::new(OnceLock::new()),
             signed_x_first_moment_cache: Arc::new(OnceLock::new()),
             exact_dyadic_line_aabbs_cache: Arc::new(OnceLock::new()),
         }
     }
 
-    pub(crate) fn from_validated_closed_segments(
+    /// Attach the loop builder's junction policy to the materialized segments.
+    /// Without a transferable proof, consumers verify the Cartesian joins.
+    pub(crate) fn from_segments_with_connectivity(
         segments: Vec<Segment2>,
         fill_rule: FillRule,
+        connection_policy: Option<CurveContext>,
     ) -> Self {
-        Self::new_unchecked(CurveString2::new_unchecked(segments), fill_rule)
+        Self::from_curve_string(
+            CurveString2::new_unchecked(segments),
+            fill_rule,
+            connection_policy,
+        )
+    }
+
+    /// Replay a compatible junction receipt or require the same exact joins as the checked constructor.
+    /// Scan an unchecked cycle in traversal order. Only success is cached.
+    /// Concurrent readers can prove the same immutable junctions independently.
+    pub(crate) fn validate_connections(&self, policy: &CurveContext) -> CurveResult<()> {
+        if self.connections_validated.load(Relaxed) {
+            return Ok(());
+        }
+        if crate::curve::replay_path_certificate(self.connection_policy, policy) {
+            return Ok(());
+        }
+        validate_segment_connections(self.segments())?;
+        validate_closed_curve_string(&self.curve)?;
+        // The segments are immutable. This bit publishes no additional data.
+        self.connections_validated.store(true, Relaxed);
+        Ok(())
+    }
+
+    /// Carry a failed junction proof across a public operation boundary with its cause.
+    fn require_connections(
+        &self,
+        operation: crate::CurveOperation2,
+    ) -> crate::ExactCurveResult<()> {
+        self.validate_connections(&crate::policy::principal_context())
+            .map_err(|cause| crate::ExactCurveError::invalid_unattributed(operation, cause))
     }
 
     /// Constructs a closed contour from exact bulge vertices.
@@ -218,8 +308,8 @@ impl Contour2 {
     /// This is the closed-boundary counterpart to
     /// [`CurveString2::merge_adjacent_collinear_lines`]. It inspects the
     /// wraparound adjacency as well as interior adjacencies, preserves corners,
-    /// arcs, and collinear reversals, and evidence source segment indices for
-    /// every output contour segment. If any line-line support or direction
+    /// arcs and collinear reversals. A merged line runs between the outer
+    /// endpoints of its source segments. If any line-line support or direction
     /// predicate is unresolved, no contour is materialized.
     pub fn merge_adjacent_collinear_lines(&self) -> crate::ExactCurveResult<Contour2> {
         self.merge_adjacent_collinear_lines_with_policy(&crate::policy::principal_context())
@@ -239,6 +329,7 @@ impl Contour2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Contour2>> {
+        self.validate_connections(policy)?;
         let source_segment_count = self.segments().len();
         let mut adjacency = Vec::with_capacity(source_segment_count);
         let mut break_index = None;
@@ -295,7 +386,11 @@ impl Contour2 {
         }
 
         Ok(Classification::Decided(
-            Self::from_validated_closed_segments(output_segments, self.fill_rule),
+            Self::from_segments_with_connectivity(
+                output_segments,
+                self.fill_rule,
+                Some(policy.retained_object_policy()),
+            ),
         ))
     }
 
@@ -314,6 +409,20 @@ impl Contour2 {
     /// curve objects follows exact-computation discipline.
     /// The exact result is computed lazily once and shared by contour clones.
     pub fn signed_area(&self) -> CurveResult<Option<Real>> {
+        if self.connections_validated.load(Relaxed)
+            && let Some(area) = self.signed_area_cache.get()
+        {
+            return area.clone();
+        }
+        self.signed_area_with_policy(&crate::policy::principal_context())
+    }
+
+    /// Replay the closed-boundary receipt under the consuming policy before using the shared integral.
+    pub(crate) fn signed_area_with_policy(
+        &self,
+        policy: &CurveContext,
+    ) -> CurveResult<Option<Real>> {
+        self.validate_connections(policy)?;
         self.signed_area_cache
             .get_or_init(|| compute_contour_signed_area(self.segments()))
             .clone()
@@ -327,11 +436,13 @@ impl Contour2 {
     /// coordinates. An unresolved arc sweep remains `None`; it is never
     /// replaced by sampling.
     pub fn signed_x_first_moment(&self) -> CurveResult<Option<Real>> {
+        self.validate_connections(&crate::policy::principal_context())?;
         self.signed_x_first_moment_cache
             .get_or_init(|| compute_contour_signed_x_first_moment(self.segments()))
             .clone()
     }
 
+    /// Cache lossless binary64 line bounds for strict predicates. Mixed contours and unrepresentable coordinates use the general path.
     pub(crate) fn exact_dyadic_line_aabbs(
         &self,
         policy: &CurveContext,
@@ -361,6 +472,7 @@ impl Contour2 {
     /// zero before boundary and winding scans; otherwise this follows
     /// boundary-first winding classification, extended to native circular arcs.
     pub fn winding_number(&self, point: &Point2) -> crate::ExactCurveResult<i32> {
+        self.require_connections(crate::CurveOperation2::Classification)?;
         crate::ExactCurveError::decided(
             crate::CurveOperation2::Classification,
             self.winding_number_with_policy(point, &crate::policy::principal_context()),
@@ -391,6 +503,7 @@ impl Contour2 {
     /// to the winding number. Keeping those stages separate makes boundary
     /// handling explicit.
     pub fn classify_point(&self, point: &Point2) -> crate::ExactCurveResult<ContourPointLocation> {
+        self.require_connections(crate::CurveOperation2::Classification)?;
         crate::ExactCurveError::decided(
             crate::CurveOperation2::Classification,
             self.classify_point_with_policy(point, &crate::policy::principal_context()),
@@ -424,6 +537,9 @@ impl Contour2 {
         &self,
         points: &[Point2],
     ) -> Vec<crate::ExactCurveResult<ContourPointLocation>> {
+        if let Err(error) = self.require_connections(crate::CurveOperation2::Classification) {
+            return vec![Err(error); points.len()];
+        }
         self.classify_points_with_policy(points, &crate::policy::principal_context())
             .into_iter()
             .map(|location| {
@@ -456,6 +572,7 @@ impl Contour2 {
     /// uncertain ordering still falls back to exact segment containment so edge
     /// and vertex boundary cases remain explicit.
     pub fn point_on_boundary(&self, point: &Point2) -> crate::ExactCurveResult<bool> {
+        self.require_connections(crate::CurveOperation2::Classification)?;
         crate::ExactCurveError::decided(
             crate::CurveOperation2::Classification,
             self.point_on_boundary_with_policy(point, &crate::policy::principal_context()),
@@ -499,6 +616,8 @@ impl Contour2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<crate::ContourIntersectionSet> {
+        self.validate_connections(policy)?;
+        other.validate_connections(policy)?;
         crate::events::intersect_contours(self, other, policy)
     }
 
@@ -524,6 +643,7 @@ impl Contour2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<crate::ContourIntersectionSet> {
+        self.validate_connections(policy)?;
         crate::events::intersect_contour_self(self, policy)
     }
 
@@ -554,6 +674,7 @@ impl Contour2 {
         operand: crate::ContourOperand,
         policy: &CurveContext,
     ) -> CurveResult<Classification<crate::ContourFragmentSet>> {
+        self.validate_connections(policy)?;
         crate::fragment::split_contour_at_intersections(self, intersections, operand, policy)
     }
 
@@ -581,10 +702,12 @@ impl Contour2 {
         intersections: &crate::ContourIntersectionSet,
         policy: &CurveContext,
     ) -> CurveResult<Classification<crate::ContourFragmentSet>> {
+        self.validate_connections(policy)?;
         crate::fragment::split_contour_at_self_intersections(self, intersections, policy)
     }
 }
 
+/// Use certified misses, segment membership, then winding with the declared fill rule. The supplied bounds must belong to this contour.
 pub(crate) fn classify_contour_point_with_cached_aabbs(
     contour: &Contour2,
     point: &Point2,
@@ -633,6 +756,7 @@ pub(crate) fn classify_contour_point_with_cached_aabbs(
     })
 }
 
+/// Exclude boundary points before accumulating oriented ray crossings. A certified exterior-box miss has winding zero.
 pub(crate) fn contour_winding_number_with_cached_aabbs(
     contour: &Contour2,
     point: &Point2,
@@ -667,6 +791,7 @@ pub(crate) fn contour_winding_number_with_cached_aabbs(
     )
 }
 
+/// Test candidate segments in order. Any proved hit suffices, otherwise retain the first undecided containment reason.
 pub(crate) fn point_on_contour_boundary_with_cached_aabbs(
     contour: &Contour2,
     point: &Point2,
@@ -703,6 +828,7 @@ pub(crate) fn point_on_contour_boundary_with_cached_aabbs(
     }
 }
 
+/// Count oriented crossings of the positive horizontal ray after boundary exclusion. A missing crossing decision leaves winding unresolved.
 fn contour_winding_number_unchecked_with_cached_aabb(
     contour: &Contour2,
     point: &Point2,
@@ -744,6 +870,7 @@ fn contour_winding_number_unchecked_with_cached_aabb(
     Classification::Decided(winding)
 }
 
+/// Prune only when the supplied contour enclosure proves strict separation from the point.
 fn contour_box_misses_point(
     contour_box: Option<&Aabb2>,
     point: &Point2,
@@ -752,10 +879,12 @@ fn contour_box_misses_point(
     contour_box.is_some_and(|bbox| aabb_decided_misses_point(bbox, point, policy))
 }
 
+/// Keep a conservative box or a missing entry at each original segment index.
 fn decided_segment_boxes(segments: &[Segment2]) -> Vec<Option<Aabb2>> {
     segments.iter().map(decided_segment_aabb).collect()
 }
 
+/// Build exact endpoint boxes and orientation bits. Up to 65,536 edges also get a packed x-sweep index.
 fn exact_dyadic_line_aabbs(segments: &[Segment2]) -> Option<ExactDyadicLineAabbs> {
     let mut bounds = Vec::with_capacity(segments.len());
     let mut start_at_max = Vec::with_capacity(segments.len());
@@ -818,14 +947,17 @@ fn exact_dyadic_line_aabbs(segments: &[Segment2]) -> Option<ExactDyadicLineAabbs
     })
 }
 
+/// Return half the directed endpoint determinant, the shoelace term for this edge.
 pub(crate) fn line_signed_area_contribution(start: &Point2, end: &Point2) -> CurveResult<Real> {
     (line_doubled_signed_area_contribution(start, end) / Real::from(2_i8)).map_err(CurveError::from)
 }
 
+/// Compute the signed endpoint determinant with the fused difference of products.
 fn line_doubled_signed_area_contribution(start: &Point2, end: &Point2) -> Real {
     Real::diff_of_products(start.x(), end.y(), end.x(), start.y())
 }
 
+/// Accumulate the sixteen signed rational products of an eight-line chunk. The caller establishes exact rational coordinates.
 fn exact_eight_line_doubled_signed_area(segments: &[Segment2]) -> Real {
     debug_assert_eq!(segments.len(), 8);
     let line = |index| {
@@ -870,6 +1002,7 @@ fn exact_eight_line_doubled_signed_area(segments: &[Segment2]) -> Real {
     )
 }
 
+/// Sum oriented line and arc contributions. Batch only exact rational line terms and preserve symbolic traversal order. An unresolved arc sweep yields no area.
 fn compute_contour_signed_area(segments: &[Segment2]) -> CurveResult<Option<Real>> {
     if segments
         .iter()
@@ -933,6 +1066,7 @@ fn compute_contour_signed_area(segments: &[Segment2]) -> CurveResult<Option<Real
     Ok(Some(area.compact_pi_laurent().unwrap_or(area)))
 }
 
+/// Integrate half of x² dy over each line or arc. An unresolved directed sweep yields no moment.
 fn compute_contour_signed_x_first_moment(segments: &[Segment2]) -> CurveResult<Option<Real>> {
     let mut moment = Real::zero();
     for segment in segments {
@@ -973,6 +1107,7 @@ fn compute_contour_signed_x_first_moment(segments: &[Segment2]) -> CurveResult<O
     Ok(Some(moment))
 }
 
+/// Add the chord determinant and the signed circular segment area. Use a retained bulge or recover the directed central angle.
 pub(crate) fn arc_signed_area_contribution(arc: &crate::CircularArc2) -> CurveResult<Option<Real>> {
     let chord = line_signed_area_contribution(arc.start(), arc.end())?;
     let segment = match arc.bulge() {
@@ -999,6 +1134,7 @@ pub(crate) fn arc_signed_area_contribution(arc: &crate::CircularArc2) -> CurveRe
     Ok(Some(chord + segment))
 }
 
+/// Select a signed angle using the directed sweep class and radial cross and dot products. Blocked classification or unavailable atan2 leaves the sweep unknown.
 fn center_arc_signed_sweep(
     arc: &crate::CircularArc2,
     cross: Real,
@@ -1043,6 +1179,7 @@ fn center_arc_signed_sweep(
     Ok(Some(theta))
 }
 
+/// Copy a singleton, or join the first start to the last end of a certified codirected run, including a run across index zero.
 fn push_contour_line_merge_run(
     source_segments: &[Segment2],
     first_source_index: usize,
@@ -1061,40 +1198,14 @@ fn push_contour_line_merge_run(
     Ok(())
 }
 
+/// Require a nonempty string whose last endpoint meets its first.
 fn validate_closed_curve_string(curve: &CurveString2) -> CurveResult<()> {
-    match closed_curve_string_status(curve)? {
-        Classification::Decided(()) => Ok(()),
-        Classification::Uncertain(UncertaintyReason::Boundary) => {
-            Err(CurveError::DisconnectedCurveString)
-        }
-        Classification::Uncertain(UncertaintyReason::RealSign) => {
-            Err(CurveError::AmbiguousCurveStringConnection)
-        }
-        Classification::Uncertain(_) => Err(CurveError::AmbiguousCurveStringConnection),
-    }
-}
-
-fn closed_curve_string_status(curve: &CurveString2) -> CurveResult<Classification<()>> {
     let start = curve.start().ok_or(CurveError::EmptyCurveString)?;
     let end = curve.end().ok_or(CurveError::EmptyCurveString)?;
-    if start == end {
-        return Ok(Classification::Decided(()));
-    }
-    Ok(closure_status_from_distance(&start.distance_squared(end)))
+    validate_segment_junction(start, end)
 }
 
-fn closure_status_from_distance(distance_squared: &Real) -> Classification<()> {
-    match distance_squared.zero_status() {
-        ZeroKnowledge::Zero => Classification::Decided(()),
-        ZeroKnowledge::NonZero => Classification::Uncertain(UncertaintyReason::Boundary),
-        ZeroKnowledge::Unknown => match is_zero(distance_squared, &CurveContext::STRICT) {
-            Some(true) => Classification::Decided(()),
-            Some(false) => Classification::Uncertain(UncertaintyReason::Boundary),
-            None => Classification::Uncertain(UncertaintyReason::RealSign),
-        },
-    }
-}
-
+/// Compare equal-length cycles up to rotation and reversal, accepting two empty sequences.
 fn same_exact_segment_cycle(first: &[Segment2], second: &[Segment2]) -> bool {
     if first.len() != second.len() {
         return false;
@@ -1106,6 +1217,7 @@ fn same_exact_segment_cycle(first: &[Segment2], second: &[Segment2]) -> bool {
     same_directed_segment_cycle(first, second) || same_reversed_segment_cycle(first, second)
 }
 
+/// Try each cyclic starting index while preserving segment order and direction.
 fn same_directed_segment_cycle(first: &[Segment2], second: &[Segment2]) -> bool {
     let len = first.len();
     (0..len).any(|offset| {
@@ -1116,6 +1228,7 @@ fn same_directed_segment_cycle(first: &[Segment2], second: &[Segment2]) -> bool 
     })
 }
 
+/// Try each starting index with reversed order and reversed segment traversal.
 fn same_reversed_segment_cycle(first: &[Segment2], second: &[Segment2]) -> bool {
     let len = first.len();
     (0..len).any(|offset| {
@@ -1126,6 +1239,7 @@ fn same_reversed_segment_cycle(first: &[Segment2], second: &[Segment2]) -> bool 
     })
 }
 
+/// Count the directed line crossing for a query already known off the boundary. Use half-open endpoint heights and skip orientation when the box proves a crossing.
 fn process_line_winding(
     start: &Point2,
     end: &Point2,
@@ -1159,6 +1273,7 @@ fn process_line_winding(
     })
 }
 
+/// Split a major sweep or full circle at its interior representative before summing ray crossings. Unresolved sweep or ordering yields None.
 pub(crate) fn process_arc_winding(
     arc: &crate::CircularArc2,
     point: &Point2,
@@ -1209,6 +1324,7 @@ pub(crate) fn process_arc_winding(
     )
 }
 
+/// Combine chord side, strict disk membership and half-open heights for a sweep of at most π. Consult endpoint abscissas only for the remaining ambiguous crossings.
 fn process_minor_arc_winding(
     start: &Point2,
     end: &Point2,
@@ -1278,11 +1394,24 @@ pub(crate) const fn line_winding_decision(
 /// avoiding independent-field predicates unless they affect the answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MinorArcWindingDecision {
-    Delta(i32),
-    PointBetweenStartAndEnd(i32),
-    PointBetweenEndAndStart(i32),
+    /// Unconditional signed contribution to winding.
+    Delta(
+        /// Signed increment if the crossing condition holds.
+        i32,
+    ),
+    /// Apply the contribution only when start.x &lt; query.x &lt; end.x.
+    PointBetweenStartAndEnd(
+        /// Signed increment if the crossing condition holds.
+        i32,
+    ),
+    /// Apply the contribution only when end.x &lt; query.x &lt; start.x.
+    PointBetweenEndAndStart(
+        /// Signed increment if the crossing condition holds.
+        i32,
+    ),
 }
 
+/// Select the signed crossing contribution or the strict x-range check still required, given chord side, circle interior and the two endpoint heights.
 pub(crate) const fn minor_arc_winding_decision(
     start_at_or_below: bool,
     end_above: bool,
@@ -1321,6 +1450,7 @@ pub(crate) const fn minor_arc_winding_decision(
     }
 }
 
+/// Test strict disk interior by comparing squared distance with squared radius under the supplied policy.
 fn point_inside_circle(
     center: &Point2,
     radius_squared: &Real,
@@ -1334,6 +1464,7 @@ fn point_inside_circle(
     ))
 }
 
+/// Test positive orientation of the query relative to the directed chord, propagating an undecided predicate.
 fn is_left(start: &Point2, end: &Point2, point: &Point2, policy: &CurveContext) -> Option<bool> {
     match classify_oriented_line(start, end, point, policy) {
         Classification::Decided(side) => Some(side == LineSide::Left),
@@ -1341,6 +1472,7 @@ fn is_left(start: &Point2, end: &Point2, point: &Point2, policy: &CurveContext) 
     }
 }
 
+/// Accept the left and collinear sides of the directed chord for clockwise arc winding.
 fn is_left_or_equal(
     start: &Point2,
     end: &Point2,
@@ -1353,6 +1485,7 @@ fn is_left_or_equal(
     }
 }
 
+/// Test the inclusive upper bound used for half-open endpoint heights.
 fn le_real(left: &Real, right: &Real, policy: &CurveContext) -> Option<bool> {
     Some(!matches!(
         compare_reals(left, right, policy)?,
@@ -1360,6 +1493,7 @@ fn le_real(left: &Real, right: &Real, policy: &CurveContext) -> Option<bool> {
     ))
 }
 
+/// Test the strict endpoint x bound used by a conditional arc crossing.
 fn lt_real(left: &Real, right: &Real, policy: &CurveContext) -> Option<bool> {
     Some(matches!(
         compare_reals(left, right, policy)?,
@@ -1367,6 +1501,7 @@ fn lt_real(left: &Real, right: &Real, policy: &CurveContext) -> Option<bool> {
     ))
 }
 
+/// Test whether an endpoint lies strictly above the query ray.
 fn gt_real(left: &Real, right: &Real, policy: &CurveContext) -> Option<bool> {
     Some(matches!(
         compare_reals(left, right, policy)?,
@@ -1374,14 +1509,17 @@ fn gt_real(left: &Real, right: &Real, policy: &CurveContext) -> Option<bool> {
     ))
 }
 
+/// Independent area, moment, topology and storage witnesses for native contours.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Lift two integer fixture coordinates into an exact point.
     fn point(x: i32, y: i32) -> Point2 {
         Point2::new(x.into(), y.into())
     }
 
+    /// Join two radius-two semicircles with the selected traversal.
     fn center_circle(clockwise: bool) -> Contour2 {
         Contour2::try_new(vec![
             Segment2::Arc(
@@ -1406,6 +1544,7 @@ mod tests {
         .unwrap()
     }
 
+    /// Check that both shared endpoints are ordinary junctions for a disk or a half disk.
     #[test]
     fn two_segment_contour_filters_both_ordinary_connectivity_vertices() {
         for contour in [
@@ -1433,6 +1572,7 @@ mod tests {
         }
     }
 
+    /// Compare fused determinants with the explicit products on integer and radical endpoints.
     #[test]
     fn line_area_fuses_exact_products_and_preserves_symbolic_operand_order() {
         let exact_start = point(-7, 5);
@@ -1451,6 +1591,7 @@ mod tests {
         );
     }
 
+    /// Include a radical coordinate in an eight-edge loop and check the original ordered sum.
     #[test]
     fn line_area_batch_preserves_symbolic_contour_accumulation() {
         let sqrt_two = Real::from(2).sqrt().unwrap();
@@ -1488,6 +1629,32 @@ mod tests {
         );
     }
 
+    /// Only a successful nonempty cycle scan publishes a reusable junction proof.
+    /// A clone observes the proof available when its segments were copied.
+    #[test]
+    fn unchecked_connections_cache_only_completed_proofs() {
+        let circle = center_circle(false);
+        let unchecked = Contour2::new_unchecked(circle.curve_string().clone(), circle.fill_rule());
+        let cold = unchecked.clone();
+        assert!(!cold.connections_validated.load(Relaxed));
+        assert!(unchecked.signed_area().unwrap().is_some());
+        assert!(unchecked.clone().connections_validated.load(Relaxed));
+        assert!(!cold.connections_validated.load(Relaxed));
+
+        let open = Contour2::new_unchecked(
+            CurveString2::new_unchecked(vec![circle.segments()[0].clone()]),
+            FillRule::EvenOdd,
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                open.validate_connections(&CurveContext::STRICT),
+                Err(CurveError::DisconnectedCurveString)
+            );
+            assert!(!open.connections_validated.load(Relaxed));
+        }
+    }
+
+    /// Check cache identity across clones before and after computing the square area.
     #[test]
     fn contour_clones_share_lazy_exact_signed_area() {
         let contour = Contour2::from_bulge_vertices(&[
@@ -1509,6 +1676,7 @@ mod tests {
         assert!(clone.signed_area_cache.get().is_some());
     }
 
+    /// Check rectangle and translated disk moments, including reversal of the disk.
     #[test]
     fn line_and_arc_contours_retain_exact_signed_x_first_moment() {
         let rectangle = Contour2::try_new(vec![
@@ -1559,12 +1727,13 @@ mod tests {
         );
     }
 
+    /// Check native storage size, directed endpoint reconstruction and clone-shared bound data.
     #[test]
     fn exact_dyadic_line_bounds_use_compact_lossless_coordinates() {
         assert_eq!(
             size_of::<Contour2>(),
             size_of::<CurveString2>() + 4 * size_of::<usize>(),
-            "a contour owns one fill-rule word and three clone-shared caches",
+            "the fill rule and junction evidence share one word alongside three clone-shared caches",
         );
         let contour = Contour2::from_bulge_vertices(&[
             BulgeVertex2::new(point(-2, 0), Real::zero()),
@@ -1599,6 +1768,7 @@ mod tests {
         assert!(Arc::ptr_eq(&bounds, &replay));
     }
 
+    /// Exercise packed prefix maxima where the largest right bound changes within the sorted sweep.
     #[test]
     fn exact_dyadic_line_bounds_pack_changing_prefix_maximum() {
         let contour = Contour2::from_bulge_vertices(&[
@@ -1634,6 +1804,7 @@ mod tests {
         assert_eq!(bounds.first_possible_x_overlap(11.0), contour.len());
     }
 
+    /// Compare a square with 1,024 directed unit edges against its exact side squared.
     #[test]
     fn large_exact_polygon_signed_area_matches_closed_form() {
         let side = 256;
@@ -1659,6 +1830,7 @@ mod tests {
         );
     }
 
+    /// Require opposite signed areas of magnitude 4π for two radius-two half turns.
     #[test]
     fn center_defined_circle_signed_area_is_exact_in_both_orientations() {
         let expected = Real::from(4) * Real::pi();
@@ -1670,6 +1842,7 @@ mod tests {
         assert_eq!(center_circle(true).signed_area().unwrap(), Some(-expected));
     }
 
+    /// Check translation cancellation in the signed area of a unit quarter disk.
     #[test]
     fn translated_center_defined_arc_sector_has_exact_signed_area() {
         let center = point(3, 4);

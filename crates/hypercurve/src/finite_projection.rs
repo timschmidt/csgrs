@@ -1042,6 +1042,7 @@ impl Contour2 {
         &self,
         options: &FiniteProjectionOptions,
     ) -> CurveResult<FinitePolyline2> {
+        self.validate_connections(&crate::policy::principal_context())?;
         project_curve_string(self.curve_string(), options, true)
     }
 }

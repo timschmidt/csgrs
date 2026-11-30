@@ -151,6 +151,9 @@ impl ExactCurveError {
             CurveError::UncertainFiniteCurveProjection { reason } => {
                 Self::blocked(operation, family, reason)
             }
+            CurveError::AmbiguousCurveStringConnection => {
+                Self::blocked(operation, family, UncertaintyReason::RealSign)
+            }
             CurveError::IncompatiblePredicatePolicy => {
                 Self::blocked(operation, family, UncertaintyReason::Predicate)
             }
@@ -170,6 +173,9 @@ impl ExactCurveError {
             }
             CurveError::UncertainFiniteCurveProjection { reason } => {
                 Self::blocked_unattributed(operation, reason)
+            }
+            CurveError::AmbiguousCurveStringConnection => {
+                Self::blocked_unattributed(operation, UncertaintyReason::RealSign)
             }
             CurveError::IncompatiblePredicatePolicy => {
                 Self::blocked_unattributed(operation, UncertaintyReason::Predicate)

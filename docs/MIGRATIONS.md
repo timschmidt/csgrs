@@ -1,5 +1,24 @@
 # Migrations
 
+## Hypercurve unchecked contour junctions (2026-11-29)
+
+Use `Contour2::try_new` to check adjacency and closure at construction.
+With `Contour2::new_unchecked`, straight-skeleton queries, area and first
+moment, point queries, intersection and subdivision, collinear merging,
+native region admission and finite-ring projection check those junctions
+before consuming the closed boundary. Successful exact checks are reused.
+A contour materialized from a provisionally connected region loop retains
+the junction policy. Reusing that evidence in a provisional operation
+records its qualification again. Strict use requires a strict proof,
+including when another caller previously cached the area.
+
+An empty segment list gives `EmptyCurveString`. A proved gap gives
+`DisconnectedCurveString`. If exact junction equality is undecided, the
+low-level diagnostic is `AmbiguousCurveStringConnection`. Operations
+returning `ExactCurveResult` expose that ambiguity as a `RealSign`
+blocker with the consuming operation. For an open path, use `CurveString2`
+and its open-polyline projection.
+
 ## Hypervoxel logical cell counts (2026-11-29)
 
 Aggregate count fields now use `u64` on every target. A depth-21 frame

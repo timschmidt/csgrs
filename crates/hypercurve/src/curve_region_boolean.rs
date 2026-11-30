@@ -4022,8 +4022,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     }
                 })
                 .collect::<ExactCurveResult<Vec<_>>>()?;
-            let contour =
-                crate::Contour2::from_validated_closed_segments(segments, FillRule::NonZero);
+            let contour = boundary.native_contour_from_segments(
+                segments,
+                FillRule::NonZero,
+                &self.data.policy,
+            );
             let contour = match contour
                 .merge_adjacent_collinear_lines_with_policy(&self.data.policy)
                 .map_err(|cause| self.invalid(0, cause))?
@@ -4033,7 +4036,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
             };
             reduced_fragment_count |= contour.len() < boundary.len();
             let area = contour
-                .signed_area()
+                .signed_area_with_policy(&self.data.policy)
                 .map_err(|cause| self.invalid(0, cause))?
                 .expect("line contours always have an exact signed area");
             match crate::classify::compare_reals(&area, &crate::Real::zero(), &self.data.policy) {

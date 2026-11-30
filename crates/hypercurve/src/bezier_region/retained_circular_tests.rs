@@ -339,3 +339,56 @@ fn native_fragment_view_rejects_unproved_exterior_traversal_and_general_curves()
         ));
     }
 }
+
+/// A provisional endpoint decision may close a retained loop. A native copy
+/// must still prove that junction when a strict consumer asks for signed area.
+#[test]
+fn native_contour_rechecks_a_qualified_loop_junction() {
+    let points = [
+        Point2::from_values(0, 0),
+        Point2::from_values(2, 0),
+        Point2::from_values(0, 2),
+        Point2::new(
+            crate::test_support::terminally_unresolved_zero(),
+            Real::zero(),
+        ),
+    ];
+    let fragments = points
+        .windows(2)
+        .map(|pair| {
+            let line = LineSeg2::try_new(pair[0].clone(), pair[1].clone()).unwrap();
+            BezierSplitFragment2::Materialized {
+                start: BezierParameter2::Exact(Real::zero()),
+                end: BezierParameter2::Exact(Real::one()),
+                curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line)),
+            }
+        })
+        .collect();
+    let outcome = crate::provisional(|| {
+        CurveRegionBoundaryLoop2::new(fragments, &CurveContext::APPROXIMATE_512).unwrap()
+    });
+    assert!(!outcome.is_certified());
+    let boundary = outcome.into_unverified();
+    let contour = crate::test_support::decided_ok(retained_native_loop_to_contour(
+        &boundary,
+        FillRule::NonZero,
+        &CurveContext::APPROXIMATE_512,
+    ));
+    let qualified = crate::provisional(|| contour.signed_area().unwrap().unwrap());
+    assert!(!qualified.is_certified());
+    assert!(matches!(
+        contour.signed_area(),
+        Err(CurveError::AmbiguousCurveStringConnection)
+    ));
+    let replay = crate::provisional(|| contour.clone().signed_area().unwrap().unwrap());
+    assert!(!replay.is_certified());
+    let strict_path = curve_path_from_native_contour(&contour, &CurveContext::STRICT);
+    assert!(
+        matches!(strict_path, Err(ExactCurveError::Blocked(blocker)) if blocker.reason() == UncertaintyReason::RealSign)
+    );
+    let recovered = crate::provisional(|| {
+        curve_path_from_native_contour(&contour, &CurveContext::APPROXIMATE_512).unwrap()
+    });
+    assert!(!recovered.is_certified());
+    assert_eq!(recovered.as_unverified().curves().len(), 3);
+}

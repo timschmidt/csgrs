@@ -14,6 +14,29 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve contour junctions on closed-boundary operations (29 November 2026)
+
+A native contour retains its junction evidence through conversion and cache
+reads. On a 4-by-2 rectangle the release client checked area 8 and a complete
+skeleton of six nodes, five arcs and maximum time 1. The same client used
+both the checked ring constructor and a copy through the unchecked constructor.
+Two processes per revision ran five trials each on x86-64 (Xeon E5-2680 v2,
+rustc 1.100.0, default features). Each trial timed 100,000 warm area reads
+and 500 graph constructions. The table gives median nanoseconds per call.
+
+| Construction and operation | `62beca5c4` | Revised |
+| --- | ---: | ---: |
+| Checked, cached signed area | 41.5 | 44 |
+| Unchecked, cached signed area | 41.5 | 44 |
+| Checked, complete skeleton | 25,221.5 | 25,319.5 |
+| Unchecked, complete skeleton | 25,151.5 | 25,135 |
+
+`Contour2` occupied 56 bytes on native x86-64 before and after. The revised
+WASI layout occupied 28 bytes. The native development client grew from
+5,816,072 to 5,818,776 bytes. Heap peaks and shipped binary sizes are
+unmeasured. Retain the junction evidence for correct strict and provisional
+replay and revisit the warm area cost at the next coordinated release.
+
 ### Hyperspatial spherical inverse latitude replay (29 November 2026)
 
 On `d5305b844`, a fresh spherical inverse with normalized northing 1,024

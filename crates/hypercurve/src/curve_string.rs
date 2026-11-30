@@ -74,6 +74,32 @@ pub struct CurveString2 {
     segments: Vec<Segment2>,
 }
 
+/// Check adjacent endpoints in traversal order. Open strings have no closing junction.
+pub(crate) fn validate_segment_connections(segments: &[Segment2]) -> CurveResult<()> {
+    for pair in segments.windows(2) {
+        validate_segment_junction(pair[0].end(), pair[1].start())?;
+    }
+    Ok(())
+}
+
+/// Accept a shared endpoint or a proved zero squared separation. An unresolved
+/// exact comparison has its own diagnostic, including inside provisional operations.
+pub(crate) fn validate_segment_junction(first: &Point2, second: &Point2) -> CurveResult<()> {
+    if first == second {
+        return Ok(());
+    }
+    let distance = first.distance_squared(second);
+    match distance.zero_status() {
+        hyperreal::ZeroKnowledge::Zero => Ok(()),
+        hyperreal::ZeroKnowledge::NonZero => Err(CurveError::DisconnectedCurveString),
+        hyperreal::ZeroKnowledge::Unknown => match is_zero(&distance, &CurveContext::STRICT) {
+            Some(true) => Ok(()),
+            Some(false) => Err(CurveError::DisconnectedCurveString),
+            None => Err(CurveError::AmbiguousCurveStringConnection),
+        },
+    }
+}
+
 impl CurveString2 {
     /// Constructs a curve string from validated connected segments.
     pub fn try_new(segments: Vec<Segment2>) -> CurveResult<Self> {
@@ -101,26 +127,7 @@ impl CurveString2 {
             }
         }
 
-        for adjacent in segments.windows(2) {
-            if adjacent[0].end() == adjacent[1].start() {
-                continue;
-            }
-            let distance = adjacent[0].end().distance_squared(adjacent[1].start());
-            match distance.zero_status() {
-                hyperreal::ZeroKnowledge::Zero => {}
-                hyperreal::ZeroKnowledge::NonZero => {
-                    return Err(CurveError::DisconnectedCurveString);
-                }
-                hyperreal::ZeroKnowledge::Unknown => {
-                    match is_zero(&distance, &CurveContext::STRICT) {
-                        Some(true) => {}
-                        Some(false) => return Err(CurveError::DisconnectedCurveString),
-                        None => return Err(CurveError::AmbiguousCurveStringConnection),
-                    }
-                }
-            }
-        }
-
+        validate_segment_connections(&segments)?;
         Ok(Self { segments })
     }
 

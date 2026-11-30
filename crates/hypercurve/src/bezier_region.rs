@@ -1215,6 +1215,28 @@ impl CurveRegionBoundaryLoop2 {
         &self.fragments
     }
 
+    /// Carry the weakest compatible junction and materialization policy into the
+    /// native contour. Independent Cartesian validation remains available when
+    /// the source supplied no transferable proof.
+    pub(crate) fn native_contour_from_segments(
+        &self,
+        segments: Vec<Segment2>,
+        fill_rule: FillRule,
+        policy: &CurveContext,
+    ) -> Contour2 {
+        let materialized = policy.retained_object_policy();
+        let connection_policy = self.connectivity_policy.and_then(|source| {
+            if materialized.accepts_retained_policy(source) {
+                Some(materialized)
+            } else if source.accepts_retained_policy(materialized) {
+                Some(source)
+            } else {
+                None
+            }
+        });
+        Contour2::from_segments_with_connectivity(segments, fill_rule, connection_policy)
+    }
+
     /// Replay the proof that cyclic neighbours share one endpoint before a
     /// sampling adapter chooses one representation for that endpoint.
     pub(crate) fn replay_connectivity(&self, policy: &CurveContext) -> ExactCurveResult<()> {
@@ -2054,7 +2076,14 @@ fn fragment_certifies_nonnegative_turn(
     }
 }
 
-fn curve_path_from_native_contour(contour: &Contour2) -> ExactCurveResult<CurvePath2> {
+/// Carry the certified cyclic junctions into an equivalent path of native curves.
+fn curve_path_from_native_contour(
+    contour: &Contour2,
+    policy: &CurveContext,
+) -> ExactCurveResult<CurvePath2> {
+    contour.validate_connections(policy).map_err(|cause| {
+        ExactCurveError::invalid_unattributed(CurveOperation2::Construction, cause)
+    })?;
     let curves = contour
         .segments()
         .iter()
@@ -2063,7 +2092,10 @@ fn curve_path_from_native_contour(contour: &Contour2) -> ExactCurveResult<CurveP
             Segment2::Arc(arc) => crate::Curve2::from(arc.clone()),
         })
         .collect();
-    CurvePath2::try_new(curves)
+    Ok(CurvePath2::from_certified_closed_curves(
+        curves,
+        policy.retained_object_policy(),
+    ))
 }
 
 fn native_region_from_curve_paths(
@@ -2270,7 +2302,7 @@ impl CurveRegion2 {
         let paths = material_contours
             .iter()
             .chain(&hole_contours)
-            .map(curve_path_from_native_contour)
+            .map(|contour| curve_path_from_native_contour(contour, policy))
             .collect::<ExactCurveResult<Vec<_>>>()?;
         let roles = std::iter::repeat_n(CurveRegionLoopRole::Material, material_contours.len())
             .chain(std::iter::repeat_n(
@@ -2414,7 +2446,7 @@ impl CurveRegion2 {
     ) -> ExactCurveResult<CurveOutcome<Self>> {
         let paths = contours
             .iter()
-            .map(curve_path_from_native_contour)
+            .map(|contour| curve_path_from_native_contour(contour, policy))
             .collect::<ExactCurveResult<Vec<_>>>()?;
         Self::try_from_boundary_paths_with_policy(&paths, fill_rule, policy)
     }
@@ -2431,7 +2463,7 @@ impl CurveRegion2 {
     ) -> ExactCurveResult<Classification<NativeLoopNesting2>> {
         let paths = contours
             .iter()
-            .map(curve_path_from_native_contour)
+            .map(|contour| curve_path_from_native_contour(contour, policy))
             .collect::<ExactCurveResult<Vec<_>>>()?;
         let region = Self::try_from_boundary_paths_raw(&paths, policy)?;
         region
@@ -6905,7 +6937,7 @@ fn retained_native_loop_to_contour(
         }
     }
     Ok(Classification::Decided(
-        Contour2::from_validated_closed_segments(segments, fill_rule),
+        boundary_loop.native_contour_from_segments(segments, fill_rule, policy),
     ))
 }
 

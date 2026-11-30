@@ -2,6 +2,9 @@
 //! Polygon inputs use exactly representable dyadics, including edges of irrational length.
 //! Graph incidence, source provenance, positive event time and interior location are checked
 //! separately. A translated circle also checks the implicit equation and affine time directly.
+#[path = "support/scalars.rs"]
+mod scalars;
+
 use hypercurve::{
     CircularArc2, Contour2, ContourPointLocation, Curve2, CurvePath2, LineSeg2, Point2,
     RationalBezier2, Segment2, StraightSkeleton2, StraightSkeletonBlocker2,
@@ -113,6 +116,116 @@ fn line_image_skeleton_checks_both_sides_of_a_knot() {
             }
         }
     }
+}
+
+/// The disk shortcut needs a complete turn, and each wavefront junction needs
+/// two incident source endpoints. Check outer closure and internal adjacency independently.
+#[test]
+fn skeleton_rejects_open_and_disconnected_unchecked_contours() {
+    use hypercurve::{CurveError, CurveOperation2, CurveString2, ExactCurveError, FillRule};
+
+    let arc = |start, end| {
+        Segment2::Arc(
+            CircularArc2::try_from_center(start, end, Point2::from_values(0, 0), false).unwrap(),
+        )
+    };
+    let east = Point2::from_values(1, 0);
+    let north = Point2::from_values(0, 1);
+    let west = Point2::from_values(-1, 0);
+    let quarter = arc(east.clone(), north);
+    for (segments, cause) in [
+        (vec![quarter.clone()], CurveError::DisconnectedCurveString),
+        (
+            vec![quarter, arc(west, east)],
+            CurveError::DisconnectedCurveString,
+        ),
+        (vec![], CurveError::EmptyCurveString),
+    ] {
+        let contour =
+            Contour2::new_unchecked(CurveString2::new_unchecked(segments), FillRule::NonZero);
+        let check = || {
+            assert_eq!(contour.signed_area(), Err(cause.clone()));
+            assert_eq!(contour.signed_x_first_moment(), Err(cause.clone()));
+            assert!(matches!(contour.merge_adjacent_collinear_lines(),
+                Err(ExactCurveError::Invalid { operation: CurveOperation2::Construction, cause: ref error, .. })
+                    if error == &cause));
+            for result in [
+                contour.straight_skeleton().map(|_| ()),
+                contour.straight_skeleton_vertex_trajectories().map(|_| ()),
+                contour.straight_skeleton_local_arc_events().map(|_| ()),
+                contour.straight_skeleton_splice_events().map(|_| ()),
+                contour
+                    .straight_skeleton_global_contact_events()
+                    .map(|_| ()),
+            ] {
+                assert_eq!(
+                    result,
+                    Err(ExactCurveError::Invalid {
+                        operation: CurveOperation2::StraightSkeleton,
+                        family: None,
+                        cause: cause.clone(),
+                    })
+                );
+            }
+        };
+        check();
+        provisional(check).certified().unwrap();
+    }
+}
+
+/// A mathematically closed last join still needs an exact proof. Replacing
+/// the unresolved expression with the proved endpoint admits the same triangle.
+#[test]
+fn unchecked_skeleton_distinguishes_an_undecided_join() {
+    use hypercurve::{
+        CurveError, CurveOperation2, CurveString2, ExactCurveError, FillRule, UncertaintyReason,
+    };
+
+    let triangle = |last| {
+        let points = [
+            Point2::from_values(0, 0),
+            Point2::from_values(2, 0),
+            Point2::from_values(0, 2),
+            Point2::new(last, Real::zero()),
+        ];
+        points
+            .windows(2)
+            .map(|p| Segment2::Line(LineSeg2::try_new(p[0].clone(), p[1].clone()).unwrap()))
+            .collect()
+    };
+    let uncertain = Contour2::new_unchecked(
+        CurveString2::new_unchecked(triangle(scalars::terminally_unresolved_zero())),
+        FillRule::NonZero,
+    );
+    let check = || {
+        assert_eq!(
+            uncertain.signed_area(),
+            Err(CurveError::AmbiguousCurveStringConnection)
+        );
+        for result in [
+            uncertain.straight_skeleton().map(|_| ()),
+            uncertain
+                .straight_skeleton_global_contact_events()
+                .map(|_| ()),
+        ] {
+            assert!(matches!(result, Err(ExactCurveError::Blocked(b))
+                if b.operation() == CurveOperation2::StraightSkeleton && b.reason() == UncertaintyReason::RealSign));
+        }
+    };
+    check();
+    provisional(check).certified().unwrap();
+    let segments = triangle(Real::zero());
+    let checked = Contour2::try_new(segments.clone()).unwrap();
+    let unchecked =
+        Contour2::new_unchecked(CurveString2::new_unchecked(segments), FillRule::NonZero);
+    assert_eq!(unchecked.signed_area().unwrap(), Some(Real::from(2)));
+    assert_eq!(
+        unchecked.signed_x_first_moment().unwrap(),
+        Some((Real::from(4) / Real::from(3)).unwrap())
+    );
+    let skeleton = checked.straight_skeleton().unwrap();
+    assert!(skeleton.skeleton().is_some());
+    assert_eq!(unchecked.straight_skeleton().unwrap(), skeleton);
 }
 
 /// A smooth join between two arcs on the same circle follows its original radius.

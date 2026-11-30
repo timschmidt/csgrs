@@ -1,21 +1,26 @@
+//! Native contour admission, cyclic traversal, winding and filled-point queries.
 mod support;
 use hypercurve::{
     BulgeVertex2, Classification, Contour2, ContourPointLocation, CurveError, FillRule,
     PredicatePolicy, Real, Segment2, SegmentKindCounts, UncertaintyReason,
 };
 
+/// Lift an integer coordinate or bulge without rounding.
 fn s(value: i32) -> Real {
     value.into()
 }
 
+/// Build an exact Cartesian test point.
 fn p(x: i32, y: i32) -> hypercurve::Point2 {
     hypercurve::Point2::new(s(x), s(y))
 }
 
+/// Attach an integer bulge to the outgoing edge of a fixture vertex.
 fn vertex(x: i32, y: i32, bulge: i32) -> BulgeVertex2 {
     BulgeVertex2::new(p(x, y), s(bulge))
 }
 
+/// Require a native directed line with the specified endpoints.
 fn assert_line(segment: &Segment2, start: hypercurve::Point2, end: hypercurve::Point2) {
     let Segment2::Line(line) = segment else {
         panic!("expected line segment");
@@ -24,10 +29,12 @@ fn assert_line(segment: &Segment2, start: hypercurve::Point2, end: hypercurve::P
     assert_eq!(line.end(), &end);
 }
 
+/// Use strict predicates for the classified fixture queries.
 fn policy() -> PredicatePolicy {
     PredicatePolicy::STRICT
 }
 
+/// Build the positively oriented square [0,4]².
 fn rectangle() -> Contour2 {
     Contour2::from_bulge_vertices(&[
         vertex(0, 0, 0),
@@ -38,6 +45,7 @@ fn rectangle() -> Contour2 {
     .unwrap()
 }
 
+/// Start the same positive square at the opposite corner.
 fn rotated_rectangle() -> Contour2 {
     Contour2::from_bulge_vertices(&[
         vertex(4, 4, 0),
@@ -48,6 +56,7 @@ fn rotated_rectangle() -> Contour2 {
     .unwrap()
 }
 
+/// Build the clockwise traversal of the square.
 fn reversed_rectangle() -> Contour2 {
     Contour2::from_bulge_vertices(&[
         vertex(0, 0, 0),
@@ -58,6 +67,7 @@ fn reversed_rectangle() -> Contour2 {
     .unwrap()
 }
 
+/// Four zero bulges give a four-line, nonzero-winding cycle.
 #[test]
 fn contour_builds_closed_bulge_loop() {
     let contour = rectangle();
@@ -72,6 +82,7 @@ fn contour_builds_closed_bulge_loop() {
     );
 }
 
+/// Two adjacent unit intervals still lack the return to their starting point.
 #[test]
 fn contour_rejects_open_segment_chain() {
     let segments = vec![
@@ -82,6 +93,7 @@ fn contour_rejects_open_segment_chain() {
     let err = Contour2::try_new(segments).expect_err("open chain is not a contour");
     assert_eq!(err, CurveError::DisconnectedCurveString);
 }
+/// Require the directed bottom edge after removing its middle subdivision.
 #[test]
 fn contour_merge_adjacent_collinear_lines() {
     let contour = Contour2::from_bulge_vertices(&[
@@ -108,6 +120,7 @@ fn contour_merge_adjacent_collinear_lines() {
     assert_line(&merged.segments()[1], p(4, 0), p(4, 4));
 }
 
+/// Retain the semicircle between the two directed lines.
 #[test]
 fn contour_line_merge_preserves_mixed_segment_kinds() {
     let contour = Contour2::try_new(vec![
@@ -132,6 +145,7 @@ fn contour_line_merge_preserves_mixed_segment_kinds() {
     assert!(matches!(merged.segments()[2], Segment2::Line(_)));
 }
 
+/// Join the two halves of a straight side across index zero and check traversal.
 #[test]
 fn contour_merge_adjacent_collinear_lines_merges_wraparound_run() {
     let contour = Contour2::from_bulge_vertices(&[
@@ -157,6 +171,7 @@ fn contour_merge_adjacent_collinear_lines_merges_wraparound_run() {
     assert_line(&merged.segments()[1], p(4, 0), p(4, 4));
     assert_line(&merged.segments()[3], p(0, 4), p(0, 0));
 }
+/// Distinguish a strict interior point, an exterior point, an edge and a vertex.
 #[test]
 fn rectangle_classifies_inside_outside_and_boundary() {
     let contour = rectangle();
@@ -179,10 +194,10 @@ fn rectangle_classifies_inside_outside_and_boundary() {
     );
 }
 
+/// Compare all five batch results with individual square queries and check the line inventory.
 #[test]
 fn batched_contour_classification_matches_scalar_classification() {
     let contour = rectangle();
-    let _policy = policy();
     let points = [p(1, 1), p(-1, 1), p(4, 2), p(0, 0), p(9, 2)];
     let facts = hypercurve::Contour2::structural_facts(&contour);
     assert_eq!(facts.segment_kinds, SegmentKindCounts { lines: 4, arcs: 0 });
@@ -196,6 +211,7 @@ fn batched_contour_classification_matches_scalar_classification() {
     );
 }
 
+/// Check batch and single results at shared heights of a subdivided diamond.
 #[test]
 fn batched_line_contour_classification_preserves_half_open_vertex_cases() {
     let contour = Contour2::from_bulge_vertices(&[
@@ -209,7 +225,6 @@ fn batched_line_contour_classification_preserves_half_open_vertex_cases() {
         vertex(-1, 1, 0),
     ])
     .unwrap();
-    let _policy = policy();
     let points = [
         p(0, 0),
         p(0, 1),
@@ -231,6 +246,7 @@ fn batched_line_contour_classification_preserves_half_open_vertex_cases() {
     );
 }
 
+/// Require zero winding, exterior location and no boundary hit to the right of the square.
 #[test]
 fn contour_aabb_miss_classifies_outside_and_zero_winding() {
     let contour = rectangle();
@@ -249,6 +265,7 @@ fn contour_aabb_miss_classifies_outside_and_zero_winding() {
     );
 }
 
+/// Require boundary membership at a point on the maximum-x box face.
 #[test]
 fn contour_aabb_edge_hit_still_checks_boundary() {
     let contour = rectangle();
@@ -263,6 +280,7 @@ fn contour_aabb_edge_hit_still_checks_boundary() {
     );
 }
 
+/// Check winding one in the interior and a boundary diagnostic on the edge.
 #[test]
 fn rectangle_winding_is_positive_inside_and_boundary_is_explicit() {
     let contour = rectangle();
@@ -277,6 +295,7 @@ fn rectangle_winding_is_positive_inside_and_boundary_is_explicit() {
     );
 }
 
+/// Test structural cycle equality across rotation, reversal, fill-rule change and changed coordinates.
 #[test]
 fn exact_boundary_equality_ignores_closed_start_and_direction() {
     let contour = rectangle();
@@ -306,6 +325,7 @@ fn exact_boundary_equality_ignores_closed_start_and_direction() {
     assert!(!contour.has_same_exact_boundary(&different));
 }
 
+/// Two circular turns have winding two and leave the center outside the even-odd fill.
 #[test]
 fn even_odd_fill_uses_winding_parity() {
     let twice = Contour2::from_bulge_vertices_with_fill_rule(
@@ -329,6 +349,7 @@ fn even_odd_fill_uses_winding_parity() {
     );
 }
 
+/// Verify winding signs for opposite traversals of the same two-semicircle disk.
 #[test]
 fn circular_contour_winds_positive_semicircle_counter_clockwise() {
     let contour = Contour2::from_bulge_vertices(&[vertex(0, 0, 1), vertex(2, 0, 1)]).unwrap();
@@ -347,4 +368,77 @@ fn circular_contour_winds_positive_semicircle_counter_clockwise() {
         crate::support::under_classified(&policy(), || reversed.winding_number(&p(1, 0))),
         Classification::Decided(-1)
     );
+}
+
+/// Unchecked open geometry must fail before an exterior box rejection, segment
+/// intersection, empty event replay, region admission or display-ring closure.
+#[test]
+fn open_contour_cannot_publish_closed_topology() {
+    use hypercurve::{
+        ContourIntersectionSet, ContourOperand, CurveOperation2, CurveRegion2, CurveString2,
+        ExactCurveError, FiniteProjectionOptions,
+    };
+
+    let segments = rectangle().segments()[..3].to_vec();
+    let open = Contour2::new_unchecked(CurveString2::try_new(segments).unwrap(), FillRule::NonZero);
+    let closed = rectangle();
+    let events = ContourIntersectionSet::default();
+    let points = [p(2, 2), p(8, 2), p(4, 2)];
+    let invalid = |operation| ExactCurveError::Invalid {
+        operation,
+        family: None,
+        cause: CurveError::DisconnectedCurveString,
+    };
+    let check = || {
+        for point in &points {
+            assert_eq!(
+                open.winding_number(point),
+                Err(invalid(CurveOperation2::Classification))
+            );
+            assert_eq!(
+                open.classify_point(point),
+                Err(invalid(CurveOperation2::Classification))
+            );
+            assert_eq!(
+                open.point_on_boundary(point),
+                Err(invalid(CurveOperation2::Classification))
+            );
+        }
+        assert_eq!(
+            open.classify_points(&points),
+            vec![Err(invalid(CurveOperation2::Classification)); points.len()]
+        );
+        assert_eq!(
+            open.has_self_contacts(),
+            Err(invalid(CurveOperation2::Classification))
+        );
+        for result in [
+            open.intersect_contour(&closed),
+            closed.intersect_contour(&open),
+            open.intersect_self(),
+        ] {
+            assert_eq!(result.unwrap_err(), invalid(CurveOperation2::Intersection));
+        }
+        for result in [
+            open.split_at_self_intersections(&events),
+            open.split_at_intersections(&events, ContourOperand::First),
+        ] {
+            assert_eq!(result.unwrap_err(), invalid(CurveOperation2::Subdivision));
+        }
+        for result in [
+            CurveRegion2::try_from_native_material_contours(vec![open.clone()]),
+            CurveRegion2::try_from_native_boundary_contours(
+                std::slice::from_ref(&open),
+                FillRule::NonZero,
+            ),
+        ] {
+            assert_eq!(result.unwrap_err(), invalid(CurveOperation2::Construction));
+        }
+        assert_eq!(
+            open.project_to_finite_ring(&FiniteProjectionOptions::try_new(0.1).unwrap()),
+            Err(CurveError::DisconnectedCurveString)
+        );
+    };
+    check();
+    hypercurve::provisional(check).certified().unwrap();
 }

@@ -33003,6 +33003,79 @@ ledger. The WASM checks built the library and documentation. These results
 cover the library, with separate records for the atlas and selected tests.
 Other test, benchmark, fuzz and support files still require review.
 
+## Hypercurve contour junctions and closed-boundary consumers (29 November 2026)
+
+Reviewed the complete native contour implementation in
+`crates/hypercurve/src/contour.rs` and its public harness in
+`crates/hypercurve/tests/hypercurve_contour.rs`. The scope includes
+constructor and cached evidence, directed dyadic endpoints and sweep packing,
+Green integrals, half-open line and arc crossings, batch queries, cyclic
+merging, structural boundary equality and the public intersection and split
+entry points. Their underlying event and subdivision algorithms have separate
+review obligations. The merge docs now describe the outer endpoints the method
+returns. The old text claimed a per-segment source-index report.
+
+On `62beca5c4`, a single unit quarter-circle supplied to
+`Contour2::new_unchecked` reached a completed disk skeleton. The new
+public witnesses exercise an open arc, an internal gap with coincident outer
+endpoints, an empty sequence and an exact but unresolved trigonometric join.
+A valid unchecked triangle recovers area 2, first moment 4/3 and the same
+complete graph as its checked counterpart. A three-edge open square is
+rejected by point and batch queries, intersection in either operand order,
+empty-event subdivision, native region admission and finite projection.
+Checked constructors and retained loop builders carry junction evidence.
+An unchecked loop scans adjacent segments and the closing join under strict
+comparison. Only a successful scan publishes the reusable bit. Its purpose is
+adjacency and closure; simplicity, fill and primitive incidences have their
+own evidence. These are P6, P8, P19 and P37 checks.
+
+The release before/after probe also queried the quarter-circle beyond its
+bounds. Before the fix it returned Outside, reported a signed area near π/4
+and produced a closed three-point display ring. The revised calls return the
+disconnected-string diagnostic before classification, integration or export.
+
+A separate regression in
+`crates/hypercurve/src/bezier_region/retained_circular_tests.rs` found that a
+native copy of a provisionally connected three-line loop supplied a signed area
+to a strict caller. Native materialization and Boolean line compaction now
+carry compatible source and materialization policies. Compatible replay
+records the terminal receipt on every use, including a cached area read and a
+clone. Only a previously proved exact junction permits the cached signed area
+to bypass policy replay. A strict caller can establish its own junction proof. The fixture's
+trigonometric endpoint remains unresolved, so strict area returns the ambiguous
+connection diagnostic and strict path promotion returns a scalar-sign blocker.
+The provisional area and path still complete with their qualification.
+
+Reviewed the affected consumers in `crates/hypercurve/src/straight_skeleton.rs`,
+`crates/hypercurve/src/self_intersect.rs`, `crates/hypercurve/src/finite_projection.rs`
+and `crates/hypercurve/src/bezier_region.rs`, Boolean materialization in
+`crates/hypercurve/src/curve_region_boolean.rs`, and the junction and error paths
+in `crates/hypercurve/src/curve_string.rs` and `crates/hypercurve/src/error.rs`.
+Rechecked the changes to `crates/hypercurve/tests/straight_skeleton_radicals.rs`
+against its prior whole-file review. Nineteen incoming files, including the
+rest of the straight-skeleton parent implementation, still await full review.
+
+The default and all-feature native private/hidden inventories each report
+documentation on all 106 contour declarations and both authored trait
+members. All 18 fields, including the three winding-decision payloads, have
+attached prose. Fourteen other emitted methods are standard derives.
+Inspected the rendered contour, packed bounds, winding decision and signed
+area pages. Compared all 15 public contour tests and all 11 public skeleton
+tests with their expanded harness registrations. The expanded library test harness
+registers all eleven contour unit tests and the qualified native-loop witness. The function-local line
+accessor in the eight-line accumulation directly checks its assumed segment
+kind and falls outside the library declaration inventory.
+
+The focused Hypercurve suites passed 113 tests under default features and
+117 under all features. The downstream csgrs suites passed 24 tests and
+the 32-bit WASI run passed 38. Private Rustdoc builds with warnings denied,
+the focused all-feature Clippy check, workspace formatting and seven skeleton
+benchmark smoke cases passed. A broader exploratory integration run completed
+106 of 108 cases before the two long unoptimized analytic-parallel fillet
+cases were stopped. Their results remain unverified. The rectangle probe
+records the P36 cost of retaining the junction proof in the
+[feature tradeoff ledger](feature-tradeoffs.md#hypercurve-contour-junctions-on-closed-boundary-operations-29-november-2026).
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.
