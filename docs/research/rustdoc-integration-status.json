@@ -19,9 +19,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "356e485d4f508601cf8191c4a439a5ca9990e59c072f9d9016782842ec26ed51",
-      "review_base_revision": "aced5a61c",
-      "reviewed_sha256": "27350ebec3cd0b172f4f4f8b3b06c66364e67020fdbf1f08fed70b08c0fecd96",
-      "generated_scope": "Verified every version-4 package record, source and dependency against the frozen all-feature workspace resolve graph. All 551 registry entries matched their versioned index checksums and cached archive bytes. All 26 path versions matched their manifests. The Hypersolve README test adds one direct edge to an existing TOML parser. The Hypercurve guide harness now depends on the same already locked toml 0.8.23. The full-feature locked resolve graph includes the new development edge."
+      "review_base_revision": "dc4d57bab",
+      "reviewed_sha256": "d868388d4b260e33eea64a0a0e9ed28542db2ef3d03cfc8353dfbc434da2bb68",
+      "generated_scope": "Verified every version-4 package record, source and dependency against the frozen all-feature workspace resolve graph. All 551 registry entries matched their versioned index checksums and cached archive bytes. All 26 path versions matched their manifests. The Hypersolve README test adds one direct edge to an existing TOML parser. The Hypercurve guide harness now depends on the same already locked toml 0.8.23. The full-feature locked resolve graph includes the new development edge. The HyperDRC atlas adds one development edge to the existing tempfile package, verified in the locked all-feature resolve graph."
     },
     {
       "path": "Cargo.toml",
@@ -176,15 +176,18 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "efbfaea0347ad2c889e657c3a76ee24eb1a890d2acfaa66d0866da70b50af3a8",
-      "review_base_revision": "9c268c6df",
-      "reviewed_sha256": "efbfaea0347ad2c889e657c3a76ee24eb1a890d2acfaa66d0866da70b50af3a8",
-      "generated_scope": "Reviewed CLI dependencies, the restricted csgrs feature set, docsrs cfg, package include list and three benchmark declarations. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately."
+      "review_base_revision": "dc4d57bab",
+      "reviewed_sha256": "c611a9cb3f3ed4f98a554a5ccd1cdc1da8d657d8888dc2959b71e3ba441044b1",
+      "generated_scope": "Reviewed CLI dependencies, the restricted csgrs feature set, docsrs cfg, package include list and three benchmark declarations. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. The regular test suite registers the atlas example. Its temporary KiCad inputs use the locked tempfile development dependency."
     },
     {
       "path": "crates/hyperdrc/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": false,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "d67cb2e975841dd2cbb0e8212203c2fc92b430ea0b956e85a00d32cae5d29c9a"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "d67cb2e975841dd2cbb0e8212203c2fc92b430ea0b956e85a00d32cae5d29c9a",
+      "generated_scope": "Reviewed every workload factory, outcome check and resource observer, including the three function-local callback aliases. Private example JSON contained 49 documented declarations. The test harness ran five source-reviewed regression tests. Filtered native timing and resource runs exercised KiCad loading and exact inside classifications.",
+      "review_base_revision": "dc4d57bab",
+      "reviewed_sha256": "c4b0a3764cbf3e680af34e4c29aafa59e6ac9881b641c7a14ea4bf3b390fa5b5"
     },
     {
       "path": "crates/hyperdynamics/CHANGELOG.md",

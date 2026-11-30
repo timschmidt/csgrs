@@ -33528,6 +33528,44 @@ builds. Warning-denied private HTML, all-target Clippy, five doctests
 and both WebAssembly library checks passed. The native harnesses supplied
 the execution evidence. Runtime fuzzing is outside this check.
 
+## HyperDRC atlas fixtures and KiCad feature model (30 November 2026)
+
+Reviewed every declaration and callback in `crates/hyperdrc/examples/perf_atlas.rs`
+and every item in `crates/hyperdrc/src/kicad/model.rs`. Traced the inputs through
+the geometry constructors, DRC rules, CAM readers and atlas outcome observer.
+The model docs now explain which objects carry a layer, net, exact anchor or
+nominal diameter, where finite projections can fail, and how the two copper
+aggregation methods handle layer selection, empty input and source failures.
+
+At `dc4d57bab`, a four-square grid shifted diagonally by 0.875 mm on a 1 mm
+pitch had a nonempty regularized intersection with the unshifted grid. The
+workload described the grids as disjoint. The original geometry now has its
+own neighboring-cell workload. The disjoint workload uses a 2 mm pitch.
+A second failing control found that empty geometry reported one occupied
+boundary level. The resource shape now reports zero curves and zero depth
+for that case. A region with holes still reports the coarse depth indicator 2.
+
+Five regressions cover those two cases, the pad anchor and edges displaced
+together by an exact dyadic below binary64 resolution, the required inside
+verdict, and detection of a partial Excellon import. KiCad loads and sampled
+arc and Bézier strokes also require their generated record counts. KiCad
+fixtures use unique temporary files owned by the sweep. The revised point
+classification callback checks the enum directly. Timing comparisons with the
+old callback include its result-string formatting cost.
+
+Private Rustdoc JSON contained 49 documented atlas declarations and 31
+documented board-model declarations. The model separately emitted 12 derived
+trait members. Source review covered the function-local aliases and the five
+test functions exercised by the harness. Both stable private HTML targets
+built with warnings denied. The 39 KiCad track regressions, 13 native
+aggregation tests, five atlas regressions, three doctests, all-target Clippy,
+formatting and the register checks passed under the session's focused-check
+waiver. The native quick resource run completed 29 inside probes including
+the rational square at k = 1024. The quick KiCad run completed 17 timing
+points across pads and segments before the two series reached their time
+ceilings. These runs validate the selected fixtures and outcome reporting.
+The integrated-file register now has 103 of 115 files reviewed.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

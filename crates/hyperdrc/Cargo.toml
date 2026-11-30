@@ -45,6 +45,11 @@ rusqlite = { version = "0.39.0", features = ["bundled"] }
 [dev-dependencies]
 perf-atlas = { path = "../perf-atlas" }
 proptest = "1.6"
+tempfile = "3"
+
+[[example]]
+name = "perf_atlas"
+test = true
 
 [[bench]]
 name = "parser_geometry_smoke"

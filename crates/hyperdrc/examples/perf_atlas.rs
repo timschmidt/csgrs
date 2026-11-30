@@ -10,7 +10,7 @@
 //! - feature, drill, island or flash count (powers of two), for rule
 //!   evaluation over growing layouts;
 //! - clearance relative to the layout pitch, for broad-phase density (how many
-//!   candidates each spatial-index query proposes);
+//!   candidates each spatial-index query can propose);
 //! - distance to the rule edge, `2^-k` mm, for spacing, width and enclosure
 //!   rules decided on either side of the threshold. Exact kinds build native
 //!   regions or drills from exact rationals and go to `k = 1024`; binary64
@@ -20,7 +20,7 @@
 //!
 //! Input kinds: sparse and dense grids, dense grids that violate or narrowly
 //! pass, clustered layouts, layouts whose bounding boxes overlap while the
-//! copper does not (every candidate reaches the exact narrow phase), one-net
+//! copper stays separated, one-net
 //! layouts (rejected before geometry), axis-aligned, 45° (irrational) and round
 //! (native arc) features.
 //!
@@ -29,13 +29,14 @@
 //! that returns a `geometry-uncertainty` finding is marked as failed, and
 //! near-threshold checks are also marked when the verdict is on the wrong side
 //! of the rule. With `--resources`, check results report their finding count
-//! and region results report their native boundary-curve count and nesting
-//! depth (2 when the region has holes).
-use std::cell::RefCell;
+//! and region results report their native boundary-curve count and a coarse
+//! depth indicator (0 for empty, 1 for material only, 2 when holes are present).
+//! Timing mode checks the probe verdict. Resource mode checks the measured
+//! call after warm-up. Configured ceilings can stop a sweep early.
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::io::Write;
 
-use hypercurve::{Contour2, CurveRegion2, LineSeg2, Point2, Segment2};
+use hypercurve::{Contour2, CurveRegion2, LineSeg2, Point2, RegionPointLocation, Segment2};
 use hyperdrc::checks::{
     annular_ring, board_outline_drill_clearance, copper_width_readiness,
     different_net_short_readiness, drill_spacing, drill_to_copper_clearance, exposed_copper,
@@ -54,25 +55,28 @@ use hyperdrc::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar, Violation};
 use hyperreal::{Rational, Real};
 use perf_atlas::{Atlas, Rng, Shape, Shaped, powers_of_two};
 
+/// Count process heap allocations for the optional resource pass.
 #[global_allocator]
 static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 
-/// Spacing rule used by every spacing check, in mm. A dyadic value, so
+/// Default clearance for spacing fixtures, in mm. A dyadic value, so
 /// binary64 layouts can sit exactly at `CLEARANCE ± 2^-k`.
 const CLEARANCE: f64 = 0.25;
 /// Side of a square pad, in mm.
 const PAD: f64 = 0.5;
 /// Drill diameter, in mm.
 const DRILL: f64 = 0.375;
-/// Report coordinates are quantized to this grid (2^-10 mm), so exact lifts
-/// stay short unless an axis asks for more bits.
+/// Grid used to round random pitches, sizes and coordinates before fixture construction (2^-10 mm).
 const QUANTUM: f64 = 1.0 / 1024.0;
 
 // ---------------------------------------------------------------------------
 // Outcomes and shapes
 
+/// Carry either a checked DRC report or the first uncertainty or verdict mismatch, with
+/// deferred finding counts.
 type Findings = Shaped<Result<Vec<Violation>, String>>;
 
+/// Count findings on a completed check, including a successful zero-finding report.
 fn finding_shape(value: &Result<Vec<Violation>, String>) -> Option<Shape> {
     value.as_ref().ok().map(|findings| Shape {
         nodes: findings.len() as u64,
@@ -81,6 +85,7 @@ fn finding_shape(value: &Result<Vec<Violation>, String>) -> Option<Shape> {
     })
 }
 
+/// Extract the first geometry-uncertainty message before treating a check as completed.
 fn uncertainty(findings: &[Violation]) -> Option<String> {
     findings
         .iter()
@@ -114,6 +119,8 @@ fn verdict(findings: Vec<Violation>, expect_finding: bool) -> Findings {
     Shaped::new(value, finding_shape)
 }
 
+/// Count native boundary curves after measurement. Depth encodes empty, material-only, or hole-
+/// bearing output as 0, 1, or 2. An unavailable native handoff or role count omits the shape.
 fn region_shape(value: &Result<PcbRegion, String>) -> Option<Shape> {
     let native = value.as_ref().ok()?.clone().try_into_native().ok()?;
     let curves: usize = native
@@ -124,12 +131,12 @@ fn region_shape(value: &Result<PcbRegion, String>) -> Option<Shape> {
     let holes = native.loop_role_counts().map(|(_, holes)| holes).ok()?;
     Some(Shape {
         nodes: curves as u64,
-        depth: if holes > 0 { 2 } else { 1 },
+        depth: u64::from(curves > 0) + u64::from(holes > 0),
         bits: 0,
     })
 }
 
-/// A region result; nonempty results are forced through exact emptiness.
+/// Check native emptiness on every successful construction so a retained source failure fails the sample.
 fn region(value: Result<PcbRegion, impl std::fmt::Display>) -> Shaped<Result<PcbRegion, String>> {
     let value = value.map_err(|error| error.to_string()).and_then(|region| {
         region
@@ -143,24 +150,32 @@ fn region(value: Result<PcbRegion, impl std::fmt::Display>) -> Shaped<Result<Pcb
 // ---------------------------------------------------------------------------
 // Layout construction
 
+/// Tag generated geometry with the source layer name used by diagnostics.
 fn meta(name: &str) -> Option<LayerMetadata> {
     Some(LayerMetadata {
         name: name.to_owned(),
     })
 }
 
+/// Lift a finite binary64 coordinate to its exact binary value. Nonfinite fixture coordinates
+/// panic.
 fn exact(value: f64) -> Scalar {
     Scalar::try_from(value).expect("finite atlas coordinate")
 }
 
+/// Round generated layout coordinates to the nearest report-grid multiple before lifting them.
 fn quantize(value: f64) -> f64 {
     (value / QUANTUM).round() * QUANTUM
 }
 
+/// Aggregate fixture polygons into one tagged copper, mask, or outline region with construction
+/// failures retained.
 fn profile(polygons: Vec<Polygon>, name: &str) -> PcbRegion {
     polygons_to_profile(polygons, meta(name))
 }
 
+/// Place a single polygon and its independently supplied finite anchor on front copper for the
+/// named net.
 fn feature(kind: CopperKind, net: &str, at: [f64; 2], polygon: Polygon) -> CopperFeature {
     CopperFeature {
         layer: "F.Cu".to_owned(),
@@ -171,6 +186,7 @@ fn feature(kind: CopperKind, net: &str, at: [f64; 2], polygon: Polygon) -> Coppe
     }
 }
 
+/// Place an axis-aligned square on front copper, with its anchor at the center.
 fn pad(net: &str, at: [f64; 2], side: f64) -> CopperFeature {
     feature(
         CopperKind::Pad,
@@ -180,6 +196,7 @@ fn pad(net: &str, at: [f64; 2], side: f64) -> CopperFeature {
     )
 }
 
+/// Assemble rule inputs with a synthetic source name and no outline or panel.
 fn board(copper: Vec<CopperFeature>, drills: Vec<DrillFeature>) -> BoardModel {
     BoardModel {
         source: "atlas".to_owned(),
@@ -190,6 +207,8 @@ fn board(copper: Vec<CopperFeature>, drills: Vec<DrillFeature>) -> BoardModel {
     }
 }
 
+/// Create a netless drill with an exact center and diameter in millimeters and the supplied
+/// plating intent.
 fn drill(at: [Scalar; 2], diameter: Scalar, plated: bool) -> DrillFeature {
     DrillFeature {
         location: at,
@@ -238,6 +257,7 @@ fn clustered(count: usize, pitch: f64, rng: &mut Rng) -> Vec<([f64; 2], usize)> 
     out
 }
 
+/// Named feature-count workloads, in atlas output order.
 const LAYOUTS: [&str; 4] = [
     "sparse grid (gap 1.5 mm)",
     "dense grid, violating (gap 0.125 mm)",
@@ -315,12 +335,22 @@ fn exact_rect(x0: Scalar, y0: Scalar, x1: Scalar, y1: Scalar, name: &str) -> Pcb
     PcbRegion::new(region, meta(name))
 }
 
-fn exact_pad(net: &str, region: PcbRegion, at: [Scalar; 2]) -> CopperFeature {
+/// Build the threshold fixture's native square from its exact x center on the x axis.
+/// The same coordinate anchors the pad for checks that inspect feature locations.
+fn exact_pad(net: &str, center: Scalar) -> CopperFeature {
+    let half = exact(PAD / 2.0);
+    let region = exact_rect(
+        center.clone() - half.clone(),
+        -half.clone(),
+        center.clone() + half.clone(),
+        half,
+        "F.Cu",
+    );
     CopperFeature {
         layer: "F.Cu".to_owned(),
         net: Some(net.to_owned()),
         kind: CopperKind::Pad,
-        location: at,
+        location: [center, exact(0.0)],
         region,
     }
 }
@@ -341,6 +371,7 @@ fn delta(k: u32, sign: i32, non_dyadic: bool) -> Scalar {
 /// 0.125 mm width, ring or margin.
 const F64_KS: [f64; 9] = [4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 32.0, 40.0, 48.0];
 
+/// Return the exponents 1, 2, 4, …, 1024 used in rational threshold probes.
 fn exact_ks() -> Vec<f64> {
     powers_of_two(0, 10)
 }
@@ -348,6 +379,8 @@ fn exact_ks() -> Vec<f64> {
 // ---------------------------------------------------------------------------
 // Spacing rules
 
+/// Register copper, drill, mask, paste, short and silkscreen spacing workloads, including exact
+/// rational threshold decisions.
 fn spacing(atlas: &mut Atlas) {
     let counts = powers_of_two(2, 12);
     let clearance = exact(CLEARANCE);
@@ -422,8 +455,8 @@ fn spacing(atlas: &mut Atlas) {
     atlas.operation(
         "spacing",
         "net_spacing near threshold",
-        "distance to rule edge (2^-k mm)",
-        "Two different-net pads whose gap is the clearance ± 2^-k mm. Exact rectangles carry the offset in rationals; 45° pads have irrational corners; round pads are native arcs. Marked failed when the verdict is on the wrong side.",
+        "perturbation exponent k (mm scale)",
+        "Two different-net pads whose signed edge separation is the clearance ± 2^-k mm (negative means overlap). Exact rectangles carry the offset in rationals; 45° pads have irrational corners; round pads are native arcs. Marked failed when the verdict is on the wrong side.",
     );
     let exact_ks = exact_ks();
     for (kind, sign) in [
@@ -434,22 +467,9 @@ fn spacing(atlas: &mut Atlas) {
             kind,
             &exact_ks,
             move |k, _| {
-                let half = exact(PAD / 2.0);
-                let left = exact_rect(
-                    -half.clone(),
-                    -half.clone(),
-                    half.clone(),
-                    half.clone(),
-                    "F.Cu",
-                );
-                let x0 = half.clone() + exact(CLEARANCE) + delta(k as u32, sign, false);
-                let x1 = x0.clone() + exact(PAD);
-                let right = exact_rect(x0, -half.clone(), x1, half, "F.Cu");
+                let center = exact(PAD + CLEARANCE) + delta(k as u32, sign, false);
                 board(
-                    vec![
-                        exact_pad("A", left, [exact(0.0), exact(0.0)]),
-                        exact_pad("B", right, [exact(PAD + CLEARANCE), exact(0.0)]),
-                    ],
+                    vec![exact_pad("A", exact(0.0)), exact_pad("B", center)],
                     Vec::new(),
                 )
             },
@@ -557,8 +577,8 @@ fn spacing(atlas: &mut Atlas) {
     atlas.operation(
         "spacing",
         "drill_spacing near threshold",
-        "distance to rule edge (2^-k mm)",
-        "Two exact drills whose edge gap is the clearance ± 2^-k mm (or ± 1/(3·2^k) mm); coordinates are exact rationals, so the decision is made at k bits. Marked failed when the verdict is on the wrong side.",
+        "perturbation exponent k (mm scale)",
+        "Two exact drills whose signed edge separation is the clearance ± 2^-k mm (or ± 1/(3·2^k) mm); coordinates are exact rationals, so the specified perturbation survives input conversion. Marked failed when the verdict is on the wrong side.",
     );
     for (kind, sign, non_dyadic) in [
         ("gap c − 2^-k (violates)", -1, false),
@@ -659,6 +679,7 @@ fn spacing(atlas: &mut Atlas) {
         );
     }
 
+    /// Call a single-layer clearance check with its rule distance and minimum reportable area.
     type LayerSpacing = fn(&str, &PcbRegion, &Scalar, &Scalar) -> Vec<Violation>;
     let layer_checks: [(&str, &str, LayerSpacing); 2] = [
         (
@@ -791,6 +812,7 @@ fn dumbbell(at: [f64; 2], neck: f64) -> Vec<Polygon> {
     ]
 }
 
+/// Register per-feature width readiness, island neck morphology and layer sliver workloads.
 fn width(atlas: &mut Atlas) {
     let min_area = &scalar("1e-9");
     let min_width = exact(0.125);
@@ -831,7 +853,7 @@ fn width(atlas: &mut Atlas) {
     atlas.operation(
         "width",
         "copper_width near threshold",
-        "distance to rule edge (2^-k mm)",
+        "perturbation exponent k (mm scale)",
         "One trace whose width is the 0.125 mm minimum ± 2^-k mm. Marked failed when the verdict is on the wrong side.",
     );
     for (kind, sign, angle) in [
@@ -864,7 +886,7 @@ fn width(atlas: &mut Atlas) {
         "width",
         "min_copper_neck_width",
         "copper polygons",
-        "Minimum copper neck (0.125 mm) by morphological opening of the whole layer: erode by half the width, dilate back, and report copper the opening removed.",
+        "Per-island minimum-neck readiness at 0.125 mm, including the convex-width shortcut and morphological opening path.",
     );
     for (kind, neck) in [
         ("plain pads", None),
@@ -898,7 +920,7 @@ fn width(atlas: &mut Atlas) {
     atlas.operation(
         "width",
         "min_copper_neck_width near threshold",
-        "distance to rule edge (2^-k mm)",
+        "perturbation exponent k (mm scale)",
         "One dumbbell whose neck is the 0.125 mm minimum ± 2^-k mm. Marked failed when the verdict is on the wrong side.",
     );
     for (kind, sign) in [
@@ -956,6 +978,8 @@ fn width(atlas: &mut Atlas) {
 // ---------------------------------------------------------------------------
 // Enclosure rules
 
+/// Register plated-hole equivalent-radius checks and copper/mask comparisons on grid and
+/// threshold fixtures.
 fn enclosure(atlas: &mut Atlas) {
     let min_area = &scalar("1e-9");
     let min_ring = exact(0.125);
@@ -1002,7 +1026,7 @@ fn enclosure(atlas: &mut Atlas) {
     atlas.operation(
         "enclosure",
         "annular_ring near threshold",
-        "distance to rule edge (2^-k mm)",
+        "perturbation exponent k (mm scale)",
         "One plated hole in a round land whose radius is hole radius + 0.125 mm ± 2^-k mm; the area-equivalent radius is sqrt(area / π) of a native circle. Marked failed when the verdict is on the wrong side.",
     );
     for (kind, sign) in [
@@ -1028,6 +1052,7 @@ fn enclosure(atlas: &mut Atlas) {
         );
     }
 
+    /// Compare a pair of named layers with a rule margin and minimum finding area.
     type MaskCheck = fn(&str, &PcbRegion, &str, &PcbRegion, &Scalar, &Scalar) -> Vec<Violation>;
     let mask_checks: [(&str, &str, MaskCheck, f64, f64); 3] = [
         (
@@ -1106,7 +1131,7 @@ fn enclosure(atlas: &mut Atlas) {
             atlas.operation(
                 "enclosure",
                 &format!("{name} near threshold"),
-                "distance to rule edge (2^-k mm)",
+                "perturbation exponent k (mm scale)",
                 &format!(
                     "One pad and a rounded mask opening (the pad's exact round-corner offset by its margin) whose margin is the 0.125 mm rule ± 2^-k mm, with no minimum finding area ({name}). Marked failed when the verdict is on the wrong side."
                 ),
@@ -1162,6 +1187,7 @@ fn mask_layers(count: usize, margin: f64) -> (PcbRegion, PcbRegion) {
 // ---------------------------------------------------------------------------
 // Region geometry
 
+/// Ordered polygon fixture families shared by aggregation and area measurements.
 const SHAPES: [&str; 4] = [
     "disjoint squares",
     "overlapping squares (chains)",
@@ -1169,6 +1195,7 @@ const SHAPES: [&str; 4] = [
     "circles (32 report samples)",
 ];
 
+/// Generate one native pad per grid cell, with horizontal overlap only for the chain workload.
 fn shape_polygons(kind: &str, count: usize) -> Vec<Polygon> {
     grid(count, 1.0)
         .into_iter()
@@ -1181,16 +1208,51 @@ fn shape_polygons(kind: &str, count: usize) -> Vec<Polygon> {
         .collect()
 }
 
-/// `count` squares on a 1 mm grid, shifted by `shift` (so two such layers
-/// overlap when `shift` is less than the square side).
-fn squares(count: usize, shift: f64, name: &str) -> PcbRegion {
-    let polygons = grid(count, 1.0)
+/// Place 0.75 mm squares on a grid of the given pitch, shifting both axes equally.
+fn squares(count: usize, pitch: f64, shift: f64, name: &str) -> PcbRegion {
+    let polygons = grid(count, pitch)
         .into_iter()
         .map(|(at, _)| rect_polygon([at[0] + shift, at[1] + shift], [0.75, 0.75], 0.0))
         .collect();
     profile(polygons, name)
 }
 
+/// Label, grid pitch and diagonal shift for paired Boolean operands, in millimeters.
+/// The 1 mm pitch with 0.875 mm shift overlaps the next diagonal cell where present.
+const BOOLEAN_LAYOUTS: [(&str, f64, f64); 3] = [
+    ("overlapping (shift 0.5 mm)", 1.0, 0.5),
+    (
+        "neighbor-cell overlap where present (shift 0.875 mm)",
+        1.0,
+        0.875,
+    ),
+    (
+        "interleaved, disjoint (pitch 2 mm, shift 0.875 mm)",
+        2.0,
+        0.875,
+    ),
+];
+
+/// Require the certified inside verdict promised by every inward-displacement fixture.
+fn inside(layer: &PcbRegion, x: &Scalar, y: &Scalar) -> Result<(), String> {
+    match layer.classify_xy(x.clone(), y.clone()) {
+        Ok(RegionPointLocation::Inside) => Ok(()),
+        Ok(place) => Err(format!("expected inside, classified {place:?}")),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Compare a parser or stroke result with the known number of generated records.
+fn checked_count(actual: usize, expected: usize) -> Result<usize, String> {
+    if actual == expected {
+        Ok(actual)
+    } else {
+        Err(format!("expected {expected} records, produced {actual}"))
+    }
+}
+
+/// Register native region construction, regularized Booleans, offsets, area, report projection,
+/// classification and primitive workloads.
 fn geometry(atlas: &mut Atlas) {
     atlas.operation(
         "geometry",
@@ -1207,6 +1269,7 @@ fn geometry(atlas: &mut Atlas) {
         );
     }
 
+    /// Apply a fallible native binary region operation to the two immutable fixture layers.
     type Boolean =
         fn(&PcbRegion, &PcbRegion) -> Result<PcbRegion, hyperdrc::PcbGeometryUncertainty>;
     let booleans: [(&str, Boolean); 4] = [
@@ -1221,21 +1284,18 @@ fn geometry(atlas: &mut Atlas) {
             name,
             "squares per operand",
             &format!(
-                "Certified regularized {} of two layers of 0.75 mm squares on a 1 mm grid, the second shifted (overlapping by a quarter, or disjoint).",
+                "Certified regularized {} of two grids of 0.75 mm squares. A diagonal shift can overlap a corresponding cell, a neighboring cell, or neither.",
                 name.trim_start_matches("try_")
             ),
         );
-        for (kind, shift) in [
-            ("overlapping (shift 0.5 mm)", 0.5),
-            ("interleaved, disjoint (shift 0.875 mm)", 0.875),
-        ] {
+        for (kind, pitch, shift) in BOOLEAN_LAYOUTS {
             atlas.sweep(
                 kind,
                 &powers_of_two(0, 10),
                 move |n, _| {
                     (
-                        squares(n as usize, 0.0, "A"),
-                        squares(n as usize, shift, "B"),
+                        squares(n as usize, pitch, 0.0, "A"),
+                        squares(n as usize, pitch, shift, "B"),
                     )
                 },
                 move |(a, b)| region(op(a, b)),
@@ -1246,7 +1306,12 @@ fn geometry(atlas: &mut Atlas) {
                 "overlapping (shift 0.5 mm)",
                 ("left squares", &powers_of_two(0, 7)),
                 ("right squares", &powers_of_two(0, 7)),
-                |a, b, _| (squares(a as usize, 0.0, "A"), squares(b as usize, 0.5, "B")),
+                |a, b, _| {
+                    (
+                        squares(a as usize, 1.0, 0.0, "A"),
+                        squares(b as usize, 1.0, 0.5, "B"),
+                    )
+                },
                 move |(a, b)| region(op(a, b)),
             );
             atlas.fuzz(
@@ -1312,14 +1377,14 @@ fn geometry(atlas: &mut Atlas) {
         "geometry",
         "try_area",
         "polygons",
-        "Exact filled area of a layer region.",
+        "Compute exact filled area and format the result to six decimal places in scientific notation.",
     );
     for kind in SHAPES {
         atlas.sweep(
             kind,
             &powers_of_two(1, 9),
             move |n, _| profile(shape_polygons(kind, n as usize), "F.Cu"),
-            |layer| layer.try_area().ok().map(|area| format!("{area:.6e}")),
+            |layer| layer.try_area().map(|area| format!("{area:.6e}")),
         );
     }
 
@@ -1333,23 +1398,18 @@ fn geometry(atlas: &mut Atlas) {
         "union of overlapping layers",
         &powers_of_two(0, 9),
         |n, _| {
-            squares(n as usize, 0.0, "A")
-                .try_union(&squares(n as usize, 0.5, "B"))
+            squares(n as usize, 1.0, 0.0, "A")
+                .try_union(&squares(n as usize, 1.0, 0.5, "B"))
                 .expect("union")
         },
-        |layer| {
-            layer
-                .try_to_multipolygon()
-                .ok()
-                .map(|polygons| polygons.0.len())
-        },
+        |layer| layer.try_to_multipolygon().map(|polygons| polygons.0.len()),
     );
 
     atlas.operation(
         "geometry",
         "classify_xy near boundary",
-        "distance to boundary (2^-k mm)",
-        "Exact point classification 2^-k mm inside a boundary: an exact square's edge (rational point), a 45° square's edge (irrational boundary), and a native circle.",
+        "perturbation exponent k (mm scale)",
+        "Exact point classification with an inward x displacement of 2^-k mm from the boundary: an exact square's edge (rational point), a 45° square's rightmost vertex (irrational x coordinate), and a native circle.",
     );
     let exact_ks = exact_ks();
     atlas.sweep(
@@ -1360,14 +1420,9 @@ fn geometry(atlas: &mut Atlas) {
             let x = exact(0.5) - pow2_inverse(k as u32);
             (square, x, exact(0.0))
         },
-        |(square, x, y)| {
-            square
-                .classify_xy(x.clone(), y.clone())
-                .ok()
-                .map(|place| format!("{place:?}"))
-        },
+        |(square, x, y)| inside(square, x, y),
     );
-    for (kind, round) in [("45° square edge", false), ("circle", true)] {
+    for (kind, round) in [("45° square vertex", false), ("circle", true)] {
         atlas.sweep(
             kind,
             &F64_KS,
@@ -1377,8 +1432,7 @@ fn geometry(atlas: &mut Atlas) {
                 } else {
                     rect_polygon([0.0, 0.0], [1.0, 1.0], 45.0)
                 };
-                // Along the diagonal a 45° square's edge is 0.5 mm from its
-                // centre in both coordinates' sum, x + y = √2/2.
+                // The unit square rotated by 45° has its rightmost vertex at (√2/2, 0).
                 let x = if round {
                     0.5 - 2f64.powi(-(k as i32))
                 } else {
@@ -1386,12 +1440,7 @@ fn geometry(atlas: &mut Atlas) {
                 };
                 (profile(vec![polygon], "F.Cu"), exact(x), exact(0.0))
             },
-            |(layer, x, y)| {
-                layer
-                    .classify_xy(x.clone(), y.clone())
-                    .ok()
-                    .map(|place| format!("{place:?}"))
-            },
+            |(layer, x, y)| inside(layer, x, y),
         );
     }
 
@@ -1399,24 +1448,20 @@ fn geometry(atlas: &mut Atlas) {
         "geometry",
         "primitive construction",
         "report samples",
-        "Construct one pad or trace primitive with native arcs or curves and a report ring of the given sample count.",
+        "Construct a circle or rounded pad and request its area, or sample an arc or cubic Bézier centerline into the requested number of rectangular strokes.",
     );
     let samples = powers_of_two(2, 12);
     atlas.sweep(
         "circle",
         &samples,
         |n, _| n as usize,
-        |&n| circle_polygon([0.0, 0.0], 0.5, n).try_area().ok(),
+        |&n| circle_polygon([0.0, 0.0], 0.5, n).try_area(),
     );
     atlas.sweep(
         "rounded rectangle (samples per corner)",
         &samples,
         |n, _| n as usize,
-        |&n| {
-            rounded_rect_polygon([0.0, 0.0], [1.0, 0.5], 0.125, 15.0, n)
-                .try_area()
-                .ok()
-        },
+        |&n| rounded_rect_polygon([0.0, 0.0], [1.0, 0.5], 0.125, 15.0, n).try_area(),
     );
     atlas.sweep(
         "135° arc trace",
@@ -1424,7 +1469,7 @@ fn geometry(atlas: &mut Atlas) {
         |n, _| n as usize,
         |&n| {
             let polygons = arc_line_polygons([0.0, 0.0], [1.0, 0.0], 135.0, 0.125, n);
-            (!polygons.is_empty()).then_some(polygons.len())
+            checked_count(polygons.len(), n)
         },
     );
     atlas.sweep(
@@ -1434,7 +1479,7 @@ fn geometry(atlas: &mut Atlas) {
         |&n| {
             let polygons =
                 bezier_line_polygons(&[[0.0, 0.0], [0.0, 1.0], [2.0, 1.0], [2.0, 0.0]], 0.125, n);
-            (!polygons.is_empty()).then_some(polygons.len())
+            checked_count(polygons.len(), n)
         },
     );
 }
@@ -1442,7 +1487,8 @@ fn geometry(atlas: &mut Atlas) {
 // ---------------------------------------------------------------------------
 // CAM imports
 
-/// A Gerber layer of `count` features on a 1 mm grid.
+/// Emit metric Gerber strokes or flashes with 4.6 coordinates on a 1 mm grid
+/// (0.375 mm pitch for overlapping square flashes).
 fn gerber(kind: &str, count: usize) -> String {
     let mut out = String::from(
         "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.500000*%\n%ADD11R,0.500000X0.500000*%\n%ADD12C,0.150000*%\n%LPD*%\n",
@@ -1469,6 +1515,7 @@ fn gerber(kind: &str, count: usize) -> String {
     out
 }
 
+/// Emit metric drill hits on a 1 mm grid, selecting the 0.8 mm tool from the midpoint onward.
 fn excellon(count: usize) -> String {
     let mut out = String::from("M48\nMETRIC,TZ\nT01C0.400\nT02C0.800\n%\nT01\n");
     for (index, ([x, y], _)) in grid(count, 1.0).into_iter().enumerate() {
@@ -1485,6 +1532,8 @@ fn excellon(count: usize) -> String {
     out
 }
 
+/// Emit alternating named nets on a 2 mm grid with one front-copper segment or rectangular SMD
+/// pad per cell.
 fn kicad(kind: &str, count: usize) -> String {
     let mut out = String::from(
         "(kicad_pcb (version 20240108) (generator pcbnew)\n (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal))\n (net 0 \"\") (net 1 \"A\") (net 2 \"B\")\n",
@@ -1507,6 +1556,8 @@ fn kicad(kind: &str, count: usize) -> String {
     out
 }
 
+/// Measure Gerber region construction, Excellon hit parsing and KiCad file loading. Reuse the
+/// generated KiCad files across repetitions and remove them after the sweeps.
 fn imports(atlas: &mut Atlas) {
     atlas.operation(
         "import",
@@ -1537,47 +1588,43 @@ fn imports(atlas: &mut Atlas) {
     atlas.sweep(
         "metric, trailing zeros",
         &powers_of_two(0, 16),
-        |n, _| excellon(n as usize),
-        |text| {
-            let drills = parse_excellon(text);
-            (!drills.is_empty()).then_some(drills.len())
-        },
+        |n, _| (excellon(n as usize), n as usize),
+        |(text, expected)| checked_count(parse_excellon(text).len(), *expected),
     );
 
     atlas.operation(
         "import",
         "load_kicad_pcb",
         "board items",
-        "Load a KiCad board file: S-expression parsing, then exact copper regions for every pad or track.",
+        "Read and parse a KiCad board file and require one copper feature per generated pad or track.",
     );
-    let files: RefCell<HashMap<(String, u64), PathBuf>> = RefCell::new(HashMap::new());
+    let mut files = HashMap::new();
     for kind in ["smd pads", "segments"] {
         atlas.sweep(
             kind,
             &powers_of_two(0, 12),
             |n, _| {
-                files
-                    .borrow_mut()
-                    .entry((kind.to_owned(), n as u64))
-                    .or_insert_with(|| {
-                        let path = std::env::temp_dir().join(format!(
-                            "hyperdrc-perf-atlas-{}-{}-{n}.kicad_pcb",
-                            std::process::id(),
-                            kind.replace(' ', "-")
-                        ));
-                        std::fs::write(&path, kicad(kind, n as usize)).expect("write board");
-                        path
-                    })
-                    .clone()
+                let count = n as usize;
+                let file = files.entry((kind, count)).or_insert_with(|| {
+                    let mut file = tempfile::Builder::new()
+                        .suffix(".kicad_pcb")
+                        .tempfile()
+                        .expect("create temporary board");
+                    file.write_all(kicad(kind, count).as_bytes())
+                        .expect("write board");
+                    file.into_temp_path()
+                });
+                (file.to_path_buf(), count)
             },
-            |path| load_kicad_pcb(path).map(|board| board.copper.len()),
+            |(path, expected)| {
+                let board = load_kicad_pcb(path).map_err(|error| format!("{error:#}"))?;
+                checked_count(board.copper.len(), *expected)
+            },
         );
-    }
-    for path in files.into_inner().into_values() {
-        let _ = std::fs::remove_file(path);
     }
 }
 
+/// Select and execute the requested HyperDRC sweeps, then write the atlas report.
 fn main() {
     let mut atlas = Atlas::from_args("hyperdrc");
     spacing(&mut atlas);
@@ -1586,4 +1633,85 @@ fn main() {
     geometry(&mut atlas);
     imports(&mut atlas);
     atlas.finish();
+}
+
+/// Contracts for atlas fixtures and the resource observations made on their results.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Include a neighboring row and column so a shift cannot pass by separating only matching cells.
+    #[test]
+    fn interleaved_disjoint_layers_have_empty_intersection() {
+        let (_, pitch, shift) = BOOLEAN_LAYOUTS[2];
+        let left = squares(4, pitch, 0.0, "A");
+        let right = squares(4, pitch, shift, "B");
+        let overlap = left.try_intersection(&right).expect("exact intersection");
+        assert!(overlap.try_is_empty().unwrap());
+
+        let (_, pitch, shift) = BOOLEAN_LAYOUTS[1];
+        let overlap = squares(4, pitch, 0.0, "A")
+            .try_intersection(&squares(4, pitch, shift, "B"))
+            .unwrap();
+        assert_eq!(
+            overlap.classify_xy(exact(1.0), exact(1.0)).unwrap(),
+            RegionPointLocation::Inside
+        );
+    }
+
+    /// A threshold shift smaller than a binary64 ulp must move the anchor and both edges together.
+    #[test]
+    fn exact_pad_carries_its_perturbed_center() {
+        let center = exact(0.75) + pow2_inverse(128);
+        let pad = exact_pad("B", center.clone());
+        assert_eq!(pad.location, [center.clone(), exact(0.0)]);
+        for x in [center.clone() - exact(0.25), center + exact(0.25)] {
+            assert_eq!(
+                pad.region.classify_xy(x, exact(0.0)).unwrap(),
+                RegionPointLocation::Boundary
+            );
+        }
+    }
+
+    /// The inward-probe workload must reject certified boundary and outside answers.
+    #[test]
+    fn inward_probe_checks_the_classification() {
+        let pad = exact_rect(exact(0.0), exact(0.0), exact(1.0), exact(1.0), "F.Cu");
+        let y = exact(0.5);
+        assert!(inside(&pad, &exact(0.5), &y).is_ok());
+        assert!(
+            inside(&pad, &exact(0.0), &y)
+                .unwrap_err()
+                .contains("Boundary")
+        );
+        assert!(
+            inside(&pad, &exact(-1.0), &y)
+                .unwrap_err()
+                .contains("Outside")
+        );
+    }
+
+    /// Losing one of several records must fail even when some output survives.
+    #[test]
+    fn partial_import_fails_the_count_contract() {
+        let text = excellon(4);
+        assert_eq!(checked_count(parse_excellon(&text).len(), 4), Ok(4));
+        let truncated = text
+            .lines()
+            .filter(|line| *line != "X001000Y001000")
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            checked_count(parse_excellon(&truncated).len(), 4).unwrap_err(),
+            "expected 4 records, produced 3"
+        );
+    }
+
+    /// An empty filled set has neither boundary curves nor occupied boundary levels.
+    #[test]
+    fn empty_region_has_zero_resource_depth() {
+        let empty = squares(0, 1.0, 0.0, "A");
+        assert!(empty.try_is_empty().unwrap());
+        assert_eq!(region_shape(&Ok(empty)), Some(Shape::default()));
+    }
 }

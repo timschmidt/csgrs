@@ -1,7 +1,5 @@
-//! KiCad board data model.
-//!
-//! Parsers populate this richer model before the check layer flattens geometry
-//! into per-layer regiones.
+//! Source features used by board-level design checks. Copper retains its layer,
+//! net, anchor and native region until a check requests an aggregate layer.
 
 use std::collections::BTreeMap;
 
@@ -9,32 +7,33 @@ use crate::geometry::regions_to_profile;
 use crate::{LayerMetadata, PcbGeometryUncertainty, PcbRegion, Scalar};
 
 #[derive(Clone, Debug)]
-/// Public data model for `BoardModel`.
+/// Board input for design checks, including individual copper features and drill hits.
+/// Optional profiles carry the imported outline and panel graphics when available.
 pub struct BoardModel {
-    /// Field `source`.
+    /// Board filename or caller-supplied label used in findings and geometry diagnostics.
     pub source: String,
-    /// Field `copper`.
+    /// Layer-specific copper features in input order. A multilayer pad or via may contribute several entries.
     pub copper: Vec<CopperFeature>,
-    /// Field `drills`.
+    /// Individual holes in board coordinates, including holes without an associated net.
     pub drills: Vec<DrillFeature>,
-    /// Field `board_outline`.
+    /// Profile assembled from imported board-edge graphics when present.
     pub board_outline: Option<PcbRegion>,
-    /// Field `panel_features`.
+    /// Profile assembled from recognized panel graphics when present.
     pub panel_features: Option<PcbRegion>,
 }
 
 #[derive(Clone, Debug)]
-/// Public data model for `CopperFeature`.
+/// One source feature on one copper layer, with the region consumed by native checks.
 pub struct CopperFeature {
-    /// Field `layer`.
+    /// Layer identifier used for filtering and grouping, for example `F.Cu`.
     pub layer: String,
-    /// Field `net`.
+    /// Electrical net name when known to the importer or fixture.
     pub net: Option<String>,
-    /// Field `kind`.
+    /// Source category used to select applicable design rules.
     pub kind: CopperKind,
-    /// Field `region`.
+    /// Filled footprint on this layer. Checked operations propagate retained construction failures.
     pub region: PcbRegion,
-    /// Field `location`.
+    /// Representative XY anchor in millimeters used for locating and reporting this feature.
     pub location: [Scalar; 2],
 }
 
@@ -51,6 +50,7 @@ impl CopperFeature {
         ])
     }
 
+    /// Project the anchor for finite output after checking source geometry and the shared work budget.
     pub(crate) fn try_location_f64(&self) -> Result<[f64; 2], PcbGeometryUncertainty> {
         crate::operations::evaluate("copper-feature-location", Some(&self.layer), || {
             self.region
@@ -67,34 +67,36 @@ impl CopperFeature {
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-/// Public enumeration for `CopperKind`.
+/// Source role of a copper feature, independent of its boundary representation.
 pub enum CopperKind {
-    /// Variant `Pad`.
+    /// Footprint land on the specified layer.
     Pad,
-    /// Variant `Via`.
+    /// Copper land of a layer transition. Its bore is recorded separately.
     Via,
-    /// Variant `Segment`.
+    /// Routed track copper on one layer.
     Segment,
-    /// Variant `Zone`.
+    /// Copper contributed by a board zone.
     Zone,
     /// Source-addressable copper artwork that is neither a pad, route, via, nor zone.
     Artwork,
 }
 
 #[derive(Clone, Debug)]
-/// Public data model for `DrillFeature`.
+/// A hole represented by a single center and diameter in millimeters.
+/// This record carries neither a routed slot path nor a drill span.
 pub struct DrillFeature {
-    /// Field `location`.
+    /// Hole center in board XY coordinates, in millimeters.
     pub location: [Scalar; 2],
-    /// Field `diameter`.
+    /// Nominal hole diameter in millimeters as supplied by the source.
     pub diameter: Scalar,
-    /// Field `net`.
+    /// Electrical net name when known to the importer or fixture.
     pub net: Option<String>,
-    /// Field `plated`.
+    /// Whether the source or importer treats this hole as plated. Excellon imports with unknown plating use false.
     pub plated: bool,
 }
 
 impl DrillFeature {
+    /// Round each center coordinate to binary64 for compatibility consumers, returning `None` on failed or nonfinite conversion.
     pub(crate) fn location_f64_compatibility(&self) -> Option<[f64; 2]> {
         Some([
             self.location[0]
@@ -119,6 +121,7 @@ impl DrillFeature {
         })
     }
 
+    /// Round the supplied diameter for finite report consumers. This conversion does not validate its sign.
     pub(crate) fn diameter_f64_compatibility(&self) -> Option<f64> {
         self.diameter
             .to_f64_lossy()
@@ -127,7 +130,8 @@ impl DrillFeature {
 }
 
 impl BoardModel {
-    /// Build exact per-layer profiles, retaining geometry failures.
+    /// Aggregate matching layers under STRICT, retaining geometry failures. An empty selection
+    /// includes every layer present in the feature list. Unmatched names contribute no results.
     /// Finite report projection is a separate, fallible operation.
     /// Layer names are returned in lexical order. Authored feature order within
     /// each layer is retained; selection order does not reorder the result.
@@ -163,7 +167,8 @@ impl BoardModel {
         })
     }
 
-    /// Combine all copper natively, retaining failures without a report projection.
+    /// Union all copper in board XY under STRICT, across layers and nets.
+    /// No copper yields an empty region. Source and aggregation failures propagate.
     pub fn all_copper(&self) -> Result<PcbRegion, PcbGeometryUncertainty> {
         crate::operations::evaluate("all-copper", Some(&self.source), || {
             let regions = self
