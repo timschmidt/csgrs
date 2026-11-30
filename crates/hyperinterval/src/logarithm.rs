@@ -5,6 +5,7 @@ use crate::{
 };
 use num_bigint::BigInt;
 use num_traits::{One, Zero};
+/// A possibly unbounded logarithm range and its operation-local domain coverage.
 type Image = RangeEnclosure<ExtendedInterval<DyadicInterval>>;
 impl DyadicInterval {
     /// Tight outward natural logarithm on the grid `2^precision`.
@@ -39,8 +40,10 @@ impl DyadicInterval {
 #[cfg(feature = "rational")]
 impl crate::RationalInterval {
     /// Tight natural-logarithm enclosure of the defined real source domain.
-    /// Requires rational+dyadic. Intervals reaching zero from above return an
-    /// explicit lower-unbounded enclosure with Partial coverage. Exact rational
+    /// Requires the `rational` and `dyadic` features. A nonpositive lower and
+    /// positive upper endpoint yield a lower-unbounded image with partial coverage.
+    /// A nonempty source without positive members returns `EmptyDomain`. An
+    /// empty source yields an empty range with complete coverage. Exact rational
     /// inputs are retained through every budgeted refinement attempt.
     /// Stored fractions and singleton comparisons follow the budget in [`Self::exp`].
     pub fn log(&self, precision: i32, budget: &mut DyadicBudget) -> Result<Image, IntervalError> {
@@ -73,12 +76,15 @@ impl crate::RationalInterval {
         assemble(point(a, budget)?, upper, budget)
     }
 }
+/// Pair the computed real range with the coverage established on its source.
 fn image(
     range: ExtendedInterval<DyadicInterval>,
     domain: DomainCoverage,
 ) -> Result<Image, IntervalError> {
     Ok(RangeEnclosure { range, domain })
 }
+/// Build the lower-unbounded logarithm image when the source crosses or touches
+/// zero and has positive members. The ray ends at the outward upper grid point.
 fn partial(upper: DyadicInterval, budget: &mut DyadicBudget) -> Result<Image, IntervalError> {
     let (_, b, e) = upper.bounds().expect("nonempty point image");
     budget.reserve(b.bits().max(1), 2, false)?;
@@ -87,6 +93,8 @@ fn partial(upper: DyadicInterval, budget: &mut DyadicBudget) -> Result<Image, In
         DomainCoverage::Partial,
     )
 }
+/// Select the outer extrema of two nonempty endpoint enclosures for an entirely
+/// positive source. Charge the budget for building their common finite interval.
 fn assemble(
     lower: DyadicInterval,
     upper: DyadicInterval,
@@ -99,7 +107,10 @@ fn assemble(
         DomainCoverage::Complete,
     )
 }
-// Positive exact source n/d * 2^e. Normalize it to m*2^k, 1<=m<2.
+/// Enclose the logarithm of the positive exact value `(n/d) * 2^e`. Split it
+/// into a mantissa in [1, 2) and a power of two. Use the known side of one
+/// when combining the two logarithms and charge each refinement until the
+/// output grid separates adjacent bounds. One returns an exact zero.
 fn endpoint(
     n: &BigInt,
     d: &BigInt,
@@ -186,9 +197,10 @@ fn endpoint(
         working = working.checked_mul(2).ok_or(IntervalError::Overflow)?;
     }
 }
-// log(m)=2*atanh(t), t=(m-1)/(m+1). Here 0<t<=1/3, and
-// directed argument rounding keeps t<=1/2. Successive positive series terms
-// have ratio <=1/4, so twice the next term bounds the entire omitted tail.
+/// Enclose twice the inverse hyperbolic tangent at `t = n/d` in (0, ⅓].
+/// Directed rounding keeps the working argument at most ½, so successive
+/// term ratios are at most ¼. Twice the first omitted term
+/// bounds the tail before scaling the sum by two.
 fn series(
     n: &BigInt,
     d: &BigInt,

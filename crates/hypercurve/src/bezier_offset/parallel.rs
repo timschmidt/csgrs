@@ -20,6 +20,9 @@ pub(crate) struct BezierParallelCircleIncidence2 {
 }
 
 impl BezierParallel2 {
+    /// Replay an unshifted native parallel point at its retained parameter.
+    /// The original rational weight must be nonzero. A stationary source
+    /// needs a proved zero distance because it has no regular unit normal.
     pub(crate) fn checked_native_point(
         &self,
         parameter: &CurveParameter2,
@@ -37,13 +40,19 @@ impl BezierParallel2 {
                 return Err(invalid(CurveError::InvalidCurveParameter));
             }
         }
-        if self.distance().zero_status() != ZeroKnowledge::Zero
+        let zero_distance = self.strict_distance_is_zero();
+        if zero_distance != Classification::Decided(true)
             && !crate::ExactCurveError::decided(
                 operation,
                 self.source_tangent_nonzero_at(parameter, policy)
                     .map_err(invalid)?,
             )?
         {
+            // A stationary source has no normal. Only a decided nonzero
+            // displacement makes this an invalid evaluation.
+            if let Classification::Uncertain(reason) = zero_distance {
+                return Err(crate::ExactCurveError::blocked(operation, family, reason));
+            }
             return Err(invalid(CurveError::InvalidCurveParameter));
         }
         BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
@@ -6509,6 +6518,18 @@ impl BezierParallel2 {
         &self.data.distance
     }
 
+    /// Decide whether source evaluation exactly represents this parallel.
+    /// An unresolved strict decision leaves the original signed distance in force.
+    pub(crate) fn strict_distance_is_zero(&self) -> Classification<bool> {
+        match crate::classify::is_zero(self.distance(), &CurveContext::STRICT) {
+            Some(zero) => Classification::Decided(zero),
+            None if hypersolve::work_budget::exhaustion().is_some() => {
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            }
+            None => Classification::Uncertain(UncertaintyReason::RealSign),
+        }
+    }
+
     /// Evaluates the retained source at any finite affine parameter.
     ///
     /// Corner construction uses this after an offset-incidence solve has
@@ -7507,7 +7528,7 @@ impl BezierParallel2 {
         depth_limit_reached: &mut bool,
     ) -> CurveResult<Classification<CertifiedBezierParallelApproximation2>> {
         let normal_distance = if !matches!(self.source(), BezierParallelSource2::Rational(_))
-            && crate::classify::is_zero(self.distance(), &CurveContext::STRICT) == Some(true)
+            && self.strict_distance_is_zero() == Classification::Decided(true)
         {
             None
         } else {

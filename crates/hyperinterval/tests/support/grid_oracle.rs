@@ -1,8 +1,11 @@
 //! Exact directed GMP grid conversion shared by transcendental oracles.
 use rug::Rational;
+/// Convert signed mantissa and exponent pairs into exact GMP rationals.
 #[path = "dyadic_oracle.rs"]
 mod dyadic_oracle;
 pub use dyadic_oracle::q;
+/// Scale the two rational bounds to grid units, floor the lower and ceil the
+/// upper, then restore the binary exponent. Large shifts allocate exact integers.
 pub fn bounds(lower: Rational, upper: Rational, precision: i32) -> (Rational, Rational) {
     let mut lo = lower;
     let mut hi = upper;

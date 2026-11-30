@@ -1,4 +1,8 @@
 //! Complete native-span inverses over retained selected point fields.
+/// Strictly provable and unresolved scalar identities.
+#[path = "support/scalars.rs"]
+mod scalars;
+
 use hypercurve::{
     BezierParameterPolynomial, Curve2, CurveParameter2, CurvePoint2, CurvePointLocations2, Point2,
     RationalBezier2, Real,
@@ -6,9 +10,11 @@ use hypercurve::{
 use hypersolve::BivariatePolynomial;
 use std::cmp::Ordering;
 
+/// Construct an exact rational control or bound with a nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Select the unique unit-interval root of t⁵ + t − 1.
 fn alpha() -> CurveParameter2 {
     BezierParameterPolynomial::try_new_power_basis(
         [-1, 1, 0, 0, 0, 1].into_iter().map(Real::from).collect(),
@@ -19,12 +25,14 @@ fn alpha() -> CurveParameter2 {
         .clone()
         .into()
 }
+/// Compute the binomial coefficient for the small Bernstein fixture degrees, returning zero for k > n.
 fn choose(n: usize, k: usize) -> i64 {
     if k > n {
         return 0;
     }
     (0..k).fold(1, |v, i| v * (n - i) as i64 / (i + 1) as i64)
 }
+/// Represent (tˣ, tʸ) with unit weights in a Bernstein basis of the supplied degree. Both powers are at most that degree.
 fn monomials(degree: usize, x: usize, y: usize) -> Curve2 {
     RationalBezier2::try_new(
         (0..=degree)
@@ -40,6 +48,7 @@ fn monomials(degree: usize, x: usize, y: usize) -> Curve2 {
     .unwrap()
     .into()
 }
+/// Extract finite point locations and reject a continuous parameter component.
 fn parameters(curve: &Curve2, point: &CurvePoint2) -> Vec<CurveParameter2> {
     match curve.point_locations(point).unwrap() {
         CurvePointLocations2::Locations(locations) => {
@@ -50,6 +59,7 @@ fn parameters(curve: &Curve2, point: &CurvePoint2) -> Vec<CurveParameter2> {
         }
     }
 }
+/// Require every expected visit to retain a selected parameter and replay the queried point.
 fn agrees(curve: &Curve2, point: &CurvePoint2, count: usize) -> Vec<CurveParameter2> {
     let locations = parameters(curve, point);
     assert_eq!(locations.len(), count);
@@ -68,6 +78,7 @@ fn agrees(curve: &Curve2, point: &CurvePoint2, count: usize) -> Vec<CurveParamet
     locations
 }
 
+/// Check that independently built maps recover t = α² after trimming and reversal, and exclude a nearby image.
 #[test]
 fn independent_selected_queries_invert_polynomial_and_rational_spans() {
     let a = alpha();
@@ -145,6 +156,7 @@ fn independent_selected_queries_invert_polynomial_and_rational_spans() {
     }
 }
 
+/// Locate both visits on a retracing quadratic and check restricted, vertical and constant controls.
 #[test]
 fn selected_inverse_keeps_all_visits_constant_coordinates_and_trim_domains() {
     let query = Curve2::from(
@@ -200,6 +212,7 @@ fn selected_inverse_keeps_all_visits_constant_coordinates_and_trim_domains() {
     assert!(matches!(zero, Ok(Ordering::Equal)));
 }
 
+/// Require both quadratic roots on the folded span and both visits across the retraced spline seam.
 #[test]
 fn retained_native_points_keep_all_visits_on_folded_and_multispan_curves() {
     // (x,y)=((t-1/2)^2,(t-1/2)^4). The selected source image has two
@@ -225,7 +238,7 @@ fn retained_native_points_keep_all_visits_on_folded_and_multispan_curves() {
     .map(Into::into)
     .collect();
     assert_eq!(roots.len(), 2);
-    let query = zero_distance_source_point(&folded, &roots[0]);
+    let query = parallel_source_point(&folded, &roots[0], Real::zero());
     assert!(query.coordinates().is_none());
     let visits = agrees(&folded, &query, 2);
     for (actual, expected) in visits.iter().zip(&roots) {
@@ -246,7 +259,7 @@ fn retained_native_points_keep_all_visits_on_folded_and_multispan_curves() {
     )
     .unwrap();
     let parameter = alpha();
-    let query = zero_distance_source_point(&retraced, &parameter);
+    let query = parallel_source_point(&retraced, &parameter, Real::zero());
     assert!(query.coordinates().is_none());
     let visits = agrees(&retraced, &query, 2);
     assert_eq!(visits[0].compare(&parameter).unwrap(), Ordering::Equal);
@@ -256,12 +269,13 @@ fn retained_native_points_keep_all_visits_on_folded_and_multispan_curves() {
     );
 }
 
+/// Recover the negative preimage of (α², α⁴) on the exterior chart.
 #[test]
 fn retained_native_point_does_not_exclude_an_exterior_preimage() {
     // The source (t²,t⁴) is injective on [0,1], but evaluating it at -t
     // in an explicitly admitted exterior chart gives the same image.
     let source = monomials(4, 2, 4);
-    let query = zero_distance_source_point(&source, &alpha());
+    let query = parallel_source_point(&source, &alpha(), Real::zero());
     assert!(query.coordinates().is_none());
     let exterior = Curve2::try_from_bezier_range(
         source.geometry().unwrap().clone(),
@@ -276,7 +290,12 @@ fn retained_native_point_does_not_exclude_an_exterior_preimage() {
     );
 }
 
-fn zero_distance_source_point(curve: &Curve2, parameter: &CurveParameter2) -> CurvePoint2 {
+/// Replay an analytic parallel at the supplied parameter on the first native Bézier fragment.
+fn parallel_source_point(
+    curve: &Curve2,
+    parameter: &CurveParameter2,
+    distance: Real,
+) -> CurvePoint2 {
     let span = &curve.native_bezier_fragments().unwrap()[0];
     let source = match span.curve() {
         hypercurve::CurveGeometry2::RationalBezier(source) => source,
@@ -288,7 +307,7 @@ fn zero_distance_source_point(curve: &Curve2, parameter: &CurveParameter2) -> Cu
         hypercurve::CurveGeometry2::RationalQuadraticBezier(source) => source.into(),
         other => panic!("unexpected source span: {:?}", other.family()),
     };
-    let source = source.parallel_left(Real::zero()).unwrap();
+    let source = source.parallel_left(distance).unwrap();
     hypercurve::CurvePointDefinition2::Parallel {
         source,
         parameter: parameter.clone(),
@@ -297,13 +316,13 @@ fn zero_distance_source_point(curve: &Curve2, parameter: &CurveParameter2) -> Cu
     .unwrap()
 }
 
+/// Use the retained source proof under 64 refinements and zero promotions, including a trim that excludes the visit.
 #[test]
 fn retained_native_inverse_respects_trimmed_and_reversed_domains() {
     use hypercurve::{CurveParameterRange2, PredicatePolicy, WorkBudget, evaluate_with_budget};
 
     let source = monomials(4, 2, 4);
     let parameter = alpha();
-    let query = zero_distance_source_point(&source, &parameter);
     let retained = source
         .restrict_source(
             CurveParameterRange2::try_new(parameter.clone(), Real::one().into()).unwrap(),
@@ -315,35 +334,39 @@ fn retained_native_inverse_respects_trimmed_and_reversed_domains() {
         )
         .unwrap();
 
-    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        for (curve, count) in [
-            (&retained, 1),
-            (&retained.reversed().unwrap(), 1),
-            (&omitted, 0),
-        ] {
-            let result = evaluate_with_budget(
-                policy,
-                WorkBudget {
-                    refinements: 64,
-                    promotions: 0,
-                },
-                || curve.point_locations(&query),
-            );
-            let CurvePointLocations2::Locations(locations) =
-                result.result.unwrap().certified().unwrap().unwrap()
-            else {
-                panic!("expected finite retained preimages");
-            };
-            assert_eq!(locations.len(), count);
-            for location in locations {
-                let t = location.parameter().unwrap();
-                assert_eq!(t.compare(&parameter).unwrap(), Ordering::Equal);
-                assert!(curve.point_at(&t).unwrap().coincides_with(&query).unwrap());
+    for distance in [Real::zero(), scalars::proved_trigonometric_zero()] {
+        let query = parallel_source_point(&source, &parameter, distance);
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for (curve, count) in [
+                (&retained, 1),
+                (&retained.reversed().unwrap(), 1),
+                (&omitted, 0),
+            ] {
+                let result = evaluate_with_budget(
+                    policy,
+                    WorkBudget {
+                        refinements: 64,
+                        promotions: 0,
+                    },
+                    || curve.point_locations(&query),
+                );
+                let CurvePointLocations2::Locations(locations) =
+                    result.result.unwrap().certified().unwrap().unwrap()
+                else {
+                    panic!("expected finite retained preimages");
+                };
+                assert_eq!(locations.len(), count);
+                for location in locations {
+                    let t = location.parameter().unwrap();
+                    assert_eq!(t.compare(&parameter).unwrap(), Ordering::Equal);
+                    assert!(curve.point_at(&t).unwrap().coincides_with(&query).unwrap());
+                }
             }
         }
     }
 }
 
+/// Check a whole constant span and exclude the authored pole at t = ½ even after rational cancellation.
 #[test]
 fn selected_queries_keep_original_poles_and_entire_span_outcomes() {
     let a = alpha();
@@ -411,6 +434,7 @@ fn selected_queries_keep_original_poles_and_entire_span_outcomes() {
     assert!(parameters(&punctured, &half).is_empty());
 }
 
+/// Translate a local root into the original knot chart and count the shared seam once.
 #[test]
 fn selected_spline_locations_keep_authored_knots_and_shared_seams() {
     let curve = Curve2::try_nurbs(
@@ -467,6 +491,7 @@ fn selected_spline_locations_keep_authored_knots_and_shared_seams() {
     );
 }
 
+/// Require a reached zero budget followed by a certified inverse and point replay under each policy.
 #[test]
 fn selected_inverse_budget_refusal_does_not_poison_a_larger_retry() {
     use hypercurve::{CurveCertainty, PredicatePolicy, WorkBudget, evaluate_with_budget};
@@ -508,6 +533,7 @@ fn selected_inverse_budget_refusal_does_not_poison_a_larger_retry() {
     }
 }
 
+/// Separate two nearby roots on opposite sides of ⅓ and retain the exact closed constant interval of a spline.
 #[test]
 fn near_selected_preimages_remain_distinct_and_partial_constant_spans_stay_explicit() {
     let source = monomials(2, 2, 2).point_at(&alpha()).unwrap();

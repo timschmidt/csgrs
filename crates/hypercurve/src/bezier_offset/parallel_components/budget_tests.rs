@@ -1,6 +1,9 @@
+//! Exact factor progress and retryable work limits in analytic parallel component selection.
+
 use super::*;
 use crate::{WorkBudget, WorkKind, evaluate_with_budget};
 
+/// Give the test 4,096 refinements and an independently limited number of promotions.
 fn allowance(promotions: usize) -> WorkBudget {
     WorkBudget {
         refinements: 4096,
@@ -8,6 +11,7 @@ fn allowance(promotions: usize) -> WorkBudget {
     }
 }
 
+/// Lift the ragged integer rows into ascending bivariate power coefficients.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -16,6 +20,29 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     )
 }
 
+/// A padded constant boundary cannot divide a linear zero set into two proper components.
+#[test]
+fn selector_skips_padded_unit_factor() {
+    let unit = polynomial(&[&[1, 0]]);
+    let x = polynomial(&[&[], &[1]]);
+    let padded_x = bivariate_multiply(&x, &unit);
+    for axis in [
+        CurveResultantParameter::First,
+        CurveResultantParameter::Second,
+    ] {
+        assert_eq!(
+            split_parameter_component_at_selector_boundary(
+                &padded_x,
+                std::slice::from_ref(&unit),
+                axis,
+                CurveIntersectionResultantConfig::default(),
+            ),
+            Classification::Decided(None)
+        );
+    }
+}
+
+/// Recover the common parabola factor in either axis order after a denied algebraic promotion.
 #[test]
 fn selector_splits_and_branch_factor_removal_preserve_resource_failure_and_exact_retry() {
     let shared = polynomial(&[&[0, 0, 1], &[-1]]);
@@ -93,6 +120,7 @@ fn selector_splits_and_branch_factor_removal_preserve_resource_failure_and_exact
     }
 }
 
+/// Exhaust successive promotion allowances during repeated-factor removal and require the full retry result.
 #[test]
 fn multiplicity_reduction_does_not_publish_a_partially_reduced_component() {
     let quadratic = polynomial(&[&[0, 0, 1], &[-1]]);
@@ -129,6 +157,7 @@ fn multiplicity_reduction_does_not_publish_a_partially_reduced_component() {
     }
 }
 
+/// Exercise component discovery, saturation and fallback after their promotion allowance is spent.
 #[test]
 fn parallel_source_components_and_candidate_saturation_keep_exhaustion_typed() {
     let factor = polynomial(&[&[-2], &[1]]);
@@ -185,6 +214,7 @@ fn parallel_source_components_and_candidate_saturation_keep_exhaustion_typed() {
     }
 }
 
+/// Recover a certified positive product sign after normalization is denied its first promotion.
 #[test]
 fn trivariate_factor_sign_propagates_normalization_exhaustion_before_policy_fallback() {
     let first = [polynomial(&[&[1, 1], &[1]]), polynomial(&[&[1], &[1]])];

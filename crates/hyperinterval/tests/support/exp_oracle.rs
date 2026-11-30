@@ -1,10 +1,13 @@
 //! Independent directed MPFR exponential and exact GMP grid conversion.
 use hyperinterval::DyadicInterval;
 use rug::{Float, Rational, float::Round};
+/// Exact rational scaling and directed rounding for the fixture’s output grid.
 #[path = "grid_oracle.rs"]
 mod grid_oracle;
 pub use grid_oracle::q;
 
+/// Compare both finite bounds against 4096-bit directed MPFR exponentials
+/// rounded outward to the requested grid for the supplied rational fixtures.
 pub fn verify(result: &DyadicInterval, a: &Rational, b: &Rational, precision: i32) {
     crate::mpfr_cache::cleanup_on_thread_exit();
     let (mut lower, _) = Float::with_val_round(4096, a, Round::Down);

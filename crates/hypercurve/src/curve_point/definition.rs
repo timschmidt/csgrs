@@ -11,15 +11,21 @@ use crate::{
 #[derive(Clone, Debug)]
 pub enum CurvePointDefinition2 {
     /// Authored exact coordinates.
-    Coordinates(Point2),
+    Coordinates(
+        /// Both exact coordinates in the point's current frame.
+        Point2,
+    ),
     /// A singleton of `equation(parameter, y) = 0`, retaining the selected
     /// first parameter and the exact second-coordinate isolator together.
     /// The parameter may retain a rational query over selected point fields;
     /// its source relations and denominator guards remain authoritative.
     /// Replay checks the equation and singleton; root-count flags are untrusted.
     PolynomialFiber {
+        /// Bivariate equation in ascending powers of the base parameter and the ordinate.
         equation: hypersolve::BivariatePolynomial,
+        /// Selected base of the ordinate fiber.
         parameter: CurveParameter2,
+        /// Selector for one distinct real ordinate of the specialized equation.
         root: hypersolve::IsolatedRootInterval,
     },
     /// The point `(root, 0)` for a polynomial with ascending coefficients
@@ -30,27 +36,39 @@ pub enum CurvePointDefinition2 {
     /// interval; an exact root must equal both bounds and satisfy a nonzero
     /// equation. Replay ignores the supplied root-count flag.
     SelectedPolynomialRoot {
+        /// Ascending coefficients, each retaining the point on which its value depends.
         coefficients: Vec<crate::CurvePointRationalForm2>,
+        /// Selector for the root used as the first coordinate.
         root: hypersolve::IsolatedRootInterval,
     },
     /// Two rational queries, each retaining its original point and pole guard.
     /// Replay joins their selected fields; it never projects independent coordinates.
     RationalQueryPair {
+        /// Input points for the horizontal and vertical queries, respectively.
         sources: [CurvePoint2; 2],
+        /// Coordinate numerators evaluated on the corresponding source points.
         numerators: [hypersolve::BivariatePolynomial; 2],
+        /// Original coordinate denominators checked on those same sources.
         denominators: [hypersolve::BivariatePolynomial; 2],
     },
     /// A rational plane image with its original denominator guard.
     RationalImage {
+        /// Point supplying both inputs of the rational plane map.
         source: CurvePoint2,
+        /// Coordinate numerators and common denominator, including its pole guard.
         map: crate::RationalMap2,
     },
     /// A rational curve evaluated at a retained parameter.
     Rational {
+        /// Rational Bézier support whose original weight guards evaluation.
         source: RationalBezier2,
+        /// Source parameter shared by the two evaluated coordinates.
         parameter: CurveParameter2,
     },
     /// Correlated rational coordinates in one retained selected parameter.
+    /// Replay rejects empty coefficient lists as invalid parameters. A denominator
+    /// proved zero gives [`crate::CurveError::ZeroRationalPointDenominator`],
+    /// including when both numerators have the same vanishing factor.
     RationalExpression {
         /// Original selected parameter, shared by both coordinates.
         parameter: BezierParameter2,
@@ -61,14 +79,19 @@ pub enum CurvePointDefinition2 {
         /// Shared ascending power denominator; replay proves it nonzero.
         denominator: Vec<crate::Real>,
     },
-    /// A regular analytic parallel evaluated at a retained parameter.
+    /// A Bézier parallel evaluated at a retained parameter. A proved zero distance
+    /// also admits stationary source points with a defined rational weight.
     Parallel {
+        /// Retained Bézier source and signed left-normal distance.
         source: BezierParallel2,
+        /// Parameter on the source chart, also used to evaluate its normal when needed.
         parameter: CurveParameter2,
     },
     /// An exact similarity of a retained point.
     Similarity {
+        /// Point to be transformed after its strict source definition is checked.
         source: CurvePoint2,
+        /// Similarity taking source coordinates into the output frame.
         transform: Similarity2,
     },
     /// The unique intersection of two infinite supporting lines. Each pair
@@ -76,7 +99,9 @@ pub enum CurvePointDefinition2 {
     /// finite chord. Replay certifies nonparallelism without trusting stored
     /// side classifications or materializing independent selected fields.
     SupportingLineIntersection {
+        /// Two distinct points defining the first infinite line.
         first: [CurvePoint2; 2],
+        /// Two distinct points defining the second infinite line.
         second: [CurvePoint2; 2],
     },
     /// A signed unit-direction displacement, retaining its selected straight
@@ -86,11 +111,17 @@ pub enum CurvePointDefinition2 {
     /// its forward unit tangent otherwise. Exact translation is applied after
     /// the displacement. No independent normalized scalar fields are required.
     ChordDisplacement {
+        /// Directed native line or retained chord providing the unit frame.
         source: crate::Curve2,
+        /// Explicit displacement origin, or the selected chord endpoint when absent.
         origin: Option<CurvePoint2>,
+        /// Choose the end instead of the start when the origin is omitted.
         at_end: bool,
+        /// Signed displacement along the chosen unit direction.
         distance: crate::Real,
+        /// Exact world-coordinate displacement applied after the directed step.
         translation: [crate::Real; 2],
+        /// Choose the left normal when true or the forward tangent when false.
         left_normal: bool,
     },
 }
@@ -132,13 +163,31 @@ impl CurvePoint2 {
         }
     }
 
-    /// Returns a checked source definition, without eliminating selected roots.
-    /// Construction policies incompatible with strict replay remain blocked.
+    /// Export the retained construction and its selectors for strict replay.
+    /// Algebraic coordinates keep their common parameter. A point with no
+    /// supported definition or with incompatible construction evidence can
+    /// return a blocker. [`CurvePointDefinition2::into_point`] checks the
+    /// guards and selectors when reconstructing the point.
     pub fn definition(&self) -> ExactCurveResult<CurvePointDefinition2> {
         let blocked = || {
+            let family = match &self.0 {
+                CurvePointData2::Algebraic(_) => CurveFamily2::RationalBezier,
+                CurvePointData2::AnalyticParallel(_) => CurveFamily2::AnalyticParallel,
+                CurvePointData2::AlgebraicChordPair(_)
+                | CurvePointData2::AlgebraicChordParallel(_) => CurveFamily2::Line,
+                CurvePointData2::Endpoint(endpoint) => {
+                    crate::Curve2::from_shared_retained_fragment(endpoint.fragment.clone()).family()
+                }
+                _ => {
+                    return ExactCurveError::blocked_unattributed(
+                        CurveOperation2::Evaluation,
+                        UncertaintyReason::Unsupported,
+                    );
+                }
+            };
             ExactCurveError::blocked(
                 CurveOperation2::Evaluation,
-                CurveFamily2::RationalBezier,
+                family,
                 UncertaintyReason::Unsupported,
             )
         };
@@ -230,8 +279,10 @@ impl CurvePoint2 {
 }
 
 impl CurvePointDefinition2 {
-    /// Replays the source with pole, regular-normal and line-uniqueness checks under strict
-    /// predicates. The input definition carries no trusted validation flags.
+    /// Reconstruct the point under strict predicates. Replay checks the
+    /// original denominator and root selectors, requires a regular tangent
+    /// for a nonzero normal displacement, and tests uniqueness for a line
+    /// intersection. Stored root counts cannot supply those proofs.
     pub fn into_point(self) -> ExactCurveResult<CurvePoint2> {
         self.replay(false)
     }
@@ -248,10 +299,13 @@ impl CurvePointDefinition2 {
         self.replay(true)
     }
 
+    /// Start a strict replay with an empty memo for this traversal.
     fn replay(self, sources_checked: bool) -> ExactCurveResult<CurvePoint2> {
         self.replay_with(sources_checked, &mut Vec::new())
     }
 
+    /// Validate this node using its original guards and selectors. When the decoder
+    /// has already checked predecessor nodes, reuse them during construction.
     fn replay_with(
         self,
         sources_checked: bool,
@@ -348,7 +402,7 @@ impl CurvePointDefinition2 {
                     .map_err(invalid)?,
                 )?;
                 if sign == hyperreal::RealSign::Zero {
-                    return Err(invalid(crate::CurveError::InvalidCurveParameter));
+                    return Err(invalid(crate::CurveError::ZeroRationalPointDenominator));
                 }
                 match parameter {
                     BezierParameter2::Exact(t) => {
@@ -481,4 +535,36 @@ fn replay_source(
         replayed.push((key, point.clone(), result.clone()));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Attribution when a valid retained point has no native point definition.
+    use super::*;
+
+    /// The Parallel definition has no tangent-displacement field. The obstruction
+    /// belongs to the displaced parallel even when its source happens to be straight.
+    #[test]
+    fn tangent_displaced_parallel_reports_its_own_family() {
+        let p = Point2::from_values;
+        let parallel = crate::QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
+            .parallel_left(crate::Real::one())
+            .unwrap();
+        let point = CurvePoint2::from(
+            crate::BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
+                parallel,
+                &crate::Real::zero().into(),
+                crate::Real::one(),
+                &CurveContext::STRICT,
+            )
+            .unwrap(),
+        );
+        assert!(point.coincides_with(&p(1, 1).into()).unwrap());
+        let error = point.definition().unwrap_err();
+        assert!(
+            matches!(error, ExactCurveError::Blocked(blocker)
+            if blocker.reason() == UncertaintyReason::Unsupported && blocker.family() == Some(CurveFamily2::AnalyticParallel)),
+            "{error:?}"
+        );
+    }
 }

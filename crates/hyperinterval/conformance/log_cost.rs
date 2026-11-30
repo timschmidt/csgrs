@@ -1,4 +1,5 @@
 //! Completed finite and lower-unbounded logarithm enclosures.
+/// Register per-thread teardown when the independent MPFR oracle runs.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
@@ -6,9 +7,14 @@ use hyperinterval::{DyadicBudget, DyadicInterval, ExtendedInterval, RationalInte
 use hyperreal::Rational;
 use num_bigint::{BigInt, BigUint};
 use std::{hint::black_box, time::Instant};
+/// Check the fixture’s outward grid bounds before entering the timing loops.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../tests/support/log_oracle.rs"]
 mod oracle;
+/// Emit CSV timings for groups of 128 complete images after 128 warmups. Each
+/// evaluation starts with a fresh budget. The work column comes from the
+/// untimed first evaluation of the same case. Inline carrier sizes are
+/// reported separately on stderr and exclude owned heap storage.
 fn main() {
     eprintln!(
         "layout_bytes,dyadic={},extended={}",

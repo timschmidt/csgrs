@@ -34715,7 +34715,139 @@ warning-denied Clippy, workspace formatting, diff checks and all ten scope
 scanner regressions passed under the owner's full-matrix waiver. The
 scanner inventories 4,587 tracked files including 2,997 Rust sources.
 
+## Hypercurve selected abscissas, point replay and rational inverses (30 November 2026)
+
+On `f187d4ef1` two encodings of a zero left-normal distance gave different
+answers. The point on (t², −t) at the selected root of t⁵ + t² + 5t − 5
+remained usable as a quintic abscissa with a literal zero. Replacing that
+distance with sin²(e) + cos²(e) − 1 produced `Unsupported`. On (t², 0) at
+t = 0 the same replacement made native point replay report an invalid
+parameter. A third fixture on the injective unit chart of (t², t⁴) spent
+all 64 allowed refinements rediscovering a known inverse. All three now
+use the strict zero decision on the retained parallel. Its authored distance
+remains available for replay. The stationary control distinguishes a proved
+nonzero displacement from a distance whose sign remains unresolved.
+
+The Hypersolve component split check accepted 1 + 0y as a nonconstant
+factor of x. It now checks for a nonzero coefficient of a positive-degree
+monomial as well as decreasing storage dimensions. The solver regression
+tries the unit in both factor positions and an equivalent nonliteral zero
+coefficient. The Hypercurve consumer checks both elimination orders.
+
+The rational inverse attributed an unrepresentable homogeneous power table
+to exhausted refinement work. Its regression exercises the checked table
+length at the maximum platform index without allocating the table. Native
+point replay also reported a generic invalid parameter when the original
+denominator vanished. Selected and scalar removable poles now require the
+specific zero-denominator diagnostic. The malformed empty coefficient list
+retains its original failure. A parallel point displaced one unit along
+the tangent and one unit along the normal has exact coordinates (1, 1) on
+the test frame. Its native definition is unsupported. The original
+diagnostic incorrectly attributed this to a rational Bézier. The
+regression requires the analytic-parallel family. The relevant properties
+are P6, P8, P12, P15 and P17–P20.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hypersolve/src/bivariate_arithmetic.rs` | Ragged grids, structural degrees, arithmetic, partial derivatives, substitutions, homogeneous power tables, factor division, storage progress and unit tests. |
+| `crates/hypercurve/src/polynomial_curve_abscissa.rs` | Pullback of an affine coordinate to its original selected base, ordinate independence, denominator guard and reconstruction of the rational plane map. |
+| `crates/hypercurve/src/curve_rational_location.rs` | Injective unit-chart proof, original and mapped weight guards, candidate replay, restriction, constant components and excluded endpoints. |
+| `crates/hypercurve/src/curve_point/definition.rs` | Definition variants and fields, native replay, strict source checks, graph-local reuse and definition failures. |
+| `crates/hypercurve/tests/polynomial_selected_abscissas.rs` | Selected radical and quintic parameters, both parabola branches, signed weights, restriction, transformed equations, retry, replay and a 2⁻⁸⁰ separation. |
+| `crates/hypercurve/tests/selected_rational_locations.rs` | Inverse queries in the retained field, multiple visits, constant spans, pole exclusion, exterior charts, knot remapping, near contacts and bounded retry. |
+| `crates/hypercurve/tests/support/scalars.rs` | Independently encoded identities for provable and unresolved zero and equal-value controls. |
+| `crates/hypercurve/src/bezier_offset/parallel_components/budget_tests.rs` | Both axis orders, exact factor recovery, multiplicity, partial reduction refusal, promotion denial and retry. |
+
+Reviewed the native evaluation and zero-distance decision in
+`crates/hypercurve/src/bezier_offset/parallel.rs`. The whole file remains
+open. In `crates/hypercurve/tests/polynomial_region_admission.rs`, the
+quintic recut now checks the exact graph ordinates −461/1024 and 21415/32768
+at x = 3/4 and 7/8 alongside the existing selected domains and five- and
+four-piece boundaries. The remainder of that file is outside this batch.
+Checked the four archive digests from selected abscissas through shared
+regions in `crates/hypercurve/FUTURE_WORK.md` against the evidence index.
+The integration register remains at 112 of 115 whole files.
+
+All-feature native tests passed 11 selected-abscissa, nine rational-inverse,
+12 rational point image, six query guard, ten polynomial point location,
+20 rational section and 17 region admission cases. Six Hypersolve arithmetic
+tests, five Hypercurve component tests and the focused storage and family
+diagnostics passed. The zero-distance inverse kept both policies within the
+original allowance of 64 refinements and zero promotions. Four native
+dispatch-trace tests passed.
+
+Native private library JSON counted 42 documented items in bivariate
+arithmetic, nine in rational location and five in the abscissa pullback.
+Point definitions contributed 51 documented items and two derived members
+without individual prose (Clone and Debug). The public test harnesses were
+also checked separately because library JSON omits their registrations.
+They contributed nine and eight documented items, respectively. The shared
+scalar fixture contributed four documented items in both builds. All 11
+and nine expanded test registrations matched the authored names.
+
+WASI Preview 1 passed both primary suites, six solver arithmetic tests,
+the storage refusal and the family diagnostic without default features.
+The warning-denied private WASI HTML rendered the stationary-source contract
+and the factor nonconstancy condition. Four isolated all-feature release
+regressions passed for stationary replay, quintic reuse, pole rejection and
+the trimmed and reversed inverse. The published four-family parallel replay
+fixture also passed in an isolated release process in 110.36 seconds
+within its 300-second containment limit. All nine parallel SVG replay cases
+and 15 point replay cases passed in the debug profile. A fresh process
+replayed the selected polynomial query fiber and used it in a further
+operation.
+
+## Hyperinterval exponential and logarithm enclosures (30 November 2026)
+
+Reviewed both admissions between square root and arctangent in
+`INTERVAL_REFACTOR_PROGRESS.md`. On an output grid with spacing 2^p,
+exp(0) returns [1, 1] when p ≤ 0 and [0, 2^p] when p > 0. Log(1) returns
+[0, 0] at both extremes of the signed grid exponent. The existing extreme
+grid tests exercise these distinctions. Rational-source tests now assert
+complete exponential coverage and distinguish complete and partial
+logarithm coverage independently of the MPFR endpoint comparisons.
+The owning interval layer tracks domain coverage and deterministic size
+and work charges (P1, P3, P5, P6, P19).
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hyperinterval/src/exponential.rs` | Dyadic and rational images, monotone endpoint selection, zero and negative-tail shortcuts, directed Taylor sum, squaring, reciprocal and refinement. |
+| `crates/hyperinterval/src/logarithm.rs` | Positive-source admission, rays at zero, empty domain, exact binary reduction, directed atanh series, sign preservation and shared work budget. |
+| `crates/hyperinterval/tests/exponential.rs` | Five cases covering signed extreme grids, rational and dyadic input, endpoint assembly, refusal, retry and serialization. |
+| `crates/hyperinterval/tests/logarithm.rs` | Four cases covering domain coverage, rays, near-unit sources, powers of two, typed refusal and composition with exp. |
+| `crates/hyperinterval/tests/support/exp_oracle.rs` | Directed 4096-bit MPFR input conversion and exponential evaluation, followed by exact grid comparisons. |
+| `crates/hyperinterval/tests/support/log_oracle.rs` | Directed MPFR logarithms, finite and lower-unbounded outputs and sign-correct scaling of log(2). |
+| `crates/hyperinterval/tests/support/grid_oracle.rs` | Exact scale, floor or ceiling, and rescale of the two rational oracle bounds. |
+| `crates/hyperinterval/conformance/exp_cost.rs` | Four source cases, pre-timing grid verification, fresh budget per evaluation and elapsed nanoseconds per 128 images. |
+| `crates/hyperinterval/conformance/log_cost.rs` | Five source cases including partial and near-unit inputs, directed checks, inline layout sizes and cumulative work units for an untimed evaluation. |
+
+The two historical archive records agree with the index on their digests,
+byte sizes and file counts. The cost probes define four exponential and five
+logarithm input groups, three output grids, two backends and 20 samples per
+group. The historical timings and coverage were not rerun. Native all-feature
+validation passed the five exponential, four logarithm and eight extended
+interval tests, including the directed MPFR comparisons on this host.
+Private library JSON showed eight documented items in the exponential source
+and nine in the logarithm source. Each test crate contributed three documented
+items, plus two in the exponential oracle, four in the logarithm oracle and
+two in their shared grid helper. Expanded registration matched the five and
+four authored test names.
+
+Warning-denied private native HTML rendered the point definition and checked
+factor split, the exponential tail bound, the partial logarithm, and both
+cost probe entry points. Focused warning-denied Clippy passed for Hypercurve,
+Hypersolve and the interval tests and probes. Workspace formatting, diff
+checks and all ten scope scanner regressions passed under the owner’s
+full-matrix waiver. The scanner inventories 4,587 tracked files including
+2,997 Rust sources. Repository-wide semantic review remains in progress.
+
 ## Next work
+
+The integration register still has three partial files. Resume the
+Hypercurve future-work ledger at the horizontal boundary-component increment
+and the interval progress ledger at arctangent admission. The remaining
+straight-skeleton implementation review is tracked separately in that
+register.
 
 Continue with owning-crate implementations and remaining build/support files.
 Consult existing whole-file records before selecting the next batch, and maintain

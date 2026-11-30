@@ -1025,9 +1025,10 @@ identical after advancing the parent to `d7ae8ea218`. Raw evidence is in
 `18441451082feb7c408e2951a88f80a9b84e2a05eb699cb35de72f0e8d1433d9`.
 
 Nonlinear rational maps may have multiple or continuous preimages and require
-their own inverse/selection contract. Polynomial filled arrangements, A2/A3
-completion, broader dependent fields and fresh-process generated native replay
-remain open. Counted work and external timeouts do not bound all arithmetic,
+their own inverse/selection contract. This point-location increment left filled
+arrangements, A2/A3 completion, broader dependent fields and fresh-process
+generated native replay open. The shared-region increment below qualified the
+original bounded parabola loop and selected quintic cuts. Counted work and external timeouts do not bound all arithmetic,
 coefficient growth, retained memory or cancellation. No performance improvement
 is claimed. Full repository pre-push qualification remains pending.
 

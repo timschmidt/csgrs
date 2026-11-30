@@ -1,14 +1,19 @@
+//! Outward exponential images, domain coverage and resource behavior across binary grids.
 #![cfg(feature = "dyadic")]
+/// Thread-local MPFR cache teardown for independent oracle evaluations.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 use hyperinterval::{DomainCoverage, DyadicBudget, DyadicInterval, IntervalError};
+/// Give each independent evaluation a fresh size and cumulative work allowance.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct a closed test interval with signed mantissas on a shared binary scale.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Check complete empty images, grid rounding of one, negative tails and work denial.
 #[test]
 fn exponential_empty_zero_and_negative_tail() {
     for precision in [i32::MIN, -128, 0, 1, i32::MAX] {
@@ -52,10 +57,12 @@ fn exponential_empty_zero_and_negative_tail() {
     );
 }
 
+/// Directed MPFR expectations on the requested dyadic grid.
 #[cfg(not(target_env = "msvc"))]
 #[path = "support/exp_oracle.rs"]
 mod oracle;
 
+/// Compare dyadic extrema with directed MPFR and check the side of one at the minimum input exponent.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn dyadic_exp_matches_independent_directed_bounds() {
@@ -97,6 +104,7 @@ fn dyadic_exp_matches_independent_directed_bounds() {
     );
 }
 
+/// Compare rational endpoints with directed MPFR, including large coefficients and a fresh-budget retry.
 #[cfg(all(feature = "rational", not(target_env = "msvc")))]
 #[test]
 fn rational_exp_preserves_exact_source_and_matches_mpfr() {
@@ -113,6 +121,7 @@ fn rational_exp_preserves_exact_source_and_matches_mpfr() {
             .unwrap();
             for precision in [-128, -32, 0, 8] {
                 let result = x.exp(precision, &mut budget()).unwrap();
+                assert_eq!(result.domain, DomainCoverage::Complete);
                 oracle::verify(
                     &result.range,
                     &Q::from((a, denominator)),
@@ -152,6 +161,7 @@ fn rational_exp_preserves_exact_source_and_matches_mpfr() {
     );
 }
 
+/// Check typed refusals, nested grids, reciprocal images and reuse after serialization.
 #[test]
 fn resource_refusal_retry_and_successive_operations() {
     let x = d(-1, 1, 0);
@@ -201,6 +211,7 @@ fn resource_refusal_retry_and_successive_operations() {
     }
 }
 
+/// Require a tight range at extreme exponents even when aligning an unused endpoint would exhaust the budget.
 #[test]
 fn interval_assembly_selects_only_extreme_endpoint_bounds() {
     assert_eq!(

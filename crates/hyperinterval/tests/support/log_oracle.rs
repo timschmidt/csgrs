@@ -1,9 +1,13 @@
 //! Independent directed MPFR logarithm and exact GMP grid rounding.
 use hyperinterval::{DyadicInterval, ExtendedInterval, ExtendedIntervalView as View};
 use rug::{Float, Rational, float::Round};
+/// Exact rational scaling and directed rounding for the fixture’s output grid.
 #[path = "grid_oracle.rs"]
 mod grid_oracle;
 pub use grid_oracle::q;
+/// Check the grid-rounded logarithm of rational endpoints with positive upper
+/// bound using 4096-bit directed MPFR. A nonpositive lower bound requires a
+/// lower-unbounded ray with exactly the expected finite endpoint.
 pub fn verify(
     result: &ExtendedInterval<DyadicInterval>,
     a: &Rational,
@@ -33,6 +37,7 @@ pub fn verify(
         );
     }
 }
+/// Require both endpoints of a finite image to equal the outward grid extrema.
 fn finite(
     result: &ExtendedInterval<DyadicInterval>,
     lower: Rational,
@@ -44,6 +49,8 @@ fn finite(
     assert_eq!(q(a, e), lo);
     assert_eq!(q(b, e), hi);
 }
+/// Check log(2^k) using directed bounds for log(2). Multiplication by negative
+/// k reverses their order and avoids constructing a rational of size |k| bits.
 pub fn log_two_multiple(result: &ExtendedInterval<DyadicInterval>, k: i64, precision: i32) {
     crate::mpfr_cache::cleanup_on_thread_exit();
     let mut lo = Float::with_val(4096, 2);

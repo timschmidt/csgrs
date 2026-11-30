@@ -1,4 +1,4 @@
-//! Budgeted interval evaluation; no unaccounted computable-graph evaluation.
+//! Tight exponential images of finite dyadic and rational intervals on a requested binary grid.
 use crate::dyadic::scaled_quotient;
 use crate::{DomainCoverage, DyadicBudget, DyadicInterval, IntervalError, RangeEnclosure};
 use num_bigint::BigInt;
@@ -10,7 +10,8 @@ impl DyadicInterval {
     /// The exponential is defined everywhere; empty maps to empty and domain
     /// coverage is always `Complete`. Certified Taylor tails, directed squaring
     /// and reciprocal arithmetic refine until each endpoint has adjacent grid
-    /// bounds. All stages share the caller's size/work budget. Exhaustion
+    /// bounds or a singleton. At zero the value is one, enclosed by
+    /// `[0, 2^precision]` if the grid spacing exceeds one. All stages share the caller's size/work budget. Exhaustion
     /// publishes no partial result; there is no cache to poison a later retry.
     /// These are deterministic accounting units, not CPU/heap-byte bounds or
     /// cancellation support. See [`DyadicBudget`].
@@ -74,9 +75,9 @@ impl crate::RationalInterval {
     }
 }
 
-// Select only the monotone image extrema before normalization/alignment.
-// The other half of either point enclosure need not occur in the region image
-// representation; retaining it can cause needless scale-sized allocations.
+/// Assemble a monotone image from the lower and upper extrema of two nonempty
+/// point enclosures. A zero lower bound takes the upper bound’s exponent
+/// directly, avoiding an allocation proportional to the exponent gap.
 fn outer_bounds(
     lower: DyadicInterval,
     upper: DyadicInterval,
@@ -92,6 +93,7 @@ fn outer_bounds(
     DyadicInterval::point(a.clone(), e)?.hull(&DyadicInterval::point(b.clone(), f)?, budget)
 }
 
+/// Attach complete real-domain coverage, including for an empty source.
 fn complete(range: DyadicInterval) -> Result<RangeEnclosure<DyadicInterval>, IntervalError> {
     Ok(RangeEnclosure {
         range,
@@ -99,7 +101,10 @@ fn complete(range: DyadicInterval) -> Result<RangeEnclosure<DyadicInterval>, Int
     })
 }
 
-// n*2^exponent/d is a single exact source; d is strictly positive.
+/// Enclose the exponential of the exact point `n * 2^exponent / d` for positive `d`.
+/// After exact zero and negative-tail shortcuts, reduce the magnitude by powers
+/// of two, sum a bounded series and square back. Negative inputs take the
+/// reciprocal. Guard refinements draw on the same size and work allowance.
 fn endpoint(
     n: &BigInt,
     d: &BigInt,
@@ -167,9 +172,9 @@ fn endpoint(
     }
 }
 
-// Prove n*2^e/d >= threshold with bit lengths before aligned comparison.
-// This shortcut is distinct from ordinary quotient materialization: a huge
-// negative exponential can have a one-unit enclosure even at extreme e/p.
+/// Decide whether the positive input magnitude is at least the positive integer
+/// threshold. Compare leading bit positions before paying for alignment when
+/// a large negative input may already lie in the first positive grid cell.
 fn at_least_integer(
     n: &BigInt,
     d: &BigInt,
@@ -191,9 +196,9 @@ fn at_least_integer(
     })
 }
 
-// 0<=x<=1/2. After S_n, the remaining positive Taylor tail is at most
-// 2*t_(n+1), since every subsequent term ratio is at most 1/2. Directed
-// arithmetic encloses every term and sum, including argument-grid uncertainty.
+/// Enclose exp(x) for a reduced argument in [0, ½] by directed summation.
+/// Once a term fits within one working-grid unit, twice its upper bound
+/// covers it and the remaining positive tail by the geometric series bound.
 fn small_exp(
     argument: &DyadicInterval,
     working: i32,

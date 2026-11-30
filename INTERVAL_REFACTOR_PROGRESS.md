@@ -1009,9 +1009,11 @@ after S_n the tail is at most twice t_(n+1). Directed arithmetic encloses the
 argument, every term, the sum and this tail. Binary argument reduction and
 repeated directed squaring reconstruct exp(abs(x)); reciprocal reconstructs
 negative arguments. Success requires each endpoint enclosure, after output
-regridding, to have adjacent grid bounds. Exp(0) is treated exactly. For
-nonzero rational input exp(x) is not dyadic, so convergent refinement can
-separate the grid boundaries, subject to resource/storage limits. No uncertain
+regridding, to be a singleton or have adjacent grid bounds. The exact value
+exp(0) = 1 yields a singleton for p ≤ 0 and the tight enclosure [0, 2^p]
+for p > 0. For a nonzero rational input, exp(x) is transcendental, so
+convergent refinement can separate the grid boundaries, subject to
+resource/storage limits. No uncertain
 predicate is treated as a successful bound.
 
 Every attempt and nested arithmetic call shares the caller's DyadicBudget.
@@ -1054,8 +1056,9 @@ four mismatch records identify excluded Rug OptRational::parts. Earlier
 profiles remain separate, not mixed into the final report. Full coverage is
 still open.
 
-All 480 cost samples complete: four source widths, three grid precisions,
-and both backends; 128 warmups and 20 samples of 128 owned images per group.
+All 480 cost samples complete across four input cases (point, narrow, wide
+and negative), three grid precisions and both backends. Each group runs 128
+warmups and measures 20 samples of 128 owned images.
 The crate performance ledger has the full median table. Raw samples also
 retain deterministic work units, which are distinct from measured CPU time.
 No speedup or consumer/firmware claim follows.
@@ -1091,7 +1094,8 @@ through those constructors, canonicalizing finite empty. Infinity is a bound
 direction, not a member. Copy is conditional on the finite backend being Copy.
 Dyadic consumers provide exact negation, hull, intersection, inclusion and point
 membership, checked finite extraction, and outward exponential images. Other
-extended arithmetic and IntervalSet2 remain open.
+extended arithmetic and IntervalSet2 were open at this admission. Later
+sections cover reciprocal, division and the two-component carrier.
 
 A new bounded dyadic point-order helper first uses signs and top exponents,
 then aligns only equal-top mantissas. It charges size/work before arithmetic

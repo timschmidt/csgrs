@@ -411,6 +411,7 @@ fn polynomial_region_regularizes_contact_but_keeps_nearby_distinct_boundaries() 
     );
 }
 
+/// Clip the increasing quintic on both sides of its selected zero and replay the surviving branch.
 #[test]
 fn polynomial_region_boolean_reuses_generic_quintic_trim_and_replay() {
     // y=f(x)=x^5+x²+5x-5 is strictly increasing on [0,1]. Its zero alpha
@@ -498,6 +499,10 @@ fn polynomial_region_boolean_reuses_generic_quintic_trim_and_replay() {
     let rebuilt = CurveRegion2::try_from_boundary_paths(&paths, FillRule::EvenOdd).unwrap();
     // f(3/4)=-461/1024 and f(7/8)=21415/32768. The first cut is
     // below alpha and retains the horizontal segment; the second is above it.
+    for (x, y) in [(q(3, 4), q(-461, 1024)), (q(7, 8), q(21415, 32768))] {
+        let point = set.curves()[0].point_at(&x.clone().into()).unwrap();
+        assert!(point.coincides_with(&Point2::new(x, y).into()).unwrap());
+    }
     assert_eq!(
         hypercurve::CurveParameter2::from(q(3, 4))
             .compare(&alpha)

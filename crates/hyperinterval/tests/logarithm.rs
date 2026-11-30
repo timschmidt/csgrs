@@ -1,16 +1,21 @@
+//! Outward logarithm images, domain coverage and resource behavior across binary grids.
 #![cfg(feature = "dyadic")]
+/// Thread-local MPFR cache teardown for independent oracle evaluations.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 use hyperinterval::{
     DomainCoverage, DyadicBudget, DyadicInterval, ExtendedIntervalView, IntervalError,
 };
+/// Give each independent evaluation a fresh size and cumulative work allowance.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct a closed test interval with signed mantissas on a shared binary scale.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Distinguish empty input, empty domain, lower-unbounded partial coverage and the exact logarithm of one.
 #[test]
 fn logarithm_reports_empty_partial_and_unbounded_images() {
     assert!(
@@ -35,10 +40,12 @@ fn logarithm_reports_empty_partial_and_unbounded_images() {
     assert_eq!(unit.range.as_finite(), Some(&d(0, 0, 0)));
 }
 
+/// Directed MPFR expectations on the requested dyadic grid.
 #[cfg(not(target_env = "msvc"))]
 #[path = "support/log_oracle.rs"]
 mod oracle;
 
+/// Verify domain coverage and outward endpoints, including powers of two at both exponent limits.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn dyadic_log_matches_directed_mpfr_across_domains_and_scales() {
@@ -70,6 +77,7 @@ fn dyadic_log_matches_directed_mpfr_across_domains_and_scales() {
         oracle::log_two_multiple(&result.range, i64::from(e), -64);
     }
 }
+/// Check rational endpoints against MPFR near one, across zero and on retry after a size refusal.
 #[cfg(all(feature = "rational", not(target_env = "msvc")))]
 #[test]
 fn rational_log_preserves_near_one_relations_and_extreme_coefficients() {
@@ -86,6 +94,12 @@ fn rational_log_preserves_near_one_relations_and_extreme_coefficients() {
             .unwrap();
             for precision in [-128, -16, 0] {
                 let result = x.log(precision, &mut budget()).unwrap();
+                let expected_domain = if a <= 0 {
+                    DomainCoverage::Partial
+                } else {
+                    DomainCoverage::Complete
+                };
+                assert_eq!(result.domain, expected_domain);
                 oracle::verify(
                     &result.range,
                     &Q::from((a, denominator)),
@@ -125,6 +139,7 @@ fn rational_log_preserves_near_one_relations_and_extreme_coefficients() {
         Err(IntervalError::EmptyDomain)
     );
 }
+/// Exercise refinement, finite extraction, exponentiation and replay of a partially defined logarithm.
 #[test]
 fn logarithm_replay_composition_and_resource_failure() {
     let x = d(1, 7, -2);

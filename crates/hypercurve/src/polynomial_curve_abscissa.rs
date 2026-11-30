@@ -71,7 +71,7 @@ pub(super) fn pullback(
             denominator,
         } => (parameter, x_numerator, y_numerator, denominator),
         CurvePointDefinition2::Parallel { source, parameter }
-            if source.distance().definitely_zero() =>
+            if decided(source.strict_distance_is_zero())? =>
         {
             rational_source(
                 &source.source().to_rational_bezier().map_err(invalid)?,
@@ -93,6 +93,8 @@ pub(super) fn pullback(
     selected_fiber(equation, base, numerator, denominator, policy)
 }
 
+/// Check the original denominator at the selected base, then build the fiber equation and the map (N/D, y).
+/// A vanishing denominator is invalid. An unresolved sign blocks evaluation.
 fn selected_fiber(
     equation: &BivariatePolynomial,
     base: BezierParameter2,
@@ -118,8 +120,11 @@ fn selected_fiber(
     Ok((base, pulled, map))
 }
 
+/// Shared base parameter followed by ascending coefficients of X, Y and their common weight.
 type RationalSource = (BezierParameter2, Vec<Real>, Vec<Real>, Vec<Real>);
 
+/// Borrow the homogeneous power basis and clone its coordinate polynomials alongside the same selected Bézier parameter.
+/// Other parameter representations leave this conversion unsupported.
 fn rational_source(
     source: &RationalBezier2,
     parameter: &CurveParameter2,

@@ -1,13 +1,18 @@
 //! Materialized tight exponential images, including all refinement work.
+/// Register per-thread teardown when the independent MPFR oracle runs.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 use hyperinterval::{DyadicBudget, DyadicInterval, RationalInterval};
 use hyperreal::Rational;
 use std::{hint::black_box, time::Instant};
+/// Check the fixture’s outward grid bounds before entering the timing loops.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../tests/support/exp_oracle.rs"]
 mod oracle;
+/// Emit CSV timings for groups of 128 complete images after 128 warmups. Each
+/// evaluation starts with a fresh budget. The work column comes from the
+/// untimed first evaluation of the same case.
 fn main() {
     println!("backend,case,precision,sample,elapsed_ns,completed_images,work_units_per_image");
     for (case, a, b) in [

@@ -3,16 +3,22 @@
 
 use hyperreal::Real;
 
+/// A nonliteral expression for zero whose exact normal form proves the unit-circle identity.
+pub(crate) fn proved_trigonometric_zero() -> Real {
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    let original = &sine * &sine + &cosine * &cosine - Real::one();
+    assert_ne!(original, Real::zero());
+    original
+}
+
 /// A mathematical zero whose identity is intentionally outside bounded exact
 /// normalization, so STRICT remains undecided and APPROXIMATE_512 may consume
 /// only its terminal equality predicate.
 pub(crate) fn terminally_unresolved_zero() -> Real {
-    let sine = Real::e().sin();
-    let cosine = Real::e().cos();
-    let original = &sine * &sine + &cosine * &cosine - Real::one();
     // Preserve the original identity as a newly certified proof case.
     assert_eq!(
-        original.exact_rational_normal_form(),
+        proved_trigonometric_zero().exact_rational_normal_form(),
         Some(hyperreal::Rational::zero())
     );
     // Angle addition keeps a separate exact zero outside the current proof frontier.

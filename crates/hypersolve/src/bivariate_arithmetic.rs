@@ -2,7 +2,9 @@
 //!
 //! Coefficient grids follow [`BivariatePolynomial`]: `coefficients[i][j]`
 //! multiplies `s^i * t^j`, and rows may be ragged. Every operation is exact
-//! and performs no sign decisions.
+//! on its represented coefficients. Arithmetic and storage-degree queries use
+//! coefficient structure. Factor checks can require certified zero or nonzero
+//! decisions, and exact division can decline a quotient.
 
 use hyperreal::{Real, ZeroKnowledge};
 
@@ -37,7 +39,7 @@ pub fn bivariate_compose(
 /// Returns `w^degree * polynomial(x/w, y/w)` as a polynomial.
 ///
 /// The maps share one pair of source variables. `None` means the supplied
-/// homogenizing degree is too small or its storage length overflows. This
+/// homogenizing degree is too small or its power table length cannot be represented or reserved. This
 /// arithmetic operation proves neither that `w` is nonzero nor injectivity;
 /// callers must retain and check the original denominator guards. Degree is
 /// a storage dimension, not a bound on coefficient size or total work.
@@ -606,7 +608,7 @@ pub fn bivariate_second_parameter_coefficient(
         .collect()
 }
 
-/// Returns the separable product of two bivariate factors in disjoint parameters.
+/// Form A(s)B(t) from two univariate coefficient lists in ascending powers.
 pub fn bivariate_tensor_product(first: &[Real], second: &[Real]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         first
@@ -647,7 +649,7 @@ pub fn bivariate_parameter_derivative(
     BivariatePolynomial::new(coefficients)
 }
 
-/// Returns the sum of the stored degrees in both parameters.
+/// Sum the stored axis degrees, counting padded rows and columns. Empty axes contribute zero.
 pub fn bivariate_storage_bidegree_sum(polynomial: &BivariatePolynomial) -> usize {
     polynomial
         .coefficients
@@ -664,7 +666,8 @@ pub fn bivariate_storage_bidegree_sum(polynomial: &BivariatePolynomial) -> usize
         )
 }
 
-/// Returns the highest first-parameter power with a structurally nonzero row.
+/// Return the last row index with a coefficient whose zero status is nonzero or unknown.
+/// Empty and structurally zero grids return zero.
 pub fn bivariate_first_active_degree(polynomial: &BivariatePolynomial) -> usize {
     polynomial
         .coefficients
@@ -676,7 +679,8 @@ pub fn bivariate_first_active_degree(polynomial: &BivariatePolynomial) -> usize 
         .unwrap_or(0)
 }
 
-/// Removes every exact factor of `first_parameter - second_parameter`.
+/// Repeatedly remove `first_parameter - second_parameter` while exact division succeeds
+/// and lowers the stored bidegree sum. Return `None` if no such step is proved.
 ///
 /// This coefficient-level path is intentionally independent of an algebraic
 /// fiber representation: a geometric construction can own the full diagonal
@@ -714,7 +718,7 @@ pub fn polynomial_derivative(coefficients: &[Real]) -> Vec<Real> {
         .collect()
 }
 
-/// Drops structurally zero leading coefficients, keeping the constant term.
+/// Drop structurally zero leading coefficients, keeping the constant term of nonempty input.
 pub fn polynomial_trim_structural_zeros(mut coefficients: Vec<Real>) -> Vec<Real> {
     while coefficients.len() > 1
         && coefficients
@@ -726,22 +730,41 @@ pub fn polynomial_trim_structural_zeros(mut coefficients: Vec<Real>) -> Vec<Real
     coefficients
 }
 
-/// Whether `factor * quotient` splits a component of total degree
-/// `component_degree` into two nonconstant factors of lower degree.
+/// Check two candidate factors supplied by exact division. Each must have a
+/// proved nonzero coefficient on a positive-degree monomial and a smaller
+/// stored bidegree sum than the parent. Obtain the parent measure with [`bivariate_storage_bidegree_sum`].
+/// A missing nonconstancy proof declines the split. Callers establish the
+/// product identity separately.
 pub fn proper_parameter_component_split(
-    component_degree: usize,
+    parent_storage_bidegree_sum: usize,
     factor: &BivariatePolynomial,
     quotient: &BivariatePolynomial,
 ) -> bool {
-    let factor_degree = bivariate_storage_bidegree_sum(factor);
-    let quotient_degree = bivariate_storage_bidegree_sum(quotient);
-    factor_degree != 0
-        && quotient_degree != 0
-        && factor_degree < component_degree
-        && quotient_degree < component_degree
+    [factor, quotient].into_iter().all(|part| {
+        let size = bivariate_storage_bidegree_sum(part);
+        if size == 0 || size >= parent_storage_bidegree_sum {
+            return false;
+        }
+        let mut terms = part
+            .coefficients
+            .iter()
+            .enumerate()
+            .flat_map(|(first_power, row)| row.iter().skip(usize::from(first_power == 0)));
+        terms
+            .clone()
+            .any(|coefficient| coefficient.zero_status() == ZeroKnowledge::NonZero)
+            || terms.any(|coefficient| {
+                coefficient.zero_status() == ZeroKnowledge::Unknown
+                    && matches!(
+                        crate::real_interval::strict_real_sign(coefficient),
+                        Some(hyperreal::RealSign::Negative | hyperreal::RealSign::Positive)
+                    )
+            })
+    })
 }
 
-/// Divides both equations exactly by a common component, if possible.
+/// Strip common copies of a component while both exact divisions succeed. Return the
+/// residual pair after at least one removal, or `None` if the storage measure fails to decrease.
 pub fn divide_bivariate_system_component(
     equations: &[BivariatePolynomial; 2],
     component: &BivariatePolynomial,
@@ -773,7 +796,7 @@ pub fn divide_bivariate_system_component(
     removed.then_some(residual)
 }
 
-/// The product of the components, whose zero set is their union.
+/// Multiply the components to represent the union of their zero sets. An empty list gives `None`.
 pub fn parameter_component_union_support(
     components: &[BivariatePolynomial],
 ) -> Option<BivariatePolynomial> {
@@ -831,16 +854,20 @@ pub fn bivariate_on_parameter_lift_cleared(
 
 #[cfg(test)]
 mod tests {
+    //! Exact arithmetic, substitution and component progress on small coefficient grids.
     use super::*;
 
+    /// Construct an exact integer coefficient.
     fn r(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Evaluate the two ascending power axes at the supplied exact scalars.
     fn evaluate(polynomial: &BivariatePolynomial, s: &Real, t: &Real) -> Real {
         Real::eval_poly(&bivariate_specialize_second(polynomial, t), s)
     }
 
+    /// Check grid operations against arithmetic on each pair of evaluated inputs.
     #[test]
     fn arithmetic_matches_pointwise_evaluation() {
         // p = 1 + 2s + 3t + 4st, q = s - t^2.
@@ -876,6 +903,7 @@ mod tests {
         }
     }
 
+    /// Compare diagonal, complementary and affine substitutions and verify the coefficient products.
     #[test]
     fn substitutions_and_products_are_exact() {
         let p = BivariatePolynomial::new(vec![vec![r(1), r(3)], vec![r(2), r(4)]]);
@@ -907,6 +935,7 @@ mod tests {
         );
     }
 
+    /// Check both symbolic partial derivatives of a bilinear polynomial and its reversed second chart.
     #[test]
     fn derivatives_and_complements_are_exact() {
         // p = 1 + 2s + 3t + 4st.
@@ -924,6 +953,7 @@ mod tests {
         );
         assert_eq!(polynomial_derivative(&[r(1), r(2), r(3)]), vec![r(2), r(6)]);
     }
+    /// Homogenize the circle to degree two and retain the exact polynomial identity at the pole.
     #[test]
     fn homogeneous_composition_uses_active_total_degree() {
         let circle =
@@ -945,6 +975,27 @@ mod tests {
         );
     }
 
+    /// Padding contributes to the storage progress bound, but a constant cannot split a component.
+    #[test]
+    fn parameter_component_split_requires_nonconstant_factors() {
+        let x = BivariatePolynomial::new(vec![vec![], vec![r(1)]]);
+        let y = BivariatePolynomial::new(vec![vec![r(0), r(1)]]);
+        assert!(proper_parameter_component_split(2, &x, &y));
+        let padded_one = BivariatePolynomial::new(vec![vec![r(1), r(0)]]);
+        let degree = bivariate_storage_bidegree_sum(&bivariate_multiply(&padded_one, &x));
+        assert_eq!(degree, 2);
+        for (a, b) in [(&padded_one, &x), (&x, &padded_one)] {
+            assert!(!proper_parameter_component_split(degree, a, b));
+        }
+        let s = Real::e().sin();
+        let c = Real::e().cos();
+        let zero = &s * &s + &c * &c - Real::one();
+        assert_ne!(zero, Real::zero());
+        let constant = BivariatePolynomial::new(vec![vec![r(1), zero]]);
+        assert!(!proper_parameter_component_split(degree, &constant, &x));
+    }
+
+    /// Check the quintic with padded rows and a removable ratio against their cleared polynomial identities.
     #[test]
     fn rational_first_substitution_preserves_degree_and_pole_identity() {
         // F(x,y)=y^5+5y+5-x, with padded zero rows. X=(1+s^2)/(1-s).

@@ -5,14 +5,18 @@ use crate::curve_point::CurvePointData2;
 use crate::polynomial_point::PolynomialPoint2;
 use crate::{BezierParallelSource2, CurveFamily2, CurveParameterRange2, CurveParameterSet2};
 
+/// Each point or interval in a source span and the inclusion of its lower and upper ends.
 pub(super) type SpanPreimages = Vec<(CurveParameterSet2, [bool; 2])>;
 use hyperreal::RealSign;
 use hypersolve::BivariatePolynomial;
 
+/// Preserve the intersection operation when a predicate leaves a candidate undecided.
 fn decide<T>(value: Classification<T>) -> ExactCurveResult<T> {
     ExactCurveError::decided(CurveOperation2::Intersection, value)
 }
 
+/// Recover the original parameter from a certified native parallel point, including a resolved endpoint,
+/// when the signed distance proves zero and the rational source matches.
 fn retained_zero_distance_parameter(
     source: &RationalBezier2,
     point: &CurvePoint2,
@@ -35,9 +39,12 @@ fn retained_zero_distance_parameter(
     let BezierParallelSource2::Rational(original) = parallel.source() else {
         return None;
     };
-    (parallel.distance().definitely_zero() && source == original).then_some(parameter)
+    (source == original && parallel.strict_distance_is_zero() == Classification::Decided(true))
+        .then_some(parameter)
 }
 
+/// Use a unique retained visit only if the source is defined and injective on the unit chart and both
+/// the query parameter and requested range lie in that chart. Otherwise defer to general root isolation.
 fn retained_injective_preimages(
     source: &RationalBezier2,
     range: &CurveParameterRange2,
@@ -96,6 +103,7 @@ pub(super) fn parameters(
     parameters_with_map(source, range, point, family, policy, None)
 }
 
+/// Invert a rational image of the finite source range while retaining both the source and map denominator guards.
 pub(super) fn mapped_parameters(
     source: &RationalBezier2,
     range: &CurveParameterRange2,
@@ -107,6 +115,32 @@ pub(super) fn mapped_parameters(
     parameters_with_map(source, range, point, family, policy, Some(map))
 }
 
+/// Compose one numerator or guard with the univariate homogeneous source chart.
+/// The caller supplies a common degree covering all three map coordinates.
+fn mapped_coordinate(
+    polynomial: &BivariatePolynomial,
+    [x, y, w]: [&BivariatePolynomial; 3],
+    degree: usize,
+    family: CurveFamily2,
+) -> ExactCurveResult<Vec<Real>> {
+    hypersolve::bivariate_arithmetic::bivariate_homogeneous_compose(polynomial, x, y, w, degree)
+        .ok_or_else(|| {
+            ExactCurveError::blocked(
+                CurveOperation2::Intersection,
+                family,
+                UncertaintyReason::StorageUnavailable,
+            )
+        })
+        .map(|p| {
+            p.coefficients
+                .into_iter()
+                .map(|row| row.into_iter().next().unwrap_or_else(Real::zero))
+                .collect()
+        })
+}
+
+/// Isolate candidates from one coordinate and replay them against both coordinates on the original range.
+/// If both equations vanish identically, split the defined range at its denominator roots.
 fn parameters_with_map(
     source: &RationalBezier2,
     range: &CurveParameterRange2,
@@ -119,9 +153,7 @@ fn parameters_with_map(
     let basis = source.homogeneous_power_basis().map_err(invalid)?;
     let mapped = map
         .map(|map| {
-            use hypersolve::bivariate_arithmetic::{
-                bivariate_active_total_degree, bivariate_homogeneous_compose,
-            };
+            use hypersolve::bivariate_arithmetic::bivariate_active_total_degree;
             // The common degree below is sufficient for every coordinate. A
             // failed checked composition therefore reaches a platform storage or
             // allocation limit, rather than a missing geometric algorithm.
@@ -137,7 +169,7 @@ fn parameters_with_map(
                         ExactCurveError::blocked(
                             CurveOperation2::Intersection,
                             family,
-                            UncertaintyReason::BudgetExhausted,
+                            UncertaintyReason::StorageUnavailable,
                         )
                     })
                 })
@@ -151,22 +183,7 @@ fn parameters_with_map(
             let [x, y, w] =
                 [&basis.x_numerator, &basis.y_numerator, &basis.weight].map(|v| univariate(v));
             polynomials
-                .map(|p| {
-                    bivariate_homogeneous_compose(p, &x, &y, &w, degree)
-                        .ok_or_else(|| {
-                            ExactCurveError::blocked(
-                                CurveOperation2::Intersection,
-                                family,
-                                UncertaintyReason::BudgetExhausted,
-                            )
-                        })
-                        .map(|p| {
-                            p.coefficients
-                                .into_iter()
-                                .map(|row| row.into_iter().next().unwrap_or_else(Real::zero))
-                                .collect::<Vec<_>>()
-                        })
-                })
+                .map(|p| mapped_coordinate(p, [&x, &y, &w], degree, family))
                 .into_iter()
                 .collect::<ExactCurveResult<Vec<_>>>()
         })
@@ -367,4 +384,27 @@ fn parameters_with_map(
         .into_iter()
         .map(|p| (CurveParameterSet2::Single(p), [true, true]))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    //! Checked dimensions at the map-to-source substitution boundary.
+    use super::*;
+
+    /// A power table of length usize::MAX + 1 fails before a refinement is requested.
+    #[test]
+    fn mapped_coordinate_reports_unrepresentable_storage() {
+        let one = BivariatePolynomial::new(vec![vec![Real::one()]]);
+        let attempt =
+            hypersolve::work_budget::with_budget(hypersolve::work_budget::WorkBudget::ZERO, || {
+                mapped_coordinate(&one, [&one; 3], usize::MAX, CurveFamily2::RationalBezier)
+            });
+        assert_eq!(
+            (attempt.usage.refinements, attempt.usage.promotions),
+            (0, 0)
+        );
+        let result = attempt.result.unwrap();
+        assert!(matches!(result, Err(ExactCurveError::Blocked(blocker))
+            if blocker.reason() == UncertaintyReason::StorageUnavailable));
+    }
 }

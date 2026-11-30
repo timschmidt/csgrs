@@ -1,5 +1,9 @@
 //! Polynomial source charts must consume retained rational coordinates.
 
+/// Scalar encodings with known and unresolved strict zero signs.
+#[path = "support/scalars.rs"]
+mod scalars;
+
 use hypercurve::{Curve2, CurvePoint2, Point2, PolynomialCurveSet2, QuadraticBezier2, Real};
 use hypersolve::bivariate_topology::{
     BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
@@ -7,6 +11,7 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 use std::cmp::Ordering;
 
+/// Build an exact coefficient grid. Row i contains ascending y powers multiplying xⁱ.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -15,6 +20,7 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     )
 }
 
+/// Select the real branches in [−1, 1] × [−2, 2] with the default fiber isolation limits.
 fn curves(equation: BivariatePolynomial) -> PolynomialCurveSet2 {
     let topology = decompose_bivariate_curve(
         &equation,
@@ -29,10 +35,12 @@ fn curves(equation: BivariatePolynomial) -> PolynomialCurveSet2 {
         .unwrap()
 }
 
+/// Construct a fixture ratio from integers with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Require the original implicit equation to vanish at the correlated point.
 fn on(point: &CurvePoint2, equation: BivariatePolynomial) {
     assert_eq!(
         point
@@ -44,10 +52,12 @@ fn on(point: &CurvePoint2, equation: BivariatePolynomial) {
     );
 }
 
+/// Return y⁵ + 5y + 5 − x, which has a unique real ordinate at each abscissa.
 fn quintic() -> BivariatePolynomial {
     polynomial(&[&[5, 5, 0, 0, 0, 1], &[-1]])
 }
 
+/// Reuse the abscissa of (t³, t²) at y = ½ on the positive-x cusp branch after dropping the operands.
 #[test]
 fn polynomial_branch_consumes_retained_rational_abscissa() {
     // C(t)=(t^3,t^2); at y=1/2 the positive t and x=t^3 remain correlated.
@@ -99,6 +109,7 @@ fn polynomial_branch_consumes_retained_rational_abscissa() {
     );
 }
 
+/// Check the fifth-degree contact by both y² = x⁵ and 4x⁵ = 1 in the retained field.
 #[test]
 fn polynomial_branch_consumes_fifth_degree_rational_abscissa() {
     // C(t)=(t^2,t^5), so at y=1/2 the source x solves 4x^5=1.
@@ -147,6 +158,7 @@ fn polynomial_branch_consumes_fifth_degree_rational_abscissa() {
     );
 }
 
+/// Use the selected t² directly in the quintic and parabola equations.
 #[test]
 fn polynomial_branch_consumes_generic_quintic_abscissa_without_projection() {
     let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
@@ -179,10 +191,12 @@ fn polynomial_branch_consumes_generic_quintic_abscissa_without_projection() {
     on(&replay, polynomial_from_parabola());
 }
 
+/// Return y² − x, whose two open branches distinguish the sign of a selected ordinate.
 fn polynomial_from_parabola() -> BivariatePolynomial {
     polynomial(&[&[0, 0, 1], &[-1]])
 }
 
+/// Isolate the single root of t⁵ + t² + 5t − 5 in the unit interval.
 fn generic_parameter() -> hypercurve::BezierParameter2 {
     let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
         [-5, 5, 1, 0, 0, 1].into_iter().map(Real::from).collect(),
@@ -193,6 +207,7 @@ fn generic_parameter() -> hypercurve::BezierParameter2 {
     roots[0].clone()
 }
 
+/// Evaluate (t², −t) at the selected quintic root, preserving the shared parameter.
 fn generic_point() -> CurvePoint2 {
     Curve2::from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
@@ -203,6 +218,7 @@ fn generic_point() -> CurvePoint2 {
     .unwrap()
 }
 
+/// Alternate polynomial evaluation and definition replay, reusing the abscissa from each output.
 #[test]
 fn selected_abscissa_reuses_its_output_coordinate() {
     let point = generic_point();
@@ -236,6 +252,7 @@ fn selected_abscissa_reuses_its_output_coordinate() {
     }
 }
 
+/// Recover the lower unit-circle branch for both weight signs and reject a removable pole.
 #[test]
 fn selected_abscissa_preserves_rational_denominators() {
     let circle = polynomial(&[&[-1, 0, 1], &[], &[1]]);
@@ -274,18 +291,48 @@ fn selected_abscissa_preserves_rational_denominators() {
     // Original denominator guards must reject an excluded selected parameter,
     // even though cancelling identical numerator/denominator gives finite values.
     let vanishing: Vec<_> = [-5, 5, 1, 0, 0, 1].into_iter().map(Real::from).collect();
-    assert!(matches!(
-        hypercurve::CurvePointDefinition2::RationalExpression {
-            parameter: generic_parameter(),
-            x_numerator: vanishing.clone(),
-            y_numerator: vanishing.clone(),
-            denominator: vanishing,
+    for (parameter, guard) in [
+        (generic_parameter(), vanishing),
+        (
+            hypercurve::BezierParameter2::Exact(Real::one()),
+            vec![(-1).into(), 1.into()],
+        ),
+    ] {
+        let replay = hypercurve::CurvePointDefinition2::RationalExpression {
+            parameter,
+            x_numerator: guard.clone(),
+            y_numerator: guard.clone(),
+            denominator: guard,
         }
-        .into_point(),
-        Err(hypercurve::ExactCurveError::Invalid { .. })
+        .into_point();
+        assert!(
+            matches!(
+                replay,
+                Err(hypercurve::ExactCurveError::Invalid {
+                    cause: hypercurve::CurveError::ZeroRationalPointDenominator,
+                    ..
+                })
+            ),
+            "{replay:?}"
+        );
+    }
+    let malformed = hypercurve::CurvePointDefinition2::RationalExpression {
+        parameter: generic_parameter(),
+        x_numerator: Vec::new(),
+        y_numerator: vec![1.into()],
+        denominator: vec![1.into()],
+    }
+    .into_point();
+    assert!(matches!(
+        malformed,
+        Err(hypercurve::ExactCurveError::Invalid {
+            cause: hypercurve::CurveError::InvalidCurveParameter,
+            ..
+        })
     ));
 }
 
+/// Select both parabola ordinates and prove they are opposites at the same abscissa.
 #[test]
 fn selected_abscissa_keeps_the_ordered_branch() {
     let point = generic_point();
@@ -318,6 +365,7 @@ fn selected_abscissa_keeps_the_ordered_branch() {
     );
 }
 
+/// Reuse the original abscissa through trim, reversal and rotation/translation. Reject exterior parameters.
 #[test]
 fn selected_abscissa_keeps_restrictions_and_transforms() {
     let point = generic_point();
@@ -384,6 +432,7 @@ fn selected_abscissa_keeps_restrictions_and_transforms() {
     ));
 }
 
+/// Observe the reached zero work allowance, retry, and check certified results across policy changes.
 #[test]
 fn selected_abscissa_retries_after_exhaustion() {
     let point = generic_point();
@@ -428,6 +477,40 @@ fn selected_abscissa_retries_after_exhaustion() {
     }
 }
 
+/// Replay the stationary start of (t², 0). Only a nonzero displacement requires a normal.
+#[test]
+fn stationary_parallel_point_keeps_zero_distance_source() {
+    let origin = Point2::from_values(0, 0);
+    let source = QuadraticBezier2::new(origin.clone(), origin.clone(), Point2::from_values(1, 0));
+    let replay = |distance| {
+        hypercurve::CurvePointDefinition2::Parallel {
+            source: source.parallel_left(distance).unwrap(),
+            parameter: Real::zero().into(),
+        }
+        .into_point()
+    };
+    let expected = CurvePoint2::from(origin);
+    for distance in [Real::zero(), scalars::proved_trigonometric_zero()] {
+        let point = replay(distance).unwrap();
+        assert!(point.coincides_with(&expected).unwrap());
+        let again = point.definition().unwrap().into_point().unwrap();
+        assert!(again.coincides_with(&expected).unwrap());
+    }
+    assert!(matches!(
+        replay(Real::one()),
+        Err(hypercurve::ExactCurveError::Invalid {
+            cause: hypercurve::CurveError::InvalidCurveParameter,
+            ..
+        })
+    ));
+    let unresolved = replay(scalars::terminally_unresolved_zero());
+    assert!(
+        matches!(unresolved, Err(hypercurve::ExactCurveError::Blocked(blocker))
+        if blocker.family() == Some(hypercurve::CurveFamily2::AnalyticParallel) && blocker.reason() == hypercurve::UncertaintyReason::RealSign)
+    );
+}
+
+/// Recover the selected quintic contact from a parallel with two equivalent encodings of zero distance.
 #[test]
 fn selected_abscissa_consumes_zero_distance_source_definition() {
     let source = QuadraticBezier2::new(
@@ -435,28 +518,34 @@ fn selected_abscissa_consumes_zero_distance_source_definition() {
         Point2::new(0.into(), q(-1, 2)),
         Point2::from_values(1, -1),
     );
-    let point = hypercurve::CurvePointDefinition2::Parallel {
-        source: source.parallel_left(Real::zero()).unwrap(),
-        parameter: generic_parameter().into(),
-    }
-    .into_point()
-    .unwrap();
-    assert!(matches!(
-        point.definition().unwrap(),
-        hypercurve::CurvePointDefinition2::Parallel { .. }
-    ));
-    let x = point
-        .affine_form(1.into(), 0.into(), 0.into())
-        .parameter()
+    for distance in [Real::zero(), scalars::proved_trigonometric_zero()] {
+        let point = hypercurve::CurvePointDefinition2::Parallel {
+            source: source.parallel_left(distance.clone()).unwrap(),
+            parameter: generic_parameter().into(),
+        }
+        .into_point()
         .unwrap();
-    assert!(x.as_bezier_parameter().is_none());
-    let set = curves(quintic());
-    let result = set.curves()[0].point_at(&x).unwrap();
-    on(&result, quintic());
-    on(&result, polynomial_from_parabola());
-    assert!(result.coincides_with(&point).unwrap());
+        let hypercurve::CurvePointDefinition2::Parallel {
+            source: retained, ..
+        } = point.definition().unwrap()
+        else {
+            panic!("expected the retained parallel")
+        };
+        assert_eq!(retained.distance(), &distance);
+        let x = point
+            .affine_form(1.into(), 0.into(), 0.into())
+            .parameter()
+            .unwrap();
+        assert!(x.as_bezier_parameter().is_none());
+        let set = curves(quintic());
+        let result = set.curves()[0].point_at(&x).unwrap();
+        on(&result, quintic());
+        on(&result, polynomial_from_parabola());
+        assert!(result.coincides_with(&point).unwrap());
+    }
 }
 
+/// Separate two selected base roots and a 2⁻⁸⁰ shift of one abscissa on the same parabola.
 #[test]
 fn selected_abscissa_distinguishes_changed_sources_and_nearby_values() {
     let source = Curve2::from(QuadraticBezier2::new(
