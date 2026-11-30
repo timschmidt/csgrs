@@ -232,6 +232,8 @@ fn nonzero_addition_preserves_exact_output_and_accounting() {
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_replay_then_operation() {
+    /// Exact child test filter bound to the payload receipt.
+    const CASE: &str = "fresh_process_replay_then_operation";
     const CHILD: &str = "HYPERINTERVAL_ZERO_GRID_REPLAY";
     if let Ok(encoded) = std::env::var(CHILD) {
         let values: Vec<D> = serde_json::from_str(&encoded).unwrap();
@@ -246,27 +248,14 @@ fn fresh_process_replay_then_operation() {
                 d(0, 0, 0)
             );
         }
+        replay_binary::confirm(CASE, &encoded);
         return;
     }
     let values: Vec<_> = [i32::MIN, -17, 0, 17, i32::MAX]
         .into_iter()
         .map(|e| d(-3, 7, e))
         .collect();
-    let output = std::process::Command::new(replay_binary::path().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_replay_then_operation",
-            "--nocapture",
-        ])
-        .env(CHILD, serde_json::to_string(&values).unwrap())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    replay_binary::run(CASE, CHILD, &serde_json::to_string(&values).unwrap());
 }
 
 #[cfg(feature = "serde")]

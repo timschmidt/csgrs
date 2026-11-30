@@ -35290,11 +35290,70 @@ arithmetic entry point, chart correspondence and private intersection
 contract. The 17 capability matrix guards and ten file-inventory tests
 passed under the owner's focused-check waiver.
 
+## Hyperinterval rational exponents and fresh replay (30 November 2026)
+
+On `60cc09199`, raising `[1,9] * 2^1431655766` to `3/2` on the
+finest grid returned `SizeExhausted`. Both endpoints are exact dyadics.
+At the maximum stored exponent their mantissas are 4 and 108. The shared
+power kernel now uses that grid for an exact dyadic endpoint when its
+signed 64-bit natural exponent exceeds the storage ceiling. The checked
+quotient charges the necessary mantissa growth. The test recovers the
+source via `2/3`, checks a negative reciprocal at the other exponent
+limit, and exercises a real width refusal followed by a successful retry.
+P1, P5, P6, P19 and P37 apply.
+
+| Whole file | Reviewed behavior |
+| --- | --- |
+| `crates/hyperinterval/src/fractional_power.rs` | All three adapters, rational reduction charges, signed exponent normalization, branch domains, zero and infinity limits, closed grid bounds, integer powers and root bisection. |
+| `crates/hyperinterval/tests/fractional_power.rs` | GMP and MPFR expectations, exact grid and width limits, invalid and empty domains, fresh replay, work cutoffs and composition. |
+| `crates/hyperinterval/tests/support/power_oracle.rs` | GMP branch union, signed one-sided limits, integral-root checks, directed MPFR bounds and the finite test-grid shift operand. |
+| `crates/hyperinterval/tests/support/replay_binary.rs` | Native driver selection, WASI executable lookup, child status and confirmation after the exact parent payload has been consumed. |
+| `crates/hyperinterval/fuzz/fuzz_targets/fractional_power.rs` | Six input words, five connected source shapes, generated rational coordinates, point bounds, closed-range replay and double negation. |
+| `crates/hyperinterval/conformance/fractional_power_cost.rs` | Nine source cases at three grid precisions, untimed oracle checks, warmup, 20 samples of 128 completed images per configuration. |
+
+The original MPFR helper rejected the correct negative result for
+`(-8)^(2/6)`. It now reduces the exponent before evaluating its real
+branch. The fuzzer checks these admitted negative singletons as well.
+The original GMP fixture oracle returned a singleton below one for
+`1^(1/65536)` at precision −65536 because a grid shift of 2^32 wrapped
+to zero. Its executable precondition now rejects a shift outside the
+oracle's u32 domain. The scalar API keeps arbitrary-size exponent inputs.
+
+A parent built with `HYPERINTERVAL_REPLAY_DRIVER=/bin/true` originally
+passed the fractional-power replay. That parent now fails. All five
+scalar replay parents check a receipt emitted after the child verifies
+the reconstructed interval and its next operation. The receipt contains the case name
+and the parent's serialized bytes. Permanent tests exercise missing,
+wrong-case and wrong-payload receipts and the single-thread libtest
+output format. The edits to the four other replay suites and the WASI
+runner cover the affected call sites.
+
+The November 12 evidence tree matches its index digest, 529 files and
+142,059,988 bytes. Its coverage, timing and qualification figures remain
+historical. On the current source, 46 native integration tests,
+18 doctests and 18 downstream Hypersolve expression-interval and Taylor
+model tests passed. Rust 1.88 passed 13 dyadic/Serde power cases and
+checked the dyadic library on Cortex-M4. The WASI runner passed 304 guest
+tests, nine OS-dependent native cases and all five native-to-fresh-guest
+replays. The rational-enabled AddressSanitizer fuzz target completed
+12,000 runs with leak detection disabled. The cost probe completed all
+540 samples. No performance comparison was made.
+
+The all-feature private library inventory has attached docs on all 25
+authored items in the kernel and a derived Clone method without its own
+prose. Compiler inventories for the test, example and fuzzer expose 15,
+ten and nine documented items respectively in the reviewed files, with
+shared oracle items counted per target. The expanded native test harness
+registers 15 tests. Checked the expanded fuzzer entry and the rendered
+power method, endpoint fields and private point kernel. Focused Clippy,
+warning-denied private HTML, workspace and fuzz formatting passed under
+the session waiver. The file register still has three partial reviews.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the selected native source replay increment
-and the interval progress ledger at rational exponent admission. The remaining
+and the interval progress ledger at tangent and cotangent admission. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.
 

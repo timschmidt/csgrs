@@ -1,22 +1,27 @@
 //! Independent GMP power/root/grid expectations over monotone sign pieces.
 use hyperinterval::{DomainCoverage, DyadicInterval, IntervalError, IntervalSet2, RangeEnclosure};
 use rug::{Rational, ops::Pow};
+/// Convert public components into ordered GMP endpoints for independent comparison.
 #[path = "set_oracle.rs"]
 mod set_oracle;
 pub use set_oracle::{End, Source, actual, q};
+/// Return the finite origin used to partition the source.
 fn zero() -> End {
     End::Value(0.into())
 }
+/// Bound a nonzero rational by powering its magnitude and taking a GMP integer root.
+/// Fixture grid shifts must fit the u32 shift used by this oracle.
 fn finite(x: &Rational, n: i32, d: u32, precision: i32) -> (End, End) {
     let mut value = x.clone().abs().pow(n.unsigned_abs());
     if n < 0 {
         value.recip_mut();
     }
     let shift = -i64::from(precision) * i64::from(d);
+    let amount = u32::try_from(shift.unsigned_abs()).expect("power oracle grid shift exceeds u32");
     if shift >= 0 {
-        value <<= shift as u32;
+        value <<= amount;
     } else {
-        value >>= shift.unsigned_abs() as u32;
+        value >>= amount;
     }
     let integral = value.clone().floor().numer().clone();
     let root = integral.root(d);
@@ -33,6 +38,7 @@ fn finite(x: &Rational, n: i32, d: u32, precision: i32) -> (End, End) {
     };
     (End::Value(q(&a, precision)), End::Value(q(&b, precision)))
 }
+/// Select signed limits for zero and infinity on a nonempty one-sided branch of a reduced nonzero exponent.
 fn limit(x: &End, side: i32, n: i32, d: u32, precision: i32) -> (End, End) {
     let infinite = || {
         if side < 0 && n.unsigned_abs() % 2 == 1 {
@@ -49,6 +55,7 @@ fn limit(x: &End, side: i32, n: i32, d: u32, precision: i32) -> (End, End) {
         _ => (infinite(), infinite()),
     }
 }
+/// Reduce the test exponent, round each defined monotone branch on the grid and coalesce closed intervals that touch.
 pub fn expected(
     source: &Source,
     n: i32,
@@ -110,6 +117,7 @@ pub fn expected(
         },
     ))
 }
+/// Require the exact ordered components and coverage, or the same domain error as the independent oracle.
 pub fn verify(
     result: Result<RangeEnclosure<IntervalSet2<DyadicInterval>>, IntervalError>,
     source: &Source,
@@ -130,11 +138,15 @@ pub fn verify(
         }
     }
 }
-// Additional directed MPFR oracle for non-grid point values; exact grid cases
-// are independently resolved by the GMP integer relation above.
+/// Enclose an admitted nonzero point by directed 4096-bit roots, powers and reciprocals.
+/// GMP separately checks exact grid points that the rounded MPFR intermediates can straddle.
 pub fn mpfr_point(result: &IntervalSet2<DyadicInterval>, source: &Rational, n: i32, d: u32) {
     use rug::{Float, float::Round};
     crate::mpfr_cache::cleanup_on_thread_exit();
+    let exponent = Rational::from((n, d));
+    let n = exponent.numer().to_i32().unwrap();
+    let d = exponent.denom().to_u32().unwrap();
+    assert!(source > &0 || (source < &0 && d % 2 == 1));
     let mut lo = Float::with_val_round(4096, source.clone().abs(), Round::Down).0;
     let mut hi = Float::with_val_round(4096, source.clone().abs(), Round::Up).0;
     lo.root_round(d, Round::Down);

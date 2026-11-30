@@ -44,7 +44,7 @@ def missing_os_facility(transcript, target, reason):
     if reason != PROCESS:
         return "/library/std/src/thread/" in source
     path = Path("crates/hyperinterval/tests") / f"{target}.rs"
-    call = "replay_binary::path()" if target in REPLAYS else "current_exe()"
+    call = "replay_binary::run(" if target in REPLAYS else "current_exe()"
     return source.endswith(str(path)) and call in (ROOT / path).read_text().splitlines()[int(line) - 1]
 
 
@@ -60,6 +60,11 @@ def replay_child(args):
 def require_guest_oracles(guest, supports_real):
     """Require these cases to finish inside the guest even if a target gate drops them from libtest."""
     required = {
+        "fractional_power": [
+            "exact_powers_above_the_storage_ceiling_keep_compact_mantissas",
+            "directed_oracle_reduces_the_exponent_before_selecting_the_sign",
+            "independent_gmp_roots_domains_and_mpfr_point_bounds",
+        ],
         "arctangent": ["directed_mpfr_across_reductions_and_scales"],
         "dyadic_bisection": ["both_children_match_integer_midpoint_and_preserve_the_source"],
         "trigonometry": ["periodic_extrema_and_exact_sources_match_mpfr"],

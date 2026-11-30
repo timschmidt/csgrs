@@ -109,6 +109,8 @@ fn point_denominator_equivalence_and_nonrepresentable_integer_divisors() {
 #[cfg(feature = "serde")]
 #[test]
 fn replayed_output_feeds_widening_and_further_division() {
+    /// Exact child test filter bound to the payload receipt.
+    const CASE: &str = "replayed_output_feeds_widening_and_further_division";
     type I = FixedInterval<i32, 31>;
     const KEY: &str = "HYPERINTERVAL_INTEGER_DIV_REPLAY";
     if let Ok(text) = std::env::var(KEY) {
@@ -124,6 +126,7 @@ fn replayed_output_feeds_widening_and_further_division() {
             Some((-357_913_942, 357_913_942))
         );
         assert_eq!(serde_json::to_string(&replay).unwrap(), text);
+        replay_binary::confirm(CASE, &text);
         return;
     }
     let source = I::new(i32::MIN, i32::MAX).unwrap();
@@ -142,21 +145,7 @@ fn replayed_output_feeds_widening_and_further_division() {
         Some((-357_913_942, 357_913_942))
     );
     assert_eq!(serde_json::to_string(&replay).unwrap(), text);
-    let child = std::process::Command::new(replay_binary::path().unwrap())
-        .args([
-            "--exact",
-            "replayed_output_feeds_widening_and_further_division",
-            "--nocapture",
-        ])
-        .env(KEY, text)
-        .output()
-        .unwrap();
-    assert!(
-        child.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    replay_binary::run(CASE, KEY, &text);
 }
 
 #[test]

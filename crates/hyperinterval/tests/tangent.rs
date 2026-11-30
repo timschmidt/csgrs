@@ -300,6 +300,8 @@ fn near_pole_uncertainty_is_not_a_proved_pole_and_rounding_can_close_gaps() {
 #[cfg(feature = "serde")]
 #[test]
 fn replay_then_another_pole_operation_in_fresh_process() {
+    /// Exact child test filter bound to the payload receipt.
+    const CASE: &str = "replay_then_another_pole_operation_in_fresh_process";
     const ENV: &str = "HYPERINTERVAL_TANGENT_REPLAY";
     if let Ok(bytes) = std::env::var(ENV) {
         let set: IntervalSet2<DyadicInterval> = serde_json::from_str(&bytes).unwrap();
@@ -320,19 +322,12 @@ fn replay_then_another_pole_operation_in_fresh_process() {
             assert_eq!(further.range.components(), &[E::entire()]);
             assert_eq!(further.domain, DomainCoverage::Partial);
         }
+        replay_binary::confirm(CASE, &bytes);
         return;
     }
     let original = d(1, 2, 0).tan(-64, &mut budget()).unwrap();
     assert_eq!(original.domain, DomainCoverage::Partial);
-    assert!(
-        std::process::Command::new(replay_binary::path().unwrap())
-            .arg("--exact")
-            .arg("replay_then_another_pole_operation_in_fresh_process")
-            .env(ENV, serde_json::to_string(&original.range).unwrap())
-            .status()
-            .unwrap()
-            .success()
-    );
+    replay_binary::run(CASE, ENV, &serde_json::to_string(&original.range).unwrap());
 }
 
 #[cfg(feature = "serde")]

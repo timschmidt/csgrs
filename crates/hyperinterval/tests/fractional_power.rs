@@ -1,4 +1,6 @@
+//! Grid tightness, real-domain coverage, resource refusal and replay of rational-exponent images.
 #![cfg(feature = "dyadic")]
+/// Release MPFR caches on the oracle thread.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
@@ -7,12 +9,15 @@ use hyperinterval::{
     IntervalSet2,
 };
 use num_bigint::BigInt;
+/// Supply the common bit and work allowances for the qualification cases.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(32768, 10_000_000_000_000)
 }
+/// Construct a closed dyadic source or expected range from signed grid coordinates.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Require a perfect cube to recover an exact point on a finer requested grid.
 #[test]
 fn cube_root_of_eight_is_exact() {
     let x = DyadicInterval::point(8.into(), 0).unwrap();
@@ -30,6 +35,7 @@ fn cube_root_of_eight_is_exact() {
     );
 }
 
+/// Check the two adjacent coarse grid points enclosing the constant one.
 #[test]
 fn zero_exponent_obeys_the_requested_coarse_grid() {
     let result = d(-3, 5, 0)
@@ -38,6 +44,7 @@ fn zero_exponent_obeys_the_requested_coarse_grid() {
     assert_eq!(result.range.components(), &[E::from_finite(d(0, 1, 4))]);
 }
 
+/// Check reduction before domain selection, limits on unbounded inputs and both rays around a pole.
 #[test]
 fn reduced_exponents_domains_poles_and_limits() {
     let split = d(-8, 8, 0)
@@ -109,6 +116,7 @@ fn reduced_exponents_domains_poles_and_limits() {
     assert_eq!(entire.range.components(), &[E::above(d(0, 0, 0)).unwrap()]);
 }
 
+/// Exercise perfect roots, huge exponents of one and outward bounds at both stored scale limits.
 #[test]
 fn compact_exact_roots_extreme_scales_and_arbitrary_exponents() {
     for e in [i32::MIN, -1074, 0, i32::MAX - 1] {
@@ -142,6 +150,57 @@ fn compact_exact_roots_extreme_scales_and_arbitrary_exponents() {
     );
 }
 
+/// Keep a grid-exact result when its natural exponent exceeds the stored exponent ceiling.
+#[test]
+fn exact_powers_above_the_storage_ceiling_keep_compact_mantissas() {
+    // (2^e)^(3/2) = 2^(MAX+2), and 9^(3/2) = 27.
+    let e = 1_431_655_766;
+    let source = d(1, 9, e);
+    let expected = d(4, 108, i32::MAX);
+    for grid in [i32::MIN, -32, 0, i32::MAX] {
+        let image = source
+            .pow_rational(&3.into(), &2.into(), grid, &mut budget())
+            .unwrap();
+        assert_eq!(image.domain, DomainCoverage::Complete);
+        assert_eq!(
+            image.range.components(),
+            &[E::from_finite(expected.clone())]
+        );
+        let recovered = image.range.components()[0]
+            .pow_rational(&2.into(), &3.into(), i32::MIN, &mut budget())
+            .unwrap();
+        assert_eq!(recovered.domain, DomainCoverage::Complete);
+        assert_eq!(
+            recovered.range.components(),
+            &[E::from_finite(source.clone())]
+        );
+
+        let reciprocal = d(-1, -1, i32::MIN)
+            .pow_rational(&(-1).into(), &1.into(), grid, &mut budget())
+            .unwrap();
+        assert_eq!(reciprocal.domain, DomainCoverage::Complete);
+        assert_eq!(
+            reciprocal.range.components(),
+            &[E::from_finite(d(-2, -2, i32::MAX))]
+        );
+    }
+
+    // The squared value is 2^(MAX+129). Its smallest storable mantissa
+    // needs 130 bits. A wider budget admits it.
+    let source = d(1, 1, 1_073_741_888);
+    let square =
+        |budget: &mut DyadicBudget| source.pow_rational(&2.into(), &1.into(), i32::MIN, budget);
+    assert_eq!(
+        square(&mut DyadicBudget::new(129, u64::MAX)),
+        Err(IntervalError::SizeExhausted)
+    );
+    let image = square(&mut DyadicBudget::new(256, 1 << 30)).unwrap();
+    let expected = DyadicInterval::point(BigInt::from(1) << 129usize, i32::MAX).unwrap();
+    assert_eq!(image.domain, DomainCoverage::Complete);
+    assert_eq!(image.range.components(), &[E::from_finite(expected)]);
+}
+
+/// Separate mantissa size refusal from an unrepresentable quotient shift and retry the reciprocal at its exact work cutoff.
 #[test]
 fn compact_power_distinguishes_declared_size_from_unrepresentable_shift() {
     let source = d(1, 1, i32::MAX);
@@ -202,6 +261,7 @@ fn compact_power_distinguishes_declared_size_from_unrepresentable_shift() {
     eprintln!("compact reciprocal-power completion: {consumed} work units");
 }
 
+/// Exhaust work and width separately, retry the original split image and consume each component in further arithmetic.
 #[test]
 fn shared_work_refusal_retry_and_continued_operations() {
     let source = d(-3, 5, 0);
@@ -245,6 +305,7 @@ fn shared_work_refusal_retry_and_continued_operations() {
     }
 }
 
+/// Check typed refusal on excessive grid or power growth and completion after exponent reduction.
 #[test]
 fn extreme_requests_exhaust_declared_reservations() {
     let huge: BigInt = BigInt::from(1) << 512usize;
@@ -274,9 +335,11 @@ fn extreme_requests_exhaust_declared_reservations() {
     );
 }
 
+/// Independent GMP grid and directed MPFR point checks.
 #[cfg(not(target_env = "msvc"))]
 #[path = "support/power_oracle.rs"]
 mod oracle;
+/// Compare finite, empty and unbounded branches to GMP and check individual nonzero points with directed MPFR powers.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn independent_gmp_roots_domains_and_mpfr_point_bounds() {
@@ -326,6 +389,30 @@ fn independent_gmp_roots_domains_and_mpfr_point_bounds() {
     }
 }
 
+/// Refuse a grid shift of exactly 2^32 before GMP can compare on a wrapped grid.
+#[cfg(all(not(target_env = "msvc"), panic = "unwind"))]
+#[test]
+#[should_panic(expected = "power oracle grid shift exceeds u32")]
+fn gmp_oracle_rejects_an_unrepresentable_test_grid() {
+    let one = oracle::End::Value(1.into());
+    let _ = oracle::expected(&Some((one.clone(), one)), 1, 65536, -65536);
+}
+
+/// An even common factor can hide an odd real root on the negative half-line.
+#[cfg(not(target_env = "msvc"))]
+#[test]
+fn directed_oracle_reduces_the_exponent_before_selecting_the_sign() {
+    for (n, expected) in [(2, d(-2, -2, 0)), (-2, d(-1, -1, -1))] {
+        let result = d(-8, -8, 0)
+            .pow_rational(&n.into(), &6.into(), -16, &mut budget())
+            .unwrap();
+        assert_eq!(result.domain, DomainCoverage::Complete);
+        assert_eq!(result.range.components(), &[E::from_finite(expected)]);
+        oracle::mpfr_point(&result.range, &(-8).into(), n, 6);
+    }
+}
+
+/// Use exact rational inputs, including perfect cubes and two nearby 1024-bit ratios on opposite sides of one.
 #[cfg(all(feature = "rational", not(target_env = "msvc")))]
 #[test]
 fn rational_endpoints_retain_exact_source_and_perfect_roots() {
@@ -403,9 +490,13 @@ fn rational_endpoints_retain_exact_source_and_perfect_roots() {
     }
 }
 
+/// Send the closed reciprocal cube-root rays to a fresh process and check the inverse cube on both rays.
 #[cfg(feature = "serde")]
 #[test]
 fn exact_replay_then_further_power_in_fresh_process() {
+    /// Exact child test filter bound to the payload receipt.
+    const CASE: &str = "exact_replay_then_further_power_in_fresh_process";
+    /// Environment key carrying the serialized parent set.
     const ENV: &str = "HYPERINTERVAL_POWER_REPLAY";
     if let Ok(bytes) = std::env::var(ENV) {
         let set: IntervalSet2<DyadicInterval> = serde_json::from_str(&bytes).unwrap();
@@ -425,6 +516,7 @@ fn exact_replay_then_further_power_in_fresh_process() {
             assert_eq!(result.range.components().len(), 1);
             assert_eq!(result.range.components()[0].as_finite(), Some(&expected));
         }
+        replay_binary::confirm(CASE, &bytes);
         return;
     }
     let image = d(-8, 8, 0)
@@ -432,17 +524,10 @@ fn exact_replay_then_further_power_in_fresh_process() {
         .unwrap();
     assert_eq!(image.domain, DomainCoverage::Partial);
     let bytes = serde_json::to_string(&image.range).unwrap();
-    assert!(
-        std::process::Command::new(replay_binary::path().unwrap())
-            .arg("--exact")
-            .arg("exact_replay_then_further_power_in_fresh_process")
-            .env(ENV, bytes)
-            .status()
-            .unwrap()
-            .success()
-    );
+    replay_binary::run(CASE, ENV, &bytes);
 }
 
+/// Validate the denominator even for empty sources, then consume the empty set and check rounding of one.
 #[cfg(feature = "rational")]
 #[test]
 fn rational_empty_and_zero_power_keep_domain_validation_and_compose() {
@@ -480,6 +565,26 @@ fn rational_empty_and_zero_power_keep_domain_validation_and_compose() {
     }
 }
 
+/// A successful zero-test harness or a receipt for different bytes cannot qualify a replay.
+#[cfg(feature = "serde")]
+#[test]
+fn replay_requires_evidence_from_the_payload_consumer() {
+    let case = "exact_replay_then_further_power_in_fresh_process";
+    for transcript in [
+        String::new(),
+        "test result: ok. 0 passed; 0 failed;".to_owned(),
+        format!("HYPERINTERVAL_REPLAYED {case} [1]"),
+        "HYPERINTERVAL_REPLAYED other_case [2]".to_owned(),
+    ] {
+        assert!(!replay_binary::confirmed(&transcript, case, "[2]"));
+    }
+    let receipt = format!("HYPERINTERVAL_REPLAYED {case} [2]");
+    for transcript in [receipt.clone(), format!("test {case} ... {receipt}\nok")] {
+        assert!(replay_binary::confirmed(&transcript, case, "[2]"));
+    }
+}
+
+/// Transport each serialized input to a child that must confirm it after all checks.
 #[cfg(feature = "serde")]
 #[path = "support/replay_binary.rs"]
 mod replay_binary;

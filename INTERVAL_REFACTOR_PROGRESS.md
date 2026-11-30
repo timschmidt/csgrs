@@ -1451,14 +1451,14 @@ and pre-fix source are retained in zero-grid-failure.log and pre-zero-grid.rs;
 the final zero-exponent image rounds outward on the requested grid. Early
 oracle compile/lint failures and an initial module-order formatting failure
 remain in the record. These are distinct from successful geometric outcomes.
-The final 29-command feature/release/lint/docs/security/portable-build matrix
-passes, including 140 unique unit/integration tests and 12 doctests. The two
+The 12 November 29-command feature/release/lint/docs/security/portable-build
+matrix passed, including 140 unique unit/integration tests and 12 doctests. The two
 fresh-process child executions are not double-counted; test-list.log records
 the unique count. Four unchanged Hypersolve value/dispatch witnesses, strict
 Clippy on supported compiler/feature combinations, primitive dependency closure,
 ARM/WASM no_std builds and repository Zizmor checks pass. No push was attempted.
 
-Final Rust 1.95 coverage: 3878/3959 production lines (97.95%), 7709/8259 regions
+Recorded 12 November Rust 1.95 coverage: 3878/3959 production lines (97.95%), 7709/8259 regions
 (93.34%), all 12 new-module functions executed. No branch denominator is reported.
 Tests, probes, Hyperreal, dependencies and test-only IEEE code are excluded;
 eight profile mismatches are diagnosed as excluded Rug OptRational::parts.
@@ -1475,6 +1475,21 @@ The committed record was regenerated and independently verified before registrat
 Tangent/pole functions, remaining
 Phase 5 qualifications, broader consumer migrations, allocation/cancellation,
 coordinated release and the earlier incomplete plan phases remain open.
+
+On 30 November the finest output grid exposed a missing compact case at
+`60cc09199`. Raising `[1,9] * 2^1431655766` to `3/2` requires exactly
+`[4,108] * 2^2147483647`. The power implementation now rounds this exact
+dyadic value on the coarsest storable grid and charges the residual shift.
+Applying `2/3` to the result recovers the original interval. Regressions
+also cover the negative reciprocal at the minimum stored exponent and
+size refusal when the required output mantissa itself exceeds the limit.
+
+The directed MPFR oracle now reduces its exponent before choosing the sign
+on a negative input. The GMP fixture oracle checks that its grid shift fits
+its shift operand. A fresh replay child confirms the case and parent bytes
+after checking its reconstructed components and subsequent operation.
+These checks apply to the current revision. The November 12 qualification
+counts above describe the archived run.
 
 ## Tangent and cotangent admission (2026-11-12)
 

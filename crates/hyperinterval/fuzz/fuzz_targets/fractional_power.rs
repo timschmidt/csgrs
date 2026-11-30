@@ -1,13 +1,18 @@
+//! Reduce six fuzz words to source bounds, shape, scale, exponent and grid for exact power and replay checks.
 #![no_main]
+/// Arrange thread-local cleanup for the directed MPFR point oracle.
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 use hyperinterval::{DyadicBudget, DyadicInterval, ExtendedInterval as E, IntervalSet2};
 use libfuzzer_sys::fuzz_target;
+/// Compute independent GMP branch endpoints and verify domain coverage.
 #[path = "../../tests/support/power_oracle.rs"]
 mod oracle;
+/// Construct equivalent rational endpoints through the coordinate arithmetic path.
 #[cfg(feature = "rational")]
 #[path = "../../tests/support/rational_coordinate.rs"]
 mod rational_coordinate;
+/// Build matching dyadic and GMP views of a finite interval, ray, entire line or empty set.
 fn source(a: i64, b: i64, e: i32, kind: u16) -> (E<DyadicInterval>, oracle::Source) {
     use oracle::End::{Minus as M, Plus as P, Value as V};
     let point = |n: i64| DyadicInterval::point(n.into(), e).unwrap();
@@ -74,10 +79,9 @@ fuzz_target!(|data: [i16; 6]| {
             && q > 0
             && n != 0
         {
-            // Compare an independent directed MPFR point on admitted raw branches.
-            if a > 0 || q % 2 == 1 {
-                oracle::mpfr_point(&restored, &a, n, q as u32);
-            }
+            // Successful singleton admission includes exponents whose denominator
+            // becomes odd only after reduction.
+            oracle::mpfr_point(&restored, &a, n, q as u32);
         }
     }
 });

@@ -1,4 +1,5 @@
 //! Completed rational-power images, including exact roots and pole branches.
+/// Release MPFR caches after checking the point fixture.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
@@ -7,12 +8,15 @@ use hyperinterval::IntervalSet2;
 use hyperinterval::{DyadicBudget, DyadicInterval, ExtendedInterval as E};
 use num_bigint::BigInt;
 use std::{hint::black_box, time::Instant};
+/// Check each native non-MSVC fixture against independent GMP bounds before timing.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../tests/support/power_oracle.rs"]
 mod oracle;
+/// Wrap a finite dyadic source as a connected extended interval.
 fn d(a: i64, b: i64, e: i32) -> E<DyadicInterval> {
     E::from_finite(DyadicInterval::new(a.into(), b.into(), e).unwrap())
 }
+/// Verify nine sources at three precisions, warm each workload and time batches of 128 complete enclosures.
 fn main() {
     println!("backend,case,precision,sample,elapsed_ns,completed_images,work_units_per_image");
     for (case, source, n, q) in [

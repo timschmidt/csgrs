@@ -246,6 +246,8 @@ fn replay_validates_canonical_components() {
 /// Pass a serialized split image to a fresh process and consume both components.
 #[test]
 fn replay_in_fresh_process() {
+    /// Exact child test filter bound to the payload receipt.
+    const CASE: &str = "replay_in_fresh_process";
     /// Environment key carrying the parent process's serialized component list.
     const PAYLOAD: &str = "HYPERINTERVAL_SPLIT_REPLAY_PAYLOAD";
     if let Ok(payload) = std::env::var(PAYLOAD) {
@@ -276,17 +278,13 @@ fn replay_in_fresh_process() {
                 .contains_point(&1.into(), 0, &mut budget())
                 .unwrap()
         );
+        replay_binary::confirm(CASE, &payload);
         return;
     }
     let image = E::from_finite(d(-1, 1))
         .reciprocal(-64, &mut budget())
         .unwrap();
-    let child = std::process::Command::new(replay_binary::path().unwrap())
-        .args(["--exact", "replay_in_fresh_process", "--nocapture"])
-        .env(PAYLOAD, serde_json::to_string(&image.range).unwrap())
-        .status()
-        .unwrap();
-    assert!(child.success());
+    replay_binary::run(CASE, PAYLOAD, &serde_json::to_string(&image.range).unwrap());
 }
 
 /// Check that exact finite dyadic quotients survive the finest requested grid.

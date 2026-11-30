@@ -6,21 +6,37 @@ use crate::{
 use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
 use num_traits::{One, Pow, Signed, ToPrimitive, Zero};
+/// One connected dyadic component with finite or unbounded ends.
 type Extended = ExtendedInterval<DyadicInterval>;
+/// Closed grid enclosure of the defined image together with its source-domain coverage.
 type Image = RangeEnclosure<IntervalSet2<DyadicInterval>>;
 
-// Endpoints borrow the authoritative source. No preliminary dyadic conversion.
+/// Endpoint of a sign branch. Its magnitude is evaluated before the image sign is applied.
 #[derive(Clone, Copy)]
 enum End<'a> {
+    /// Unbounded magnitude approached along the branch.
     Infinity,
-    Finite(&'a BigInt, &'a BigInt, i32),
+    /// Finite magnitude `|n| * 2^e / d` read from the source or its exact canonical coefficients.
+    Finite(
+        /// Numerator whose absolute value supplies the endpoint magnitude.
+        &'a BigInt,
+        /// Positive denominator, one for dyadic sources.
+        &'a BigInt,
+        /// Binary exponent of the source grid.
+        i32,
+    ),
 }
+/// Reduced nonzero exponent used after empty and constant images have been handled.
 struct Power {
+    /// Absolute numerator. Its parity selects the image sign of admitted negative bases.
     numerator: BigUint,
+    /// Positive denominator. Odd values admit the negative half-line.
     denominator: BigUint,
+    /// Whether to invert the magnitude and exclude zero from the domain.
     negative: bool,
 }
 impl Power {
+    /// Charge for reducing two nonzero integers, then separate their magnitude ratio and sign.
     fn new(n: &BigInt, d: &BigInt, budget: &mut DyadicBudget) -> Result<Self, IntervalError> {
         let bits = n.bits().max(d.bits()).max(1);
         budget.reserve(bits, bits.saturating_mul(2).saturating_add(5), true)?;
@@ -42,10 +58,17 @@ impl DyadicInterval {
     /// report Partial, and no defined member returns EmptyDomain. Empty returns
     /// empty/Complete; exponent zero maps all real members, including zero, to one.
     ///
-    /// Outputs retain up to two closed components around a pole. Infinity is a
-    /// limit; closure may include unattained zero. Integer relations certify the
-    /// requested grid bounds. All arithmetic shares the supplied deterministic
-    /// size/work budget; see DyadicBudget for its units and exclusions.
+    /// Each finite bound rounds outward to a multiple of `2^precision`. For
+    /// example, exponent zero on a nonempty source gives `[0, 16]` at precision 4.
+    /// Normalization can store exact grid points with a coarser exponent.
+    /// Above the stored exponent ceiling an exact dyadic point can retain the
+    /// excess power of two in its mantissa. The result has at most two closed
+    /// components. Rounding or closure may join the sides of a pole or include
+    /// an unattained zero. Unbounded ends represent limits.
+    ///
+    /// The supplied [`DyadicBudget`] charges coefficient sizes and arithmetic
+    /// stages. Extreme powers can exhaust either allowance, or exceed the
+    /// representable shift width. Each failure returns an [`IntervalError`].
     pub fn pow_rational(
         &self,
         numerator: &BigInt,
@@ -151,7 +174,7 @@ impl crate::RationalInterval {
         )
     }
 }
-// Charge the canonical magnitudes before copying them into the power kernel.
+/// Charge the canonical magnitudes before copying them into the power kernel.
 #[cfg(feature = "rational")]
 fn copy_endpoint(
     x: &hyperreal::Rational,
@@ -162,6 +185,8 @@ fn copy_endpoint(
     budget.reserve(n.bits().max(d.bits()), 2, false)?;
     Ok((BigInt::from(n.clone()), BigInt::from(d.clone())))
 }
+/// Apply denominator validation, empty-source precedence and outward rounding of the constant one.
+/// A nonempty source with nonzero exponent continues to branch selection.
 fn trivial(
     signs: SignSet,
     n: &BigInt,
@@ -191,6 +216,8 @@ fn trivial(
     }
     Ok(None)
 }
+/// Select the defined sign branches of a connected source, enclose their images and merge
+/// touching components. Coverage records any source members lost at zero or on the negative axis.
 fn image(
     a: End<'_>,
     b: End<'_>,
@@ -250,8 +277,8 @@ fn image(
         domain,
     })
 }
-// On either sign half-line, absolute source endpoints are nonnegative and
-// ordered. Negative powers reverse magnitude order; odd numerators reflect it.
+/// Enclose a branch given its endpoints in increasing order of magnitude. Inversion
+/// swaps the extrema. An infinite upper limit produces a closed ray.
 fn magnitude(
     a: End<'_>,
     b: End<'_>,
@@ -274,7 +301,7 @@ fn magnitude(
         }
     }
 }
-// None denotes positive infinity, not an omitted result.
+/// Evaluate a magnitude or its one-sided limit at zero or infinity. `None` denotes positive infinity.
 fn endpoint(
     x: End<'_>,
     power: &Power,
@@ -289,6 +316,9 @@ fn endpoint(
         End::Finite(n, d, e) => point(n, d, e, power, precision, budget).map(Some),
     }
 }
+/// Enclose the power of a finite nonzero endpoint. Strip binary factors and try perfect
+/// roots of the odd numerator and denominator. Otherwise scale the powered fraction
+/// before integer root isolation, rounding up unless both division and extraction are exact.
 fn point(
     n: &BigInt,
     d: &BigInt,
@@ -334,13 +364,20 @@ fn point(
     } else {
         (n, d, scale)
     };
-    if exact_root
+    let precision = if exact_root
         && d.is_one()
-        && let Some(e) = scale.to_i32()
-        && precision <= e
+        && let Some(e) = scale.to_i64()
+        && i64::from(precision) <= e
     {
-        return DyadicInterval::point(n, e);
-    }
+        if let Ok(stored) = i32::try_from(e) {
+            return DyadicInterval::point(n, stored);
+        }
+        // Every requested grid contains this dyadic point. Use the coarsest
+        // storable exponent so the checked quotient shifts only the excess.
+        i32::MAX
+    } else {
+        precision
+    };
     budget.reserve(
         scale
             .bits()
@@ -384,8 +421,8 @@ fn point(
     };
     DyadicInterval::new(lower, upper, precision)
 }
-// Exact nonnegative integer power, with arbitrary finite exponent. Bounds are
-// reserved before the backend call, including binary exponentiation stages.
+/// Raise a nonnegative integer to a positive integer exponent. Reserve the output width
+/// and binary powering stages before invoking the arbitrary-precision backend.
 fn integer_power(
     x: &BigInt,
     p: &BigUint,
@@ -402,9 +439,9 @@ fn integer_power(
     budget.reserve(bits, p.bits().saturating_mul(2), true)?;
     Ok(Pow::pow(x, p))
 }
-// floor(q-th root(x)) and an exactness witness. Bisection maintains
-// lo^q <= x < hi^q. Degree comparisons avoid materializing enormous powers
-// when the root is one. Every iteration consumes the shared work budget.
+/// Return the integer floor of the positive-degree root of a nonnegative integer and
+/// whether its power equals the radicand. A bit-length check recognizes floor one,
+/// otherwise budgeted bisection maintains `lo^q <= x < hi^q`.
 fn root(
     x: &BigInt,
     q: &BigUint,
