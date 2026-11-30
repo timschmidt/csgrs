@@ -1,14 +1,17 @@
 //! Independent four-corner/limit image of each denominator sign component.
 use hyperinterval::{DomainCoverage, DyadicInterval, IntervalError, IntervalSet2, RangeEnclosure};
 #[path = "set_oracle.rs"]
+/// Convert the returned components to independently ordered rational endpoints.
 mod set_oracle;
 pub use set_oracle::{End, Source, actual};
 // Fuzz and cost consumers also construct exact scaled source values.
 #[allow(unused_imports)]
 pub use set_oracle::q;
+/// The exact rational origin in the extended ordering.
 fn zero() -> End {
     End::Value(0.into())
 }
+/// Classify a finite value or infinity direction relative to zero.
 fn sign(x: &End) -> i32 {
     if x < &zero() {
         -1
@@ -18,6 +21,7 @@ fn sign(x: &End) -> i32 {
         0
     }
 }
+/// Evaluate a single corner or one-sided limit. Indeterminate corners supply no extremum.
 fn corner(n: &End, d: &End, denominator_sign: i32) -> Option<End> {
     match (n, d) {
         (End::Value(n), End::Value(d)) if d != &0 => Some(End::Value(n.clone() / d)),
@@ -38,6 +42,7 @@ fn corner(n: &End, d: &End, denominator_sign: i32) -> Option<End> {
         }
     }
 }
+/// Take the extrema over the defined corners of one sign branch and round outward.
 fn image(a: &(End, End), b: &(End, End), branch: i32, precision: i32) -> (End, End) {
     let mut values = Vec::new();
     for n in [&a.0, &a.1] {
@@ -61,6 +66,7 @@ fn image(a: &(End, End), b: &(End, End), branch: i32, precision: i32) -> (End, E
     }
     (lo, hi)
 }
+/// Split the divisor at zero, merge touching rounded branches and determine local coverage.
 pub fn expected(
     a: &Source,
     b: &Source,
@@ -102,6 +108,7 @@ pub fn expected(
     };
     Ok((images, coverage))
 }
+/// Require exact agreement on each component and the domain receipt or typed error.
 pub fn verify(
     result: Result<RangeEnclosure<IntervalSet2<DyadicInterval>>, IntervalError>,
     a: &Source,

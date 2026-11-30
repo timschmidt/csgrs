@@ -2,15 +2,25 @@
 use hyperinterval::{DyadicInterval, ExtendedIntervalView as View, IntervalSet2};
 use rug::Rational;
 #[path = "grid_oracle.rs"]
+/// Exact binary scale conversion and directed rational grid rounding.
 mod grid_oracle;
 pub use grid_oracle::{bounds, q};
+/// Total ordering for rational values with the two infinite bound directions.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum End {
+    /// Lower unbounded direction.
     Minus,
-    Value(Rational),
+    /// Exact finite endpoint.
+    Value(
+        /// Value in GMP rational arithmetic.
+        Rational,
+    ),
+    /// Upper unbounded direction.
     Plus,
 }
+/// Ordered lower and upper bounds of a connected source, absent for empty.
 pub type Source = Option<(End, End)>;
+/// Read each closed component into independent GMP bounds, preserving its order.
 pub fn actual(set: &IntervalSet2<DyadicInterval>) -> Vec<(End, End)> {
     set.components()
         .iter()

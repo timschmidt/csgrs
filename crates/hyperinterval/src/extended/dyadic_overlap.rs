@@ -5,15 +5,22 @@ use crate::{
 };
 use num_bigint::BigInt;
 
+/// Ordered relationship used to advance past a disjoint component in a sorted union.
 #[derive(PartialEq, Eq)]
 enum Relation {
+    /// The left upper end is strictly below the right lower end.
     Before,
+    /// There is a common real member, possibly a shared endpoint.
     Intersects,
+    /// The right upper end is strictly below the left lower end.
     After,
+    /// The left operand has no members, including when both are empty.
     EmptyLeft,
+    /// Only the right operand is empty.
     EmptyRight,
 }
 
+/// Compare two finite boundary values on their own grids under one budget.
 #[inline]
 fn before(
     (upper, e): (&BigInt, i32),
@@ -23,6 +30,7 @@ fn before(
     Ok(dyadic_order::compare(upper, e, lower, f, budget)?.is_lt())
 }
 
+/// Test both orders of strict separation between closed finite intervals.
 #[inline]
 fn finite_relation(
     left: &DyadicInterval,
@@ -44,6 +52,8 @@ fn finite_relation(
     })
 }
 
+/// Resolve empties, entire sets and like-directed rays from their shape. For
+/// oppositely directed rays only their facing finite bounds can separate them.
 #[inline]
 fn relation(
     left: &ExtendedInterval<DyadicInterval>,

@@ -1,8 +1,11 @@
+//! Compare quotient branches and overlap against exact GMP bounds, then replay and reuse each image.
 #![no_main]
 use hyperinterval::{DyadicBudget, DyadicInterval, ExtendedInterval as E, IntervalSet2};
 use libfuzzer_sys::fuzz_target;
 #[path = "../../tests/support/division_oracle.rs"]
+/// Independent corner limits, grid rounding and comparison with represented components.
 mod oracle;
+/// Decode a finite interval, ray, entire line or empty set alongside its exact oracle bounds.
 fn source(a: i64, b: i64, e: i32, kind: u16) -> (E<DyadicInterval>, oracle::Source) {
     use oracle::End::{Minus as M, Plus as P, Value as V};
     let point = |n: i64| DyadicInterval::point(n.into(), e).unwrap();

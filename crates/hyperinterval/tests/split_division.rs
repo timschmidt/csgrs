@@ -1,13 +1,17 @@
+//! Quotient images, domain receipts, resource cutoffs and replay through public entry points.
 #![cfg(feature = "dyadic")]
 use hyperinterval::{
     DomainCoverage, DyadicBudget, DyadicInterval, ExtendedInterval as E, IntervalSet2,
 };
+/// Start each independent operation with the same bit and work limits.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(4096, 10_000_000_000)
 }
+/// Construct an exact interval with integer endpoints.
 fn d(a: i64, b: i64) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), 0).unwrap()
 }
+/// Check both rays and the local domain receipt for a denominator crossing zero.
 #[test]
 fn reciprocal_retains_both_unbounded_branches() {
     let image = E::from_finite(d(-1, 1))
@@ -24,8 +28,10 @@ fn reciprocal_retains_both_unbounded_branches() {
 }
 #[cfg(not(target_env = "msvc"))]
 #[path = "support/division_oracle.rs"]
+/// Independent rational corner and one-sided limit expectations.
 mod oracle;
 #[cfg(not(target_env = "msvc"))]
+/// Enumerate all ordered source pairs on three grids against exact rational limits.
 #[test]
 fn exact_four_corner_oracle_over_finite_and_unbounded_sources() {
     use oracle::End::{Minus as M, Plus as P, Value as V};
@@ -47,6 +53,7 @@ fn exact_four_corner_oracle_over_finite_and_unbounded_sources() {
         }
     }
 }
+/// Exercise order, touching sides, empty inputs and membership within a narrow gap.
 #[test]
 fn normalized_components_preserve_gaps_and_order() {
     use hyperinterval::SignSet;
@@ -106,6 +113,7 @@ fn normalized_components_preserve_gaps_and_order() {
             .unwrap()
     );
 }
+/// Check domain precedence, coarse-grid merging, resource refusal and successful reuse.
 #[test]
 fn limits_domains_retry_and_continued_operations() {
     use hyperinterval::{IntervalError, SignSet};
@@ -197,6 +205,7 @@ fn limits_domains_retry_and_continued_operations() {
     );
 }
 #[cfg(feature = "serde")]
+/// Check canonical wire round trips, invalid pairs and empty normalization.
 #[test]
 fn replay_validates_canonical_components() {
     type Set = IntervalSet2<DyadicInterval>;
@@ -234,8 +243,10 @@ fn replay_validates_canonical_components() {
 }
 
 #[cfg(feature = "serde")]
+/// Pass a serialized split image to a fresh process and consume both components.
 #[test]
 fn replay_in_fresh_process() {
+    /// Environment key carrying the parent process's serialized component list.
     const PAYLOAD: &str = "HYPERINTERVAL_SPLIT_REPLAY_PAYLOAD";
     if let Ok(payload) = std::env::var(PAYLOAD) {
         let restored: IntervalSet2<DyadicInterval> = serde_json::from_str(&payload).unwrap();
@@ -278,6 +289,7 @@ fn replay_in_fresh_process() {
     assert!(child.success());
 }
 
+/// Check that exact finite dyadic quotients survive the finest requested grid.
 #[test]
 fn exact_quotients_do_not_expand_an_irrelevant_output_grid() {
     for (a, b, c, lo, hi, e) in [(1, 2, 1, 1, 2, 0), (6, 9, 3, 2, 3, 0), (1, 3, 2, 1, 3, -1)] {
@@ -295,4 +307,47 @@ fn exact_quotients_do_not_expand_an_irrelevant_output_grid() {
 
 #[cfg(feature = "serde")]
 #[path = "support/replay_binary.rs"]
+/// Choose the executable for the child side of the replay check.
 mod replay_binary;
+
+/// Exact quotients above the stored exponent ceiling need only a small mantissa shift.
+#[test]
+fn quotient_above_maximum_exponent_stays_compact_on_the_finest_grid() {
+    let interval =
+        |lo: i64, hi: i64, e| E::from_finite(DyadicInterval::new(lo.into(), hi.into(), e).unwrap());
+    let numerator = interval(3, 9, i32::MAX);
+    for (sign, lo, hi) in [(1, 2, 6), (-1, -6, -2)] {
+        let denominator = interval(3 * sign, 3 * sign, -1);
+        let expected = interval(lo, hi, i32::MAX);
+        for grid in [i32::MIN, 0, i32::MAX] {
+            let result = numerator.div(&denominator, grid, &mut budget()).unwrap();
+            assert_eq!(result.domain, DomainCoverage::Complete);
+            assert_eq!(result.range.components(), core::slice::from_ref(&expected));
+        }
+    }
+    let crossing = interval(-3, 3, -1);
+    let split = numerator.div(&crossing, i32::MIN, &mut budget()).unwrap();
+    assert_eq!(split.domain, DomainCoverage::Partial);
+    assert_eq!(
+        split.range.components(),
+        &[
+            E::below(DyadicInterval::point((-2).into(), i32::MAX).unwrap()).unwrap(),
+            E::above(DyadicInterval::point(2.into(), i32::MAX).unwrap()).unwrap(),
+        ]
+    );
+    let tiny = interval(1, 1, i32::MIN);
+    assert_eq!(
+        tiny.reciprocal(i32::MIN, &mut DyadicBudget::new(1, 1000)),
+        Err(hyperinterval::IntervalError::SizeExhausted)
+    );
+    let image = tiny.reciprocal(i32::MIN, &mut budget()).unwrap();
+    assert_eq!(image.range.components(), &[interval(2, 2, i32::MAX)]);
+    assert_eq!(
+        image.range.components()[0]
+            .reciprocal(i32::MIN, &mut budget())
+            .unwrap()
+            .range
+            .components(),
+        &[tiny]
+    );
+}

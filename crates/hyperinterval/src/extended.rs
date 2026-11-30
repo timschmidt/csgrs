@@ -4,7 +4,9 @@ mod dyadic_overlap;
 
 use crate::{IntervalError, SignSet};
 
+/// Restrict certified finite interval backends to implementations in this crate.
 mod sealed {
+    /// Implemented only for the supported finite real carriers.
     pub trait Sealed {}
 }
 /// A sealed finite real-interval backend. Integer sets and proposals are excluded.
@@ -27,18 +29,22 @@ pub trait FiniteRealInterval: sealed::Sealed {
     /// Possible signs of represented real members.
     fn signs(&self) -> SignSet;
 }
+/// Delegate the three set queries to an enabled concrete backend.
 macro_rules! backend {
     ($feature:literal,$ty:ty) => {
         #[cfg(feature=$feature)]
         impl sealed::Sealed for $ty {}
         #[cfg(feature=$feature)]
         impl FiniteRealInterval for $ty {
+            /// Delegate empty-set detection to the finite carrier.
             fn is_empty(&self) -> bool {
                 self.is_empty()
             }
+            /// Use the carrier's exact single-member query.
             fn is_singleton(&self) -> bool {
                 self.is_singleton()
             }
+            /// Return the carrier's member sign set.
             fn signs(&self) -> SignSet {
                 self.signs()
             }
@@ -53,24 +59,42 @@ backend!("float-enclosure", crate::F64Enclosure);
 impl<T: crate::FixedEndpoint, const F: u32> sealed::Sealed for crate::FixedInterval<T, F> {}
 #[cfg(feature = "fixed")]
 impl<T: crate::FixedEndpoint, const F: u32> FiniteRealInterval for crate::FixedInterval<T, F> {
+    /// Delegate to the fixed-grid empty-state query.
     fn is_empty(&self) -> bool {
         self.is_empty()
     }
+    /// Check equality of the stored fixed-grid bounds.
     fn is_singleton(&self) -> bool {
         self.is_singleton()
     }
+    /// Classify the possible signs on the fixed grid.
     fn signs(&self) -> SignSet {
         self.signs()
     }
 }
 
+/// Owned state and wire tag for a connected set of finite real values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 enum State<I> {
+    /// No real members.
     Empty,
-    Finite(I),
-    Below(I),
-    Above(I),
+    /// Bounded nonempty set after ingress.
+    Finite(
+        /// Backend interval with closed ends.
+        I,
+    ),
+    /// Closed leftward ray.
+    Below(
+        /// Singleton upper endpoint.
+        I,
+    ),
+    /// Closed rightward ray.
+    Above(
+        /// Singleton lower endpoint.
+        I,
+    ),
+    /// Every real value.
     Entire,
 }
 
@@ -80,6 +104,7 @@ enum State<I> {
 /// that invariant through the sealed finite backend.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExtendedInterval<I: FiniteRealInterval> {
+    /// Validated shape returned by the constructors or reconstructed on replay.
     state: State<I>,
 }
 
@@ -89,11 +114,20 @@ pub enum ExtendedIntervalView<'a, I> {
     /// The empty set.
     Empty,
     /// A nonempty finite interval.
-    Finite(&'a I),
+    Finite(
+        /// Borrowed finite interval.
+        &'a I,
+    ),
     /// All real values at or below this singleton upper bound.
-    Below(&'a I),
+    Below(
+        /// Borrowed singleton upper endpoint.
+        &'a I,
+    ),
     /// All real values at or above this singleton lower bound.
-    Above(&'a I),
+    Above(
+        /// Borrowed singleton lower endpoint.
+        &'a I,
+    ),
     /// All real values.
     Entire,
 }
@@ -193,6 +227,7 @@ impl<I: FiniteRealInterval> ExtendedInterval<I> {
 }
 #[cfg(feature = "serde")]
 impl<I: FiniteRealInterval + serde::Serialize> serde::Serialize for ExtendedInterval<I> {
+    /// Write the state tag and its backend interval, if present.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.state.serialize(serializer)
     }
@@ -201,6 +236,7 @@ impl<I: FiniteRealInterval + serde::Serialize> serde::Serialize for ExtendedInte
 impl<'de, I: FiniteRealInterval + serde::Deserialize<'de>> serde::Deserialize<'de>
     for ExtendedInterval<I>
 {
+    /// Reconstruct through the checked constructors, including singleton ray validation.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use serde::de::Error;
         match State::<I>::deserialize(deserializer)? {

@@ -1,3 +1,4 @@
+//! Set operations and outward quotient images for connected dyadic intervals.
 use crate::{
     DomainCoverage, DyadicBudget, DyadicInterval, ExtendedInterval, ExtendedIntervalView as View,
     IntervalError, IntervalSet2, RangeEnclosure, SignSet,
@@ -6,13 +7,24 @@ use core::cmp::Ordering;
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Zero};
+/// Connected input or component of an outward dyadic image.
 type Extended = ExtendedInterval<DyadicInterval>;
+/// Borrow an endpoint without materializing coordinates for infinite directions.
 #[derive(Clone, Copy)]
 enum Bound<'a> {
+    /// Unbounded lower end.
     Below,
-    Finite(&'a BigInt, i32),
+    /// Closed finite endpoint.
+    Finite(
+        /// Signed binary coefficient.
+        &'a BigInt,
+        /// Exponent of two multiplying the coefficient.
+        i32,
+    ),
+    /// Unbounded upper end.
     Above,
 }
+/// Recover both ends of a nonempty set, borrowing the singleton carried by a ray.
 fn bounds(x: &Extended) -> Option<(Bound<'_>, Bound<'_>)> {
     Some(match x.view() {
         View::Empty => return None,
@@ -31,6 +43,7 @@ fn bounds(x: &Extended) -> Option<(Bound<'_>, Bound<'_>)> {
         }
     })
 }
+/// Order the two directions directly and charge finite comparisons to the caller.
 fn compare(
     a: Bound<'_>,
     b: Bound<'_>,
@@ -45,10 +58,13 @@ fn compare(
         }
     })
 }
+/// Reserve space for two endpoint coefficients and copy a borrowed dyadic point.
 fn point(a: &BigInt, e: i32, budget: &mut DyadicBudget) -> Result<DyadicInterval, IntervalError> {
     budget.reserve(a.bits().max(1), 2, false)?;
     DyadicInterval::point(a.clone(), e)
 }
+/// Build a closed set from a lower and an upper bound. Reversed bounds give
+/// empty. Finite endpoints share an exact grid and zero can adopt either scale.
 fn from_bounds(
     a: Bound<'_>,
     b: Bound<'_>,
@@ -73,6 +89,7 @@ fn from_bounds(
         _ => unreachable!("lower cannot be positive infinity; upper cannot be negative infinity"),
     }
 }
+/// Join finite image endpoints on independent grids under the operation's budget.
 pub(crate) fn closed_bounds(
     a: &BigInt,
     e: i32,
@@ -119,9 +136,12 @@ impl Extended {
     /// Outward quotient image on the defined real Cartesian domain, with at
     /// most two normalized closed components. A zero-only denominator fails
     /// before an empty-numerator shortcut. Other empty operands yield empty.
-    /// A nonempty zero-containing denominator gives Partial local coverage.
-    /// Finite bounds are rounded directly from exact quotients, not via a
-    /// rounded reciprocal. All numerical work uses the caller's shared budget.
+    /// For nonempty operands, a denominator with both zero and nonzero members
+    /// gives Partial local coverage. Finite bounds are rounded directly from
+    /// exact quotients. When an exact quotient lies on the requested grid but
+    /// its reduced exponent exceeds the storage ceiling, the mantissa retains
+    /// the excess power of two. Comparison, arithmetic and mantissa growth
+    /// share the caller's bit and work limits.
     pub fn div(
         &self,
         other: &Self,
@@ -266,13 +286,36 @@ impl Extended {
     }
 }
 
-// A selected quotient extremum. Infinite values describe bound directions.
+/// Owned outward bound selected for one sign branch of a quotient.
 enum Limit {
+    /// The branch is unbounded below.
     Below,
-    Finite(BigInt, i32),
+    /// An attained endpoint or a finite outward bound on a limit.
+    Finite(
+        /// Owned signed coefficient of the endpoint.
+        BigInt,
+        /// Exponent of two multiplying the coefficient.
+        i32,
+    ),
+    /// The branch is unbounded above.
     Above,
 }
 impl Limit {
+    /// Store a quotient known to lie on the requested grid. Its exact scale
+    /// is at least the grid exponent. Above the largest stored exponent,
+    /// move the excess power of two into the mantissa under the shared budget.
+    fn exact(mut n: BigInt, scale: i64, budget: &mut DyadicBudget) -> Result<Self, IntervalError> {
+        let exponent =
+            i32::try_from(scale.min(i64::from(i32::MAX))).map_err(|_| IntervalError::Overflow)?;
+        let excess = (scale - i64::from(exponent)) as u64;
+        if excess > 0 {
+            budget.reserve(n.bits().saturating_add(excess), 1, false)?;
+            n <<= usize::try_from(excess).map_err(|_| IntervalError::Overflow)?;
+        }
+        Ok(Self::Finite(n, exponent))
+    }
+
+    /// Borrow the selected result while assembling the connected branch image.
     fn bound(&self) -> Bound<'_> {
         match self {
             Self::Below => Bound::Below,
@@ -281,9 +324,10 @@ impl Limit {
         }
     }
 }
-// Restrict a denominator to its strictly positive part. The lower bound zero
-// is a pole limit, not a permitted denominator member. Monotonicity selects
-// each exact quotient extremum before rounding or materializing coordinates.
+/// Enclose division by the positive part of the denominator. Both operands
+/// are nonempty and the denominator has a positive member. The numerator's
+/// endpoint signs select the divisor extrema. A zero divisor bound denotes
+/// the one-sided pole limit.
 fn positive_quotient(
     numerator: &Extended,
     denominator: &Extended,
@@ -301,6 +345,9 @@ fn positive_quotient(
     let upper = quotient_bound(b, upper_divisor, false, precision, budget)?;
     from_bounds(lower.bound(), upper.bound(), budget)
 }
+/// Round one selected extremum down for a lower bound or up for an upper
+/// bound. Handle pole and infinite limits first, then reduce finite ratios
+/// that can be represented exactly on the requested grid.
 fn quotient_bound(
     numerator: Bound<'_>,
     denominator: Bound<'_>,
@@ -330,19 +377,17 @@ fn quotient_bound(
     }
     budget.reserve(n.bits().max(d.bits()).max(1), 1, false)?;
     let scale = i64::from(e) - i64::from(f);
-    if n.magnitude() == d.magnitude()
-        && i64::from(precision) <= scale
-        && let Ok(scale) = i32::try_from(scale)
-    {
+    if n.magnitude() == d.magnitude() && i64::from(precision) <= scale {
         budget.reserve(1, 1, false)?;
-        return Ok(Limit::Finite(
+        return Limit::exact(
             if n < &BigInt::zero() {
                 (-1).into()
             } else {
                 1.into()
             },
             scale,
-        ));
+            budget,
+        );
     }
     let shift = scale - i64::from(precision);
     if i128::from(n.bits()) + i128::from(shift) < i128::from(d.bits()) {
@@ -369,10 +414,8 @@ fn quotient_bound(
         let exact_scale = scale
             .checked_sub(i64::try_from(twos).map_err(|_| IntervalError::Overflow)?)
             .ok_or(IntervalError::Overflow)?;
-        if i64::from(precision) <= exact_scale
-            && let Ok(exact_scale) = i32::try_from(exact_scale)
-        {
-            return Ok(Limit::Finite(n, exact_scale));
+        if i64::from(precision) <= exact_scale {
+            return Limit::exact(n, exact_scale, budget);
         }
     }
     let (a, b) = crate::dyadic::scaled_quotient(&n, &d, shift, budget)?;

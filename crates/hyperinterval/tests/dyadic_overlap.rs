@@ -1,19 +1,25 @@
+//! Exact overlap of closed dyadic components, including endpoint contact and work accounting.
 #![cfg(feature = "dyadic")]
 
 use hyperinterval::{
     DyadicBudget, DyadicInterval as D, ExtendedInterval, IntervalError, IntervalSet2,
 };
 
+/// Connected set in the small-arrangement fixtures.
 type E = ExtendedInterval<D>;
+/// Normalized union used to exercise overlap across a gap.
 type S = IntervalSet2<D>;
 
+/// Construct a pair of signed mantissas on a common binary grid.
 fn d(lo: i64, hi: i64, exponent: i32) -> D {
     D::new(lo.into(), hi.into(), exponent).unwrap()
 }
+/// Fresh budget for the ordinary small-magnitude comparisons.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(128, 4096)
 }
 
+/// Compare both public queries against endpoint order on an exact common integer grid.
 #[test]
 fn finite_overlap_matches_exact_common_grid() {
     for e in -2_i32..=2 {
@@ -37,6 +43,7 @@ fn finite_overlap_matches_exact_common_grid() {
     }
 }
 
+/// Distinguish overlap comparison cost from intersection construction at extreme scales.
 #[test]
 fn exponent_extremes_touching_empty_and_exhausted_retry() {
     let tiny = d(1, 1, i32::MIN);
@@ -70,6 +77,7 @@ fn exponent_extremes_touching_empty_and_exhausted_retry() {
     }
 }
 
+/// Use a reciprocal image as an overlap operand and check its gap and both ray ends.
 #[test]
 fn split_division_preserves_the_gap_and_closed_ray_endpoints() {
     let one = E::from_finite(d(1, 1, 0));
@@ -104,6 +112,7 @@ fn split_division_preserves_the_gap_and_closed_ray_endpoints() {
     );
 }
 
+/// Enumerate closed intervals and rays from ordered endpoint ranks, with a separate empty set.
 fn connected_inputs() -> Vec<(E, Option<(i64, i64)>)> {
     // The two outer ranks denote bound directions. Intersection of two closed
     // components depends only on endpoint order and includes equality.
@@ -122,6 +131,7 @@ fn connected_inputs() -> Vec<(E, Option<(i64, i64)>)> {
     components
 }
 
+/// Check every pair of the 112 representable unions on the chosen arrangement.
 #[test]
 fn all_one_and_two_component_unions_on_a_small_arrangement() {
     let components = connected_inputs();
@@ -157,6 +167,7 @@ fn all_one_and_two_component_unions_on_a_small_arrangement() {
     }
 }
 
+/// Use the measured work cutoff to check refusal and retry across component comparisons.
 #[test]
 fn later_component_comparisons_share_work_and_retry_cleanly() {
     let rays = S::new(
@@ -180,6 +191,7 @@ fn later_component_comparisons_share_work_and_retry_cleanly() {
     );
 }
 
+/// Require the exact charge for the comparisons sufficient to separate two ordered unions.
 #[test]
 fn sorted_disjoint_components_skip_pairs_already_proved_separate() {
     let points = |a, b| {
@@ -203,6 +215,7 @@ fn sorted_disjoint_components_skip_pairs_already_proved_separate() {
     );
 }
 
+/// Separate adjacent wide ray endpoints while resolving like-directed rays without work.
 #[test]
 fn unbounded_directions_and_adjacent_wide_endpoints() {
     let one = d(1, 1, 0);
@@ -234,8 +247,10 @@ fn unbounded_directions_and_adjacent_wide_endpoints() {
     }
 }
 
+/// Compare normalized components, failures and remaining work with the ordered constructor steps.
 #[test]
 fn normalization_preserves_budget_receipts_and_failure_precedence() {
+    /// Reproduce normalization using connected operations and the same mutable budget.
     fn ordered_parts(a: &E, b: &E, work: &mut DyadicBudget) -> Result<Vec<E>, IntervalError> {
         if a.is_empty() {
             return Ok(if b.is_empty() {

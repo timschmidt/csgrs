@@ -34923,11 +34923,70 @@ warning-denied Clippy, workspace and fuzz formatting, diff checks and all
 ten scope scanner tests passed under the owner's full-matrix waiver.
 The three partially reviewed integration files remain open.
 
+## Extended dyadic division and split interval audit (30 November 2026)
+
+On `558cf0307`, requesting the finest grid for
+`([3,9] * 2^i32::MAX) / (3/2)` returned `SizeExhausted` under a 4,096-bit
+stage limit. The endpoint ratios reduce to one and three times
+`2^(i32::MAX + 1)`. Their canonical shared-grid coefficients are two and six.
+The old exponent conversion discarded that exact representation and attempted
+division on the requested grid. Hyperinterval now moves only the excess scale
+above the storage ceiling into the signed mantissa, after reserving its
+shifted width. Both the unit-ratio shortcut and the reduced power-of-two
+denominator path use this rule. General quotients still receive directed
+floor and ceiling bounds (P1, P3, P5, P6, P19, P37).
+
+The public regression checks positive and negative divisors on three grids,
+both rays and partial coverage across a pole, refusal under a one-bit limit,
+and a reciprocal followed by another reciprocal. The interval progress ledger
+now identifies the reflection of both operands on the negative divisor branch.
+Its historical archive entry agrees with the index on the digest, file count
+and byte count.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hyperinterval/src/extended.rs` | Sealed finite backends, owned and borrowed states, closed ray endpoints, sign sets and validated Serde ingress. |
+| `crates/hyperinterval/src/extended_dyadic.rs` | Finite and unbounded order, reconstruction, quotient extrema, pole limits, finite extraction, exponential and shared budget. |
+| `crates/hyperinterval/src/extended/dyadic_overlap.rs` | Closed contact, direction-only proofs, finite comparison cost and sorted component traversal. |
+| `crates/hyperinterval/src/split.rs` | Inline components, normalization, gap-preserving queries, hull, exponential coverage and replay order checks. |
+| `crates/hyperinterval/tests/extended.rs` | Independent endpoint order, all five connected shapes, ingress, finite extraction, retry and backend-specific witnesses. |
+| `crates/hyperinterval/tests/split_carrier.rs` | Compile-time Copy witness for fixed data and runtime checks for canonical empty and singleton values. |
+| `crates/hyperinterval/tests/split_division.rs` | Direct quotient and reciprocal images, closure, explicit failure, exact-grid extremes and fresh-process replay. |
+| `crates/hyperinterval/tests/dyadic_overlap.rs` | Independent common-grid order, all pairs of 112 unions, wide adjacent endpoints and exact work cutoffs. |
+| `crates/hyperinterval/tests/support/division_oracle.rs` | Four corners per denominator branch, indeterminate corners, zero membership, outward rounding and domain precedence. |
+| `crates/hyperinterval/tests/support/set_oracle.rs` | Ordered rational bounds and infinity directions extracted component by component. |
+| `crates/hyperinterval/tests/support/replay_binary.rs` | Native driver resolution and wasm32 current-executable re-export. |
+| `crates/hyperinterval/conformance/division_cost.rs` | Nine operand pairs on three grids, independent expectations, inline layouts, charged work and timed completed images. |
+| `crates/hyperinterval/fuzz/fuzz_targets/split_division.rs` | Scaled dyadic inputs, exact branch oracle, replay, gap-sensitive overlap, double reflection, inclusion and hull. |
+
+All-feature private library JSON found attached prose on 131 of 157 named
+items across the four implementation files. All 26 remaining items are
+derived trait members. Private test JSON included all four harness files,
+both oracle modules and the replay helper. Expansion registered eight tests
+each in extended, split division and overlap, plus the fixed carrier test.
+Test JSON required the matching checked library metadata and dependency search
+directories. Rendered private HTML includes the exponent repair, one-sided
+pole limit, normalized carrier and cost probe entry point.
+
+All 25 tests in those four harnesses passed natively with every feature,
+including fresh-process replay. Arctangent, logarithm, inverse functions,
+tangent and both fractional power harnesses passed. Release mode and Rust
+1.88 each passed the 15 applicable extended and split tests with fixed,
+dyadic and Serde enabled. The new regression body also ran on WASI Preview 1
+in an isolated dyadic-only executable. The Thumb no-std dyadic library,
+the WASI dyadic and Serde library, private docs, doctests and focused
+warning-denied Clippy passed. The fuzz target ran six fixed inputs and its
+expanded source includes the initialization and per-input entry points. The
+release division probe produced 540 samples of 1,024 completed images each
+after checking all 27 case and grid combinations against its GMP oracle.
+Workspace and fuzz-manifest formatting passed under the full-matrix waiver.
+The integration register remains at 112 of 115 whole files.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the horizontal boundary-component increment
-and the interval progress ledger at split images and extended division. The remaining
+and the interval progress ledger at rational exponent admission. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.
 

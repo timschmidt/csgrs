@@ -1,13 +1,23 @@
 //! At most two normalized closed real components, with no union allocation.
 use crate::{ExtendedInterval, FiniteRealInterval, SignSet};
 
+/// Inline discriminant and payload used by the carrier and its wire format.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 enum State<I: FiniteRealInterval> {
+    /// No represented points.
     Empty,
-    One(ExtendedInterval<I>),
+    /// One connected component.
+    One(
+        /// Nonempty interval after construction or validated replay.
+        ExtendedInterval<I>,
+    ),
+    /// Disconnected union in strictly increasing order.
     #[cfg(feature = "dyadic")]
-    Two([ExtendedInterval<I>; 2]),
+    Two(
+        /// Closed components separated by a positive gap.
+        [ExtendedInterval<I>; 2],
+    ),
 }
 /// A normalized union of at most two closed extended real intervals.
 /// Components are nonempty, sorted and strictly separated. Touching components
@@ -16,6 +26,7 @@ enum State<I: FiniteRealInterval> {
 /// construction and validated replay are currently provided for dyadic data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IntervalSet2<I: FiniteRealInterval> {
+    /// Canonical component count with inline storage for its payload.
     state: State<I>,
 }
 impl<I: FiniteRealInterval> IntervalSet2<I> {
@@ -61,11 +72,14 @@ impl<I: FiniteRealInterval> IntervalSet2<I> {
 }
 
 #[cfg(feature = "dyadic")]
+/// Exact ordering, normalization and budgeted image operations for dyadic components.
 mod dyadic {
     use super::*;
     use crate::{DomainCoverage, DyadicBudget, DyadicInterval, IntervalError, RangeEnclosure};
     use num_bigint::BigInt;
+    /// Normalized output of a possibly disconnected dyadic image.
     type Set = IntervalSet2<DyadicInterval>;
+    /// Connected input to normalization, including rays and the entire line.
     type Extended = ExtendedInterval<DyadicInterval>;
     impl Set {
         /// Normalizes the exact union, with all comparison/merge work budgeted.
@@ -171,6 +185,8 @@ mod dyadic {
     }
     #[cfg(feature = "serde")]
     impl<'de> serde::Deserialize<'de> for Set {
+        /// Canonicalize an empty singleton encoding and reject invalid component pairs.
+        /// Callers own parsing limits. Ordering uses a fresh comparison budget.
         fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
             use serde::de::Error;
             match State::<DyadicInterval>::deserialize(deserializer)? {
@@ -199,6 +215,7 @@ mod dyadic {
 }
 #[cfg(feature = "serde")]
 impl<I: FiniteRealInterval + serde::Serialize> serde::Serialize for IntervalSet2<I> {
+    /// Emit the discriminant and stored components in normalized order.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.state.serialize(serializer)
     }

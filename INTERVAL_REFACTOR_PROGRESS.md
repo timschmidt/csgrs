@@ -1341,8 +1341,9 @@ is the named operation that fills a gap. Reflection transports order proof by
 reversing components; membership and inclusion inspect the union itself.
 
 Division splits the denominator by sign. On a positive branch, numerator sign
-selects the correct denominator extreme for each quotient endpoint; the negative
-branch is its exact reflection. Finite endpoints are rounded from original
+selects the correct denominator extreme for each quotient endpoint. For the
+negative divisor branch, negating both operands preserves the quotient and
+makes that divisor branch positive. Finite endpoints are rounded from original
 quotients, not from rounded reciprocals. Pole and infinite-end limits are
 explicit. Rounding may close a gap, in which case normalization correctly
 reports the represented closed union. Zero and unit relations and strict
@@ -1355,6 +1356,14 @@ calling the shared integer GCD backend, recognizes reduced power-of-two
 denominators, and retains compact exact coordinates. Non-dyadic fine-grid
 results still require their real coefficient growth. A 1024-bit ratio fixture
 checks exact near-unit bounds, explicit work exhaustion and successful retry.
+
+The 30 November audit reproduced a further exponent limit in extended division
+on `558cf0307`. Dividing `[3,9] * 2^i32::MAX` by `3/2` on the finest grid
+returned `SizeExhausted` with a 4,096-bit stage limit. The exact answer is
+`[2,6] * 2^i32::MAX`. Extended division now stores the excess power of two
+in the mantissa and charges its actual shifted width. The regression exercises
+signed divisors, two pole-separated rays and reciprocal reuse. The historical
+measurements below describe the original admission revision.
 
 The final 29-command feature/release/lint/docs/security/portable-build matrix
 passes, including 131 unique unit/integration tests and 12 doctests. The replay

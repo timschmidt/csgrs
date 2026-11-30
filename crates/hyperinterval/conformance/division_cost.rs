@@ -3,10 +3,14 @@ use hyperinterval::{DyadicBudget, DyadicInterval, ExtendedInterval as E, Interva
 use std::{hint::black_box, time::Instant};
 #[cfg(not(target_env = "msvc"))]
 #[path = "../tests/support/division_oracle.rs"]
+/// Check each workload's fully materialized image before timing it.
 mod oracle;
+/// Make a bounded source interval from exact integer endpoints.
 fn d(a: i64, b: i64) -> E<DyadicInterval> {
     E::from_finite(DyadicInterval::new(a.into(), b.into(), 0).unwrap())
 }
+/// Measure nine extended division cases on three grids, reporting elapsed time
+/// for 1,024 complete images and deterministic work units per image.
 fn main() {
     eprintln!(
         "layout_bytes,dyadic={},extended={},split={}",

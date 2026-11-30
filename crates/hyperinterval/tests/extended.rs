@@ -1,22 +1,35 @@
+//! Connected extended-real set laws and validated ingress across finite backends.
 #[cfg(feature = "dyadic")]
 mod dyadic {
+    //! Compare each set operation against independently ordered endpoint pairs.
     use hyperinterval::{
         DyadicBudget, DyadicInterval as D, ExtendedInterval as X, ExtendedIntervalView as View,
         IntervalError, SignSet,
     };
+    /// Connected dyadic set used for the exact-order fixtures.
     type E = X<D>;
+    /// Fresh shared budget for a single checked set operation.
     fn budget() -> DyadicBudget {
         DyadicBudget::new(4096, 10_000_000_000)
     }
+    /// Embed an integer as a singleton dyadic interval.
     fn p(n: i64) -> D {
         D::point(n.into(), 0).unwrap()
     }
+    /// Ordered oracle endpoints for bounded and one-sided sets.
     #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
     enum End {
+        /// Unbounded lower direction.
         Minus,
-        Value(i64),
+        /// Finite integer endpoint.
+        Value(
+            /// Signed value for independent endpoint comparisons.
+            i64,
+        ),
+        /// Unbounded upper direction.
         Plus,
     }
+    /// Construct a connected set from one of the valid oracle endpoint pairs.
     fn build(pair: Option<(End, End)>) -> E {
         match pair {
             None => E::empty(),
@@ -29,6 +42,7 @@ mod dyadic {
             _ => unreachable!(),
         }
     }
+    /// Check exact hull, intersection, inclusion, reflection and point membership.
     #[test]
     fn extended_set_laws_match_independent_endpoint_order() {
         use End::{Minus as M, Plus as P, Value as V};
@@ -83,6 +97,7 @@ mod dyadic {
             }
         }
     }
+    /// Exercise singleton validation, finite extraction and the signs of rays.
     #[test]
     fn ray_ingress_and_finite_conversion_fail_explicitly() {
         assert_eq!(
@@ -120,6 +135,7 @@ mod dyadic {
             assert_eq!(E::above(p(n)).unwrap().signs(), above);
         }
     }
+    /// Compare widely separated scales and retry after exhausting the work budget.
     #[test]
     fn extremes_do_not_expand_irrelevant_scale_gaps() {
         let top = E::below(D::point(1.into(), i32::MAX).unwrap()).unwrap();
@@ -164,6 +180,7 @@ mod dyadic {
         );
         assert!(top.contains_point(&1.into(), 0, &mut budget()).unwrap());
     }
+    /// Evaluate the exponential on empty, finite and unbounded sources.
     #[test]
     fn exponential_consumes_every_extended_shape() {
         assert!(E::empty().exp(0, &mut budget()).unwrap().range.is_empty());
@@ -193,6 +210,7 @@ mod dyadic {
         );
     }
     #[cfg(feature = "serde")]
+    /// Check every shape on replay, reject invalid rays and canonicalize an empty finite payload.
     #[test]
     fn replay_validates_and_normalizes_extended_states() {
         for x in [
@@ -224,10 +242,13 @@ mod dyadic {
     }
 }
 #[cfg(feature = "fixed")]
+/// Check fixed-grid Copy and reject a nonsingleton ray endpoint.
 #[test]
 fn fixed_backend_is_sealed_and_retains_point_validation() {
     use hyperinterval::{ExtendedInterval, FixedInterval, IntervalError};
+    /// Connected fixed-grid carrier used for the Copy and validation witnesses.
     type E = ExtendedInterval<FixedInterval<i32, 30>>;
+    /// Require the primitive backend's extended carrier to implement Copy.
     fn is_copy<T: Copy>() {}
     is_copy::<E>();
     assert!(E::above(FixedInterval::point(0).unwrap()).is_ok());
@@ -237,9 +258,11 @@ fn fixed_backend_is_sealed_and_retains_point_validation() {
     );
 }
 #[cfg(feature = "rational")]
+/// Require a rational ray endpoint to contain exactly one point.
 #[test]
 fn rational_backend_retains_exact_point_validation() {
     use hyperinterval::{ExtendedInterval, IntervalError, RationalInterval};
+    /// Connected exact-rational carrier used for ray validation.
     type E = ExtendedInterval<RationalInterval>;
     assert!(E::below(RationalInterval::point(0.into())).is_ok());
     assert_eq!(
@@ -248,6 +271,7 @@ fn rational_backend_retains_exact_point_validation() {
     );
 }
 #[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+/// Check binary32 and binary64 singleton ray ingress on x86-64.
 #[test]
 fn ieee_backends_retain_qualified_ingress() {
     use hyperinterval::{ExtendedInterval, F32Enclosure, F64Enclosure, IntervalError};
