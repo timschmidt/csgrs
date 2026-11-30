@@ -160,3 +160,83 @@ fn algebraic_line_plane_intersections_replay_exact_incidence() {
         }
     }
 }
+
+/// Shared-scale packets have exactly 128 mask bits. The high bit belongs to lane
+/// 127, and a 129th coordinate cannot certify the whole point or vector.
+#[test]
+fn shared_scale_masks_cover_every_coordinate_or_decline() {
+    use hyperlattice::{
+        PointSharedScaleFacts, PointSharedScaleView, SharedScaleVec, VectorSharedScaleFacts,
+        VectorSharedScaleView,
+    };
+    let zero = Real::zero();
+    let one = Real::one();
+    let mut input = [&zero; 128];
+    input[127] = &one;
+    let p = PointSharedScaleView::from_coordinates(input).unwrap();
+    let v = VectorSharedScaleView::from_components(input).unwrap();
+    let owned = SharedScaleVec::from_components(input.map(Clone::clone)).unwrap();
+    assert_eq!(p.known_nonzero_mask, 1 << 127);
+    assert_eq!(p.known_zero_mask, u128::MAX >> 1);
+    assert_eq!(v.known_nonzero_mask, p.known_nonzero_mask);
+    assert_eq!(owned.facts(), v.facts());
+    assert_eq!(owned.squared_norm(), one);
+
+    for (value, all_zero) in [(&zero, true), (&one, false)] {
+        let p = PointSharedScaleView::from_coordinates([value; 128]).unwrap();
+        let v = VectorSharedScaleView::from_components([value; 128]).unwrap();
+        assert_eq!(p.is_known_zero(), all_zero);
+        assert_eq!(p.is_known_dense(), !all_zero);
+        assert_eq!(v.is_known_zero(), all_zero);
+        assert_eq!(v.is_known_dense(), !all_zero);
+    }
+
+    assert!(PointSharedScaleView::from_coordinates([&one; 129]).is_none());
+    assert!(VectorSharedScaleView::from_components([&one; 129]).is_none());
+    assert!(SharedScaleVec::from_components([&one; 129].map(Clone::clone)).is_none());
+
+    for mask in [0, 1, u128::MAX] {
+        let point = PointSharedScaleFacts::<129> {
+            exact: p.exact,
+            known_zero_mask: mask,
+            known_nonzero_mask: mask,
+            unknown_zero_mask: 0,
+        };
+        let vector = VectorSharedScaleFacts::<129> {
+            exact: v.exact,
+            known_zero_mask: mask,
+            known_nonzero_mask: mask,
+            unknown_zero_mask: 0,
+        };
+        assert!(!point.is_known_zero() && !point.is_known_dense());
+        assert!(!vector.is_known_zero() && !vector.is_known_dense());
+    }
+}
+
+/// Oversized packet requests record each public entry once and perform no
+/// traced scalar queries. Construct the exact inputs before enabling tracing.
+#[cfg(feature = "hyperreal-dispatch-trace")]
+#[test]
+fn oversized_masks_decline_before_scalar_dispatch() {
+    use hyperlattice::{PointSharedScaleView, SharedScaleVec, VectorSharedScaleView};
+    use hyperreal::dispatch_trace;
+
+    let one = Real::one();
+    let owned = [&one; 129].map(Clone::clone);
+    dispatch_trace::reset();
+    dispatch_trace::with_recording(|| {
+        assert!(PointSharedScaleView::from_coordinates([&one; 129]).is_none());
+        assert!(VectorSharedScaleView::from_components([&one; 129]).is_none());
+        assert!(SharedScaleVec::from_components(owned).is_none());
+    });
+    let counts = dispatch_trace::take();
+    let actual: Vec<_> = counts.iter().map(|c| (c.path, c.count)).collect();
+    assert_eq!(
+        actual,
+        [
+            ("point-shared-scale-view-from-coordinates", 1),
+            ("shared-scale-vec-from-components", 1),
+            ("shared-scale-view-from-components", 1),
+        ]
+    );
+}

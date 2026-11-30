@@ -33332,6 +33332,54 @@ expanded test harnesses registered seven atlas and eight SDF subdivision
 acceptance cases. Format and integration-register checks passed. The
 register now records 100 current file reviews among 115 integrated files.
 
+## Hyperlattice shared-scale masks and projective atlas (30 November 2026)
+
+Rechecked the complete Hyperlattice atlas against `c49fb8af7` and the
+earlier whole-file review. Traced its 44 registrations through vector
+and matrix dispatch, transforms, complex arithmetic, projective
+construction and orientation. Reviewed the owned and borrowed mask
+constructors, whole-packet fact queries and their fixed-dimension callers.
+These scheduling facts require complete coordinate coverage (P3, P6).
+
+The 129-coordinate regression originally panicked on an out-of-range shift
+in a checked build. An optimized client instead accepted an incomplete mask.
+Point and vector constructors now decline dimensions above 128 before
+querying any coordinate. Tests cover the highest representable bit,
+all-zero and dense 128-lane packets, downstream squared norm and whole-mask
+queries on manually edited 129-lane packets. With tracing enabled each
+oversized request records exactly one public dispatch. Release observations
+for three dimensions are in the [feature tradeoff ledger](feature-tradeoffs.md#hyperlattice-shared-scale-coordinate-masks-30-november-2026).
+
+The irrational fixture could previously take the square root of 3/3.
+Its new reduced radicand has an odd numerator and exactly one factor of
+two in the denominator. Other atlas regressions cover unsupported dimensions,
+the native arithmetic failure versus an undecided output sign, affine and
+infinite projective lines, dependent planes and the expected orientation
+of a perturbed affine combination. The expected determinant sign follows
+from ε times the squared endpoint distance, including coincident endpoints
+and the zero-perturbation sentinel.
+
+Of 52 two-plane resource sweep points, two dependent pairs previously
+counted as successes. The revised run reported both failures and retained
+the lines for all 50 other points and all 66 mixed samples. All 68 orientation
+sweep points and 102 mixed samples passed their fixture sign checks.
+All 52 matrix fact sweep points returned the complete native packet.
+The packet contains metadata and has no reported scalar graph shape.
+
+Private Rustdoc JSON covered all 1,401 authored library items with all
+features and all 1,392 with default features disabled. The inventories
+also contained 121 and 119 derived trait members respectively. The example
+emitted 200 documented authored items and three derived members. Its
+test expansion registered all five fixture regressions.
+
+The all-feature Hyperlattice suite passed 255 tests including doctests.
+After adding the dispatch assertion, the focused rerun passed nine
+adversarial tests and all five example tests. The minimal build passed
+eight adversarial cases. All 14 downstream Hyperlimit predicate tests
+passed. All-target Clippy, private library and example HTML, format and
+integration-register checks passed. The register now records 101 current
+file reviews out of 115 integrated files.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

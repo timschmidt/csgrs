@@ -44,6 +44,10 @@ interval-rational = ["interval", "hyperlattice-interval/rational"]
 interval-float-enclosure = ["interval", "hyperlattice-interval/float-enclosure"]
 
 [[example]]
+name = "perf_atlas"
+test = true
+
+[[example]]
 name = "readme_quickstart"
 
 [[bench]]

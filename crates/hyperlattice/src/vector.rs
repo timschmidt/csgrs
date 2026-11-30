@@ -98,10 +98,9 @@ impl Axis2 {
 ///
 /// Constructed views require a nonempty exact-rational set with equal reduced
 /// denominators, including integers and dyadics. Coordinates are not rescaled to
-/// find a common denominator. The masks have only 128 lanes: N>128 is currently
-/// unhandled and may panic rather than return None. Public facts/masks can be
-/// overwritten; their queries trust the stored values. Arithmetic still uses the
-/// private, originally validated coordinate references.
+/// find a common denominator. More than 128 lanes return `None` before the scan.
+/// Fact queries trust the public, editable masks. Arithmetic uses the private,
+/// originally validated coordinate references.
 #[derive(Clone, Copy, Debug)]
 pub struct VectorSharedScaleView<'a, const N: usize> {
     /// Original coordinate references; construction certifies their exact-rational shape without rescaling.
@@ -127,7 +126,7 @@ pub struct VectorSharedScaleView<'a, const N: usize> {
 /// Meaningful certificates require a matching, unmodified packet from a vector
 /// or view. All fields are public: manually inconsistent masks are not validated,
 /// counts include every set bit, and queries do not re-prove coordinate facts.
-/// Mask comparisons require N<=128; zero masks at N=0 make both all-zero and
+/// Whole-mask comparisons return false for N>128; zero masks at N=0 make both all-zero and
 /// all-nonzero comparisons true, although shared-scale constructors reject empties.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VectorSharedScaleFacts<const N: usize> {
@@ -144,12 +143,12 @@ pub struct VectorSharedScaleFacts<const N: usize> {
 impl<const N: usize> VectorSharedScaleFacts<N> {
     /// Returns true when every coordinate is known to be exactly zero.
     pub fn is_known_zero(self) -> bool {
-        self.known_zero_mask == vector_mask::<N>()
+        crate::kernels::coordinate_mask::<N>() == Some(self.known_zero_mask)
     }
 
     /// Returns true when every coordinate is known to be nonzero.
     pub fn is_known_dense(self) -> bool {
-        self.known_nonzero_mask == vector_mask::<N>()
+        crate::kernels::coordinate_mask::<N>() == Some(self.known_nonzero_mask)
     }
 
     /// Counts coordinates known to be exactly zero.
@@ -195,9 +194,8 @@ impl<'a, const N: usize> VectorSharedScaleView<'a, N> {
     /// reduced denominators match. Empty coordinate sets are rejected because no
     /// concrete exact shared-scale schedule can be selected from them.
     ///
-    /// The mask implementation handles at most 128 coordinates. With larger N,
-    /// matching rational inputs can panic during mask construction rather than return
-    /// None. This is an implementation limitation, not a mathematical dimension bound.
+    /// More than 128 coordinates return None before scanning because the
+    /// scheduling packet stores one bit per coordinate in a u128.
     /// No rescaling or least-common-denominator conversion is performed.
     pub fn from_components(components: [&'a Real; N]) -> Option<Self> {
         crate::trace_dispatch!(
@@ -205,6 +203,7 @@ impl<'a, const N: usize> VectorSharedScaleView<'a, N> {
             "query",
             "shared-scale-view-from-components"
         );
+        crate::kernels::coordinate_mask::<N>()?;
         let exact = crate::kernels::exact_real_set_facts(components.iter().copied());
         if !exact.has_shared_denominator_schedule() {
             return None;
@@ -383,8 +382,7 @@ impl<'a> VectorSharedScaleView<'a, 3> {
 /// Coordinates and the retained packet are private; returned fact copies may be
 /// edited without changing this owner. Clone follows native Real sharing, and
 /// derived PartialEq compares stored structure/facts, not arbitrary value equality.
-/// Empty input is rejected. Mask storage has 128 lanes; larger N is an open
-/// implementation limit that can panic, not a typed constructor rejection.
+/// Empty and oversized arrays are declined. The support masks have 128 lanes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SharedScaleVec<const N: usize> {
     /// Owned original coordinates, with no mutable accessor that could invalidate the retained facts.
@@ -404,9 +402,8 @@ impl<const N: usize> SharedScaleVec<N> {
     /// common-denominator kernels; it deliberately does not expose the shared
     /// denominator.
     ///
-    /// The mask implementation handles at most 128 coordinates. With larger N,
-    /// matching rational inputs can panic during mask construction rather than return
-    /// None. This is an implementation limitation, not a mathematical dimension bound.
+    /// More than 128 coordinates return None before scanning because the
+    /// scheduling packet stores one bit per coordinate in a u128.
     /// No rescaling or least-common-denominator conversion is performed.
     pub fn from_components(components: [Real; N]) -> Option<Self> {
         crate::trace_dispatch!(
@@ -414,6 +411,7 @@ impl<const N: usize> SharedScaleVec<N> {
             "constructor",
             "shared-scale-vec-from-components"
         );
+        crate::kernels::coordinate_mask::<N>()?;
         let exact = crate::kernels::exact_real_set_facts(components.iter());
         if !exact.has_shared_denominator_schedule() {
             return None;
@@ -524,20 +522,6 @@ impl SharedScaleVec<3> {
     /// the caller wants to recover that certificate opportunistically.
     pub fn cross(&self, rhs: &Self) -> Vector3 {
         self.as_view().cross(rhs.as_view())
-    }
-}
-
-/// Return the lowest N bits set, including all u128 bits at N=128 and zero at N=0.
-///
-/// Requires N<=128; only a debug assertion enforces this before the shift. Larger
-/// sizes are not a typed error and have no supported mask representation.
-#[inline]
-fn vector_mask<const N: usize>() -> u128 {
-    debug_assert!(N <= u128::BITS as usize);
-    if N == u128::BITS as usize {
-        u128::MAX
-    } else {
-        (1_u128 << N) - 1
     }
 }
 
@@ -2012,7 +1996,7 @@ impl Vector3 {
             } else {
                 None
             },
-            known_zero: known_zero_mask == vector_mask::<3>(),
+            known_zero: crate::kernels::coordinate_mask::<3>() == Some(known_zero_mask),
         }
     }
 
@@ -2272,7 +2256,7 @@ impl Vector4 {
             } else {
                 None
             },
-            known_zero: known_zero_mask == vector_mask::<4>(),
+            known_zero: crate::kernels::coordinate_mask::<4>() == Some(known_zero_mask),
             homogeneous: self.geometric_facts().homogeneous,
         }
     }

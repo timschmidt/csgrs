@@ -1,5 +1,20 @@
 # Migrations
 
+## Hyperlattice shared-scale facts and atlas results (2026-11-30)
+
+Point and vector shared-scale constructors return `None` for arrays longer
+than 128 coordinates. Callers that retain the coordinates can still use them
+without a shared-scale packet. Discard previously stored packets for larger
+dimensions. Their masks could assign multiple lanes to one bit.
+
+Regenerate Hyperlattice atlas baselines that include irrational inputs,
+projective intersections, orientations, structural facts or failure counts.
+The irrational generator now always selects a nonsquare rational radicand.
+Dependent plane equations report that they have no unique projective line.
+Orientation timings include the check against the fixture's exact sign.
+Arithmetic failures retain the native cause, and resource runs keep the
+complete matrix fact packet through observation.
+
 ## Cartesian interval partition budgets and atlas results (2026-11-30)
 
 Existing `bisect_axis` callers keep the same closed children and typed

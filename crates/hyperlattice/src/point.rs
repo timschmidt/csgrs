@@ -15,8 +15,8 @@
 //! Here a shared scale means equal reduced rational denominators already recognized
 //! by Hyperreal, not an arbitrary common-denominator rewrite. One-hot support means
 //! one known nonzero coordinate, not necessarily one. Generic masks require N<=128;
-//! the constructor rejects an empty set, and oversize eligible sets have no typed
-//! rejection before the mask shift. Point2/Point3 use only two/three low mask bits.
+//! the constructor declines empty or oversized arrays. Point2 and Point3 use the
+//! low two and three mask bits respectively.
 
 use crate::{
     BlasResult, Real, RealExactSetFacts, SymbolicDependencyMask, Vector2, Vector3, ZeroKnowledge,
@@ -30,10 +30,9 @@ use std::ops::{Add, Sub};
 /// common factor or integer numerators. For example, (1/3,2/3) qualifies; (1/2,1/4)
 /// and (0,1/3) do not, despite possessing mathematical common denominators.
 ///
-/// The mask domain is 1<=N<=128. A larger eligible array can panic on its mask shift
-/// in overflow-checked builds; there is no typed size error. Public fact fields may
-/// be changed independently of the borrowed coordinates, so consumers must not treat
-/// an arbitrary edited view as proof. Copying the view copies references and metadata.
+/// The mask covers 1 through 128 coordinates. Larger arrays return `None` before
+/// the coordinate scan. Public fact fields can be edited independently of the
+/// coordinates. Copying the view copies references and metadata.
 #[derive(Clone, Copy, Debug)]
 pub struct PointSharedScaleView<'a, const N: usize> {
     /// Original coordinate references in array order; copying the view does not clone or rescale the Reals.
@@ -54,15 +53,15 @@ impl<'a, const N: usize> PointSharedScaleView<'a, N> {
     /// Returns None for an empty set, any unrecognized/nonrational coordinate, or unequal
     /// reduced denominators; it does not compute a common denominator or refine a value
     /// into a rational representation. Then scans zero statuses in order to build masks.
-    /// Requires N<=128 on the accepted path; oversize input is not rejected with a typed
-    /// error before shifting. An unsuccessful eligibility query is not proof that a
-    /// mathematical common-scale representation cannot exist.
+    /// More than 128 coordinates return `None` before the scan. Failure leaves
+    /// open whether the coordinates admit a different common-scale representation.
     pub fn from_coordinates(coordinates: [&'a Real; N]) -> Option<Self> {
         crate::trace_dispatch!(
             "hyperlattice_point",
             "query",
             "point-shared-scale-view-from-coordinates"
         );
+        crate::kernels::coordinate_mask::<N>()?;
         let exact = Real::exact_set_facts(coordinates.iter().copied());
         if !exact.has_shared_denominator_schedule() {
             return None;
@@ -103,12 +102,14 @@ impl<'a, const N: usize> PointSharedScaleView<'a, N> {
         }
     }
 
-    /// Compare the stored zero mask with the low N-bit mask, without re-reading coordinates or checking other fields; requires N<=128.
+    /// Compare the stored zero mask with the low N bits.
+    /// This reads only the mask and returns false for more than 128 lanes.
     pub fn is_known_zero(self) -> bool {
         self.facts().is_known_zero()
     }
 
-    /// Compare the stored nonzero mask with the low N-bit mask, without re-reading coordinates or checking other fields; requires N<=128.
+    /// Compare the stored nonzero mask with the low N bits.
+    /// This reads only the mask and returns false for more than 128 lanes.
     pub fn is_known_dense(self) -> bool {
         self.facts().is_known_dense()
     }
@@ -134,7 +135,7 @@ impl<'a, const N: usize> PointSharedScaleView<'a, N> {
 /// Fields are public and no constructor invariant is enforced. Producer-created
 /// packets describe a point view at query time; fabricated, edited, or stale packets
 /// need not agree with any coordinates. Equality compares metadata, not point images.
-/// Mask comparisons require N<=128. A zero-dimensional packet with zero masks passes
+/// Whole-mask comparisons return false for N>128. A zero-dimensional packet with zero masks passes
 /// both is_known_zero and is_known_dense, although the view constructor rejects N=0.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PointSharedScaleFacts<const N: usize> {
@@ -149,14 +150,16 @@ pub struct PointSharedScaleFacts<const N: usize> {
 }
 
 impl<const N: usize> PointSharedScaleFacts<N> {
-    /// Compare the stored zero mask with the low N-bit mask, without re-reading coordinates or checking other fields; requires N<=128.
+    /// Compare the stored zero mask with the low N bits.
+    /// This reads only the mask and returns false for more than 128 lanes.
     pub fn is_known_zero(self) -> bool {
-        self.known_zero_mask == coordinate_mask::<N>()
+        crate::kernels::coordinate_mask::<N>() == Some(self.known_zero_mask)
     }
 
-    /// Compare the stored nonzero mask with the low N-bit mask, without re-reading coordinates or checking other fields; requires N<=128.
+    /// Compare the stored nonzero mask with the low N bits.
+    /// This reads only the mask and returns false for more than 128 lanes.
     pub fn is_known_dense(self) -> bool {
-        self.known_nonzero_mask == coordinate_mask::<N>()
+        crate::kernels::coordinate_mask::<N>() == Some(self.known_nonzero_mask)
     }
 
     /// Count every set bit of the stored known_zero_mask, without masking to the coordinate dimension or validating public edits.
@@ -462,7 +465,7 @@ impl Point2 {
             } else {
                 None
             },
-            known_zero: known_zero_mask == coordinate_mask::<2>(),
+            known_zero: crate::kernels::coordinate_mask::<2>() == Some(known_zero_mask),
         }
     }
 }
@@ -655,7 +658,7 @@ impl Point3 {
             } else {
                 None
             },
-            known_zero: known_zero_mask == coordinate_mask::<3>(),
+            known_zero: crate::kernels::coordinate_mask::<3>() == Some(known_zero_mask),
         }
     }
 }
@@ -851,20 +854,6 @@ impl Sub<&Point3> for &Point3 {
     /// Return the oriented displacement self-rhs in axis order, using the scalar ownership/borrowing form of this implementation; no norm or geometric decision is computed.
     fn sub(self, rhs: &Point3) -> Self::Output {
         Vector3::new([&self.x - &rhs.x, &self.y - &rhs.y, &self.z - &rhs.z])
-    }
-}
-
-/// Return the low N bits set, using u128::MAX at N=128 and zero at N=0.
-///
-/// Requires N<=128, asserted only in debug builds. This is a bit-domain helper,
-/// not a checked dimension validator or a scalar/geometric decision.
-#[inline]
-fn coordinate_mask<const N: usize>() -> u128 {
-    debug_assert!(N <= u128::BITS as usize);
-    if N == u128::BITS as usize {
-        u128::MAX
-    } else {
-        (1_u128 << N) - 1
     }
 }
 

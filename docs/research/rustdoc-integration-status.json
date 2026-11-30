@@ -396,8 +396,11 @@
     {
       "path": "crates/hyperlattice/examples/perf_atlas.rs",
       "overlaps_rustdoc_branch": true,
-      "review_status": "full-current-file-review-pending",
-      "merged_sha256": "bc74d5a430b2ad96da8cd612035f1226330636a3fefde14f79402e36de65359a"
+      "review_status": "current-authored-file-reviewed-and-checked",
+      "merged_sha256": "bc74d5a430b2ad96da8cd612035f1226330636a3fefde14f79402e36de65359a",
+      "review_base_revision": "c49fb8af7",
+      "reviewed_sha256": "5f2751cb10894ebf79d866201612f80644274f5e1e498d2d289cbfca050b7da7",
+      "generated_scope": "Reviewed the exact fixture grammar, adapters and generated dimension-specific operations, native carriers and failure paths in all 44 workload registrations. Checked the five example regressions and private Rustdoc inventory of 200 authored items and three derived members. Exercised the projective line, orientation and structural fact resource rows."
     },
     {
       "path": "crates/hyperlattice/scripts/coverage.sh",
@@ -939,9 +942,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "c8f8f2fe197d8a882c252b870139b70e03f09c916a0c288eb2814c5cc0bbc958",
-      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical. Reviewed the subsequent Hyperspatial inverse and Hypercurve junction entries against their recorded release measurements. The finite similarity and SVG entry records a fresh matched client comparison. Reviewed the bounded cuboid search entry against matched release-client outcomes, node counts, heap, stack and development image measurements. Checked the Hypertri circuit and candidate-storage entry against four alternating release trials and warm allocation measurements. Reviewed the Cartesian split comparison against literal four-axis outputs, scalar work counts, release timings, stack, allocation and client-image measurements.",
-      "review_base_revision": "443f4f1fe",
-      "reviewed_sha256": "f3b2a9141b9420955cadc26ab36806fe06bd42bb599805eb146eb38b0450b5f3"
+      "generated_scope": "Reviewed the full ledger and reconciled the protected-cache entry with the spring, degree-257 and transitive retention evidence. Checked links and release-note summaries. Earlier timings and binary measurements are historical. Reviewed the subsequent Hyperspatial inverse and Hypercurve junction entries against their recorded release measurements. The finite similarity and SVG entry records a fresh matched client comparison. Reviewed the bounded cuboid search entry against matched release-client outcomes, node counts, heap, stack and development image measurements. Checked the Hypertri circuit and candidate-storage entry against four alternating release trials and warm allocation measurements. Reviewed the Cartesian split comparison against literal four-axis outputs, scalar work counts, release timings, stack, allocation and client-image measurements. Rechecked the Hyperlattice coordinate-mask entry against the three release fixtures, four timing trials and separate resource results.",
+      "review_base_revision": "c49fb8af7",
+      "reviewed_sha256": "c9cb8c78794103b2701366fc77502842559c571dfe978504b8aa7459e145c233"
     },
     {
       "path": "examples/perf_atlas.rs",

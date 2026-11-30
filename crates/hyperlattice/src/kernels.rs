@@ -13,6 +13,17 @@
 
 use hyperreal::{Real, RealExactSetFacts};
 
+/// Low bits covering exactly N coordinates. Empty packets have mask zero;
+/// beyond 128 lanes there is no complete mask in the point/vector storage.
+#[inline]
+pub(crate) const fn coordinate_mask<const N: usize>() -> Option<u128> {
+    match N {
+        0..128 => Some((1_u128 << N) - 1),
+        128 => Some(u128::MAX),
+        _ => None,
+    }
+}
+
 /// Representation scheduling tag for recognized rational/dyadic Real values.
 ///
 /// This describes available scalar storage, not a complete mathematical rationality

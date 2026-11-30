@@ -10,25 +10,22 @@
 //! Real operands, including square roots, and ordinarily force outputs through a
 //! sign precheck and scientific formatting. This does not reset global caches or
 //! prove every call is cold. Certified zeros return a length token without formatting;
-//! structural-fact and orientation rows return a Boolean/sign token instead. Tokens
-//! are not exact-output checksums, topology evidence, or independent mathematical
-//! oracles. The harness checks completion only on its first probe, not every repeat.
+//! the structural-facts row returns its native packet. Orientation checks its certified
+//! sign. Display lengths cannot certify an exact output or its topology. Timing uses the initial probe for completion. Resource runs check the measured call.
 //!
-//! Native Problem errors and undecided output signs collapse to None. A successful
-//! Option only means this callback reached its terminal, not that an independent
-//! expectation or certainty receipt was checked. The sign precision is not a total
-//! work/time/memory limit; construction and subsequent formatting have no local
-//! resource guard. The shared harness catches ordinary unwinding but cannot preempt
+//! Fallible workloads report their native Problem or an unresolved display sign.
+//! The near-collinear workload checks the sign against the generated perturbation;
+//! the two-plane workload requires a nonzero Plücker tuple. The sign precision limits
+//! refinement. Construction and formatting have no local time or memory guard. The shared harness catches ordinary unwinding but cannot preempt
 //! a stuck call. External containment is needed for expensive experiments.
 //!
-//! Names describe generator recipes, not guaranteed resulting representations:
-//! rational reductions can shrink sizes, and the irrational recipe can be a square.
-//! Some retained human-readable operation labels overstate ranges/error detail;
-//! the generator and workload docs below give the actual contracts.
+//! Widths size unreduced operands. Rational reduction may shrink them. Every
+//! irrational recipe uses the signed square root of a positive nonsquare rational.
 //!
-//! Resource runs (`--resources`) report the largest stored expression over
-//! the output entries (`Real::representation_size`: `nodes` and `depth` of the
-//! expression DAG, `bits` of the largest stored rational).
+//! Resource shape is the maximum scalar graph size, depth and stored payload width
+//! across all output coordinates. Exceeding the per-scalar traversal limit leaves
+//! shape unavailable. Operands, formatting temporaries and shared subgraphs are
+//! outside this maximum.
 use std::hint::black_box;
 
 use hyperlattice::{
@@ -54,11 +51,11 @@ const SINGULAR: f64 = 512.0;
 /// Keeps rational seeds outside timed work, with ordered sums/scales and optional
 /// square roots inside. Recursive evaluation does not memoize shared subexpressions
 /// or bound depth/work. Variants express recipes, not guaranteed Real classes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum E {
     /// An exact rational seed, cloned when evaluated.
     Exact(#[doc = "Exact rational payload."] Rational),
-    /// Principal sqrt(q), optionally negated; q is positive for generated fixtures but is not required to be a nonsquare.
+    /// Principal sqrt(q), optionally negated; generated q is positive with an odd numerator and a denominator divisible by two exactly once.
     Root(
         #[doc = "Principal-root radicand; generated values are positive."] Rational,
         #[doc = "Whether to negate the principal root."] bool,
@@ -110,9 +107,9 @@ fn positive(kind: &str, bits: u32, rng: &mut Rng) -> E {
 ///
 /// Clamp bits to at least one. Integer magnitude has that width; ratio numerator and
 /// denominator start with bits and max(bits,2), then reduce. Dyadics use an odd
-/// bits-wide numerator over 2^bits. Root radicands use an odd numerator over a
-/// positive denominator, without excluding rational squares. Thus irrational is a
-/// recipe label, not a proof. Unknown kinds panic via unreachable; no size budget
+/// bits-wide numerator over 2^bits. Root radicands use an odd numerator over
+/// twice an odd denominator. Reduction preserves the single factor of two,
+/// proving that the radicand is not a rational square. Unknown kinds panic via unreachable; no size budget
 /// or unbiased-distribution guarantee is added to Rng.
 fn signed_entry(kind: &str, bits: u32, negative: bool, rng: &mut Rng) -> E {
     let bits = bits.max(1);
@@ -128,14 +125,11 @@ fn signed_entry(kind: &str, bits: u32, negative: bool, rng: &mut Rng) -> E {
             let numerator = parse(&format!("{sign}{}", odd(rng.decimal(bits))));
             E::Exact(&numerator / &pow2(i64::from(bits)))
         }
-        "irrational" => E::Root(
-            parse(&format!(
-                "{}/{}",
-                odd(rng.decimal(bits)),
-                rng.decimal(bits.max(2))
-            )),
-            negative,
-        ),
+        "irrational" => {
+            let numerator = parse(&odd(rng.decimal(bits)));
+            let denominator = parse(&odd(rng.decimal(bits.max(2) - 1))) * Rational::new(2);
+            E::Root(&numerator / &denominator, negative)
+        }
         other => unreachable!("unknown kind {other}"),
     }
 }
@@ -197,10 +191,19 @@ fn one() -> E {
 /// exact-value checksum. The sign cap does not bound subsequent formatting or the
 /// total work of constructing/refining an expression.
 fn digits(value: &Real) -> Option<usize> {
-    match value.refine_sign_until(SIGN_PRECISION)? {
-        RealSign::Zero => Some(1),
-        _ => Some(format!("{value:.16e}").len()),
-    }
+    signed_digits(value).map(|(_, length)| length)
+}
+
+/// Return the certified sign alongside its forcing token. Projective rank checks
+/// reuse this sign to distinguish a null six-tuple from a line at infinity.
+fn signed_digits(value: &Real) -> Option<(RealSign, usize)> {
+    let sign = value.refine_sign_until(SIGN_PRECISION)?;
+    let length = if sign == RealSign::Zero {
+        1
+    } else {
+        format!("{value:.16e}").len()
+    };
+    Some((sign, length))
 }
 
 /// Sum display-length tokens in iterator order, returning None at the first undecided sign.
@@ -218,7 +221,7 @@ fn point3(e: &[E]) -> Point3 {
 
 /// Force x, y, z in that order and sum their display-length tokens; stops at the first undecided sign.
 fn force_point(p: &Point3) -> Option<usize> {
-    force([&p.x, &p.y, &p.z])
+    force(point_coordinates(p))
 }
 
 /// A forced result kept for the resource atlas's shape reader. Wrapping is a
@@ -228,26 +231,86 @@ fn force_point(p: &Point3) -> Option<usize> {
     reason = "boxing the large variants would add an allocation to every timed call"
 )]
 enum Out {
-    Real(Real),
-    Vector2(Vector2),
-    Vector3(Vector3),
-    Vector4(Vector4),
-    Basis(Vector3, Vector3),
-    Matrix3(Matrix3),
-    Matrix4(Matrix4),
-    Point3(Point3),
-    Points(Vec<Point3>),
-    Complex(Complex),
-    Jacobi(Complex, Complex, Complex),
-    Projective(HomogeneousPoint3, Point3),
-    Line(HomogeneousLine3),
-    /// A result without exact entries.
-    Fact,
+    /// Forced scalar result.
+    Real(
+        /// Exact scalar kept through inspection.
+        Real,
+    ),
+    /// Two-dimensional vector result.
+    Vector2(
+        /// Ordered vector lanes.
+        Vector2,
+    ),
+    /// Three-dimensional vector result.
+    Vector3(
+        /// Ordered vector lanes.
+        Vector3,
+    ),
+    /// Four-dimensional vector result.
+    Vector4(
+        /// Ordered vector lanes.
+        Vector4,
+    ),
+    /// Orthonormal complement returned by the basis workload.
+    Basis(
+        /// First complementary direction.
+        Vector3,
+        /// Second complementary direction.
+        Vector3,
+    ),
+    /// Three-by-three matrix result.
+    Matrix3(
+        /// All nine row-major entries.
+        Matrix3,
+    ),
+    /// Four-by-four matrix result.
+    Matrix4(
+        /// All sixteen row-major entries.
+        Matrix4,
+    ),
+    /// Affine point result.
+    Point3(
+        /// The three returned coordinates.
+        Point3,
+    ),
+    /// Owned batch of transformed points.
+    Points(
+        /// Point images in source order.
+        Vec<Point3>,
+    ),
+    /// Complex arithmetic result.
+    Complex(
+        /// Real and imaginary components.
+        Complex,
+    ),
+    /// Coupled Jacobi function values for one argument and parameter.
+    Jacobi(
+        /// Jacobi sn.
+        Complex,
+        /// Jacobi cn.
+        Complex,
+        /// Jacobi dn.
+        Complex,
+    ),
+    /// Three-plane intersection with its affine projection.
+    Projective(
+        /// Homogeneous cofactor point.
+        HomogeneousPoint3,
+        /// Point obtained by dividing by its weight.
+        Point3,
+    ),
+    /// Nonzero Plücker line from two independent plane equations.
+    Line(
+        /// Direction and moment in the original homogeneous scale.
+        HomogeneousLine3,
+    ),
 }
 
+/// Move each native carrier into its matching atlas variant without cloning its coordinates.
 macro_rules! out {
     ($($t:ty => $v:ident),*) => {$(
         impl From<$t> for Out {
+            /// Keep this native result alive for resource inspection.
             fn from(value: $t) -> Self {
                 Out::$v(value)
             }
@@ -260,83 +323,90 @@ out!(
     Complex => Complex, HomogeneousLine3 => Line
 );
 impl From<(Vector3, Vector3)> for Out {
+    /// Retain both constructed complement vectors.
     fn from((u, v): (Vector3, Vector3)) -> Self {
         Out::Basis(u, v)
     }
 }
 impl From<(Complex, Complex, Complex)> for Out {
+    /// Retain sn, cn and dn in the returned order.
     fn from((a, b, c): (Complex, Complex, Complex)) -> Self {
         Out::Jacobi(a, b, c)
     }
 }
 impl From<(HomogeneousPoint3, Point3)> for Out {
+    /// Retain the cofactor point and its affine projection.
     fn from((p, a): (HomogeneousPoint3, Point3)) -> Self {
         Out::Projective(p, a)
     }
 }
 
 impl Out {
-    fn entries(&self) -> Vec<&Real> {
-        fn point(p: &Point3) -> [&Real; 3] {
-            [&p.x, &p.y, &p.z]
+    /// Read every retained coordinate without building a second collection of references.
+    /// A truncated scalar traversal yields no shape.
+    fn shape(&self) -> Option<perf_atlas::Shape> {
+        /// Measure independent maxima with a 2^20-node limit per scalar graph.
+        fn scalars<'a>(values: impl IntoIterator<Item = &'a Real>) -> Option<perf_atlas::Shape> {
+            perf_atlas::Shape::from_scalars(values, 1 << 20, perf_atlas::ScalarNodes::Maximum)
         }
+        /// Borrow real and imaginary parts in storage order.
         fn complex(z: &Complex) -> [&Real; 2] {
             [&z.re, &z.im]
         }
         match self {
-            Out::Real(x) => vec![x],
-            Out::Vector2(v) => v.0.iter().collect(),
-            Out::Vector3(v) => v.0.iter().collect(),
-            Out::Vector4(v) => v.0.iter().collect(),
-            Out::Basis(u, v) => u.0.iter().chain(&v.0).collect(),
-            Out::Matrix3(m) => m.0.iter().flatten().collect(),
-            Out::Matrix4(m) => m.0.iter().flatten().collect(),
-            Out::Point3(p) => point(p).to_vec(),
-            Out::Points(points) => points.iter().flat_map(point).collect(),
-            Out::Complex(z) => complex(z).to_vec(),
-            Out::Jacobi(a, b, c) => [a, b, c].into_iter().flat_map(complex).collect(),
-            Out::Projective(p, a) => [&p.x, &p.y, &p.z, &p.w]
-                .into_iter()
-                .chain(point(a))
-                .collect(),
-            Out::Line(l) => point(&l.direction)
-                .into_iter()
-                .chain(point(&l.moment))
-                .collect(),
-            Out::Fact => Vec::new(),
+            Out::Real(x) => scalars([x]),
+            Out::Vector2(v) => scalars(&v.0),
+            Out::Vector3(v) => scalars(&v.0),
+            Out::Vector4(v) => scalars(&v.0),
+            Out::Basis(u, v) => scalars(u.0.iter().chain(&v.0)),
+            Out::Matrix3(m) => scalars(m.0.iter().flatten()),
+            Out::Matrix4(m) => scalars(m.0.iter().flatten()),
+            Out::Point3(p) => scalars(point_coordinates(p)),
+            Out::Points(points) => scalars(points.iter().flat_map(point_coordinates)),
+            Out::Complex(z) => scalars(complex(z)),
+            Out::Jacobi(a, b, c) => scalars([a, b, c].into_iter().flat_map(complex)),
+            Out::Projective(p, a) => {
+                scalars(p.coordinates().into_iter().chain(point_coordinates(a)))
+            }
+            Out::Line(l) => scalars(
+                point_coordinates(&l.direction)
+                    .into_iter()
+                    .chain(point_coordinates(&l.moment)),
+            ),
         }
-    }
-
-    /// Largest stored expression over the entries, as the hyperreal atlas
-    /// reads it: `nodes` and `depth` of the largest expression DAG, `bits`
-    /// of the largest stored rational.
-    fn shape(&self) -> Option<perf_atlas::Shape> {
-        if matches!(self, Out::Fact) {
-            return None;
-        }
-        perf_atlas::Shape::from_scalars(self.entries(), 1 << 20, perf_atlas::ScalarNodes::Maximum)
     }
 }
 
-/// A timed result: forced inside the call, kept for its shape.
-type Res = Shaped<Option<Out>>;
+/// Borrow the three Cartesian coordinates in the order used for forcing and measurement.
+fn point_coordinates(p: &Point3) -> [&Real; 3] {
+    [&p.x, &p.y, &p.z]
+}
 
-/// Force `value` with `f` inside the timed call (a `None` marks a failure) and
-/// keep it for the shape reader.
+/// A retained output or diagnostic from one measured call.
+type Res = Shaped<perf_atlas::Checked<Out>>;
+
+/// Attach a deferred size reader to the actual output of this call.
+fn measured(result: perf_atlas::Checked<Out>) -> Res {
+    Shaped::new(result, |value| value.as_ref().ok().and_then(Out::shape))
+}
+
+/// Force the returned value before admitting it to the resource report.
 fn kept<T: Into<Out>>(value: T, f: impl FnOnce(&T) -> Option<usize>) -> Res {
-    keep_some(Some(value), f)
+    measured(match f(&value) {
+        Some(length) => {
+            black_box(length);
+            Ok(value.into())
+        }
+        None => Err("output sign undecided".into()),
+    })
 }
 
+/// Preserve a native failure reason and force only a successfully constructed value.
 fn keep<T: Into<Out>>(value: Result<T, Problem>, f: impl FnOnce(&T) -> Option<usize>) -> Res {
-    keep_some(value.ok(), f)
-}
-
-fn keep_some<T: Into<Out>>(value: Option<T>, f: impl FnOnce(&T) -> Option<usize>) -> Res {
-    let value = value.and_then(|value| {
-        black_box(f(&value)?);
-        Some(value.into())
-    });
-    Shaped::new(value, |value| value.as_ref().and_then(Out::shape))
+    match value {
+        Ok(value) => kept(value, f),
+        Err(problem) => measured(Err(format!("operation: {problem:?}"))),
+    }
 }
 
 /// Private adapter routing the same workload closures to Vector2/3/4 native operations; it adds no geometry, policy, or independent validation.
@@ -353,11 +423,11 @@ trait Vector: Sized {
     fn dot_with(&self, rhs: &Self) -> Real;
     /// Delegate the exact squared Euclidean norm expression.
     fn norm2(&self) -> Real;
-    /// Delegate magnitude, retaining native square-root/domain errors until the caller erases them.
+    /// Delegate magnitude, retaining native square-root/domain errors.
     fn length(&self) -> Result<Real, Problem>;
     /// Delegate ordinary normalization without adding an independent unit-length check.
     fn unit(&self) -> Result<Self, Problem>;
-    /// Delegate structural nonzero-checked normalization, retaining its native rejection until the caller erases it.
+    /// Delegate structural nonzero-checked normalization, retaining its native rejection.
     fn unit_checked(&self) -> Result<Self, Problem>;
     /// Delegate a+t*(rhs-a) interpolation/extrapolation; does not restrict t to the unit interval.
     fn interpolate(&self, rhs: &Self, t: &Real) -> Self;
@@ -395,7 +465,7 @@ macro_rules! vector {
             fn norm2(&self) -> Real {
                 self.norm_squared()
             }
-            /// Delegate magnitude, retaining native square-root/domain errors until the caller erases them.
+            /// Delegate magnitude, retaining native square-root/domain errors.
             fn length(&self) -> Result<Real, Problem> {
                 self.magnitude()
             }
@@ -403,7 +473,7 @@ macro_rules! vector {
             fn unit(&self) -> Result<Self, Problem> {
                 self.normalize()
             }
-            /// Delegate structural nonzero-checked normalization, retaining its native rejection until the caller erases it.
+            /// Delegate structural nonzero-checked normalization, retaining its native rejection.
             fn unit_checked(&self) -> Result<Self, Problem> {
                 self.normalize_checked()
             }
@@ -434,11 +504,11 @@ trait Matrix: Sized + Clone {
     fn apply(&self, v: &Self::V) -> Self::V;
     /// Delegate the exact determinant expression without an independent determinant oracle.
     fn det(&self) -> Real;
-    /// Delegate ordinary consuming inversion; preserve its native Result until the caller erases it.
+    /// Delegate ordinary consuming inversion; preserve its native Result.
     fn inv(self) -> Result<Self, Problem>;
     /// Delegate consuming inversion with native structural nonzero checks; adds no independent inverse proof.
     fn inv_checked(self) -> Result<Self, Problem>;
-    /// Delegate borrowed A/B to the native right-division solver; preserve its Result until the caller erases it.
+    /// Delegate borrowed A/B to the native right-division solver; preserve its Result.
     fn right_divide(&self, rhs: &Self) -> Result<Self, Problem>;
     /// Delegate native consuming signed integer power; this adapter adds no exponent validation or output oracle.
     fn power(self, exponent: i32) -> Result<Self, Problem>;
@@ -482,7 +552,7 @@ macro_rules! matrix {
             fn det(&self) -> Real {
                 self.determinant()
             }
-            /// Delegate ordinary consuming inversion; preserve its native Result until the caller erases it.
+            /// Delegate ordinary consuming inversion; preserve its native Result.
             fn inv(self) -> Result<Self, Problem> {
                 self.inverse()
             }
@@ -490,7 +560,7 @@ macro_rules! matrix {
             fn inv_checked(self) -> Result<Self, Problem> {
                 self.inverse_checked()
             }
-            /// Delegate borrowed A/B to the native right-division solver; preserve its Result until the caller erases it.
+            /// Delegate borrowed A/B to the native right-division solver; preserve its Result.
             fn right_divide(&self, rhs: &Self) -> Result<Self, Problem> {
                 self / rhs
             }
@@ -503,40 +573,45 @@ macro_rules! matrix {
 }
 matrix!(Matrix3 Vector3 3, Matrix4 Vector4 4);
 
-/// Dispatch 2 to Vector2, 3 to Vector3, and every other dimension to Vector4; this is a private fallback, not validation of arbitrary dimensions.
+/// Instantiate a supported vector dimension. Reject an unknown fixture dimension before reading its operands.
 macro_rules! by_vector {
     ($n:expr, $v:ident => $body:expr) => {
         match $n {
             2 => {
-                /// Local carrier alias selected by this macro branch; unsupported dimensions take the fallback branch.
+                /// Native carrier of this dimension.
                 type $v = Vector2;
                 $body
             }
             3 => {
-                /// Local carrier alias selected by this macro branch; unsupported dimensions take the fallback branch.
+                /// Native carrier of this dimension.
                 type $v = Vector3;
                 $body
             }
-            _ => {
-                /// Local carrier alias selected by this macro branch; unsupported dimensions take the fallback branch.
+            4 => {
+                /// Native carrier of this dimension.
                 type $v = Vector4;
                 $body
             }
+            n => unreachable!("uninstantiated vector dimension {n}"),
         }
     };
 }
 
-/// Dispatch 3 to Matrix3 and every other dimension to Matrix4; callers supply supported dimensions, but the macro does not enforce that precondition.
+/// Instantiate only the matrix dimensions with corresponding native carriers.
 macro_rules! by_matrix {
     ($n:expr, $m:ident => $body:expr) => {
-        if $n == 3 {
-            /// Local carrier alias selected by this macro branch; unsupported dimensions take the fallback branch.
-            type $m = Matrix3;
-            $body
-        } else {
-            /// Local carrier alias selected by this macro branch; unsupported dimensions take the fallback branch.
-            type $m = Matrix4;
-            $body
+        match $n {
+            3 => {
+                /// Native three-by-three matrix.
+                type $m = Matrix3;
+                $body
+            }
+            4 => {
+                /// Native four-by-four matrix.
+                type $m = Matrix4;
+                $body
+            }
+            n => unreachable!("uninstantiated matrix dimension {n}"),
         }
     };
 }
@@ -644,7 +719,7 @@ fn mat_in(kind: Option<&str>, n: usize, bits: u32, rng: &mut Rng) -> MatIn {
 ///
 /// Factories build both matrices, a vector, and a scalar even when the callback only
 /// uses some fields. Random dense matrices are not certified nonsingular. Callback
-/// Options erase native errors; shared-harness timing and selection limits apply.
+/// Native failures retain their Problem diagnostic; shared-harness timing and selection limits apply.
 fn matrix_operation(
     atlas: &mut Atlas,
     settings: &Settings,
@@ -683,7 +758,7 @@ fn matrix_operation(
 /// Generate a rational matrix, then overwrite entries according to a structural mask.
 ///
 /// Recognizes dense, upper triangular, diagonal, and affine; affine sets the last row
-/// to (0,...,0,1). Unknown strings zero the last row but do not restore its final one.
+/// to (0,...,0,1). Unknown structure labels are rejected.
 /// Used with n=4; no shape validation or nonsingularity assertion is performed.
 /// All original random entries are generated before applying the mask.
 fn structured(structure: &str, n: usize, bits: u32, rng: &mut Rng) -> Vec<E> {
@@ -695,7 +770,8 @@ fn structured(structure: &str, n: usize, bits: u32, rng: &mut Rng) -> Vec<E> {
                 "upper triangular" => c >= r,
                 "diagonal" => c == r,
                 // Affine: last row is (0, ..., 0, 1).
-                _ => r + 1 < n,
+                "affine" => r + 1 < n,
+                other => unreachable!("unknown matrix structure {other}"),
             };
             if !keep {
                 e[r * n + c] = zero();
@@ -859,7 +935,10 @@ fn vectors(atlas: &mut Atlas, s: &Settings) {
     let counts = powers_of_two(0, 12);
     let centroid = |p: &Vec<Vec<E>>| {
         let points: Vec<Point3> = p.iter().map(|e| point3(e)).collect();
-        keep_some(Point3::centroid(&points), force_point)
+        match Point3::centroid(&points) {
+            Some(p) => kept(p, force_point),
+            None => measured(Err("centroid unavailable".into())),
+        }
     };
     for kind in KINDS {
         atlas.sweep(
@@ -881,14 +960,45 @@ fn vectors(atlas: &mut Atlas, s: &Settings) {
     );
 }
 
-/// Register 17 matrix workload families: eight generic, four structure, four conditioning, and power.
+/// Sweep the same four zero patterns with either a retained arithmetic result
+/// or a complete native fact packet. Dense right-division numerators are prepared
+/// outside the measurement.
+fn by_structure<R: perf_atlas::Outcome>(
+    atlas: &mut Atlas,
+    s: &Settings,
+    name: &str,
+    run: impl Fn(&MatIn) -> R,
+) {
+    atlas.operation(
+        "matrix",
+        name,
+        "entry bits",
+        "4x4 rational matrices whose zero pattern is dense, affine (last row 0,0,0,1), upper triangular or diagonal; shows structural fast paths. Right division divides a dense matrix by the structured one.",
+    );
+    for structure in ["dense", "affine", "upper triangular", "diagonal"] {
+        atlas.sweep(
+            structure,
+            &s.bits,
+            |m, rng| MatIn {
+                n: 4,
+                a: structured(structure, 4, m as u32, rng),
+                b: entries(Some("rational"), 16, m as u32, rng),
+                v: Vec::new(),
+                s: zero(),
+            },
+            &run,
+        );
+    }
+}
+
+/// Register eight generic matrix operations, four structure sweeps, four conditioning sweeps and matrix power.
 ///
 /// Generic callbacks force entries or determinant output after native operations.
 /// Structure sweeps use 4x4 rational masks; right division is dense B divided by
-/// structured A. Structural facts only return has_known_zero_lane as a token, not
-/// formatted entries or an expected-fact assertion. Conditioning sweeps/grids omit
+/// structured A. The structural query retains its native metadata packet without
+/// formatting scalar entries. Conditioning sweeps/grids omit
 /// noise at k=512; mixed samples choose one kind for the whole matrix, not per lane.
-/// Failures lose their native reason through ok. Power series use positive exponents
+/// Operation failures report the native Problem. Power series use positive exponents
 /// 1..1024 (no zero/negative case), 3x3 8-bit recipes, an integer bit grid, and mixed
 /// 3x3/4x4 recipes up to 16 bits. No determinant, inverse, solve, or power oracle is
 /// checked; singular random fixtures can remain failures.
@@ -968,40 +1078,19 @@ fn matrices(atlas: &mut Atlas, s: &Settings) {
             "right divide by structure",
             |x: &MatIn| by_matrix!(x.n, M => keep(M::build(&x.b).right_divide(&M::build(&x.a)), |m| m.force())),
         ),
-        ("structural facts", |x: &MatIn| {
-            // Includes rebuilding the entries; the fact scan itself is the rest.
-            let facts = Matrix4::build(&x.a).structural_facts();
-            black_box(facts.has_known_zero_lane());
-            Shaped::new(Some(Out::Fact), |_| None)
-        }),
     ] {
-        atlas.operation(
-            "matrix",
-            name,
-            "entry bits",
-            "4x4 rational matrices whose zero pattern is dense, affine (last row 0,0,0,1), upper triangular or diagonal; shows structural fast paths. Right division divides a dense matrix by the structured one.",
-        );
-        for structure in ["dense", "affine", "upper triangular", "diagonal"] {
-            atlas.sweep(
-                structure,
-                &s.bits,
-                |m, rng| MatIn {
-                    n: 4,
-                    a: structured(structure, 4, m as u32, rng),
-                    b: entries(Some("rational"), 16, m as u32, rng),
-                    v: Vec::new(),
-                    s: zero(),
-                },
-                run,
-            );
-        }
+        by_structure(atlas, s, name, run);
     }
+
+    by_structure(atlas, s, "structural facts", |x| {
+        Some(Matrix4::build(&x.a).structural_facts())
+    });
 
     let ks: Vec<f64> = (0..=15)
         .map(|i| f64::from(i * 32))
         .chain([SINGULAR])
         .collect();
-    /// Conditioning callback retaining a forced output for resource inspection or an erased failure.
+    /// Conditioning callback retaining a forced output for resource inspection or an failure diagnostic.
     type Conditioned = fn(&MatIn) -> Res;
     let conditioned: [(&str, &str, Conditioned); 4] = [
         (
@@ -1101,10 +1190,10 @@ fn matrices(atlas: &mut Atlas, s: &Settings) {
 /// Batch sweeps force all returned coordinates of 1..4096 points under an affine
 /// matrix with 32-bit recipes; mixed samples use unrestricted projective matrices,
 /// 1..256 points, and widths up to 64. Failure of native transformation or forcing
-/// returns None, without an independent transform equation check.
+/// reports its cause, without an independent transform equation check.
 ///
 /// The angle recipe is an odd 53-bit integer divided by 2^54, hence [1/4,1/2)
-/// radians, despite the retained description saying [1/2,1). Axis-angle timing
+/// radians. Axis-angle timing
 /// constructs the axis, angle, point, matrix, and transformed point, forcing only
 /// the point output. Between-vector timing forces the returned matrix; no rotation
 /// orthogonality or mapping oracle is asserted.
@@ -1158,13 +1247,12 @@ fn transforms(atlas: &mut Atlas, s: &Settings) {
         "transform",
         "rotate point (axis-angle)",
         "entry bits",
-        "Build Matrix4::rotation_axis_angle about a random axis by a 53-bit dyadic angle in [1/2, 1), then transform a point; sin/cos and normalization are lazy until the output is approximated.",
+        "Build Matrix4::rotation_axis_angle about a random axis by a 53-bit dyadic angle in [1/4, 1/2), then transform a point; sin/cos and normalization are lazy until the output is approximated.",
     );
     let rotate = |(axis, angle, p): &(Vec<E>, E, Vec<E>)| {
-        keep_some(
+        keep(
             Matrix4::rotation_axis_angle(&Vector3::build(axis), real(angle))
-                .ok()
-                .and_then(|m| m.transform_point3(&point3(p)).ok()),
+                .and_then(|m| m.transform_point3(&point3(p))),
             force_point,
         )
     };
@@ -1231,18 +1319,17 @@ fn transforms(atlas: &mut Atlas, s: &Settings) {
 /// Atanh and Jacobi sn/cn/dn (m=1/2) use separately generated positive fractions plus
 /// one, scaled by 2^k. Only dyadic fractions guarantee shifted values in [1.5,2);
 /// 53-bit rational fractions lie in (1/2,2), and root fractions in (sqrt(1/2),sqrt(2)).
-/// Thus the retained general u,v in [1,2) description is too narrow. The argument
+/// Scaling applies to both shifted components. The argument
 /// exponent is a scale recipe, not a certified |z| or conditioning measurement.
 ///
 /// Near-cut atanh uses x=1+positive recipe and signed shrinking imaginary part,
 /// omitted at k=512. Always x>1, but x need not be <=2. Native cut errors and
-/// undecided signs become None; the report cannot distinguish NotANumber from
-/// Exhausted as its description suggests. No branch identity or Jacobi residual
+/// undecided output signs have separate diagnostics. No branch identity or Jacobi residual
 /// oracle is checked. Each mixed unary sample picks one kind for both components.
 fn complex(atlas: &mut Atlas, s: &Settings) {
     let c = |e: &[E]| Complex::new(real(&e[0]), real(&e[1]));
     let force_c = |z: &Complex| force([&z.re, &z.im]);
-    /// Complex binary operation pointer preserving Problem until the outer ok adapter erases it.
+    /// Complex binary operation pointer preserving Problem until the measurement boundary reports it.
     type Binary = fn(Complex, Complex) -> Result<Complex, Problem>;
     let binary: [(&str, &str, Binary); 4] = [
         ("complex add", "Exact complex sum.", |a, b| Ok(a + b)),
@@ -1350,7 +1437,7 @@ fn complex(atlas: &mut Atlas, s: &Settings) {
             "complex",
             name,
             "argument exponent (|z| ≈ 2^k)",
-            &format!("{name} of z = 2^k (u + iv), u, v in [1, 2); all output parts approximated."),
+            &format!("{name} of z = 2^k (u + iv), with each component multiplier equal to one plus a positive generated fraction or its square root; all output parts forced."),
         );
         for kind in ["dyadic", "rational", "irrational"] {
             atlas.sweep(
@@ -1372,7 +1459,7 @@ fn complex(atlas: &mut Atlas, s: &Settings) {
         "complex",
         "complex atanh near branch cut",
         "imaginary-part exponent k (z = x + i·2^-k·y; 512 = on the cut)",
-        "atanh of z = x + i·2^-k·y with x in (1, 2] on the real cut; the last point lies on the cut (NotANumber). Undecided cut membership is reported as Exhausted.",
+        "atanh of z = x + i·2^-k·y with x > 1; the last point lies on the cut (NotANumber). Undecided cut membership is reported as Exhausted.",
     );
     let ks: Vec<f64> = (0..=15)
         .map(|i| f64::from(i * 32))
@@ -1397,23 +1484,105 @@ fn complex(atlas: &mut Atlas, s: &Settings) {
     }
 }
 
+/// Exact source recipes and the expected sign of the generated determinant.
+struct OrientInput {
+    /// Coordinates of a, b and their perturbed affine combination, in point order.
+    coordinates: [E; 6],
+    /// Sign of ε times the squared distance between a and b.
+    expected: RealSign,
+}
+
+/// Author c = (2a + b)/3 + ε perp(b − a) outside timing. The four endpoint
+/// recipes share one family. Within that family, exact rational equality
+/// or equal signed positive radicands decide whether the two endpoints coincide.
+fn collinear(kind: &str, bits: u32, k: f64, rng: &mut Rng) -> OrientInput {
+    let p: [E; 4] = std::array::from_fn(|_| entry(kind, bits, rng));
+    let third = Rational::fraction(1, 3).unwrap();
+    let two_thirds = Rational::fraction(2, 3).unwrap();
+    let [cx, cy] = std::array::from_fn(|axis| {
+        let (other, sign) = if axis == 0 { (1, -1) } else { (0, 1) };
+        let mut terms = vec![
+            E::Scaled(Box::new(p[axis].clone()), two_thirds.clone()),
+            E::Scaled(Box::new(p[2 + axis].clone()), third.clone()),
+        ];
+        if k < SINGULAR {
+            let eps = pow2(-(k as i64)) * Rational::new(sign);
+            terms.push(E::Scaled(Box::new(p[2 + other].clone()), eps.clone()));
+            terms.push(E::Scaled(Box::new(p[other].clone()), -eps));
+        }
+        E::Sum(terms)
+    });
+    let [ax, ay, bx, by] = p;
+    let expected = if k >= SINGULAR || (ax == bx && ay == by) {
+        RealSign::Zero
+    } else {
+        RealSign::Positive
+    };
+    OrientInput {
+        coordinates: [ax, ay, bx, by, cx, cy],
+        expected,
+    }
+}
+
+/// Force the determinant sign and check it against the independently generated expectation.
+fn orient(input: &OrientInput) -> Res {
+    let r = input.coordinates.each_ref().map(real);
+    let determinant = orient2_expr([&r[0], &r[1]], [&r[2], &r[3]], [&r[4], &r[5]]);
+    measured(match determinant.refine_sign_until(SIGN_PRECISION) {
+        Some(sign) if sign == input.expected => Ok(Out::Real(determinant)),
+        Some(sign) => Err(format!(
+            "orientation: expected {:?}, got {sign:?}",
+            input.expected
+        )),
+        None => Err("orientation sign undecided".into()),
+    })
+}
+
+/// Rebuild the normal and homogeneous offset of one generated plane equation.
+fn plane(e: &[E]) -> ProjectivePlane3 {
+    ProjectivePlane3::new(point3(e), real(&e[3]))
+}
+
+/// Construct the six two-row minors, forcing every coordinate and requiring at
+/// least one certified nonzero minor. Parallel distinct affine planes give a valid
+/// projective line at infinity. Dependent rows give six zeros.
+fn two_plane_line(e: &[E]) -> Res {
+    let line = intersect_two_planes(&plane(&e[..4]), &plane(&e[4..8]));
+    let mut nonzero = false;
+    for x in point_coordinates(&line.direction)
+        .into_iter()
+        .chain(point_coordinates(&line.moment))
+    {
+        let Some((sign, length)) = signed_digits(x) else {
+            return measured(Err("line coordinate sign undecided".into()));
+        };
+        black_box(length);
+        nonzero |= sign != RealSign::Zero;
+    }
+    if nonzero {
+        measured(Ok(Out::Line(line)))
+    } else {
+        measured(Err(
+            "dependent plane equations have no unique projective line".into(),
+        ))
+    }
+}
+
 /// Register two homogeneous plane-intersection workloads and one orientation-sign family.
 ///
 /// Three-plane timing constructs the homogeneous point, converts to affine, then
 /// forces four homogeneous and three affine coordinates; failed conversion skips
-/// forcing. Two-plane timing forces direction and moment but does not check a
-/// nonzero line, Pluecker relation, or incidence residual. Rank-deficient inputs
-/// are not excluded or independently classified.
+/// forcing. Two-plane timing forces direction and moment and requires a nonzero
+/// six-tuple. The cofactor construction supplies the Plücker relation.
 ///
 /// Orientation constructs c=(2a+b)/3 + epsilon*left_perp(b-a) with epsilon=2^-k,
 /// omitting perturbation at k=512. Mathematically its determinant is
 ///  epsilon*|b-a|^2; coincident a,b also give zero before the sentinel. The callback
-/// returns a certified RealSign cast to u8, not a formatted scalar or proof-route
-/// receipt, and does not assert the expected sign. Mixed samples choose one kind
+/// checks the certified determinant sign against this identity and retains the
+/// determinant for resource inspection. Mixed samples choose one kind
 /// for all coordinates and a width in 1..=256. These are expression/forcing timings,
 /// not a region/topology or general predicate-policy qualification.
 fn geometry(atlas: &mut Atlas, s: &Settings) {
-    let plane = |e: &[E]| ProjectivePlane3::new(point3(e), real(&e[3]));
     atlas.operation(
         "projective",
         "intersect three planes",
@@ -1446,27 +1615,21 @@ fn geometry(atlas: &mut Atlas, s: &Settings) {
         "projective",
         "intersect two planes",
         "coefficient bits",
-        "Plücker line of two planes; direction and moment approximated.",
+        "Plücker line of two independent plane equations. All six components are forced; dependent equations report failure.",
     );
-    let two = |e: &Vec<E>| {
-        let line = intersect_two_planes(&plane(&e[0..4]), &plane(&e[4..8]));
-        kept(line, |line| {
-            Some(force_point(&line.direction)? + force_point(&line.moment)?)
-        })
-    };
     for kind in KINDS {
         atlas.sweep(
             kind,
             &s.bits,
             |m, rng| entries(Some(kind), 8, m as u32, rng),
-            two,
+            |e| two_plane_line(e),
         );
     }
     atlas.fuzz(
         "mixed",
         &s.few_bits,
         |m, rng| entries(None, 8, m as u32, rng),
-        two,
+        |e| two_plane_line(e),
     );
 
     atlas.operation(
@@ -1479,36 +1642,6 @@ fn geometry(atlas: &mut Atlas, s: &Settings) {
         .map(|i| f64::from(i * 32))
         .chain([SINGULAR])
         .collect();
-    let collinear = |kind: &str, bits: u32, k: f64, rng: &mut Rng| -> Vec<E> {
-        let p = entries(Some(kind), 4, bits, rng);
-        let third = Rational::fraction(1, 3).unwrap();
-        let two_thirds = Rational::fraction(2, 3).unwrap();
-        let mut c = Vec::new();
-        for axis in 0..2 {
-            let (other, sign) = if axis == 0 { (1, -1) } else { (0, 1) };
-            let mut terms = vec![
-                E::Scaled(Box::new(p[axis].clone()), two_thirds.clone()),
-                E::Scaled(Box::new(p[2 + axis].clone()), third.clone()),
-            ];
-            if k < SINGULAR {
-                let eps = pow2(-(k as i64)) * Rational::new(sign);
-                terms.push(E::Scaled(Box::new(p[2 + other].clone()), eps.clone()));
-                terms.push(E::Scaled(Box::new(p[other].clone()), -eps));
-            }
-            c.push(E::Sum(terms));
-        }
-        p.into_iter().chain(c).collect()
-    };
-    let orient = |e: &Vec<E>| {
-        let r: Vec<Real> = e.iter().map(real).collect();
-        kept(
-            orient2_expr([&r[0], &r[1]], [&r[2], &r[3]], [&r[4], &r[5]]),
-            |e| {
-                e.refine_sign_until(SIGN_PRECISION)
-                    .map(|sign| sign as usize)
-            },
-        )
-    };
     for kind in KINDS {
         atlas.sweep(kind, &ks, |k, rng| collinear(kind, 64, k, rng), orient);
     }
@@ -1552,4 +1685,100 @@ fn main() {
     complex(&mut atlas, &settings);
     geometry(&mut atlas, &settings);
     atlas.finish();
+}
+
+/// Regressions for the generated scalar families and measured operation diagnostics.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use perf_atlas::Outcome;
+
+    /// A dependent pair has no unique line. Parallel distinct planes meet at
+    /// infinity, while the planes x=1 and y=2 meet along the z direction.
+    #[test]
+    fn projective_line_requires_rank_two_and_accepts_infinity() {
+        let run = |coefficients: [i64; 8]| {
+            two_plane_line(&coefficients.map(|i| E::Exact(Rational::new(i))))
+        };
+        let dependent = run([1, 0, 0, -1, 2, 0, 0, -2]);
+        assert!(!dependent.succeeded());
+        assert!(dependent.reason().unwrap().contains("dependent"));
+        let at_infinity = run([1, 0, 0, -1, 1, 0, 0, -2]);
+        let Ok(Out::Line(line)) = at_infinity.value else {
+            panic!("parallel planes meet at infinity")
+        };
+        assert_eq!(line.direction, Point3::origin());
+        assert_eq!(line.moment, Point3::new(1.into(), 0.into(), 0.into()));
+        let finite = run([1, 0, 0, -1, 0, 1, 0, -2]);
+        let Ok(Out::Line(line)) = finite.value else {
+            panic!("expected finite intersection")
+        };
+        assert_eq!(line.direction, Point3::new(0.into(), 0.into(), 1.into()));
+        assert_eq!(line.moment, Point3::new(2.into(), (-1).into(), 0.into()));
+    }
+
+    /// Exact integer endpoints yield the independently predicted orientation
+    /// for a positive perturbation, a collinear sentinel and coincident endpoints.
+    #[test]
+    fn near_collinear_measurement_checks_its_expected_sign() {
+        for k in [0.0, 480.0, SINGULAR] {
+            let input = collinear("integer", 64, k, &mut Rng::new(2));
+            assert_eq!(
+                input.expected,
+                if k == SINGULAR {
+                    RealSign::Zero
+                } else {
+                    RealSign::Positive
+                }
+            );
+            assert!(orient(&input).succeeded());
+        }
+        let coincident = OrientInput {
+            coordinates: std::array::from_fn(|_| one()),
+            expected: RealSign::Zero,
+        };
+        assert!(orient(&coincident).succeeded());
+        let bad = OrientInput {
+            expected: RealSign::Negative,
+            ..coincident
+        };
+        assert!(orient(&bad).reason().unwrap().contains("orientation"));
+    }
+
+    /// A reduced radicand with an odd numerator and exactly one denominator factor
+    /// of two has no rational square root, including at the smallest sweep widths.
+    #[test]
+    fn irrational_recipe_cannot_reduce_to_a_rational_square() {
+        for bits in [2, 1, 3, 8, 53, 128] {
+            for seed in 1..17 {
+                let E::Root(q, _) = positive("irrational", bits, &mut Rng::new(seed)) else {
+                    panic!("expected a root recipe")
+                };
+                assert!(!q.is_one(), "seed={seed}, bits={bits}");
+                assert_eq!(q.numerator().trailing_zeros(), Some(0));
+                assert_eq!(
+                    q.denominator().trailing_zeros(),
+                    Some(1),
+                    "seed={seed}, bits={bits}, radicand={q}"
+                );
+            }
+        }
+    }
+
+    /// Native arithmetic errors and an unresolved output sign must remain distinguishable.
+    #[test]
+    fn measured_failure_retains_its_stage_and_native_cause() {
+        let native = keep(Err::<Real, _>(Problem::DivideByZero), digits);
+        let undecided = kept(Real::zero(), |_| None);
+        assert!(native.reason().unwrap().contains("DivideByZero"));
+        assert!(undecided.reason().unwrap().contains("sign"));
+        assert_ne!(native.reason(), undecided.reason());
+    }
+
+    /// Unsupported dimensions cannot masquerade as four-coordinate vectors or matrices.
+    #[test]
+    fn dispatcher_rejects_uninstantiated_dimensions() {
+        assert!(std::panic::catch_unwind(|| by_vector!(5, V => std::mem::size_of::<V>())).is_err());
+        assert!(std::panic::catch_unwind(|| by_matrix!(2, M => std::mem::size_of::<M>())).is_err());
+    }
 }

@@ -99,6 +99,10 @@
 
 ### Fixed
 
+- Shared-scale point and vector constructors decline arrays longer than 128
+  coordinates. These could panic in checked builds or produce incomplete
+  support masks in release builds. Lane 127 remains representable.
+
 - `Matrix4::rotation_between_vectors` no longer returns `Problem::UnknownZero`
   for non-parallel vectors whose cross product has no structural nonzero
   certificate. It builds the same rotation as `c I + [k]x + k kᵀ / (1 + c)`

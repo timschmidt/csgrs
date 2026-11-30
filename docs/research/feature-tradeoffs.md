@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperlattice shared-scale coordinate masks (30 November 2026)
+
+Compared the two borrowed views and owned vector together at `c49fb8af7`
+and with dimension validation. The release client used exact integers with
+only the final lane nonzero, cloned the owned input, and checked the masks
+and agreement of the vector packets. Medians are from four alternating
+trials per revision, seven batches each, on a Xeon E5-2680 v2 with rustc
+1.100.0. Warm resource observations ran separately.
+
+| Coordinates | Previous | With validation | Observed stack bytes, both versions |
+| ---: | --- | --- | ---: |
+| 3 | 791 ns | 701 ns | 0 |
+| 128 | 24.21 µs | 21.84 µs | 36,864 |
+| 129 | Incorrectly returned a packet | 3.75 µs, all three declined | 28,672 |
+
+Both versions allocated zero heap bytes on these inputs. The linked
+development probe changed from 2,167,056 to 2,155,720 bytes. Retain
+the shared mask calculation to prevent an oversized packet certifying
+aliased coordinates. The limit belongs to the packet representation.
+
 ### Cartesian dyadic midpoint partition (30 November 2026)
 
 Compared the public four-axis `bisect_axis(0)` at `443f4f1fe` with the
