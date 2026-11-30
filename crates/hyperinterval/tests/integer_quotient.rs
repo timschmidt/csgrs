@@ -1,6 +1,9 @@
+//! Portable tightness checks and an independent GMP oracle for directed integer quotients.
+
 #![cfg(any(feature = "integer", feature = "fixed"))]
 use hyperinterval::{IntervalError, integer_quotient_bounds};
 
+/// Check clock-style interval composition and require empty Hyperreal dispatch and reduction traces.
 #[cfg(all(
     feature = "integer",
     feature = "fixed",
@@ -37,6 +40,7 @@ fn native_clock_arithmetic_has_no_real_dispatch_or_reductions() {
     assert_eq!(trace.rational, Default::default());
 }
 
+/// Check floor and ceiling tightness by cross multiplication for every ordered pair of signed bytes.
 #[test]
 fn exhaustive_byte_ratios_have_tight_bounds() {
     for n in -128_i128..=127 {
@@ -59,6 +63,7 @@ fn exhaustive_byte_ratios_have_tight_bounds() {
     }
 }
 
+/// Exercise signed extremes, the sole quotient overflow and division by zero.
 #[test]
 fn signed_extremes_and_error_precedence() {
     for (n, d, expected) in [
@@ -86,10 +91,12 @@ fn signed_extremes_and_error_precedence() {
     }
 }
 
+/// Check both bounding integers and their inward neighbors against exact GMP ratios.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn full_width_gmp_inequalities_and_adjacent_lattice_points() {
     use rug::{Integer, Rational};
+    /// Compare a representable ratio with arbitrary-precision neighbors of the returned endpoints.
     fn check(n: i128, d: i128) {
         if d == 0 || (n == i128::MIN && d == -1) {
             return;

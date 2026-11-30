@@ -3,6 +3,8 @@
 use crate::integer_quotient::positive_quotient_bounds as quotient_bounds;
 use crate::{DomainCoverage, FixedInterval, IntervalError, MidpointRounding, RangeEnclosure};
 
+/// Round the scaled ratio down and up. Callers supply a nonzero signed denominator,
+/// and both the sign normalization and the scaled numerator fit in i128.
 #[inline]
 fn scaled_ratio(numerator: i128, denominator: i128, scale: i128) -> (i128, i128) {
     if denominator < 0 {
@@ -12,6 +14,7 @@ fn scaled_ratio(numerator: i128, denominator: i128, scale: i128) -> (i128, i128)
     }
 }
 
+/// Instantiate grid arithmetic for a signed endpoint width whose products fit in i128.
 macro_rules! arithmetic {
     ($endpoint:ty) => {
         impl<const FRAC: u32> FixedInterval<$endpoint, FRAC> {
@@ -33,6 +36,7 @@ macro_rules! arithmetic {
                 }
             }
 
+            /// Return the number of lattice steps in one real unit, widened to i128.
             fn scale() -> Result<i128, IntervalError> {
                 if FRAC >= <$endpoint>::BITS {
                     return Err(IntervalError::InvalidScale);
@@ -40,6 +44,7 @@ macro_rules! arithmetic {
                 Ok(1_i128 << FRAC)
             }
 
+            /// Narrow two ordered outward bounds, failing if either exceeds the endpoint width.
             fn from_wide(lower: i128, upper: i128) -> Result<Self, IntervalError> {
                 if lower < i128::from(<$endpoint>::MIN) || lower > i128::from(<$endpoint>::MAX) {
                     return Err(IntervalError::Overflow);
@@ -171,6 +176,7 @@ macro_rules! arithmetic {
                 self.half_measure_enclosure(true)
             }
 
+            /// Enclose half the endpoint difference (radius) or sum (midpoint) on the source grid.
             fn half_measure_enclosure(&self, difference: bool) -> Result<Self, IntervalError> {
                 match self.bounds() {
                     None => Self::empty(),
@@ -395,8 +401,11 @@ macro_rules! arithmetic {
             ///
             /// Uses at most 32 squarings and 32 products, with outward rounding
             /// at each step. This may be wider than the smallest lattice hull.
-            /// Intermediate overflow is reported explicitly. For exponent zero,
-            /// every nonempty input maps to one, including a zero singleton.
+            /// Empty maps to empty for every exponent. Exponent zero on a nonempty
+            /// interval, including a zero singleton, requires the point one. At
+            /// `FRAC == BITS - 1` its numerator exceeds the signed maximum and
+            /// the operation returns [`IntervalError::Overflow`]. Other powers
+            /// also report overflow if an intermediate enclosure exceeds storage.
             pub fn checked_pow(&self, mut exponent: u32) -> Result<Self, IntervalError> {
                 if self.is_empty() {
                     return Self::empty();

@@ -1,3 +1,5 @@
+//! Ordered endpoint pairs and the shared set operations for finite scalar carriers.
+
 #[cfg(any(
     feature = "integer",
     feature = "fixed",
@@ -7,13 +9,14 @@
 ))]
 use crate::{IntervalError, SignSet};
 
-// Private generic machinery: downstream types cannot use it to assert
-// certified endpoint semantics. Public backends seal their endpoint traits.
-// All admitted endpoints are totally ordered; Rational exposes that exact
-// ordering through PartialOrd rather than implementing Rust's Ord trait.
+/// Endpoints of one nonempty interval. Callers supply a total order on their
+/// admitted values, even for types such as Rational that implement PartialOrd.
+/// A carrier stores emptiness separately and defines what lies between the endpoints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Bounds<T> {
+    /// Included lower endpoint.
     lower: T,
+    /// Included upper endpoint.
     upper: T,
 }
 
@@ -25,6 +28,7 @@ impl<T: PartialOrd> Bounds<T> {
         feature = "dyadic",
         feature = "float-enclosure"
     ))]
+    /// Check endpoint order within the admitted domain and reject reversed input.
     pub(crate) fn new(lower: T, upper: T) -> Result<Self, IntervalError> {
         if lower > upper {
             Err(IntervalError::ReversedEndpoints)
@@ -40,6 +44,7 @@ impl<T: PartialOrd> Bounds<T> {
         feature = "dyadic",
         feature = "float-enclosure"
     ))]
+    /// Use the same value for both bounds of a singleton.
     pub(crate) fn point(value: T) -> Self
     where
         T: Clone,
@@ -50,11 +55,13 @@ impl<T: PartialOrd> Bounds<T> {
         }
     }
 
+    /// Move out the included lower and upper endpoints, in order.
     pub(crate) fn endpoints(self) -> (T, T) {
         (self.lower, self.upper)
     }
 
     #[cfg(any(feature = "rational", feature = "dyadic"))]
+    /// Borrow both endpoints together, preserving their order without cloning.
     pub(crate) fn as_refs(&self) -> Bounds<&T> {
         Bounds {
             lower: &self.lower,
@@ -62,8 +69,7 @@ impl<T: PartialOrd> Bounds<T> {
         }
     }
 
-    // Callers must establish order algebraically before using this private
-    // constructor. Public ingress always uses new().
+    /// Store endpoints in the order established by the caller’s construction or validation.
     #[cfg(any(
         feature = "dyadic",
         feature = "integer",
@@ -79,6 +85,7 @@ impl<T: PartialOrd> Bounds<T> {
 
 #[cfg(feature = "rational")]
 impl<T: Clone> Bounds<&T> {
+    /// Clone each borrowed endpoint into an independently owned pair.
     pub(crate) fn cloned(self) -> Bounds<T> {
         Bounds {
             lower: self.lower.clone(),
@@ -95,12 +102,12 @@ impl<T: Clone> Bounds<&T> {
     feature = "float-enclosure"
 ))]
 impl<T: Copy + PartialOrd> Bounds<T> {
+    /// Test endpoint equality in the admitted order.
     pub(crate) fn is_singleton(self) -> bool {
         self.lower == self.upper
     }
 
-    // Monotonicity in each argument gives the exact image of min/max over
-    // independent closed intervals. These are images, not intersection/hull.
+    /// Take the pointwise minimum of two independent inputs. Monotonicity pairs like endpoints.
     pub(crate) fn min_image(self, other: Self) -> Self {
         Self {
             lower: if self.lower <= other.lower {
@@ -116,6 +123,7 @@ impl<T: Copy + PartialOrd> Bounds<T> {
         }
     }
 
+    /// Take the pointwise maximum of two independent inputs. Monotonicity pairs like endpoints.
     pub(crate) fn max_image(self, other: Self) -> Self {
         Self {
             lower: if self.lower >= other.lower {
@@ -131,10 +139,12 @@ impl<T: Copy + PartialOrd> Bounds<T> {
         }
     }
 
+    /// Test membership in the closed interval, including either endpoint.
     pub(crate) fn contains(self, value: T) -> bool {
         self.lower <= value && value <= self.upper
     }
 
+    /// Return the outermost endpoints, including any gap between the operands.
     pub(crate) fn hull(self, other: Self) -> Self {
         Self {
             lower: if self.lower <= other.lower {
@@ -150,6 +160,7 @@ impl<T: Copy + PartialOrd> Bounds<T> {
         }
     }
 
+    /// Return the common closed interval, including a singleton at a shared endpoint.
     pub(crate) fn intersection(self, other: Self) -> Option<Self> {
         Self::new(
             if self.lower >= other.lower {
@@ -166,6 +177,7 @@ impl<T: Copy + PartialOrd> Bounds<T> {
         .ok()
     }
 
+    /// Collect the negative, zero and positive signs present relative to the supplied exact zero.
     pub(crate) fn signs(self, zero: T) -> SignSet {
         let mut signs = SignSet::Empty;
         if self.lower < zero {
@@ -188,21 +200,24 @@ impl<T: Copy + PartialOrd> Bounds<T> {
     feature = "float-enclosure"
 ))]
 impl<T: Copy + PartialOrd> Bounds<T> {
+    /// Test containment, allowing equal endpoints.
     pub(crate) fn subset(self, other: Self) -> bool {
         other.lower <= self.lower && self.upper <= other.upper
     }
 
+    /// Require both endpoints to lie strictly between the outer endpoints.
     pub(crate) fn interior_subset(self, other: Self) -> bool {
         other.lower < self.lower && self.upper < other.upper
     }
 
+    /// Test strict separation with this interval entirely before the other.
     pub(crate) fn left_of(self, other: Self) -> bool {
         self.upper < other.lower
     }
 }
 
-// The two concrete families share set relations, not arithmetic or scalar
-// decisions. All constructors and serialization remain family-specific.
+/// Generate set queries and binary images for integer and fixed-point storage,
+/// including their empty-set rules. An optional attribute tunes the intersection implementation.
 #[cfg(any(feature = "integer", feature = "fixed"))]
 macro_rules! set_relations {
     ($(#[$intersection_attribute:meta])*) => {
@@ -332,8 +347,8 @@ macro_rules! set_relations {
 #[cfg(any(feature = "integer", feature = "fixed"))]
 pub(crate) use set_relations;
 
-// Exact midpoint of ordered primitive lattice endpoints. Shared by discrete
-// integer ranges and fixed-point intervals; only the numerator is returned.
+/// Compute the rounded lattice midpoint from an unsigned endpoint distance. For
+/// an odd distance the rounding mode selects the lower or upper neighbor.
 #[cfg(any(feature = "integer", feature = "fixed"))]
 macro_rules! lattice_midpoint {
     ($lower:expr, $upper:expr, $rounding:expr, $endpoint:ty) => {{

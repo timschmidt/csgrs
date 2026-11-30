@@ -626,15 +626,31 @@ impl DyadicInterval {
 
     /// Exact image of a nonnegative integer power.
     ///
-    /// Exponent zero maps every nonempty set to one, including zero; empty maps
-    /// to empty. Odd powers preserve order and even powers retain a zero minimum
-    /// when the source contains zero. For negative powers, explicitly compose
-    /// with `reciprocal` at the caller's chosen output grid.
+    /// Exponent zero maps every nonempty set to one, including a zero singleton.
+    /// Empty maps to empty. Odd powers preserve order. Positive even powers have
+    /// minimum zero when the source contains zero.
+    ///
+    /// For a negative integer exponent, [`Self::pow_rational`] with denominator
+    /// one encloses the defined image on a chosen grid and reports domain coverage.
+    /// Applying [`Self::reciprocal`] after a positive power requires that
+    /// intermediate power to fit and rejects any interval containing zero.
     ///
     /// Each nontrivial endpoint power reserves `input_bits * exponent` bits
     /// and at most twice the exponent's bit length in quadratic work stages
     /// before exponentiation. Zero and unit mantissas need only constant work.
     /// Exponents one and two reuse the existing copy and square paths.
+    ///
+    /// ```
+    /// use hyperinterval::{DomainCoverage, DyadicBudget, DyadicInterval, ExtendedInterval, IntervalError};
+    /// let mut budget = DyadicBudget::new(256, 1_000_000);
+    /// let x = DyadicInterval::new((-1).into(), 1.into(), 0)?;
+    /// assert_eq!(x.square(&mut budget)?.reciprocal(0, &mut budget), Err(IntervalError::ContainsZero));
+    /// let inverse_square = x.pow_rational(&(-2).into(), &1.into(), 0, &mut budget)?;
+    /// assert_eq!(inverse_square.domain, DomainCoverage::Partial);
+    /// let one = DyadicInterval::point(1.into(), 0)?;
+    /// assert_eq!(inverse_square.range.components(), &[ExtendedInterval::above(one)?]);
+    /// # Ok::<(), IntervalError>(())
+    /// ```
     pub fn checked_pow(
         &self,
         exponent: u32,

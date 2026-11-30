@@ -1,3 +1,5 @@
+//! Shared interval failures, domain coverage, lattice rounding and sign sets.
+
 use core::fmt;
 
 /// A failed interval operation. Errors never encode a successful empty set.
@@ -7,7 +9,10 @@ pub enum IntervalError {
     /// The exact scalar kernel refused an operation. Its typed cause, including
     /// resource exhaustion, is retained and available through `Error::source`.
     #[cfg(feature = "rational")]
-    Scalar(hyperreal::Problem),
+    Scalar(
+        /// Underlying scalar error preserved for callers that inspect the cause.
+        hyperreal::Problem,
+    ),
     /// A primitive floating-point input is NaN or infinite.
     #[cfg(any(feature = "float-proposal", feature = "float-enclosure"))]
     NonFiniteEndpoint,
@@ -43,7 +48,9 @@ pub enum IntervalError {
     UnsupportedBranch,
     /// The caller's precision budget was exhausted without the requested bound.
     PrecisionExhausted,
-    /// The caller's total-work budget was exhausted before completion.
+    /// The required work charge exceeds the remaining allowance. Dyadic arithmetic
+    /// computes each charge from the stage count and reserved magnitude bits. A
+    /// charge too large for the counter also fails. Earlier stages retain their charges.
     WorkExhausted,
     /// A declared intermediate-size reservation exceeds its configured limit.
     #[cfg(feature = "dyadic")]
@@ -53,6 +60,7 @@ pub enum IntervalError {
 }
 
 impl fmt::Display for IntervalError {
+    /// Describe the interval failure and include the scalar diagnostic when one is present.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             #[cfg(feature = "rational")]
@@ -86,6 +94,7 @@ impl fmt::Display for IntervalError {
 }
 
 impl core::error::Error for IntervalError {
+    /// Borrow the underlying scalar problem for a delegated failure. Local errors have no cause.
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         #[cfg(feature = "rational")]
         if let Self::Scalar(problem) = self {

@@ -1,5 +1,8 @@
+//! Set laws, fixed-point grids and checked wire ingress for the primitive carriers.
+
 use hyperinterval::{DomainCoverage, RangeEnclosure, SignSet};
 
+/// Exhaust all eight sign masks and every pairwise union against a three-bit oracle.
 #[test]
 fn sign_sets_are_all_subsets_of_three_signs() {
     let sets = [
@@ -26,6 +29,7 @@ fn sign_sets_are_all_subsets_of_three_signs() {
     assert!(!SignSet::ZeroOrPositive.is_singleton());
 }
 
+/// Keep complete and partial source-domain receipts distinguishable for identical numerical bounds.
 #[test]
 fn domain_qualification_is_not_erased_by_equal_images() {
     let complete = RangeEnclosure {
@@ -40,11 +44,13 @@ fn domain_qualification_is_not_erased_by_equal_images() {
     assert_eq!(complete.range, partial.range);
 }
 
+/// Check discrete set and representation laws with primitive integer endpoints.
 #[cfg(feature = "integer")]
 mod integer {
     use hyperinterval::{IntegerRange, IntervalError, SignSet};
     use std::collections::BTreeSet;
 
+    /// Compare set operations and endpoint interior with independent enumeration of small integer ranges.
     #[test]
     fn discrete_sets_match_independent_enumeration() {
         let mut cases = vec![(IntegerRange::<i8>::empty(), BTreeSet::new())];
@@ -110,8 +116,10 @@ mod integer {
         }
     }
 
+    /// Check the full range, reversed bounds, singleton and empty on each supported integer width.
     #[test]
     fn checked_ingress_and_extremes_for_every_width() {
+        /// Exercise the constructor boundary for each listed primitive type.
         macro_rules! check {
             ($($t:ty),*) => { $( {
                 let full = IntegerRange::<$t>::new(<$t>::MIN, <$t>::MAX).unwrap();
@@ -127,6 +135,7 @@ mod integer {
         );
     }
 
+    /// Replay canonical signed-byte ranges and reject invalid lengths, order, types and widths.
     #[cfg(feature = "serde")]
     #[test]
     fn serialization_validates_and_roundtrips() {
@@ -150,12 +159,15 @@ mod integer {
     }
 }
 
+/// Check continuous fixed-point intervals on a binary grid, including scale validation and replay.
 #[cfg(feature = "fixed")]
 mod fixed {
     use hyperinterval::{FixedInterval, IntervalError, SignSet};
 
+    /// Verify tight hulls and half-lattice membership of intersections, including touching endpoints.
     #[test]
     fn continuous_half_lattice_samples_and_composition() {
+        /// Source format for the half-step membership samples.
         type I = FixedInterval<i32, 30>;
         for lower in -3..=3 {
             for upper in lower..=3 {
@@ -168,6 +180,7 @@ mod fixed {
                         let b = I::new(c, d).unwrap();
                         let common = a.intersection(&b);
                         let hull = a.hull(&b);
+                        assert_eq!(hull.bounds(), Some((lower.min(c), upper.max(d))));
                         for half_bit in -7..=7 {
                             let in_a = 2 * lower <= half_bit && half_bit <= 2 * upper;
                             let in_b = 2 * c <= half_bit && half_bit <= 2 * d;
@@ -195,10 +208,13 @@ mod fixed {
         assert_eq!(I::empty().unwrap().signs(), SignSet::Empty);
     }
 
+    /// Reject invalid scales before reversed endpoints and admit both signed extrema at the maximum valid scale.
     #[test]
     fn every_constructor_checks_scale_and_order() {
+        /// One more fractional bit than the signed width admits.
         type Invalid = FixedInterval<i32, 32>;
         assert_eq!(Invalid::new(0, 1), Err(IntervalError::InvalidScale));
+        assert_eq!(Invalid::new(1, 0), Err(IntervalError::InvalidScale));
         assert_eq!(Invalid::point(0), Err(IntervalError::InvalidScale));
         assert_eq!(Invalid::empty(), Err(IntervalError::InvalidScale));
         assert_eq!(
@@ -218,8 +234,10 @@ mod fixed {
         );
     }
 
+    /// Check the inline carrier sizes at the target alignment and value semantics of a copied interval.
     #[test]
     fn storage_is_copy_without_hidden_allocation() {
+        /// Require the carrier to satisfy Copy at compile time.
         fn is_copy<T: Copy>() {}
         is_copy::<FixedInterval<i32, 30>>();
         is_copy::<FixedInterval<i64, 32>>();
@@ -236,9 +254,11 @@ mod fixed {
         assert_eq!(changed.bounds(), Some((0, 0)));
     }
 
+    /// Recheck received bounds and reject an invalid receiving scale for empty and singleton payloads.
     #[cfg(feature = "serde")]
     #[test]
     fn serde_cannot_forge_scale_or_bounds() {
+        /// Valid scale supplied by the receiver of each payload.
         type I = FixedInterval<i32, 30>;
         for input in ["null", "[-2,3]", "[0,0]"] {
             let value: I = serde_json::from_str(input).unwrap();
@@ -250,5 +270,53 @@ mod fixed {
         for input in ["null", "[0,0]"] {
             assert!(serde_json::from_str::<FixedInterval<i32, 32>>(input).is_err());
         }
+    }
+
+    /// A JSON numerator pair has the scale of the receiving type. Reinterpreting
+    /// that pair differs from an exact change of grid after decoding at the source scale.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn fixed_replay_and_rescaling_use_distinct_grids() {
+        /// Source format with one bit after the binary point.
+        type Halves = FixedInterval<i32, 1>;
+        /// Destination with four times as many grid steps per unit.
+        type Eighths = FixedInterval<i32, 3>;
+        let source = Halves::new(-3, 5).unwrap();
+        let wire = serde_json::to_string(&source).unwrap();
+        assert_eq!(wire, "[-3,5]");
+        let restored = serde_json::from_str::<Halves>(&wire).unwrap();
+        assert_eq!(restored, source);
+        let preserved = restored.rescale::<3>().unwrap();
+        assert_eq!(preserved.bounds(), Some((-12, 20)));
+        let reinterpreted = serde_json::from_str::<Eighths>(&wire).unwrap();
+        assert_eq!(reinterpreted.bounds(), Some((-3, 5)));
+        assert!(reinterpreted.interior_subset_of(&preserved));
+    }
+
+    /// The point one needs a positive integer bit. Check the last two scales
+    /// of each width, including the empty-set and zero-singleton cases.
+    #[test]
+    fn zeroth_power_requires_a_representable_unit_only_for_nonempty_input() {
+        /// Exercise adjacent scales on either side of unit representability.
+        macro_rules! check {
+            ($endpoint:ty, $fractional:literal, $maximal:literal) => {{
+                /// Finest grid at this width that contains positive one.
+                type WithUnit = FixedInterval<$endpoint, $fractional>;
+                /// Next finer grid ending one lattice step below positive one.
+                type WithoutUnit = FixedInterval<$endpoint, $maximal>;
+                assert_eq!(
+                    WithUnit::point(0).unwrap().checked_pow(0).unwrap().bounds(),
+                    Some((1 << $fractional, 1 << $fractional))
+                );
+                assert_eq!(
+                    WithoutUnit::point(0).unwrap().checked_pow(0),
+                    Err(IntervalError::Overflow)
+                );
+                let empty = WithoutUnit::empty().unwrap();
+                assert_eq!(empty.checked_pow(0), Ok(empty));
+            }};
+        }
+        check!(i32, 30, 31);
+        check!(i64, 62, 63);
     }
 }

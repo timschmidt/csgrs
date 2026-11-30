@@ -153,6 +153,11 @@ boundary combinations, 100,000 deterministic random rows plus ratios and 81
 extreme ratios passed with no mismatch. This does not establish timing, HIL,
 firmware migration or all-phase completion.
 
+For fixed-point exponent zero, the mathematical image of a nonempty source
+is the singleton one. With 31 fractional bits on i32 or 63 on i64 its positive
+numerator exceeds storage, so `checked_pow(0)` returns `Overflow`. Empty
+remains empty at either scale.
+
 Final local evidence: 20 conformance/arithmetic tests and three compile-fail
 checks; stable and 1.88 feature matrices; WASM/ARM no_std builds; strict lint,
 rustdoc and actual example execution passed. Q31.32 extreme cross-product
@@ -302,7 +307,7 @@ independent size failure is sufficient to reject retention.
 
 Restored the original production routines and Hyperinterval API. The nonempty
 variants and experimental shared Horner API are not shipped. Hyperinterval is
-only a Hypersolve dev-dependency for the retained candidate tests. Kept the
+only a Hypersolve dev-dependency at the retained revision `d70c037b8`. Kept the
 shared generated corpus, frozen baseline, exact/dispatch candidate comparisons,
 and an optional public allocation/native-report probe reusing the existing
 allocator. Four inventory rows now have body/caller review and an evidence-
@@ -319,8 +324,9 @@ performance gate is claimed passed for the rejected implementation.
 After restoration, the same-path production client again has exactly 2,069,474
 function bytes and 3,960,744 executable bytes, with identical report/allocation
 output. Executable SHA-256 differs, so byte-identical binaries are not claimed.
-The normal Hypersolve dependency tree contains no Hyperinterval edge; its new
-edge is test-only. Retained candidate tests pass with and without features and
+At that revision the new dependency edge was test-only. Hypersolve subsequently
+added an optional production dependency for the `interval-program` feature.
+Retained candidate tests passed with and without features and
 on Rust 1.95. Strict all-target Clippy, the existing fuzz-target build, default
 allocation probe, workspace formatting and whole-repository Zizmor pass. The
 production functions were also compared byte-for-byte with the starting source;
@@ -338,8 +344,8 @@ is commit `d70c037b8`. The archive includes rejected patches and adverse samples
 ## Implementation and open gates
 
 - [API/feature proposal](docs/research/interval-api-design.md) preceded the
-  skeleton. `interval-inventory.tsv` contains 1498 lexical candidate rows,
-  with provisional disposition owners; these are not 1498 audited bodies.
+  skeleton. The inventory at `d70c037b8` contained 1,498 lexical candidate
+  rows with provisional disposition owners. The inventory grew in later phases.
 - Hyperinterval phase 1 implements sealed primitive carriers, checked ingress,
   explicit emptiness, named relations, sign sets, domain/error types and serde.
   No existing scalar arithmetic, cache or predicate sequence was modified.
@@ -454,9 +460,11 @@ unavailable and the 100% coverage gate stays open.
 
 No performance speedup is claimed. This adds only nonnegative powers;
 negative-power composition requires the intermediate positive power to fit its
-representation/resource contract. A direct negative-power enclosure and the
-rational-power API are still missing. This does not complete phase 3 or any
-consumer migration.
+representation/resource contract. At this checkpoint the direct negative-power
+enclosure was still missing. The later rational exponent increment added
+`DyadicInterval::pow_rational`. With denominator one it accepts negative
+integer exponents and can return unbounded components and partial domain
+coverage. This increment alone did not complete phase 3 or any consumer migration.
 
 Raw power evidence: `docs/evidence/2026-11-12-interval-dyadic-powers`, evidence commit
 `66472def3c8be87872c46633cdd64d777c81536a`; 167 files, 45423439 bytes,

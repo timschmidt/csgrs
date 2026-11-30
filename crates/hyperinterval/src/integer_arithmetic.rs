@@ -1,6 +1,9 @@
+//! Checked arithmetic and tight integer hulls across the primitive endpoint widths.
+
 use crate::bounds::Bounds;
 use crate::{IntegerRange, IntervalError, MidpointRounding};
 
+/// Generate checked images and lattice measurements using the width of each endpoint type.
 macro_rules! arithmetic {
     ($($endpoint:ty),*) => { $(
         impl IntegerRange<$endpoint> {

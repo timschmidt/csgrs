@@ -1,8 +1,13 @@
+//! Discrete primitive integer ranges and checked conversions between endpoint widths.
+
 use crate::IntervalError;
 use crate::bounds::{Bounds, set_relations};
 
+/// Restricts exact integer endpoints to the built-in signed and unsigned widths.
 mod sealed {
+    /// Marker for the primitive types supported by integer range operations.
     pub trait Sealed {}
+    /// Admit the listed primitive endpoint types.
     macro_rules! seal {
         ($($t:ty),*) => { $(impl Sealed for $t {})* };
     }
@@ -17,8 +22,14 @@ pub trait IntegerEndpoint: sealed::Sealed + Copy + Ord {
     const ZERO: Self;
 }
 
+/// Supply each admitted integer type with its exact additive identity.
 macro_rules! endpoints {
-    ($($t:ty),*) => { $(impl IntegerEndpoint for $t { const ZERO: Self = 0; })* };
+    ($($t:ty),*) => { $(
+        impl IntegerEndpoint for $t {
+            /// The integer zero used in set sign classification.
+            const ZERO: Self = 0;
+        }
+    )* };
 }
 endpoints!(
     i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize
@@ -53,10 +64,12 @@ endpoints!(
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IntegerRange<I: IntegerEndpoint> {
+    /// Inclusive endpoints, absent for the empty discrete set.
     bounds: Option<Bounds<I>>,
 }
 
 impl<I: IntegerEndpoint> IntegerRange<I> {
+    /// Wrap a nonempty endpoint pair whose order is already established.
     pub(crate) fn from_bounds(bounds: Bounds<I>) -> Self {
         Self {
             bounds: Some(bounds),
@@ -103,6 +116,7 @@ impl<I: IntegerEndpoint> IntegerRange<I> {
 
 #[cfg(feature = "serde")]
 impl<I: IntegerEndpoint + serde::Serialize> serde::Serialize for IntegerRange<I> {
+    /// Serialize the optional inclusive integer endpoints.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.bounds().serialize(serializer)
     }
@@ -112,6 +126,7 @@ impl<I: IntegerEndpoint + serde::Serialize> serde::Serialize for IntegerRange<I>
 impl<'de, I: IntegerEndpoint + serde::Deserialize<'de>> serde::Deserialize<'de>
     for IntegerRange<I>
 {
+    /// Recheck the order of every nonempty decoded range.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         match Option::<(I, I)>::deserialize(deserializer)? {
             None => Ok(Self::empty()),

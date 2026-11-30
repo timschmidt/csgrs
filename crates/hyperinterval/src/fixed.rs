@@ -1,7 +1,11 @@
+//! Binary fixed-point intervals, unsigned widths and exact conversions to host carriers.
+
 use crate::IntervalError;
 use crate::bounds::{Bounds, set_relations};
 
+/// Limits fixed-point storage to the signed widths with qualified widened arithmetic.
 mod sealed {
+    /// Implemented for i32 and i64, whose endpoint products fit in i128.
     pub trait Sealed {}
     impl Sealed for i32 {}
     impl Sealed for i64 {}
@@ -16,11 +20,15 @@ pub trait FixedEndpoint: sealed::Sealed + Copy + Ord {
 }
 
 impl FixedEndpoint for i32 {
+    /// The i32 format admits 0 through 31 fractional bits.
     const BITS: u32 = 32;
+    /// Numerator of the origin on every valid binary grid.
     const ZERO: Self = 0;
 }
 impl FixedEndpoint for i64 {
+    /// The i64 format admits 0 through 63 fractional bits.
     const BITS: u32 = 64;
+    /// Numerator of the origin on every valid binary grid.
     const ZERO: Self = 0;
 }
 
@@ -30,7 +38,11 @@ impl FixedEndpoint for i64 {
 /// All constructors, including `empty`, require `FRAC < I::BITS`. The i32
 /// family includes Q2.30; i64 includes Q31.32. Storage and set relations are
 /// allocation-free `no_std`. Empty is a separate state, never reversed bounds.
-/// Serde uses null or a numerator pair and validates scale and order on import.
+/// Serde stores an optional numerator pair. In JSON, empty is `null`. The
+/// receiving type supplies the binary scale and validates it even for empty.
+/// Reading the same numerators at another valid scale reinterprets their values.
+/// To preserve the represented interval on a finer grid, deserialize at the
+/// original scale and then call `rescale`, which also checks endpoint overflow.
 /// Hyperlimit, not this carrier, owns any final scalar predicate decision.
 ///
 /// Only qualified endpoint widths can instantiate the carrier:
@@ -41,12 +53,12 @@ impl FixedEndpoint for i64 {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FixedInterval<I: FixedEndpoint, const FRAC: u32> {
+    /// Ordered lattice numerators, or no pair for the empty set.
     bounds: Option<Bounds<I>>,
 }
 
 impl<I: FixedEndpoint, const FRAC: u32> FixedInterval<I, FRAC> {
-    // Arithmetic callers establish endpoint order before reaching this path.
-    // Scale validation remains mandatory; public ingress always uses new().
+    /// Store numerators whose order the caller has proved. Validate the scale as at public ingress.
     pub(crate) fn from_ordered(lower: I, upper: I) -> Result<Self, IntervalError> {
         Self::validate_scale()?;
         Ok(Self {
@@ -54,6 +66,7 @@ impl<I: FixedEndpoint, const FRAC: u32> FixedInterval<I, FRAC> {
         })
     }
 
+    /// Require the fractional-bit count to leave room for the sign bit.
     fn validate_scale() -> Result<(), IntervalError> {
         if FRAC < I::BITS {
             Ok(())
@@ -111,6 +124,7 @@ impl<I: FixedEndpoint, const FRAC: u32> FixedInterval<I, FRAC> {
 impl<I: FixedEndpoint + serde::Serialize, const FRAC: u32> serde::Serialize
     for FixedInterval<I, FRAC>
 {
+    /// Write the optional numerator pair in lower-to-upper order.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.bounds().serialize(serializer)
     }
@@ -120,6 +134,7 @@ impl<I: FixedEndpoint + serde::Serialize, const FRAC: u32> serde::Serialize
 impl<'de, I: FixedEndpoint + serde::Deserialize<'de>, const FRAC: u32> serde::Deserialize<'de>
     for FixedInterval<I, FRAC>
 {
+    /// Validate the receiving scale and reconstruct an empty or ordered interval.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         match Option::<(I, I)>::deserialize(deserializer)? {
             None => Self::empty(),
@@ -136,6 +151,7 @@ impl<'de, I: FixedEndpoint + serde::Deserialize<'de>, const FRAC: u32> serde::De
 /// Serialization stores the numerator; the receiving type supplies the scale.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct FixedWidth<const FRAC: u32> {
+    /// Distance between endpoints in units of the type’s binary grid.
     numerator: u64,
 }
 impl<const FRAC: u32> FixedWidth<FRAC> {
@@ -163,12 +179,14 @@ impl<const FRAC: u32> FixedWidth<FRAC> {
 }
 #[cfg(feature = "serde")]
 impl<const F: u32> serde::Serialize for FixedWidth<F> {
+    /// Encode the unsigned distance in lattice units.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.numerator.serialize(serializer)
     }
 }
 #[cfg(feature = "serde")]
 impl<'de, const F: u32> serde::Deserialize<'de> for FixedWidth<F> {
+    /// Validate the receiving scale before exposing the decoded distance.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Self::new(u64::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
@@ -179,7 +197,8 @@ impl<I: FixedEndpoint + Into<i64>, const FRAC: u32> FixedInterval<I, FRAC> {
     /// Converts both exact lattice endpoints directly to a normalized dyadic interval.
     ///
     /// Before materializing the mantissas, reserves two linear stages at their
-    /// maximum magnitude bit length. Empty requires no work.
+    /// maximum magnitude bit length, charging at least one unit per stage.
+    /// A size or work denial leaves the budget untouched. Empty requires no work.
     #[cfg(feature = "dyadic")]
     pub fn to_dyadic(
         &self,

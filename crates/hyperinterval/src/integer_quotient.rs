@@ -1,8 +1,9 @@
+//! Tight neighboring integers for a signed i128 ratio, shared with fixed-point rounding.
+
 use crate::IntervalError;
 
-// Every caller establishes a positive denominator. Division cannot meet
-// i128::MIN / -1. A nonzero remainder implies the quotient is below i128::MAX,
-// so the ceiling increment cannot overflow, even for full-width numerators.
+/// Return the floor and ceiling for a strictly positive denominator. At a signed
+/// limit an integral quotient needs no correction, so both endpoints fit in i128.
 #[inline]
 pub(crate) fn positive_quotient_bounds(numerator: i128, denominator: i128) -> (i128, i128) {
     let quotient = numerator / denominator;

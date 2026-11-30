@@ -34312,6 +34312,61 @@ warning-denied Hypercurve Clippy for the library and tests, private HTML and
 test-configured JSON builds, and all ten audit-scope tests passed. These were
 focused checks under the owner's session waiver.
 
+## Integer and fixed-point interval carriers (30 November 2026)
+
+Reviewed the following Hyperinterval files on `675af609a` and its working
+changes. The primitive contracts concern exact set membership, endpoint
+representability, typed failure and checked replay (P1, P3, P5, P6, P26).
+
+| File | Scope of review |
+| --- | --- |
+| `crates/hyperinterval/src/bounds.rs` | Endpoint order prerequisites, borrowed and owned pairs, inclusive set operations, all methods emitted by the set-relations macro and rounding half-unit midpoint ties. |
+| `crates/hyperinterval/src/integer.rs` | Sealing, all 12 endpoint types, empty and singleton construction, checked width/signedness conversion and optional Serde endpoints. |
+| `crates/hyperinterval/src/integer_arithmetic.rs` | Generated arithmetic for each width, including overflow, gaps in product and affine images, fused cancellation and empty powers. |
+| `crates/hyperinterval/src/fixed.rs` | Valid binary scales, exact numerator pairs, unsigned widths, checked Serde ingress and exact conversion to rational or dyadic intervals. |
+| `crates/hyperinterval/src/fixed_arithmetic.rs` | Widened ratios, outward rounding, continuous hulls and integer-point extraction, midpoint and radius, powers, division, root domain coverage and affine narrowing. |
+| `crates/hyperinterval/src/integer_quotient.rs` | Allocation-free i128 floor and ceiling for both denominator signs, zero and the single quotient overflow. |
+| `crates/hyperinterval/src/state.rs` | Feature-specific failures and error sources, work reservations, domain receipts, midpoint choices and all eight sign subsets. |
+| `crates/hyperinterval/tests/conformance.rs` | Discrete enumeration, continuous hull extrema and half-step intersection, ingress, scale reinterpretation versus rescaling, and zero powers at the last two scales of each width. |
+| `crates/hyperinterval/tests/fixed_host_conversion.rs` | Numerator recovery at every valid scale, empty conversion, size/work precedence and fresh-budget retry, including the two-unit minimum charge for zero. |
+| `crates/hyperinterval/tests/integer_quotient.rs` | Signed-byte enumeration, primitive extremes, adjacent-integer GMP checks and the native clock dispatch witness. |
+
+A fixed-point JSON interval carries just its two numerators or null. The new
+replay test decodes `[-3,5]` in halves and checks that conversion to eighths
+yields `[-12,20]`. Directly decoding the original pair in eighths gives a
+strictly smaller interval. On the finest signed grid the unit exceeds storage.
+Tests at both endpoint widths distinguish this zero-power overflow from empty
+and from the representable unit on the next coarser grid.
+
+Reviewed the power entry in `crates/hyperinterval/src/dyadic.rs` against
+the rational-exponent implementation. On [−1,1] the strict reciprocal of the
+square encounters zero. An executable Rustdoc example checks that the direct
+inverse-square image has exactly the ray [1,+∞) and partial source coverage.
+
+Read `INTERVAL_REFACTOR_PROGRESS.md` from its opening through the dyadic
+nonnegative integer powers record. Verified the file counts, byte counts and
+digests of six cited records against the tracked archive index. Historical
+measurements and external archive contents were outside this check.
+At `d70c037b8` the inventory had 1,498 data rows and Hyperinterval was a
+Hypersolve development dependency. Today the inventory has 7,810 data rows
+and the locked normal dependency graph includes Hyperinterval when
+`interval-program` is enabled. The four retained Horner tests passed.
+
+Warning-denied private all-feature Rustdoc JSON counted 398 named items across
+the seven whole library files above, with attached prose on all 362 authored
+and macro-generated items and 36 derived members without individual prose.
+Checked the rendered bounds, fixed and integer carriers, interval errors and
+dyadic power example. The fixed-only and integer-only private HTML builds and
+Rust 1.88 checks passed. Primitive integer/fixed also checked for Cortex-M4
+and had no normal dependency edge. Native all-feature checks passed 97
+Hyperinterval tests across 16 binaries, including fresh-process replay, 16
+doctests and 25 downstream Cartesian, width and midpoint tests. The rational
+and dyadic host-conversion feature subsets passed separately. The same 11
+primitive conformance tests ran on WASI Preview 1 through a temporary Cargo
+client with the repository test source and Serde enabled. Workspace formatting
+and warning-denied Hyperinterval library/test Clippy passed under the owner's
+focused-check waiver. The integration register remains at 112 of 115 whole files.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

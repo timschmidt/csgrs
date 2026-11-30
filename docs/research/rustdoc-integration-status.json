@@ -36,7 +36,8 @@
       "path": "INTERVAL_REFACTOR_PROGRESS.md",
       "overlaps_rustdoc_branch": false,
       "review_status": "full-current-file-review-pending",
-      "merged_sha256": "9260660fc3b4a5d63f86679622ac13f08ffe6b2a2edc55177949b8eae71d0a63"
+      "merged_sha256": "9260660fc3b4a5d63f86679622ac13f08ffe6b2a2edc55177949b8eae71d0a63",
+      "generated_scope": "Read the opening through the dyadic nonnegative integer powers record. Checked foundation, fixed, host, Horner, dyadic measures and dyadic powers archive metadata against the tracked index. Verified the historical inventory count and Hypersolve feature-dependent production edge. Exercised current primitive carrier, Horner and power witnesses. Historical platform, timing and coverage figures were not remeasured. Primitive proposal layer onward remains pending."
     },
     {
       "path": "crates/hyperbrep-io/Cargo.toml",

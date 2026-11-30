@@ -1,7 +1,10 @@
+//! Exact fixed-point conversion to rational or normalized dyadic endpoints across all supported scales.
+
 #![cfg(all(feature = "fixed", any(feature = "dyadic", feature = "rational")))]
 
 use hyperinterval::{FixedEndpoint, FixedInterval};
 
+/// Recover each original numerator after conversion and compare signs and enabled width projections.
 fn check<I: FixedEndpoint + Into<i64>, const F: u32>(endpoints: &[I]) {
     for (index, &a) in endpoints.iter().enumerate() {
         for &b in &endpoints[index..] {
@@ -50,8 +53,10 @@ fn check<I: FixedEndpoint + Into<i64>, const F: u32>(endpoints: &[I]) {
     }
 }
 
+/// Run boundary values for both signed storage widths at every valid fractional-bit count.
 #[test]
 fn fixed_host_images_preserve_full_width_endpoints_at_every_scale() {
+    /// Instantiate the same endpoint corpus at the listed compile-time scales.
     macro_rules! scales {
         ($ty:ty; $($scale:literal),+) => {{
             let endpoints: &[$ty] = &[<$ty>::MIN, <$ty>::MIN + 1, -4, -1, 0, 1, 4, <$ty>::MAX - 1, <$ty>::MAX];
@@ -70,6 +75,7 @@ fn fixed_host_images_preserve_full_width_endpoints_at_every_scale() {
     );
 }
 
+/// Convert empty to each enabled host carrier, with zero budget for dyadics.
 #[test]
 fn empty_fixed_image_is_empty() {
     let empty = FixedInterval::<i64, 63>::empty().unwrap();
@@ -84,12 +90,14 @@ fn empty_fixed_image_is_empty() {
     );
 }
 
+/// Deny size and work independently, verify the budget balance, then retry at the exact charge.
 #[cfg(feature = "dyadic")]
 #[test]
 fn budget_precedes_endpoint_materialization_and_allows_retry() {
     use hyperinterval::{DyadicBudget, IntervalError};
     let source = FixedInterval::<i64, 63>::new(i64::MIN, 3).unwrap();
     for (bits, work, error) in [
+        (63, 0, IntervalError::SizeExhausted),
         (63, 128, IntervalError::SizeExhausted),
         (64, 127, IntervalError::WorkExhausted),
     ] {
@@ -104,6 +112,12 @@ fn budget_precedes_endpoint_materialization_and_allows_retry() {
     );
     assert_eq!(budget.remaining_work(), 0);
     let zero = FixedInterval::<i32, 30>::point(0).unwrap();
+    let mut one_unit = DyadicBudget::new(0, 1);
+    assert_eq!(
+        zero.to_dyadic(&mut one_unit),
+        Err(IntervalError::WorkExhausted)
+    );
+    assert_eq!(one_unit.remaining_work(), 1);
     assert!(
         zero.to_dyadic(&mut DyadicBudget::new(0, 2))
             .unwrap()
