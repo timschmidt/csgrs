@@ -8,6 +8,7 @@ use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
 use std::cmp::Ordering;
 
+/// Build an exact bivariate coefficient grid from ascending integer rows.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -16,12 +17,14 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     )
 }
 
+/// Validate the source equation and turn its ordered graph arcs into consumable curves.
 fn set(equation: BivariatePolynomial, domain: BivariateCurveDomain) -> PolynomialCurveSet2 {
     let topology = decompose_bivariate_curve(&equation, &domain, Default::default()).unwrap();
     assert_eq!(topology.equation(), &equation);
     PolynomialCurveSet2::from_topology(topology, Default::default()).unwrap()
 }
 
+/// The closed square used by the boundary-line fixtures.
 fn square() -> BivariateCurveDomain {
     BivariateCurveDomain {
         first: [(-2).into(), 2.into()],
@@ -29,12 +32,14 @@ fn square() -> BivariateCurveDomain {
     }
 }
 
+/// Build an oriented line segment from two distinct exact endpoints.
 fn line(x0: Real, y0: Real, x1: Real, y1: Real) -> Curve2 {
     LineSeg2::try_new(Point2::new(x0, y0), Point2::new(x1, y1))
         .unwrap()
         .into()
 }
 
+/// Require a unique source preimage and evaluate it back to the same point.
 fn located(curve: &Curve2, point: &CurvePoint2, expected: &CurveParameter2) {
     let CurvePointLocations2::Locations(locations) = curve.point_locations(point).unwrap() else {
         panic!("a graph has a unique preimage");
@@ -53,6 +58,7 @@ fn located(curve: &Curve2, point: &CurvePoint2, expected: &CurveParameter2) {
     );
 }
 
+/// Isolate the unique unit-interval root of the quintic used as a trim endpoint.
 fn alpha() -> CurveParameter2 {
     let roots = BezierParameterPolynomial::try_new_power_basis(
         [-5, 5, 1, 0, 0, 1].into_iter().map(Real::from).collect(),
@@ -64,6 +70,7 @@ fn alpha() -> CurveParameter2 {
     roots[0].clone().into()
 }
 
+/// Cut, reverse and differentiate a boundary graph trimmed at a selected quintic root.
 #[test]
 fn boundary_line_consumes_selected_trims_and_contacts() {
     let set = set(polynomial(&[&[2, 1]]), square());
@@ -115,6 +122,7 @@ fn boundary_line_consumes_selected_trims_and_contacts() {
     }
 }
 
+/// Distinguish the two horizontal graphs and reuse all pieces of a line overlap.
 #[test]
 fn both_boundary_lines_distinguish_points_and_overlaps() {
     let set = set(polynomial(&[&[-4, 0, 1]]), square());
@@ -156,6 +164,7 @@ fn both_boundary_lines_distinguish_points_and_overlaps() {
     }
 }
 
+/// Locate the singular endpoint on all four incident arcs through reversal and checked point replay.
 #[test]
 fn boundary_contact_retains_all_incident_branch_endpoints() {
     // y(y-x^2)=0: four incident arcs meet without losing the boundary line.
@@ -200,6 +209,7 @@ fn boundary_contact_retains_all_incident_branch_endpoints() {
     }
 }
 
+/// Check source abscissa, incidence and line contact after a reversed graph becomes vertical.
 #[test]
 fn boundary_graph_similarity_preserves_parameter_and_incidence() {
     let set = set(polynomial(&[&[2, 1]]), square());
@@ -246,6 +256,7 @@ fn boundary_graph_similarity_preserves_parameter_and_incidence() {
     located(&curve, result.contacts()[0].point(), &Real::zero().into());
 }
 
+/// Check original map guards, oriented intersections, overlap pieces and the nonlinear continuous-section blocker.
 #[test]
 fn boundary_rational_similarity_views_retain_original_guards_and_contacts() {
     // Every map is an exact similarity, while its original quotient remains
@@ -480,9 +491,13 @@ fn boundary_rational_similarity_views_retain_original_guards_and_contacts() {
     );
 }
 
+/// Rebuild both horizontal graphs from source in a child process, then intersect and trim them.
 #[test]
 fn boundary_graph_replays_source_in_fresh_process() {
+    /// Environment key for the path containing the parent's exact equation and domain.
     const REPLAY: &str = "HYPERCURVE_BOUNDARY_SOURCE_REPLAY";
+    /// Printed after the child intersects and trims both reconstructed curves.
+    const REPLAYED: &str = "replayed, intersected and trimmed both horizontal boundary curves";
     if let Some(path) = std::env::var_os(REPLAY) {
         // Diagnostic source replay, not a public native-curve archive format.
         // There are no cached root selectors or trusted connectivity flags.
@@ -519,6 +534,7 @@ fn boundary_graph_replays_source_in_fresh_process() {
                 .unwrap();
             assert!(trim.point_at(trim.parameter_domain().start()).is_ok());
         }
+        println!("{REPLAYED}");
         return;
     }
     let source = set(polynomial(&[&[-4, 0, 1]]), square());
@@ -560,10 +576,10 @@ fn boundary_graph_replays_source_in_fresh_process() {
         .output()
         .unwrap();
     std::fs::remove_file(&path).unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
     assert!(
-        child.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&child.stdout),
+        child.status.success() && stdout.lines().any(|line| line.ends_with(REPLAYED)),
+        "missing successful boundary curve replay\n{stdout}\n{}",
         String::from_utf8_lossy(&child.stderr)
     );
 }

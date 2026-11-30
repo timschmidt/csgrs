@@ -1,3 +1,4 @@
+//! Exact graph fixtures and independent root counts for rational-coefficient plane curves.
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
 use hypersolve::bivariate_topology::*;
@@ -7,13 +8,16 @@ use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 use serde_json::{Value, json};
 
+/// Require exact decisions in independent root and incidence checks.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
 use hypersolve::bivariate_arithmetic::{bivariate_multiply, bivariate_swap_parameters};
 
+/// Construct an exact fixture ratio with a nonzero integer denominator.
 fn q(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Convert ascending integer power rows into a bivariate source.
 fn polynomial(rows: &[&[i64]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -22,6 +26,7 @@ fn polynomial(rows: &[&[i64]]) -> BivariatePolynomial {
     )
 }
 
+/// Construct the closed rational rectangle for a fixture.
 fn domain(x0: i64, x1: i64, y0: i64, y1: i64) -> BivariateCurveDomain {
     BivariateCurveDomain {
         first: [x0.into(), x1.into()],
@@ -29,6 +34,7 @@ fn domain(x0: i64, x1: i64, y0: i64, y1: i64) -> BivariateCurveDomain {
     }
 }
 
+/// Decompose the source using default limits and check the materialized graph.
 fn build(equation: &BivariatePolynomial, domain: &BivariateCurveDomain) -> BivariateCurveTopology {
     let topology =
         decompose_bivariate_curve(equation, domain, BivariateTopologyConfig::default()).unwrap();
@@ -36,19 +42,24 @@ fn build(equation: &BivariatePolynomial, domain: &BivariateCurveDomain) -> Bivar
     topology
 }
 
+/// Encode a value with an exact rational normal form for the diagnostic record.
 fn rational(value: &Real) -> String {
     value.exact_rational_normal_form().unwrap().to_string()
 }
 
+/// Preserve power order when encoding rational coefficients or rectangle endpoints.
 fn coefficients(values: &[Real]) -> Vec<String> {
     values.iter().map(rational).collect()
 }
 
+/// Record a root's bounds, optional exact witness and distinct-root count.
 fn interval(root: &hypersolve::IsolatedRootInterval) -> Value {
     json!({"lower":rational(&root.lower),"upper":rational(&root.upper),
         "exact":root.exact_root.as_ref().map(rational),"count":root.distinct_root_count})
 }
 
+/// Recheck projection events, fiber counts and whole-strip separation. Emit diagnostic
+/// JSON when an artifact directory is configured and materialize the bytes in every run.
 fn audit_and_materialize(topology: &BivariateCurveTopology) {
     use hypersolve::bivariate_arithmetic::{
         bivariate_specialize_first, bivariate_specialize_second,
@@ -159,6 +170,7 @@ fn audit_and_materialize(topology: &BivariateCurveTopology) {
     });
     let bytes = serde_json::to_vec(&record).unwrap();
     if let Some(directory) = std::env::var_os("HYPERSOLVE_BIVARIATE_TOPOLOGY_ARTIFACT_DIR") {
+        /// Per-process counter that distinguishes records written by concurrent fixtures.
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let index = NEXT.fetch_add(1, AtomicOrdering::Relaxed);
         std::fs::write(
@@ -170,6 +182,7 @@ fn audit_and_materialize(topology: &BivariateCurveTopology) {
     std::hint::black_box(bytes);
 }
 
+/// Count the left and right half-branches incident to each ordered event root.
 fn incidence(topology: &BivariateCurveTopology) -> Vec<Vec<(usize, usize)>> {
     let mut result: Vec<Vec<_>> = topology
         .events()
@@ -186,6 +199,7 @@ fn incidence(topology: &BivariateCurveTopology) -> Vec<Vec<(usize, usize)>> {
     result
 }
 
+/// Recover a loop with no boundary seed and distinguish empty fibers from empty geometry.
 pub fn complete_interior_loop_and_empty_fibers() {
     // x^2+y^2=1 has no boundary contact in [-2,2]^2. Two critical
     // points and two ordered branches close a loop without a boundary seed.
@@ -225,6 +239,7 @@ pub fn complete_interior_loop_and_empty_fibers() {
     assert!(build(&polynomial(&[&[2]]), &rectangle).is_empty());
 }
 
+/// Check disconnected ovals with algebraic ordinates and a quartic with four algebraic projection extrema.
 pub fn algebraic_fiber_events_and_quartic_projection_loops() {
     // x^2+(y^2-2)^2=1: two disjoint ovals whose covertical event
     // points have nonrational y coordinates +/-sqrt(2).
@@ -273,6 +288,7 @@ pub fn algebraic_fiber_events_and_quartic_projection_loops() {
     );
 }
 
+/// Require both loops and the four incident half-branches at the figure-eight node.
 pub fn irreducible_nodal_quartic_keeps_both_loops() {
     // (x^2+y^2)^2-2(x^2-y^2)=0 is a figure-eight with one node
     // and two loops. Keeping only boundary contacts would lose the whole set.
@@ -293,6 +309,7 @@ pub fn irreducible_nodal_quartic_keeps_both_loops() {
     assert_eq!(build(topology.equation(), topology.domain()), topology);
 }
 
+/// Distinguish critical points on two circles sharing both projection extrema.
 pub fn covertical_critical_points_and_disconnected_loops() {
     // Two unit circles centered at (0,+/-2). Both left extrema and
     // both right extrema share a projection value: no genericity assumption.
@@ -314,6 +331,7 @@ pub fn covertical_critical_points_and_disconnected_loops() {
     assert_eq!(build(&source, &domain(-2, 2, -4, 4)), topology);
 }
 
+/// Check side-by-side branch counts at a node, cusp and isolated real point.
 pub fn singular_nodes_cusps_and_isolated_contacts_keep_incidence() {
     let rectangle = domain(-1, 1, -2, 2);
     let node = build(&polynomial(&[&[0, 0, 1], &[], &[-1]]), &rectangle);
@@ -331,6 +349,7 @@ pub fn singular_nodes_cusps_and_isolated_contacts_keep_incidence() {
     assert!(!isolated.is_empty());
 }
 
+/// Count clipped branches at crossed corners and one-sided tangent contacts.
 pub fn trim_boundary_crossings_tangencies_and_corners() {
     // y=x crosses two corners; boundary roots are owned exactly once.
     let line = build(&polynomial(&[&[0, 1], &[-1]]), &domain(-1, 1, -1, 1));
@@ -356,6 +375,7 @@ pub fn trim_boundary_crossings_tangencies_and_corners() {
     );
 }
 
+/// Retain disconnected hyperbola branches and selected irrational projection extrema.
 pub fn degree_drop_and_algebraic_projection_events() {
     // xy=1 has a degree drop at x=0 and two clipped, disconnected branches.
     let hyperbola = build(&polynomial(&[&[-1], &[0, 1]]), &domain(-2, 2, -2, 2));
@@ -399,6 +419,7 @@ pub fn degree_drop_and_algebraic_projection_events() {
     assert_eq!(build(&circle, &domain(-2, 2, -2, 2)), topology);
 }
 
+/// Preserve the interior loop of the patch pullback under chart changes and a smaller radius.
 pub fn original_brep_patch_pullback_and_chart_changes() {
     // Exact pullback of the unchanged BRep interior-loop repro.
     let source = BivariatePolynomial::new(vec![
@@ -429,6 +450,7 @@ pub fn original_brep_patch_pullback_and_chart_changes() {
     assert_eq!(incidence(&topology), incidence(&original));
 }
 
+/// Distinguish full-dimensional, vertical, repeated and horizontal loci from invalid inputs and exhausted work.
 pub fn explicit_dimension_degeneracy_budget_and_recovery() {
     let rectangle = domain(-2, 2, -2, 2);
     let config = BivariateTopologyConfig::default();
@@ -513,6 +535,7 @@ pub fn explicit_dimension_degeneracy_budget_and_recovery() {
     assert_eq!(build(&circle, &rectangle), build(&circle, &rectangle));
 }
 
+/// Check counts and rational witnesses on circle slices, invalid slices, resource limits and retry.
 pub fn source_bound_slices_limits_and_recovery() {
     let source = polynomial(&[&[-1, 0, 1], &[], &[1]]);
     let rectangle = domain(-2, 2, -2, 2);

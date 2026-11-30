@@ -1131,8 +1131,17 @@ and diff checks pass. All failed attempts remain. Raw evidence is in
 `docs/evidence/2026-10-27-hypercurve-closure-horizontal-boundaries`, SHA-256 `3f1bfd095d5be2dfeca96045eaa0815ac6b5544b4e045fcfb4be5af0c9547b52`. All non-receipt bytes match the qualified
 snapshot after this receipt.
 
-No factor or multiplicity is discarded. Vertical/repeated components, broader
-coefficient fields and general algebraic operations remain open. The diagnostic
+On 30 November, the horizontal boundary cases exposed an off-by-one in
+Hypersolve's exterior separator search on `41d258ad0`. For `y = 0` on
+`[-1,1] × [0,1]`, the initial level `y = -1` already isolates the boundary
+root. With the additional exterior factor `y + 1`, one halving to `-1/2`
+suffices. The search now checks the initial level and the last level reached
+within its refinement allowance. The solver regression checks both reflected
+domains, closed incidence, the exact exterior levels and a subsequent slice.
+
+The October increment preserved the factors and multiplicities in its admitted
+domain. Vertical and repeated components, broader coefficient fields and general
+algebraic operations were open at that revision. The diagnostic
 source encoding is not a native Hypercurve archive format. This increment does
 not include the separately qualified polynomial region work. Counted work and
 external timeouts do not bound every arithmetic operation, coefficient growth,

@@ -8,6 +8,7 @@ use hypersolve::bivariate_topology::{
 };
 use hypersolve::{BivariatePolynomial, UnivariateSturmSequence};
 
+/// Build the fixture's exact ascending coefficient rows.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -15,18 +16,22 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Represent a polynomial in the first coordinate alone.
 fn axis(values: &[Real]) -> BivariatePolynomial {
     BivariatePolynomial::new(values.iter().map(|x| vec![x.clone()]).collect())
 }
+/// Form the fixture power by repeated exact multiplication from one.
 fn power(p: &BivariatePolynomial, n: usize) -> BivariatePolynomial {
     (0..n).fold(polynomial(&[&[1]]), |a, _| bivariate_multiply(&a, p))
 }
+/// Use the closed rectangle from minus two to two in x and minus three to three in y.
 fn rectangle() -> BivariateCurveDomain {
     BivariateCurveDomain {
         first: [(-2).into(), 2.into()],
         second: [(-3).into(), 3.into()],
     }
 }
+/// Check the source-content reconstruction, count its in-domain roots independently and replay the topology.
 fn build(p: &BivariatePolynomial, domain: &BivariateCurveDomain) -> BivariateCurveTopology {
     let t = decompose_bivariate_curve(p, domain, Default::default()).unwrap();
     assert_eq!(t.equation(), p);
@@ -60,6 +65,7 @@ fn build(p: &BivariatePolynomial, domain: &BivariateCurveDomain) -> BivariateCur
     );
     t
 }
+/// Compare exact rational coefficients, treating absent powers as zero.
 fn equal_polynomials(a: &BivariatePolynomial, b: &BivariatePolynomial) {
     let zero = Real::zero();
     for i in 0..a.coefficients.len().max(b.coefficients.len()) {
@@ -79,6 +85,7 @@ fn equal_polynomials(a: &BivariatePolynomial, b: &BivariatePolynomial) {
         }
     }
 }
+/// Certify both inclusions for the expected coordinate in a closed isolator.
 fn interval_contains(interval: &hypersolve::IsolatedRootInterval, value: &Real) {
     assert!(
         !hyperlimit::compare_reals(value, &interval.lower, PredicatePolicy::STRICT)
@@ -93,6 +100,7 @@ fn interval_contains(interval: &hypersolve::IsolatedRootInterval, value: &Real) 
             .is_gt()
     );
 }
+/// Check the selected abscissa against its interval and defining projection polynomial.
 fn parameter_is(root: &hypersolve::AlgebraicRootRepresentation, value: &Real) {
     assert!(root.is_valid());
     interval_contains(&root.interval, value);
@@ -103,6 +111,7 @@ fn parameter_is(root: &hypersolve::AlgebraicRootRepresentation, value: &Real) {
         Some(hypersolve::UnivariateSturmPoint::Root)
     );
 }
+/// Verify an expected ordinate in the selected abscissa field and check its isolator when needed.
 fn fiber_root_is(topology: &BivariateCurveTopology, event: usize, ordinal: usize, value: &Real) {
     let fiber = &topology.events()[event];
     interval_contains(&fiber.roots()[ordinal], value);
@@ -134,6 +143,7 @@ fn fiber_root_is(topology: &BivariateCurveTopology, event: usize, ordinal: usize
     }
 }
 
+/// Count incident residual half-branches on each side of a selected vertical event.
 fn attachments(t: &BivariateCurveTopology, ordinal: usize) -> Vec<(usize, usize)> {
     let i = t.vertical_components()[ordinal].event_index();
     (0..t.events()[i].roots().len())
@@ -153,6 +163,7 @@ fn attachments(t: &BivariateCurveTopology, ordinal: usize) -> Vec<(usize, usize)
         .collect()
 }
 
+/// Check every closed first-coordinate boundary and each defining power from one through four.
 pub fn pure_vertical_components_keep_closed_bounds_and_powers() {
     for root in [-2, -1, 0, 1, 2] {
         for exponent in 1..=4 {
@@ -179,6 +190,7 @@ pub fn pure_vertical_components_keep_closed_bounds_and_powers() {
     }
 }
 
+/// Verify residual branch incidence at crossings with pure and repeated vertical components.
 pub fn vertical_crossings_split_regular_residual_branches() {
     let line = polynomial(&[&[0, 1]]);
     let x = polynomial(&[&[0], &[1]]);
@@ -207,6 +219,7 @@ pub fn vertical_crossings_split_regular_residual_branches() {
     fiber_root_is(&t, c, 0, &Real::one());
 }
 
+/// Check node, cusp, isolated contact and one-sided boundary attachments on whole vertical intervals.
 pub fn vertical_singular_and_boundary_contacts_retain_all_half_branches() {
     let x = polynomial(&[&[0], &[1]]);
     for (residual, incidence) in [
@@ -228,6 +241,7 @@ pub fn vertical_singular_and_boundary_contacts_retain_all_half_branches() {
     }
 }
 
+/// Retain selected irrational abscissas and distinguish exact columns separated by two to the power minus eighty.
 pub fn selected_vertical_roots_keep_algebraic_coordinates_and_nearby_columns() {
     let irrational = polynomial(&[&[-2], &[], &[1]]);
     let circle = polynomial(&[&[-3, 0, 1], &[], &[1]]);
@@ -282,6 +296,7 @@ pub fn selected_vertical_roots_keep_algebraic_coordinates_and_nearby_columns() {
     }
 }
 
+/// Require typed refusals for degree, coefficient, domain and budget limits, followed by successful reuse.
 pub fn vertical_limits_invalid_inputs_and_budget_retry_remain_explicit() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
     let equation = bivariate_multiply(&polynomial(&[&[-1], &[1]]), &polynomial(&[&[0, 1]]));
@@ -355,6 +370,7 @@ pub fn vertical_limits_invalid_inputs_and_budget_retry_remain_explicit() {
     );
 }
 
+/// Preserve signed rational scale and multiplicity while rejecting unsupported irrational bounds and coefficients.
 pub fn content_scalars_and_unsupported_algebraic_bounds_remain_explicit() {
     let original = bivariate_multiply(
         &power(&polynomial(&[&[-1], &[1]]), 2),

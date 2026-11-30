@@ -13,7 +13,9 @@ use crate::curve_resultant::{
 /// retain every residual contact; neighboring slabs retain its half-branches.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BivariateVerticalComponent {
+    /// Position of the selected first coordinate in the topology's ordered event array.
     event_index: usize,
+    /// Order of this root in the original first-coordinate content.
     exponent: usize,
 }
 
@@ -38,9 +40,13 @@ impl BivariateVerticalComponent {
 /// This live evidence is reconstructed from the original equation on replay.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BivariateVerticalContent {
+    /// Common first-coordinate polynomial with its original powers.
     factor: Vec<Real>,
+    /// Exact quotient of the original equation by its first-coordinate content.
     residual: BivariatePolynomial,
+    /// Product of the square-free vertical content and the residual graph support.
     geometric: BivariatePolynomial,
+    /// Distinct content roots inside the rectangle in event order.
     components: Vec<BivariateVerticalComponent>,
 }
 
@@ -63,10 +69,13 @@ impl BivariateVerticalContent {
     }
 }
 
+/// Lift an ascending univariate coefficient row into a bivariate polynomial independent of the ordinate.
 fn axis_polynomial(coefficients: &[Real]) -> BivariatePolynomial {
     BivariatePolynomial::new(coefficients.iter().map(|c| vec![c.clone()]).collect())
 }
 
+/// Extract first-coordinate content by exact division and insert its distinct roots
+/// into the residual projection. Successive derivatives certify the defining power at each live event.
 pub(super) fn decompose(
     equation: &BivariatePolynomial,
     domain: &BivariateCurveDomain,

@@ -34982,10 +34982,68 @@ after checking all 27 case and grid combinations against its GMP oracle.
 Workspace and fuzz-manifest formatting passed under the full-matrix waiver.
 The integration register remains at 112 of 115 whole files.
 
+## Closed horizontal boundary components and refinement limits (30 November 2026)
+
+On `41d258ad0`, Hypersolve returned `RefinementLimit` for the line
+`y = 0` on `[-1,1] × [0,1]` with zero separation refinements. The
+initial exterior level at `y = -1` already has nonzero sign and its
+closed band contains exactly the boundary root. The search also halved
+the exterior distance after its last failed check and discarded the result.
+It now tests each admitted level and requests another unit of refinement
+work only when another halving is allowed (P5, P6, P11, P15, P17–P20).
+
+The public regression checks the lower boundary and its reflection. Each
+completes without halving for the single line. Adding an exterior root at
+unit distance requires one halving. The test checks refusal at zero,
+success at one, the exact separator on both event strips, independent
+closed Sturm counts, branch incidence and a subsequent rational slice.
+The coefficient domain is rational and the computed point set is real,
+including algebraic event and fiber coordinates.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hypersolve/src/bivariate_topology.rs` | Rational admission, projection and fiber isolation, multiplicities, vertical intervals, slab sampling, closed-band exclusion and bounded refinement. |
+| `crates/hypersolve/src/bivariate_topology/multiplicity.rs` | Monic rational GCD, checked division, multiplicity groups, reconstruction and links from event roots and arcs to their factors. |
+| `crates/hypersolve/src/bivariate_topology/vertical.rs` | Exact axis content, residual projection, defining exponents and event indices of full closed vertical intervals. |
+| `crates/hypersolve/tests/bivariate_boundary_components.rs` | Independent closed counts, boundary lines, tangencies, crossings, algebraic event selectors, near-coincident branches, failure and retry. |
+| `crates/hypersolve/tests/bivariate_topology.rs` | Ten integration-test entry points covering complete graphs, closed trimming, unsupported inputs and resource limits. |
+| `crates/hypersolve/tests/support/bivariate_topology.rs` | Independent projection and strip checks, diagnostic serialization, quartic loops, singular events, patch pullback, chart changes and source slices. |
+| `crates/hypercurve/tests/polynomial_boundary_components.rs` | Selected trims, overlap reconstruction, contact incidence and crossing sign, transformations, original denominator guards and fresh-process source replay. |
+| `crates/hypersolve/tests/bivariate_gcd.rs` | Monic common factors, symmetry, exact divisibility, zero inputs, admission limits and retry. |
+| `crates/hypersolve/tests/bivariate_vertical_components.rs` | Vertical component acceptance cases and native or guest replay from the serialized source, followed by two restricted decompositions. |
+| `crates/hypersolve/tests/support/bivariate_vertical_components.rs` | Closed content-root census, reconstruction, defining powers, residual attachments, algebraic abscissas, exact gaps and invalid inputs. |
+
+The horizontal-boundary section of the Hypercurve future-work ledger now
+distinguishes its October support limits from the current solver and records
+the refinement regression. The historical evidence digest agrees with the
+archive index. The HyperBRep plane/tensor boundary case is a downstream
+check. Its support file has only a partial review here.
+
+The solver's native vertical replay parent reported success with
+`HYPERSOLVE_REPLAY_DRIVER=/bin/true`. A stale exact test filter also
+returned status zero from the Hypercurve binary after running zero tests.
+Both parents now require the child to report completion after the geometry
+assertions. The no-op driver failed the repaired test. The repository's
+native-parent/WASI-child driver completed the actual vertical replay and
+confirmed one guest invocation.
+
+The private all-feature library inventory found prose on 136 of 173 named
+items across the three implementation files. The other 37 were derived
+trait members. All named items emitted in the five test inventories and
+their support modules had prose. Expansion registered 11 horizontal
+boundary tests, ten general topology tests, seven vertical tests, three GCD
+tests and six Hypercurve tests. Rendered private HTML includes the exterior
+separator, refinement limits, original equation and first-coordinate content.
+
+All 37 tests passed natively. The 11 horizontal boundary tests also passed
+on WASI Preview 1 and Rust 1.95.0. HyperBRep's plane/tensor boundary,
+contact and archive regression passed. Focused Clippy, private docs and
+workspace formatting passed under the full-matrix waiver.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the horizontal boundary-component increment
+Hypercurve future-work ledger at the algebraic similarity section increment
 and the interval progress ledger at rational exponent admission. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.

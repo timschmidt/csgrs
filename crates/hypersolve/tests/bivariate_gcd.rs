@@ -7,6 +7,7 @@ use hypersolve::bivariate_topology::{
 };
 use hypersolve::work_budget::{WorkBudget, with_budget};
 
+/// Convert integer coefficient rows to an exact bivariate fixture.
 fn p(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -15,6 +16,7 @@ fn p(rows: &[&[i32]]) -> BivariatePolynomial {
     )
 }
 
+/// Check symmetry, exact common factors and divisibility for simple and repeated mixed supports.
 #[test]
 fn common_supports_keep_multiplicities_and_nonaxis_factors() {
     for common in [
@@ -39,6 +41,7 @@ fn common_supports_keep_multiplicities_and_nonaxis_factors() {
     }
 }
 
+/// Require monic zero-input identities and a unit GCD for coprime supports.
 #[test]
 fn zero_inputs_and_coprime_supports_have_exact_gcds() {
     let zero = p(&[]);
@@ -59,6 +62,7 @@ fn zero_inputs_and_coprime_supports_have_exact_gcds() {
     );
 }
 
+/// Exercise work refusal, a resultant degree limit and successful fresh-budget reconstruction.
 #[test]
 fn factor_budget_failure_does_not_poison_a_larger_retry() {
     let common = p(&[&[0, 0, -1], &[1]]);

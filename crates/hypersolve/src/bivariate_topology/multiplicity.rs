@@ -18,7 +18,9 @@ use std::sync::Arc;
 /// incidence analysis. Factors need not be irreducible individually.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BivariateMultiplicityFactor {
+    /// Shared square-free product of the factors in this exponent group.
     equation: Arc<BivariatePolynomial>,
+    /// Positive power of that product in the reconstructed defining equation.
     exponent: usize,
 }
 
@@ -41,8 +43,11 @@ impl BivariateMultiplicityFactor {
 /// from the original polynomial on replay; serialized flags are not proof.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BivariateRepeatedFactorization {
+    /// Product of the distinct multiplicity groups, sharing storage for a single group.
     support: Arc<BivariatePolynomial>,
+    /// Leading coefficient removed by monic normalization.
     scale: Real,
+    /// Nonconstant square-free groups in increasing exponent order.
     factors: Vec<BivariateMultiplicityFactor>,
 }
 
@@ -63,8 +68,10 @@ impl BivariateRepeatedFactorization {
     }
 }
 
+/// An exact factor result or the topology failure preventing its construction.
 type Result<T> = std::result::Result<T, BivariateTopologyError>;
 
+/// Normalize coefficients to rationals and remove trailing zeros on both axes.
 fn canonical(polynomial: &BivariatePolynomial) -> Result<BivariatePolynomial> {
     let mut rows = polynomial
         .coefficients
@@ -91,10 +98,12 @@ fn canonical(polynomial: &BivariatePolynomial) -> Result<BivariatePolynomial> {
     Ok(BivariatePolynomial::new(rows))
 }
 
+/// Multiplicative identity for factor accumulation.
 fn one() -> BivariatePolynomial {
     BivariatePolynomial::new(vec![vec![Real::one()]])
 }
 
+/// Detect a scalar or zero after canonical trimming of both axes.
 fn constant(polynomial: &BivariatePolynomial) -> bool {
     polynomial.coefficients.len() <= 1
         && polynomial
@@ -103,6 +112,7 @@ fn constant(polynomial: &BivariatePolynomial) -> bool {
             .is_none_or(|row| row.len() <= 1)
 }
 
+/// Scale a nonzero polynomial by the inverse of its last leading coefficient and preserve zero.
 fn monic(polynomial: &BivariatePolynomial) -> Result<BivariatePolynomial> {
     let mut polynomial = canonical(polynomial)?;
     let Some(leading) = polynomial
@@ -120,6 +130,7 @@ fn monic(polynomial: &BivariatePolynomial) -> Result<BivariatePolynomial> {
     canonical(&polynomial)
 }
 
+/// Require exact bivariate divisibility and canonicalize the quotient.
 fn quotient(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -129,6 +140,7 @@ fn quotient(
         .and_then(|result| canonical(&result))
 }
 
+/// Multiply and trim the exact result before comparing or measuring its powers.
 fn product(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -136,6 +148,8 @@ fn product(
     canonical(&bivariate_multiply(first, second))
 }
 
+/// Accumulate common axis content and checked generic components until the residuals are coprime.
+/// Require exact division and degree progress for each generic component.
 pub(super) fn gcd(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -244,6 +258,8 @@ pub(super) fn gcd(
     }
 }
 
+/// Group repeated factors by exponent using both partial derivatives. Verify the full
+/// scaled reconstruction and strict degree reduction before returning the support.
 pub(super) fn factor(
     original: &BivariatePolynomial,
     config: BivariateTopologyConfig,
@@ -314,8 +330,8 @@ pub(super) fn factor(
 }
 
 /// Bind each selected root to the retained multiplicity factors. Every factor
-/// divides the reduced support, so a root in one of its singleton isolators is
-/// the same selected root, including coincident factors at an event.
+/// divides the reduced support. A factor root in an interval isolating one
+/// support root therefore selects that same root. Multiple groups can meet at an event.
 pub(super) fn root_factors(
     evidence: &BivariateRepeatedFactorization,
     parameter: &AlgebraicRootRepresentation,
@@ -362,6 +378,7 @@ pub(super) fn root_factors(
         .collect()
 }
 
+/// Attach all meeting factor groups to each event root and require one group per open branch.
 pub(super) fn assign(
     topology: &mut BivariateCurveTopology,
     evidence: &BivariateRepeatedFactorization,

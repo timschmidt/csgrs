@@ -1,33 +1,42 @@
 //! R06: vertical components are whole closed intervals, not empty point fibers.
 #[path = "support/bivariate_vertical_components.rs"]
 mod acceptance;
+/// Check every closed first-coordinate boundary and each defining power from one through four.
 #[test]
 fn pure_vertical_components_keep_closed_bounds_and_powers() {
     acceptance::pure_vertical_components_keep_closed_bounds_and_powers();
 }
+/// Verify residual branch incidence at crossings with pure and repeated vertical components.
 #[test]
 fn vertical_crossings_split_regular_residual_branches() {
     acceptance::vertical_crossings_split_regular_residual_branches();
 }
+/// Check node, cusp, isolated contact and one-sided boundary attachments on whole vertical intervals.
 #[test]
 fn vertical_singular_and_boundary_contacts_retain_all_half_branches() {
     acceptance::vertical_singular_and_boundary_contacts_retain_all_half_branches();
 }
+/// Retain selected irrational abscissas and distinguish exact columns separated by two to the power minus eighty.
 #[test]
 fn selected_vertical_roots_keep_algebraic_coordinates_and_nearby_columns() {
     acceptance::selected_vertical_roots_keep_algebraic_coordinates_and_nearby_columns();
 }
+/// Require typed refusals for degree, coefficient, domain and budget limits, followed by successful reuse.
 #[test]
 fn vertical_limits_invalid_inputs_and_budget_retry_remain_explicit() {
     acceptance::vertical_limits_invalid_inputs_and_budget_retry_remain_explicit();
 }
 
+/// Reconstruct both selected vertical components in a child process and restrict their defining source.
 #[test]
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 fn vertical_source_replays_and_restricts_in_a_fresh_process() {
     use hyperreal::Real;
     use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
     use hypersolve::{BivariatePolynomial, bivariate_arithmetic::bivariate_multiply};
+    /// Printed by the child only after reconstructing and restricting the replayed equation.
+    const REPLAYED: &str =
+        "replayed vertical source with two components, one restricted component and an empty trim";
     if let Some(path) = std::env::var_os("CSGRS_R06_ARCHIVE_CHILD") {
         let data = std::fs::read_to_string(path).unwrap();
         let (coefficients, first, second): (Vec<Vec<Real>>, [Real; 2], [Real; 2]) =
@@ -66,6 +75,7 @@ fn vertical_source_replays_and_restricts_in_a_fresh_process() {
                 .unwrap()
                 .is_empty()
         );
+        println!("{REPLAYED}");
         return;
     }
     let axis = BivariatePolynomial::new(vec![vec![(-2).into()], vec![], vec![1.into()]]);
@@ -92,22 +102,25 @@ fn vertical_source_replays_and_restricts_in_a_fresh_process() {
         serde_json::to_string(&(equation.coefficients, domain.first, domain.second)).unwrap(),
     )
     .unwrap();
-    let status = std::process::Command::new(replay_binary::path().unwrap())
+    let child = std::process::Command::new(replay_binary::path().unwrap())
         .args([
             "--exact",
             "vertical_source_replays_and_restricts_in_a_fresh_process",
             "--nocapture",
         ])
         .env("CSGRS_R06_ARCHIVE_CHILD", &path)
-        .status()
+        .output()
         .unwrap();
     std::fs::remove_file(path).unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
     assert!(
-        status.success(),
-        "fresh process must execute the exact selected child test"
+        child.status.success() && stdout.lines().any(|line| line.ends_with(REPLAYED)),
+        "missing successful vertical source replay\n{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
     );
 }
 
+/// Preserve signed rational scale and multiplicity while rejecting unsupported irrational bounds and coefficients.
 #[test]
 fn content_scalars_and_unsupported_algebraic_bounds_remain_explicit() {
     acceptance::content_scalars_and_unsupported_algebraic_bounds_remain_explicit();
@@ -115,4 +128,5 @@ fn content_scalars_and_unsupported_algebraic_bounds_remain_explicit() {
 
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 #[path = "support/replay_binary.rs"]
+/// Select the test child that receives the serialized source and parameter bounds.
 mod replay_binary;

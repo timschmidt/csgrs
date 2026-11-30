@@ -1,4 +1,4 @@
-//! Complete finite-fiber topology of a rational plane curve in a rectangle.
+//! Topology of the real zero set of a rational-coefficient polynomial in a closed rectangle.
 //!
 //! Projection includes the discriminant, leading coefficient and both
 //! horizontal boundaries. Between consecutive events the simple real roots
@@ -49,7 +49,9 @@ pub use multiplicity::{BivariateMultiplicityFactor, BivariateRepeatedFactorizati
 mod vertical;
 pub use vertical::{BivariateVerticalComponent, BivariateVerticalContent};
 
+/// Require exact decisions for projection, isolation and strip incidence.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
+/// Fix the first coordinate and solve for the second on each fiber.
 const FIRST: CurveResultantParameter = CurveResultantParameter::First;
 
 /// Closed rational parameter rectangle supplied to the topology constructor.
@@ -68,13 +70,16 @@ pub struct BivariateTopologyConfig {
     pub max_axis_degree: usize,
     /// Maximum resultant bound and combined event-polynomial degree.
     pub max_projection_degree: usize,
-    /// Maximum rounds for root separation and each connection strip.
+    /// Maximum refinement rounds per separation or strip search. Each search
+    /// may test its initial candidate and the result of the last allowed refinement.
     pub max_refinement_rounds: usize,
     /// Controls for complete isolation in each requested closed fiber interval.
     pub fiber: AlgebraicFiberRootIsolationConfig,
 }
 
 impl Default for BivariateTopologyConfig {
+    /// Admit stored axis powers through eight and projection degree through 128,
+    /// with 128 separation rounds and the fiber isolator's default controls.
     fn default() -> Self {
         Self {
             max_axis_degree: 8,
@@ -103,7 +108,7 @@ pub fn bivariate_polynomial_gcd(
 /// A construction that did not publish a partial topology as a complete result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BivariateTopologyError {
-    /// A rectangle axis is empty or reversed.
+    /// At least one axis has equal or reversed endpoints. Each axis must have positive width.
     InvalidDomain,
     /// A requested slice lies outside the retained closed first-parameter domain.
     ParameterOutsideDomain,
@@ -133,13 +138,16 @@ pub enum BivariateTopologyError {
 /// Nonvertical point fiber, with its exact selected first parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BivariateCurveFiber {
+    /// Selected first coordinate of this event or subsequent slice.
     parameter: AlgebraicRootRepresentation,
+    /// Distinct second coordinates in closed-domain order, excluding whole vertical intervals.
     roots: Vec<IsolatedRootInterval>,
+    /// Indices of the multiplicity groups containing each root, when reduction was needed.
     factor_indices: Option<Vec<Vec<usize>>>,
 }
 
 impl BivariateCurveFiber {
-    /// Selected projection root; its field is shared by all roots of this fiber.
+    /// Selected first coordinate shared by all roots, from projection or a requested rational slice.
     pub fn parameter(&self) -> &AlgebraicRootRepresentation {
         &self.parameter
     }
@@ -166,8 +174,11 @@ impl BivariateCurveFiber {
 /// One ordered branch over an open interval between consecutive events.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BivariateCurveArc {
+    /// Ordinal of the limiting root on the left event fiber.
     left_root: usize,
+    /// Ordinal of the limiting root on the right event fiber.
     right_root: usize,
+    /// Multiplicity group containing this open branch when generic fibers were reduced.
     factor_index: Option<usize>,
 }
 
@@ -193,9 +204,13 @@ impl BivariateCurveArc {
 /// Complete ordered root graphs on one open projection cell.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BivariateCurveSlab {
+    /// Rational first coordinate strictly between the event isolators.
     sample: Real,
+    /// Isolating intervals at the sample in increasing second-coordinate order.
     roots: Vec<IsolatedRootInterval>,
+    /// Incidence for each sampled root in the same order.
     arcs: Vec<BivariateCurveArc>,
+    /// Strip evidence at the left and right events, absent for a slab with no arcs.
     connections: [Option<BivariateConnectionStrip>; 2],
 }
 
@@ -224,9 +239,13 @@ impl BivariateCurveSlab {
 /// A whole-strip exclusion proof connecting ordered roots to an event fiber.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BivariateConnectionStrip {
+    /// Closed interval spanning the side sample and the event's isolating interval.
     first_interval: RealInterval,
+    /// Rational side slice used for the closed root counts.
     sample: Real,
+    /// Increasing horizontal levels with nonzero equation throughout the strip.
     separators: Vec<Real>,
+    /// Number of side roots in each separator band after clipping to the domain.
     root_counts: Vec<usize>,
 }
 
@@ -251,6 +270,7 @@ impl BivariateConnectionStrip {
         &self.root_counts
     }
 
+    /// Repeat each event root ordinal once per incident branch in ordinate order.
     fn root_indices(&self) -> impl Iterator<Item = usize> + '_ {
         self.root_counts
             .iter()
@@ -269,13 +289,21 @@ impl BivariateConnectionStrip {
 /// the private connectivity fields are not untrusted proof flags.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BivariateCurveTopology {
+    /// Original defining polynomial with exact rational coefficients and all multiplicities.
     equation: BivariatePolynomial,
+    /// Checked multiplicities for the finite-fiber part when its generic roots repeat.
     repeated: Option<BivariateRepeatedFactorization>,
+    /// First-coordinate content and whole vertical intervals discovered during decomposition.
     vertical: Option<Box<BivariateVerticalContent>>,
+    /// Closed rectangle on which the graph is complete.
     domain: BivariateCurveDomain,
+    /// Limits of the successful construction retained for source replay.
     config: BivariateTopologyConfig,
+    /// Ascending coefficients of the square-free first-coordinate event polynomial.
     projection: Vec<Real>,
+    /// Selected projection roots in domain order, each with its nonvertical point fiber.
     events: Vec<BivariateCurveFiber>,
+    /// Ordered open cells between adjacent events, including cells with no branches.
     slabs: Vec<BivariateCurveSlab>,
 }
 
@@ -413,8 +441,9 @@ impl BivariateCurveTopology {
     }
 }
 
-/// Decomposes the rational zero set into finite-fiber graphs and whole vertical
-/// intervals in the closed rectangle, retaining their defining multiplicities.
+/// Decomposes the real zero set of a rational-coefficient polynomial into finite-fiber
+/// graphs and whole vertical intervals in a closed rational rectangle, retaining their
+/// defining multiplicities. Event coordinates and fiber roots may be irrational.
 ///
 /// All predicates and fiber computations are strict. Failure publishes no
 /// partial graph. In particular, a zero resultant is not interpreted as an
@@ -432,6 +461,7 @@ pub fn decompose_bivariate_curve(
     }
 }
 
+/// Try finite fibers first. A whole vertical fiber triggers exact first-coordinate content extraction.
 fn decompose(
     equation: &BivariatePolynomial,
     domain: &BivariateCurveDomain,
@@ -445,6 +475,7 @@ fn decompose(
     }
 }
 
+/// Recover an exact rational coefficient or reject the input before projection.
 fn rational(value: &Real) -> Result<Real, BivariateTopologyError> {
     value
         .exact_rational_normal_form()
@@ -452,6 +483,7 @@ fn rational(value: &Real) -> Result<Real, BivariateTopologyError> {
         .ok_or(BivariateTopologyError::UnsupportedCoefficient)
 }
 
+/// Normalize each stored coefficient over the rational field while preserving its power indices.
 fn rational_equation(
     equation: &BivariatePolynomial,
 ) -> Result<BivariatePolynomial, BivariateTopologyError> {
@@ -464,6 +496,9 @@ fn rational_equation(
     ))
 }
 
+/// Project the residual equation, isolate closed fibers and join their ordered branches.
+/// Extra first-coordinate roots split the slabs at vertical attachments. A zero
+/// resultant with the ordinate derivative triggers checked multiplicity reduction before lifting.
 fn decompose_finite(
     equation: &BivariatePolynomial,
     domain: &BivariateCurveDomain,
@@ -669,18 +704,22 @@ fn decompose_finite(
     })
 }
 
+/// Compare exact coordinates under the strict policy and propagate an undecided order.
 fn order(first: &Real, second: &Real) -> Result<Ordering, BivariateTopologyError> {
     strict_compare_reals(first, second).ok_or(BivariateTopologyError::Undecided)
 }
 
+/// Bisect a pair of rational bounds for a new interior sample or isolation candidate.
 fn midpoint(first: &Real, second: &Real) -> Result<Real, BivariateTopologyError> {
     ((first + second) / Real::from(2)).map_err(|_| BivariateTopologyError::Undecided)
 }
 
+/// Test whether every coefficient is structurally zero, including the empty polynomial.
 fn is_zero(polynomial: &[Real]) -> bool {
     polynomial.iter().all(Real::definitely_zero)
 }
 
+/// Admit the unreduced product degree, multiply by a nonconstant event factor and remove repeated powers.
 fn add_projection(
     projection: &mut Vec<Real>,
     factor: &[Real],
@@ -705,6 +744,7 @@ fn add_projection(
     Ok(())
 }
 
+/// Isolate the distinct ordinate roots on a closed fiber and translate isolation status to topology errors.
 fn isolate(
     equation: &BivariatePolynomial,
     parameter: &AlgebraicRootRepresentation,
@@ -739,6 +779,7 @@ fn isolate(
     }
 }
 
+/// Refine the selected projection root once and revalidate its updated isolating interval.
 fn refine_parameter(root: &mut AlgebraicRootRepresentation) -> Result<(), BivariateTopologyError> {
     let report = refine_isolated_univariate_polynomial_interval(
         &root.polynomial_coefficients,
@@ -766,6 +807,7 @@ fn refine_parameter(root: &mut AlgebraicRootRepresentation) -> Result<(), Bivari
     }
 }
 
+/// Determine the sign at an exact ordinate using the selected event's algebraic field.
 fn fiber_sign(
     equation: &BivariatePolynomial,
     parameter: &AlgebraicRootRepresentation,
@@ -785,6 +827,8 @@ fn fiber_sign(
         .map_err(|_| BivariateTopologyError::Undecided)
 }
 
+/// Use a root-free domain edge directly. At a boundary root, search for an exterior
+/// level with only that root in the intervening closed interval, starting one unit away.
 fn outer_separator(
     equation: &BivariatePolynomial,
     parameter: &AlgebraicRootRepresentation,
@@ -796,7 +840,7 @@ fn outer_separator(
         return Ok(boundary.clone());
     }
     let mut distance = Real::one();
-    for _ in 0..config.max_refinement_rounds {
+    for round in 0..=config.max_refinement_rounds {
         let candidate = if lower {
             boundary - &distance
         } else {
@@ -820,6 +864,9 @@ fn outer_separator(
         {
             return Ok(candidate);
         }
+        if round == config.max_refinement_rounds {
+            break;
+        }
         work_budget::consume(WorkKind::RootRefinement, 1)
             .map_err(|_| BivariateTopologyError::BudgetExhausted)?;
         distance = midpoint(&Real::zero(), &distance)?;
@@ -827,6 +874,8 @@ fn outer_separator(
     Err(BivariateTopologyError::RefinementLimit)
 }
 
+/// Bracket every event root by horizontal levels on which the event equation is nonzero.
+/// Refine adjacent isolators when their middle level cannot yet separate them.
 fn separators(
     equation: &BivariatePolynomial,
     domain: &BivariateCurveDomain,
@@ -880,6 +929,8 @@ fn separators(
     Ok(values)
 }
 
+/// Narrow a strip toward the event until all separators exclude zero throughout it.
+/// Count each clipped band on the rational side and require the total slab root count.
 fn connect(
     equation: &BivariatePolynomial,
     domain: &BivariateCurveDomain,
