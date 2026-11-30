@@ -504,7 +504,10 @@ construction, canonical zero, explicit empty state, native sum/difference/
 product/quotient/affine estimates, reflected estimates and an explicitly
 approximate midpoint. Equality compares stored canonical bits. No containment,
 exclusion, sign-set or certification conversion API was introduced. Native
-bit-pair serialization reconstructs through checked ingress. No default feature,
+bit-pair serialization reconstructs through checked ingress. The receiving
+type supplies the IEEE width and the distinction between estimates and exact
+endpoints. Decoding estimates as a strict interval cannot restore the authored
+operation or certify its result. No default feature,
 Hyperreal source/layout/cache or consumer operation changed.
 
 Final checks: all 46 tests and 9 compile-fail examples pass with all features.
@@ -564,8 +567,10 @@ is to change, and this record is not evidence of completed implementation.
 `float-enclosure` now provides independent allocation-free F32/F64 enclosures,
 with exact IEEE ingress, canonical empty, set relations, directed basic
 arithmetic, fused affine images, nonnegative powers, expansion, validated bit
-replay and optional exact rational/dyadic bridges. Only x86_64 admits nonempty
-inputs. Integer basic arithmetic and affine images are tight; powers may widen
+replay and optional exact rational/dyadic bridges. At the initial checkpoint
+`8b5bddf76`, only x86_64 admitted nonempty inputs. Later qualification added
+bare WebAssembly and opt-in ordinary WASI Preview 1 and AArch64 GNU/Linux.
+Integer basic arithmetic and affine images are tight; powers may widen
 and encounter intermediate overflow. The affine kernel computes the product
 before rounding, so `MAX * 2 - MAX` succeeds. Its width/tail proof is in the
 backend design; no native transcendental or proposal promotion is introduced.

@@ -34367,6 +34367,64 @@ client with the repository test source and Serde enabled. Workspace formatting
 and warning-denied Hyperinterval library/test Clippy passed under the owner's
 focused-check waiver. The integration register remains at 112 of 115 whole files.
 
+## IEEE endpoint estimates and strict enclosure replay (30 November 2026)
+
+Reviewed the following Hyperinterval files against `864435989` and the
+resulting changes. P3, P6, P9 and P26 apply to finite IEEE ingress, proposed
+arithmetic, typed failures and the source of an enclosure claim.
+
+| File | Whole-file review |
+| --- | --- |
+| `crates/hyperinterval/src/proposal.rs` | Both generated APIs, bit-order ingress, signed zero, native arithmetic, midpoint and binary32 radius, comparison and Serde replay. |
+| `crates/hyperinterval/src/float.rs` | Target gates, ordered bit carriers, retained width definitions, finite set operations, directed arithmetic, projection and checked replay. |
+| `crates/hyperinterval/src/float/rational.rs` | Empty and target precedence, shared endpoint budget and direct rational-to-IEEE projection at both widths. |
+| `crates/hyperinterval/src/ieee.rs` | Masks, subnormal and normal grids, signed order, directed neighbors, wide dyadic arithmetic, affine cancellation, exact width comparison and format conversion. |
+| `crates/hyperinterval/src/ieee/dyadic.rs` | Size/work reservation, subnormal rounding, lost low bits, rounding carry and finite overflow. |
+| `crates/hyperinterval/src/ieee/rational.rs` | Stored ratio parts, short-circuit bounds by magnitude, signed quotient direction, intermediate scaling and final finite projection. |
+| `crates/hyperinterval/src/ieee_tests.rs` | Independent common-grid oracles for eight-bit binary operations and six-bit fused affine triples. The eight-bit cases now check all 57,121 ordered means as well. |
+| `crates/hyperinterval/tests/proposal.rs` | Both generated test modules, halfway and subnormal estimates, nonfinite errors, affine intermediate overflow, native bit widths and replay against the rational source. |
+| `crates/hyperinterval/tests/support/mxcsr.rs` | Supported control bits, aligned save area, scoped register restoration and subnormal proposal checks. Negation and same-width Serde replay now run inside the selected modes. |
+| `crates/hyperinterval/fuzz/fuzz_targets/primitive_proposals.rs` | Check both ingress results against native order and canonical bits. Each operation must return its native endpoint extrema or its specific domain or nonfinite-result error. |
+| `crates/hyperinterval/examples/proposal_replay.rs` | Translate an authored measurement by two offsets, replay exactly, and test containment of the rational result. |
+| `crates/hyperinterval/conformance/proposal_cost.rs` | Verify the completed step count and both-endpoint checksum in all 30 samples at each width. Repetitions start from the same interval. |
+
+Both proposal types previously displayed the same compile-fail snippets,
+leaving binary32 sign queries and binary64 membership untested. Extracted
+and compiled all eight width-specific examples from the generated Rustdoc.
+Each membership and sign query produced E0599. Each attempted conversion to
+a rational or strict enclosure produced E0277. Private Rustdoc counted 215
+documented authored and macro-generated items across the six production
+files above, plus 26 derived members without individual prose. Inspected
+rendered proposal, strict carrier, exact width and internal format docs.
+The test-configured JSON included the reduced-format module. Its two test
+bodies were reviewed in source and executed.
+
+The wire payload carries only the endpoint bits. A binary32 one decoded
+at binary64 width becomes a subnormal. At the same width a rounded proposal
+can decode as a valid strict zero interval after translation loses a half.
+The new tests check exact rational recovery of the original half and its
+exclusion from the interval defined by the decoded endpoints.
+
+Read the proposal and initial strict-float sections of
+`INTERVAL_REFACTOR_PROGRESS.md`. The cited file counts, byte counts and
+digests match the tracked archive index. The x86_64-only gate belongs to
+`8b5bddf76`. Checked the present target gates in source and executed the
+WASI Preview 1 opt-in. The trace of the original performance experiment and
+the AArch64 execution remain historical evidence.
+
+Native checks passed 60 Hyperinterval tests, 16 doctests, 24 downstream
+Cartesian, width and midpoint tests, and 12 RK proposal tests. Both widths
+passed all 16 rounding, flush-to-zero and denormals-are-zero combinations
+in debug and release. A temporary WASI Preview 1 client confirmed that both
+strict widths were enabled and passed all 14 proposal tests. Both reduced
+format unit tests also passed in WASI. Rust 1.88 checked proposal-only for
+Cortex-M4, and the native proposal-only normal graph had no dependencies.
+The proposal fuzzer completed 12,000 seeded AddressSanitizer runs with leak
+detection disabled. Workspace and fuzz-manifest formatting, strict focused
+Clippy, warning-denied private HTML and JSON builds, the exact replay example
+and the probe checksums passed under the owner's focused-check waiver.
+The integration register remains at 112 of 115 whole files.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

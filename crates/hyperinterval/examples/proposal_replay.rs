@@ -3,6 +3,7 @@
 use hyperinterval::{F64ProposalInterval, RationalInterval};
 use hyperreal::Rational;
 
+/// Compare two translated proposals with the rational replay of the original measurement.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The instrument measures 1/2 with uncertainty 1/4. All three values
     // (nominal, uncertainty and each chosen translation) have exact f64 encodings.

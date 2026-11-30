@@ -1,5 +1,9 @@
+//! Enumerate small IEEE-style formats against exact arithmetic on a common integer grid.
+
 use super::*;
 
+/// Check the four directed binary operations below against the enclosing neighbors
+/// of an exact ratio in the full eight-bit format, including signed extremes and zero.
 #[test]
 fn exhaustive_small_format_matches_independent_integer_rational_oracle() {
     // 1 sign, 4 exponent, 3 fraction bits. Independent fixed-grid integer
@@ -61,10 +65,12 @@ fn exhaustive_small_format_matches_independent_integer_rational_oracle() {
             assert_eq!(format.add(a, b), expected(x + y, 1), "add {a} {b}");
             assert_eq!(format.mul(a, b), expected(x * y, 512), "mul {a} {b}");
             assert_eq!(format.div(a, b), expected(x * 512, y), "div {a} {b}");
+            assert_eq!(format.half_sum(a, b), expected(x + y, 2), "mean {a} {b}");
         }
     }
 }
 
+/// Scan all finite six-bit triples for the nearest enclosing endpoints of the fused affine image.
 #[test]
 fn exhaustive_fused_affine_six_bit_format() {
     let format = Format {

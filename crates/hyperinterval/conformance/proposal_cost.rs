@@ -2,6 +2,7 @@
 use hyperinterval::{F32ProposalInterval, F64ProposalInterval};
 use std::{hint::black_box, time::Instant};
 
+/// Emit the host layout and timed add/affine samples for both proposal widths.
 fn main() {
     eprintln!(
         "layout_bytes,f32={},f64={}",
@@ -9,6 +10,7 @@ fn main() {
         size_of::<F64ProposalInterval>()
     );
     println!("width,sample,elapsed_ns,completed_steps,checksum");
+    /// Repeat the same independent two-operation workload, consuming both endpoint encodings in each sample.
     macro_rules! measure {
         ($interval:ident, $width:literal) => {
             let initial = $interval::new(0.75, 1.25).unwrap();

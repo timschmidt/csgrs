@@ -1,16 +1,19 @@
+//! Finite IEEE enclosures and exact endpoint widths on the qualified targets.
+
 use crate::bounds::Bounds;
 use crate::ieee::{BINARY32, BINARY64};
 use crate::{DomainCoverage, IntervalError, RangeEnclosure, SignSet};
 use core::cmp::Ordering;
 
-// Cargo distinguishes the ordinary and threaded Preview 1 targets even on
-// compilers whose stable target cfgs coincide for the two ABIs.
+/// Enable the integer backend for ordinary Preview 1 when the opt-in is active.
+/// Cargo distinguishes its ABI from threaded Preview 1 even on compilers with identical target cfgs.
 #[cfg(all(
     target_arch = "wasm32",
     target_os = "wasi",
     feature = "float-enclosure-wasip1"
 ))]
 const BACKEND_SUPPORTED: bool = matches!(target_tuple::TARGET.as_bytes(), b"wasm32-wasip1");
+/// Select the qualified native and bare WebAssembly targets outside the opt-in WASI case.
 #[cfg(not(all(
     target_arch = "wasm32",
     target_os = "wasi",
@@ -29,6 +32,7 @@ const BACKEND_SUPPORTED: bool = cfg!(any(
     all(target_arch = "wasm32", target_os = "unknown")
 ));
 
+/// Admit nonempty IEEE ingress and point checks only on a qualified target.
 fn qualify() -> Result<(), IntervalError> {
     if BACKEND_SUPPORTED {
         Ok(())
@@ -37,19 +41,25 @@ fn qualify() -> Result<(), IntervalError> {
     }
 }
 
+/// Generate the enclosure, ordered bit representation and exact width using the matching IEEE kernel.
 macro_rules! enclosure {
-    ($name:ident, $endpoint:ident, $float:ty, $bits:ty, $format:ident, $width:ident, $limbs:literal) => {
+    ($name:ident, $proposal:ident, $endpoint:ident, $float:ty, $bits:ty, $format:ident, $width:ident, $limbs:literal) => {
+        /// Canonical finite endpoint ordered by the numerical value of its IEEE encoding.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        struct $endpoint($bits);
+        struct $endpoint(
+            /// Validated native-width bits, with positive zero representing the real origin.
+            $bits,
+        );
 
         impl PartialOrd for $endpoint {
+            /// Return the total order of the represented values.
             fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
                 Some(self.cmp(other))
             }
         }
         impl Ord for $endpoint {
-            // Vectorizing adjacent AArch64 endpoint
-            // comparisons can materialize their integer sign masks with SIMD FNEG.
+            /// Compare the finite encodings without native float predicates. On AArch64
+            /// the call boundary prevents vectorization from introducing SIMD FNEG.
             #[cfg_attr(
                 all(
                     feature = "float-enclosure-aarch64-linux-gnu",
@@ -76,22 +86,21 @@ macro_rules! enclosure {
         /// qualify ordinary WASI Preview 1 and little-endian LP64 GNU/Linux on AArch64. Other targets return
         /// `UnqualifiedEnvironment`. Empty is valid on every target.
         /// Overflow is an error, never saturation or an infinite endpoint.
-        /// Both input zero signs represent the same canonical real zero.
+        /// Both input zero signs represent the same canonical real zero. Serde stores only
+        /// the optional pair of endpoint bits. The receiving type supplies the width.
+        /// Validating those bits establishes a set relative to the decoded endpoints.
+        /// containment of an earlier computed source requires its own evidence.
         ///
         /// Enclosure signs describe members of a set, not an exact scalar's
         /// equality to zero. No proposal conversion or scalar ordering exists.
-        #[cfg_attr(
-            feature = "float-proposal",
-            doc = "
-```compile_fail
-use hyperinterval::{F64Enclosure, F64ProposalInterval};
-let proposal = F64ProposalInterval::point(1.0).unwrap();
-let enclosure: F64Enclosure = proposal.into();
-```
-"
-        )]
+        #[cfg_attr(feature = "float-proposal", doc = concat!(
+            "\n```compile_fail,E0277\nuse hyperinterval::", stringify!($proposal), " as Proposal;\n",
+            "let p = Proposal::point(1.0).unwrap();\nlet _: hyperinterval::", stringify!($name),
+            " = p.into();\n```"
+        ))]
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct $name {
+            /// Included canonical endpoints, absent for the empty set.
             bounds: Option<Bounds<$endpoint>>,
         }
 
@@ -105,6 +114,7 @@ let enclosure: F64Enclosure = proposal.into();
         /// mathematical-value encoding. No allocator or native float arithmetic.
         #[derive(Clone, Copy, Debug)]
         pub struct $width {
+            /// Nonempty ordered pair whose exact difference defines the width.
             bounds: Bounds<$endpoint>,
         }
         impl $width {
@@ -123,6 +133,7 @@ let enclosure: F64Enclosure = proposal.into();
             }
         }
         impl Ord for $width {
+            /// Order endpoint differences on their shared minimum grid, including widths above the largest finite float.
             fn cmp(&self, other: &Self) -> Ordering {
                 let (a, b) = self.bounds.endpoints();
                 let (c, d) = other.bounds.endpoints();
@@ -135,11 +146,13 @@ let enclosure: F64Enclosure = proposal.into();
             }
         }
         impl PartialOrd for $width {
+            /// Return the total order of the represented values.
             fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
                 Some(self.cmp(other))
             }
         }
         impl PartialEq for $width {
+            /// Equal differences compare equal even when the interval origins differ.
             fn eq(&self, other: &Self) -> bool {
                 self.cmp(other) == Ordering::Equal
             }
@@ -147,12 +160,14 @@ let enclosure: F64Enclosure = proposal.into();
         impl Eq for $width {}
         #[cfg(feature = "serde")]
         impl serde::Serialize for $width {
+            /// Write the defining interval so the original endpoints can be recovered.
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 self.defining_interval().serialize(serializer)
             }
         }
         #[cfg(feature = "serde")]
         impl<'de> serde::Deserialize<'de> for $width {
+            /// Reconstruct the defining interval and reject an empty width definition.
             fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                 $name::deserialize(deserializer)?
                     .width()
@@ -202,6 +217,7 @@ let enclosure: F64Enclosure = proposal.into();
                 self.bounds.is_some_and(Bounds::is_singleton)
             }
 
+            /// Widen the stored encodings to u64 for the shared integer kernel.
             fn bits(&self) -> Option<(u64, u64)> {
                 self.bounds.map(|b| {
                     let (a, b) = b.endpoints();
@@ -209,6 +225,7 @@ let enclosure: F64Enclosure = proposal.into();
                 })
             }
 
+            /// Revalidate a pair of native-width results supplied in u64 slots.
             fn from_bits(a: u64, b: u64) -> Result<Self, IntervalError> {
                 Self::new(
                     <$float>::from_bits(a as $bits),
@@ -416,6 +433,8 @@ let enclosure: F64Enclosure = proposal.into();
                 self.add(&other.neg())
             }
 
+            /// Enclose products or quotients at the four corners and take their hull.
+            /// The division caller first establishes that the denominator interval excludes zero.
             fn corner_image(&self, other: &Self, divide: bool) -> Result<Self, IntervalError> {
                 let (Some((a, b)), Some((c, d))) = (self.bits(), other.bits()) else {
                     return Ok(Self::empty());
@@ -620,6 +639,7 @@ let enclosure: F64Enclosure = proposal.into();
 
         #[cfg(feature = "serde")]
         impl serde::Serialize for $name {
+            /// Write the optional native-width endpoint bit pair.
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 self.bits()
                     .map(|(a, b)| (a as $bits, b as $bits))
@@ -628,6 +648,7 @@ let enclosure: F64Enclosure = proposal.into();
         }
         #[cfg(feature = "serde")]
         impl<'de> serde::Deserialize<'de> for $name {
+            /// Revalidate nonempty endpoint encodings on the receiving target. Empty needs no qualification.
             fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                 match Option::<($bits, $bits)>::deserialize(deserializer)? {
                     None => Ok(Self::empty()),
@@ -639,8 +660,26 @@ let enclosure: F64Enclosure = proposal.into();
     };
 }
 
-enclosure!(F32Enclosure, Binary32, f32, u32, BINARY32, F32Width, 5);
-enclosure!(F64Enclosure, Binary64, f64, u64, BINARY64, F64Width, 33);
+enclosure!(
+    F32Enclosure,
+    F32ProposalInterval,
+    Binary32,
+    f32,
+    u32,
+    BINARY32,
+    F32Width,
+    5
+);
+enclosure!(
+    F64Enclosure,
+    F64ProposalInterval,
+    Binary64,
+    f64,
+    u64,
+    BINARY64,
+    F64Width,
+    33
+);
 
 #[cfg(all(feature = "rational", feature = "dyadic"))]
 mod rational;

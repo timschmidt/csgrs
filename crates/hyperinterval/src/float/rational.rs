@@ -1,5 +1,8 @@
+//! Direct projection of exact rational intervals onto the two finite IEEE grids.
+
 use super::{BINARY32, BINARY64, F32Enclosure, F64Enclosure, IntervalError, qualify};
 
+/// Instantiate directed rational endpoint conversion at the selected IEEE width.
 macro_rules! projection {
     ($name:ident, $format:ident) => {
         impl $name {

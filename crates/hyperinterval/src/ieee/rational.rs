@@ -6,6 +6,8 @@ use num_traits::ToPrimitive;
 
 impl Format {
     #[inline]
+    /// Project one requested side of the exact ratio using its stored magnitudes. Charge the
+    /// shared budget before inspection and scaling, and reject an unrepresentable endpoint.
     pub(crate) fn rational_bound(
         self,
         value: &hyperreal::Rational,

@@ -1,34 +1,41 @@
+//! IEEE-format bit ordering and directed integer arithmetic for finite endpoint enclosures.
+
 use crate::IntervalError;
 use core::cmp::Ordering;
 
-// Private IEEE encoding authority. No native floating-point comparison is
-// needed for finite validation, zero canonicalization or endpoint order.
+/// Binary format masks for finite validation, canonical zero, numeric order and grid arithmetic.
+/// Callers zero-extend encodings to u64. The reduced-format tests supply smaller masks.
 #[derive(Clone, Copy)]
 pub(crate) struct Format {
+    /// Mask of the single sign bit.
     sign: u64,
+    /// All exponent bits set, with the sign and fraction clear.
     infinity: u64,
 }
 
+/// Binary32 with 8 exponent and 23 stored fraction bits.
 pub(crate) const BINARY32: Format = Format {
     sign: 1 << 31,
     infinity: 0x7f80_0000,
 };
+/// Binary64 with 11 exponent and 52 stored fraction bits.
 pub(crate) const BINARY64: Format = Format {
     sign: 1 << 63,
     infinity: 0x7ff0_0000_0000_0000,
 };
 
 impl Format {
-    // Keep the integer argument boundary opaque to the caller's float bitcast.
-    // Inlining lets LLVM replace the magnitude-zero bit test with `fcmp`, which
-    // misclassifies subnormals under DAZ. Release-mode MXCSR tests and generated
-    // code inspection qualify this barrier on the supported compiler/target.
+    /// Validate a finite encoding and canonicalize signed zero.
+    /// Keep the integer argument boundary opaque to the caller's float bitcast.
+    /// Inlining lets LLVM replace the magnitude-zero bit test with `fcmp`, which
+    /// misclassifies subnormals under DAZ. Release-mode MXCSR tests and generated
+    /// code inspection qualify this barrier on the supported compiler/target.
     #[inline(never)]
     pub(crate) fn finite(self, bits: u64) -> Result<u64, IntervalError> {
         self.canonical_finite(bits)
     }
 
-    // The proposal caller supplies both encodings at its integer boundary.
+    /// Validate both finite encodings, canonicalize signed zeros and reject reversed endpoints.
     #[cfg(feature = "float-proposal")]
     #[inline]
     pub(crate) fn ordered_finite_pair(self, a: u64, b: u64) -> Result<(u64, u64), IntervalError> {
@@ -42,6 +49,7 @@ impl Format {
     }
 
     #[inline]
+    /// Reject an all-ones exponent and map either encoding of zero to positive zero.
     fn canonical_finite(self, bits: u64) -> Result<u64, IntervalError> {
         if bits & self.infinity == self.infinity {
             Err(IntervalError::NonFiniteEndpoint)
@@ -52,6 +60,7 @@ impl Format {
         }
     }
 
+    /// Map finite encodings to unsigned keys in numerical order, identifying both zero signs.
     fn key(self, bits: u64) -> u64 {
         if bits & self.sign != 0 {
             self.sign - (bits & (self.sign - 1))
@@ -60,6 +69,7 @@ impl Format {
         }
     }
 
+    /// Compare two finite endpoint encodings using the monotone keys of this format.
     pub(crate) fn compare(self, a: u64, b: u64) -> Ordering {
         self.key(a).cmp(&self.key(b))
     }
@@ -67,19 +77,25 @@ impl Format {
 
 #[cfg(any(feature = "float-enclosure", feature = "dyadic"))]
 #[derive(Clone, Copy)]
+/// Exact signed magnitude times a power of two, prior to projection onto an IEEE grid.
 struct Dyadic {
+    /// Sign of the value when the magnitude is nonzero.
     negative: bool,
+    /// Unsigned significand, including any retained exact product bits.
     magnitude: u128,
+    /// Binary weight of one significand unit.
     exponent: i32,
 }
 
 #[cfg(feature = "float-enclosure")]
 impl Format {
+    /// Return the encoding of positive one in this format.
     pub(crate) fn one(self) -> u64 {
         (self.bias() as u64) << self.fraction()
     }
 
-    // Pairwise endpoint negations can also be contracted to SIMD FNEG.
+    /// Reflect a canonical finite encoding, preserving positive zero. The out-of-line
+    /// boundary on AArch64 prevents contraction of paired negations into SIMD FNEG.
     #[cfg_attr(
         all(
             feature = "float-enclosure-aarch64-linux-gnu",
@@ -95,6 +111,7 @@ impl Format {
         if bits == 0 { 0 } else { bits ^ self.sign }
     }
 
+    /// Return the adjacent greater finite encoding, or overflow at the positive maximum.
     pub(crate) fn next_up(self, bits: u64) -> Result<u64, IntervalError> {
         let next = if bits & self.sign != 0 {
             bits - 1
@@ -104,16 +121,17 @@ impl Format {
         self.finite(next).map_err(|_| IntervalError::Overflow)
     }
 
+    /// Return the adjacent lesser finite encoding, or overflow at the negative extreme.
     pub(crate) fn next_down(self, bits: u64) -> Result<u64, IntervalError> {
         self.next_up(self.negate(bits))
             .map(|next| self.negate(next))
     }
 
-    // Compare (b-a) with (d-c) via b+c-a-d. Each finite endpoint is an
-    // integer on the format's minimum grid. Four binary64 magnitudes sum to
-    // fewer than 2^2100 grid units (33 u64 limbs); binary32 needs 279 bits
-    // (5 limbs). Keep positive/negative sums separately, then compare them.
-    // No rounding, floating-point operations or allocation is involved.
+    /// Compare (b-a) with (d-c) via b+c-a-d. Each finite endpoint is an
+    /// integer on the format's minimum grid. Four binary64 magnitudes sum to
+    /// fewer than 2^2100 grid units (33 u64 limbs); binary32 needs 279 bits
+    /// (5 limbs). Keep positive/negative sums separately, then compare them.
+    /// No rounding, floating-point operations or allocation is involved.
     pub(crate) fn compare_width<const L: usize>(self, a: u64, b: u64, c: u64, d: u64) -> Ordering {
         let mut positive = [0_u64; L];
         let mut negative = [0_u64; L];
@@ -148,8 +166,9 @@ impl Format {
         positive.iter().rev().cmp(negative.iter().rev())
     }
 
-    // A coefficient on an output grid; magnitude has at most F+2 bits,
-    // and any extra bit is the carry from rounding into the next binade.
+    /// Encode a nonnegative coefficient on its output grid or return overflow above
+    /// the largest finite endpoint. The coefficient has at most F+2 bits, where F
+    /// is the stored fraction width. An extra bit represents a rounding carry.
     fn encode(self, magnitude: u128, grid: i32) -> Result<u64, IntervalError> {
         if magnitude == 0 {
             return Ok(0);
@@ -173,11 +192,11 @@ impl Format {
         Ok(((top + self.bias()) as u64) << f | ((significand as u64) & ((1u64 << f) - 1)))
     }
 
-    // Principal root of a nonnegative finite endpoint. For x=m*2^e with
-    // h=floor(log2(m)), sqrt(x) has top exponent floor((e+h)/2).
-    // Its target grid g=top-F yields a nonnegative shift e-2g=2F-h+parity.
-    // Thus m << (e-2g) has at most 2F+2 <= 106 bits. Every nonzero
-    // binary32/64 root is normal, including roots of subnormal inputs.
+    /// Principal root of a nonnegative finite endpoint. For x=m*2^e with
+    /// h=floor(log2(m)), sqrt(x) has top exponent floor((e+h)/2).
+    /// Its target grid g=top-F yields a nonnegative shift e-2g=2F-h+parity.
+    /// Thus m << (e-2g) has at most 2F+2 <= 106 bits. Every nonzero
+    /// binary32/64 root is normal, including roots of subnormal inputs.
     pub(crate) fn sqrt(self, bits: u64) -> Result<(u64, u64), IntervalError> {
         let value = self.decode(bits);
         debug_assert!(!value.negative);
@@ -191,6 +210,7 @@ impl Format {
         Ok((self.encode(lower, grid)?, self.encode(upper, grid)?))
     }
 
+    /// Reflect a pair of nonnegative directed bounds when the exact result is negative.
     fn signed(self, lower: u64, upper: u64, negative: bool) -> (u64, u64) {
         if negative {
             (self.negate(upper), self.negate(lower))
@@ -199,6 +219,7 @@ impl Format {
         }
     }
 
+    /// Bracket one exact dyadic by adjacent finite endpoints, using the discarded bits for the upper bound.
     fn rounded(self, value: Dyadic) -> Result<(u64, u64), IntervalError> {
         let m = value.magnitude;
         if m == 0 {
@@ -223,6 +244,7 @@ impl Format {
         Ok(self.signed(lower, upper, value.negative))
     }
 
+    /// Enclose the exact sum. Align nearby significands, or use the neighbor in the direction of the small addend for a large exponent gap.
     pub(crate) fn add(self, a: u64, b: u64) -> Result<(u64, u64), IntervalError> {
         if a == 0 {
             return Ok((b, b));
@@ -266,6 +288,7 @@ impl Format {
         })
     }
 
+    /// Multiply the exact significands in u128 and round the signed dyadic product outward.
     pub(crate) fn mul(self, a: u64, b: u64) -> Result<(u64, u64), IntervalError> {
         let x = self.decode(a);
         let y = self.decode(b);
@@ -276,9 +299,9 @@ impl Format {
         })
     }
 
-    // Divide the exact inputs before adding, without rounding either half.
-    // The existing wide adder retains the subnormal tail and handles large
-    // exponent gaps. This also avoids overflowing a sum whose mean is finite.
+    /// Divide the exact inputs before adding, without rounding either half.
+    /// The existing wide adder retains the subnormal tail and handles large
+    /// exponent gaps. This also avoids overflowing a sum whose mean is finite.
     pub(crate) fn half_sum(self, a: u64, b: u64) -> Result<(u64, u64), IntervalError> {
         let mut x = self.decode(a);
         let mut y = self.decode(b);
@@ -287,12 +310,12 @@ impl Format {
         self.add_wide(x, y)
     }
 
-    // Add two exact dyadics with at most 106 magnitude bits each. Choose a
-    // common work grid giving the dominant operand bit 126, leaving one carry
-    // bit. At most the smaller operand loses a fractional tail. A lost tail
-    // implies a top-bit separation of at least 21, so cancellation cannot make
-    // the result small or its IEEE spacing finer than the work grid. Therefore
-    // the tail can change the final bounds only at an exact IEEE grid point.
+    /// Add two exact dyadics with at most 106 magnitude bits each. Choose a
+    /// common work grid giving the dominant operand bit 126, leaving one carry
+    /// bit. At most the smaller operand loses a fractional tail. A lost tail
+    /// implies a top-bit separation of at least 21, so cancellation cannot make
+    /// the result small or its IEEE spacing finer than the work grid. Therefore
+    /// the tail can change the final bounds only at an exact IEEE grid point.
     fn add_wide(self, x: Dyadic, y: Dyadic) -> Result<(u64, u64), IntervalError> {
         if x.magnitude == 0 {
             return self.rounded(y);
@@ -348,6 +371,7 @@ impl Format {
         }
     }
 
+    /// Accumulate the exact significand product and offset before projecting to this format.
     pub(crate) fn affine(
         self,
         x: u64,
@@ -366,6 +390,7 @@ impl Format {
         )
     }
 
+    /// Round the signed ratio outward by integer quotient and remainder. A zero divisor fails before a zero numerator can succeed.
     pub(crate) fn div(self, a: u64, b: u64) -> Result<(u64, u64), IntervalError> {
         if b == 0 {
             return Err(IntervalError::ContainsZero);
@@ -408,6 +433,7 @@ impl Format {
         ))
     }
 
+    /// Bound a nonnegative integer power by repeated directed products. Restore the sign for a negative base and odd exponent.
     pub(crate) fn power(self, bits: u64, mut exponent: u32) -> Result<(u64, u64), IntervalError> {
         let negative = bits & self.sign != 0 && !exponent.is_multiple_of(2);
         let mut base = (bits & (self.sign - 1), bits & (self.sign - 1));
@@ -431,16 +457,20 @@ mod tests;
 
 #[cfg(any(feature = "float-enclosure", feature = "dyadic"))]
 impl Format {
+    /// Number of stored fraction bits below the exponent field.
     fn fraction(self) -> u32 {
         self.infinity.trailing_zeros()
     }
+    /// Exponent bias for the normal encodings of this format.
     fn bias(self) -> i32 {
         ((self.infinity >> self.fraction()) >> 1) as i32
     }
+    /// Exponent of one unit on the subnormal grid.
     fn minimum(self) -> i32 {
         1 - self.bias() - self.fraction() as i32
     }
 
+    /// Recover the exact signed significand and its binary weight from a finite bit pattern.
     fn decode(self, bits: u64) -> Dyadic {
         let f = self.fraction();
         let field = (bits & self.infinity) >> f;
@@ -457,9 +487,10 @@ impl Format {
     }
 
     #[cfg(feature = "dyadic")]
+    /// Return the signed integer coefficient and binary exponent of a finite binary32 or binary64 endpoint.
     pub(crate) fn exact_parts(self, bits: u64) -> (i64, i32) {
         let value = self.decode(bits);
-        // All input significands have at most 53 bits, including their sign.
+        // The unsigned magnitude has at most 53 bits and its signed value fits i64.
         let magnitude = value.magnitude as i64;
         (
             if value.negative {
@@ -471,8 +502,8 @@ impl Format {
         )
     }
 
-    // The caller has already validated finite bits. Keep this allocation and
-    // admission authority shared by enclosure conversion and exact scalar ingress.
+    /// The caller has already validated finite bits. Keep this allocation and
+    /// admission authority shared by enclosure conversion and exact scalar ingress.
     #[cfg(feature = "dyadic")]
     #[inline(always)]
     pub(crate) fn dyadic_point(
@@ -490,6 +521,7 @@ impl Format {
     }
 
     #[cfg(feature = "float-enclosure")]
+    /// Decode a finite source-format endpoint and enclose its exact value on the destination grid.
     pub(crate) fn enclose_from(self, source: Self, bits: u64) -> Result<(u64, u64), IntervalError> {
         self.rounded(source.decode(bits))
     }

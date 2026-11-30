@@ -1,12 +1,16 @@
+//! Exercise finite proposal bits, native estimates and checked replay at each IEEE width.
 #![cfg(feature = "float-proposal")]
 
 use hyperinterval::{F32ProposalInterval, F64ProposalInterval, IntervalError};
 
+/// Run the same proposal contracts with the native arithmetic and unsigned encodings of each width.
 macro_rules! cases {
-    ($module:ident, $interval:ident, $float:ty, $bits:ty) => {
+    ($module:ident, $interval:ident, $enclosure:ident, $float:ty, $bits:ty) => {
+        /// Width-specific ingress, native arithmetic, midpoint and optional wire replay cases.
         mod $module {
             use super::*;
 
+            /// Compare every small signed subnormal midpoint with exact integer half-to-even rounding.
             #[test]
             fn midpoint_rounds_once_on_the_subnormal_grid() {
                 let grid = |units: i32| {
@@ -44,6 +48,7 @@ macro_rules! cases {
                 }
             }
 
+            /// Require ordered finite bounds, canonical input zeros, preserved subnormals and a distinct empty state.
             #[test]
             fn finite_order_and_special_values() {
                 assert_eq!(
@@ -93,6 +98,7 @@ macro_rules! cases {
                 assert!(!($interval::point(0.0).unwrap().is_empty()));
             }
 
+            /// Exercise native corner estimates, empty and error precedence, and a rounded sum that misses the exact value.
             #[test]
             fn arithmetic_remains_approximate_and_failures_stay_explicit() {
                 let x = $interval::new(-2.0, 3.0).unwrap();
@@ -125,6 +131,11 @@ macro_rules! cases {
                     Err(IntervalError::NonFiniteEndpoint)
                 );
                 let max = $interval::point(<$float>::MAX).unwrap();
+                // The exact affine result is MAX, but the native product overflows first.
+                assert_eq!(
+                    max.affine(2.0, -<$float>::MAX),
+                    Err(IntervalError::Overflow)
+                );
                 assert_eq!(max.add(&max), Err(IntervalError::Overflow));
                 assert_eq!(
                     max.mul(&$interval::point(2.0).unwrap()),
@@ -140,6 +151,7 @@ macro_rules! cases {
                 assert_eq!(rounded.estimates(), Some((1.0, 1.0)));
             }
 
+            /// Compare 10,000 reproducible input pairs with native finite classification and numerical order.
             #[test]
             fn random_bit_ingress_matches_ieee_order() {
                 let mut seed = 0x972b_fea9_c713_d021u64;
@@ -163,6 +175,7 @@ macro_rules! cases {
                 }
             }
 
+            /// Revalidate native-width bit pairs and reject invalid encodings on import.
             #[cfg(feature = "serde")]
             #[test]
             fn replay_uses_validated_bits_and_preserves_proposal_type() {
@@ -179,13 +192,59 @@ macro_rules! cases {
                     assert!(serde_json::from_slice::<$interval>(&invalid).is_err());
                 }
             }
+
+            /// Translation can round away an exact half. Decoding the resulting bits as a
+            /// finite enclosure adopts zero, while exact source replay yields the original half.
+            #[cfg(all(feature = "serde", feature = "float-enclosure", feature = "rational"))]
+            #[test]
+            fn reading_proposal_bits_as_endpoints_cannot_recover_the_source() {
+                use hyperinterval::$enclosure;
+                if !$enclosure::backend_supported() {
+                    return;
+                }
+                let offset = (1_u64 << <$float>::MANTISSA_DIGITS) as $float;
+                let shift = $interval::point(offset).unwrap();
+                let translated = $interval::point(0.5).unwrap().add(&shift).unwrap();
+                let returned = translated.sub(&shift).unwrap();
+                let wire = serde_json::to_vec(&returned).unwrap();
+                assert_eq!(wire, b"[0,0]");
+                let adopted: $enclosure = serde_json::from_slice(&wire).unwrap();
+                assert_eq!(adopted, $enclosure::point(0.0).unwrap());
+                assert!(!adopted.contains_point(0.5).unwrap());
+                let half = hyperreal::Rational::fraction(1, 2).unwrap();
+                let shift = hyperreal::Rational::try_from(offset).unwrap();
+                let replayed = (&half + &shift) - &shift;
+                assert_eq!(replayed, half);
+                assert!(!adopted.to_rational().contains_point(&replayed));
+            }
         }
     };
 }
 
-cases!(binary32, F32ProposalInterval, f32, u32);
-cases!(binary64, F64ProposalInterval, f64, u64);
+cases!(binary32, F32ProposalInterval, F32Enclosure, f32, u32);
+cases!(binary64, F64ProposalInterval, F64Enclosure, f64, u64);
 
+/// JSON carries the unsigned bits only. A binary32 one decodes as a binary64
+/// subnormal if the receiving application supplies the wrong proposal type.
+#[cfg(feature = "serde")]
+#[test]
+fn proposal_replay_requires_the_original_ieee_width() {
+    let one = F32ProposalInterval::point(1.0).unwrap();
+    let wire = serde_json::to_string(&one).unwrap();
+    assert_eq!(wire, "[1065353216,1065353216]");
+    assert_eq!(
+        serde_json::from_str::<F32ProposalInterval>(&wire).unwrap(),
+        one
+    );
+    let (lo, hi) = serde_json::from_str::<F64ProposalInterval>(&wire)
+        .unwrap()
+        .estimates()
+        .unwrap();
+    assert_eq!((lo.to_bits(), hi.to_bits()), (0x3f80_0000, 0x3f80_0000));
+    assert!(lo.is_subnormal());
+}
+
+/// Check the native binary32 half-width against an integer ties-to-even oracle and maximum finite inputs.
 #[test]
 fn binary32_radius_rounds_the_exact_half_width_once() {
     let grid = |n: i32| {

@@ -1,8 +1,11 @@
+//! Native binary32 and binary64 endpoint estimates for proposing work to an exact verifier.
+
 use crate::IntervalError;
 use crate::bounds::Bounds;
 use crate::ieee::{BINARY32, BINARY64};
 use core::cmp::Ordering;
 
+/// Generate one proposal type using its native arithmetic and matching IEEE bit width.
 macro_rules! proposal {
     ($name:ident, $float:ty, $bits:ty, $format:ident) => {
         /// Finite primitive endpoint estimates for non-authoritative proposals.
@@ -13,35 +16,34 @@ macro_rules! proposal {
         /// source through an authoritative backend. No proposal-to-certificate
         /// conversion exists.
         ///
-        /// ```compile_fail
-        /// use hyperinterval::F32ProposalInterval;
-        /// let p = F32ProposalInterval::point(1.0).unwrap();
-        /// p.contains_point(1.0); // A proposal cannot certify membership.
-        /// ```
-        ///
-        /// ```compile_fail
-        /// use hyperinterval::F64ProposalInterval;
-        /// let p = F64ProposalInterval::point(1.0).unwrap();
-        /// p.signs(); // A proposal cannot supply authoritative sign sets.
-        /// ```
-        #[cfg_attr(
-            feature = "rational",
-            doc = "
-```compile_fail
-use hyperinterval::{F64ProposalInterval, RationalInterval};
-let proposal = F64ProposalInterval::point(1.0).unwrap();
-let certified: RationalInterval = proposal.into();
-```
-"
+        /// Empty operands propagate through arithmetic after division and affine input
+        /// checks. A nonfinite arithmetic candidate yields [`IntervalError::Overflow`].
+        /// Serde writes an optional pair of unsigned IEEE bit patterns. Replay at the
+        /// original width restores the estimates, with either input zero sign encoded as +0.
+        /// The application supplies the format width and the fact that these bits are
+        /// estimates. A strict enclosure of the same width uses the same endpoint
+        /// encoding. Reading the bits as exact endpoints cannot certify the proposed
+        /// computation. Retain its source separately for verification.
+        #[doc = concat!(
+            "\n```compile_fail,E0599\nuse hyperinterval::", stringify!($name), " as Proposal;\n",
+            "let p = Proposal::point(1.0).unwrap();\np.contains_point(1.0);\n```\n",
+            "\n```compile_fail,E0599\nuse hyperinterval::", stringify!($name), " as Proposal;\n",
+            "let p = Proposal::point(1.0).unwrap();\np.signs();\n```"
         )]
+        #[cfg_attr(feature = "rational", doc = concat!(
+            "\n```compile_fail,E0277\nuse hyperinterval::", stringify!($name), " as Proposal;\n",
+            "let p = Proposal::point(1.0).unwrap();\nlet _: hyperinterval::RationalInterval = p.into();\n```"
+        ))]
         #[derive(Clone, Copy, Debug)]
         pub struct $name {
+            /// Finite ordered native estimates, absent for the empty proposal.
             estimates: Option<Bounds<$float>>,
         }
 
         // Equality compares canonical stored bits, not native floating-point
         // predicates that may be affected by subnormal environment settings.
         impl PartialEq for $name {
+            /// Compare the canonical endpoint encodings, including subnormals, or two empty states.
             fn eq(&self, other: &Self) -> bool {
                 let bits =
                     |value: &Self| value.estimates().map(|(a, b)| (a.to_bits(), b.to_bits()));
@@ -58,14 +60,15 @@ let certified: RationalInterval = proposal.into();
                 Self::from_bits(lower.to_bits(), upper.to_bits())
             }
 
-            // An integer call boundary keeps zero canonicalization independent
-            // of DAZ while allowing the validator to specialize for this width.
+            /// Validate both encodings before using their native views. The out-of-line integer
+            /// boundary preserves subnormal distinctions under denormals-are-zero mode.
             #[inline(never)]
             fn from_bits(lower: $bits, upper: $bits) -> Result<Self, IntervalError> {
                 let (a, b) = $format.ordered_finite_pair(u64::from(lower), u64::from(upper))?;
                 Ok(Self::from_ordered_bits(a as $bits, b as $bits))
             }
 
+            /// Store two finite, zero-canonicalized encodings in previously established order.
             fn from_ordered_bits(lower: $bits, upper: $bits) -> Self {
                 Self {
                     estimates: Some(Bounds::ordered(
@@ -101,8 +104,8 @@ let certified: RationalInterval = proposal.into();
                 self.estimates().map(|(a, b)| a.midpoint(b))
             }
 
-            // Validate every arithmetic result before selecting extrema. Bit
-            // keys avoid treating subnormals as zero under a DAZ environment.
+            /// Reject any nonfinite candidate, otherwise select the outermost estimates by bit
+            /// order. An empty slice gives an empty proposal.
             fn collect(values: &[$float]) -> Result<Self, IntervalError> {
                 let mut range: Option<(u64, u64)> = None;
                 for value in values {
@@ -180,8 +183,9 @@ let certified: RationalInterval = proposal.into();
                 }
             }
 
-            /// Native estimates of `scale * x + offset`. Scalar inputs are
-            /// validated even when this proposal is empty.
+            /// Multiply by the finite scale, then add the finite offset in a second rounded
+            /// operation. A nonfinite intermediate product fails even if the mathematical
+            /// sum would fit. Scalar validation precedes empty propagation.
             pub fn affine(&self, scale: $float, offset: $float) -> Result<Self, IntervalError> {
                 let scale = Self::point(scale)?;
                 let offset = Self::point(offset)?;
@@ -191,6 +195,7 @@ let certified: RationalInterval = proposal.into();
 
         #[cfg(feature = "serde")]
         impl serde::Serialize for $name {
+            /// Encode the optional pair of endpoint bit patterns at the proposal’s native width.
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 self.estimates()
                     .map(|(a, b)| (a.to_bits(), b.to_bits()))
@@ -200,6 +205,7 @@ let certified: RationalInterval = proposal.into();
 
         #[cfg(feature = "serde")]
         impl<'de> serde::Deserialize<'de> for $name {
+            /// Validate finiteness and order at the receiving width, canonicalizing both zero signs.
             fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                 match Option::<($bits, $bits)>::deserialize(deserializer)? {
                     None => Ok(Self::empty()),
