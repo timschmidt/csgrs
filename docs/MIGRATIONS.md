@@ -1,5 +1,20 @@
 # Migrations
 
+## Cartesian interval partition budgets and atlas results (2026-11-30)
+
+Existing `bisect_axis` callers keep the same closed children and typed
+failure interface. Recompute recorded work counters that include a box
+partition. The split axis now uses the scalar `DyadicInterval::bisect`
+cost, and each child still pays for its copies of the other lanes.
+
+Regenerate Hyperlattice-interval resource reports before comparing them.
+The atlas now measures the returned value through its lifetime, including
+the box used to store its concrete type. A failed sample identifies
+fixture preparation or evaluation. The narrow series is named
+`narrow (one source step)`. Series labels seed the fixture generator,
+so the renamed series draws a different deterministic stream. The
+Krawczyk shape sweep now varies the coefficient perturbation in A = I + E.
+
 ## Hypertri circuit flips and topology replay (2026-11-30)
 
 Recheck saved bistellar flip decisions before replay. Supply the complete

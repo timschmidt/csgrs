@@ -43,6 +43,7 @@ required-features = ["fixed"]
 
 [[example]]
 name = "perf_atlas"
+test = true
 required-features = ["fixed", "rational", "dyadic", "float-enclosure"]
 
 [[example]]

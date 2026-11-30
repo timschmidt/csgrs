@@ -15,6 +15,7 @@ pub struct SdfSubdivisionOptions {
     pub max_cells: usize,
 }
 impl Default for SdfSubdivisionOptions {
+    /// Evaluate on the 2^-48 grid, with at most eight bisections per path and 1,023 records.
     fn default() -> Self {
         Self {
             precision: -48,

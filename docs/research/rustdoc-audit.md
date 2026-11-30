@@ -33279,6 +33279,59 @@ case records different input preconditions. The repository format check
 and the integration-register tests passed. The register now records 99
 current file reviews out of 115 integrated files.
 
+## Cartesian dyadic partition and measured interval results (30 November 2026)
+
+Reviewed the current Hyperlattice-interval atlas, including its 30 generated
+operation factories, all dimensions and backend switches, dyadic-only split
+and regrid jobs, native inputs, timing callbacks and resource observers.
+The November 27 atlas record describes the pre-integration implementation.
+Rechecked the Cartesian subdivision implementation and its six exact tests,
+the SDF subdivision implementation, its standalone public witness and the
+eight subdivision cases included by the SDF enclosure-program harness.
+
+At `443f4f1fe` the Cartesian split of the one-lane box [0, 3] exhausted
+12 work units with a three-bit limit. Its two exact children are [0, 3/2]
+and [3/2, 3]. The scalar partition computes them within both limits. The
+Cartesian operation now calls it once, then copies the other axes into
+each child through the shared budget. The regression also requires typed
+work exhaustion at 11 units. Closed midpoint overlap, unchanged other
+coordinates, size/work failure, retry and minimum-grid overflow remain
+covered. The four-axis release comparison is recorded in the
+[feature tradeoff ledger](feature-tradeoffs.md#cartesian-dyadic-midpoint-partition-30-november-2026).
+
+Four atlas regressions failed on the starting revision. Asking for a shape
+reran arithmetic, width results had no shape, fixed preparation overflow
+lost its cause, and the two exact endpoints 2^53 + 3 and 2^53 + 5 both
+rounded to the interior binary64 value. The revised job retains each
+native output until the runner observes its heap and shape. Binary64
+fixtures use Hyperinterval's directed conversion. For singleton fixtures,
+the authoring rule explicitly selects the lower representable value.
+Tests additionally cover evaluation errors, singleton versus successful
+bisection, and the actual off-diagonal coefficient geometry of the four
+Krawczyk series.
+
+The quick resource CLI returned four scalar entries for every one of 48
+rational width points. Previously all 48 had absent shapes. All 36
+four-dimensional bisection series points returned eight lanes. The four
+Krawczyk shape series each completed six points before their ceilings.
+These points measure a completed inclusion decision and margin, including
+a decided false. They do not establish a root.
+
+The all-feature Hyperlattice-interval suite passed 107 top-level tests,
+including seven registered example tests and five doctests. The minimal
+dyadic subdivision target passed all six tests. Hyperinterval scalar splits
+(4), Hyperlattice facade checks (7), SDF enclosure and subdivision (34)
+and Hyperdynamics reachability (12) passed. Focused Clippy and private
+Rustdoc ran with warnings denied. The example also compiled with just
+its four required features.
+
+The private JSON inventory covered 177 authored atlas declarations and
+five derived members, all three Cartesian subdivision declarations and
+29 authored SDF subdivision declarations with ten derived members. The
+expanded test harnesses registered seven atlas and eight SDF subdivision
+acceptance cases. Format and integration-register checks passed. The
+register now records 100 current file reviews among 115 integrated files.
+
 ## Next work
 
 Continue with owning-crate implementations and remaining build/support files.

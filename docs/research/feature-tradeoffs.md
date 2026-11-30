@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Cartesian dyadic midpoint partition (30 November 2026)
+
+Compared the public four-axis `bisect_axis(0)` at `443f4f1fe` with the
+direct scalar partition on x86-64 Linux (Xeon E5-2680 v2, rustc 1.100.0,
+release mode). The first interval was [0, 3]. The remaining lanes were
+[9, 11], [−5/8, 1/2] and {1}. Each client checked both complete children
+against literal endpoints before measurement and retained them through
+the heap reading. Four alternating trials per revision each used seven
+timing batches. Warm resource measurements ran separately.
+
+| Measure | Previous | Direct scalar partition |
+| --- | ---: | ---: |
+| Median elapsed per call | 2.64 µs | 1.15 µs |
+| Scalar work units | 111 | 44 |
+| Allocations / total bytes | 29 / 232 | 15 / 120 |
+| Peak / retained heap bytes | 136 / 120 | 120 / 120 |
+| Observed stack bytes | 4,096 | 4,096 |
+| Linked development probe bytes | 709,680 | 699,752 |
+
+Keep the scalar delegation. It removes the translated intervals used
+to recover a midpoint already available in Hyperinterval. The separate
+atlas adapter now retains its returned value in a box and includes that
+storage in its measurements. The native partition client above measures the library entry point directly.
+
 ### Hypertri circuit validation and candidate storage (30 November 2026)
 
 Compared with `9b508a1f7` on x86-64 Linux, rustc 1.100.0, release mode.

@@ -110,3 +110,25 @@ fn partition_children_fit_a_cartesian_interior_across_extreme_scales() {
         assert_eq!(enclosing.subset_of(&half, &mut query), Ok(false));
     }
 }
+
+/// A one-axis box needs only the scalar split's work. Four three-bit stages
+/// suffice to put both exact closed children on the half-unit grid.
+#[test]
+fn one_axis_bisection_fits_the_scalar_partition_budget() {
+    let source = BoxN::new([d(0, 3, 0)]).unwrap();
+    let mut tight = DyadicBudget::new(3, 11);
+    assert_eq!(
+        source.bisect_axis(0, &mut tight),
+        Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+    );
+    let mut enough = DyadicBudget::new(3, 12);
+    let children = source.bisect_axis(0, &mut enough).unwrap().unwrap();
+    assert_eq!(
+        children,
+        [
+            BoxN::new([d(0, 3, -1)]).unwrap(),
+            BoxN::new([d(3, 6, -1)]).unwrap()
+        ]
+    );
+    assert_eq!(enough.remaining_work(), 0);
+}

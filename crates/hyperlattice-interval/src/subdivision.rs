@@ -19,13 +19,10 @@ impl<const N: usize> IntervalVector<DyadicInterval, N> {
     /// All arithmetic and retained scalar copies share the caller's budget.
     ///
     /// Checks the axis before emptiness and singleton status; these early outcomes
-    /// consume no scalar work. Otherwise constructs the exact half-width r first,
-    /// then intersects the selected interval with its translate by -r for the left
-    /// child and +r for the right. For endpoints a < b this gives the closed halves
-    /// from a to (a+b)/2 and from (a+b)/2 to b, without midpoint enclosure rounding.
-    ///
-    /// Both selected child lanes are computed before copying other coordinates,
-    /// left array first and right array second, each in index order. Selected lanes
+    /// consume no budget. The selected coordinate uses
+    /// [`DyadicInterval::bisect`], which constructs both children on their
+    /// exact common grid before copying the other coordinates into each
+    /// array, left first and right second, each in index order. Selected lanes
     /// are moved once from temporary Options; other lanes use the scalar power-one
     /// copy path. Resource failures can precede representability errors. Failure
     /// returns neither child, leaves the source unchanged and retains prior charges.
@@ -43,13 +40,11 @@ impl<const N: usize> IntervalVector<DyadicInterval, N> {
         let Some(lanes) = self.lanes() else {
             return Ok(None);
         };
-        let lane = &lanes[axis];
-        if lane.is_singleton() {
+        let Some([left, right]) = lanes[axis].bisect(budget)? else {
             return Ok(None);
-        }
-        let radius = lane.radius(budget)?;
-        let mut left = Some(lane.intersection(&lane.sub(&radius, budget)?, budget)?);
-        let mut right = Some(lane.intersection(&lane.add(&radius, budget)?, budget)?);
+        };
+        let mut left = Some(left);
+        let mut right = Some(right);
         let left = array_result(|i| {
             if i == axis {
                 Ok(left.take().expect("axis visited once"))

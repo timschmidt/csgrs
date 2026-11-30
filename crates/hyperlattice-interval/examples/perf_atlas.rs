@@ -7,23 +7,17 @@
 //! # Input and timing contracts
 //!
 //! Factories build owned fixtures outside callback timing. A callback creates fresh
-//! backend contexts and performs its specified workload; some workloads include
-//! cloning, validation or several dependent operations. Most callbacks black-box
-//! and drop Results through done; Bisect short-circuits unmatched outcomes.
-//! Preparation errors become constant-false jobs, and
-//! runtime Result errors become false via done, losing their typed cause. The runner
-//! classifies the initial callback outcome; later timing batches do not independently
-//! validate every result. A true callback is arithmetic completion, not an independent
-//! correctness check or necessarily a true inclusion/contraction certificate.
+//! backend contexts and performs its specified workload. Each completed call owns
+//! its output in a type-erased box through the runner's heap-retention reading.
+//! Shape inspection borrows that same output. Preparation and evaluation failures
+//! retain their native diagnostics. A completed predicate may have answered false.
 //!
-//! The source Pair is a generator recipe, not a common exact operand for all backends.
-//! Fixed nonpoints are rounded outward, but points floor to one lattice point. The
-//! floating converter reduces to at most 62 integer bits, casts to binary64 and scales
-//! in chunks; these latter operations are not directed rounding and do not certify
-//! containment of the recipe's exact endpoints. Its point branch retains one float.
+//! Fixed-grid nonpoints enclose the unperturbed dyadic recipe. Point recipes use
+//! the lower representable grid point. Binary64 fixtures use the native outward
+//! dyadic conversion and select its lower endpoint when a singleton is required.
 //! Dyadics preserve the unperturbed recipe exactly; rationals apply extra fractions.
 //! Benchmark success is relative to these admitted backend inputs. The series label
-//! "narrow (1 ulp)" denotes one source-mantissa step before perturbation/conversion,
+//! "narrow (one source step)" denotes one source-mantissa step before perturbation/conversion,
 //! not necessarily one representable step of the destination backend.
 //!
 //! Only dyadic callbacks have an arithmetic size/work budget, freshly initialized
@@ -41,7 +35,7 @@
 //! - `Dot`: ordered products and sums of independent vector lanes in one context.
 //! - `Hull`: Cartesian hull of two vectors.
 //! - `Intersection`: intersect a with a precomputed hull containing a.
-//! - `Subset`: test a against that containing hull; Ok(false) would still count as completion.
+//! - `Subset`: return the Boolean inclusion decision for a and its containing hull.
 //! - `VectorNormOne`: enclose the sum of absolute lane values.
 //! - `VectorNormInfinity`: enclose the largest absolute lane value.
 //! - `Widths`: compute every lane width on the backend's width carrier.
@@ -74,8 +68,8 @@
 //! - `Krawczyk`: compute residual, correction, remainder, contraction margin and
 //!   K=c-Y(Ac-b)+(I-YA)(X-c), then test interior inclusion. The job accepts Ok even
 //!   when inclusion is false or the margin is not positive; no root theorem is asserted.
-//!   Explicit point/narrow shape overrides mean the by-shape label does not control
-//!   the Krawczyk box or coefficients. Signed point radii are hulled to construct X.
+//!   Shape sweeps vary the perturbation E in A = I + E. Other sweeps use narrow E.
+//!   Signed point offsets are hulled about the center to construct X.
 //! - `Bisect`: choose the widest axis during preparation, then require a successful
 //!   Some pair of halves; explicit point fixtures can produce an unsuccessful job.
 //! - `Regrid`: project outward to the grid 2^(spec.exp-16), without changing the source.
@@ -83,19 +77,18 @@
 //! Resource runs (`--resources`) report result shapes: `nodes` counts interval
 //! entries, `bits` is the largest endpoint (dyadic mantissa bits, rational
 //! numerator plus denominator; 0 for fixed-point and binary64 backends). The
-//! timed job is unchanged; the shape reader reruns the same deterministic
-//! operation after the measured call to read its result.
+//! result box is part of the measured cost. Width arrays count one scalar per
+//! lane. Boolean and index results have zero interval entries.
 use hyperlattice_interval::hyperinterval::{
-    DyadicBudget, DyadicInterval, F64Enclosure, FixedInterval, IntervalError, RationalInterval,
+    DyadicBudget, DyadicInterval, F64Enclosure, F64Width, FixedInterval, FixedWidth, IntervalError,
+    RationalInterval,
 };
 use hyperlattice_interval::{
     AffineChain, AffineMap, CenteredMatrix, CenteredVector, IntervalArithmetic,
     IntervalLatticeError, IntervalMatrix, IntervalVector,
 };
 use num_bigint::{BigInt, Sign};
-use perf_atlas::{Atlas, Rng, Shaped, powers_of_two};
-use std::hint::black_box;
-use std::rc::Rc;
+use perf_atlas::{Atlas, Outcome, Rng, powers_of_two};
 
 /// Heap accounting for `--resources` runs; only this atlas binary installs it.
 #[global_allocator]
@@ -105,7 +98,7 @@ static ALLOCATOR: perf_atlas::CountingAllocator = perf_atlas::CountingAllocator;
 type Q16 = FixedInterval<i32, 16>;
 /// Signed i64 fixed intervals with 32 fractional bits for the wider fixed backend.
 type Q32 = FixedInterval<i64, 32>;
-/// Native Cartesian error used while preparing or executing jobs, before Boolean reduction.
+/// Native Cartesian error used while preparing or executing jobs, with its scalar or Cartesian diagnostic.
 type Error = IntervalLatticeError;
 
 /// Exact series/dispatch label for Q16; used in magnitude sweeps.
@@ -139,7 +132,7 @@ enum Shape {
 /// Stable display labels and generator choices; their order also drives random selection.
 const SHAPES: [(&str, Shape); 4] = [
     ("point", Shape::Point),
-    ("narrow (1 ulp)", Shape::Narrow),
+    ("narrow (one source step)", Shape::Narrow),
     ("wide", Shape::Wide),
     ("zero-straddling", Shape::Straddle),
 ];
@@ -278,36 +271,10 @@ fn shifted(m: &BigInt, shift: i64, up: bool) -> BigInt {
     }
 }
 
-/// Scale a float by powers of two in chunks of at most 1000 exponent units.
-/// Intermediate underflow/overflow or rounding is not repaired; the number of loop
-/// iterations grows with the exponent. This is fixture conversion, not directed rounding.
-fn ldexp(mut x: f64, mut e: i64) -> f64 {
-    while e > 1000 {
-        x *= 2f64.powi(1000);
-        e -= 1000;
-    }
-    while e < -1000 {
-        x *= 2f64.powi(-1000);
-        e += 1000;
-    }
-    x * 2f64.powi(e as i32)
-}
-
-/// Reduce to at most 62 integer bits with the requested floor/ceiling, cast to f64,
-/// then apply the adjusted exponent. The final cast/scaling can round either way,
-/// so up controls only integer truncation, not a certified real endpoint bound.
-/// The expect relies on that bit reduction; configured recipes keep exponent arithmetic
-/// and shifts representable. Extreme conversions can produce zero or infinity.
-fn to_f64(m: &BigInt, scale: i64, up: bool) -> f64 {
-    let extra = m.bits().saturating_sub(62) as i64;
-    let top = i64::try_from(shifted(m, -extra, up)).expect("62-bit mantissa");
-    ldexp(top as f64, scale + extra)
-}
-
 /// Atlas-only fixture conversion and fresh-context interface over native interval arithmetic.
 /// Conversions may quantize the recipe; successful operations are exact/enclosing only
 /// relative to the resulting backend carrier. This trait is not a lossless adapter contract.
-trait Backend: IntervalArithmetic + Measure + 'static {
+trait Backend: IntervalArithmetic<Width: Measure + 'static> + Measure + 'static {
     /// Create a new context for one callback or explicit preparation operation.
     fn context() -> Self::Context;
     /// Admit one generated recipe under this backend's conversion rules; native failures propagate.
@@ -322,9 +289,11 @@ trait Backend: IntervalArithmetic + Measure + 'static {
 /// Structure of a result, for resource atlases: `nodes` counts interval
 /// entries, `bits` is the largest stored endpoint.
 trait Measure {
+    /// Count retained entries and find the largest variable-size endpoint in the stored value.
     fn measure(&self) -> perf_atlas::Shape;
 }
 
+/// Fold nonempty Cartesian lanes into an entry count and the maximum backend bit measure.
 fn entries<'a, B: Backend>(lanes: impl IntoIterator<Item = &'a B>) -> perf_atlas::Shape {
     lanes
         .into_iter()
@@ -335,6 +304,7 @@ fn entries<'a, B: Backend>(lanes: impl IntoIterator<Item = &'a B>) -> perf_atlas
         })
 }
 
+/// Combine disjoint results by adding entry counts and keeping the larger endpoint cost.
 fn either(a: perf_atlas::Shape, b: perf_atlas::Shape) -> perf_atlas::Shape {
     perf_atlas::Shape {
         nodes: a.nodes + b.nodes,
@@ -343,9 +313,11 @@ fn either(a: perf_atlas::Shape, b: perf_atlas::Shape) -> perf_atlas::Shape {
     }
 }
 
+/// Count a scalar interval as one stored entry using its backend-specific size measure.
 macro_rules! scalar_measure {
     ($($t:ty),*) => {$(
         impl Measure for $t {
+            /// Report this interval as one scalar result.
             fn measure(&self) -> perf_atlas::Shape {
                 entries([self])
             }
@@ -355,12 +327,14 @@ macro_rules! scalar_measure {
 scalar_measure!(Q16, Q32, F64Enclosure, DyadicInterval, RationalInterval);
 
 impl<B: Backend, const N: usize> Measure for IntervalVector<B, N> {
+    /// Count stored lanes of a nonempty Cartesian product.
     fn measure(&self) -> perf_atlas::Shape {
         self.lanes()
             .map_or(perf_atlas::Shape::default(), |l| entries(l))
     }
 }
 impl<B: Backend, const R: usize, const C: usize> Measure for IntervalMatrix<B, R, C> {
+    /// Traverse stored entries in row order and measure their maximum endpoint size.
     fn measure(&self) -> perf_atlas::Shape {
         self.rows().map_or(perf_atlas::Shape::default(), |r| {
             entries(r.iter().flatten())
@@ -368,12 +342,14 @@ impl<B: Backend, const R: usize, const C: usize> Measure for IntervalMatrix<B, R
     }
 }
 impl<T: Measure> Measure for Option<T> {
+    /// Measure a present payload, with zero entries for an absent value.
     fn measure(&self) -> perf_atlas::Shape {
         self.as_ref()
             .map_or(perf_atlas::Shape::default(), T::measure)
     }
 }
 impl<T: Measure, const K: usize> Measure for [T; K] {
+    /// Accumulate all element counts and retain the largest endpoint.
     fn measure(&self) -> perf_atlas::Shape {
         self.iter()
             .map(T::measure)
@@ -381,14 +357,46 @@ impl<T: Measure, const K: usize> Measure for [T; K] {
     }
 }
 impl<A: Measure, C: Measure> Measure for (A, C) {
+    /// Combine both returned components without rerunning their computations.
     fn measure(&self) -> perf_atlas::Shape {
         either(self.0.measure(), self.1.measure())
     }
 }
 /// Answers without interval entries.
 impl Measure for bool {
+    /// A truth value carries zero interval entries.
     fn measure(&self) -> perf_atlas::Shape {
         perf_atlas::Shape::default()
+    }
+}
+
+/// An axis index has no stored scalar interval entries.
+impl Measure for usize {
+    /// Return the empty interval census for a machine index.
+    fn measure(&self) -> perf_atlas::Shape {
+        perf_atlas::Shape::default()
+    }
+}
+
+/// One fixed-size exact width counts as a scalar with zero variable-size endpoint bits.
+impl<const F: u32> Measure for FixedWidth<F> {
+    /// Count the stored unsigned fixed-grid difference.
+    fn measure(&self) -> perf_atlas::Shape {
+        perf_atlas::Shape {
+            nodes: 1,
+            ..Default::default()
+        }
+    }
+}
+
+/// The retained binary64 endpoint difference is one fixed-size width.
+impl Measure for F64Width {
+    /// Count the width without projecting it to a rounded floating interval.
+    fn measure(&self) -> perf_atlas::Shape {
+        perf_atlas::Shape {
+            nodes: 1,
+            ..Default::default()
+        }
     }
 }
 
@@ -421,20 +429,21 @@ macro_rules! fixed_backend {
 fixed_backend!(Q16, i32, 16);
 fixed_backend!(Q32, i64, 32);
 
-/// Construct native float carriers from approximate recipe endpoints; qualification
-/// and finiteness are validated by F64Enclosure, not proved by this conversion.
+/// Admit the dyadic recipe through Hyperinterval's qualified directed binary64 conversion.
 impl Backend for F64Enclosure {
-    /// Use the unit context; float qualification is checked by native operations.
+    /// Ordinary binary64 operations need no caller-owned arithmetic context.
     fn context() {}
-    /// Convert unperturbed lower/upper recipes to floats and invoke native admission.
-    /// Points reuse only the lower conversion. Infinity or an unsupported floating
-    /// environment remains a native error; recipe containment is not certified.
+    /// Enclose both recipe endpoints. For a point fixture choose the lower binary64
+    /// endpoint explicitly to keep singleton map coefficients and centers admissible.
     fn from_pair(p: &Pair) -> Result<Self, IntervalError> {
-        let lo = to_f64(&p.lo, p.scale, false);
+        let dyadic = DyadicInterval::from_pair(p)?;
+        let enclosure = Self::from_dyadic(&dyadic, &mut DyadicInterval::context())?;
         if p.lo == p.hi {
-            return Self::point(lo);
+            let (lower, _) = enclosure.bounds().expect("nonempty dyadic recipe");
+            Self::point(lower)
+        } else {
+            Ok(enclosure)
         }
-        Self::new(lo, to_f64(&p.hi, p.scale, true))
     }
 }
 
@@ -451,6 +460,7 @@ impl Backend for DyadicInterval {
         let scale = i32::try_from(p.scale).map_err(|_| IntervalError::Overflow)?;
         Self::new(p.lo.clone(), p.hi.clone(), scale)
     }
+    /// Largest magnitude bit count of the two canonical dyadic mantissas.
     fn bits(&self) -> u64 {
         self.bounds()
             .map_or(0, |(lo, hi, _)| lo.bits().max(hi.bits()))
@@ -479,6 +489,7 @@ impl Backend for RationalInterval {
             format!("{hi}/{den}").parse().expect("generated rational"),
         )
     }
+    /// Maximum numerator-plus-denominator size of the two reduced rational endpoints.
     fn bits(&self) -> u64 {
         self.bounds().map_or(0, |(lo, hi)| {
             (lo.numerator().bits() + lo.denominator().bits())
@@ -550,76 +561,72 @@ fn point_map<B: Backend, const N: usize>(
     )
 }
 
-/// Repeatable callback retaining completion status and a deferred result-shape reader.
-/// Fixtures are prepared outside measurement; the reader can rerun the operation.
-type Job = Box<dyn Fn() -> Shaped<Ran>>;
+/// Prepared callback whose return value survives through the resource observer.
+type Job = Box<dyn Fn() -> Ran>;
 
-/// Observe Result success, black-box and drop the entire result, then return that bit.
-/// Ok(false), Ok(None) and nonpositive certificate margins still count as success.
-/// Error identity and successful output evidence are intentionally lost in this atlas.
-fn done<T>(result: Result<T, Error>) -> bool {
-    let ok = result.is_ok();
-    let _ = black_box(result);
-    ok
+/// Outcome from one measured call. The erased success value owns its full native representation.
+enum Ran {
+    /// A completed computation. The shape reader borrows this same allocation.
+    Completed(
+        /// Native output kept alive until the runner has read its allocation and shape.
+        Box<dyn Measure>,
+    ),
+    /// Input conversion or fixture construction failed before timing.
+    Preparation(
+        /// Error returned while generating or admitting the requested fixture.
+        Error,
+    ),
+    /// The requested arithmetic failed in the measured callback.
+    Evaluation(
+        /// Error raised while performing the operation on its admitted fixture.
+        Error,
+    ),
+    /// Bisection returned no children for a singleton or empty coordinate.
+    NoSplit,
 }
 
-/// Rederives a job's result after the measured call and reads its shape.
-type Reshape = Rc<dyn Fn() -> Option<perf_atlas::Shape>>;
-
-/// One timed call: whether it succeeded, and a handle that reruns the same
-/// deterministic operation for the shape reader. The timed call still drops
-/// its result inside the call, so time, heap and residue are unchanged; the
-/// handle costs one reference-count increment.
-struct Ran {
-    ok: bool,
-    reshape: Option<Reshape>,
-}
-impl perf_atlas::Outcome for Ran {
+impl Outcome for Ran {
+    /// Count completed payloads, including decided negative predicate answers.
     fn succeeded(&self) -> bool {
-        self.ok
+        matches!(self, Self::Completed(_))
+    }
+
+    /// Format the native fault and its stage after the measured call.
+    fn reason(&self) -> Option<String> {
+        match self {
+            Self::Completed(_) => None,
+            Self::Preparation(error) => Some(format!("preparation: {error:?}")),
+            Self::Evaluation(error) => Some(format!("evaluation: {error:?}")),
+            Self::NoSplit => Some("bisection produced no children".into()),
+        }
+    }
+
+    /// Read the returned representation after sampling its retained heap.
+    fn shape(&self) -> Option<perf_atlas::Shape> {
+        match self {
+            Self::Completed(value) => Some(value.measure()),
+            _ => None,
+        }
     }
 }
 
-/// A job from a timed body and the rerun that reads its result's shape.
-fn job_with(run: impl Fn() -> bool + 'static, reshape: Reshape) -> Job {
-    Box::new(move || {
-        Shaped::new(
-            Ran {
-                ok: run(),
-                reshape: Some(reshape.clone()),
-            },
-            |ran| ran.reshape.as_ref().and_then(|reshape| reshape()),
-        )
-    })
+/// Capture native inputs in a repeatable callback. Box a successful result exactly once.
+fn timed<T: Measure + 'static>(f: impl Fn() -> Result<T, Error> + 'static) -> Result<Job, Error> {
+    Ok(Box::new(move || match f() {
+        Ok(value) => Ran::Completed(Box::new(value)),
+        Err(error) => Ran::Evaluation(error),
+    }))
 }
 
-/// A job that times `done(f())`; the shape reader reruns `f`.
-fn timed<T: Measure>(f: impl Fn() -> Result<T, Error> + 'static) -> Result<Job, Error> {
-    let f = Rc::new(f);
-    let again = f.clone();
-    Ok(job_with(
-        move || done(f()),
-        Rc::new(move || again().ok().map(|r| r.measure())),
-    ))
-}
-
-/// An input the backend cannot represent: an immediately failed call.
-fn failed() -> Job {
-    Box::new(|| {
-        Shaped::new(
-            Ran {
-                ok: false,
-                reshape: None,
-            },
-            |_| None,
-        )
-    })
+/// Keep the failed preparation stage and error available to the runner.
+fn failed(error: Error) -> Job {
+    Box::new(move || Ran::Preparation(error))
 }
 
 /// An operation instantiated per backend and dimension.
 trait Op {
     /// Prepare a repeatable owned job for this backend/dimension outside callback timing.
-    /// Return preparation failures before execution; dispatch converts them to false jobs.
+    /// Return preparation failures before execution; dispatch retains their diagnostic in the job.
     fn build<B: Backend, const N: usize>(&self, spec: &Spec, rng: &mut Rng) -> Result<Job, Error>;
 }
 
@@ -651,7 +658,7 @@ macro_rules! op {
 
 /// Dispatch the exact backend label and one instantiated dimension to its factory.
 /// Unknown labels/dimensions panic as caller invariant failures. A preparation Err
-/// becomes a boxed constant-false callback, discarding its cause and failed setup cost.
+/// becomes a callback carrying its preparation diagnostic. Setup is outside timing.
 fn job<O: Op>(op: &O, backend: &str, n: usize, spec: &Spec, rng: &mut Rng) -> Job {
     /// Instantiate only DIMS for the selected backend; an unsupported dimension panics.
     macro_rules! dims {
@@ -679,12 +686,11 @@ fn job<O: Op>(op: &O, backend: &str, n: usize, spec: &Spec, rng: &mut Rng) -> Jo
         RATIONAL => dims!(RationalInterval),
         other => unreachable!("unknown backend {other}"),
     };
-    // An input the backend cannot represent is an immediately failed call.
-    built.unwrap_or_else(|_| failed())
+    built.unwrap_or_else(failed)
 }
 
 /// Invoke the prepared callback and return its status/shape wrapper.
-fn run(job: &Job) -> Shaped<Ran> {
+fn run(job: &Job) -> Ran {
     job()
 }
 
@@ -696,7 +702,7 @@ struct Settings {
     dims: Vec<f64>,
     /// Dimension subset for two-axis grids.
     grid_dims: Vec<f64>,
-    /// Requested mantissa widths for shape series, including one which pair clamps to two.
+    /// Powers of two from two through 4,096 mantissa bits for one-dimensional sweeps.
     bits: Vec<f64>,
     /// Requested widths for dimension/bit grids and selected randomized samples.
     grid_bits: Vec<f64>,
@@ -748,7 +754,7 @@ fn by_dimension<O: Op>(
     }
 }
 
-/// Register rational shape series at N=4 and randomized dyadic shapes over bit sizes.
+/// Register four rational shape series at N=4 and draw one dyadic shape per fuzz fixture.
 /// An operation's explicit shape override can supersede a series request; labels
 /// alone do not establish that its actual operands vary by the requested shape.
 fn by_shape<O: Op>(
@@ -759,7 +765,7 @@ fn by_shape<O: Op>(
     description: &str,
     op: &O,
 ) {
-    atlas.operation(group, &format!("{name} by shape"), "endpoint bits", &format!("{description} Rational endpoints with odd denominators, dimension 4, one interval shape per series."));
+    atlas.operation(group, &format!("{name} by shape"), "endpoint bits", &format!("{description} Rational recipes with odd perturbation denominators before binary scaling, dimension 4, one interval shape per series."));
     for (kind, shape) in SHAPES {
         atlas.sweep(
             kind,
@@ -778,21 +784,19 @@ fn by_shape<O: Op>(
         "dyadic, random shapes",
         &s.grid_bits,
         |bits, rng| {
-            job(
-                op,
-                DYADIC,
-                4,
-                &Spec::new(rng.range(1, bits as i64) as u32, 0),
-                rng,
-            )
+            let spec = Spec {
+                shape: Some(SHAPES[rng.below(SHAPES.len() as u64) as usize].1),
+                ..Spec::new(rng.range(1, bits as i64) as u32, 0)
+            };
+            job(op, DYADIC, 4, &spec, rng)
         },
         run,
     );
 }
 
 /// Register magnitude sweeps at N=4 and 24 requested mantissa bits for both fixed
-/// families, float and dyadic. Conversion failure and operation failure share the
-/// same Boolean outcome; this cannot by itself locate an arithmetic overflow boundary.
+/// families, float and dyadic. Each failure carries
+/// a diagnostic identifying whether the recipe or the measured operation failed.
 fn by_magnitude<O: Op>(
     atlas: &mut Atlas,
     s: &Settings,
@@ -899,35 +903,18 @@ op!(VectorNormInfinity, |spec, rng| {
 });
 op!(Widths, |spec, rng| {
     let a = vector::<B, N>(spec, None, rng)?;
-    // Widths have no stored endpoints to measure.
-    Ok(job_with(
-        move || done(a.widths(&mut B::context())),
-        Rc::new(|| None),
-    ))
+    timed(move || a.widths(&mut B::context()))
 });
 op!(WidestAxis, |spec, rng| {
     let a = vector::<B, N>(spec, None, rng)?;
-    Ok(job_with(
-        move || done(a.widest_axis(&mut B::context())),
-        Rc::new(|| None),
-    ))
+    timed(move || a.widest_axis(&mut B::context()))
 });
 op!(VectorMidpointRadius, |spec, rng| {
     let form = vector::<B, N>(spec, None, rng)?.midpoint_radius();
-    let form = Rc::new(form);
-    let again = form.clone();
-    Ok(job_with(
-        move || {
-            let mut context = B::context();
-            done(form.midpoint_enclosure(&mut context)) && done(form.radius_enclosure(&mut context))
-        },
-        Rc::new(move || {
-            let mut context = B::context();
-            let midpoint = again.midpoint_enclosure(&mut context).ok()?;
-            let radius = again.radius_enclosure(&mut context).ok()?;
-            Some(either(midpoint.measure(), radius.measure()))
-        }),
-    ))
+    timed(move || {
+        let ctx = &mut B::context();
+        Ok((form.midpoint_enclosure(ctx)?, form.radius_enclosure(ctx)?))
+    })
 });
 op!(CenteredVectorEnclosure, |spec, rng| {
     let center = vector::<B, N>(spec, Some(Shape::Point), rng)?;
@@ -988,20 +975,10 @@ op!(ContractionMargin, |spec, rng| {
 });
 op!(MatrixMidpointRadius, |spec, rng| {
     let form = matrix::<B, N, N>(spec, None, rng)?.midpoint_radius();
-    let form = Rc::new(form);
-    let again = form.clone();
-    Ok(job_with(
-        move || {
-            let mut context = B::context();
-            done(form.midpoint_enclosure(&mut context)) && done(form.radius_enclosure(&mut context))
-        },
-        Rc::new(move || {
-            let mut context = B::context();
-            let midpoint = again.midpoint_enclosure(&mut context).ok()?;
-            let radius = again.radius_enclosure(&mut context).ok()?;
-            Some(either(midpoint.measure(), radius.measure()))
-        }),
-    ))
+    timed(move || {
+        let ctx = &mut B::context();
+        Ok((form.midpoint_enclosure(ctx)?, form.radius_enclosure(ctx)?))
+    })
 });
 op!(CenteredMatrixEnclosure, |spec, rng| {
     let center = matrix::<B, N, N>(spec, Some(Shape::Point), rng)?;
@@ -1048,30 +1025,39 @@ op!(Chain, |spec, rng| {
     }
     timed(move || chain.enclosure(&mut B::context()))
 });
-op!(Krawczyk, |spec, rng| {
-    // Linear system A x = b with A = I + E, |E| small and slightly uncertain,
-    // a point preconditioner Y near I, a point center c and a box X around c.
+/// Prepare the coefficient matrix A = I + E and the point preconditioner Y for
+/// the Krawczyk workload. A specified shape controls every perturbation entry;
+/// dimension and magnitude sweeps use narrow entries by default.
+fn krawczyk_matrices<B: Backend, const N: usize>(
+    spec: &Spec,
+    rng: &mut Rng,
+) -> Result<[IntervalMatrix<B, N, N>; 2], Error> {
     let small = Spec {
         exp: spec.exp - 4 - (usize::BITS - N.leading_zeros()) as i32,
-        ..*spec
-    };
-    let unit = Spec {
-        shape: Some(Shape::Point),
-        bits: 1,
-        exp: 0,
         ..*spec
     };
     let identity =
         IntervalMatrix::<B, N, N>::new(array(|| array(|| B::zero().map_err(Error::from)))?)?
             .identity_minus(&mut B::context())?;
     let a = identity.add(
-        &matrix::<B, N, N>(&small, Some(Shape::Narrow), rng)?,
+        &matrix::<B, N, N>(&small, Some(spec.shape.unwrap_or(Shape::Narrow)), rng)?,
         &mut B::context(),
     )?;
     let y = identity.sub(
         &matrix::<B, N, N>(&small, Some(Shape::Point), rng)?,
         &mut B::context(),
     )?;
+    Ok([a, y])
+}
+
+op!(Krawczyk, |spec, rng| {
+    let [a, y] = krawczyk_matrices::<B, N>(spec, rng)?;
+    let unit = Spec {
+        shape: Some(Shape::Point),
+        bits: 1,
+        exp: 0,
+        ..*spec
+    };
     let b = vector::<B, N>(spec, Some(Shape::Point), rng)?;
     let c = vector::<B, N>(spec, Some(Shape::Point), rng)?;
     let radius = vector::<B, N>(&unit, Some(Shape::Point), rng)?;
@@ -1098,7 +1084,7 @@ trait DyadicOp {
 }
 
 /// Dispatch a dyadic operation over DIMS; unknown dimensions panic and preparation
-/// errors become constant-false jobs with no retained typed cause.
+/// errors remain available as preparation diagnostics.
 fn dyadic_job<O: DyadicOp>(op: &O, n: usize, spec: &Spec, rng: &mut Rng) -> Job {
     let built = match n {
         1 => op.build::<1>(spec, rng),
@@ -1113,7 +1099,7 @@ fn dyadic_job<O: DyadicOp>(op: &O, n: usize, spec: &Spec, rng: &mut Rng) -> Job 
         32 => op.build::<32>(spec, rng),
         other => unreachable!("dimension {other} is not instantiated"),
     };
-    built.unwrap_or_else(|_| failed())
+    built.unwrap_or_else(failed)
 }
 
 /// Select a widest-axis exact dyadic split; callback success requires two returned halves.
@@ -1122,8 +1108,8 @@ struct Bisect;
 impl DyadicOp for Bisect {
     /// Choose an explicit shape or one of the three nonpoint shapes, construct the
     /// box and select its widest axis outside timing. The callback uses a fresh budget;
-    /// Ok(None) is false, unlike the general done helper. Explicit point requests
-    /// remain allowed and can therefore produce a failed completion bit.
+    /// a singleton returns a distinct no-split diagnostic. Both returned children
+    /// survive through the resource measurement.
     fn build<const N: usize>(&self, spec: &Spec, rng: &mut Rng) -> Result<Job, Error> {
         // Random shapes exclude points, which have no axis to split.
         let shape = spec
@@ -1131,19 +1117,13 @@ impl DyadicOp for Bisect {
             .unwrap_or_else(|| SHAPES[1 + rng.below(3) as usize].1);
         let a = vector::<DyadicInterval, N>(spec, Some(shape), rng)?;
         let axis = a.widest_axis(&mut DyadicInterval::context())?.unwrap_or(0);
-        let a = Rc::new(a);
-        let again = a.clone();
-        Ok(job_with(
-            move || {
-                let halves = a.bisect_axis(axis, &mut DyadicInterval::context());
-                // A singleton axis cannot be split: not a successful bisection.
-                matches!(halves, Ok(Some(_))) && done(halves)
-            },
-            Rc::new(move || {
-                let halves = again.bisect_axis(axis, &mut DyadicInterval::context());
-                halves.ok().flatten().map(|halves| halves.measure())
-            }),
-        ))
+        Ok(Box::new(move || {
+            match a.bisect_axis(axis, &mut DyadicInterval::context()) {
+                Ok(Some(children)) => Ran::Completed(Box::new(children)),
+                Ok(None) => Ran::NoSplit,
+                Err(error) => Ran::Evaluation(error),
+            }
+        }))
     }
 }
 
@@ -1152,7 +1132,7 @@ struct Regrid;
 /// Prepare source bounds once and regrid with a fresh dyadic context on every call.
 impl DyadicOp for Regrid {
     /// Construct the source and retain precision=spec.exp-16 outside timing. Each
-    /// callback projects outward on that grid with a fresh budget; its output is dropped.
+    /// callback projects outward on that grid with a fresh budget; its output stays alive through measurement.
     /// Per-entry exponent spread means this is not always 16 bits below every leading bit.
     fn build<const N: usize>(&self, spec: &Spec, rng: &mut Rng) -> Result<Job, Error> {
         let a = vector::<DyadicInterval, N>(spec, None, rng)?;
@@ -1208,7 +1188,7 @@ fn dyadic_operation<O: DyadicOp>(
 /// Parse runner options, register all workloads and sweep axes, then emit the JSON atlas.
 /// Dimensions range from one to 32; shape widths reach 4096 bits, grid widths 1024,
 /// and magnitude/spread axes reach 1024. Chain sweeps reach the stored capacity 64.
-/// Registration order fixes RNG namespaces/output order; filters may leave declarations
+/// Operation and series labels seed the input streams. Registration orders the output; filters may leave declarations
 /// without measured series. Runner output is stdout or the requested path; invalid
 /// arguments and output I/O errors panic. No process-wide timeout is installed.
 fn main() {
@@ -1475,7 +1455,7 @@ fn main() {
         s,
         "contraction",
         "identity minus",
-        "I - A, the Krawczyk remainder matrix.",
+        "Subtract each entry of the supplied matrix from the corresponding identity entry.",
         &IdentityMinus,
     );
     by_dimension(
@@ -1573,7 +1553,7 @@ fn main() {
         s,
         "contraction",
         "krawczyk step",
-        "One Krawczyk test (shape applies to the box data; A stays narrow, Y stays a point matrix).",
+        "Evaluate the inclusion and margin. Shape selects the coefficient perturbation E in A = I + E; Y remains a point matrix.",
         &Krawczyk,
     );
     by_magnitude(
@@ -1600,4 +1580,163 @@ fn main() {
         &Regrid,
     );
     atlas.finish();
+}
+
+/// Regression fixtures for the boundary between prepared jobs and recorded outcomes.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use perf_atlas::Outcome;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// Shape inspection reads the returned value even when a later call would differ.
+    #[test]
+    fn resource_shape_belongs_to_the_timed_call() {
+        let count = Rc::new(Cell::new(0u32));
+        let calls = count.clone();
+        let job = timed(move || {
+            let n = calls.get() + 1;
+            calls.set(n);
+            let x = (BigInt::from(1) << n) + 1;
+            Ok(DyadicInterval::new(x, BigInt::from(1) << (n + 1), 0)?)
+        })
+        .unwrap();
+        let first = job();
+        let second = job();
+        assert_eq!(first.shape().unwrap().bits, 3);
+        assert_eq!(second.shape().unwrap().bits, 4);
+        assert_eq!(first.shape().unwrap().bits, 3);
+        assert_eq!(count.get(), 2);
+    }
+
+    /// The neighboring binary64 grid points enclose both exact endpoints at the first lost integer bit.
+    #[test]
+    fn float_fixture_respects_outward_rounding() {
+        let base = 1_i64 << 53;
+        let mut p = pair(&Spec::new(2, 0), None, false, &mut Rng::new(1));
+        p.lo = (base + 3).into();
+        p.hi = (base + 5).into();
+        p.scale = 0;
+        if !F64Enclosure::backend_supported() {
+            assert_eq!(
+                F64Enclosure::from_pair(&p),
+                Err(IntervalError::UnqualifiedEnvironment)
+            );
+            return;
+        }
+        assert_eq!(
+            F64Enclosure::from_pair(&p).unwrap().bounds(),
+            Some(((base + 2) as f64, (base + 6) as f64))
+        );
+        p.hi = p.lo.clone();
+        assert_eq!(
+            F64Enclosure::from_pair(&p).unwrap().bounds(),
+            Some(((base + 2) as f64, (base + 2) as f64))
+        );
+
+        // Negative half of the least subnormal rounds toward -infinity for a point fixture.
+        p.lo = (-1).into();
+        p.hi = (-1).into();
+        p.scale = -1075;
+        assert_eq!(
+            F64Enclosure::from_pair(&p).unwrap().bounds(),
+            Some((-f64::from_bits(1), -f64::from_bits(1)))
+        );
+    }
+
+    /// Arbitrary-sized exact widths count as returned scalars and retain their mantissa lengths.
+    #[test]
+    fn widths_are_measured_when_returned() {
+        let op = job(
+            &Widths,
+            DYADIC,
+            4,
+            &Spec {
+                shape: Some(Shape::Straddle),
+                ..Spec::new(64, 0)
+            },
+            &mut Rng::new(1),
+        );
+        let shape = op().shape().unwrap();
+        assert_eq!(shape.nodes, 4);
+        assert!(shape.bits > 1);
+    }
+
+    /// An off-diagonal entry of I + E equals E. Inspect it exactly for each shape,
+    /// and require the preconditioner to retain singleton entries in every case.
+    #[test]
+    fn krawczyk_series_selects_the_coefficient_geometry() {
+        for (_, shape) in SHAPES {
+            let spec = Spec {
+                shape: Some(shape),
+                ..Spec::new(12, 0)
+            };
+            let [a, y] = krawczyk_matrices::<DyadicInterval, 2>(&spec, &mut Rng::new(7)).unwrap();
+            let (lo, hi, _) = a.rows().unwrap()[0][1].bounds().unwrap();
+            let zero = BigInt::from(0);
+            match shape {
+                Shape::Point => assert_eq!(lo, hi),
+                Shape::Narrow => assert_eq!(hi - lo, BigInt::from(1)),
+                Shape::Wide => {
+                    assert!(hi - lo > BigInt::from(1));
+                    assert!(hi < &zero || lo > &zero);
+                }
+                Shape::Straddle => assert!(lo < &zero && hi > &zero),
+            }
+            assert!(
+                y.rows()
+                    .unwrap()
+                    .iter()
+                    .flatten()
+                    .all(DyadicInterval::is_singleton)
+            );
+        }
+    }
+
+    /// Distinguish a valid singleton with no partition from a completed two-child split.
+    #[test]
+    fn bisection_reports_both_children_or_its_no_split_reason() {
+        for (shape, split) in [(Shape::Point, false), (Shape::Narrow, true)] {
+            let spec = Spec {
+                shape: Some(shape),
+                ..Spec::new(8, 0)
+            };
+            let result = dyadic_job(&Bisect, 3, &spec, &mut Rng::new(1))();
+            assert_eq!(result.succeeded(), split);
+            if split {
+                assert_eq!(result.shape().unwrap().nodes, 6);
+            } else {
+                assert_eq!(
+                    result.reason().as_deref(),
+                    Some("bisection produced no children")
+                );
+            }
+        }
+    }
+
+    /// A prepared job can still exhaust arithmetic. Preserve that separate stage and
+    /// avoid advertising output storage when the computation returned an error.
+    #[test]
+    fn evaluation_failure_keeps_its_cause() {
+        let op = timed(|| Err::<Q16, _>(Error::Scalar(IntervalError::WorkExhausted))).unwrap();
+        let result = op();
+        assert!(!result.succeeded());
+        assert_eq!(
+            result.reason().as_deref(),
+            Some("evaluation: Scalar(WorkExhausted)")
+        );
+        assert_eq!(result.shape(), None);
+    }
+
+    /// A fixed-grid exponent beyond storage must retain its input-stage overflow diagnostic.
+    #[test]
+    fn preparation_failure_keeps_its_cause() {
+        let op = job(&VectorAdd, FIXED16, 2, &Spec::new(32, 80), &mut Rng::new(0));
+        let result = op();
+        assert!(!result.succeeded());
+        let reason = result.reason().unwrap();
+        assert!(reason.contains("Overflow"), "{reason}");
+        assert!(reason.contains("repar"), "{reason}");
+    }
 }

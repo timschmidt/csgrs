@@ -1,8 +1,10 @@
+//! Closed-cover topology, retained field evidence and resource boundaries for dyadic subdivision.
 use super::*;
 use hyperinterval::IntervalError;
 use hyperlattice::{BoxN, IntervalLatticeError, Matrix4};
 use hypersdf::{SdfSubdivision, SdfSubdivisionOptions, SdfUnresolvedCell};
 use std::error::Error;
+/// Use the same dyadic evaluation precision while varying spatial depth and tree capacity.
 fn options(depth: u32, cells: usize) -> SdfSubdivisionOptions {
     SdfSubdivisionOptions {
         precision: -48,
@@ -10,12 +12,15 @@ fn options(depth: u32, cells: usize) -> SdfSubdivisionOptions {
         max_cells: cells,
     }
 }
+/// Compile x(1−x) − 3/8. Reusing x tests dependency loss in its natural interval extension.
 fn dependency_field() -> SdfProgram {
     program(logistic().offset((Real::from(3) / Real::from(8)).unwrap()))
 }
+/// Vary only x over the closed unit segment and hold y and z at zero.
 fn dependency_cell() -> [DyadicInterval; 3] {
     [d(0, 1, 0), zero(), zero()]
 }
+/// Check that each split advances both children, partitions exactly at the midpoint, preserves other axes and retains the root source. Check unresolved labels on the leaves.
 fn verify_cover(cover: &SdfSubdivision) {
     for (index, cell) in cover.cells().iter().enumerate() {
         if let Some((axis, [left, right])) = cell.split() {
@@ -54,6 +59,7 @@ fn verify_cover(cover: &SdfSubdivision) {
         ));
     }
 }
+/// Compare all six leaf domains to literal eighths, then re-evaluate their images and inherited metric status.
 #[test]
 fn complete_dependency_cover_has_independent_exact_leaves_and_reusable_evidence() {
     let p = dependency_field();
@@ -96,6 +102,7 @@ fn complete_dependency_cover_has_independent_exact_leaves_and_reusable_evidence(
         assert_eq!(replay.metric_status(), cell.enclosure().metric_status());
     }
 }
+/// Preserve the zero-containing contact leaves at the depth limit and select the first axis on a width tie.
 #[test]
 fn unresolved_resolution_and_closed_boundary_contacts_remain_explicit() {
     let p = program(SdfExpr::x());
@@ -154,6 +161,7 @@ fn unresolved_resolution_and_closed_boundary_contacts_remain_explicit() {
     assert_eq!(tie.cells()[0].split(), Some((0, [1, 2])));
     verify_cover(&tie);
 }
+/// Distinguish an empty query, a constant-zero field, and a singleton whose sign depends on evaluation precision.
 #[test]
 fn empty_zero_and_unresolved_singletons_do_not_trigger_nonprogress() {
     let zero_field = program(SdfExpr::constant(Real::zero()));
@@ -208,6 +216,7 @@ fn empty_zero_and_unresolved_singletons_do_not_trigger_nonprogress() {
         .unwrap();
     assert_eq!(exact.location(), Some(Location::ConservativeOutside));
 }
+/// Pin the cell and live-entry limits, cross the measured work boundary, then retry a cancelled traversal.
 #[test]
 fn cell_capacity_graph_work_and_live_records_are_actual_limits() {
     let p = dependency_field();
@@ -290,6 +299,7 @@ fn cell_capacity_graph_work_and_live_records_are_actual_limits() {
     assert_eq!(retry.location(), cover.location());
     assert_eq!(retry.cells().len(), cover.cells().len());
 }
+/// Separate scalar work exhaustion, an uncertified square root and a split below the minimum dyadic grid.
 #[test]
 fn arithmetic_exhaustion_domain_failure_and_unrepresentable_split_stay_typed() {
     let p = dependency_field();
@@ -361,6 +371,7 @@ fn arithmetic_exhaustion_domain_failure_and_unrepresentable_split_stay_typed() {
         .is_ok()
     );
 }
+/// Check inside and outside leaves for a stretched and translated sphere, preserving the original domain and metric qualification.
 #[test]
 fn generated_affine_sphere_cover_preserves_the_source_and_set() {
     let mut matrix = Matrix4::identity();
@@ -404,6 +415,7 @@ fn generated_affine_sphere_cover_preserves_the_source_and_set() {
     }
 }
 
+/// Check all eight octants and the exact range of x + y + z on each leaf.
 #[test]
 fn three_dimensional_cover_splits_every_axis_and_matches_exact_octants() {
     let p = program(SdfExpr::x().add_expr(SdfExpr::y()).add_expr(SdfExpr::z()));
@@ -437,8 +449,10 @@ fn three_dimensional_cover_splits_every_axis_and_matches_exact_octants() {
         }
     }
 }
+/// Recompile the polynomial in a child process and check the six exact leaf domains again.
 #[test]
 fn fresh_process_reconstructs_source_and_complete_cover_evidence() {
+    /// The parent sets this flag only for the child that rebuilds the fixture.
     const KEY: &str = "HYPERSDF_SUBDIVISION_REPLAY";
     if std::env::var(KEY).is_ok() {
         complete_dependency_cover_has_independent_exact_leaves_and_reusable_evidence();
