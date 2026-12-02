@@ -44,6 +44,7 @@ pub enum LinePathSegmentError {
 }
 
 impl std::fmt::Display for LinePathSegmentError {
+    /// Describes the coordinate-order blocker encountered during construction.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("line-segment endpoint ordering is unresolved")
     }
@@ -71,20 +72,29 @@ pub struct LinePathSegmentFacts {
 /// Exact straight path segment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinePathSegment {
+    /// First endpoint in the declared traversal.
     start: Point2,
+    /// Last endpoint in the declared traversal.
     end: Point2,
+    /// Componentwise minimum of the certified endpoint coordinates.
     bounds_min: Point2,
+    /// Componentwise maximum of the certified endpoint coordinates.
     bounds_max: Point2,
+    /// Evidence computed once from these endpoints and bounds.
     facts: LinePathSegmentFacts,
 }
 
 impl LinePathSegment {
-    /// Construct a segment with an explicit policy for its ordered cached bounds.
+    /// Stores both endpoints, their componentwise bounds and any certified axis
+    /// alignment. Either policy requires proof of each coordinate ordering.
+    /// Returns [`LinePathSegmentError::PredicateUnresolved`] if either order
+    /// is undecided. Coincident endpoints are admitted.
     pub fn new(
         start: Point2,
         end: Point2,
         policy: PredicatePolicy,
     ) -> Result<Self, LinePathSegmentError> {
+        let policy = policy.certified_only();
         let (bounds_min, bounds_max) = bounds_for_points(&start, &end, policy)?;
         let facts = line_segment_facts(&start, &end, &bounds_min, &bounds_max, policy);
         Ok(Self {
@@ -161,8 +171,10 @@ impl LinePathSegment {
         )
     }
 
-    /// Return exact axis length when the segment is certified axis-aligned.
+    /// Returns the unsigned displacement along the cached axis, including zero
+    /// for a point segment. Returns `None` without a certified axis or order.
     pub fn axis_length(&self, policy: PredicatePolicy) -> Option<Real> {
+        let policy = policy.certified_only();
         match self.facts.axis_aligned? {
             Axis::X => absolute_difference(&self.start.x, &self.end.x, policy),
             Axis::Y => absolute_difference(&self.start.y, &self.end.y, policy),
@@ -171,15 +183,16 @@ impl LinePathSegment {
 
     /// Compare two points by their parameter along this segment.
     ///
-    /// This is intentionally limited to certified axis-aligned segments. The
-    /// general case should use an exact projection or a retained construction
-    /// parameter rather than deriving topology from lossy coordinates.
+    /// Compares the two axial coordinates in traversal order. The caller owns
+    /// incidence and finite-domain checks. An absent axis, collapsed segment,
+    /// or undecided coordinate order yields [`SegmentParameterOrder::Unknown`].
     pub fn compare_points_along(
         &self,
         first: &Point2,
         second: &Point2,
         policy: PredicatePolicy,
     ) -> SegmentParameterOrder {
+        let policy = policy.certified_only();
         let coordinate_order = match self.facts.axis_aligned {
             Some(Axis::X) => compare_reals(&first.x, &second.x, policy).value(),
             Some(Axis::Y) => compare_reals(&first.y, &second.y, policy).value(),
@@ -193,15 +206,15 @@ impl LinePathSegment {
             Some(Axis::Y) => compare_reals(&self.start.y, &self.end.y, policy).value(),
             None => None,
         };
-        match (ordering, forward) {
-            (Ordering::Equal, _) => SegmentParameterOrder::Equal,
-            (_, Some(Ordering::Less)) => order_to_parameter(ordering),
-            (_, Some(Ordering::Greater)) => order_to_parameter(ordering.reverse()),
-            (_, Some(Ordering::Equal) | None) => SegmentParameterOrder::Unknown,
+        match forward {
+            Some(Ordering::Equal) | None => SegmentParameterOrder::Unknown,
+            Some(Ordering::Less) => order_to_parameter(ordering),
+            Some(Ordering::Greater) => order_to_parameter(ordering.reverse()),
         }
     }
 
-    /// Return whether this segment has the same endpoints as another segment.
+    /// Checks both endpoint pairings, including reversal. The returned
+    /// predicate outcome carries the certainty allowed by the caller's policy.
     pub fn exact_endpoint_equal(
         &self,
         other: &Self,
@@ -218,6 +231,8 @@ impl LinePathSegment {
     }
 }
 
+/// Records endpoint scalar dependencies, certified axial equality, structural
+/// degeneracy evidence and the facts for the ordered box. An axis tie prefers X.
 fn line_segment_facts(
     start: &Point2,
     end: &Point2,
@@ -250,6 +265,7 @@ fn line_segment_facts(
     }
 }
 
+/// Orders x and y independently and propagates the first undecided comparison.
 fn bounds_for_points(
     first: &Point2,
     second: &Point2,
@@ -266,6 +282,7 @@ fn bounds_for_points(
     Ok((Point2::new(min_x, min_y), Point2::new(max_x, max_y)))
 }
 
+/// Clones the coordinates in increasing order according to the supplied proof.
 fn ordered_pair(first: &Real, second: &Real, ordering: Ordering) -> (Real, Real) {
     match ordering {
         Ordering::Less | Ordering::Equal => (first.clone(), second.clone()),
@@ -273,12 +290,14 @@ fn ordered_pair(first: &Real, second: &Real, ordering: Ordering) -> (Real, Real)
     }
 }
 
+/// Tests whether a decided coordinate comparison proves equality.
 fn same_real(left: &Real, right: &Real, policy: PredicatePolicy) -> Option<bool> {
     compare_reals(left, right, policy)
         .value()
         .map(|ordering| ordering == Ordering::Equal)
 }
 
+/// Subtracts the smaller coordinate from the larger or returns no value if ordering is unknown.
 fn absolute_difference(left: &Real, right: &Real, policy: PredicatePolicy) -> Option<Real> {
     match compare_reals(left, right, policy).value()? {
         Ordering::Less | Ordering::Equal => Some(right.clone() - left.clone()),
@@ -286,6 +305,7 @@ fn absolute_difference(left: &Real, right: &Real, policy: PredicatePolicy) -> Op
     }
 }
 
+/// Maps an ordering already expressed in traversal direction to the public result.
 fn order_to_parameter(ordering: Ordering) -> SegmentParameterOrder {
     match ordering {
         Ordering::Less => SegmentParameterOrder::Before,
@@ -294,6 +314,8 @@ fn order_to_parameter(ordering: Ordering) -> SegmentParameterOrder {
     }
 }
 
+/// Maps a policy-selected sign to the scalar vocabulary used by PCB classifiers.
+/// An undecided result has no sign, and this helper does not retain certainty.
 pub(crate) fn real_sign_with_policy(value: &Real, policy: PredicatePolicy) -> Option<RealSign> {
     classify_real_sign(value, policy)
         .value()
@@ -304,11 +326,13 @@ pub(crate) fn real_sign_with_policy(value: &Real, policy: PredicatePolicy) -> Op
         })
 }
 
+/// Regression tests for exact segment metrics.
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    /// Checks the Euclidean hypotenuse of a 3–4–5 segment and refusal of the axis-only metric.
     fn diagonal_segment_retains_exact_euclidean_length_without_axis_promotion() {
         let segment = LinePathSegment::new(
             Point2::new(Real::zero(), Real::zero()),

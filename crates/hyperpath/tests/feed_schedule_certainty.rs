@@ -1,0 +1,354 @@
+//! Regression witnesses for scalar decisions retained by feed planning and replay.
+use hyperlimit::{Point2, PredicatePolicy};
+use hyperpath::{
+    FeedPathElement, LinePathSegment, LinePathSegmentError, LookaheadFeedPlanningLimits,
+    LookaheadFeedSchedule, RouteCertificationError, SegmentParameterOrder, TangentSpan,
+    certify_acceleration_limited_feed_time, certify_acceleration_limited_feed_time_for_path,
+    certify_constant_feed_time, certify_constant_feed_time_for_path,
+    certify_corner_lookahead_limits, certify_lookahead_feed_schedule,
+    certify_symmetric_jerk_limited_feed_time, certify_symmetric_jerk_limited_feed_time_for_path,
+    plan_jerk_feasible_lookahead_schedule, plan_lookahead_feed_schedule,
+};
+use hyperreal::Real;
+
+include!("../../hypersolve/tests/support/hidden_positive.rs");
+
+/// Constructs a directed unit interval on the x axis.
+fn unit_line(start: i64) -> LinePathSegment {
+    LinePathSegment::new(
+        Point2::new(start.into(), Real::zero()),
+        Point2::new((start + 1).into(), Real::zero()),
+        PredicatePolicy::STRICT,
+    )
+    .unwrap()
+}
+
+/// Cached endpoint bounds and axis facts must remain usable by a subsequent strict observer.
+#[test]
+fn unproved_coordinate_ties_cannot_enter_segment_facts_or_parameter_order() {
+    let h = hidden_positive();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let start = Point2::new(0.into(), h.clone());
+        let end = Point2::new(1.into(), 0.into());
+        for (a, b) in [(start.clone(), end.clone()), (end, start)] {
+            assert_eq!(
+                LinePathSegment::new(a, b, policy).unwrap_err(),
+                LinePathSegmentError::PredicateUnresolved
+            );
+        }
+        let origin = Point2::new(0.into(), 0.into());
+        let tiny = Point2::new(h.clone(), 0.into());
+        assert_eq!(
+            unit_line(0).compare_points_along(&tiny, &origin, policy),
+            SegmentParameterOrder::Unknown
+        );
+    }
+}
+
+/// A zero-length segment has no inverse point parameter.
+#[test]
+fn a_collapsed_segment_has_no_parameter_order_even_at_its_image() {
+    let origin = Point2::new(0.into(), 0.into());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let collapsed = LinePathSegment::new(origin.clone(), origin.clone(), policy).unwrap();
+        assert_eq!(
+            collapsed.compare_points_along(&origin, &origin, policy),
+            SegmentParameterOrder::Unknown
+        );
+    }
+}
+
+/// Replays the same uncertified time sign through all three profile families and both route representations.
+#[test]
+fn traversal_time_requires_a_certified_nonnegative_sign() {
+    let lines = [unit_line(0)];
+    let path = [FeedPathElement::Line(lines[0].clone())];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let time = -hidden_positive();
+        let expected = RouteCertificationError::PredicateUnresolved;
+        assert_eq!(
+            certify_constant_feed_time(&lines, 1.into(), time.clone(), policy).unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            certify_constant_feed_time_for_path(&path, 1.into(), time.clone(), policy).unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            certify_acceleration_limited_feed_time(
+                &lines,
+                1.into(),
+                1.into(),
+                time.clone(),
+                policy
+            )
+            .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            certify_acceleration_limited_feed_time_for_path(
+                &path,
+                1.into(),
+                1.into(),
+                time.clone(),
+                policy
+            )
+            .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            certify_symmetric_jerk_limited_feed_time(
+                &lines,
+                1.into(),
+                1.into(),
+                1.into(),
+                time.clone(),
+                policy
+            )
+            .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            certify_symmetric_jerk_limited_feed_time_for_path(
+                &path,
+                1.into(),
+                1.into(),
+                1.into(),
+                time,
+                policy
+            )
+            .unwrap_err(),
+            expected
+        );
+    }
+}
+
+/// A positive cruise distance below the terminal approximation scale cannot select the boundary equation.
+#[test]
+fn profile_classification_requires_proof_at_the_triangular_trapezoidal_boundary() {
+    let lines = [unit_line(0)];
+    let path = [FeedPathElement::Line(lines[0].clone())];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for acceleration in [
+            Real::one() + hidden_positive(),
+            Real::one() - hidden_positive(),
+        ] {
+            let expected = RouteCertificationError::UnknownFeedProfile;
+            assert_eq!(
+                certify_acceleration_limited_feed_time(
+                    &lines,
+                    1.into(),
+                    acceleration.clone(),
+                    2.into(),
+                    policy
+                )
+                .unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                certify_acceleration_limited_feed_time_for_path(
+                    &path,
+                    1.into(),
+                    acceleration,
+                    2.into(),
+                    policy
+                )
+                .unwrap_err(),
+                expected
+            );
+        }
+    }
+}
+
+/// A straight join's cap and squared-speed constraints alone cannot exclude a tiny negative speed.
+#[test]
+fn a_negative_join_feed_cannot_certify_as_an_approximate_stop() {
+    let lines = [unit_line(0), unit_line(1)];
+    let spans = lines.each_ref().map(TangentSpan::from_line_segment);
+    let route = lines.map(FeedPathElement::Line);
+    let negative = -hidden_positive();
+    let schedule = LookaheadFeedSchedule {
+        entry_feed: 0.into(),
+        corner_feeds: vec![negative.clone()],
+        corner_radii: vec![1.into()],
+        exit_feed: 0.into(),
+    };
+    let limits = LookaheadFeedPlanningLimits {
+        maximum_entry_feed: 0.into(),
+        maximum_corner_feeds: vec![negative.clone()],
+        corner_radii: vec![1.into()],
+        maximum_exit_feed: 0.into(),
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let expected = RouteCertificationError::PredicateUnresolved;
+        assert_eq!(
+            certify_corner_lookahead_limits(
+                &spans,
+                negative.clone(),
+                1.into(),
+                1.into(),
+                1.into(),
+                policy
+            )
+            .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            certify_lookahead_feed_schedule(&route, &spans, &schedule, 1.into(), 1.into(), policy)
+                .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            plan_lookahead_feed_schedule(&route, &spans, &limits, 1.into(), 1.into(), policy)
+                .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            plan_jerk_feasible_lookahead_schedule(
+                &route,
+                &spans,
+                &limits,
+                1.into(),
+                1.into(),
+                1.into(),
+                0,
+                policy
+            )
+            .unwrap_err(),
+            expected
+        );
+    }
+}
+
+/// A later deceleration cap can mask a wrong initial minimum in the final schedule.
+#[test]
+fn the_effective_node_cap_requires_a_certified_minimum() {
+    let lines = [unit_line(0)];
+    let spans = lines.each_ref().map(TangentSpan::from_line_segment);
+    let route = lines.map(FeedPathElement::Line);
+    let limits = LookaheadFeedPlanningLimits {
+        maximum_entry_feed: Real::one() + hidden_positive(),
+        maximum_corner_feeds: vec![],
+        corner_radii: vec![],
+        maximum_exit_feed: 0.into(),
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let accel = (Real::one() / Real::from(8)).unwrap();
+        assert_eq!(
+            plan_lookahead_feed_schedule(&route, &spans, &limits, 1.into(), accel, policy)
+                .unwrap_err(),
+            RouteCertificationError::PredicateUnresolved
+        );
+    }
+}
+
+/// Exact rational accelerations on either side of the profile switch retain
+/// their distinct equations even at a separation smaller than 2⁻⁵¹².
+#[test]
+fn certified_subprecision_profiles_replay_their_own_traversal_times() {
+    use hyperpath::AccelerationLimitedFeedProfileClass::{Boundary, Trapezoidal, Triangular};
+    let route = [unit_line(0)];
+    let path = [FeedPathElement::Line(route[0].clone())];
+    let delta = Real::from(2).powi_i64(-600).unwrap();
+    let root = Real::one() - &delta;
+    let triangular_acceleration = &root * &root;
+    let cruise_acceleration = Real::one() + &delta;
+    for (acceleration, time, class) in [
+        (
+            triangular_acceleration,
+            (Real::from(2) / root).unwrap(),
+            Triangular,
+        ),
+        (Real::one(), Real::from(2), Boundary),
+        (
+            cruise_acceleration.clone(),
+            Real::one() + (Real::one() / cruise_acceleration).unwrap(),
+            Trapezoidal,
+        ),
+    ] {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for report in [
+                certify_acceleration_limited_feed_time(
+                    &route,
+                    1.into(),
+                    acceleration.clone(),
+                    time.clone(),
+                    policy,
+                ),
+                certify_acceleration_limited_feed_time_for_path(
+                    &path,
+                    1.into(),
+                    acceleration.clone(),
+                    time.clone(),
+                    policy,
+                ),
+            ] {
+                let report = report.unwrap();
+                assert_eq!(report.profile, class);
+                assert!(report.certification.all_satisfied());
+            }
+        }
+    }
+}
+
+/// A certified small positive feed gets a full monotonic transition; a stop
+/// at both ends leaves a positive-length element for a rest-to-rest planner.
+#[test]
+fn tiny_constant_motion_and_two_stops_have_distinct_transition_evidence() {
+    let lines = [unit_line(0)];
+    let spans = lines.each_ref().map(TangentSpan::from_line_segment);
+    let route = lines.map(FeedPathElement::Line);
+    for feed in [Real::zero(), Real::from(2).powi_i64(-600).unwrap()] {
+        let limits = LookaheadFeedPlanningLimits {
+            maximum_entry_feed: feed.clone(),
+            maximum_corner_feeds: vec![],
+            corner_radii: vec![],
+            maximum_exit_feed: feed.clone(),
+        };
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let plan = plan_jerk_feasible_lookahead_schedule(
+                &route,
+                &spans,
+                &limits,
+                1.into(),
+                1.into(),
+                1.into(),
+                0,
+                policy,
+            )
+            .unwrap();
+            assert!(plan.all_satisfied());
+            assert_eq!(plan.schedule.entry_feed, feed);
+            assert_eq!(plan.schedule.exit_feed, feed);
+            assert_eq!(plan.span_transitions.len(), 1);
+            if feed.definitely_zero() {
+                assert!(plan.positive_node_components.is_empty());
+                assert!(plan.span_transitions[0].is_none());
+            } else {
+                let [component] = plan.positive_node_components.as_slice() else {
+                    panic!("one moving component")
+                };
+                assert_eq!(
+                    (
+                        component.first_node_index,
+                        component.last_node_index,
+                        component.uniform_halvings
+                    ),
+                    (0, 1, 0)
+                );
+                let transition = plan.span_transitions[0].as_ref().unwrap();
+                assert!(transition.all_satisfied());
+                let [first, second] = transition.phases.as_slice() else {
+                    panic!("two equal-duration phases")
+                };
+                for phase in [first, second] {
+                    assert_eq!(
+                        &phase.ramp.traversal_time * &feed * Real::from(2),
+                        Real::one()
+                    );
+                    assert_eq!(phase.path_length.clone() * Real::from(2), Real::one());
+                }
+            }
+        }
+    }
+}

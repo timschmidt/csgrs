@@ -70,6 +70,12 @@ certified comparison to select each limiting row. Planning and replay return
 
 ### Changed
 
+- Feed-time reports, corner limits and lookahead planning require certified
+  signs and orderings under both predicate policies. An undecided acceleration
+  profile returns `UnknownFeedProfile`. Segment construction requires certified
+  endpoint bounds. Parameter comparison returns `Unknown` on a collapsed
+  segment or an undecided order.
+
 - Single-span and multi-phase replay now check the feed over the full phase,
   including extrema between the endpoint and midpoint samples. Phases with
   nonzero endpoint accelerations can carry two additional whole-phase rows.

@@ -3220,6 +3220,12 @@ unchanged. Only the ledger and archive manifest are committed here.
 
 ## 2026-11-12: Feed, join and lookahead boundary implemented as an unaccepted candidate
 
+The candidate and the following inlining experiment are archived. In the
+current tree Hyperpath obtains route lengths from `FeedPathElement` and join
+classes from the supplied tangent spans. The caller provides both views of
+the same path in traversal order. The planner’s speed decisions and replay
+verdicts are implemented in `crates/hyperpath/src/routing/lookahead.rs`.
+
 Previous turn: progress, rejecting two isolated cost experiments and reviewing
 the remaining ownership boundary. This step extends the pending source at ledger
 HEAD `fc859710c3ba1468e0ec3b0f440a960feedd3fe9`. Hyperdynamics now owns the feed

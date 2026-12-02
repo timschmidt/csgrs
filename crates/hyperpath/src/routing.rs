@@ -364,7 +364,8 @@ pub enum AccelerationLimitedFeedProfileClass {
     Trapezoidal,
     /// The move reaches maximum feed rate exactly at the accel/decel switch.
     Boundary,
-    /// Exact comparison could not choose a retained profile equation.
+    /// No profile equation has been selected. Traversal certification returns
+    /// [`RouteCertificationError::UnknownFeedProfile`] for an undecided comparison.
     Unknown,
 }
 
@@ -1044,22 +1045,12 @@ pub fn certify_constant_feed_time(
     target_time: Real,
     policy: PredicatePolicy,
 ) -> Result<ConstantFeedTimeReport, RouteCertificationError> {
+    let policy = policy.certified_only();
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
-    match classify_real_sign(&feed_rate, policy).value() {
-        Some(Sign::Negative) => {
-            return Err(RouteCertificationError::NegativeFeedRate);
-        }
-        Some(Sign::Zero) => return Err(RouteCertificationError::ZeroFeedRate),
-        Some(Sign::Positive) => {}
-        None => return Err(RouteCertificationError::PredicateUnresolved),
-    }
-    match classify_real_sign(&target_time, policy).value() {
-        Some(Sign::Negative) => return Err(RouteCertificationError::NegativeTime),
-        Some(Sign::Zero | Sign::Positive) => {}
-        None => return Err(RouteCertificationError::PredicateUnresolved),
-    }
+    feed::require_positive_feed(&feed_rate, policy)?;
+    feed::require_nonnegative_time(&target_time, policy)?;
     let path_length = route_axis_length(route, policy)
         .ok_or(RouteCertificationError::UnsupportedRouteGeometry)?;
     let mut problem = Problem::default();
@@ -1097,32 +1088,13 @@ pub fn certify_acceleration_limited_feed_time(
     target_time: Real,
     policy: PredicatePolicy,
 ) -> Result<AccelerationLimitedFeedTimeReport, RouteCertificationError> {
+    let policy = policy.certified_only();
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
-    match classify_real_sign(&max_feed_rate, policy).value() {
-        Some(Sign::Negative) => {
-            return Err(RouteCertificationError::NegativeFeedRate);
-        }
-        Some(Sign::Zero) => return Err(RouteCertificationError::ZeroFeedRate),
-        Some(Sign::Positive) => {}
-        None => return Err(RouteCertificationError::PredicateUnresolved),
-    }
-    match classify_real_sign(&acceleration, policy).value() {
-        Some(Sign::Negative) => {
-            return Err(RouteCertificationError::NegativeAcceleration);
-        }
-        Some(Sign::Zero) => {
-            return Err(RouteCertificationError::ZeroAcceleration);
-        }
-        Some(Sign::Positive) => {}
-        None => return Err(RouteCertificationError::PredicateUnresolved),
-    }
-    match classify_real_sign(&target_time, policy).value() {
-        Some(Sign::Negative) => return Err(RouteCertificationError::NegativeTime),
-        Some(Sign::Zero | Sign::Positive) => {}
-        None => return Err(RouteCertificationError::PredicateUnresolved),
-    }
+    feed::require_positive_feed(&max_feed_rate, policy)?;
+    feed::require_positive_acceleration(&acceleration, policy)?;
+    feed::require_nonnegative_time(&target_time, policy)?;
     let path_length = route_axis_length(route, policy)
         .ok_or(RouteCertificationError::UnsupportedRouteGeometry)?;
     let profile =
@@ -1137,7 +1109,7 @@ pub fn certify_acceleration_limited_feed_time(
         acceleration.clone(),
         time,
         profile,
-    ));
+    )?);
     let analysis = problem.analyze();
     let context = context_from_problem(&problem);
     Ok(AccelerationLimitedFeedTimeReport {
@@ -1657,6 +1629,7 @@ fn exact_axis_length(
         })
 }
 
+/// Sums certified axial lengths in traversal order, including degenerate point segments.
 fn route_axis_length(segments: &[LinePathSegment], policy: PredicatePolicy) -> Option<Real> {
     segments
         .iter()
@@ -1674,6 +1647,8 @@ fn line_segment_with_policy(
     LinePathSegment::new(start, end, policy).map_err(|_| MeanderError::PredicateUnresolved)
 }
 
+/// Selects triangular, boundary or cruising motion by comparing a L with V².
+/// The calling certifiers require a proved comparison.
 fn classify_acceleration_limited_profile(
     path_length: &Real,
     max_feed_rate: &Real,
@@ -1689,6 +1664,8 @@ fn classify_acceleration_limited_profile(
     }
 }
 
+/// Builds the selected denominator-free equation for a symmetric rest-to-rest
+/// profile. An unclassified motion has no admissible residual.
 fn acceleration_limited_feed_time_equation(
     name: impl Into<String>,
     path_length: Real,
@@ -1696,9 +1673,9 @@ fn acceleration_limited_feed_time_equation(
     acceleration: Real,
     time: VariableId,
     profile: AccelerationLimitedFeedProfileClass,
-) -> Constraint {
+) -> Result<Constraint, RouteCertificationError> {
     let time_expr = Expr::symbol(time.into(), "time");
-    match profile {
+    Ok(match profile {
         AccelerationLimitedFeedProfileClass::Triangular => Constraint::equality(
             name,
             Expr::real(acceleration) * time_expr.clone() * time_expr
@@ -1712,9 +1689,9 @@ fn acceleration_limited_feed_time_equation(
                 - Expr::real(max_feed_rate.clone() * max_feed_rate),
         ),
         AccelerationLimitedFeedProfileClass::Unknown => {
-            Constraint::equality(name, Expr::real(Real::zero()))
+            return Err(RouteCertificationError::UnknownFeedProfile);
         }
-    }
+    })
 }
 
 fn meander_split_point(
@@ -1729,4 +1706,28 @@ fn meander_split_point(
         start.x.clone() + step_x.clone() * scale.clone(),
         start.y.clone() + step_y.clone() * scale,
     ))
+}
+
+/// Direct checks of the private motion-profile replay boundary.
+#[cfg(test)]
+mod feed_profile_tests {
+    use super::*;
+
+    /// An unknown branch supplies no valid equation, even when all scalar inputs are positive.
+    #[test]
+    fn an_unknown_acceleration_profile_cannot_certify_a_tautology() {
+        let mut problem = Problem::default();
+        let time = problem.add_variable("time", Real::one());
+        assert!(matches!(
+            acceleration_limited_feed_time_equation(
+                "unclassified",
+                Real::one(),
+                Real::one(),
+                Real::one(),
+                time,
+                AccelerationLimitedFeedProfileClass::Unknown,
+            ),
+            Err(RouteCertificationError::UnknownFeedProfile)
+        ));
+    }
 }

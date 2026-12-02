@@ -43,8 +43,8 @@ use crate::routing::feed::require_positive_jerk;
 /// `corner_feeds` and `corner_radii` are indexed by adjacent-span join, so
 /// both vectors must have `route.len() - 1` entries. At a true corner, zero
 /// radius explicitly denotes an unblended source corner and therefore
-/// certifies only with zero corner feed; a positive radius denotes a retained
-/// geometric blend. Exact G1 joins do not need a corner radius. Entry and exit
+/// certifies only with zero corner feed. A positive radius supplies the value
+/// for the centripetal bound. The caller owns its correspondence to a blend. Exact G1 joins do not need a corner radius. Entry and exit
 /// feed are attached to the path endpoints. This keeps controller lookahead
 /// state as explicit retained data rather than hiding it in sampled machine
 /// positions.
@@ -114,7 +114,7 @@ impl PlannedLookaheadFeedSchedule {
 
 /// One exact positive-node component refined as a unit for jerk feasibility.
 ///
-/// Components are maximal contiguous runs of structurally positive speed
+/// Components are maximal contiguous runs of certifiably positive speed
 /// nodes in the acceleration-only schedule. Exact zero nodes separate them,
 /// so scaling one component cannot create motion through a retained stop.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -146,12 +146,14 @@ pub struct PlannedJerkFeasibleLookaheadSchedule {
     pub caller_limit_certifications: Vec<CandidateCertificationReport>,
     /// Independent exact corner and acceleration-transition replay of final nodes.
     pub lookahead_certification: LookaheadFeedScheduleReport,
-    /// Certified monotonic transition for each nonzero span; zero/zero spans are `None`.
+    /// One entry per element. Two zero boundary feeds give `None`; traversal
+    /// of such an element requires a separate rest-to-rest profile.
     pub span_transitions: Vec<Option<PlannedMonotonicJerkTransition>>,
 }
 
 impl PlannedJerkFeasibleLookaheadSchedule {
-    /// Return whether both planning layers and every retained replay succeeded.
+    /// Returns the combined verdict for node planning and every supplied
+    /// monotonic transition. A zero/zero element has no such transition.
     pub fn all_satisfied(&self) -> bool {
         self.acceleration_plan.all_satisfied()
             && self
@@ -227,6 +229,9 @@ impl LookaheadFeedScheduleReport {
 /// while a reversal is fixed at zero. Caller-owned node limits can impose
 /// additional stops or process caps.
 ///
+/// The caller must supply the tangent spans of the same route in the same
+/// order. Every speed sign and minimum comparison requires certified evidence
+/// under either policy. An undecided comparison returns `PredicateUnresolved`.
 /// This function constructs a candidate and then invokes
 /// [`certify_lookahead_feed_schedule`] as an independent replay. No sampled
 /// time step, floating proposal, or firmware behavior participates.
@@ -238,6 +243,7 @@ pub fn plan_lookahead_feed_schedule(
     max_acceleration: Real,
     policy: PredicatePolicy,
 ) -> Result<PlannedLookaheadFeedSchedule, RouteCertificationError> {
+    let policy = policy.certified_only();
     if route.is_empty() || spans.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
@@ -351,12 +357,15 @@ pub fn plan_lookahead_feed_schedule(
 /// The acceleration-only forward/reverse result is partitioned into maximal
 /// contiguous positive-node components separated by exact zero stops. For one
 /// component at a time, the planner tries the exact two-phase monotonic
-/// transition on every adjacent retained span. If any replay fails only because
-/// the proposal exceeds a dynamic limit, every node in that component is
+/// transition on every adjacent retained span. A `JerkProposalUncertified`
+/// result triggers a retry for violated or undecided replay rows. Other
+/// errors propagate immediately. On each retry every node in the component is
 /// divided by two exactly and the complete component is replayed again.
 /// Relative node feeds inside the component are therefore retained and no zero
-/// node can become positive. The caller bounds the refinement count; exhausting
-/// it fails instead of returning an uncertified schedule.
+/// node can become positive. The halving limit applies separately to each
+/// component. It bounds retries, independently of the scalar cost of a replay.
+/// After the final allowed attempt an uncertified component yields
+/// [`RouteCertificationError::JerkRefinementBudgetExceeded`].
 ///
 /// This is deliberately conservative rather than time-optimal. It couples the
 /// current monotonic transition primitive to lookahead without solving a
@@ -373,6 +382,7 @@ pub fn plan_jerk_feasible_lookahead_schedule(
     maximum_component_halvings: u32,
     policy: PredicatePolicy,
 ) -> Result<PlannedJerkFeasibleLookaheadSchedule, RouteCertificationError> {
+    let policy = policy.certified_only();
     require_positive_jerk(&max_jerk, policy)?;
     let acceleration_plan = plan_lookahead_feed_schedule(
         route,
@@ -485,7 +495,10 @@ pub fn plan_jerk_feasible_lookahead_schedule(
 
 /// Certify a local lookahead feed schedule for a retained mixed path.
 ///
-/// The route and tangent spans must describe the same path elements. For each
+/// The caller must supply corresponding route and tangent spans in traversal
+/// order. Array shape is checked at entry. Signs and join classes must be
+/// certified under either policy. For well-formed inputs, inspect the returned
+/// [`LookaheadFeedScheduleReport::all_satisfied`] verdict. For each
 /// internal join, exact tangent predicates select whether the proposed corner
 /// feed is straight-through, radius-limited, or a required stop. For each path
 /// element, exact length plus endpoint speeds replay the squared-speed
@@ -501,6 +514,7 @@ pub fn certify_lookahead_feed_schedule(
     max_acceleration: Real,
     policy: PredicatePolicy,
 ) -> Result<LookaheadFeedScheduleReport, RouteCertificationError> {
+    let policy = policy.certified_only();
     if route.is_empty() || spans.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
@@ -568,6 +582,7 @@ pub fn certify_lookahead_feed_schedule(
     })
 }
 
+/// Classifies each adjacent tangent pair and replays that join’s own radius and speed in traversal order.
 fn certify_local_corner_limits(
     spans: &[TangentSpan],
     corner_feeds: &[Real],
@@ -607,6 +622,7 @@ fn certify_local_corner_limits(
     Ok(CornerLookaheadLimitReport { joins })
 }
 
+/// Replays the local speed cap and, where required, the centripetal inequality or exact zero-speed equality.
 fn certify_corner_candidate(
     class: CornerLookaheadJoinClass,
     candidate_corner_feed: Real,
@@ -645,6 +661,7 @@ fn certify_corner_candidate(
     certify_problem(problem)
 }
 
+/// Checks both endpoint caps and both signs of the squared-speed change against 2 a L.
 fn certify_span_transition_candidate(
     path_length: Real,
     start_feed: Real,
@@ -690,6 +707,7 @@ fn certify_span_transition_candidate(
     certify_problem(problem)
 }
 
+/// Collects entry, internal and exit feeds in route-node order.
 fn schedule_node_feeds(schedule: &LookaheadFeedSchedule) -> Vec<Real> {
     std::iter::once(schedule.entry_feed.clone())
         .chain(schedule.corner_feeds.iter().cloned())
@@ -697,6 +715,7 @@ fn schedule_node_feeds(schedule: &LookaheadFeedSchedule) -> Vec<Real> {
         .collect()
 }
 
+/// Splits a validated route_len + 1 node vector back into entry, corner and exit feeds.
 fn schedule_from_node_feeds(
     node_feeds: &[Real],
     corner_radii: Vec<Real>,
@@ -710,6 +729,7 @@ fn schedule_from_node_feeds(
     }
 }
 
+/// Finds inclusive ranges of consecutive certified positive feeds between stops.
 fn positive_node_components(
     node_feeds: &[Real],
     policy: PredicatePolicy,
@@ -733,6 +753,8 @@ fn positive_node_components(
     Ok(components)
 }
 
+/// Leaves zero/zero boundary nodes without a monotonic transition. Otherwise
+/// plans and independently checks the two-phase traversal of this element.
 #[allow(clippy::too_many_arguments)]
 fn plan_span_monotonic_transition(
     element: &FeedPathElement,
@@ -758,6 +780,7 @@ fn plan_span_monotonic_transition(
     .map(Some)
 }
 
+/// Distinguishes a certified stop from motion and returns a typed error for a negative or undecided feed.
 fn feed_is_positive(
     value: &Real,
     policy: PredicatePolicy,
@@ -770,6 +793,7 @@ fn feed_is_positive(
     }
 }
 
+/// Pairs each selected node with the corresponding previously shape-checked caller ceiling.
 fn certify_caller_node_limits(
     selected_node_feeds: &[Real],
     limits: &LookaheadFeedPlanningLimits,
@@ -785,6 +809,7 @@ fn certify_caller_node_limits(
         .collect()
 }
 
+/// Checks that the selected feed leaves nonnegative headroom under its caller ceiling.
 fn certify_node_limit_candidate(
     candidate_feed: Real,
     maximum_feed: Real,
@@ -800,6 +825,7 @@ fn certify_node_limit_candidate(
     certify_problem(problem)
 }
 
+/// Builds a nonnegative cap-minus-feed residual for the indicated solver variable.
 fn feed_cap_constraint(
     name: impl Into<String>,
     max_feed_rate: Real,
@@ -815,12 +841,14 @@ fn feed_cap_constraint(
     }
 }
 
+/// Analyzes the active rows and replays their assigned variable values with Hypersolve’s default bounded configuration.
 fn certify_problem(problem: Problem) -> CandidateCertificationReport {
     let analysis = problem.analyze();
     let context = context_from_problem(&problem);
     certify_candidate(&analysis, &context)
 }
 
+/// Accepts zero as an explicit unblended radius and propagates negative or undecided signs.
 fn require_nonnegative_corner_radius(
     value: &Real,
     policy: PredicatePolicy,
@@ -832,6 +860,7 @@ fn require_nonnegative_corner_radius(
     }
 }
 
+/// Converts a tangent decision at the common endpoint into the corresponding junction constraint.
 fn lookahead_join_class(
     incoming: &TangentSpan,
     outgoing: &TangentSpan,
@@ -847,6 +876,7 @@ fn lookahead_join_class(
     CornerLookaheadJoinClass::from_tangent(tangent_join.class)
 }
 
+/// Returns the lower feed after a certified comparison. Exact ties retain the left value.
 fn minimum_real(
     left: Real,
     right: Real,

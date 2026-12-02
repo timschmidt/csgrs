@@ -9,18 +9,14 @@ use hyperpath::{
 use hyperreal::Real;
 use std::cmp::Ordering;
 
+/// Embeds integer endpoint and tangent coordinates exactly.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(x.into(), y.into())
 }
 
-fn hidden_positive() -> Real {
-    // The sine addition formula cancels the first three terms exactly.
-    (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin()
-        + Real::from(2).powi_i64(-2048).unwrap()
-}
+include!("../../hypersolve/tests/support/hidden_positive.rs");
 
+/// Checks a gap, a tilt and a tiny tangent after a policy-enabled comparison warms the scalar.
 #[test]
 fn endpoint_and_tangent_proofs_refuse_warm_approximate_zeroes() {
     let h = hidden_positive();
@@ -86,6 +82,7 @@ fn endpoint_and_tangent_proofs_refuse_warm_approximate_zeroes() {
     }
 }
 
+/// Requires the tangent-chain, corner, replay and planner verdicts to preserve an unresolved gap.
 #[test]
 fn corner_planning_and_replay_preserve_unresolved_join_evidence() {
     let strict = PredicatePolicy::STRICT;
@@ -148,6 +145,7 @@ fn corner_planning_and_replay_preserve_unresolved_join_evidence() {
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Pins the rational predicate paths and comparison counts for all five decided join classes.
 #[test]
 fn certified_rational_joins_preserve_predicate_counts() {
     use hyperreal::dispatch_trace;

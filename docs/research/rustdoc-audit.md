@@ -36150,14 +36150,71 @@ suites registered eight cases and retained documentation on all 13 distinct
 authored functions, including the shared witness. The integration register
 remains at 112 whole-file reviews out of 115.
 
+## Certified segment order and feed scheduling (2 December 2026)
+
+The feed and lookahead extraction in `INTERVAL_REFACTOR_PROGRESS.md` led
+to three current Hyperpath owners on `d57b73e72`. Verified the archive
+digests for the original candidate (1,810 files) and the follow-up
+whole-boundary cost experiment (2,067 files). Their recorded timings
+describe those candidates.
+
+| Whole file reviewed | Inputs, decisions and subsequent use |
+| --- | --- |
+| `crates/hyperpath/src/segment.rs` | Endpoint orders establish cached bounds and axis alignment. A collapsed segment has a zero metric and no inverse point parameter. The endpoint equality query returns the certainty of its own comparison. |
+| `crates/hyperpath/src/routing/feed.rs` | Checked length extraction from all four metric carriers, feed and time guards, profile equations, corner classifications and the solver rows returned for a candidate. The executable right-angle example checks both equality at the corner limit and violation above it. |
+| `crates/hyperpath/src/routing/lookahead.rs` | Checked speed caps, both reachability passes, stops, component-local halving limits and replay. Callers supply matching metric elements and tangent spans. A positive-length element bounded by stops needs a separate rest-to-rest plan. |
+| `crates/hyperpath/tests/feed_schedule_certainty.rs` | Eight public regressions exercise unresolved inputs and independently decidable subprecision rational inputs under both policies. |
+| `crates/hyperpath/tests/tangent_certification.rs` | Three cases exercise warmed comparisons, propagation to planning and replay, and exact rational dispatch counts. The shared sine-identity witness has exact value 2⁻²⁰⁴⁸. |
+| `crates/hyperpath/examples/certified_schedule.rs` | Checked the planned join speed, the tighter stopping bound on the second span and the reported replay violation. |
+
+Before the fix, a tiny downward displacement produced inverted cached
+y bounds and a horizontal-axis classification. The same terminal
+approximation could establish an apparent parameter tie on a moving
+segment. For coincident endpoints, even an exact coordinate tie leaves
+every source parameter at the same point. The stored facts and the
+unqualified parameter order now require a proof.
+
+Straight-join replay certified a negative candidate feed after its sign
+guard accepted an approximate zero. On a separate path the planner
+recorded an entry limit of 1 + 2⁻²⁰⁴⁸ against a global cap of 1. The
+backward pass then reduced the final entry to 1/2, masking the bad
+intermediate value. The regressions check both decisions at their source.
+The axial and mixed-route time certifiers now require proved input signs
+and a proved acceleration profile (P6, P8, P19). The shared equation
+builder returns a typed error for an unknown profile. Its private regression
+prevents the former unconditional zero residual. Review of
+`crates/hyperpath/src/routing.rs` covered the affected axial APIs and
+their helpers.
+
+Private HTML and nightly JSON cover all 162 named declarations and one
+authored trait implementation member in the three owner modules.
+The inventory separately reported 45 derived trait members. Checked the
+rendered tuple payloads for all four metric carriers and the expanded
+integration tests, unit regressions and shipped example.
+
+The all-feature host and WASI Preview 1 runs passed the same 477 cases,
+including the performance-atlas example suite, with property seed
+20261119. The shipped schedule produced identical output on both targets.
+Both public doctests and ten focused minimal-feature cases passed. Private
+Rustdoc and affected Clippy passed with warnings denied. All 199 Alumina
+Interface core tests passed against the revised Hyperpath (Interface
+`ef50611`, firmware `9c874b2`), including the 41,795-byte diagonal G1
+planner transcript recorded in the previous audit.
+
+Seven downstream path comparisons passed against upstream exactCorelib
+`e9b4e4af404e657d74741d0e1e6fb18ab19e0838` with MPFR 4.2.2.
+The existing ignored case compares the distance to a segment inside a disk
+with intersection of its circular boundary. The historical comparison
+checkout has no recorded revision.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the empty native replay increment
-and the interval progress ledger at the feed, join and lookahead extraction candidate.
-The remaining
-straight-skeleton implementation review is tracked separately in that
-register.
+and the interval progress ledger at the symbolic derivative prerequisites
+for owned fields. The remaining straight-skeleton implementation review is
+tracked separately in that register. Review the PCB consumers of
+`real_sign_with_policy` where a sign is retained without its certainty.
 
 Review remaining fresh-process tests that invoke libtest directly, including
 the polynomial chart, selected polynomial point and open-path composition suites.

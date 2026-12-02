@@ -7,6 +7,7 @@ use hyperpath::{
 };
 use hyperreal::Real;
 
+/// Plans a stop over the last two length units and replays a higher proposed junction speed.
 fn main() {
     let policy = PredicatePolicy::STRICT;
     let point = |x: i64| Point2::new(x.into(), Real::zero());

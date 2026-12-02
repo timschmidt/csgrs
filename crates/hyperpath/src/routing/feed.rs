@@ -1,4 +1,8 @@
-//! Exact feed-rate replay reports beyond constant and acceleration-only moves.
+//! Exact traversal-time and corner-feed replay over retained route metrics.
+//!
+//! Feed, time, limit and profile decisions must be certified under either
+//! predicate policy. A successful call returns a report whose solver rows
+//! can still contain violations or undecided residuals.
 //!
 //! This submodule keeps controller-style feed proposals in the path domain:
 //! retained route geometry supplies exact length, while `hypersolve` replays
@@ -32,7 +36,7 @@ use super::{
     route_axis_length,
 };
 
-/// Retained feed-replay path element for exact mixed line/arc routes.
+/// Retained line, circular arc or polynomial PH span supplying a scalar path length.
 ///
 /// This is a metric carrier, not a topology materializer. Lines contribute
 /// exact Euclidean length, and explicit circular arcs contribute
@@ -43,13 +47,25 @@ use super::{
 #[derive(Clone, Debug, PartialEq)]
 pub enum FeedPathElement {
     /// Exact line path segment in any retained direction.
-    Line(LinePathSegment),
+    Line(
+        /// Segment whose endpoint displacement supplies the Euclidean length.
+        LinePathSegment,
+    ),
     /// Exact explicit circular arc with a certified symbolic sweep length.
-    ExplicitArc(ExplicitCircularArc),
+    ExplicitArc(
+        /// Circle and directed sweep used to obtain the symbolic arc length.
+        ExplicitCircularArc,
+    ),
     /// Exact cubic PH span with native polynomial arc length.
-    CubicPh(CubicPythagoreanHodograph),
+    CubicPh(
+        /// Native cubic span carrying its integrated polynomial speed.
+        CubicPythagoreanHodograph,
+    ),
     /// Exact quintic PH span with native polynomial arc length.
-    QuinticPh(QuinticPythagoreanHodograph),
+    QuinticPh(
+        /// Native quintic span carrying its integrated polynomial speed.
+        QuinticPythagoreanHodograph,
+    ),
 }
 
 /// Exact symmetric jerk-limited traversal time certification report.
@@ -97,6 +113,8 @@ pub enum CornerLookaheadJoinClass {
 }
 
 impl CornerLookaheadJoinClass {
+    /// Selects a speed constraint for a decided join. Invalid geometry and an
+    /// undecided tangent have separate route errors.
     pub(super) fn from_tangent(class: TangentJoinClass) -> Result<Self, RouteCertificationError> {
         match class {
             TangentJoinClass::G1Continuous => Ok(Self::StraightThrough),
@@ -168,8 +186,9 @@ impl CornerLookaheadLimitReport {
 /// This is the curved-segment counterpart of
 /// [`super::certify_constant_feed_time`]. The route length is first replayed
 /// from retained path objects: lines use exact Euclidean square-root lengths,
-/// while explicit circular arcs use symbolic `pi`/`acos` sweep lengths when
-/// the arc sweep class is certified. The feed residual remains
+/// explicit arcs use certified symbolic sweep lengths, and PH spans use
+/// their polynomial lengths. Positive feed and nonnegative time are required.
+/// The feed residual remains
 /// `length - feed * time = 0`, so invalid process parameters and unsupported
 /// geometry are reported before solver replay.
 pub fn certify_constant_feed_time_for_path(
@@ -178,15 +197,12 @@ pub fn certify_constant_feed_time_for_path(
     target_time: Real,
     policy: PredicatePolicy,
 ) -> Result<ConstantFeedTimeReport, RouteCertificationError> {
+    let policy = policy.certified_only();
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
     require_positive_feed(&feed_rate, policy)?;
-    match classify_real_sign(&target_time, policy).value() {
-        Some(Sign::Negative) => return Err(RouteCertificationError::NegativeTime),
-        Some(Sign::Zero | Sign::Positive) => {}
-        None => return Err(RouteCertificationError::PredicateUnresolved),
-    }
+    require_nonnegative_time(&target_time, policy)?;
     let path_length = route_path_length(route, policy)?;
     let mut problem = Problem::default();
     let time = problem.add_variable("time", target_time.clone());
@@ -209,10 +225,10 @@ pub fn certify_constant_feed_time_for_path(
 /// Certify symmetric acceleration-limited traversal for a mixed line/arc route.
 ///
 /// The profile classification is still the exact comparison
-/// `acceleration * length` versus `max_feed^2`; the only change from the
-/// line-only API is that `length` may include certified circular-arc sweep
-/// terms. No sampling, chord approximation, or controller lookahead is
-/// introduced.
+/// `acceleration * length` versus `max_feed^2`. Lines contribute Euclidean
+/// length, circular arcs contribute certified sweeps and PH spans supply
+/// polynomial lengths. An undecided comparison returns
+/// [`RouteCertificationError::UnknownFeedProfile`].
 pub fn certify_acceleration_limited_feed_time_for_path(
     route: &[FeedPathElement],
     max_feed_rate: Real,
@@ -220,16 +236,13 @@ pub fn certify_acceleration_limited_feed_time_for_path(
     target_time: Real,
     policy: PredicatePolicy,
 ) -> Result<AccelerationLimitedFeedTimeReport, RouteCertificationError> {
+    let policy = policy.certified_only();
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
     require_positive_feed(&max_feed_rate, policy)?;
     require_positive_acceleration(&acceleration, policy)?;
-    match classify_real_sign(&target_time, policy).value() {
-        Some(Sign::Negative) => return Err(RouteCertificationError::NegativeTime),
-        Some(Sign::Zero | Sign::Positive) => {}
-        None => return Err(RouteCertificationError::PredicateUnresolved),
-    }
+    require_nonnegative_time(&target_time, policy)?;
     let path_length = route_path_length(route, policy)?;
     let profile =
         classify_acceleration_limited_profile(&path_length, &max_feed_rate, &acceleration, policy)
@@ -243,7 +256,7 @@ pub fn certify_acceleration_limited_feed_time_for_path(
         acceleration.clone(),
         time,
         profile,
-    ));
+    )?);
     let analysis = problem.analyze();
     let context = context_from_problem(&problem);
     Ok(AccelerationLimitedFeedTimeReport {
@@ -270,17 +283,14 @@ pub fn certify_symmetric_jerk_limited_feed_time_for_path(
     target_time: Real,
     policy: PredicatePolicy,
 ) -> Result<JerkLimitedFeedTimeReport, RouteCertificationError> {
+    let policy = policy.certified_only();
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
     require_positive_feed(&max_feed_rate, policy)?;
     require_positive_acceleration(&max_acceleration, policy)?;
     require_positive_jerk(&jerk, policy)?;
-    match classify_real_sign(&target_time, policy).value() {
-        Some(Sign::Negative) => return Err(RouteCertificationError::NegativeTime),
-        Some(Sign::Zero | Sign::Positive) => {}
-        None => return Err(RouteCertificationError::PredicateUnresolved),
-    }
+    require_nonnegative_time(&target_time, policy)?;
 
     let path_length = route_path_length(route, policy)?;
     build_jerk_limited_report(
@@ -311,17 +321,14 @@ pub fn certify_symmetric_jerk_limited_feed_time(
     target_time: Real,
     policy: PredicatePolicy,
 ) -> Result<JerkLimitedFeedTimeReport, RouteCertificationError> {
+    let policy = policy.certified_only();
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
     require_positive_feed(&max_feed_rate, policy)?;
     require_positive_acceleration(&max_acceleration, policy)?;
     require_positive_jerk(&jerk, policy)?;
-    match classify_real_sign(&target_time, policy).value() {
-        Some(Sign::Negative) => return Err(RouteCertificationError::NegativeTime),
-        Some(Sign::Zero | Sign::Positive) => {}
-        None => return Err(RouteCertificationError::PredicateUnresolved),
-    }
+    require_nonnegative_time(&target_time, policy)?;
 
     let path_length = route_axis_length(route, policy)
         .ok_or(RouteCertificationError::UnsupportedRouteGeometry)?;
@@ -344,11 +351,33 @@ pub fn certify_symmetric_jerk_limited_feed_time(
 /// denominator-free and algebraic so `hypersolve` can audit the caller's
 /// candidate speed under Yap's "construct then certify" model.
 ///
-/// The caller supplies one retained corner radius for this chain. A future
-/// richer scheduler can call this function per corner with locally selected
-/// radii, but the certification model remains the same: geometry decides the
-/// join class, and exact replay decides whether the proposed process speed is
-/// admissible.
+/// The chain must contain at least two spans. A single strictly positive
+/// radius and one nonnegative candidate feed apply to every join. For
+/// individual radii, including unblended stops of radius zero, use
+/// [`super::certify_lookahead_feed_schedule`]. The caller supplies the
+/// blend geometry that the radius describes.
+///
+/// On a right-angle turn, acceleration two and radius two allow a corner
+/// feed of two. Feed three passes the global cap but violates the corner row.
+///
+/// ```
+/// use hyperlimit::{Point2, PredicatePolicy};
+/// use hyperpath::{LinePathSegment, TangentSpan, certify_corner_lookahead_limits};
+///
+/// let policy = PredicatePolicy::STRICT;
+/// let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
+/// let lines = [LinePathSegment::new(p(0, 0), p(1, 0), policy).unwrap(),
+///              LinePathSegment::new(p(1, 0), p(1, 1), policy).unwrap()];
+/// let spans = lines.each_ref().map(TangentSpan::from_line_segment);
+/// let replay = |speed: i32| certify_corner_lookahead_limits(
+///     &spans, speed.into(), 3.into(), 2.into(), 2.into(), policy,
+/// );
+/// assert!(replay(2)?.all_satisfied());
+/// let excessive = replay(3)?;
+/// assert_eq!(excessive.first_unsatisfied_join(), Some(0));
+/// assert_eq!(excessive.joins[0].certification.certified_violation_rows, 1);
+/// # Ok::<(), hyperpath::RouteCertificationError>(())
+/// ```
 pub fn certify_corner_lookahead_limits(
     spans: &[TangentSpan],
     candidate_corner_feed: Real,
@@ -357,6 +386,7 @@ pub fn certify_corner_lookahead_limits(
     corner_radius: Real,
     policy: PredicatePolicy,
 ) -> Result<CornerLookaheadLimitReport, RouteCertificationError> {
+    let policy = policy.certified_only();
     if spans.len() < 2 {
         return Err(RouteCertificationError::EmptyRoute);
     }
@@ -397,6 +427,8 @@ pub fn certify_corner_lookahead_limits(
     Ok(CornerLookaheadLimitReport { joins })
 }
 
+/// Computes the peak feed and acceleration from the supplied duration, then
+/// replays the rest-to-rest distance identity and both peak caps.
 fn build_jerk_limited_report(
     path_length: Real,
     max_feed_rate: Real,
@@ -445,6 +477,8 @@ fn build_jerk_limited_report(
     })
 }
 
+/// Checks the global cap and the class-specific centripetal or stop constraint
+/// for one validated candidate feed.
 fn certify_corner_lookahead_join_candidate(
     class: CornerLookaheadJoinClass,
     candidate_corner_feed: Real,
@@ -481,6 +515,7 @@ fn certify_corner_lookahead_join_candidate(
     certify_candidate(&analysis, &context)
 }
 
+/// Sums the metric contributions in route order, stopping on the first unavailable length.
 fn route_path_length(
     route: &[FeedPathElement],
     policy: PredicatePolicy,
@@ -490,6 +525,8 @@ fn route_path_length(
     })
 }
 
+/// Uses Euclidean line length, a certified circular sweep, or the native PH length.
+/// The retained object supplies its metric independently of the caller’s predicate policy.
 pub(crate) fn element_length(
     element: &FeedPathElement,
     _policy: PredicatePolicy,
@@ -506,6 +543,7 @@ pub(crate) fn element_length(
     }
 }
 
+/// Enforces the four-phase peak-feed cap as 16 V − j T² ≥ 0.
 fn peak_feed_limit_constraint(
     name: impl Into<String>,
     max_feed_rate: Real,
@@ -523,6 +561,7 @@ fn peak_feed_limit_constraint(
     }
 }
 
+/// Enforces the four-phase peak-acceleration cap as 4 A − j T ≥ 0.
 fn peak_acceleration_limit_constraint(
     name: impl Into<String>,
     max_acceleration: Real,
@@ -539,6 +578,7 @@ fn peak_acceleration_limit_constraint(
     }
 }
 
+/// Bounds the supplied junction speed by the global maximum.
 fn corner_feed_cap_constraint(
     name: impl Into<String>,
     max_feed_rate: Real,
@@ -553,6 +593,7 @@ fn corner_feed_cap_constraint(
     }
 }
 
+/// Checks the squared-speed budget a r − v² on a radius-limited join.
 fn corner_centripetal_limit_constraint(
     name: impl Into<String>,
     max_acceleration: Real,
@@ -569,6 +610,20 @@ fn corner_centripetal_limit_constraint(
     }
 }
 
+/// Accepts a certified zero or positive duration. A proved negative time and
+/// an unresolved sign have distinct diagnostics.
+pub(super) fn require_nonnegative_time(
+    time: &Real,
+    policy: PredicatePolicy,
+) -> Result<(), RouteCertificationError> {
+    match classify_real_sign(time, policy).value() {
+        Some(Sign::Negative) => Err(RouteCertificationError::NegativeTime),
+        Some(Sign::Zero | Sign::Positive) => Ok(()),
+        None => Err(RouteCertificationError::PredicateUnresolved),
+    }
+}
+
+/// Accepts both a certified stop and a positive feed. Reports a negative feed or undecided sign separately.
 pub(crate) fn require_nonnegative_feed(
     value: &Real,
     policy: PredicatePolicy,
@@ -580,6 +635,7 @@ pub(crate) fn require_nonnegative_feed(
     }
 }
 
+/// Requires a positive feed cap, distinguishing a zero cap from negative or undecided input.
 pub(crate) fn require_positive_feed(
     value: &Real,
     policy: PredicatePolicy,
@@ -592,6 +648,7 @@ pub(crate) fn require_positive_feed(
     }
 }
 
+/// Requires a positive acceleration magnitude, preserving zero, negative and undecided diagnostics.
 pub(crate) fn require_positive_acceleration(
     value: &Real,
     policy: PredicatePolicy,
@@ -604,6 +661,7 @@ pub(crate) fn require_positive_acceleration(
     }
 }
 
+/// Requires a positive jerk magnitude, preserving zero, negative and undecided diagnostics.
 pub(crate) fn require_positive_jerk(
     value: &Real,
     policy: PredicatePolicy,
@@ -616,6 +674,7 @@ pub(crate) fn require_positive_jerk(
     }
 }
 
+/// Validates the common positive radius supplied to the chain-wide corner check.
 fn require_positive_corner_radius(
     value: &Real,
     policy: PredicatePolicy,
