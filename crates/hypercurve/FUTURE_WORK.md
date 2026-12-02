@@ -1537,10 +1537,12 @@ fix it, and the independent parent probe identified the bounds-cache cause. The 
 mixed-topology setup mistook the native-circle wire for a missing path; its
 recovery consumes both exact carriers and retains every geometric assertion.
 
-Recursive point definitions, selected joint fibers, auxiliary chord contacts,
-generated circles, filled-region archives, scalar-expression DAGs and cross-path
-sharing remain open. The projection regression qualifies the named analytic
-endpoint domain, not canonical output for every equivalent parameterization.
+At this revision, recursive point definitions, selected joint fibers, auxiliary
+chord contacts, generated circles, filled-region archives, scalar-expression
+DAGs and cross-path sharing were open. The following point and circle replay
+increments extend the supported definitions. The projection regression covers
+the named analytic endpoint domain. Other equivalent parameterizations need
+their own canonical-output evidence.
 Byte, segment and depth limits do not bound all arithmetic, coefficient growth,
 expression size, temporary/retained memory or cancellation. Metadata growth is
 observed only for the named repeated-piece fixture; no general performance or
@@ -1610,9 +1612,10 @@ setup, compile failures and filesystem exhaustion. The native-source fixture
 now uses its intended native constructor without dropping its view assertion,
 exact point expectations or budget checks.
 
-Generated circles, auxiliary contact and other cusp-derived definitions,
-general joint parameter charts, broader generated and filled-region archives,
-scalar-expression DAGs and cross-path sharing remain open. The finite corpus is
+At this revision, generated circles, auxiliary contact and other cusp-derived
+definitions, general joint parameter charts, broader generated and filled-region
+archives, scalar-expression DAGs and cross-path sharing were open. The next
+increment replays the complete fillet from this fixture. The finite corpus is
 not a universal closure proof. Point nesting, bytes and existing archive limits
 do not bound all arithmetic, coefficient growth, native prefix-vector allocation,
 temporary/retained memory or cancellation. Full repository pre-push checks and

@@ -1,32 +1,54 @@
-//! Selected point dependencies and straight support/range records.
+//! Version 4 graph records for selected points and directed chords. Every reference
+//! goes to an earlier record in the same path. A support fixes a line chart.
+//! A range selects two ordered endpoints on that line and may extend beyond
+//! the points that defined the support.
 
 use super::*;
 use crate::{Axis2, BezierAlgebraicChord2, CurvePoint2, CurvePointDefinition2, RationalBezier2};
 
+/// Stores both coordinates as exact scalar definitions.
 pub(super) const COORDINATES: u8 = 7;
+/// Evaluates a homogeneous rational Bézier source at a referenced parameter.
 pub(super) const RATIONAL_POINT: u8 = 8;
+/// Evaluates two power-basis numerators over one original denominator at a shared parameter.
 pub(super) const RATIONAL_EXPRESSION: u8 = 9;
+/// Evaluates a retained normal parallel at its source parameter.
 pub(super) const PARALLEL_POINT: u8 = 10;
+/// Establishes a directed line chart from two points and a strictly monotone coordinate.
 pub(super) const CHORD_SUPPORT: u8 = 11;
+/// Selects a finite directed range on a prior support with two incident point references.
 pub(super) const CHORD_RANGE: u8 = 12;
+/// Selects the start or end of an earlier curve, retaining its construction incidence.
 pub(super) const CURVE_ENDPOINT: u8 = 13;
+/// Selects one ordinate of a bivariate polynomial over a previously selected abscissa.
 pub(super) const POLYNOMIAL_FIBER: u8 = 14;
+/// Evaluates two bivariate numerators and a common denominator at a prior point.
 pub(super) const RATIONAL_IMAGE: u8 = 15;
+/// Transports a prior point by six exact affine coefficients checked as a similarity.
 pub(super) const SIMILARITY_POINT: u8 = 16;
+/// Selects the unique intersection of two supporting lines specified by four points.
 pub(super) const SUPPORTING_LINE_POINT: u8 = 17;
+/// Shares a signed tangent or left-normal displacement, including its origin and translation.
 pub(super) const CHORD_DISPLACEMENT: u8 = 18;
+/// Selects one endpoint of an earlier displacement recipe.
 pub(super) const DISPLACEMENT_POINT: u8 = 19;
+/// Supplies two components to validate as the directed unit tangent of a chord support or range.
 pub(super) const CHORD_UNIT_TANGENT: u8 = 25;
+/// Builds a point whose coordinates are rational queries of two referenced points.
 pub(super) const RATIONAL_QUERY_PAIR: u8 = 26;
+/// Retains a scalar parameter as a rational query of one prior point.
 pub(super) const QUERY_PARAMETER: u8 = 27;
+/// Isolates a root of a polynomial whose coefficients are rational queries of prior points.
 pub(super) const SELECTED_POLYNOMIAL_ROOT: u8 = 28;
 
+/// Report exhaustion of the configured nesting limit, including machine-size overflow.
 fn depth_overflow() -> SvgError {
     SvgError::SizeOverflow {
         limit: "configured exact point-definition depth",
     }
 }
 
+/// Accept a dependency depth up to and including the configured limit. Leaves have depth zero.
 pub(super) fn check_depth(depth: usize, limit: usize) -> SvgResult<usize> {
     if depth > limit {
         Err(depth_overflow())
@@ -35,13 +57,29 @@ pub(super) fn check_depth(depth: usize, limit: usize) -> SvgResult<usize> {
     }
 }
 
+/// Charge one nested construction above its deepest input before accepting the new depth.
 pub(super) fn next_depth(depth: usize, limit: usize) -> SvgResult<usize> {
     check_depth(depth.checked_add(1).ok_or_else(depth_overflow)?, limit)
 }
 
+/// Pending work for the postorder traversal of one point's construction graph.
 enum PointTask {
-    Visit(CurvePoint2, usize),
-    Emit(CurvePoint2, CurvePointDefinition2, Option<(Curve2, bool)>),
+    /// Reuse a checked node or schedule its direct point dependencies.
+    Visit(
+        /// Point whose retained definition supplies its dependencies.
+        CurvePoint2,
+        /// Number of nested point constructions above this occurrence.
+        usize,
+    ),
+    /// Append the dependent record after its direct point inputs have indices.
+    Emit(
+        /// Live owner used to memoize the completed record.
+        CurvePoint2,
+        /// Strict definition obtained when the visit began.
+        CurvePointDefinition2,
+        /// Optional incident curve and endpoint selector, true for its start.
+        Option<(Curve2, bool)>,
+    ),
 }
 
 impl GraphWriter {
@@ -56,6 +94,8 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Emit a Bézier parameter or a retained rational query of a source point.
+    /// Query records add one level of depth and retain the original denominator.
     pub(super) fn scalar_parameter(
         &mut self,
         parameter: &crate::CurveParameter2,
@@ -84,6 +124,9 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Emit point dependencies before their consumers and return this point's index.
+    /// Reused subgraphs still count toward the depth at each occurrence. A cycle
+    /// in the point traversal fails, and a point needs an owned replay identity.
     pub(super) fn point(&mut self, point: &CurvePoint2) -> SvgResult<u32> {
         // Postorder traversal keeps the native dependency DAG shared without
         // consuming the Rust call stack for every nested point construction.
@@ -169,6 +212,8 @@ impl GraphWriter {
         self.point_index(point)
     }
 
+    /// Resolve an already emitted point by storage identity. A missing entry
+    /// means the writer cannot form a backward reference.
     fn point_index(&self, point: &CurvePoint2) -> SvgResult<u32> {
         point
             .replay_storage_key()
@@ -177,6 +222,7 @@ impl GraphWriter {
             .ok_or_else(|| malformed("exact point dependency was not emitted"))
     }
 
+    /// Write the outer coefficient count and each length-prefixed row in stored power order.
     pub(super) fn polynomial(
         &mut self,
         polynomial: &hypersolve::BivariatePolynomial,
@@ -188,6 +234,8 @@ impl GraphWriter {
         Ok(())
     }
 
+    /// Write one visited point, sharing endpoint or displacement records where applicable.
+    /// Store its dependency depth for later uses, including uses through a chord.
     fn write_point_definition(
         &mut self,
         point: &CurvePoint2,
@@ -414,6 +462,8 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Emit the original directed support once, including any required unit tangent.
+    /// Contact evidence without a replay chart prevents export.
     fn chord_support(&mut self, chord: &BezierAlgebraicChord2) -> SvgResult<u32> {
         let chord = chord.retained_support();
         let key = std::ptr::from_ref(chord.start());
@@ -445,6 +495,8 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Wrap a support or range only when replay needs the stored tangent definition.
+    /// The wrapper inherits its source depth.
     fn chord_unit_tangent(&mut self, chord: &BezierAlgebraicChord2, source: u32) -> SvgResult<u32> {
         let Some(tangent) = chord.native_replay_unit_tangent() else {
             return Ok(source);
@@ -458,6 +510,8 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Write the finite selection's chart, traversal and endpoints against its original
+    /// support. Require strict source evidence before exposing the range as a curve.
     pub(super) fn chord(&mut self, chord: &BezierAlgebraicChord2) -> SvgResult<u32> {
         certified(
             chord
@@ -488,6 +542,7 @@ impl GraphWriter {
     }
 }
 
+/// Borrow a previously checked point. A forward reference or a different record kind is malformed.
 pub(super) fn point_reference(definitions: &[Definition], index: usize) -> SvgResult<&CurvePoint2> {
     match definitions.get(index) {
         Some(Definition::Point(point)) => Ok(point),
@@ -495,6 +550,7 @@ pub(super) fn point_reference(definitions: &[Definition], index: usize) -> SvgRe
     }
 }
 
+/// Decode the chart coordinate (zero for x, one for y), rejecting other tags.
 fn read_axis(reader: &mut ExactReader<'_>) -> SvgResult<Axis2> {
     match reader.read_u8()? {
         0 => Ok(Axis2::X),
@@ -503,6 +559,7 @@ fn read_axis(reader: &mut ExactReader<'_>) -> SvgResult<Axis2> {
     }
 }
 
+/// Decode the stored power-basis rows after checking that their length prefixes fit the payload.
 pub(super) fn read_polynomial(
     reader: &mut ExactReader<'_>,
 ) -> SvgResult<hypersolve::BivariatePolynomial> {
@@ -514,6 +571,9 @@ pub(super) fn read_polynomial(
     Ok(hypersolve::BivariatePolynomial::new(coefficients))
 }
 
+/// Rebuild one point, parameter, displacement or chord from earlier checked definitions.
+/// Validate the original selection, direction and denominator conditions in their
+/// owning constructors. Return the dependency depth alongside the reconstructed node.
 pub(super) fn read_definition(
     tag: u8,
     reader: &mut ExactReader<'_>,

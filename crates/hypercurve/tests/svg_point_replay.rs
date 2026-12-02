@@ -1,3 +1,4 @@
+//! Native SVG graph fixtures for algebraic point constructions and their dependent chords.
 #![cfg(feature = "svg")]
 
 /// Runs this suite’s native document checks in a separate process.
@@ -15,9 +16,11 @@ use hypercurve::{
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 use std::cmp::Ordering;
 
+/// Build an exact rational fixture coefficient with nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Construct a bivariate polynomial from integer rows in ascending x and y powers.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -25,6 +28,7 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Select the root of 2tⁿ − 1 in [3/4, 1] for the fixture degrees five and seven.
 fn selected(degree: usize) -> BezierParameter2 {
     let mut c = vec![Real::zero(); degree + 1];
     c[0] = (-1).into();
@@ -37,15 +41,19 @@ fn selected(degree: usize) -> BezierParameter2 {
         .unwrap(),
     )
 }
+/// Retain the point (β + x, y) as an affine image of the selected parameter.
 fn at(beta: &CurveParameter2, x: Real, y: Real) -> CurvePoint2 {
     beta.affine_point(1.into(), x, 0.into(), y).unwrap()
 }
+/// Keep a single test path as a stroke with no filled region or native wires.
 fn geometry(path: CurvePath2) -> SvgGeometry2 {
     SvgGeometry2::new(CurveRegion2::empty(), vec![], vec![path])
 }
+/// Export the exact definitions and display path for a single stroke.
 fn document(path: CurvePath2) -> String {
     export_svg_document(&geometry(path)).unwrap()
 }
+/// Select the positive pair α² = 2, β³ = α using independent base and ordinate isolators.
 fn fiber() -> CurvePoint2 {
     // alpha^2=2, beta^3=alpha, with alpha>1 and beta>1.
     CurvePointDefinition2::PolynomialFiber {
@@ -73,12 +81,14 @@ fn fiber() -> CurvePoint2 {
     .into_point()
     .unwrap()
 }
+/// Build the polynomial map (x, y) ↦ (x + 1, y) over denominator one.
 fn translation() -> RationalMap2 {
     RationalMap2::new(
         [polynomial(&[&[1], &[1]]), polynomial(&[&[0, 1]])],
         polynomial(&[&[1]]),
     )
 }
+/// Verify the fillet cut at β + 3/4 and the midpoint split at β + 3/8 in the receiver.
 fn verify_fillet_line(text: &str) {
     let replay = import_svg_document(text).unwrap();
     let curve = &replay.paths()[0].curves()[0];
@@ -120,6 +130,7 @@ fn verify_fillet_line(text: &str) {
     );
     assert_eq!(document(replay.paths()[0].clone()), text);
 }
+/// Fillet the translated right angle at radius 1/4 and archive its retained incoming edge.
 #[test]
 fn a_fillet_trimmed_line_replays_in_a_fresh_process_before_further_split() {
     svg_replay::in_fresh_process(
@@ -158,6 +169,7 @@ fn a_fillet_trimmed_line_replays_in_a_fresh_process_before_further_split() {
     );
 }
 
+/// Recheck both fiber equations, invert the rational image and verify the reflected similarity across policy changes.
 #[test]
 fn polynomial_fibers_maps_and_algebraic_similarities_keep_their_defining_relations() {
     let source = fiber();
@@ -259,6 +271,7 @@ fn polynomial_fibers_maps_and_algebraic_similarities_keep_their_defining_relatio
     }
 }
 
+/// Recover a crossing outside two finite segments and recover both independently selected coordinates.
 #[test]
 fn intersections_keep_independent_selected_supports_and_exterior_parameters() {
     let x: CurveParameter2 = selected(7).into();
@@ -308,11 +321,13 @@ fn intersections_keep_independent_selected_supports_and_exterior_parameters() {
     assert_eq!(document(replay.paths()[0].clone()), text);
 }
 
+/// Append a length-prefixed exact scalar definition to the fixture payload.
 fn wire_real(bytes: &mut Vec<u8>, value: Real) {
     let value = value.to_bytes();
     bytes.extend_from_slice(&u32::try_from(value.len()).unwrap().to_be_bytes());
     bytes.extend(value);
 }
+/// Encode each coefficient row with its own length, including empty rows.
 fn wire_polynomial(bytes: &mut Vec<u8>, polynomial: &BivariatePolynomial) {
     bytes.extend_from_slice(
         &u32::try_from(polynomial.coefficients.len())
@@ -326,17 +341,20 @@ fn wire_polynomial(bytes: &mut Vec<u8>, polynomial: &BivariatePolynomial) {
         }
     }
 }
+/// Declare two integral coordinates in a version 4 point record.
 fn wire_point(x: i32, y: i32) -> Vec<u8> {
     let mut bytes = vec![7];
     wire_real(&mut bytes, x.into());
     wire_real(&mut bytes, y.into());
     bytes
 }
+/// Declare an integral scalar parameter for a subsequent fiber or curve selection.
 fn wire_parameter(value: i32) -> Vec<u8> {
     let mut bytes = vec![1];
     wire_real(&mut bytes, value.into());
     bytes
 }
+/// Encode a base reference, fiber equation, isolating interval and optional claimed root.
 fn wire_fiber(
     parameter: u32,
     equation: &BivariatePolynomial,
@@ -355,6 +373,7 @@ fn wire_fiber(
     }
     bytes
 }
+/// Encode a rational image referencing an earlier point and its original denominator.
 fn wire_map(source: u32, map: &RationalMap2) -> Vec<u8> {
     let mut bytes = vec![15];
     bytes.extend_from_slice(&source.to_be_bytes());
@@ -363,6 +382,7 @@ fn wire_map(source: u32, map: &RationalMap2) -> Vec<u8> {
     }
     bytes
 }
+/// Propose six affine coefficients for the reader to validate as a similarity.
 fn wire_similarity(source: u32, matrix: [i32; 6]) -> Vec<u8> {
     let mut bytes = vec![16];
     bytes.extend_from_slice(&source.to_be_bytes());
@@ -371,6 +391,7 @@ fn wire_similarity(source: u32, matrix: [i32; 6]) -> Vec<u8> {
     }
     bytes
 }
+/// Declare two supporting lines by four point indices in endpoint order.
 fn wire_intersection(references: [u32; 4]) -> Vec<u8> {
     let mut bytes = vec![17];
     for r in references {
@@ -378,6 +399,7 @@ fn wire_intersection(references: [u32; 4]) -> Vec<u8> {
     }
     bytes
 }
+/// Propose an increasing x chart on the line through the two referenced points.
 fn wire_support(start: u32, end: u32) -> Vec<u8> {
     let mut bytes = vec![11];
     for r in [start, end] {
@@ -386,6 +408,7 @@ fn wire_support(start: u32, end: u32) -> Vec<u8> {
     bytes.extend([0, 1]);
     bytes
 }
+/// Select a finite range with an increasing x chart on an earlier supporting chord.
 fn wire_range(support: u32, start: u32, end: u32) -> Vec<u8> {
     let mut bytes = vec![12];
     for r in [support, start, end] {
@@ -394,12 +417,14 @@ fn wire_range(support: u32, start: u32, end: u32) -> Vec<u8> {
     bytes.extend([0, 1]);
     bytes
 }
+/// Select the start of a prior curve while retaining the dependency on that curve.
 fn wire_endpoint(source: u32) -> Vec<u8> {
     let mut bytes = vec![13];
     bytes.extend_from_slice(&source.to_be_bytes());
     bytes.push(1);
     bytes
 }
+/// Package the supplied records and ordered curve indices in a version 4 SVG path extension.
 fn wire(nodes: Vec<Vec<u8>>, paths: &[u32]) -> String {
     use std::fmt::Write;
     let mut bytes = b"HCP4".to_vec();
@@ -417,6 +442,7 @@ fn wire(nodes: Vec<Vec<u8>>, paths: &[u32]) -> String {
         r#"<svg xmlns="http://www.w3.org/2000/svg"><path fill="none" stroke="black" data-hypercurve-path="{metadata}" d="M0 0 L1 1"/></svg>"#
     )
 }
+/// Require a geometric construction error when record syntax is valid.
 fn invalid(text: &str) {
     assert!(
         matches!(
@@ -426,6 +452,7 @@ fn invalid(text: &str) {
         "a malformed construction must not become empty success"
     );
 }
+/// Check graph reference types, similarity constraints and uniqueness of line intersections even for unused records.
 #[test]
 fn new_point_records_reject_wrong_typed_forward_and_self_references() {
     let equation = polynomial(&[&[-2, 0, 1]]);
@@ -476,6 +503,7 @@ fn new_point_records_reject_wrong_typed_forward_and_self_references() {
         ));
     }
 }
+/// Compare invalid √2 selectors and exact-root claims with valid isolated and singleton fibers.
 #[test]
 fn polynomial_fiber_replay_proves_the_selector_and_exact_root_witness() {
     let equation = polynomial(&[&[-2, 0, 1]]);
@@ -548,6 +576,7 @@ fn polynomial_fiber_replay_proves_the_selector_and_exact_root_witness() {
             .unwrap()
     );
 }
+/// Require the original denominator guard at the selected ordinate, including a common removable factor.
 #[test]
 fn original_rational_map_poles_are_checked_on_the_selected_fiber() {
     let equation = polynomial(&[&[-2, 0, 1]]);
@@ -593,6 +622,7 @@ fn original_rational_map_poles_are_checked_on_the_selected_fiber() {
             .unwrap()
     );
 }
+/// Exercise depth zero for leaves, propagation through chord endpoints and successful retries on nested maps.
 #[test]
 fn point_depth_limits_cover_endpoint_indirection_and_retry_without_cached_failure() {
     let input = wire(
@@ -698,6 +728,7 @@ fn point_depth_limits_cover_endpoint_indirection_and_retry_without_cached_failur
         .is_ok()
     );
 }
+/// Read the big-endian table length immediately after the HCP4 magic in the hex metadata.
 fn record_count(text: &str) -> usize {
     let metadata = text
         .split("data-hypercurve-path=\"")
@@ -709,6 +740,7 @@ fn record_count(text: &str) -> usize {
     assert!(metadata.starts_with("4:"));
     usize::from_str_radix(&metadata[10..18], 16).unwrap()
 }
+/// Bound record growth for 4, 8 and 16 successive map prefixes and retry both byte-limited codec directions.
 #[test]
 fn shared_rational_map_prefixes_stay_linear_and_byte_exhaustion_recovers() {
     let mut counts = Vec::new();
@@ -754,6 +786,7 @@ fn shared_rational_map_prefixes_stay_linear_and_byte_exhaustion_recovers() {
     assert!(counts[1] <= 2 * counts[0] + 8 && counts[2] <= 2 * counts[1] + 8);
 }
 
+/// Verify signed 3–4–5 tangent and normal displacements with each traversal, origin and endpoint choice.
 #[test]
 fn chord_displacements_preserve_direction_origin_translation_and_source() {
     let beta: CurveParameter2 = selected(7).into();
@@ -842,6 +875,7 @@ fn chord_displacements_preserve_direction_origin_translation_and_source() {
     }
 }
 
+/// Encode a 5/2 displacement and its fixed translation from the supplied chord and optional origin.
 fn wire_displacement(source: u32, origin: Option<u32>, left_normal: bool) -> Vec<u8> {
     let mut bytes = vec![18];
     bytes.extend_from_slice(&source.to_be_bytes());
@@ -855,6 +889,7 @@ fn wire_displacement(source: u32, origin: Option<u32>, left_normal: bool) -> Vec
     bytes.push(u8::from(left_normal));
     bytes
 }
+/// Choose the start or end evaluation of a shared displacement recipe.
 fn wire_displaced_point(recipe: u32, at_end: bool) -> Vec<u8> {
     let mut bytes = vec![19];
     bytes.extend_from_slice(&recipe.to_be_bytes());
@@ -862,6 +897,7 @@ fn wire_displaced_point(recipe: u32, at_end: bool) -> Vec<u8> {
     bytes
 }
 
+/// Reject mistyped recipes and recover two translated endpoints from one depth-charged normal displacement.
 #[test]
 fn displacement_recipes_validate_references_and_share_endpoint_selections() {
     let nodes = vec![
@@ -924,6 +960,7 @@ fn displacement_recipes_validate_references_and_share_endpoint_selections() {
     );
 }
 
+/// Validate reference kinds and poles, then recover both independent fiber ordinates and their denominators.
 #[test]
 fn rational_query_pair_records_replay_both_sources_and_original_guards() {
     let pair = |references: [u32; 2], second_denominator: BivariatePolynomial| {
@@ -968,8 +1005,53 @@ fn rational_query_pair_records_replay_both_sources_and_original_guards() {
         &[4],
     );
     assert_eq!(import_svg_document(&text).unwrap().paths().len(), 1);
+
+    // Select the positive roots on independent fibers. The coordinate pair
+    // reads the first ordinate and half of the second one.
+    let used = wire(
+        vec![
+            wire_parameter(0),
+            wire_fiber(0, &polynomial(&[&[-2, 0, 1]]), 1.into(), 2.into(), None),
+            wire_fiber(0, &polynomial(&[&[-3, 0, 1]]), 1.into(), 2.into(), None),
+            pair([1, 2], polynomial(&[&[2]])),
+            wire_point(3, 2),
+            wire_support(3, 4),
+            wire_range(5, 3, 4),
+        ],
+        &[6],
+    );
+    let geometry = import_svg_document(&used).unwrap();
+    let saved = export_svg_document(&geometry).unwrap();
+    let replay = import_svg_document(&saved).unwrap();
+    for model in [&geometry, &replay] {
+        let point = model.paths()[0].start();
+        let expected = Point2::new(
+            Real::from(2).sqrt().unwrap(),
+            Real::from(3).sqrt().unwrap() * q(1, 2),
+        );
+        assert!(point.coincides_with(&expected.into()).unwrap());
+        let CurvePointDefinition2::RationalQueryPair {
+            sources,
+            denominators,
+            ..
+        } = point.definition().unwrap()
+        else {
+            panic!("joined point must retain both ordinate queries");
+        };
+        assert_eq!(denominators, [polynomial(&[&[1]]), polynomial(&[&[2]])]);
+        for (source, n) in sources.iter().zip([2, 3]) {
+            assert!(
+                source
+                    .coincides_with(
+                        &Point2::new(Real::zero(), Real::from(n).sqrt().unwrap()).into()
+                    )
+                    .unwrap()
+            );
+        }
+    }
 }
 
+/// Check source, denominator and depth even for a query parameter absent from the output path.
 #[test]
 fn query_parameter_records_validate_references_guards_and_depth_before_use() {
     let query = |reference: u32, denominator: BivariatePolynomial| {
@@ -1016,6 +1098,7 @@ fn query_parameter_records_validate_references_guards_and_depth_before_use() {
     assert_eq!(import_svg_document(&text).unwrap().paths().len(), 1);
 }
 
+/// Restrict a parabola by half a selected cubic ordinate and verify its endpoint relations before further splitting.
 #[test]
 fn query_parameter_over_original_fiber_survives_reexport() {
     let mut query = vec![27];
@@ -1087,6 +1170,7 @@ fn query_parameter_over_original_fiber_survives_reexport() {
     assert!(first.end().coincides_with(&second.start()).unwrap());
 }
 
+/// Validate coefficient queries and their isolator before accepting the positive square root of two.
 #[test]
 fn selected_coefficient_root_records_validate_source_guards_and_selection() {
     let root = |reference: u32, denominator: BivariatePolynomial, lower: Real, upper: Real| {
@@ -1162,6 +1246,7 @@ fn selected_coefficient_root_records_validate_source_guards_and_selection() {
     );
 }
 
+/// Apply an oblique similarity to a displaced selected chord and check independent endpoint, split and projection equations.
 #[test]
 fn oblique_chord_displacement_replays_before_independent_split_and_projection() {
     let beta: CurveParameter2 = selected(7).into();

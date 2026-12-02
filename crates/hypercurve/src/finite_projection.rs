@@ -2195,6 +2195,8 @@ mod tests {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Warming the exact incidence cache or requesting a finer display tolerance
+    /// must preserve the original coarse polyline, for both lazy and rebuilt endpoints.
     #[test]
     fn selected_parallel_chord_projection_is_stable_after_exact_queries() {
         use crate::{

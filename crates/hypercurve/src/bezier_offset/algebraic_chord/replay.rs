@@ -3,8 +3,10 @@
 use super::*;
 
 impl BezierAlgebraicChord2 {
-    /// Cardinal directions are reconstructed by the ordinary chord owner.
-    /// An explicitly transported oblique direction must retain its witness.
+    /// Return the stored unit-vector definition when replay needs its exact scalar
+    /// expressions. For coordinate endpoints the ordinary constructor can omit
+    /// this record if it reconstructs both components byte for byte. A cardinal
+    /// direction inferred solely from axis alignment needs no stored vector.
     pub(crate) fn native_replay_unit_tangent(&self) -> Option<[Real; 2]> {
         let tangent = self.data.certified_unit_tangent.as_deref()?;
         if self.start().coordinates().is_some()
@@ -27,8 +29,10 @@ impl BezierAlgebraicChord2 {
         Some(tangent.clone())
     }
 
-    /// Checks an optional represented unit tangent against the actual chord.
-    /// The archive supplies components, never a trusted certification flag.
+    /// Prove unit length, then reuse a matching direction or check that the
+    /// endpoints have equal normal projections and increasing tangent projections.
+    /// An inconsistent vector is invalid. An undecided comparison propagates
+    /// its uncertainty. Retain the supplied expressions after successful validation.
     pub(crate) fn replay_unit_tangent(
         &self,
         tangent: [Real; 2],

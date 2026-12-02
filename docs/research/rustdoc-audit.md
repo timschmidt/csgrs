@@ -35874,10 +35874,36 @@ Nightly all-feature library JSON contained 400 documented named items in
 `straight_skeleton.rs` and 13 in `support_events.rs`. The remaining 97 and
 two named items respectively were derived methods without individual prose.
 
+## Selected chord and point graph replay (2 December 2026)
+
+Reviewed the two October 27 replay increments on `31ac07e53`. Recomputed
+both indexed digests from the evidence repository. The chord record contains
+555 files and the point record 702. The historical test counts refer to the
+revisions that produced those records. The circle suite on this revision
+also replays the complete selected fillet in a fresh process.
+
+| Reviewed file | Current acceptance evidence |
+| --- | --- |
+| `crates/hypercurve/src/svg/exact/graph/points.rs` | Reviewed all 17 record tags, dependency traversal, retained storage, depth accounting, type checks and strict reconstruction. Ordinary point dependencies use a postorder work list. Chord and endpoint records propagate the maximum depth of their sources. |
+| `crates/hypercurve/src/bezier_offset/algebraic_chord/replay.rs` | Reviewed all five methods, including chart validation, strict endpoint ordering and retention of the supplied unit-vector expressions. The new 3–4–5 fixture exercises support and reversed range directions in metric displacement. Both reject a wrong length, transverse direction or reversed direction even when unused. |
+| `crates/hypercurve/tests/svg_chord_replay.rs` | The fresh receiver checks corresponding closed overlap ends at (β, 0) and (β, 1) on both traversals. The rectangle translated by √2 has empty symmetric difference between its round offset and an independently constructed boundary of four lines and four quarter circles. |
+| `crates/hypercurve/tests/svg_point_replay.rs` | Read all fixtures and wire helpers. An output chord now consumes a pair of independent ordinate queries. Import and re-export preserve (√2, √3/2), both original fibers and both denominators. The 4, 8 and 16-span shared-prefix cases emitted 14, 26 and 50 records. |
+| `crates/hyperbrep/tests/chord_displacement_archive.rs` | Reviewed byte-stable validation, record exhaustion before scalar decoding, both source encodings, the fillet cut and its split, oblique transforms and the 32-layer depth retry. |
+
+The SVG-feature runs passed 58 tests across five replay suites. The private
+projection regression passed its cold, warm and coarse/fine/coarse comparisons.
+The all-feature runs passed 33 chord, point and displacement cases. Both root
+SVG adapter tests and all five B-rep archive cases passed. Clippy passed for
+the affected targets with warnings denied. The private all-feature Hypercurve
+HTML build passed. Nightly library JSON had attached prose on all 48 items
+counted in the two reviewed implementation modules. The expanded chord, point
+and B-rep harnesses contained documentation on all 20, 40 and eight authored
+functions and registered ten, fifteen and five tests respectively.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected chord replay increment
+Hypercurve future-work ledger at the selected circle frame replay increment
 and the interval progress ledger at the Hyperdynamics axis extraction candidate.
 The remaining
 straight-skeleton implementation review is tracked separately in that

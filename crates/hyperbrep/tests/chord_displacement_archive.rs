@@ -1,3 +1,4 @@
+//! Native model replay of selected chords and points constructed from their unit directions.
 #[path = "support/archive_graph.rs"]
 mod archive_graph;
 use hyperbrep::{
@@ -11,14 +12,17 @@ use hypercurve::{
 };
 use serde_json::{Value, json};
 
+/// Form a rational fixture coordinate with nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Build a model with a single planar parameter curve and no incident face.
 fn model(curve: Curve2) -> hyperbrep::Model {
     let mut builder = ModelBuilder::new();
     builder.pcurve(Pcurve::new(curve)).unwrap();
     builder.finish().unwrap()
 }
+/// Admit the JSON within the supplied limits, validate the model and require byte-stable re-export.
 fn replay(text: &str, limits: &ArchiveLimits) -> hyperbrep::Model {
     let model = RawModel::from_json(text, limits)
         .unwrap()
@@ -27,6 +31,8 @@ fn replay(text: &str, limits: &ArchiveLimits) -> hyperbrep::Model {
     assert_eq!(model.to_json().unwrap(), text);
     model
 }
+/// Charge the optional origin and source references before decoding their scalars.
+/// Check the same 3–4–5 displacement with inline and referenced line syntax.
 #[test]
 fn displaced_native_source_archive_counts_dependencies_before_scalar_replay() {
     let source = Curve2::from(
@@ -140,6 +146,7 @@ fn displaced_native_source_archive_counts_dependencies_before_scalar_replay() {
     }
 }
 
+/// Preserve the incoming quarter-radius fillet cut and reuse its selected midpoint in a second archive.
 #[test]
 fn a_selected_fillet_cut_replays_through_the_public_brep_archive_before_split() {
     let mut coefficients = vec![Real::zero(); 8];
@@ -201,6 +208,7 @@ fn a_selected_fillet_cut_replays_through_the_public_brep_archive_before_split() 
     );
 }
 
+/// Check endpoints, midpoint incidence and serialized size for 3, 6 and 16 successive unit normal displacements.
 #[test]
 fn repeated_chord_displacements_archive_shared_dependencies_once() {
     let mut sizes = Vec::new();
@@ -271,6 +279,7 @@ fn repeated_chord_displacements_archive_shared_dependencies_once() {
     );
 }
 
+/// Recheck the transformed 3–4–5 chord against an independently isolated root, split, archive and project it.
 #[test]
 fn oblique_displacement_replays_before_independent_incidence_split_and_projection() {
     use hypercurve::{CurveCertainty, PredicatePolicy, Similarity2};
@@ -386,11 +395,9 @@ fn oblique_displacement_replays_before_independent_incidence_split_and_projectio
     }
 }
 
-/// Thirty-two nested displacements. Each layer's two endpoints share one
-/// source chord, so construction, endpoint bounds and definition replay walk
-/// a two-node-per-layer DAG; expanding it as a tree took about 200 s by
-/// fourteen layers. The archive exceeds the default dependency depth with a
-/// typed limit, and a larger retry replays the exact endpoint.
+/// At 32 nested displacements the source and endpoint definitions exceed the
+/// default archive depth of 64. A fresh admission at depth 256 must succeed
+/// and reproduce the selected starting abscissa at ordinate 32.
 #[test]
 fn thirty_two_nested_displacements_build_linearly_and_respect_depth_limits() {
     let mut coefficients = vec![Real::zero(); 8];

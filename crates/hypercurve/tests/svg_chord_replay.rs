@@ -1,3 +1,4 @@
+//! SVG interchange of exact chord supports, directed ranges and selected endpoints.
 #![cfg(feature = "svg")]
 
 /// Runs this suite’s native document checks in a separate process.
@@ -12,10 +13,12 @@ use hypercurve::{
     export_svg_document, import_svg_document,
 };
 
+/// Construct an exact rational fixture coordinate with nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Isolate the positive root β of 2t⁷ − 1 on [3/4, 1].
 fn selected() -> CurveParameter2 {
     let mut coefficients = vec![Real::zero(); 8];
     coefficients[0] = (-1).into();
@@ -30,12 +33,14 @@ fn selected() -> CurveParameter2 {
     .into()
 }
 
+/// Retain (β, y) as an affine image of the supplied parameter.
 fn at(parameter: &CurveParameter2, y: i32) -> CurvePoint2 {
     parameter
         .affine_point(1.into(), 0.into(), 0.into(), y.into())
         .unwrap()
 }
 
+/// Export a single stroked path alongside an empty filled region.
 fn document(path: CurvePath2) -> String {
     export_svg_document(&SvgGeometry2::new(
         CurveRegion2::empty(),
@@ -45,6 +50,8 @@ fn document(path: CurvePath2) -> String {
     .unwrap()
 }
 
+/// In the receiver, verify the selected root, both overlap ranges, midpoint split
+/// and a second archive. Check the re-exported bytes separately.
 fn verify_selected(document_text: &str) {
     let replay = import_svg_document(document_text).unwrap();
     let path = &replay.paths()[0];
@@ -64,6 +71,26 @@ fn verify_selected(document_text: &str) {
     let contacts = path.curves()[0].intersect_curve(&path.curves()[2]).unwrap();
     assert!(contacts.is_complete());
     assert_eq!(contacts.overlaps().len(), 1);
+    let overlap = &contacts.overlaps()[0];
+    assert_eq!(
+        overlap.orientation(),
+        hypercurve::CurveOverlapOrientation2::Reversed
+    );
+    assert!(overlap.includes_start() && overlap.includes_end());
+    for (curve, range) in [
+        (&path.curves()[0], overlap.first_range()),
+        (&path.curves()[2], overlap.second_range()),
+    ] {
+        for (parameter, y) in [(range.start(), 0), (range.end(), 1)] {
+            assert!(
+                curve
+                    .point_at(parameter)
+                    .unwrap()
+                    .coincides_with(&at(&beta, y))
+                    .unwrap()
+            );
+        }
+    }
     let CurvePointLocations2::Locations(locations) =
         path.curves()[2].point_locations(&at(&beta, 1)).unwrap()
     else {
@@ -92,6 +119,7 @@ fn verify_selected(document_text: &str) {
     assert_eq!(document(path.clone()), document_text);
 }
 
+/// Replay two halves and the reversed whole chord before asking for further incidence.
 #[test]
 fn selected_chord_split_replays_in_a_fresh_process_before_further_incidence() {
     svg_replay::in_fresh_process(
@@ -113,6 +141,8 @@ fn selected_chord_split_replays_in_a_fresh_process_before_further_incidence() {
     );
 }
 
+/// Reconstruct the rectangle displaced by √2. Compare its round offset to the
+/// four translated edges and four quarter circles of the independent disk dilation.
 #[test]
 fn algebraic_coordinate_chords_replay_before_region_boolean_and_offset() {
     let x = Real::from(2).sqrt().unwrap();
@@ -152,6 +182,37 @@ fn algebraic_coordinate_chords_replay_before_region_boolean_and_offset() {
             .is_empty()
     );
     let expanded = region.offset(q(1, 8), &OffsetCornerStyle2::Round).unwrap();
+    // Construct the entire disk dilation directly in eighths about (√2, 0).
+    // Each original corner is the center of the quarter circle between its
+    // two exterior tangencies.
+    let point = |(dx, y)| Point2::new(&x + q(dx, 8), q(y, 8));
+    let mut edges = Vec::new();
+    for (a, b, c, center) in [
+        ((0, -1), (8, -1), (9, 0), (8, 0)),
+        ((9, 0), (9, 16), (8, 17), (8, 16)),
+        ((8, 17), (0, 17), (-1, 16), (0, 16)),
+        ((-1, 16), (-1, 0), (0, -1), (0, 0)),
+    ] {
+        edges.push(Curve2::from(
+            hypercurve::LineSeg2::try_new(point(a), point(b)).unwrap(),
+        ));
+        edges.push(Curve2::from(
+            hypercurve::CircularArc2::try_from_center(point(b), point(c), point(center), false)
+                .unwrap(),
+        ));
+    }
+    let expected = CurveRegion2::try_from_boundary_paths(
+        &[CurvePath2::try_new(edges).unwrap()],
+        FillRule::NonZero,
+    )
+    .unwrap();
+    assert!(
+        expanded
+            .boolean_regions(&expected)
+            .unwrap()
+            .xor()
+            .is_empty()
+    );
     assert_eq!(
         expanded.classify_point(&inside).unwrap(),
         RegionPointLocation::Inside
@@ -165,12 +226,14 @@ fn algebraic_coordinate_chords_replay_before_region_boolean_and_offset() {
     );
 }
 
+/// Append a length-prefixed exact scalar to a hand-built graph record.
 fn wire_real(bytes: &mut Vec<u8>, value: Real) {
     let value = value.to_bytes();
     bytes.extend_from_slice(&u32::try_from(value.len()).unwrap().to_be_bytes());
     bytes.extend(value);
 }
 
+/// Encode a coordinate point without invoking the SVG graph writer.
 fn wire_point(x: i32, y: i32) -> Vec<u8> {
     let mut bytes = vec![7];
     wire_real(&mut bytes, x.into());
@@ -178,6 +241,7 @@ fn wire_point(x: i32, y: i32) -> Vec<u8> {
     bytes
 }
 
+/// Declare a supporting line by point indices and a proposed coordinate order.
 fn wire_support(start: u32, end: u32, axis: u8, increases: bool) -> Vec<u8> {
     let mut bytes = vec![11];
     bytes.extend_from_slice(&start.to_be_bytes());
@@ -186,6 +250,7 @@ fn wire_support(start: u32, end: u32, axis: u8, increases: bool) -> Vec<u8> {
     bytes
 }
 
+/// Select a directed chord on a support, allowing the tests to supply independent chart claims.
 fn wire_range(support: u32, start: u32, end: u32, axis: u8, increases: bool) -> Vec<u8> {
     let mut bytes = vec![12];
     for reference in [support, start, end] {
@@ -195,6 +260,8 @@ fn wire_range(support: u32, start: u32, end: u32, axis: u8, increases: bool) -> 
     bytes
 }
 
+/// Package raw nodes and output-curve indices as version 4 metadata. Return its
+/// exact text as well so a round trip can check the encoded chart and traversal.
 fn wire(nodes: Vec<Vec<u8>>, paths: &[u32]) -> (String, String) {
     use std::fmt::Write;
     let mut bytes = b"HCP4".to_vec();
@@ -216,6 +283,7 @@ fn wire(nodes: Vec<Vec<u8>>, paths: &[u32]) -> (String, String) {
     )
 }
 
+/// Select a descending interval beyond both original endpoints using its y chart.
 #[test]
 fn replay_retains_a_valid_alternative_chart_and_exterior_support_range() {
     let (input, metadata) = wire(
@@ -250,6 +318,7 @@ fn replay_retains_a_valid_alternative_chart_and_exterior_support_range() {
     );
 }
 
+/// Distinguish invalid geometric claims from references to absent or mistyped graph records.
 #[test]
 fn invalid_chord_definitions_are_checked_before_an_empty_final_path() {
     for (axis, increases) in [(1, true), (0, false)] {
@@ -299,6 +368,70 @@ fn invalid_chord_definitions_are_checked_before_an_empty_final_path() {
     }
 }
 
+/// A 3–4–5 support and its reversed range require opposite directed unit tangents.
+/// Exercise the accepted directions in metric construction and reject invalid claims
+/// even when the document references no output curve.
+#[test]
+fn replay_proves_unit_length_incidence_and_orientation_for_each_chord() {
+    let record = |source: u32, x, y| {
+        let mut bytes = vec![25];
+        bytes.extend_from_slice(&source.to_be_bytes());
+        wire_real(&mut bytes, q(x, 5));
+        wire_real(&mut bytes, q(y, 5));
+        bytes
+    };
+    let base = vec![
+        wire_point(0, 0),
+        wire_point(3, 4),
+        wire_support(0, 1, 1, true),
+    ];
+    for reverse in [false, true] {
+        let mut nodes = base.clone();
+        let (source, sign) = if reverse {
+            nodes.push(wire_range(2, 1, 0, 1, false));
+            (3, -1)
+        } else {
+            (2, 1)
+        };
+        let mut valid = nodes.clone();
+        valid.push(record(source, sign * 3, sign * 4));
+        if !reverse {
+            valid.push(wire_range(3, 0, 1, 1, true));
+        }
+        let decoded = import_svg_document(&wire(valid, &[4]).0).unwrap();
+        let curve = &decoded.paths()[0].curves()[0];
+        let displaced = CurvePointDefinition2::ChordDisplacement {
+            source: curve.clone(),
+            origin: None,
+            at_end: false,
+            distance: Real::from(5),
+            translation: [Real::zero(), Real::zero()],
+            left_normal: false,
+        }
+        .into_point()
+        .unwrap();
+        let expected = if reverse { (0, 0) } else { (3, 4) };
+        assert!(
+            displaced
+                .coincides_with(&Point2::from_values(expected.0, expected.1).into())
+                .unwrap()
+        );
+        for (x, y) in [
+            (3 * sign, 3 * sign),
+            (-4 * sign, 3 * sign),
+            (-3 * sign, -4 * sign),
+        ] {
+            let mut invalid = nodes.clone();
+            invalid.push(record(source, x, y));
+            assert!(matches!(
+                import_svg_document(&wire(invalid, &[]).0),
+                Err(SvgError::Exact(ExactCurveError::Invalid { .. }))
+            ));
+        }
+    }
+}
+
+/// Recover the original shared denominator and selected root, then split between the ordinates.
 #[test]
 fn correlated_rational_expression_endpoints_replay_their_shared_selected_root() {
     let beta = selected().as_bezier_parameter().unwrap().clone();
@@ -366,6 +499,7 @@ fn correlated_rational_expression_endpoints_replay_their_shared_selected_root() 
     assert_eq!(document(replay.paths()[0].clone()), encoded);
 }
 
+/// Check both endpoint constructions against the exact normal of (t, t²) at t = √(1/2).
 #[test]
 fn a_parallel_endpoint_and_its_incident_chord_replay_one_source_and_selector() {
     use hypercurve::{BezierParameterRange2, QuadraticBezier2};
@@ -433,6 +567,7 @@ fn a_parallel_endpoint_and_its_incident_chord_replay_one_source_and_selector() {
     }
 }
 
+/// Measure metadata growth for repeated references, force both byte limits and replay on retry.
 #[test]
 fn shared_chord_dependencies_stay_compact_and_byte_exhaustion_recovers() {
     use hypercurve::{
@@ -505,6 +640,7 @@ fn shared_chord_dependencies_stay_compact_and_byte_exhaustion_recovers() {
     );
 }
 
+/// Reject bad source and selector indices and a rational point with a zero original denominator.
 #[test]
 fn selected_point_records_reject_wrong_references_and_original_denominator_poles() {
     let mut endpoint = vec![13];
@@ -547,6 +683,8 @@ fn selected_point_records_reject_wrong_references_and_original_denominator_poles
     ));
 }
 
+/// Reassemble two exterior loops and a circular hole from native and selected strokes.
+/// Check topology, winding classifications and the hole's new radius after expansion.
 #[test]
 fn mixed_replay_preserves_a_hole_and_disconnected_material_through_operations() {
     use hypercurve::{CircularArc2, LineSeg2};
