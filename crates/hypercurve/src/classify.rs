@@ -103,6 +103,15 @@ pub(crate) fn orient2_real_expr(from: &Point2, to: &Point2, point: &Point2) -> R
 
 pub(crate) use hypersolve::classification::product_sign;
 
+/// Order two values from the sign of the first minus the second.
+pub(crate) fn sign_order(sign: RealSign) -> Ordering {
+    match sign {
+        RealSign::Negative => Ordering::Less,
+        RealSign::Zero => Ordering::Equal,
+        RealSign::Positive => Ordering::Greater,
+    }
+}
+
 /// Use known zero evidence first. Edge preview can use a finite binary64 value.
 /// Otherwise consume the policy-controlled sign predicate, returning `None` if undecided.
 pub(crate) fn real_sign(value: &Real, policy: &CurveContext) -> Option<RealSign> {

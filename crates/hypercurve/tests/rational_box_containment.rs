@@ -1,3 +1,7 @@
+//! Closed-box containment of rational spans with independently derived extrema.
+//! Witnesses are checked after knot insertion, trimming, reversal, similarity,
+//! definition replay and changes in the available refinement budget.
+
 use std::cmp::Ordering;
 
 use hypercurve::{
@@ -5,14 +9,17 @@ use hypercurve::{
     CurvePoint2, Point2, PredicatePolicy, RationalBezier2, Real, Similarity2, evaluate_under,
 };
 
+/// Lift an integer ratio with nonzero denominator into an exact fixture scalar.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Build a wide fixture box whose top side tests the supplied ordinate.
 fn below(y: Real) -> Aabb2 {
     Aabb2::new_unchecked(Point2::from_values(-10, -10), Point2::new(10.into(), y))
 }
 
+/// Return weighted cubic controls and the exact maximum of (t − t²)/(1 + t).
 fn cubic(scale: i64) -> (Vec<Point2>, Vec<Real>, Point2) {
     // x=t, y=(t-t^2)/(1+t). y'=(1-2t-t^2)/(1+t)^2,
     // so t=sqrt(2)-1 is the unique maximum and y=3-2sqrt(2).
@@ -30,6 +37,7 @@ fn cubic(scale: i64) -> (Vec<Point2>, Vec<Real>, Point2) {
     (controls, weights, peak)
 }
 
+/// Return weighted quartic controls and the maximum at the positive root of 1 − 4t² − t⁴.
 fn quartic(scale: i64) -> (Vec<Point2>, Vec<Real>, Point2) {
     // x=t, y=(t-t^3)/(1+t^2). y'=(1-4t^2-t^4)/(1+t^2)^2.
     // The numerator decreases strictly for t>0 and has its only positive
@@ -48,6 +56,7 @@ fn quartic(scale: i64) -> (Vec<Point2>, Vec<Real>, Point2) {
     (controls, weights, Point2::new(t, y))
 }
 
+/// Check certified tangency, clearance and escape across policy transitions, then replay each witness.
 fn require_peak(curve: &Curve2, peak: &Point2, name: &str) {
     let tiny = Real::from(2).powi_i64(-200).unwrap();
     let tests = [
@@ -99,7 +108,7 @@ fn require_peak(curve: &Curve2, peak: &Point2, name: &str) {
         }
     }
     for witness in witnesses {
-        // These fixtures have x=t, including the independent extremum.
+        // The graphs have x=t in [0,1]. The flat quartic has constant x=0.
         let parameter = witness.affine_form(1.into(), 0.into(), 0.into());
         assert_ne!(
             parameter.compare_to_real(&Real::zero()).unwrap(),
@@ -112,6 +121,7 @@ fn require_peak(curve: &Curve2, peak: &Point2, name: &str) {
     }
 }
 
+/// Recover the public chart parameter from a graph witness with x = t and replay it on the curve.
 fn replay_peak_source_parameter(curve: &Curve2, peak: &Point2, scale: Real, offset: Real) {
     let envelope = below(peak.y() - Real::from(2).powi_i64(-200).unwrap());
     let CurveBoxContainment2::Escapes(escape) = curve.box_containment(&envelope).unwrap() else {
@@ -143,6 +153,7 @@ fn replay_peak_source_parameter(curve: &Curve2, peak: &Point2, scale: Real, offs
     );
 }
 
+/// Scale all weights, insert knots and reverse traversal while preserving the algebraic peak.
 #[test]
 fn irrational_extrema_survive_signed_weights_knots_and_reversal() {
     for (family, fixture) in [
@@ -191,6 +202,7 @@ fn irrational_extrema_survive_signed_weights_knots_and_reversal() {
     }
 }
 
+/// Check the triple stationary root of 1 − (2t − 1)⁴ when the other coordinate is constant.
 #[test]
 fn repeated_derivative_root_and_constant_coordinate_keep_exact_tangency() {
     // y=1-(2t-1)^4, with a multiplicity-three derivative root at t=1/2.
@@ -205,6 +217,7 @@ fn repeated_derivative_root_and_constant_coordinate_keep_exact_tangency() {
     require_peak(&curve, &Point2::from_values(0, 1), "flat-quartic");
 }
 
+/// Check transformed extrema and replay an endpoint witness after dropping the transformed curve.
 #[test]
 fn selected_extremum_witness_survives_similarity_and_source_drop() {
     let (controls, weights, peak) = quartic(1);
@@ -307,6 +320,7 @@ fn selected_extremum_witness_survives_similarity_and_source_drop() {
     }
 }
 
+/// A genuine interior denominator zero blocks a whole-span finite containment proof.
 #[test]
 fn a_pole_cannot_be_certified_as_a_finite_contained_curve() {
     // W(t)=1-2t has an interior zero. The homogeneous numerator does not
@@ -324,10 +338,16 @@ fn a_pole_cannot_be_certified_as_a_finite_contained_curve() {
         PredicatePolicy::STRICT,
     ] {
         let result = evaluate_under(policy, || curve.box_containment(&below(Real::from(100))));
-        assert!(result.into_unverified().is_err());
+        assert_eq!(result.certainty(), CurveCertainty::Certified);
+        let error = result.into_unverified().unwrap_err();
+        let hypercurve::ExactCurveError::Blocked(blocker) = error else {
+            panic!("expected a denominator blocker, got {error:?}");
+        };
+        assert_eq!(blocker.reason(), hypercurve::UncertaintyReason::Boundary);
     }
 }
 
+/// Use selected trim endpoints on either side of the peak to test inclusion and exclusion.
 #[test]
 fn selected_trims_keep_only_extrema_in_the_active_source_chart() {
     use hypercurve::{BezierParameter2, BezierParameterPolynomial, CurveParameter2};
@@ -398,6 +418,7 @@ fn selected_trims_keep_only_extrema_in_the_active_source_chart() {
     }
 }
 
+/// Check four exact extrema on the periodic curve and its reversed and seam-split paths.
 #[test]
 fn periodic_rational_spans_keep_the_exact_seam_extrema() {
     use hypercurve::CurvePath2;
@@ -464,6 +485,7 @@ fn periodic_rational_spans_keep_the_exact_seam_extrema() {
     }
 }
 
+/// A trim lying strictly before a pole retains its independently computed maximum.
 #[test]
 fn a_pole_outside_a_selected_trim_does_not_remove_its_finite_extrema() {
     use hypercurve::{BezierParameterPolynomial, CurveParameter2};
@@ -503,6 +525,7 @@ fn a_pole_outside_a_selected_trim_does_not_remove_its_finite_extrema() {
     replay_peak_source_parameter(&trimmed, &peak, Real::one(), Real::zero());
 }
 
+/// Exhaust root refinement on a cold quartic, then require certified tangency on retry.
 #[test]
 fn exhausted_root_work_remains_retryable_under_a_larger_budget() {
     use hypercurve::{WorkBudget, WorkKind, evaluate_with_budget};

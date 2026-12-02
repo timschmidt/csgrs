@@ -37,12 +37,18 @@ pub enum BoxBoundary2 {
     Maximum,
 }
 
-/// An exact point of a curve that lies strictly outside a closed box.
+/// A curve member beyond one side of the box under the active policy.
+/// The point may retain a selected parameter. The witness can be any escaping
+/// member, including a span endpoint. Its position along the curve is not published.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveBoxEscape2 {
+    /// Index in path traversal order, or zero for a single curve.
     curve_index: usize,
+    /// Coordinate whose comparison establishes escape.
     axis: Axis2,
+    /// Lower or upper side crossed on that axis.
     boundary: BoxBoundary2,
+    /// Curve member used for this comparison, retaining any selected-point evidence.
     point: CurvePoint2,
 }
 
@@ -80,7 +86,10 @@ pub enum CurveBoxContainment2 {
     /// Every point of the curve lies in the closed box.
     Contained,
     /// The witness is a point of the curve strictly outside the box.
-    Escapes(CurveBoxEscape2),
+    Escapes(
+        /// First escaping path curve and its witness on a side of the box.
+        CurveBoxEscape2,
+    ),
 }
 
 impl Curve2 {
@@ -143,6 +152,7 @@ impl CurvePath2 {
     }
 }
 
+/// Order in which each candidate is tested against the four closed half-planes.
 const SIDES: [(Axis2, BoxBoundary2); 4] = [
     (Axis2::X, BoxBoundary2::Minimum),
     (Axis2::X, BoxBoundary2::Maximum),
@@ -153,10 +163,16 @@ const SIDES: [(Axis2, BoxBoundary2); 4] = [
 /// Sides of the envelope not yet proved to contain the curve, in `SIDES` order.
 type OpenSides = [bool; 4];
 
+/// Per-curve comparisons accumulate the first unresolved predicate while
+/// later candidates can still prove escape.
 struct EscapeSearch<'a> {
+    /// Path index to attach to an escaping member.
     curve_index: usize,
+    /// Closed target box shared by all candidate comparisons.
     envelope: &'a Aabb2,
+    /// Active context for scalar, sweep and selected-point predicates.
     policy: &'a CurveContext,
+    /// First recorded blocker, returned if no candidate proves escape.
     undecided: Option<UncertaintyReason>,
 }
 
@@ -254,6 +270,7 @@ impl EscapeSearch<'_> {
         Ok(None)
     }
 
+    /// Keep the earliest unresolved candidate or unsupported interior in search order.
     fn undecide(&mut self, reason: UncertaintyReason) {
         self.undecided.get_or_insert(reason);
     }
@@ -524,6 +541,8 @@ fn retained_fragment_escape(
     Ok(None)
 }
 
+/// Bound a native span before enumerating its extrema. An unresolved enclosure
+/// leaves its sides open for the exact candidate search.
 fn span_bounds(span: &BezierSubcurve2) -> Classification<Aabb2> {
     match span {
         BezierSubcurve2::Quadratic(curve) => curve.control_hull_box(),
@@ -625,6 +644,8 @@ fn span_axis_extrema(
     Ok(Classification::Decided(points))
 }
 
+/// Test both closed source-range bounds against the selected parameter. With
+/// no trim the upstream enumerator already covers the native chart.
 fn extremum_in_range(
     parameter: &crate::BezierParameter2,
     range: Option<&crate::CurveParameterRange2>,
@@ -646,6 +667,8 @@ fn extremum_in_range(
     Ok(Classification::Decided(true))
 }
 
+/// Evaluate a scalar-parameter candidate. A rational span also needs a
+/// decided denominator to produce Cartesian coordinates.
 fn span_point_at(
     span: &BezierSubcurve2,
     parameter: crate::Real,
@@ -659,6 +682,7 @@ fn span_point_at(
     }
 }
 
+/// Borrow the coordinate compared to a side perpendicular to this axis.
 fn coordinate(point: &Point2, axis: Axis2) -> &crate::Real {
     match axis {
         Axis2::X => point.x(),

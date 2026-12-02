@@ -25679,6 +25679,128 @@ fn shifted_square_relation(
     ]
 }
 
+/// Zero is a different root of both defining polynomials. Its separation from
+/// the nearest isolator endpoint is below the strict scalar comparison's reach.
+/// Ordering must still select the root in the bracket, in either operand order.
+#[test]
+fn recursive_polynomial_order_distinguishes_a_root_just_outside_the_bracket() {
+    use std::cmp::Ordering;
+    let field = selected_source_field(vec![]);
+    let gap =
+        crate::test_support::terminally_unresolved_zero() + Real::from(2).powi_i64(-3000).unwrap();
+    let zero = Real::zero();
+    assert_eq!(compare_reals(&zero, &gap, &CurveContext::STRICT), None);
+    let other = CurveParameter2::from(zero);
+    for (linear, bounds, signs, expected) in [
+        // t(t-1) selects +1 in [gap, 2].
+        (
+            -1,
+            (gap.clone(), Real::from(2)),
+            [RealSign::Negative, RealSign::Positive],
+            Ordering::Greater,
+        ),
+        // t(t+1) selects -1 in [-2, -gap].
+        (
+            1,
+            (Real::from(-2), -gap),
+            [RealSign::Positive, RealSign::Negative],
+            Ordering::Less,
+        ),
+    ] {
+        let root = local_polynomial_root(
+            &field,
+            [0, linear, 1]
+                .map(|c| field.constant(Real::from(c)).unwrap())
+                .to_vec(),
+            bounds,
+            signs,
+            &CurveContext::STRICT,
+        );
+        let selected = CurveParameter2::from_recursive_projective(root.clone());
+        let limited = crate::evaluate_with_budget(
+            hyperlimit::PredicatePolicy::STRICT,
+            crate::WorkBudget::ZERO,
+            || selected.compare(&other),
+        );
+        assert_eq!(
+            limited.result.unwrap_err().kind(),
+            crate::WorkKind::RootRefinement
+        );
+        assert_eq!(selected.compare(&other).unwrap(), expected);
+        assert_eq!(other.compare(&selected).unwrap(), expected.reverse());
+        assert_eq!(
+            crate::provisional(|| selected.compare(&other))
+                .certified()
+                .unwrap()
+                .unwrap(),
+            expected
+        );
+        assert!(root.data.projection.parameter.get().is_none());
+    }
+}
+
+/// The x-axis meets the rational graph twice. Only its second intersection
+/// belongs to the increasing branch, even when the first contact cannot be
+/// separated from the left bracket endpoint by a direct scalar comparison.
+#[test]
+fn monotone_contact_order_distinguishes_a_root_just_outside_the_bracket() {
+    use crate::HomogeneousControl2 as Control;
+    use crate::test_support::decided_ok;
+    let policy = &CurveContext::STRICT;
+    let delta = Real::from(2).powi_i64(-3000).unwrap();
+    let epsilon = &delta * &delta;
+    let lower = delta + crate::test_support::terminally_unresolved_zero();
+    assert_eq!(compare_reals(&Real::zero(), &lower, policy), None);
+    // x=t, y=t(t-2/3)/(epsilon+t). For t >= delta the numerator
+    // of y' is t² + 2 epsilon t - 2 epsilon/3 > 0.
+    let weight_end = Real::one() + &epsilon;
+    let parallel = RationalBezier2::from_homogeneous_controls(vec![
+        Control::new(Real::zero(), Real::zero(), epsilon.clone()),
+        Control::new(&epsilon * r!(1 / 2), -r!(1 / 3), epsilon + r!(1 / 2)),
+        Control::new(weight_end.clone(), r!(1 / 3), weight_end),
+    ])
+    .unwrap()
+    .parallel_left(Real::zero())
+    .unwrap();
+    let chord = decided_ok(BezierAlgebraicChord2::try_new(
+        pt!(0, 0).into(),
+        pt!(1, 0).into(),
+        policy,
+    ));
+    let system = decided_ok(
+        chord.recursive_projective_parallel_system_with_frame(&parallel, None, false, policy),
+    )
+    .unwrap();
+    assert_eq!(
+        decided_ok(system.incidence_sign_at_real(&Real::zero(), policy)),
+        RealSign::Zero
+    );
+    let selected = decided_ok(BezierRecursiveProjectiveParameter2::new_monotone(
+        Arc::new(system),
+        chord,
+        parallel,
+        lower,
+        Real::one(),
+        RealSign::Negative,
+        RealSign::Positive,
+        policy,
+    ));
+    let selected = CurveParameter2::from_recursive_projective(selected);
+    let other = CurveParameter2::from(Real::zero());
+    assert_eq!(
+        selected.compare(&other).unwrap(),
+        std::cmp::Ordering::Greater
+    );
+    assert_eq!(other.compare(&selected).unwrap(), std::cmp::Ordering::Less);
+    assert_eq!(
+        crate::provisional(|| selected.compare(&other))
+            .certified()
+            .unwrap()
+            .unwrap(),
+        std::cmp::Ordering::Greater
+    );
+}
+
 /// A retained polynomial root `t` with `t^2 = 2 + alpha`, `alpha = +sqrt 2`,
 /// whose field knows only `alpha`, should sign queries over an independently
 /// built field that also adjoins `beta = +sqrt 3`, in either source order,

@@ -1536,6 +1536,21 @@ fn fillet_stroke_rebuild_reverse_refillet_erode(seed: &Seed) -> Result<(), TestC
     )?
     .into_value();
     prop_assert!(!eroded.is_empty(), "a thin erosion kept material");
+    // Both fixtures end at (9, 0) with forward tangent (5, -3). The east
+    // ray crosses the untouched round cap at radii 1/2 and 7/16 before
+    // and after erosion. The inner-corner edit is remote from that cap.
+    for (distance, expected) in [
+        (fraction(3, 8), RegionPointLocation::Inside),
+        (fraction(7, 16), RegionPointLocation::Boundary),
+        (fraction(15, 32), RegionPointLocation::Outside),
+    ] {
+        let probe = Point2::new(integer(9) + distance, Real::zero()).into();
+        prop_assert_eq!(
+            region_location("refilleted cap", &refilleted, &probe)?,
+            RegionPointLocation::Inside
+        );
+        prop_assert_eq!(region_location("eroded cap", &eroded, &probe)?, expected);
+    }
     let outside = required(
         "erosion",
         crate::support::under(&STRICT, || {

@@ -37072,12 +37072,102 @@ available without default features. Formatting,
 spelling, repository size and the ten file-scope inventory tests passed.
 The file inventory includes 4,606 tracked paths and 3,014 Rust sources.
 
+## Ordering a selected crossing against another zero of its equation
+
+Hypercurve owns the comparison between a retained curve parameter and a
+scalar in its chart (P6, P15, P18–P20). On `c9143f974`, the public parameter
+comparison returned `Equal` for 1 and 0 when the defining polynomial was
+`t(t−1)` and the isolator selected 1. Its positive lower endpoint was
+`2^-3000` plus a trigonometric expression equal to zero. Strict scalar
+comparison could not separate that endpoint from zero. Evaluating the
+polynomial at the query then found its other zero.
+
+The same failure occurred on a monotone chord contact. The rational graph
+has x = t and y = t(t−2/3)/(ε+t), with ε = 2^-6000. It meets the x-axis
+at 0 and 2/3. On the selected interval [2^-3000, 1] its ordinate is strictly
+increasing because the numerator of its derivative is
+t² + 2εt − 2ε/3 > 0. Returning the first contact merged distinct source
+parameters.
+
+Both owners now require evidence that the scalar belongs to the closed
+isolator before using its defining sign there. If membership is open,
+the existing sign query evaluates the linear difference at the selected
+root. The polynomial controls include a reflected bracket, a work limit
+and a retry. The monotone control builds the incidence system from the
+homogeneous Bézier controls and a finite horizontal chord.
+
+| Source | Semantic review |
+| --- | --- |
+| `crates/hypercurve/src/selected_scalar.rs` | Entire file. Checked the four scalar representations, same-variant equality, strict field comparison, enclosure refinement, chart transformations, promotion and construction of an interior scalar. Documented each variant and tuple field, including the guarded rational point query. |
+| `crates/hypercurve/src/bezier_offset.rs` | Reviewed and documented the monotone contact's source interval, signs, chart and shared refinement state, the three recursive parameter representations, the polynomial relation and the native projection and equality records. A collapsed bracket carries two certified zero signs. Whole-file review remains open. |
+| `crates/hypercurve/src/bezier_offset/recursive_field.rs` | Reviewed polynomial and monotone order against scalars, retained-field and homogeneous signs, bracket refinement, comparison against selected fibers and local sign replay before promotion. Whole-file review remains open. |
+| `crates/hypercurve/src/bezier_offset/conversion_tests.rs` | Reviewed the selected-root fixtures, their endpoint signs, both comparison directions and the independent-source control. Whole-file review remains open. |
+| `crates/hypercurve/tests/hypercurve_open_path_compositions.rs` | Rechecked the consecutive fillet, stroke, reconstruction, reversal and erosion fixture. Its final check now distinguishes the eroded end cap from the input, including the exact new boundary at radius 7/16. |
+
+Section 9 of `crates/hypercurve/FUTURE_WORK.md` now records the completed
+arc/line erosion beside the line/line control. Its older timing and degree
+measurements remain tied to their recorded revisions. Running the ignored
+H09 test on the base revision still returned `Uncertain(Unsupported)` for
+the first zero-sign query involving a selected source missing from the
+root's coefficient field. This is a separate field-embedding limitation.
+
+### Box containment as a consumer of selected order
+
+Reviewed all of `crates/hypercurve/src/curve_box_containment.rs` and both
+integration files, `crates/hypercurve/tests/curve_box_containment.rs` and
+`crates/hypercurve/tests/rational_box_containment.rs`. The public witness
+retains the escaping point, the path index and the box side. The point may
+be selected, and its parameter on the original curve can require a separate
+chart map. In the rational path, derivative candidates must belong to the
+active finite range before the query may use them as witnesses. The proof
+needs a denominator of constant nonzero sign on that range. An unresolved
+candidate can leave the relation open while a later witness proves escape.
+The fallback for analytic-parallel or implicit interiors remains limited.
+
+The cubic and quartic graph fixtures have independently derived extrema.
+The repeated-derivative quartic has constant abscissa zero. Only the graph
+fixtures recover the source parameter from the abscissa. The collinear
+cubic flattening control checks a different distinction. Its image equals
+its chord, while the points at parameter one half are 3/8 apart.
+
+### Validation
+
+- The release all-features Hypercurve run passed 12 selected-field unit
+  tests. The independent-source case above was its single ignored test.
+  Six integration suites passed 65 tests covering algebraic parameters,
+  charts, selected coefficients, query fibers, quotient guards and span
+  transport. All six downstream HyperBRep tensor-image location tests passed.
+- Twelve selected-query derivative tests and four fillet, stroke and NURBS
+  composition tests passed. Explicit runs of the normally ignored quadratic
+  refillet and bevel-stroke round trip both completed. The two ordering
+  regressions passed again after the final library edits.
+- Both box suites passed all 18 tests. The whole-span pole fixture now
+  requires a certified `Boundary` blocker across policy changes. Its
+  selected-trim counterpart still completes and replays the finite peak.
+- The two new comparisons and all six chart tests passed without default
+  features on `wasm32-wasip1` under Node 24.22.3.
+- All-features private Rustdoc JSON contained documentation on all 20
+  declarations and the authored equality method in `selected_scalar.rs`,
+  all 40 declarations in the containment owner, and all 39 fields in the
+  reviewed recursive parameter group. The two fully reviewed library files
+  also emitted two and nine derived trait methods respectively, inheriting
+  the standard clone, debug and equality contracts. The two box test
+  sources document all 38 top-level functions and constants, including 18
+  test functions. Their private helper pages rendered with warnings denied.
+- Private library HTML built with warnings denied. Inspected the scalar
+  variants, parameter data, bracket predicate and both rendered paths to
+  the public box witness. Release all-features Clippy passed for the
+  Hypercurve library and its tests with warnings denied. Repository
+  formatting, spelling, size limits, staged whitespace and all ten scope
+  tool tests passed. The metadata scan accounted for 4,606 tracked paths
+  including 3,014 Rust sources. Whole-repository semantic coverage is open.
+
 ## Next work
 
-The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at section 9 on selected-root comparison and fillet centres
-and the interval progress ledger at the symbolic derivative prerequisites
-for owned fields. The remaining straight-skeleton implementation review is
+The integration register still has three partial files. Resume section 10
+of the Hypercurve future-work ledger at the historical subdivision costs,
+CAM fidelity and quantization records. Resume the interval progress ledger
+at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

@@ -13,31 +13,38 @@ use hypercurve::{
     RationalBezier2, Real, UncertaintyReason, evaluate_under,
 };
 
+/// Each query must complete with certified decisions under both principal policies.
 const POLICIES: [PredicatePolicy; 2] = [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512];
 
+/// Construct an exact oracle coordinate from integers with a nonzero denominator.
 fn ratio(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Lift integer fixture coordinates into the exact plane.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Use a positive dyadic clearance of 2 to the negative supplied exponent.
 fn tiny(exponent: i64) -> Real {
     Real::from(2).powi_i64(-exponent).unwrap()
 }
 
+/// Require a strict, decided order for independently derived fixture coordinates.
 fn compare(left: &Real, right: &Real) -> Ordering {
     hyperlimit::compare_reals(left, right, PredicatePolicy::STRICT)
         .value()
         .expect("test oracle comparisons are decidable")
 }
 
+/// Require exact equality on both axes when checking a stored witness.
 fn same_point(left: &Point2, right: &Point2) -> bool {
     compare(left.x(), right.x()) == Ordering::Equal
         && compare(left.y(), right.y()) == Ordering::Equal
 }
 
+/// Borrow the Cartesian coordinates expected for these native escape witnesses.
 fn witness_coordinates(escape: &CurveBoxEscape2) -> &Point2 {
     escape
         .point()
@@ -55,6 +62,7 @@ fn below(max_y: Real) -> Aabb2 {
     closed_box(Real::from(-100), Real::from(-100), Real::from(100), max_y)
 }
 
+/// Build the cubic whose control hull reaches 3 and whose image peaks at 9/4.
 fn fixture_cubic() -> CubicBezier2 {
     CubicBezier2::new(point(8, 0), point(9, 3), point(11, 3), point(12, 0))
 }
@@ -66,6 +74,7 @@ fn certified<T>(policy: PredicatePolicy, query: impl FnOnce() -> T) -> T {
     provisional.into_unverified()
 }
 
+/// Collect a certified path relation under each policy, failing on any blocker.
 fn path_containment(path: &CurvePath2, envelope: &Aabb2) -> Vec<CurveBoxContainment2> {
     POLICIES
         .into_iter()
@@ -73,6 +82,7 @@ fn path_containment(path: &CurvePath2, envelope: &Aabb2) -> Vec<CurveBoxContainm
         .collect()
 }
 
+/// Require the entire path image to lie inside or on the box under both policies.
 fn assert_contained(path: &CurvePath2, envelope: &Aabb2) {
     for relation in path_containment(path, envelope) {
         assert_eq!(relation, CurveBoxContainment2::Contained);
@@ -103,6 +113,7 @@ fn assert_escapes_at(
     index.unwrap()
 }
 
+/// Separate the enclosing control hull from the attained peak and check a direct endpoint escape.
 #[test]
 fn cubic_containment_decides_the_image_not_the_control_hull() {
     let curve = Curve2::from(fixture_cubic());
@@ -135,6 +146,7 @@ fn cubic_containment_decides_the_image_not_the_control_hull() {
     assert_escapes_at(&path, &left, Axis2::X, BoxBoundary2::Minimum, &point(8, 0));
 }
 
+/// Splitting, reversing and inserting knots can change hull bounds while preserving the exact peak.
 #[test]
 fn containment_is_independent_of_subdivision_and_traversal() {
     let curve = Curve2::from(fixture_cubic());
@@ -206,6 +218,7 @@ fn containment_is_independent_of_subdivision_and_traversal() {
     }
 }
 
+/// Reflect and transpose the model to exercise lower bounds and horizontal extrema.
 #[test]
 fn minimum_sides_and_the_x_axis_use_the_same_extrema() {
     let mirrored = CurvePath2::try_new(vec![Curve2::from(CubicBezier2::new(
@@ -245,6 +258,7 @@ fn minimum_sides_and_the_x_axis_use_the_same_extrema() {
     );
 }
 
+/// Check tangency and dyadic clearances against the independently derived quadratic-irrational peak.
 #[test]
 fn an_irrational_extremum_is_decided_without_subdivision() {
     // y(t) = 9t - 15t^2 + 6t^3 peaks at t = (5 - sqrt 7)/6 with
@@ -280,6 +294,7 @@ fn an_irrational_extremum_is_decided_without_subdivision() {
     assert_contained(&path, &below(peak_y));
 }
 
+/// Check which cardinal points belong to each oriented sweep, including a circle of irrational radius.
 #[test]
 fn circular_arcs_use_cardinal_extrema() {
     let arc = |start: Point2, end: Point2, clockwise: bool| {
@@ -316,6 +331,7 @@ fn circular_arcs_use_cardinal_extrema() {
     assert_contained(&minor, &unit);
 }
 
+/// Identify the exact rational peak and return the first escaping curve in path order.
 #[test]
 fn rational_extrema_complete_and_preserve_first_escape_order() {
     // y(t) = 18t(1 - t) / D(t) with weights 1, 2, 2, 1 peaks at 18/7 < 3.
@@ -360,6 +376,7 @@ fn rational_extrema_complete_and_preserve_first_escape_order() {
     assert_contained(&path, &below(ratio(14, 5)));
 }
 
+/// Keep an unresolved analytic interior typed and let a later certified witness establish escape.
 #[test]
 fn unsupported_extrema_stay_typed_and_a_definite_escape_wins() {
     // This procedural zero-distance parallel has the same cubic image but
@@ -400,6 +417,7 @@ fn unsupported_extrema_stay_typed_and_a_definite_escape_wins() {
     assert_contained(&path, &below(ratio(14, 5)));
 }
 
+/// Identify the cubic’s selected endpoint beyond the box through its exact point relation.
 #[test]
 fn selected_endpoints_of_implicit_branches_are_witnesses() {
     use hypersolve::bivariate_topology::{
@@ -454,6 +472,7 @@ fn selected_endpoints_of_implicit_branches_are_witnesses() {
     );
 }
 
+/// A cubic on its chord has zero set distance and a pointwise separation of 3/8 at one half.
 #[test]
 fn flattening_bounds_set_distance_not_same_parameter_distance() {
     // C(t) = (t^3, 0) lies on its chord, so one chord certifies any error
@@ -477,6 +496,7 @@ fn flattening_bounds_set_distance_not_same_parameter_distance() {
     );
 }
 
+/// Check exact containment and escaping members after reversal, subdivision and dropping the source handle.
 #[test]
 fn rational_cubic_containment_matches_its_exact_peak() {
     let source = Curve2::from(

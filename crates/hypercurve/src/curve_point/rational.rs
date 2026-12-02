@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_arithmetic::{bivariate_multiply, bivariate_scale, bivariate_subtract};
 
+use crate::classify::sign_order;
 use crate::{
     Classification, CurveContext, CurveOperation2, CurvePoint2, CurveResult, ExactCurveError,
     ExactCurveResult, Real,
@@ -193,15 +194,6 @@ impl CurvePointRationalForm2 {
             &self.denominator,
             policy,
         )
-    }
-}
-
-/// Orders the first value against the second from the sign of their difference.
-fn sign_order(sign: hyperreal::RealSign) -> Ordering {
-    match sign {
-        hyperreal::RealSign::Negative => Ordering::Less,
-        hyperreal::RealSign::Zero => Ordering::Equal,
-        hyperreal::RealSign::Positive => Ordering::Greater,
     }
 }
 

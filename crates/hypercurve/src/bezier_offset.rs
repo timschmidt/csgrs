@@ -2882,45 +2882,73 @@ struct BezierChordNormalDenseChordParameterMapSystem2 {
 
 /// Exact root of one strictly monotone authored chord/parallel incidence.
 ///
-/// `source_lower` and `source_upper` are represented parameters carrying
-/// opposite strict signs of `system.incidence`.  They are construction
-/// evidence, not approximations to the selected root.  `map_*` retains an
-/// exact Mobius chart from that source parameter to the scalar currently
-/// exposed by [`BezierRecursiveProjectiveParameter2`].
+/// The source endpoints initially have opposite strict incidence signs.
+/// Refinement may collapse both onto a proved zero. The two linear
+/// polynomials map the selected source parameter to the exposed scalar
+/// through an exact Möbius transformation.
 #[derive(Clone, Debug)]
 struct BezierRecursiveMonotoneParameter2 {
+    /// Unsquared incidence equation and its selected coefficient field.
     system: Arc<BezierRecursiveProjectiveChordParallelSystem2>,
+    /// Chord supplying the supporting line of the contact.
     side_chord: BezierAlgebraicChord2,
+    /// Parallel whose source parameter indexes the contact.
     side_parallel: BezierParallel2,
+    /// Certified lower endpoint in the source chart.
     source_lower: Real,
+    /// Certified upper endpoint in the source chart.
     source_upper: Real,
+    /// Incidence sign at the lower endpoint of this bracket.
     source_lower_sign: RealSign,
+    /// Incidence sign at the upper endpoint of this bracket.
     source_upper_sign: RealSign,
+    /// Refinement depth satisfied by the stored source bracket.
     source_refinement_steps: usize,
+    /// Later refinements and mapped views can reuse the same source proof.
     refinement_cache: Arc<Mutex<BezierRecursiveMonotoneRefinementCache2>>,
+    /// Constant and linear coefficients of the chart numerator.
     map_numerator: [Real; 2],
+    /// Constant and linear coefficients of the chart denominator.
     map_denominator: [Real; 2],
 }
 
+/// Shared source bracket and optional coefficient enclosures used when bisecting a contact.
 #[derive(Clone, Debug)]
 struct BezierRecursiveMonotoneRefinementCache2 {
+    /// Lower endpoint of the deepest shared bracket.
     source_lower: Real,
+    /// Upper endpoint of the same bracket.
     source_upper: Real,
+    /// Unsquared incidence sign at the cached lower endpoint.
     source_lower_sign: RealSign,
+    /// Unsquared incidence sign at the cached upper endpoint.
     source_upper_sign: RealSign,
+    /// Source refinement depth available for reuse.
     steps: usize,
+    /// Prepared coefficient bounds used by the midpoint sign filter when available.
     interval_system: Option<Arc<BezierRecursiveProjectiveChordParallelIntervalSystem2>>,
+    /// Set when preparation starts, allowing other calls to use the exact sign fallback.
     interval_system_attempted: bool,
 }
 
+/// Defining construction retained independently of a parameter's current bounds.
 #[derive(Clone, Debug)]
 enum BezierRecursiveProjectiveParameterAuthority2 {
-    Projective(RecursiveQuadraticProjectiveScalar),
-    Monotone(BezierRecursiveMonotoneParameter2),
+    /// A quotient whose positive denominator preserves the sign of homogeneous evaluation.
+    Projective(
+        /// Numerator and denominator in the recursive quadratic field.
+        RecursiveQuadraticProjectiveScalar,
+    ),
+    /// A selected crossing with a chart from its original parameter.
+    Monotone(
+        /// Incidence, source bracket and chart of the crossing.
+        BezierRecursiveMonotoneParameter2,
+    ),
+    /// A polynomial over the retained field with one selected root in this parameter's bracket.
     Polynomial {
+        /// Coefficient field and defining relation shared across refinements.
         authority: Arc<BezierRecursivePolynomialParameterAuthority2>,
-        // These signs belong to the parameter's immutable bounds, not to
-        // the shared polynomial. Ordering may need only the lower sign.
+        /// Signs at this bracket's lower and upper endpoints, cached independently.
         endpoint_signs: [OnceLock<RealSign>; 2],
     },
 }
@@ -2931,40 +2959,51 @@ enum BezierRecursiveProjectiveParameterAuthority2 {
 /// complete repeated-root fallback.
 #[derive(Debug)]
 struct BezierRecursivePolynomialParameterAuthority2 {
+    /// Selected base roots and radical extensions in which the coefficients are evaluated.
     field: RecursiveQuadraticField,
+    /// Ascending powers of the parameter, normalized by a positive rational scale when possible.
     coefficients: Vec<RecursiveQuadraticValue>,
 }
 
 /// One exact scalar retained directly in its recursive quadratic field.
 ///
-/// This is the compact construction authority for projective images that
-/// already own every selected root and positive radical sheet.  The stored
-/// interval is only an outward finite envelope; equality and ordering replay
-/// the recursive field expression itself.  A global algebraic polynomial is
-/// constructed only when a later carrier genuinely requires an ordinary
-/// [`BezierParameter2`].
+/// It can carry a quotient, a monotone contact or an isolated polynomial
+/// root. Bounds certify separation and help select a root. Overlapping
+/// bounds may require exact comparisons in the retained field or promotion
+/// to an ordinary [`BezierParameter2`].
 #[derive(Clone, Debug)]
 pub(crate) struct BezierRecursiveProjectiveParameter2 {
+    /// Shares the selected construction, its chart and its replay evidence.
     data: Arc<BezierRecursiveProjectiveParameterData2>,
 }
 
+/// One parameter view with immutable bounds and the policy needed to replay it.
 #[derive(Debug)]
 struct BezierRecursiveProjectiveParameterData2 {
+    /// Construction that gives meaning to the selected scalar.
     authority: BezierRecursiveProjectiveParameterAuthority2,
     /// Successful strict projection belongs to this selected root, including
     /// its refinements and exact field embeddings. Distinct roots and changed
     /// parameter charts own separate cells; uncertainty is never retained.
     projection: Arc<BezierRecursiveParameterProjection2>,
+    /// Lower bound in the exposed chart.
     lower: Real,
+    /// Upper bound in the exposed chart.
     upper: Real,
+    /// Refinement depth represented by this view.
     refinement_steps: usize,
+    /// Optional geometric construction relation reused by later contact and comparison queries.
     identity: Option<Arc<BezierRecursiveProjectiveParameterIdentity2>>,
+    /// Selected quadratic branch when the retained identity comes from a line–circle contact.
     line_branch: i8,
+    /// Retained policy checked before consuming the parameter.
     policy: CurveContext,
 }
 
+/// Optional exact scalar projection and equality proofs shared by views of one selected root.
 #[derive(Debug, Default)]
 struct BezierRecursiveParameterProjection2 {
+    /// Successfully materialized native parameter for this selected value.
     parameter: OnceLock<BezierParameter2>,
     /// Native algebraic roots already proved equal to this root by an exact
     /// comparison, at most `RECURSIVE_EQUAL_NATIVE_LIMIT` of them. Refinements
@@ -2981,6 +3020,7 @@ struct BezierRecursiveParameterProjection2 {
 const RECURSIVE_EQUAL_NATIVE_LIMIT: usize = 4;
 
 impl BezierRecursiveParameterProjection2 {
+    /// Check retained native root identities. A miss leaves mathematical equality open.
     fn proved_equal_to(&self, native: &BezierAlgebraicParameter2) -> bool {
         self.equal_natives.lock().is_ok_and(|natives| {
             natives
@@ -3002,10 +3042,14 @@ impl BezierRecursiveParameterProjection2 {
     }
 }
 
+/// A composed Möbius transform evaluated on the original selection during native replay.
 #[derive(Debug)]
 struct BezierRecursiveParameterChart2 {
+    /// Unmapped parameter whose root selection supplies the input.
     source: BezierRecursiveProjectiveParameter2,
+    /// Numerator in ascending powers of the source parameter.
     numerator: [Real; 2],
+    /// Denominator in ascending powers of the source parameter.
     denominator: [Real; 2],
 }
 

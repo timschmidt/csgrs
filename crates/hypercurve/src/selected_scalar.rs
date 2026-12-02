@@ -1,10 +1,8 @@
 //! One dispatch over Hypercurve's selected scalar parameter authorities.
 //!
-//! A selected scalar is an ordinary represented or algebraic Bezier
-//! parameter, a root retained in one selected fiber, or a value or root over
-//! a recursive quadratic tower. Each keeps its native authority and
-//! refinement; this type owns the per-authority dispatch for scalar
-//! operations so that parameter charts do not repeat it.
+//! Curve parameters may also be guarded rational queries of a correlated
+//! point. Each representation keeps the equations or source data needed
+//! to evaluate, compare and refine the selected value in its own field.
 
 use core::cmp::Ordering;
 
@@ -17,15 +15,35 @@ use crate::bezier_offset::{
 use crate::classify::compare_reals;
 use crate::{BezierParameter2, Classification, CurveContext, CurveError, CurveResult};
 
+/// The scalar part of a curve parameter. The variant selects the algorithm for
+/// polynomial signs, comparison, chart changes and enclosure refinement.
 #[derive(Clone, Debug)]
 pub(crate) enum SelectedScalar2 {
-    Bezier(BezierParameter2),
-    Polynomial(std::sync::Arc<crate::selected_query_scalar::SelectedQueryScalar2>),
-    SelectedFiber(BezierAlgebraicSelectedFiberParameter2),
-    RecursiveProjective(BezierRecursiveProjectiveParameter2),
+    /// A scalar represented directly or by an isolator of a univariate polynomial.
+    Bezier(
+        /// Native parameter, including its selected root when algebraic.
+        BezierParameter2,
+    ),
+    /// A guarded rational function of the coordinates of a selected point.
+    Polynomial(
+        /// Shared query recipe and enclosure in the correlated point field.
+        std::sync::Arc<crate::selected_query_scalar::SelectedQueryScalar2>,
+    ),
+    /// A parameter selected over an already selected coefficient root.
+    SelectedFiber(
+        /// Fiber polynomial and selection of the parameter over that base.
+        BezierAlgebraicSelectedFiberParameter2,
+    ),
+    /// A projective value, polynomial root or monotone image over a recursive field.
+    RecursiveProjective(
+        /// Retained construction and bounds of the selected parameter.
+        BezierRecursiveProjectiveParameter2,
+    ),
 }
 
 impl PartialEq for SelectedScalar2 {
+    /// Compare same-variant representations using their own equality rules.
+    /// Use the ordering predicate for values carried by different variants.
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Bezier(first), Self::Bezier(second)) => first == second,
@@ -110,6 +128,7 @@ impl SelectedScalar2 {
         }
     }
 
+    /// Transport the selected parameter to the reversed unit chart at `1 − t`.
     pub(crate) fn unit_complement(&self) -> Self {
         match self {
             Self::Bezier(parameter) => Self::Bezier(parameter.unit_complement()),
@@ -226,7 +245,9 @@ impl SelectedScalar2 {
     }
 
     /// Constructs an exact scalar strictly between two scalars already known
-    /// to be ordered `self < other`.
+    /// to be ordered `self < other`. Mixed representations refine their
+    /// native enclosures until a strict gap supplies a separating value.
+    /// Refinement may be undecided or reach a resource limit.
     pub(crate) fn strict_scalar_between_ordered(
         &self,
         other: &Self,

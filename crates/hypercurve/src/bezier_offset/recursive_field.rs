@@ -699,6 +699,19 @@ impl BezierRecursiveLineParameterIdentity2 {
     }
 }
 
+/// A scalar equals an endpoint or lies strictly between both. A local
+/// crossing's defining sign determines order only on this certified interval.
+fn in_selected_bracket(
+    value_vs_lower: Option<std::cmp::Ordering>,
+    upper_vs_value: Option<std::cmp::Ordering>,
+) -> bool {
+    use std::cmp::Ordering::{Equal, Greater};
+    matches!(
+        (value_vs_lower, upper_vs_value),
+        (Some(Equal), _) | (_, Some(Equal)) | (Some(Greater), Some(Greater))
+    )
+}
+
 impl BezierRecursiveMonotoneParameter2 {
     /// Decides whether a real polynomial vanishes at this mapped monotone
     /// root without bracketing it further.
@@ -1013,6 +1026,9 @@ impl BezierRecursiveMonotoneParameter2 {
         Ok(Classification::Decided(refined))
     }
 
+    /// Compare in the source chart. Use the unsquared incidence sign on the
+    /// selected monotone interval. If membership is open, sign the linear
+    /// difference at the selected contact instead.
     pub(super) fn source_order_to_real(
         &self,
         value: &Real,
@@ -1023,15 +1039,19 @@ impl BezierRecursiveMonotoneParameter2 {
                 .map(Classification::Decided)
                 .unwrap_or(Classification::Uncertain(UncertaintyReason::Ordering)));
         }
-        if compare_reals(&self.source_upper, value, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Less)
-        {
+        let upper_order = compare_reals(&self.source_upper, value, &CurveContext::STRICT);
+        if upper_order == Some(std::cmp::Ordering::Less) {
             return Ok(Classification::Decided(std::cmp::Ordering::Less));
         }
-        if compare_reals(value, &self.source_lower, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Less)
-        {
+        let lower_order = compare_reals(value, &self.source_lower, &CurveContext::STRICT);
+        if lower_order == Some(std::cmp::Ordering::Less) {
             return Ok(Classification::Decided(std::cmp::Ordering::Greater));
+        }
+        if !in_selected_bracket(lower_order, upper_order) {
+            let sign = policy.strict_predicate_pass(|| {
+                self.source_polynomial_sign(&[-value, Real::one()], policy)
+            })?;
+            return Ok(sign.map(crate::classify::sign_order));
         }
         let sign = decided!(
             policy.strict_predicate_pass(|| self.system.incidence_sign_at_real(value, policy))?,
@@ -3584,10 +3604,11 @@ impl BezierRecursiveProjectiveParameter2 {
         self.affine_image_unbounded(&Real::one(), delta, policy)
     }
 
-    /// Signs one power-basis polynomial directly at this retained projective
-    /// scalar.  If `t = n / d` with the stored `d > 0`, the homogeneous Horner
-    /// replay below signs `d^degree * polynomial(t)` in the existing recursive
-    /// quadratic field.  No global scalar image or resultant is constructed.
+    /// Sign an ascending-power polynomial at the selected value. A projective
+    /// formula uses homogeneous Horner evaluation with its positive denominator.
+    /// A polynomial root evaluates in its defining field and a monotone contact
+    /// uses the mapped source interval. Those two paths may promote when local
+    /// evidence leaves the sign open.
     pub(crate) fn polynomial_sign(
         &self,
         coefficients: &[Real],
@@ -3678,7 +3699,7 @@ impl BezierRecursiveProjectiveParameter2 {
     }
 
     /// Signs a polynomial at this retained root after embedding foreign
-    /// coefficients into the least shared recursive tower.
+    /// coefficients into a compatible recursive tower.
     ///
     /// A locally isolated polynomial root must remain correlated with its
     /// defining coefficient field.  Promoting that root to an independent
@@ -3686,7 +3707,9 @@ impl BezierRecursiveProjectiveParameter2 {
     /// incidence determinants.  When the query coefficients live in an
     /// ancestor, descendant, or divergent branch of the same recursive base,
     /// replay the defining polynomial in the joined field and reuse the same
-    /// isolating bracket instead.
+    /// isolating bracket instead. A foreign base can replay when all its selected
+    /// sources occur in the root's base. A missing source leaves that path
+    /// unsupported. Formula parameters use a separate equivalent-tower check.
     pub(super) fn recursive_polynomial_sign_joined(
         &self,
         coefficients: &[RecursiveQuadraticValue],
@@ -3879,6 +3902,10 @@ impl BezierRecursiveProjectiveParameter2 {
         sign_in_field(joined, defining, query)
     }
 
+    /// Request at least the stored refinement depth. A monotone contact refines
+    /// its source before mapping the bounds. An isolated polynomial root keeps
+    /// its field and endpoint signs. A projective formula intersects its new
+    /// enclosure with the existing certified bounds where order is decidable.
     pub(crate) fn refined(
         &self,
         refinement_steps: usize,
@@ -3948,6 +3975,9 @@ impl BezierRecursiveProjectiveParameter2 {
         }))
     }
 
+    /// Compare the selected parameter with a scalar. Disjoint bounds suffice.
+    /// Inside a polynomial isolator the defining sign selects a side. If
+    /// membership is undecided, evaluate the difference at the selected root.
     pub(crate) fn order_to_real(
         &self,
         value: &Real,
@@ -3970,6 +4000,12 @@ impl BezierRecursiveProjectiveParameter2 {
                 authority.order_to_real(value, policy)
             }
             BezierRecursiveProjectiveParameterAuthority2::Polynomial { authority, .. } => {
+                if !in_selected_bracket(lower_order, upper_order) {
+                    let sign = policy.strict_predicate_pass(|| {
+                        self.polynomial_sign(&[-value, Real::one()], policy)
+                    })?;
+                    return Ok(sign.map(crate::classify::sign_order));
+                }
                 let sign = match if lower_order == Some(std::cmp::Ordering::Equal) {
                     self.polynomial_endpoint_sign(0, policy)
                 } else if upper_order == Some(std::cmp::Ordering::Equal) {
@@ -4051,6 +4087,8 @@ impl BezierRecursiveProjectiveParameter2 {
         Ok(Classification::Uncertain(UncertaintyReason::Ordering))
     }
 
+    /// Recognize the chord support and parallel retained by the monotone contact.
+    /// This supplies incidence for that pair without solving the system again.
     pub(crate) fn certifies_monotone_chord_parallel_contact(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -4064,6 +4102,9 @@ impl BezierRecursiveProjectiveParameter2 {
         chord_matches && parallel_matches
     }
 
+    /// Compare with a selected fiber using separated bounds, an available native
+    /// root or a retained chart relation. If refinement leaves overlapping
+    /// bounds, try strict algebraic projection and propagate the unresolved result.
     pub(crate) fn cmp_selected_fiber_parameter(
         &self,
         other: &BezierAlgebraicSelectedFiberParameter2,
@@ -4166,6 +4207,9 @@ impl BezierRecursiveProjectiveParameter2 {
         })
     }
 
+    /// Order two retained parameters. Shared selections, disjoint enclosures,
+    /// projective differences and defining signs can settle overlapping roots
+    /// locally. Remaining cases refine further and may require global projection.
     pub(crate) fn cmp_by_refinement(
         &self,
         other: &Self,
