@@ -1,13 +1,16 @@
 //! Polynomial display projection uses certified whole-arc boxes.
 
+use super::capsule::{contains_hull, corners, leq, real};
 use super::*;
-use crate::{Aabb2, PolynomialCurveBranch2, UncertaintyReason};
+use crate::{PolynomialCurveBranch2, UncertaintyReason};
 use std::cmp::Ordering;
 
+/// Preserves a failed predicate or reached resource limit for projection callers.
 fn uncertain(reason: UncertaintyReason) -> CurveError {
     CurveError::UncertainFiniteCurveProjection { reason }
 }
 
+/// Projects a kernel diagnostic into the finite adapter while preserving the underlying cause.
 pub(super) fn exact_error(error: crate::ExactCurveError) -> CurveError {
     match error {
         crate::ExactCurveError::Blocked(blocker) => uncertain(blocker.reason()),
@@ -15,28 +18,7 @@ pub(super) fn exact_error(error: crate::ExactCurveError) -> CurveError {
     }
 }
 
-fn real(value: f64) -> CurveResult<Real> {
-    Real::try_from(value).map_err(|_| CurveError::NonFiniteProjectionPoint)
-}
-
-fn leq(first: &Real, second: &Real, policy: &CurveContext) -> bool {
-    matches!(
-        crate::classify::compare_reals(first, second, policy),
-        Some(Ordering::Less | Ordering::Equal)
-    )
-}
-
-fn all_corners(bounds: &Aabb2, mut predicate: impl FnMut(&Real, &Real) -> bool) -> bool {
-    for x in [bounds.min().x(), bounds.max().x()] {
-        for y in [bounds.min().y(), bounds.max().y()] {
-            if !predicate(x, y) {
-                return false;
-            }
-        }
-    }
-    true
-}
-
+/// Returns binary64 coordinates directly or refines a selected endpoint until its box rounds to one point.
 fn project_point(point: &CurvePoint2, policy: &CurveContext) -> CurveResult<[f64; 2]> {
     if let Some(point) = point.coordinates() {
         return finite_point(point);
@@ -58,6 +40,7 @@ fn project_point(point: &CurvePoint2, policy: &CurveContext) -> CurveResult<[f64
     Err(uncertain(UncertaintyReason::BudgetExhausted))
 }
 
+/// Checks the exact endpoint enclosure against the rounded vertex and the endpoint error allowance.
 fn certify_endpoint(
     point: &CurvePoint2,
     projected: [f64; 2],
@@ -73,7 +56,7 @@ fn certify_endpoint(
             }
             Classification::Uncertain(_) => continue,
         };
-        if all_corners(&bounds, |x, y| {
+        if corners(&bounds).into_iter().all(|(x, y)| {
             let dx = x - &px;
             let dy = y - &py;
             leq(&(&dx * &dx + &dy * &dy), squared_error, policy)
@@ -86,47 +69,7 @@ fn certify_endpoint(
     Err(uncertain(UncertaintyReason::Predicate))
 }
 
-fn inside_capsule(
-    bounds: &Aabb2,
-    start: [f64; 2],
-    end: [f64; 2],
-    squared_error: &Real,
-    policy: &CurveContext,
-) -> CurveResult<bool> {
-    let [ax, ay] = [real(start[0])?, real(start[1])?];
-    let [bx, by] = [real(end[0])?, real(end[1])?];
-    let dx = &bx - &ax;
-    let dy = &by - &ay;
-    let length_squared = &dx * &dx + &dy * &dy;
-    // A segment's closed error capsule is convex. Containing every rectangle
-    // corner therefore contains the entire certified curve enclosure.
-    Ok(all_corners(bounds, |x, y| {
-        let vx = x - &ax;
-        let vy = y - &ay;
-        let dot = &vx * &dx + &vy * &dy;
-        if length_squared.definitely_zero() || leq(&dot, &Real::zero(), policy) {
-            return leq(&(&vx * &vx + &vy * &vy), squared_error, policy);
-        }
-        if leq(&length_squared, &dot, policy) {
-            let ex = x - &bx;
-            let ey = y - &by;
-            return leq(&(&ex * &ex + &ey * &ey), squared_error, policy);
-        }
-        // Both comparisons must be definite before choosing the strip case.
-        if crate::classify::compare_reals(&dot, &Real::zero(), policy) != Some(Ordering::Greater)
-            || crate::classify::compare_reals(&dot, &length_squared, policy) != Some(Ordering::Less)
-        {
-            return false;
-        }
-        let cross = &vx * &dy - &vy * &dx;
-        leq(
-            &(&cross * &cross),
-            &(squared_error * &length_squared),
-            policy,
-        )
-    }))
-}
-
+/// Checks both emitted endpoints and appends only chords whose capsules contain a certified branch enclosure.
 pub(super) fn append(
     points: &mut Vec<[f64; 2]>,
     curve: &Curve2,
@@ -155,7 +98,7 @@ pub(super) fn append(
             options,
             policy,
             boxes,
-            error_squared,
+            error,
             endpoint_error_squared,
         };
         sampler.interval(
@@ -170,16 +113,24 @@ pub(super) fn append(
     })
 }
 
+/// State shared by all recursive boxes of a finite polynomial branch projection.
 struct Sampler<'a> {
+    /// Selected graph branch whose whole-interval image must be enclosed.
     branch: &'a PolynomialCurveBranch2,
+    /// Per-call box and depth limits.
     options: &'a FiniteProjectionOptions,
+    /// Predicate policy used within the strict projection pass.
     policy: &'a CurveContext,
+    /// Cumulative boxes attempted across all polynomial branches in the path.
     boxes: &'a mut usize,
-    error_squared: Real,
+    /// Exact value of the requested binary64 chord tolerance.
+    error: Real,
+    /// Squared one-quarter tolerance reserved for each projected anchor.
     endpoint_error_squared: Real,
 }
 
 impl Sampler<'_> {
+    /// Separates selected parameter bounds, checks the enclosure, and visits both children in traversal order when needed.
     #[allow(clippy::too_many_arguments)]
     fn interval(
         &mut self,
@@ -220,7 +171,7 @@ impl Sampler<'_> {
             .projection_enclosure([&lower.lower, &upper.upper], &midpoint, margin, self.policy)
             .map_err(exact_error)?;
         if let Some(bounds) = &bounds
-            && inside_capsule(bounds, start, end, &self.error_squared, self.policy)?
+            && contains_hull(corners(bounds), start, end, &self.error, self.policy)?
         {
             push_if_new(points, end);
             return Ok(());

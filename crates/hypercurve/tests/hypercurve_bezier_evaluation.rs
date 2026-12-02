@@ -1,27 +1,35 @@
+//! Public polynomial evaluation and exact-scalar subdivision witnesses.
+
+/// Scopes geometry operations to the specified predicate policy.
 mod support;
 use hypercurve::{
     BezierFlatteningOptions, CubicBezier2, Curve2, Point2, PredicatePolicy, QuadraticBezier2,
     RationalBezier2, Real,
 };
 
+/// Embeds an integer as an exact scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Constructs a rational fixture with nonzero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (r(numerator) / r(denominator)).expect("nonzero denominator")
 }
 
+/// Builds an integer control point.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Independent evaluation by two levels of affine interpolation.
 fn quadratic_de_casteljau(curve: &QuadraticBezier2, parameter: Real) -> Point2 {
     let left = curve.start().lerp(curve.control(), parameter.clone());
     let right = curve.control().lerp(curve.end(), parameter.clone());
     left.lerp(&right, parameter)
 }
 
+/// Independent cubic evaluation by three levels of affine interpolation.
 fn cubic_de_casteljau(curve: &CubicBezier2, parameter: Real) -> Point2 {
     let first = curve.start().lerp(curve.control1(), parameter.clone());
     let second = curve.control1().lerp(curve.control2(), parameter.clone());
@@ -31,6 +39,7 @@ fn cubic_de_casteljau(curve: &CubicBezier2, parameter: Real) -> Point2 {
     left.lerp(&right, parameter)
 }
 
+/// Evaluates the four Bernstein weights directly, retaining symbolic controls.
 fn cubic_bernstein(curve: &CubicBezier2, parameter: Real) -> Point2 {
     let one_minus_t = Real::one() - &parameter;
     let one_minus_t_squared = &one_minus_t * &one_minus_t;
@@ -52,6 +61,7 @@ fn cubic_bernstein(curve: &CubicBezier2, parameter: Real) -> Point2 {
 }
 
 #[test]
+/// Checks rational and radical parameters, extrapolation and algebraic controls.
 fn optimized_polynomial_evaluation_matches_de_casteljau_exactly() {
     let quadratic = QuadraticBezier2::new(p(-3, 2), p(5, 11), p(13, -7));
     let cubic = CubicBezier2::new(p(-3, 2), p(2, 13), p(9, -8), p(15, 4));
@@ -94,6 +104,7 @@ fn optimized_polynomial_evaluation_matches_de_casteljau_exactly() {
 }
 
 #[test]
+/// Checks ordered endpoints, subdivision and rational output for a weighted cubic and a clamped quadratic spline.
 fn certified_exact_scalar_segmentation_covers_rational_bezier_and_nurbs() {
     let policy = PredicatePolicy::STRICT;
     let options =
@@ -131,5 +142,32 @@ fn certified_exact_scalar_segmentation_covers_rational_bezier_and_nurbs() {
                 .all(|point| point.x().exact_rational_ref().is_some()
                     && point.y().exact_rational_ref().is_some())
         );
+    }
+}
+
+/// A reached depth cap on a supported arch must allow a deeper exact retry.
+#[test]
+fn flatten_depth_exhaustion_preserves_the_quadratic_for_retry() {
+    let arch = QuadraticBezier2::new(p(0, 0), p(8, 16), p(16, 0));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let flatten = |depth| {
+            crate::support::under(&policy, || {
+                let options = BezierFlatteningOptions::try_new(q(1, 8), depth)?;
+                arch.flatten_certified(&options)
+            })
+        };
+        let denied = flatten(1).unwrap_err();
+        assert!(matches!(denied, hypercurve::ExactCurveError::Blocked(b)
+            if b.reason() == hypercurve::UncertaintyReason::BudgetExhausted
+                && b.operation() == hypercurve::CurveOperation2::Subdivision));
+        let polyline = flatten(4).unwrap().into_value();
+        assert_eq!(polyline.certificate().max_depth(), 4);
+        assert_eq!(
+            polyline.certificate().segment_count(),
+            polyline.points().len() - 1
+        );
+        assert_eq!(polyline.points().first(), Some(&p(0, 0)));
+        assert!(polyline.points().contains(&p(8, 8)));
+        assert_eq!(polyline.points().last(), Some(&p(16, 0)));
     }
 }

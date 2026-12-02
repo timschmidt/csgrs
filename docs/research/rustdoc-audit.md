@@ -35399,10 +35399,114 @@ expanded integration harness registered all ten selected-source tests.
 The curve, intersection, projection, format-dispatch
 and point-source parent files received targeted review of the affected paths.
 
+## Procedural parallel replay and display-chord acceptance (2026-12-02)
+
+On `fc89abc96` a quadratic line at height `2^54 + 1`, and the unit left
+parallel of a quadratic line at `2^54`, both projected to height `2^54`
+with tolerance 0.25. A quadratic arch of scale `2^550` projected to one
+chord with error at its midpoint four times the requested tolerance.
+The finite adapter owns these P20, P29, P30 and P35 regressions. The
+exact curve descriptions and selected-range replay belong to P15, P18
+and P19.
+
+For these samplers, the closed tolerance neighborhood of the emitted
+segment is convex. Testing the exact affine control vertices or the four
+certified analytic box corners bounds the entire enclosed image. The
+distance uses both endpoint caps and the intervening strip. A certified
+coordinate enclosure can settle a vertex decision using the distance
+of its lower corner and the box's L1 diameter. The original coordinates
+settle inconclusive filter results where exact predicates decide them.
+The corpus includes coincident chord vertices and algebraic points on the
+tolerance boundary. Selected Bézier trim representatives and circular
+display samplers retain their separate contracts.
+
+The public regression checks refusal at 0.25 and acceptance at one under
+both predicate policies. It also recovers the exact parallel midpoint
+from SVG on retry. An independent midpoint checks subdivision of the
+large arch. Across six replay suites the child now consumes the parent's
+document on standard input and emits a case-specific receipt after the
+geometry assertions. A zero-match child fails the parent check. The cap
+fixture checks that the point (2, −65/32) enters the material after offset.
+Each of four replayed source families checks the direction and both ends
+of its reversed overlap.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hypercurve/src/finite_projection_capsule.rs` | Actual binary64 chord, conservative filter, strict Euclidean distance and closed-cap tests. |
+| `crates/hypercurve/src/finite_projection_polynomial.rs` | Rounded endpoint certificates, whole-branch enclosures, shared box count, subdivision and typed failure. |
+| `crates/hypercurve/tests/svg_parallel_replay.rs` | Exact midpoint and overlap oracles, source sharing, root and pole validation, traversal, cold replay, tolerance and retry. |
+| `crates/hypercurve/tests/support/svg_replay.rs` | Fixture transport, child selection, receipt verification and process diagnostics. |
+| `tests/svg_parallel_replay.rs` | Downstream exact midpoint and unique parameter recovery through the csgrs SVG adapter. |
+
+Targeted reads covered the projection and flattening dispatch, SVG output,
+error mapping, the five other replay suites and the procedural parallel
+entry in the Hypercurve future-work ledger. The historical archive SHA-256
+matched the index across 426 files and 13,660,333 bytes. The audit
+distinguishes the original analytic box proof from the later repair to
+its binary64 chord check.
+
+The selected-trim SVG segment-limit witness took 147 seconds on the base
+revision in the optimized test profile. An intermediate exact-distance
+implementation took 405 seconds. Limiting only native Bézier subdivision
+still took 404 seconds because the selected fiber uses the parallel sampler.
+Both samplers can now discard an oversized prefix. Selected ranges can
+retry with tighter endpoint enclosures before reporting the segment limit.
+The same denial and retry completed in 0.02 seconds. These wall times
+describe a resource-limit fixture on this host. They give no general
+throughput or total-memory bound. The private library inventory found
+prose on 19 of 19 emitted items in the capsule and polynomial modules,
+and the test inventory found prose on 18 of 18 in the public parallel
+fixture and shared child helper. The expanded harness registered all 12
+parallel tests. Function-local items and test bodies received source review.
+
+The projection batch passed 15 focused owner tests, 86 integration tests
+in seven Hypercurve suites, and 18 tests in seven downstream csgrs SVG
+suites. Three release capability witnesses passed with stable source
+inputs, including cold replay, the four source families, and the selected
+trim's size limits. The four finite projection benchmark workloads completed.
+Scoped all-feature Clippy, formatting, warning-denied private documentation,
+ten scope guards and 17 matrix guards passed.
+
+## Exact-scalar flattening and graphics receipts (2026-12-02)
+
+Reviewed `crates/hypercurve/src/bezier_flatten.rs` in full. Domain
+admission, common weight sign, both chord caps, subdivision order,
+point sequence assembly and actual depth are documented. The exact-scalar
+flattener previously reported `Unsupported` after reaching its caller's
+depth limit. The regression in `crates/hypercurve/tests/hypercurve_bezier_evaluation.rs`
+uses a quadratic with controls (0,0), (8,16), (16,0) and tolerance 1/8.
+Depth one blocks with `BudgetExhausted`. Depth four completes with the
+original endpoints and the independent midpoint (8,8) under both policies.
+The public evaluation fixture received whole-file review, including the
+Bernstein and de Casteljau expectations and the rational and spline cases.
+
+Reviewed `crates/hypergraphics/src/scene.rs` in full, including scene
+vertex allocation, indexed triangle expansion, grid/axis construction,
+polygon triangulation and the exact curve display consumers. Hypergraphics
+previously discarded the segmentation receipt when extracting the polyline.
+A quadratic control on the tolerance boundary, expressed using the sine
+angle-addition identity, produced a strict ordering blocker and a single
+chord under the 512-bit terminal. A curve line mesh now retains the
+segmentation certainty and each region loop carries its own. The role and
+path-materialization decisions have their own receipts. The downstream
+depth regression checks the precise exhaustion reason. The geometry and
+graphics migrations document these P19, P20, P29 and P30 changes.
+
+The private Hypercurve inventory included 62 documented named declarations
+and trait implementation members in the flattener. Its other 12 emitted
+members came from derived traits. The public evaluation fixture had prose
+on all seven emitted declarations and its expanded harness registered all
+three tests. The nine graphics scene tests include strict, terminal and
+depth-limited results. The three Bézier evaluation, ten box-containment
+and 108 curve-region promotion integration tests passed. Hypergraphics
+passed the dispatch-trace test and both README tests. Its quick atlas
+ran 13 operations, including curve, path and region line meshes. No
+comparative throughput claim is attached to this run.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the procedural parallel replay increment
+Hypercurve future-work ledger at the selected chord replay increment
 and the interval progress ledger at tangent and cotangent admission. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.

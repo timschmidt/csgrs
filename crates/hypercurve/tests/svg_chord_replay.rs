@@ -1,5 +1,9 @@
 #![cfg(feature = "svg")]
 
+/// Runs this suite’s native document checks in a separate process.
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, Curve2, CurveParameter2, CurvePath2, CurvePoint2,
@@ -90,40 +94,22 @@ fn verify_selected(document_text: &str) {
 
 #[test]
 fn selected_chord_split_replays_in_a_fresh_process_before_further_incidence() {
-    const INPUT: &str = "HYPERCURVE_CHORD_SVG_REPLAY_INPUT";
-    if let Some(path) = std::env::var_os(INPUT) {
-        verify_selected(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
-    let beta = selected();
-    let chord = Curve2::try_line(at(&beta, 0), at(&beta, 2)).unwrap();
-    let CurvePointLocations2::Locations(locations) = chord.point_locations(&at(&beta, 1)).unwrap()
-    else {
-        panic!("one selected midpoint")
-    };
-    let (first, second) = chord
-        .split_at(locations[0].parameter().unwrap().clone())
-        .unwrap();
-    let encoded =
-        document(CurvePath2::try_new(vec![first, second, chord.reversed().unwrap()]).unwrap());
-    let path =
-        std::env::temp_dir().join(format!("hypercurve-chord-svg-{}.svg", std::process::id()));
-    std::fs::write(&path, encoded).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "selected_chord_split_replays_in_a_fresh_process_before_further_incidence",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    svg_replay::in_fresh_process(
+        "selected_chord_split_replays_in_a_fresh_process_before_further_incidence",
+        || {
+            let beta = selected();
+            let chord = Curve2::try_line(at(&beta, 0), at(&beta, 2)).unwrap();
+            let CurvePointLocations2::Locations(locations) =
+                chord.point_locations(&at(&beta, 1)).unwrap()
+            else {
+                panic!("one selected midpoint")
+            };
+            let (first, second) = chord
+                .split_at(locations[0].parameter().unwrap().clone())
+                .unwrap();
+            document(CurvePath2::try_new(vec![first, second, chord.reversed().unwrap()]).unwrap())
+        },
+        verify_selected,
     );
 }
 

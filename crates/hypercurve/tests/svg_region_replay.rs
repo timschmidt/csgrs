@@ -1,5 +1,9 @@
 #![cfg(feature = "svg")]
 
+/// Runs this suite’s native document checks in a separate process.
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::{
     BooleanOp, CircularArc2, Curve2, CurveCertainty, CurvePath2, CurveRegion2, FillRule,
     OffsetCornerStyle2, Point2, PredicatePolicy, QuadraticBezier2, Real, RegionPointLocation,
@@ -437,15 +441,10 @@ fn qualified_empty_region() -> CurveRegion2 {
     qualified.into_unverified()
 }
 
-#[test]
-fn canonical_empty_document_replays_before_further_operations() {
-    let replay_input = std::env::var_os("HYPERCURVE_EMPTY_NATIVE_REPLAY_PATH");
-    let source = match &replay_input {
-        Some(path) => import_svg_document(&std::fs::read_to_string(path).unwrap()).unwrap(),
-        None => SvgGeometry2::empty(),
-    };
+/// Checks canonical empty bytes, viewBox, idempotent replay and subsequent Boolean and offset results.
+fn verify_empty_geometry(source: &SvgGeometry2) -> String {
     let text =
-        export_svg_document(&source).expect("canonical empty geometry has an exact SVG document");
+        export_svg_document(source).expect("canonical empty geometry has an exact SVG document");
     let mut expected = b"HCP5".to_vec();
     expected.extend_from_slice(&0_u32.to_be_bytes());
     expected.extend_from_slice(&0_u32.to_be_bytes());
@@ -480,32 +479,18 @@ fn canonical_empty_document_replays_before_further_operations() {
     );
     let changed_display = text.replace("d=\"\"", "d=\"M0 0 L4 0 L4 4 Z\"");
     assert!(import_svg_document(&changed_display).unwrap().is_empty());
-    if replay_input.is_none() {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let file = std::env::temp_dir().join(format!(
-            "hypercurve-empty-native-{}-{unique}.svg",
-            std::process::id()
-        ));
-        std::fs::write(&file, &text).unwrap();
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "canonical_empty_document_replays_before_further_operations",
-                "--exact",
-                "--nocapture",
-            ])
-            .env("HYPERCURVE_EMPTY_NATIVE_REPLAY_PATH", &file)
-            .output();
-        let removed = std::fs::remove_file(&file);
-        let child = child.unwrap();
-        removed.unwrap();
-        assert!(
-            child.status.success(),
-            "fresh-process empty replay failed: {child:?}"
-        );
-    }
+    text
+}
+
+#[test]
+fn canonical_empty_document_replays_before_further_operations() {
+    svg_replay::in_fresh_process(
+        "canonical_empty_document_replays_before_further_operations",
+        || verify_empty_geometry(&SvgGeometry2::empty()),
+        |text| {
+            verify_empty_geometry(&import_svg_document(text).unwrap());
+        },
+    );
 }
 
 #[test]

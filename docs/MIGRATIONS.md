@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Finite projection of Bézier spans and procedural parallels (2026-12-02)
+
+Chord acceptance now includes the distance from the represented span to
+the actual binary64 vertices. Previously a straight span at height
+`2^54 + 1` could project to height `2^54` with a requested error of 0.25.
+Large finite arches could lose their curvature when binary64 squares overflowed.
+
+A caller can receive more vertices or a typed evaluation blocker where a
+projection previously succeeded. Reaching the 32-level subdivision limit
+reports `BudgetExhausted`. For the horizontal example, a tolerance of one
+admits the two rounded vertices. A larger tolerance changes the requested
+display accuracy. The retained curve is available for exact operations.
+
+Exact-scalar `flatten_certified` and `segment_certified` report
+`BudgetExhausted` on reaching the caller's subdivision depth limit.
+Code that handled this case as `Unsupported` can retry with greater depth.
+The returned certificate reports the depth actually used. Hypergraphics
+exposes `segmentation_certainty()` on curve line meshes and on each region
+loop's line evidence. It distinguishes a strict chord decision from one
+that consumed the 512-bit terminal.
+
 ## Exact SVG replay of circular Béziers and finite source charts (2026-11-30)
 
 A standalone rational Bézier path with retained circle evidence now uses the

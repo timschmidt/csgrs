@@ -434,7 +434,7 @@ pub enum CurveError {
     },
     /// A finite display projection could not certify a required exact enclosure.
     UncertainFiniteCurveProjection {
-        /// Predicate uncertainty or an actually exhausted shared work budget.
+        /// Predicate uncertainty or a reached subdivision, refinement or shared work limit.
         reason: UncertaintyReason,
     },
     /// Edge-preview tolerances are negative or non-finite.

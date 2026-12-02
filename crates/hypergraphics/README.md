@@ -131,15 +131,18 @@ coordinate and vertex storage cannot be allocated safely.
 
 `curve_line_mesh` and `curve_path_line_mesh` invoke Hypercurve's certified
 subdivision with caller-owned `BezierFlatteningOptions` and a Hyperlimit `PredicatePolicy`.
-Their chord endpoints remain `Real`, and the returned adapter retains the exact
-maximum source-chord error, segment count, depth, and source-fragment count.
+Their chord endpoints remain `Real`. The adapter retains the requested error
+bound, segment count, deepest subdivision and source-fragment count.
+`segmentation_certainty()` reports whether a chord decision consumed the
+512-bit terminal.
 Exhausted or undecidable subdivision is an error; it does not fall back to a
 fixed `f64` sample count. The mesh is presentation data and cannot replace the
 source curve or its certificate in CAM.
 
 `curve_region_line_mesh` first asks Hypercurve to materialize retained boundary
 paths and classify authoritative material/hole roles. It records the certainty
-consumed by both operations, then certifies each loop's chords independently.
+consumed by both operations. Each loop also exposes its own
+`segmentation_certainty()` alongside its chord certificate.
 Material and hole colors are presentation attributes; loop roles are never
 inferred from winding or the emitted line mesh.
 

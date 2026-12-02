@@ -1438,11 +1438,12 @@ keys retain sharing but are never serialized or treated as mathematical
 equality. Explicit range order matters: the generic curve-range constructor
 admits traversal in either direction and cannot certify an ascending domain.
 
-Finite projection now evaluates interval bounds on the original retained range,
-including exterior domains, and subdivides inconclusive Ordering enclosures
-under the existing depth bound. Every accepted chord still needs a certified
-box. Other error outcomes remain explicit, and display points never replace the
-native source. A pole inside a retained rational range preserves the existing
+This increment evaluated interval bounds on the original retained range,
+including exterior domains, and subdivided inconclusive Ordering enclosures
+under the existing depth bound. The analytic box was certified, but its
+corners were rounded to binary64 before the distance test. The December 2
+audit reproduced a chord outside tolerance and corrected that acceptance test.
+The display vertices remain separate from the native source. A pole inside a retained rational range preserves the existing
 typed Boundary blocker; it is not relabeled as invalid or counted as completion.
 
 Nine curve witnesses cover parabola, nonrational ellipse, PH cubic and stationary
@@ -1472,8 +1473,9 @@ a task-owned cache resolved the environment failure, and the remaining twelve
 groups resumed on unchanged source. The first five passed groups keep their
 original command and environment attribution.
 
-Other generated supports, selected or joint fibers, filled-region archives,
-cross-path sharing and scalar-expression DAG serialization remain open. Existing
+This increment qualified procedural parallels in standalone paths. The
+later selected chord, point, circle and compound-region increments record
+their own domains and cross-path sharing. Existing
 byte, segment and subdivision-depth limits do not bound total arithmetic,
 coefficient growth, temporary/retained memory or cancellation. No performance
 improvement or universal closure is claimed. Full repository pre-push checks

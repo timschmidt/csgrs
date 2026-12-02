@@ -1,5 +1,9 @@
 #![cfg(feature = "svg")]
 
+/// Runs this suite’s native document checks in a separate process.
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, Curve2, CurveCertainty, CurveCornerMode2, CurveError, CurveFillet2,
@@ -118,55 +122,39 @@ fn verify_fillet_line(text: &str) {
 }
 #[test]
 fn a_fillet_trimmed_line_replays_in_a_fresh_process_before_further_split() {
-    const INPUT: &str = "HYPERCURVE_POINT_SVG_REPLAY_INPUT";
-    if let Some(path) = std::env::var_os(INPUT) {
-        verify_fillet_line(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
-    let beta: CurveParameter2 = selected(7).into();
-    let path = CurvePath2::try_new(vec![
-        Curve2::try_line(at(&beta, 0.into(), 0.into()), at(&beta, 1.into(), 0.into())).unwrap(),
-        Curve2::try_line(at(&beta, 1.into(), 0.into()), at(&beta, 1.into(), 1.into())).unwrap(),
-    ])
-    .unwrap();
-    let mut solutions = path
-        .fillet_vertex(1, &CurveFillet2::new(q(1, 4)), CurveCornerMode2::TrimOnly)
-        .unwrap()
-        .into_solutions();
-    assert_eq!(solutions.len(), 1);
-    let filleted = solutions.pop().unwrap();
-    assert_eq!(filleted.curves().len(), 3);
-    assert!(
-        filleted.curves()[1]
-            .start()
-            .coincides_with(&at(&beta, q(3, 4), 0.into()))
-            .unwrap()
-    );
-    assert!(
-        filleted.curves()[1]
-            .end()
-            .coincides_with(&at(&beta, 1.into(), q(1, 4)))
-            .unwrap()
-    );
-    let text = document(CurvePath2::try_new(vec![filleted.curves()[0].clone()]).unwrap());
-    let file =
-        std::env::temp_dir().join(format!("hypercurve-point-svg-{}.svg", std::process::id()));
-    std::fs::write(&file, text).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "a_fillet_trimmed_line_replays_in_a_fresh_process_before_further_split",
-            "--nocapture",
-        ])
-        .env(INPUT, &file)
-        .output()
-        .unwrap();
-    std::fs::remove_file(file).unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    svg_replay::in_fresh_process(
+        "a_fillet_trimmed_line_replays_in_a_fresh_process_before_further_split",
+        || {
+            let beta: CurveParameter2 = selected(7).into();
+            let path = CurvePath2::try_new(vec![
+                Curve2::try_line(at(&beta, 0.into(), 0.into()), at(&beta, 1.into(), 0.into()))
+                    .unwrap(),
+                Curve2::try_line(at(&beta, 1.into(), 0.into()), at(&beta, 1.into(), 1.into()))
+                    .unwrap(),
+            ])
+            .unwrap();
+            let mut solutions = path
+                .fillet_vertex(1, &CurveFillet2::new(q(1, 4)), CurveCornerMode2::TrimOnly)
+                .unwrap()
+                .into_solutions();
+            assert_eq!(solutions.len(), 1);
+            let filleted = solutions.pop().unwrap();
+            assert_eq!(filleted.curves().len(), 3);
+            assert!(
+                filleted.curves()[1]
+                    .start()
+                    .coincides_with(&at(&beta, q(3, 4), 0.into()))
+                    .unwrap()
+            );
+            assert!(
+                filleted.curves()[1]
+                    .end()
+                    .coincides_with(&at(&beta, 1.into(), q(1, 4)))
+                    .unwrap()
+            );
+            document(CurvePath2::try_new(vec![filleted.curves()[0].clone()]).unwrap())
+        },
+        verify_fillet_line,
     );
 }
 

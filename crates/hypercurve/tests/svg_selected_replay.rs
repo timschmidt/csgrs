@@ -1,6 +1,10 @@
 //! Exact native SVG replay of selected parameter domains, shared sources and subsequent operations.
 #![cfg(feature = "svg")]
 
+/// Runs this suite’s native document checks in a separate process.
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, Curve2, CurveParameter2, CurveParameterRange2, CurvePath2,
@@ -138,39 +142,19 @@ fn verify_trimmed_pair(document: &str) {
 /// Requires the child process to finish the selected-domain and overlap checks.
 #[test]
 fn fresh_process_replays_selected_trim_before_further_operations() {
-    /// Carries this small SVG document into the fresh process.
-    const DOCUMENT: &str = "HYPERCURVE_SELECTED_SVG_REPLAY_DOCUMENT";
-    /// Emitted after the child has completed its second archive and intersection.
-    const VERIFIED: &str = "selected SVG replay verified";
-    if let Ok(document) = std::env::var(DOCUMENT) {
-        verify_trimmed_pair(&document);
-        println!("\n{VERIFIED}");
-        return;
-    }
-    let trimmed = restrict(&source(), Real::zero().into(), beta().into());
-    let document = export_svg_document(&geometry(vec![
-        trimmed.clone(),
-        trimmed.reversed().unwrap(),
-    ]))
-    .unwrap();
-    assert!(document.contains("data-hypercurve-path=\"4:"));
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_replays_selected_trim_before_further_operations",
-            "--nocapture",
-        ])
-        .env(DOCUMENT, document)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success()
-            && String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .any(|line| line == VERIFIED),
-        "fresh process failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    svg_replay::in_fresh_process(
+        "fresh_process_replays_selected_trim_before_further_operations",
+        || {
+            let trimmed = restrict(&source(), Real::zero().into(), beta().into());
+            let document = export_svg_document(&geometry(vec![
+                trimmed.clone(),
+                trimmed.reversed().unwrap(),
+            ]))
+            .unwrap();
+            assert!(document.contains("data-hypercurve-path=\"4:"));
+            document
+        },
+        verify_trimmed_pair,
     );
 }
 

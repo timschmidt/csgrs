@@ -1,13 +1,10 @@
-//! Finite polyline projection adapters for native hyper curves.
+//! Finite polyline projection for display, interchange and explicitly sampled contours.
 //!
-//! Projection is an IO/rendering boundary, not a topology kernel. The methods
-//! in this module preserve line segments exactly, approximate curved carriers
-//! by a chord-error budget, and return primitive `f64` coordinates only after
-//! the source [`Real`] coordinates can be exported finitely.
-//! This follows exact-computation discipline:
-//! exact objects own CAD/topology; finite samples are boundary products.
-//! Boundary and containment decisions should continue to use the exact
-//! contour/region APIs surveyed by boundary-first winding classification.
+//! The path samplers emit binary64 coordinates. Even a straight span can lose
+//! precision at its endpoints. Bézier control hulls and analytic parallel boxes
+//! bound their represented spans relative to the emitted chords. Other families
+//! have their own projection rules, including display representatives for selected
+//! parameters. Exact topology and incidence use the original curves and regions.
 
 use std::f64::consts::PI;
 
@@ -20,34 +17,46 @@ use crate::{
     CurveOutcome, CurveParameter2, CurvePath2, CurvePoint2, CurveRegion2, CurveRegionBoundaryLoop2,
     CurveRegionLoopRole, CurveRegionProfile2, CurveResult, CurveString2, Point2, Segment2,
 };
-use hyperreal::{Real, RealSign};
+use hyperreal::Real;
 
+/// Exact enclosure tests shared by the finite path samplers.
+#[path = "finite_projection_capsule.rs"]
+mod capsule;
 #[path = "finite_projection_polynomial.rs"]
 mod polynomial;
 
 /// Options for projecting native curves to finite `f64` polylines.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FiniteProjectionOptions {
+    /// Requested maximum distance from a curve to its display chords.
     chord_error: f64,
+    /// Maximum polynomial subdivision level, with the root at zero.
     polynomial_max_depth: usize,
+    /// Maximum number of polynomial parameter boxes visited across a path.
     polynomial_max_boxes: usize,
 }
 
 /// Finite `f64` polyline emitted from a native curve object.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FinitePolyline2 {
+    /// Projected binary64 coordinates in traversal order.
     points: Vec<[f64; 2]>,
+    /// Tolerance requested by the caller, in the same units as the coordinates.
     chord_error: f64,
+    /// Whether the vertices represent a closed traversal.
     closed: bool,
 }
 
 /// A finite material ring and the finite hole rings owned by it.
 ///
-/// Ownership is decided in authoritative [`CurveRegion2`] topology before any finite ring is
-/// emitted; this type only carries the boundary result.
+/// Exact profile projection obtains hole ownership from region topology. Display
+/// projection can also assign holes by projected winding and containment when
+/// the exact profile query is undecided. This carrier stores the resulting rings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FiniteRegionProfile2 {
+    /// Projected outer boundary of this connected material component.
     material: FinitePolyline2,
+    /// Projected boundaries of the holes assigned to that component.
     holes: Vec<FinitePolyline2>,
 }
 
@@ -83,6 +92,7 @@ impl FiniteProjectionOptions {
 }
 
 impl FinitePolyline2 {
+    /// Pairs the sampled vertices with the requested tolerance and closure flag.
     fn new(points: Vec<[f64; 2]>, chord_error: f64, closed: bool) -> Self {
         Self {
             points,
@@ -144,6 +154,7 @@ impl FinitePolyline2 {
 }
 
 impl FiniteRegionProfile2 {
+    /// Collects a projected material boundary with its assigned hole rings.
     fn new(material: FinitePolyline2, holes: Vec<FinitePolyline2>) -> Self {
         Self { material, holes }
     }
@@ -160,11 +171,10 @@ impl FiniteRegionProfile2 {
 
     /// Returns the finite projected material-minus-hole area.
     ///
-    /// Hole ownership has already been decided by native region topology before
-    /// this projected profile exists, so this method does not infer roles from
-    /// winding. It only measures the finite output rings with the shoelace
-    /// formula. Exact CAD area should use [`CurveRegion2::filled_area`]; this helper
-    /// exists for IO, diagnostics, and tests at the projection boundary.
+    /// Subtracts the absolute shoelace areas of the assigned holes from the
+    /// absolute shoelace area of the material ring. Assignment follows the
+    /// projection method that produced the profile. Use [`CurveRegion2::filled_area`]
+    /// to query the authoritative region.
     pub fn projected_filled_area(&self) -> f64 {
         let material = self.material.signed_ring_area().abs();
         let holes = self
@@ -246,7 +256,7 @@ fn sample_modeling_loop(
         };
         let mut points = Vec::new();
         if line.is_none() {
-            append_curve_fragment_samples(&mut points, fragment, options, policy)
+            append_curve_fragment_samples(&mut points, fragment, options, policy, usize::MAX)
                 .map_err(invalid)?;
         }
         lines.push(line);
@@ -468,9 +478,12 @@ impl CurveString2 {
 impl CurvePath2 {
     /// Projects a full higher-order path to a finite polyline.
     ///
-    /// Authored curve families remain authoritative. Polynomial and rational
-    /// Bezier spans are subdivided in their native representation and only the
-    /// resulting boundary product is converted to `f64`.
+    /// Bézier spans use their affine control hull, and procedural parallels
+    /// use whole-interval bounds in the source chart. Each accepted hull lies
+    /// within the requested distance of the actual binary64 segment. Reaching
+    /// the subdivision cap returns a typed evaluation blocker. Selected Bézier
+    /// trims can use a display representative of an isolated endpoint. The
+    /// original path retains its exact sources and parameters.
     #[inline]
     pub fn project_to_finite_polyline(
         &self,
@@ -497,11 +510,25 @@ impl CurvePath2 {
         })
     }
 
+    /// Projects every span without a consumer-imposed segment limit.
     fn project_to_finite_polyline_raw(
         &self,
         options: &FiniteProjectionOptions,
         policy: &CurveContext,
     ) -> CurveResult<FinitePolyline2> {
+        self.project_with_segment_limit(options, policy, usize::MAX)
+            .map(|result| result.expect("an addressable polyline fits the unlimited segment count"))
+    }
+
+    /// Returns the complete projection or `None` after more than the allowed
+    /// number of successive finite segments have been produced. A rejected
+    /// prefix remains local. Bézier and parallel subdivision can stop inside a span.
+    pub(crate) fn project_with_segment_limit(
+        &self,
+        options: &FiniteProjectionOptions,
+        policy: &CurveContext,
+        limit: usize,
+    ) -> CurveResult<Option<FinitePolyline2>> {
         match crate::curve::validate_curve_path_connectivity(self, policy)
             .map_err(|error| CurveError::Topology(error.to_string()))?
         {
@@ -537,10 +564,19 @@ impl CurvePath2 {
                 .map_err(|error| CurveError::Topology(error.to_string()))?
             {
                 for span in spans {
-                    append_curve_fragment_samples(&mut points, &span.fragment, options, policy)?;
+                    append_curve_fragment_samples(
+                        &mut points,
+                        &span.fragment,
+                        options,
+                        policy,
+                        limit,
+                    )?;
+                    if points.len().saturating_sub(1) > limit {
+                        return Ok(None);
+                    }
                 }
             } else if let Some(fragment) = curve.retained_fragment() {
-                append_curve_fragment_samples(&mut points, fragment, options, policy)?;
+                append_curve_fragment_samples(&mut points, fragment, options, policy, limit)?;
             } else {
                 let fragments = curve
                     .native_bezier_fragments_for_operation(
@@ -554,15 +590,23 @@ impl CurvePath2 {
                         fragment.native_curve(),
                         options,
                         policy,
+                        limit,
                         0,
                     )?;
                 }
+            }
+            if points.len().saturating_sub(1) > limit {
+                return Ok(None);
             }
         }
         if closed {
             close_ring(&mut points);
         }
-        Ok(FinitePolyline2::new(points, options.chord_error, closed))
+        Ok(Some(FinitePolyline2::new(
+            points,
+            options.chord_error,
+            closed,
+        )))
     }
 }
 
@@ -1122,17 +1166,20 @@ fn project_curve_region_loop(
     }
     let mut points = Vec::with_capacity(boundary.fragments().len() + 1);
     for fragment in boundary.fragments() {
-        append_curve_fragment_samples(&mut points, fragment, options, policy)?;
+        append_curve_fragment_samples(&mut points, fragment, options, policy, usize::MAX)?;
     }
     close_ring(&mut points);
     Ok(FinitePolyline2::new(points, options.chord_error, true))
 }
 
+/// Appends one fragment. A Bézier span may stop once its output proves the
+/// caller's segment limit was exceeded. Unlimited callers pass `usize::MAX`.
 fn append_curve_fragment_samples(
     points: &mut Vec<[f64; 2]>,
     fragment: &BezierSplitFragment2,
     options: &FiniteProjectionOptions,
     policy: &CurveContext,
+    limit: usize,
 ) -> CurveResult<()> {
     match fragment {
         BezierSplitFragment2::Polynomial(_) => {
@@ -1141,7 +1188,7 @@ fn append_curve_fragment_samples(
             });
         }
         BezierSplitFragment2::Materialized { curve, .. } => {
-            append_bezier_subcurve_samples(points, curve, options, policy, 0)?;
+            append_bezier_subcurve_samples(points, curve, options, policy, limit, 0)?;
         }
         BezierSplitFragment2::RetainedBezier {
             reversed,
@@ -1165,10 +1212,10 @@ fn append_curve_fragment_samples(
             } else {
                 subcurve
             };
-            append_bezier_subcurve_samples(points, &subcurve, options, policy, 0)?;
+            append_bezier_subcurve_samples(points, &subcurve, options, policy, limit, 0)?;
         }
         BezierSplitFragment2::AnalyticParallel(fragment) => {
-            append_analytic_parallel_samples(points, fragment, options, policy)?;
+            append_analytic_parallel_samples(points, fragment, options, policy, limit)?;
         }
         BezierSplitFragment2::AlgebraicChord(chord) => {
             if points.is_empty() {
@@ -1187,15 +1234,19 @@ fn append_curve_fragment_samples(
             append_algebraic_cusp_semicircle_samples(points, fragment, options, policy)?;
         }
         BezierSplitFragment2::SelectedFiber(fragment) => {
-            append_selected_fiber_samples(points, fragment, options, policy)?;
+            append_selected_fiber_samples(points, fragment, options, policy, limit)?;
         }
     }
     Ok(())
 }
 
+/// Closed enclosure and display representative for one exact or selected parameter.
 struct FiniteParameterProjection2 {
+    /// Inclusive lower bound in the source chart.
     lower: Real,
+    /// Scalar used to construct a display anchor within the enclosure.
     value: Real,
+    /// Inclusive upper bound in the same chart.
     upper: Real,
 }
 
@@ -1320,11 +1371,13 @@ fn finite_retained_point(
     ))
 }
 
+/// Resolves traversal endpoints and bounds the procedural support on its original chart.
 fn append_analytic_parallel_samples(
     points: &mut Vec<[f64; 2]>,
     fragment: &crate::BezierParallelFragment2,
     options: &FiniteProjectionOptions,
     policy: &CurveContext,
+    limit: usize,
 ) -> CurveResult<()> {
     let endpoint = |parameter: &BezierParameter2| -> CurveResult<_> {
         if let Some(parameter) = parameter.scalar() {
@@ -1365,6 +1418,7 @@ fn append_analytic_parallel_samples(
         end,
         options.chord_error,
         policy,
+        limit,
     )
 }
 
@@ -1507,6 +1561,7 @@ fn append_cusp_parameter_samples(
     policy: &CurveContext,
     depth: usize,
 ) -> CurveResult<()> {
+    /// Maximum number of bisections along one subdivision branch.
     const MAX_DEPTH: usize = 32;
     let half_circle_angle = |parameter: f64| {
         let radial = 1.0 - 2.0 * parameter;
@@ -1579,11 +1634,14 @@ fn append_cusp_parameter_samples(
     )
 }
 
+/// Projects a selected rational fiber as a zero-distance parallel, or uses its retained
+/// normal parallel directly. Both routes preserve the selected range and traversal.
 fn append_selected_fiber_samples(
     points: &mut Vec<[f64; 2]>,
     fragment: &crate::bezier_split::BezierSelectedFiberFragment2,
     options: &FiniteProjectionOptions,
     policy: &CurveContext,
+    limit: usize,
 ) -> CurveResult<()> {
     let parallel = match fragment.source() {
         BezierSelectedFiberSource2::Rational(curve) => BezierParallel2::from_source(
@@ -1604,9 +1662,12 @@ fn append_selected_fiber_samples(
         end_point,
         options.chord_error,
         policy,
+        limit,
     )
 }
 
+/// Refines selected endpoint enclosures before publishing a traversal. A bounded
+/// caller may receive a prefix containing one excess edge, which it discards.
 #[allow(clippy::too_many_arguments)]
 fn append_retained_parallel_range_samples(
     points: &mut Vec<[f64; 2]>,
@@ -1618,9 +1679,16 @@ fn append_retained_parallel_range_samples(
     end_point: [f64; 2],
     chord_error: f64,
     policy: &CurveContext,
+    limit: usize,
 ) -> CurveResult<()> {
     // Bound every emitted segment against the actual shared start vertex.
     let start_point = points.last().copied().unwrap_or(start_point);
+    let error = capsule::real(chord_error)?;
+    let remaining = limit.saturating_sub(points.len().saturating_sub(1));
+    let exact_endpoints = [range_start_parameter, range_end_parameter]
+        .iter()
+        .all(|p| matches!(p.as_bezier_parameter(), Some(BezierParameter2::Exact(_))));
+    let mut oversized = None;
     let mut last_error = None;
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let range_start =
@@ -1650,10 +1718,17 @@ fn append_retained_parallel_range_samples(
             &range_end.upper,
             start_point,
             end_point,
-            chord_error,
+            &error,
             policy,
+            remaining,
             0,
         ) {
+            Ok(()) if projected.len().saturating_sub(1) > remaining && !exact_endpoints => {
+                // A tighter enclosure of a selected endpoint can change the subdivision.
+                // Retain the oversized prefix only to report the reached output limit
+                // if none of the remaining enclosures admits a complete path.
+                oversized = Some(projected);
+            }
             Ok(()) => {
                 // Each caller appends consecutive spans of one validated
                 // path, boundary, or source subdivision. Their shared exact
@@ -1664,9 +1739,32 @@ fn append_retained_parallel_range_samples(
                 }
                 return Ok(());
             }
-            Err(error @ CurveError::Topology(_)) => last_error = Some(error),
+            Err(
+                error @ CurveError::UncertainFiniteCurveProjection {
+                    reason: crate::UncertaintyReason::StorageUnavailable,
+                },
+            ) => return Err(error),
+            Err(
+                error @ (CurveError::Topology(_)
+                | CurveError::UncertainFiniteCurveProjection { .. }),
+            ) => {
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    return Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: crate::UncertaintyReason::BudgetExhausted,
+                    });
+                }
+                if exact_endpoints {
+                    return Err(error);
+                }
+                last_error = Some(error);
+            }
             Err(error) => return Err(error),
         }
+    }
+    if let Some(projected) = oversized {
+        let skip_start = usize::from(!points.is_empty());
+        points.extend(projected.into_iter().skip(skip_start));
+        return Ok(());
     }
     Err(last_error.unwrap_or_else(|| {
         CurveError::Topology(
@@ -1676,6 +1774,7 @@ fn append_retained_parallel_range_samples(
     }))
 }
 
+/// Bounds the analytic normal image over the entire parameter interval, then certifies or bisects its chord.
 #[allow(clippy::too_many_arguments)]
 fn append_parallel_parameter_samples(
     points: &mut Vec<[f64; 2]>,
@@ -1686,11 +1785,16 @@ fn append_parallel_parameter_samples(
     bounds_upper: &Real,
     start_point: [f64; 2],
     end_point: [f64; 2],
-    chord_error: f64,
+    error: &Real,
     policy: &CurveContext,
+    limit: usize,
     depth: usize,
 ) -> CurveResult<()> {
+    /// Maximum number of bisections along one subdivision branch.
     const MAX_DEPTH: usize = 32;
+    if points.len().saturating_sub(1) > limit {
+        return Ok(());
+    }
     let bounds = match parallel.finite_projection_bounds_over_parameter_interval(
         bounds_lower,
         bounds_upper,
@@ -1700,55 +1804,34 @@ fn append_parallel_parameter_samples(
         // A wide interval can contain zero in its denominator or speed
         // enclosure even when the retained branch is regular. Subdivision
         // tightens that enclosure; it never substitutes samples for a proof.
-        Classification::Uncertain(crate::UncertaintyReason::Ordering) if depth < MAX_DEPTH => None,
+        Classification::Uncertain(crate::UncertaintyReason::Ordering) => None,
         Classification::Uncertain(reason) => {
-            return Err(CurveError::Topology(format!(
-                "finite retained-parallel projection could not bound its analytic carrier: {reason:?}"
-            )));
+            return Err(CurveError::UncertainFiniteCurveProjection { reason });
         }
     };
-    if let Some(bounds) = bounds {
-        let corners = [
-            [
-                finite_real(bounds.min().x())?,
-                finite_real(bounds.min().y())?,
-            ],
-            [
-                finite_real(bounds.min().x())?,
-                finite_real(bounds.max().y())?,
-            ],
-            [
-                finite_real(bounds.max().x())?,
-                finite_real(bounds.min().y())?,
-            ],
-            [
-                finite_real(bounds.max().x())?,
-                finite_real(bounds.max().y())?,
-            ],
-        ];
-        if corners
-            .into_iter()
-            .map(|point| point_segment_distance(point, start_point, end_point))
-            .fold(0.0, f64::max)
-            <= chord_error
-        {
-            push_if_new(points, end_point);
-            return Ok(());
-        }
+    if let Some(bounds) = bounds
+        && capsule::contains_hull(
+            capsule::corners(&bounds),
+            start_point,
+            end_point,
+            error,
+            &policy.strict_counterpart(),
+        )?
+    {
+        push_if_new(points, end_point);
+        return Ok(());
     }
     if depth >= MAX_DEPTH {
-        return Err(CurveError::Topology(
-            "finite retained-parallel projection exceeded its subdivision depth".into(),
-        ));
+        return Err(CurveError::UncertainFiniteCurveProjection {
+            reason: crate::UncertaintyReason::BudgetExhausted,
+        });
     }
 
     let midpoint = ((start_parameter + end_parameter) / Real::from(2_u8))?;
     let midpoint_point = match parallel.point_at_with_policy(&midpoint, policy)? {
         Classification::Decided(point) => finite_point(&point)?,
         Classification::Uncertain(reason) => {
-            return Err(CurveError::Topology(format!(
-                "finite retained-parallel projection could not evaluate its analytic carrier: {reason:?}"
-            )));
+            return Err(CurveError::UncertainFiniteCurveProjection { reason });
         }
     };
     let increasing =
@@ -1776,8 +1859,9 @@ fn append_parallel_parameter_samples(
         first_upper,
         start_point,
         midpoint_point,
-        chord_error,
+        error,
         policy,
+        limit,
         depth + 1,
     )?;
     append_parallel_parameter_samples(
@@ -1789,8 +1873,9 @@ fn append_parallel_parameter_samples(
         second_upper,
         midpoint_point,
         end_point,
-        chord_error,
+        error,
         policy,
+        limit,
         depth + 1,
     )
 }
@@ -1813,11 +1898,9 @@ fn finite_parameter_representative(
     Ok(((&interval.start().clone() + interval.end()) / Real::from(2_u8))?)
 }
 
-// The isolator midpoint is not yet an endpoint approximation: the source
-// image of that interval can be arbitrarily wide. Refine that image before
-// the midpoint becomes a finite sampling parameter. As elsewhere in this
-// adapter, the floating control enclosure is a projection quality check,
-// not a certified source-fidelity bound.
+/// Returns an exact parameter directly or selects the midpoint of a refined isolator.
+/// The rounded affine control bounds limit the displayed spread heuristically.
+/// The resulting midpoint represents the selected endpoint only for display.
 fn finite_sample_parameter_representative(
     parameter: &BezierParameter2,
     source: &BezierSubcurve2,
@@ -1840,15 +1923,13 @@ fn finite_sample_parameter_representative(
         else {
             continue;
         };
-        if !subcurve_has_common_weight_sign(&subcurve, policy) {
-            continue;
-        }
-        let Some(controls) = finite_subcurve_controls(&subcurve)? else {
+        let Some(controls) = subcurve.convex_hull_controls(&policy.strict_counterpart()) else {
             continue;
         };
-        let mut minimum = controls[0];
-        let mut maximum = controls[0];
+        let mut minimum = finite_point(controls[0])?;
+        let mut maximum = minimum;
         for point in &controls[1..] {
+            let point = finite_point(point)?;
             for axis in 0..2 {
                 minimum[axis] = minimum[axis].min(point[axis]);
                 maximum[axis] = maximum[axis].max(point[axis]);
@@ -1869,33 +1950,47 @@ fn finite_sample_parameter_representative(
     ))
 }
 
+/// Bounds a Bézier span by its affine control hull when all rational weights share a strict sign.
+/// Bisects inconclusive spans and reports exhaustion at the subdivision limit.
 fn append_bezier_subcurve_samples(
     points: &mut Vec<[f64; 2]>,
     curve: &BezierSubcurve2,
     options: &FiniteProjectionOptions,
     policy: &CurveContext,
+    limit: usize,
     depth: usize,
 ) -> CurveResult<()> {
+    /// Maximum number of bisections along one subdivision branch.
     const MAX_DEPTH: usize = 32;
-    let controls = finite_subcurve_controls(curve)?;
-    let common_weight_sign = subcurve_has_common_weight_sign(curve, policy);
-    if common_weight_sign
-        && let Some(controls) = controls
-        && control_polygon_chord_error(&controls, points.last().copied()) <= options.chord_error
-    {
-        if points.is_empty() {
-            points.push(controls[0]);
-        }
-        push_if_new(
-            points,
-            *controls.last().expect("Bezier controls are nonempty"),
-        );
+    if points.len().saturating_sub(1) > limit {
         return Ok(());
     }
+    let strict = policy.strict_counterpart();
+    if let Some(controls) = curve.convex_hull_controls(&strict) {
+        let start = match points.last() {
+            Some(shared) => *shared,
+            None => finite_point(curve.start())?,
+        };
+        let end = finite_point(curve.end())?;
+        let error = capsule::real(options.chord_error)?;
+        if capsule::contains_hull(
+            controls.into_iter().map(|p| (p.x(), p.y())),
+            start,
+            end,
+            &error,
+            &strict,
+        )? {
+            if points.is_empty() {
+                points.push(start);
+            }
+            push_if_new(points, end);
+            return Ok(());
+        }
+    }
     if depth >= MAX_DEPTH {
-        return Err(CurveError::Topology(
-            "finite higher-order projection exceeded its subdivision depth".into(),
-        ));
+        return Err(CurveError::UncertainFiniteCurveProjection {
+            reason: crate::UncertaintyReason::BudgetExhausted,
+        });
     }
 
     let half = (Real::one() / Real::from(2_u8))?;
@@ -1915,80 +2010,8 @@ fn append_bezier_subcurve_samples(
             )));
         }
     };
-    append_bezier_subcurve_samples(points, &left, options, policy, depth + 1)?;
-    append_bezier_subcurve_samples(points, &right, options, policy, depth + 1)
-}
-
-fn finite_subcurve_controls(curve: &BezierSubcurve2) -> CurveResult<Option<Vec<[f64; 2]>>> {
-    let controls: CurveResult<Vec<[f64; 2]>> = match curve {
-        BezierSubcurve2::Quadratic(curve) => curve
-            .control_points()
-            .into_iter()
-            .map(finite_point)
-            .collect(),
-        BezierSubcurve2::Cubic(curve) => curve
-            .control_points()
-            .into_iter()
-            .map(finite_point)
-            .collect(),
-        BezierSubcurve2::RationalQuadratic(curve) => curve
-            .control_points()
-            .into_iter()
-            .map(finite_point)
-            .collect(),
-        BezierSubcurve2::Rational(curve) => {
-            let Some(controls) = curve.affine_control_points() else {
-                return Ok(None);
-            };
-            controls.iter().map(finite_point).collect()
-        }
-    };
-    controls.map(Some)
-}
-
-fn subcurve_has_common_weight_sign(curve: &BezierSubcurve2, policy: &CurveContext) -> bool {
-    let mut sign = None;
-    let mut accepts = |weight: &Real| {
-        let current =
-            crate::classify::real_sign(weight, policy).filter(|value| *value != RealSign::Zero);
-        match (sign, current) {
-            (None, Some(current)) => {
-                sign = Some(current);
-                true
-            }
-            (Some(expected), Some(current)) => expected == current,
-            _ => false,
-        }
-    };
-    let common = match curve {
-        BezierSubcurve2::Quadratic(_) | BezierSubcurve2::Cubic(_) => return true,
-        BezierSubcurve2::RationalQuadratic(curve) => curve.weights().into_iter().all(&mut accepts),
-        BezierSubcurve2::Rational(curve) => curve.weights().iter().all(&mut accepts),
-    };
-    common && sign.is_some()
-}
-
-fn control_polygon_chord_error(controls: &[[f64; 2]], shared_start: Option<[f64; 2]>) -> f64 {
-    let start = shared_start.unwrap_or(controls[0]);
-    let end = *controls.last().expect("Bezier controls are nonempty");
-    controls
-        .iter()
-        .copied()
-        .map(|point| point_segment_distance(point, start, end))
-        .fold(0.0, f64::max)
-}
-
-fn point_segment_distance(point: [f64; 2], start: [f64; 2], end: [f64; 2]) -> f64 {
-    let dx = end[0] - start[0];
-    let dy = end[1] - start[1];
-    let length_squared = dx * dx + dy * dy;
-    if length_squared <= f64::EPSILON {
-        return ((point[0] - start[0]).powi(2) + (point[1] - start[1]).powi(2)).sqrt();
-    }
-    let t = (((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / length_squared)
-        .clamp(0.0, 1.0);
-    let projection = [start[0] + t * dx, start[1] + t * dy];
-    ((point[0] - projection[0]).powi(2) + (point[1] - projection[1]).powi(2)).sqrt()
+    append_bezier_subcurve_samples(points, &left, options, policy, limit, depth + 1)?;
+    append_bezier_subcurve_samples(points, &right, options, policy, limit, depth + 1)
 }
 
 fn finite_ring_contains_point(ring: &[[f64; 2]], point: [f64; 2]) -> bool {
@@ -2270,6 +2293,39 @@ mod tests {
             Curve2::from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()),
         ])
         .unwrap()
+    }
+
+    /// Stop a single span at its first excess edge. A larger retry recovers
+    /// the complete arch, including its independently known midpoint.
+    #[test]
+    fn bounded_bezier_projection_discards_only_an_oversized_prefix() {
+        let arch = QuadraticBezier2::new(point(0, 0), point(8, 16), point(16, 0));
+        let span = BezierSubcurve2::Quadratic(arch.clone());
+        let options = FiniteProjectionOptions::try_new(0.125).unwrap();
+        let strict = &CurveContext::STRICT;
+        let mut prefix = Vec::new();
+        append_bezier_subcurve_samples(&mut prefix, &span, &options, strict, 1, 0).unwrap();
+        assert_eq!(prefix.len(), 3);
+        let path = CurvePath2::try_new(vec![arch.into()]).unwrap();
+        assert!(
+            path.project_with_segment_limit(&options, strict, 1)
+                .unwrap()
+                .is_none()
+        );
+        let full = path.project_to_finite_polyline(&options).unwrap();
+        assert!(full.points().contains(&[8.0, 8.0]));
+        assert!(full.points().starts_with(&prefix));
+        let edges = full.points().len() - 1;
+        assert_eq!(
+            path.project_with_segment_limit(&options, strict, edges)
+                .unwrap(),
+            Some(full)
+        );
+        assert!(
+            path.project_with_segment_limit(&options, strict, edges - 1)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

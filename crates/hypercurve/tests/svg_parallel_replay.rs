@@ -1,4 +1,9 @@
+//! Procedural parallel replay through finite display, exact incidence and region operations.
 #![cfg(feature = "svg")]
+
+/// Runs this suite’s native document checks in a separate process.
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
 
 use hypercurve::{
     BezierParallel2, BezierParameter2, BezierParameterRange2, CubicBezier2, Curve2,
@@ -7,26 +12,32 @@ use hypercurve::{
     export_svg_document, import_svg_document,
 };
 
+/// Builds an exact rational fixture from a numerator and a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Constructs a Cartesian point with exact integer coordinates.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(x.into(), y.into())
 }
 
+/// Stores a scalar parameter directly in a Bézier chart.
 fn exact(value: Real) -> BezierParameter2 {
     BezierParameter2::Exact(value)
 }
 
+/// Builds the oriented interval from the supplied parameter definitions.
 fn range(start: BezierParameter2, end: BezierParameter2) -> BezierParameterRange2 {
     BezierParameterRange2::try_new(start, end).unwrap()
 }
 
+/// Admits a parallel on its entire unit chart, including the regularity checks.
 fn unit_curve(parallel: BezierParallel2) -> Curve2 {
     Curve2::try_analytic_parallel(parallel, range(exact(Real::zero()), exact(Real::one()))).unwrap()
 }
 
+/// Exports one standalone path alongside empty region and wire collections.
 fn document(path: CurvePath2) -> String {
     export_svg_document(&SvgGeometry2::new(
         CurveRegion2::empty(),
@@ -36,10 +47,12 @@ fn document(path: CurvePath2) -> String {
     .unwrap()
 }
 
+/// The quadratic source (t, t²) on the unit chart.
 fn parabola() -> QuadraticBezier2 {
     QuadraticBezier2::new(point(0, 0), Point2::new(q(1, 2), 0.into()), point(1, 1))
 }
 
+/// Checks signed normal images, common support, opposite traversal and archival determinism for four sources.
 #[test]
 fn parallel_sources_replay_without_changing_their_family_or_normal_side() {
     let sqrt2 = Real::from(2).sqrt().unwrap();
@@ -112,10 +125,17 @@ fn parallel_sources_replay_without_changing_their_family_or_normal_side() {
         let contacts = curves[0].intersect_curve(&curves[1]).unwrap();
         assert!(contacts.is_complete());
         assert_eq!(contacts.overlaps().len(), 1);
+        let overlap = &contacts.overlaps()[0];
+        assert_eq!(
+            overlap.orientation(),
+            hypercurve::CurveOverlapOrientation2::Reversed
+        );
+        assert!(overlap.includes_start() && overlap.includes_end());
         assert_eq!(document(replay.paths()[0].clone()), encoded);
     }
 }
 
+/// Checks both sides of the selected cusp, its shared root and refusal to span the interior singularity.
 #[test]
 fn cusp_split_replay_keeps_one_support_and_selected_boundary() {
     let parallel = parabola().parallel_left(Real::one()).unwrap();
@@ -166,6 +186,7 @@ fn cusp_split_replay_keeps_one_support_and_selected_boundary() {
     );
 }
 
+/// Closes a reversed quadratic parallel with three lines, including the horizontal base at y = −2.
 fn cap_path() -> CurvePath2 {
     let parallel = QuadraticBezier2::new(point(0, 0), point(2, 2), point(4, 0))
         .parallel_left(Real::one())
@@ -185,6 +206,7 @@ fn cap_path() -> CurvePath2 {
     .unwrap()
 }
 
+/// Checks the replayed midpoint, material and exterior, then tests expansion below the original base.
 fn verify_cap(document: &str) {
     let replay = import_svg_document(document).unwrap();
     let path = &replay.paths()[0];
@@ -215,6 +237,16 @@ fn verify_cap(document: &str) {
             .is_empty()
     );
     let expanded = region.offset(q(1, 16), &OffsetCornerStyle2::Round).unwrap();
+    // The middle of the bottom edge has outward normal (0, −1).
+    let added = Point2::new(2.into(), q(-65, 32)).into();
+    assert_eq!(
+        region.classify_point(&added).unwrap(),
+        RegionPointLocation::Outside
+    );
+    assert_eq!(
+        expanded.classify_point(&added).unwrap(),
+        RegionPointLocation::Inside
+    );
     assert!(
         expanded
             .boolean_regions(&expanded)
@@ -228,43 +260,24 @@ fn verify_cap(document: &str) {
     );
 }
 
+/// Requires a cold replay of the cap to pass region construction, Boolean and offset assertions.
 #[test]
 fn fresh_process_replays_a_parallel_boundary_before_boolean_and_offset() {
-    const INPUT: &str = "HYPERCURVE_PARALLEL_SVG_REPLAY_INPUT";
-    if let Some(path) = std::env::var_os(INPUT) {
-        verify_cap(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
-    let encoded = document(cap_path());
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-parallel-svg-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&path, encoded).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_replays_a_parallel_boundary_before_boolean_and_offset",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    svg_replay::in_fresh_process(
+        "fresh_process_replays_a_parallel_boundary_before_boolean_and_offset",
+        || document(cap_path()),
+        verify_cap,
     );
 }
 
+/// Writes a length-prefixed native scalar into an independent record fixture.
 fn wire_real(bytes: &mut Vec<u8>, value: &Real) {
     let value = value.to_bytes();
     bytes.extend_from_slice(&u32::try_from(value.len()).unwrap().to_be_bytes());
     bytes.extend(value);
 }
 
+/// Encodes an authored quadratic definition from three exact control points.
 fn wire_quad(points: [Point2; 3]) -> Vec<u8> {
     let mut bytes = vec![0, 2];
     for point in points {
@@ -274,12 +287,14 @@ fn wire_quad(points: [Point2; 3]) -> Vec<u8> {
     bytes
 }
 
+/// Encodes one scalar parameter definition.
 fn wire_scalar(value: Real) -> Vec<u8> {
     let mut bytes = vec![1];
     wire_real(&mut bytes, &value);
     bytes
 }
 
+/// Refers to an earlier native source and serializes its signed left-normal distance.
 fn wire_support(source: u32, distance: Real) -> Vec<u8> {
     let mut bytes = vec![5];
     bytes.extend_from_slice(&source.to_be_bytes());
@@ -287,6 +302,7 @@ fn wire_support(source: u32, distance: Real) -> Vec<u8> {
     bytes
 }
 
+/// Refers to a support and two parameter definitions in ascending order, with separate traversal.
 fn wire_parallel(support: u32, start: u32, end: u32, reversed: bool) -> Vec<u8> {
     let mut bytes = vec![6];
     for reference in [support, start, end] {
@@ -296,6 +312,7 @@ fn wire_parallel(support: u32, start: u32, end: u32, reversed: bool) -> Vec<u8> 
     bytes
 }
 
+/// Frames graph definitions and path roots alongside a deliberately simple display path.
 fn wire_document(nodes: Vec<Vec<u8>>, paths: &[u32]) -> String {
     use std::fmt::Write;
     let mut bytes = b"HCP4".to_vec();
@@ -314,6 +331,7 @@ fn wire_document(nodes: Vec<Vec<u8>>, paths: &[u32]) -> String {
     )
 }
 
+/// Checks strict range and regularity admission even when no final path consumes the definition.
 #[test]
 fn parallel_replay_rejects_invalid_references_and_changed_singular_ranges() {
     use hypercurve::{ExactCurveError, SvgError};
@@ -399,6 +417,7 @@ fn parallel_replay_rejects_invalid_references_and_changed_singular_ranges() {
     );
 }
 
+/// Checks the exterior interval [2,3] and the interior pole at 1/2 at two signed distances.
 #[test]
 fn rational_parallel_replay_checks_only_the_declared_range_for_poles() {
     use hypercurve::{ExactCurveError, SvgError, UncertaintyReason};
@@ -457,6 +476,7 @@ fn rational_parallel_replay_checks_only_the_declared_range_for_poles() {
     }
 }
 
+/// Checks both displayed endpoints and the exact exterior parameter domain after replay.
 #[test]
 fn exterior_parallel_projection_keeps_the_original_parameter_chart() {
     let source = QuadraticBezier2::new(point(0, 0), Point2::new(q(1, 2), 0.into()), point(1, 0));
@@ -489,6 +509,7 @@ fn exterior_parallel_projection_keeps_the_original_parameter_chart() {
     }
 }
 
+/// Reaches the native byte limit on both export and import, then retries at the default limit.
 #[test]
 fn parallel_byte_exhaustion_keeps_a_later_replay_available() {
     use hypercurve::{
@@ -524,6 +545,7 @@ fn parallel_byte_exhaustion_keeps_a_later_replay_available() {
     );
 }
 
+/// Checks the reflected midspan point, selected trim and sign of the scaled normal distance.
 #[test]
 fn selected_parallel_trim_replays_through_a_reflected_algebraic_similarity() {
     use hypercurve::{
@@ -586,6 +608,7 @@ fn selected_parallel_trim_replays_through_a_reflected_algebraic_similarity() {
     );
 }
 
+/// Admits two distances on one chart, then constructs the strip between their oriented paths.
 #[test]
 fn different_parallel_distances_replay_one_shared_source() {
     let line = |start: Point2, end: Point2| {
@@ -649,4 +672,105 @@ fn different_parallel_distances_replay_one_shared_source() {
             RegionPointLocation::Inside
         );
     }
+}
+
+/// Binary64 loses one unit at height 2^54. Both source families must account
+/// for that displacement in the error of the emitted chord, including on retry.
+#[test]
+fn chord_error_includes_binary64_rounding_on_native_and_parallel_lines() {
+    let base = 1_i64 << 54;
+    let line = |height: i64| {
+        QuadraticBezier2::new(
+            Point2::new(0.into(), height.into()),
+            Point2::new(1.into(), height.into()),
+            Point2::new(2.into(), height.into()),
+        )
+    };
+    for curve in [
+        unit_curve(line(base).parallel_left(Real::one()).unwrap()),
+        line(base + 1).into(),
+    ] {
+        let path = CurvePath2::try_new(vec![curve]).unwrap();
+        if path.curves()[0].analytic_parallel().is_some() {
+            let geometry = SvgGeometry2::new(CurveRegion2::empty(), vec![], vec![path.clone()]);
+            let export = |curve_tolerance| {
+                hypercurve::export_svg_document_with_options(
+                    &geometry,
+                    hypercurve::SvgOptions {
+                        curve_tolerance,
+                        ..Default::default()
+                    },
+                )
+            };
+            let denied = export(0.25).unwrap_err();
+            assert!(
+                matches!(&denied, hypercurve::SvgError::Exact(hypercurve::ExactCurveError::Blocked(b)) if b.reason() == hypercurve::UncertaintyReason::BudgetExhausted),
+                "{denied:?}"
+            );
+            let replay = import_svg_document(&export(1.0).unwrap()).unwrap();
+            let midpoint = replay.paths()[0].curves()[0]
+                .point_at(&q(1, 2).into())
+                .unwrap();
+            assert!(
+                midpoint
+                    .coincides_with(&Point2::new(1.into(), (base + 1).into()).into())
+                    .unwrap()
+            );
+        }
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let project = |error| {
+                hypercurve::evaluate_under(policy, || {
+                    path.project_to_finite_polyline(
+                        &hypercurve::FiniteProjectionOptions::try_new(error).unwrap(),
+                    )
+                })
+                .into_unverified()
+            };
+            assert!(
+                matches!(project(0.25), Err(hypercurve::ExactCurveError::Blocked(b)) if b.reason() == hypercurve::UncertaintyReason::BudgetExhausted),
+                "accepted a chord one unit outside the requested tolerance"
+            );
+            assert_eq!(
+                project(1.0).unwrap().points(),
+                &[[0.0, base as f64], [2.0, base as f64]]
+            );
+        }
+    }
+}
+
+/// The midpoint is one half of the scale above the chord. Binary64 squares
+/// overflow at this scale although every control, parameter and vertex is finite.
+#[test]
+fn native_projection_subdivides_a_large_finite_arch() {
+    let scale = 2.0_f64.powi(550);
+    let exact_scale = Real::try_from(scale).unwrap();
+    let source = QuadraticBezier2::new(
+        point(0, 0),
+        Point2::new(exact_scale.clone(), exact_scale.clone()),
+        Point2::new(&exact_scale * Real::from(2), Real::zero()),
+    );
+    let path = CurvePath2::try_new(vec![source.into()]).unwrap();
+    let projection = path
+        .project_to_finite_polyline(
+            &hypercurve::FiniteProjectionOptions::try_new(scale / 8.0).unwrap(),
+        )
+        .unwrap();
+    assert!(
+        projection.points().contains(&[scale, scale / 2.0]),
+        "the exact midpoint is outside the unsplit chord tolerance"
+    );
+}
+
+/// A successful libtest child with zero matching cases supplies no replay evidence.
+#[test]
+#[should_panic(expected = "missing child replay receipt")]
+fn unused_child_filter_cannot_pass_a_replay() {
+    svg_replay::in_fresh_process(
+        "absent_parallel_replay_case",
+        String::new,
+        |_| unreachable!(),
+    );
 }

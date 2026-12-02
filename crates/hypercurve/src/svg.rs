@@ -1967,6 +1967,21 @@ fn curve_path_from_wire(wire: &CurveString2) -> SvgResult<CurvePath2> {
     CurvePath2::try_new(curves).map_err(svg_geometry_error)
 }
 
+/// Projects a stroked path under strict predicates, discarding an oversized prefix.
+fn project_svg_path(
+    path: &CurvePath2,
+    projection: &FiniteProjectionOptions,
+    segment_limit: usize,
+) -> SvgResult<crate::FinitePolyline2> {
+    path.project_with_segment_limit(projection, &CurveContext::STRICT, segment_limit)
+        .map_err(svg_projection_error)?
+        .ok_or(SvgError::SizeOverflow {
+            limit: "configured curve-segment count",
+        })
+}
+
+/// Writes native SVG commands when possible and emits checked finite chords for
+/// retained or rational geometry, counting edges across the complete stroke.
 fn append_native_path(
     output: &mut String,
     path: &CurvePath2,
@@ -1974,15 +1989,7 @@ fn append_native_path(
     options: SvgOptions,
 ) -> SvgResult<()> {
     if path.curves().iter().any(|curve| curve.geometry().is_none()) {
-        let projected = path
-            .project_to_finite_polyline_with_policy(projection, &CurveContext::STRICT)
-            .map_err(svg_projection_error)?
-            .into_value();
-        if projected.points().len().saturating_sub(1) > options.max_curve_segments {
-            return Err(SvgError::SizeOverflow {
-                limit: "configured curve-segment count",
-            });
-        }
+        let projected = project_svg_path(path, projection, options.max_curve_segments)?;
         for (index, point) in projected.points().iter().enumerate() {
             write!(
                 output,
@@ -2079,10 +2086,11 @@ fn append_native_path(
             | Some(CurveGeometry2::Nurbs(_)) => {
                 let one_curve =
                     CurvePath2::try_new(vec![curve.clone()]).map_err(svg_geometry_error)?;
-                let polyline = one_curve
-                    .project_to_finite_polyline_with_policy(projection, &CurveContext::STRICT)
-                    .map_err(svg_projection_error)?
-                    .into_value();
+                let polyline = project_svg_path(
+                    &one_curve,
+                    projection,
+                    options.max_curve_segments - emitted_segments,
+                )?;
                 if polyline.points().len() < 2 {
                     return Err(SvgError::Geometry(
                         "finite projection emitted no curve continuation".into(),

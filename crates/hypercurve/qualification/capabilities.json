@@ -6489,7 +6489,7 @@
         {
           "stage": "incidence_order",
           "outcome": "exact_success",
-          "assertion": "Opposite traversals yield one complete overlap. Deterministic serialization is checked separately."
+          "assertion": "Opposite traversals yield one complete reversed overlap including both endpoints. Deterministic serialization is checked separately."
         }
       ],
       "oracle": "Exact source definitions plus independent midpoint normal formulas: (1/2+1/(4 sqrt(2)),1/4-1/(4 sqrt(2))), (sqrt(2)+1/(8 sqrt(5)),sqrt(2)/2+1/(4 sqrt(5))), (31/120,2/5), and (1/4,1/4).",
@@ -6584,7 +6584,7 @@
         {
           "stage": "offsets",
           "outcome": "exact_success",
-          "assertion": "A round offset by 1/16 completes and its output accepts another Boolean and inside-point classification."
+          "assertion": "The offset by 1/16 moves (2,-65/32) from outside to inside below the horizontal base. Its output accepts another Boolean and retains the interior point (2,0)."
         }
       ],
       "oracle": "Independent normal-offset midpoint, retained support/traversal, closed boundary and regularized self-difference identity. Finite membership and consumption assertions do not independently certify the entire expanded set.",

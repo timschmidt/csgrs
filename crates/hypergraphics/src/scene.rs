@@ -13,13 +13,19 @@ use crate::geometry::{Color3, ExactMesh, ExactVertex, Primitive};
 
 /// Exact line mesh accompanied by Hypercurve's certified source-chord bound.
 ///
+/// The segmentation receipt records the weakest predicate decision used.
 /// The mesh remains a presentation adapter: its exact chord vertices and
 /// certificate may be inspected, but neither the line mesh nor a later GPU
 /// export is promoted back into source geometry or CAM evidence.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedCurveLineMesh {
+    /// Independent line vertices with exact positions and presentation colors.
     mesh: ExactMesh,
+    /// Accepted hull tolerance, number of chords and deepest bisection.
     certificate: BezierFlatteningCertificate,
+    /// Weakest predicate decision consumed while segmenting this curve or loop.
+    segmentation_certainty: CurveCertainty,
+    /// Native spans consumed by the segmentation.
     source_fragment_count: usize,
 }
 
@@ -34,9 +40,14 @@ impl CertifiedCurveLineMesh {
         self.mesh
     }
 
-    /// Return the certified maximum distance from each source span to its chords.
+    /// Returns the chord-error bound under this mesh's segmentation certainty.
     pub const fn max_error(&self) -> &Real {
         self.certificate.max_error()
+    }
+
+    /// Returns the geometry policy receipt for the segmentation operation.
+    pub const fn segmentation_certainty(&self) -> CurveCertainty {
+        self.segmentation_certainty
     }
 
     /// Return the number of certified chord segments.
@@ -58,10 +69,17 @@ impl CertifiedCurveLineMesh {
 /// Per-loop proof and vertex range for a certified region-boundary display mesh.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedCurveRegionLoopLineEvidence {
+    /// Material or hole classification supplied by the region query.
     role: CurveRegionLoopRole,
+    /// Accepted hull tolerance, number of chords and deepest bisection.
     certificate: BezierFlatteningCertificate,
+    /// Weakest predicate decision consumed while segmenting this curve or loop.
+    segmentation_certainty: CurveCertainty,
+    /// Native spans consumed by the segmentation.
     source_fragment_count: usize,
+    /// Inclusive start of this loop in the combined vertex array.
     first_vertex: usize,
+    /// Length of the loop’s contiguous vertex slice.
     vertex_count: usize,
 }
 
@@ -71,9 +89,14 @@ impl CertifiedCurveRegionLoopLineEvidence {
         self.role
     }
 
-    /// Return the certified maximum source-curve-to-chord display error.
+    /// Returns the source-curve-to-chord bound under this loop's segmentation certainty.
     pub const fn max_error(&self) -> &Real {
         self.certificate.max_error()
+    }
+
+    /// Returns the geometry policy receipt for the segmentation operation.
+    pub const fn segmentation_certainty(&self) -> CurveCertainty {
+        self.segmentation_certainty
     }
 
     /// Return the number of certified chords in this loop.
@@ -109,9 +132,13 @@ impl CertifiedCurveRegionLoopLineEvidence {
 /// one-way presentation adapter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedCurveRegionLineMesh {
+    /// Independent line vertices with exact positions and presentation colors.
     mesh: ExactMesh,
+    /// Role, segmentation receipt and vertex slice for each boundary path.
     loop_evidence: Vec<CertifiedCurveRegionLoopLineEvidence>,
+    /// Certainty observed while obtaining the exact boundary paths.
     path_materialization_certainty: CurveCertainty,
+    /// Certainty observed while obtaining the corresponding loop roles.
     role_certainty: CurveCertainty,
 }
 
@@ -158,8 +185,8 @@ pub fn curve_line_mesh(
     z: Real,
     color: Color3,
 ) -> Result<CertifiedCurveLineMesh> {
-    let polyline = segmentation(policy, || curve.segment_certified(options))?;
-    certified_curve_polyline_mesh(polyline, z, color)
+    let (polyline, certainty) = segmentation(policy, || curve.segment_certified(options))?;
+    certified_curve_polyline_mesh(polyline, certainty, z, color)
 }
 
 /// Segment one connected exact Hypercurve path into an exact line mesh with retained evidence.
@@ -170,8 +197,8 @@ pub fn curve_path_line_mesh(
     z: Real,
     color: Color3,
 ) -> Result<CertifiedCurveLineMesh> {
-    let polyline = segmentation(policy, || path.segment_certified(options))?;
-    certified_curve_polyline_mesh(polyline, z, color)
+    let (polyline, certainty) = segmentation(policy, || path.segment_certified(options))?;
+    certified_curve_polyline_mesh(polyline, certainty, z, color)
 }
 
 /// Runs an exact segmentation under `policy`, reporting an undecided
@@ -179,10 +206,9 @@ pub fn curve_path_line_mesh(
 fn segmentation(
     policy: PredicatePolicy,
     segment: impl FnOnce() -> hypercurve::ExactCurveResult<CertifiedCurvePolyline2>,
-) -> Result<CertifiedCurvePolyline2> {
-    let result = hypercurve::evaluate_under(policy, segment).into_unverified();
-    match result {
-        Ok(polyline) => Ok(polyline),
+) -> Result<(CertifiedCurvePolyline2, CurveCertainty)> {
+    match observed_curve_query(policy, segment) {
+        Ok(result) => Ok(result),
         Err(hypercurve::ExactCurveError::Blocked(blocker)) => {
             Err(Error::CurveSegmentationUncertain {
                 reason: blocker.reason(),
@@ -192,12 +218,12 @@ fn segmentation(
     }
 }
 
-/// Runs one exact region query under `policy` through
+/// Runs one geometry query under `policy` through
 /// [`hypercurve::evaluate_under`], reporting the certainty it consumed.
-fn region_query<T>(
+fn observed_curve_query<T>(
     policy: PredicatePolicy,
     query: impl FnOnce() -> hypercurve::ExactCurveResult<T>,
-) -> Result<(T, CurveCertainty)> {
+) -> hypercurve::ExactCurveResult<(T, CurveCertainty)> {
     let provisional = hypercurve::evaluate_under(policy, query);
     let certainty = provisional.certainty();
     Ok((provisional.into_unverified()?, certainty))
@@ -205,9 +231,9 @@ fn region_query<T>(
 
 /// Segment every exact Hypercurve region boundary into one role-colored line mesh.
 ///
-/// Boundary materialization, material/hole roles, and every chord are certified
-/// independently under `policy`. Any unresolved step is returned as explicit
-/// uncertainty. Role colors are render attributes and never topology inputs.
+/// Returns separate receipts for boundary materialization, material/hole roles,
+/// and each loop's segmentation under `policy`. A blocked query returns an error.
+/// The role selects the display color after classification.
 pub fn curve_region_line_mesh(
     region: &CurveRegion2,
     options: &BezierFlatteningOptions,
@@ -216,8 +242,9 @@ pub fn curve_region_line_mesh(
     material_color: Color3,
     hole_color: Color3,
 ) -> Result<CertifiedCurveRegionLineMesh> {
-    let (paths, path_materialization_certainty) = region_query(policy, || region.boundary_paths())?;
-    let (roles, role_certainty) = region_query(policy, || region.loop_roles())?;
+    let (paths, path_materialization_certainty) =
+        observed_curve_query(policy, || region.boundary_paths())?;
+    let (roles, role_certainty) = observed_curve_query(policy, || region.loop_roles())?;
     if paths.len() != roles.len() {
         return Err(Error::CurveRegionLoopCountMismatch {
             paths: paths.len(),
@@ -235,8 +262,8 @@ pub fn curve_region_line_mesh(
             CurveRegionLoopRole::Material => material_color,
             CurveRegionLoopRole::Hole => hole_color,
         };
-        let polyline = segmentation(policy, || path.segment_certified(options))?;
-        let certified = certified_curve_polyline_mesh(polyline, z.clone(), color)?;
+        let (polyline, certainty) = segmentation(policy, || path.segment_certified(options))?;
+        let certified = certified_curve_polyline_mesh(polyline, certainty, z.clone(), color)?;
         let first_vertex = mesh.vertex_count();
         let vertex_count = certified.mesh.vertex_count();
         let final_vertex_count = first_vertex
@@ -252,6 +279,7 @@ pub fn curve_region_line_mesh(
         loop_evidence.push(CertifiedCurveRegionLoopLineEvidence {
             role,
             certificate: certified.certificate,
+            segmentation_certainty: certified.segmentation_certainty,
             source_fragment_count: certified.source_fragment_count,
             first_vertex,
             vertex_count,
@@ -266,8 +294,11 @@ pub fn curve_region_line_mesh(
     })
 }
 
+/// Duplicates each chord's endpoints for independent line rendering, retaining
+/// the segmentation certificate and the certainty observed at the geometry boundary.
 fn certified_curve_polyline_mesh(
     polyline: CertifiedCurvePolyline2,
+    segmentation_certainty: CurveCertainty,
     z: Real,
     color: Color3,
 ) -> Result<CertifiedCurveLineMesh> {
@@ -293,6 +324,7 @@ fn certified_curve_polyline_mesh(
     Ok(CertifiedCurveLineMesh {
         mesh: ExactMesh::new(Primitive::Lines, vertices),
         certificate: polyline.certificate().clone(),
+        segmentation_certainty,
         source_fragment_count: polyline.source_fragment_count(),
     })
 }
@@ -333,7 +365,8 @@ pub fn triangle_mesh(mesh: &TriangleMesh, color: Color3) -> Result<ExactMesh> {
     Ok(ExactMesh::new(Primitive::Triangles, vertices))
 }
 
-/// Build an exact RGB axis gizmo.
+/// Emits three colored line segments from (0, 0, z_base) along the coordinate axes.
+/// A negative length reverses all three directions.
 pub fn axes_mesh(length: Real, z_base: Real) -> Result<ExactMesh> {
     let red = Color3::RED;
     let green = Color3::GREEN;
@@ -374,7 +407,8 @@ pub fn axes_mesh(length: Real, z_base: Real) -> Result<ExactMesh> {
 /// Build exact XY grid lines centered at the origin.
 ///
 /// `half_steps` is unsigned loop cardinality, while `step` remains an exact
-/// hyperreal spacing. Allocation failure is reported instead of panicking.
+/// hyperreal spacing. Checked count conversions and initial vector reservations
+/// report grid-size errors. Zero spacing yields coincident lines.
 pub fn grid_mesh(half_steps: u32, step: Real, color: Color3) -> Result<ExactMesh> {
     let coordinate_count_u64 = u64::from(half_steps) * 2 + 1;
     let vertex_count_u64 = coordinate_count_u64 * 4;
@@ -421,7 +455,9 @@ pub fn grid_mesh(half_steps: u32, step: Real, color: Color3) -> Result<ExactMesh
     Ok(mesh)
 }
 
-/// Triangulate an exact 2D polygon with `hypertri` and lift it to a flat z plane.
+/// Triangulates the planar polygon and lifts each indexed vertex to `z` in the
+/// supplied color. Hole starts and predicate policy are consumed by Earcut, whose
+/// error or triangulation certainty propagates to the caller.
 pub fn polygon_surface_mesh(
     context: &TriangulationContext,
     vertices: &[ExactPoint],
@@ -444,6 +480,7 @@ pub fn polygon_surface_mesh(
     )
 }
 
+/// Scene conversion, segmentation certainty and failure propagation witnesses.
 #[cfg(test)]
 mod tests {
     use hypercurve::{
@@ -458,6 +495,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// Checks that a one-third coordinate survives triangle expansion before rendering.
     fn native_triangle_mesh_stays_exact_until_render_export() {
         let one_third = Real::from(hyperreal::Rational::fraction(1, 3).unwrap());
         let source = TriangleMesh::new(
@@ -476,6 +514,7 @@ mod tests {
     }
 
     #[test]
+    /// Verifies the triangle, corner and index of the rejected source vertex.
     fn native_triangle_mesh_rejects_bad_source_indices() {
         let source = TriangleMesh::new(vec![Point3::origin()], vec![Triangle::new(0, 1, 0)]);
 
@@ -491,6 +530,7 @@ mod tests {
     }
 
     #[test]
+    /// Checks model-space endpoints, chord count, tolerance and the strict receipt.
     fn certified_curve_mesh_retains_exact_vertices_and_error_evidence() {
         let one_third = Real::from(hyperreal::Rational::fraction(1, 3).unwrap());
         let curve = Curve2::new(CurveGeometry2::CubicBezier(CubicBezier2::new(
@@ -511,6 +551,10 @@ mod tests {
         )
         .unwrap();
 
+        assert_eq!(
+            certified.segmentation_certainty(),
+            CurveCertainty::Certified
+        );
         assert_eq!(certified.mesh().primitive(), Primitive::Lines);
         assert_eq!(
             certified.mesh().vertex_count(),
@@ -528,6 +572,7 @@ mod tests {
     }
 
     #[test]
+    /// Checks both native fragments of a joined line and cubic and their outer endpoints.
     fn certified_curve_path_mesh_covers_connected_source_fragments() {
         let join = CurvePoint2::from_values(2, 0);
         let line = Curve2::new(CurveGeometry2::Line(
@@ -563,7 +608,38 @@ mod tests {
         );
     }
 
+    /// Angle addition places the middle control exactly on the tolerance boundary.
+    /// The terminal comparison must travel with the two emitted mesh vertices.
     #[test]
+    fn curve_mesh_keeps_the_terminal_flatness_receipt() {
+        let zero = (Real::e() + Real::one()).sin()
+            - Real::e().sin() * Real::one().cos()
+            - Real::e().cos() * Real::one().sin();
+        let curve = Curve2::from(hypercurve::QuadraticBezier2::new(
+            CurvePoint2::from_values(0, 0),
+            CurvePoint2::new(Real::one(), Real::one() + zero),
+            CurvePoint2::from_values(2, 0),
+        ));
+        let options = BezierFlatteningOptions::try_new(Real::one(), 4).unwrap();
+        let mesh = |policy| curve_line_mesh(&curve, &options, policy, Real::zero(), Color3::RED);
+        assert!(matches!(
+            mesh(PredicatePolicy::STRICT),
+            Err(Error::CurveSegmentationUncertain {
+                reason: hypercurve::UncertaintyReason::Ordering
+            })
+        ));
+        let qualified = mesh(PredicatePolicy::APPROXIMATE_512).unwrap();
+        assert_eq!(
+            qualified.segmentation_certainty(),
+            CurveCertainty::Approximate512Consumed
+        );
+        assert_eq!(qualified.segment_count(), 1);
+        assert_eq!(qualified.mesh().vertices()[0].position.x, Real::zero());
+        assert_eq!(qualified.mesh().vertices()[1].position.x, Real::from(2));
+    }
+
+    #[test]
+    /// Requires a reached depth bound to propagate to the display adapter as exhaustion.
     fn certified_curve_mesh_reports_exhausted_subdivision() {
         let curve = Curve2::new(CurveGeometry2::CubicBezier(CubicBezier2::new(
             CurvePoint2::from_values(0, 0),
@@ -586,12 +662,13 @@ mod tests {
                 Color3::RED,
             ),
             Err(Error::CurveSegmentationUncertain {
-                reason: hypercurve::UncertaintyReason::Unsupported,
+                reason: hypercurve::UncertaintyReason::BudgetExhausted,
             })
         ));
     }
 
     #[test]
+    /// Checks loop roles, independent certainty receipts, vertex ranges and colors for a region with a hole.
     fn certified_region_mesh_retains_material_hole_roles_and_loop_evidence() {
         let line =
             |start, end| Curve2::new(CurveGeometry2::Line(LineSeg2::try_new(start, end).unwrap()));
@@ -662,6 +739,12 @@ mod tests {
         );
         assert_eq!(certified.role_certainty(), CurveCertainty::Certified);
         assert_eq!(certified.loop_evidence().len(), 2);
+        assert!(
+            certified
+                .loop_evidence()
+                .iter()
+                .all(|item| item.segmentation_certainty() == CurveCertainty::Certified)
+        );
         assert_eq!(
             certified.loop_evidence()[0].role(),
             CurveRegionLoopRole::Material
@@ -687,6 +770,7 @@ mod tests {
     }
 
     #[test]
+    /// Two steps on either side give five parallel lines in each direction.
     fn grid_keeps_exact_vertex_count() {
         let color = Color3::new(0.2, 0.2, 0.2).unwrap();
         let mesh = grid_mesh(2, Real::from(5), color).unwrap();
@@ -694,6 +778,7 @@ mod tests {
     }
 
     #[test]
+    /// Lifts the triangulated unit square to a two-triangle scene.
     fn polygon_surface_uses_hypertri_indices() {
         let vertices = vec![
             Point2::new(Real::from(0), Real::from(0)),

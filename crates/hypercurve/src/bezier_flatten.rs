@@ -1,11 +1,11 @@
-//! Certified flattening adapters for polynomial Bezier segments.
+//! Piecewise-linear approximations of Bézier spans with exact-scalar vertices.
 //!
-//! Flattening is an output adapter, not a topology kernel. The code below only
-//! emits a polyline after exact predicates certify that each Bezier sub-curve's
-//! control hull is within the requested distance of its chord. This keeps the
-//! branch boundary aligned with exact-computation discipline. The recursive hull-to-chord test is
-//! the standard Bezier flatness criterion discussed by Raph Bezier approximation analysis, with exact signs replacing floating
-//! tolerances.
+//! The control hull must fit in the closed tolerance neighborhood of the
+//! finite chord. Rational spans first require a denominator of constant
+//! nonzero sign on the unit interval. Output records the requested distance,
+//! number of edges and deepest subdivision used. Predicate decisions follow
+//! the active policy. The certificate describes curve-to-chord distance and
+//! carries no topology or binary64 rounding guarantee.
 
 use std::cmp::Ordering;
 
@@ -20,12 +20,16 @@ use crate::{
 /// Options for certified Bezier-to-polyline flattening.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierFlatteningOptions {
+    /// Positive curve-to-chord tolerance in model units.
     max_error: Real,
+    /// Largest subdivision depth permitted for each source span.
     max_depth: usize,
 }
 
 impl BezierFlatteningOptions {
-    /// Constructs flattening options after certifying a positive error budget.
+    /// Requires a nonzero depth limit and a positive error tolerance under
+    /// the active predicate policy. An unresolved tolerance sign also fails
+    /// construction. Depth zero denotes the unsplit span during traversal.
     pub fn try_new(max_error: Real, max_depth: usize) -> crate::ExactCurveResult<Self> {
         Self::try_new_with_policy(max_error, max_depth, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -56,7 +60,7 @@ impl BezierFlatteningOptions {
         }
     }
 
-    /// Returns the certified maximum distance from curve to emitted chord.
+    /// Returns the requested upper bound on curve-to-chord distance.
     pub const fn max_error(&self) -> &Real {
         &self.max_error
     }
@@ -67,11 +71,16 @@ impl BezierFlatteningOptions {
     }
 }
 
-/// Certificate attached to a flattened Bezier polyline.
+/// Distance tolerance and subdivision statistics for an accepted polyline.
+/// The surrounding policy evaluation records whether any approximate terminal
+/// was consumed. These fields alone cannot recover that certainty receipt.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierFlatteningCertificate {
+    /// Distance tolerance used by the accepted hull tests.
     max_error: Real,
+    /// Number of successive edges in the returned vertex sequence.
     segment_count: usize,
+    /// Greatest bisection level visited among the accepted spans.
     max_depth: usize,
 }
 
@@ -95,15 +104,20 @@ impl BezierFlatteningCertificate {
 /// A polyline produced by certified Bezier flattening.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedBezierPolyline2 {
+    /// Exact-scalar vertices in traversal order.
     points: Vec<Point2>,
+    /// Error tolerance and subdivision statistics for this output.
     certificate: BezierFlatteningCertificate,
 }
 
 /// An exact-scalar polyline produced by certified subdivision of a top-level curve or path.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CertifiedCurvePolyline2 {
+    /// Exact-scalar vertices in traversal order.
     points: Vec<Point2>,
+    /// Error tolerance and subdivision statistics for this output.
     certificate: BezierFlatteningCertificate,
+    /// Number of native source spans or directly consumed chord fragments.
     source_fragment_count: usize,
 }
 
@@ -137,7 +151,8 @@ impl CertifiedCurvePolyline2 {
 }
 
 impl QuadraticBezier2 {
-    /// Flattens this quadratic Bezier only after exact flatness certification.
+    /// Tests each quadratic control hull under the active policy. On success the
+    /// polyline carries exact-scalar vertices. Reaching the depth limit blocks subdivision.
     pub fn flatten_certified(
         &self,
         options: &BezierFlatteningOptions,
@@ -160,7 +175,8 @@ impl QuadraticBezier2 {
 }
 
 impl CubicBezier2 {
-    /// Flattens this cubic Bezier only after exact flatness certification.
+    /// Tests each cubic control hull under the active policy. On success the
+    /// polyline carries exact-scalar vertices. Reaching the depth limit blocks subdivision.
     pub fn flatten_certified(
         &self,
         options: &BezierFlatteningOptions,
@@ -240,62 +256,71 @@ impl CurvePath2 {
     }
 }
 
+/// Operations needed to prove a finite control hull and bisect its unit chart.
 trait FlattenableBezier: Clone {
+    /// Start of the oriented chord in model coordinates.
     fn start(&self) -> &Point2;
+    /// End of the oriented chord in model coordinates.
     fn end(&self) -> &Point2;
+    /// Ordered affine control vertices if their convex hull encloses the span.
     fn controls(&self, policy: &CurveContext) -> Option<Vec<&Point2>>;
+    /// Restricts the chart to its two halves in traversal order.
     fn split_half(&self, policy: &CurveContext) -> Result<(Self, Self), UncertaintyReason>;
+    /// Polynomial spans are finite throughout. Rational spans override the domain check.
     fn certify_finite_domain(&self) -> Result<(), UncertaintyReason> {
         Ok(())
     }
 }
 
 impl FlattenableBezier for QuadraticBezier2 {
+    /// First endpoint of the represented span.
     fn start(&self) -> &Point2 {
         self.start()
     }
 
+    /// Last endpoint of the represented span.
     fn end(&self) -> &Point2 {
         self.end()
     }
 
+    /// Returns the three polynomial controls in traversal order.
     fn controls(&self, _policy: &CurveContext) -> Option<Vec<&Point2>> {
         Some(self.control_points().into_iter().collect())
     }
 
+    /// Uses exact de Casteljau interpolation at one half.
     fn split_half(&self, _policy: &CurveContext) -> Result<(Self, Self), UncertaintyReason> {
         Ok(self.split_at_exact(half()?))
     }
 }
 
 impl FlattenableBezier for CubicBezier2 {
+    /// First endpoint of the represented span.
     fn start(&self) -> &Point2 {
         self.start()
     }
 
+    /// Last endpoint of the represented span.
     fn end(&self) -> &Point2 {
         self.end()
     }
 
+    /// Returns the four polynomial controls in traversal order.
     fn controls(&self, _policy: &CurveContext) -> Option<Vec<&Point2>> {
         Some(self.control_points().into_iter().collect())
     }
 
+    /// Uses exact de Casteljau interpolation at one half.
     fn split_half(&self, _policy: &CurveContext) -> Result<(Self, Self), UncertaintyReason> {
         Ok(self.split_at_exact(half()?))
     }
 }
 
-impl FlattenableBezier for BezierSubcurve2 {
-    fn start(&self) -> &Point2 {
-        self.start()
-    }
-
-    fn end(&self) -> &Point2 {
-        self.end()
-    }
-
-    fn controls(&self, policy: &CurveContext) -> Option<Vec<&Point2>> {
+impl BezierSubcurve2 {
+    /// Returns the affine controls when their convex hull contains the finite
+    /// unit span. Rational charts require common nonzero weight sign and
+    /// finite affine controls. Subdivision can make that proof available.
+    pub(crate) fn convex_hull_controls(&self, policy: &CurveContext) -> Option<Vec<&Point2>> {
         Some(match self {
             Self::Quadratic(curve) => curve.control_points().into_iter().collect(),
             Self::Cubic(curve) => curve.control_points().into_iter().collect(),
@@ -319,7 +344,25 @@ impl FlattenableBezier for BezierSubcurve2 {
             }
         })
     }
+}
 
+impl FlattenableBezier for BezierSubcurve2 {
+    /// First endpoint of the represented span.
+    fn start(&self) -> &Point2 {
+        self.start()
+    }
+
+    /// Last endpoint of the represented span.
+    fn end(&self) -> &Point2 {
+        self.end()
+    }
+
+    /// Uses the finite affine hull for the selected materialized family.
+    fn controls(&self, policy: &CurveContext) -> Option<Vec<&Point2>> {
+        self.convex_hull_controls(policy)
+    }
+
+    /// Restricts both half charts and propagates undecided classifications. A failed restriction maps to unsupported.
     fn split_half(&self, policy: &CurveContext) -> Result<(Self, Self), UncertaintyReason> {
         let half = half()?;
         let left = match self.subcurve_between_exact(&Real::zero(), &half, policy) {
@@ -335,6 +378,7 @@ impl FlattenableBezier for BezierSubcurve2 {
         Ok((left, right))
     }
 
+    /// Requires a positive or negative denominator throughout each rational unit span.
     fn certify_finite_domain(&self) -> Result<(), UncertaintyReason> {
         let sign = match self {
             Self::Quadratic(_) | Self::Cubic(_) => return Ok(()),
@@ -350,6 +394,7 @@ impl FlattenableBezier for BezierSubcurve2 {
     }
 }
 
+/// Checks the full parameter domain, then publishes vertices and statistics after every leaf succeeds.
 fn flatten_curve<C>(
     curve: C,
     options: &BezierFlatteningOptions,
@@ -386,6 +431,7 @@ where
     })
 }
 
+/// Consumes exact-line chords directly or lowers curves to native spans, deduplicating consecutive equal vertices.
 fn segment_curves(
     curves: &[Curve2],
     options: &BezierFlatteningOptions,
@@ -446,6 +492,7 @@ fn segment_curves(
     }))
 }
 
+/// Visits the left half first and appends accepted endpoints. Failure discards the enclosing result.
 fn flatten_recursive<C>(
     curve: C,
     max_error_squared: &Real,
@@ -464,7 +511,7 @@ where
         return Ok(());
     }
     if depth >= max_depth {
-        return Err(UncertaintyReason::Unsupported);
+        return Err(UncertaintyReason::BudgetExhausted);
     }
     let (left, right) = curve.split_half(policy)?;
     flatten_recursive(
@@ -487,6 +534,7 @@ where
     )
 }
 
+/// Checks the control polygon against the chord strip and endpoint disks. Inconclusive ordering stops the proof.
 fn curve_is_flat<C>(
     curve: &C,
     max_error_squared: &Real,
@@ -541,6 +589,7 @@ where
     Ok(true)
 }
 
+/// Compares squared model-space distance to the squared closed-disk radius under the supplied policy.
 fn squared_distance_within(
     point: &Point2,
     center: &Point2,
@@ -554,19 +603,23 @@ fn squared_distance_within(
     }
 }
 
+/// Builds the exact rational midpoint parameter for bisection.
 fn half() -> Result<Real, UncertaintyReason> {
     (Real::one() / Real::from(2_i8)).map_err(|_| UncertaintyReason::Unsupported)
 }
 
+/// Hull and subdivision witnesses for polynomial and homogeneous controls.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Builds an exact integer Cartesian point.
     fn point(x: i32, y: i32) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
 
     #[test]
+    /// Checks all eight controls of the two halves of an evenly spaced cubic.
     fn cubic_half_split_keeps_exact_de_casteljau_values() {
         let curve = CubicBezier2::new(point(0, 0), point(2, 0), point(4, 0), point(6, 0));
         let (left, right) = curve.split_half(&CurveContext::STRICT).unwrap();
@@ -592,6 +645,7 @@ mod tests {
     }
 
     #[test]
+    /// An already flat span uses the root depth and emits one edge.
     fn flatten_certificate_evidence_actual_depth_used() {
         let policy = CurveContext::STRICT;
         let options =
@@ -610,6 +664,7 @@ mod tests {
     }
 
     #[test]
+    /// Mixed weights admit local hulls on a finite chart, including after degree elevation. A pole blocks output.
     fn homogeneous_representation_flattens_finite_mixed_controls() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let half = r!(1 / 2);
@@ -648,6 +703,7 @@ mod tests {
     }
 
     #[test]
+    /// Requires a vertex beyond the chord endpoint where the quadratic doubles back.
     fn flatness_certificate_covers_collinear_overshoot() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let options =

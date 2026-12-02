@@ -1,5 +1,9 @@
 #![cfg(feature = "svg")]
 
+/// Runs this suite’s native document checks in a separate process.
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, BooleanOp, Curve2, CurveCornerMode2, CurveFamily2, CurveFillet2,
@@ -120,32 +124,14 @@ fn verify(text: &str) {
 
 #[test]
 fn selected_circular_fillet_replays_in_a_fresh_process_before_split_and_reversal() {
-    const INPUT: &str = "HYPERCURVE_CIRCLE_SVG_REPLAY_INPUT";
-    if let Some(path) = std::env::var_os(INPUT) {
-        verify(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
-    let path = fillet();
-    let text = encode(path);
-    verify(&text);
-    let file =
-        std::env::temp_dir().join(format!("hypercurve-circle-svg-{}.svg", std::process::id()));
-    std::fs::write(&file, &text).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "selected_circular_fillet_replays_in_a_fresh_process_before_split_and_reversal",
-            "--nocapture",
-        ])
-        .env(INPUT, &file)
-        .output()
-        .unwrap();
-    std::fs::remove_file(file).unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    svg_replay::in_fresh_process(
+        "selected_circular_fillet_replays_in_a_fresh_process_before_split_and_reversal",
+        || {
+            let text = encode(fillet());
+            verify(&text);
+            text
+        },
+        verify,
     );
 }
 
