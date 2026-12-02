@@ -203,8 +203,8 @@ impl CurveVector2 {
                 .coordinate_sign(use_x, policy)
                 .map_err(|cause| {
                     ExactCurveError::invalid(
-                        CurveOperation2::Evaluation,
-                        CurveFamily2::RationalBezier,
+                        CurveOperation2::Classification,
+                        CurveFamily2::AnalyticParallel,
                         cause,
                     )
                 })?
@@ -1987,9 +1987,12 @@ impl Curve2 {
     /// parameters and return correlated coordinate images. Spline spans retain
     /// the authored-domain scale at every derivative order. Selected circles
     /// with represented unit frames retain this same source-chart convention.
-    /// Their represented or
-    /// shared polynomial-point parameters return exact coordinate images,
-    /// including derivative magnitude, without reconstructing an angular root.
+    /// Their represented or shared polynomial-point parameters return exact
+    /// coordinate images, including derivative magnitude, without reconstructing
+    /// an angular root. A retained chord with represented endpoints accepts a
+    /// normalized affine parameter in `[0, 1]` or a point-ordered parameter on
+    /// that finite chord. Its first derivative is the directed endpoint difference
+    /// and higher derivatives are zero. It checks the parameter even at order zero.
     pub fn derivatives_at(
         &self,
         parameter: &CurveParameter2,

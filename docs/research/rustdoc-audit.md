@@ -35939,10 +35939,57 @@ and fiber integration tests passed. The root SVG adapter passed its split
 and reversed-replay test. Focused all-feature Clippy and private Rustdoc
 ran with warnings denied. The ten scope-inventory tests passed.
 
+## Selected angular cuts, derivatives and support diagnostics (2 December 2026)
+
+Reviewed the October 27 selected-circle point and differential increments on
+`000695201`. Recomputed both evidence digests from the indexed archive bytes
+(596 and 972 files). The archived derivative and filled-region blockers describe
+their original revisions. Current tests exercise the selected point at β,
+differentiate the circle while holding its center fixed, admit a disk assembled
+from that cut and its complement, and consume it through two round offsets.
+
+| Reviewed file | Scope and evidence |
+| --- | --- |
+| `crates/hypercurve/tests/fiber_point_incidence.rs` | Completed the source review begun in the preceding batch. Checked all 54 tests and 21 helpers. The independent rational and complex formulas check derivative magnitude, including orders one through eight at represented cuts. Checked pole guards, cache retries, distinct selected fibers, winding, holes, Boolean identities, finite contact domains, signed offsets, corner constraints and rotated overlap correspondence. |
+| `crates/hypercurve/src/bezier_offset/cusp_semicircle/differentials.rs` | Entire file. Both guarded chart inverses retain the original point field. The rational recurrence differentiates before substituting the selected value. The output vector retains the frame qualification when the center cancels. |
+| `crates/hypercurve/src/curve_support.rs` | Entire file including nine test fixtures. Reviewed five support variants, exact range and endpoint transport, affine versus finite domains, circle and rational bounds, guarded injectivity, and the scalar-only point and derivative queries used by arrangements. |
+| `crates/hypercurve/src/curve_vector.rs` | Entire file. Audited the distinction between derivative direction and magnitude, the selected parallel's zero-right-hand-side comparison, and the point field used for joint rational queries. |
+| `crates/hypercurve/src/curve_evaluation.rs` and `crates/hypercurve/src/curve.rs` | Partial review of retained-chord differentiation, the point domain it consumes, vector-sign attribution and public derivative dispatch. The foreign-line, scalar-domain and capacity regressions preserve valid endpoint and selected scalar queries. |
+
+P6, P15, P18–P20 and P30 apply to the corrected public failures. On the base
+revision the circle size guard reported RationalBezier, as did missing
+selected-parallel vector operations and the two arrangement support-family
+queries. The chord evaluator returned success on a parameter from a distinct
+parallel line and panicked on `usize::MAX`. The maintained cases now check
+the geometric family, operation and failure reason where applicable, and
+the exact affine derivative and higher zero derivatives for valid inputs.
+
+An unmatched exact libtest filter on the base binary returned success after
+running zero tests. Four replay cases now use the existing receipt-checked
+stdin helper and exercise angular cuts, derivative endpoints, an annulus, and
+a translated circle pair in a fresh process. In the pair case the first piece
+must retain the upper contact and the second both radical contacts. Rotated
+overlap ranges must identify the same point on both operands at each paired end.
+
+All 91 cases in five affected Hypercurve integration suites passed with all
+features. The owner unit runs passed 27 all-feature and 18 minimal-feature
+cases. The root SVG adapter and all 25 selected B-rep consumer tests passed.
+Seven release capability fixtures passed within their individual limits with
+stable evidence inputs. The four-family parallel fixture completed in 109
+seconds in release and the unoptimized parallel suite took 1,088 seconds.
+These runs qualify the named workloads and configurations.
+
+All-feature private HTML and library/test Clippy passed with warnings denied.
+Nightly private Rustdoc JSON contained prose for all 42 authored items in the
+three fully reviewed implementation modules. The two additional items were
+derived Clone and Debug methods. The expanded harnesses retained prose for
+all 75 selected-fiber functions and all nine support tests. Formatting, ten
+scope checks, 17 capability-matrix checks and the repository budget passed.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected circle-point angular authority increment
+Hypercurve future-work ledger at the retained rational point-image increment
 and the interval progress ledger at the Hyperdynamics axis extraction candidate.
 The remaining
 straight-skeleton implementation review is tracked separately in that

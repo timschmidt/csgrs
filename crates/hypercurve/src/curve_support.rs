@@ -15,15 +15,39 @@ use crate::{
 };
 use std::sync::Arc;
 
+/// Equations and retained evidence used to evaluate and restrict an arrangement span.
 #[derive(Clone, Debug)]
 pub(crate) enum CurveSupport2 {
-    Bezier(BezierSubcurve2),
-    Parallel(BezierParallel2),
-    Line(crate::BezierAlgebraicChord2),
-    Circle(crate::BezierAlgebraicCuspSemicircleFragment2),
-    Polynomial(Box<crate::PolynomialCurveBranch2>),
+    /// Polynomial or rational span with its original parameterization.
+    Bezier(
+        /// Control data and any retained conic provenance.
+        BezierSubcurve2,
+    ),
+    /// Signed normal parallel of an original Bézier source.
+    Parallel(
+        /// Source curve, offset distance and selected normal convention.
+        BezierParallel2,
+    ),
+    /// Directed line with its exact finite endpoints and incidence evidence.
+    Line(
+        /// Point-ordered chord that owns the range parameters.
+        crate::BezierAlgebraicChord2,
+    ),
+    /// Selected circular support with its source-normal frame.
+    Circle(
+        /// Fragment retaining angular endpoints, traversal and surviving contact relations.
+        crate::BezierAlgebraicCuspSemicircleFragment2,
+    ),
+    /// A selected real branch of a polynomial equation with its image map.
+    Polynomial(
+        /// Branch carrying the selected domain and endpoint fibers.
+        Box<crate::PolynomialCurveBranch2>,
+    ),
 }
 
+/// Bounds a finite subrange using the native unit hull when possible. For an
+/// exterior interval or a local pole-free subrange, bounds its restricted chart.
+/// An unavailable enclosure leaves the broad-phase decision uncertain.
 fn subcurve_certified_outer_bounds(
     curve: &BezierSubcurve2,
     range: &CurveParameterRange2,
@@ -57,6 +81,8 @@ fn subcurve_certified_outer_bounds(
     discover().unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported))
 }
 
+/// Uses polynomial hulls or certified rational bounds on the native interval.
+/// A retained circular conic can use its full disk box if its control hull fails.
 fn native_subcurve_outer_bounds(curve: &BezierSubcurve2) -> Classification<Aabb2> {
     let bounds = match curve {
         BezierSubcurve2::Quadratic(curve) => curve.control_hull_box(),
@@ -85,6 +111,8 @@ fn native_subcurve_outer_bounds(curve: &BezierSubcurve2) -> Classification<Aabb2
     ))
 }
 
+/// Returns both the implicit quadratic coefficients and the shared circle definition
+/// when the rational span retains both construction records.
 pub(crate) fn retained_circular_support(
     curve: &BezierSubcurve2,
 ) -> Option<(
@@ -105,6 +133,7 @@ pub(crate) fn retained_circular_support(
     Some((implicit?, circular?))
 }
 
+/// Identifies the native span family for restrictions and exact-operation diagnostics.
 const fn subcurve_family(curve: &BezierSubcurve2) -> CurveFamily2 {
     match curve {
         BezierSubcurve2::Quadratic(_) => CurveFamily2::QuadraticBezier,
@@ -334,15 +363,18 @@ impl CurveSupport2 {
         }
     }
 
+    /// Geometric family attributed to this support in restriction and intersection diagnostics.
     pub(crate) const fn family(&self) -> CurveFamily2 {
         match self {
             Self::Polynomial(_) => CurveFamily2::ImplicitPolynomial,
             Self::Bezier(curve) => subcurve_family(curve),
             Self::Line(_) => CurveFamily2::Line,
-            Self::Parallel(_) | Self::Circle(_) => CurveFamily2::RationalBezier,
+            Self::Parallel(_) => CurveFamily2::AnalyticParallel,
+            Self::Circle(_) => CurveFamily2::CircularArc,
         }
     }
 
+    /// Borrows the native span after pair dispatch has selected a Bézier operand. Other variants panic.
     pub(crate) fn bezier(&self) -> &BezierSubcurve2 {
         match self {
             Self::Bezier(curve) => curve,
@@ -355,6 +387,7 @@ impl CurveSupport2 {
         }
     }
 
+    /// Borrows the procedural support after dispatch has selected a parallel. Other variants panic.
     pub(crate) fn parallel(&self) -> &BezierParallel2 {
         match self {
             Self::Parallel(parallel) => parallel,
@@ -367,6 +400,7 @@ impl CurveSupport2 {
         }
     }
 
+    /// Borrows the retained fragment after dispatch has selected a circle. Other variants panic.
     pub(crate) fn circle(&self) -> &crate::BezierAlgebraicCuspSemicircleFragment2 {
         match self {
             Self::Circle(fragment) => fragment,
@@ -376,6 +410,9 @@ impl CurveSupport2 {
         }
     }
 
+    /// Evaluates a scalar support coordinate when both point coordinates can be represented.
+    /// The caller owns finite-span clipping. An unavailable coordinate view or
+    /// undecided predicate propagates as uncertainty.
     pub(crate) fn point_at(
         &self,
         parameter: &crate::Real,
@@ -419,6 +456,9 @@ impl CurveSupport2 {
         }
     }
 
+    /// Evaluates the scalar-chart first derivative as two represented coordinates.
+    /// Point-ordered lines require represented endpoints. This support-level query
+    /// returns Unsupported for selected circles even when the public joint vector is available.
     pub(crate) fn derivative_at(
         &self,
         parameter: &crate::Real,
@@ -518,8 +558,10 @@ impl CurveSupport2 {
         }
     }
 
-    /// These native injectivity certificates own the unit chart. A missing
-    /// certificate on the active range must leave self-incidence discovery live.
+    /// Checks whether the caller can skip self-incidence discovery on this range.
+    /// Chords and selected semicircles rely on their admitted local charts.
+    /// A graph branch requires containment and an injective image. Bézier and
+    /// parallel certificates additionally require containment in the native unit chart.
     pub(crate) fn has_certified_injective_image(
         &self,
         range: &CurveParameterRange2,
@@ -568,6 +610,8 @@ impl CurveSupport2 {
         }
     }
 
+    /// Returns a rational span for a Bézier or a recognized rational parallel.
+    /// Other support variants remain with their own intersection owner.
     pub(crate) fn exact_rational_component(
         &self,
         policy: &CurveContext,
@@ -584,6 +628,7 @@ impl CurveSupport2 {
     }
 }
 
+/// Checks support-chart ownership, enclosures, singularities and transport across restrictions.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,6 +639,7 @@ mod tests {
 
     use crate::test_support::{decided, decided_ok};
 
+    /// Checks cubic parallels under affine reparameterization, reversal and homogeneous gauge changes.
     #[test]
     fn finite_parallel_derivatives_preserve_affine_charts_and_gauges() {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -642,6 +688,7 @@ mod tests {
                     ),
                 ];
                 let chart = CurveSupport2::Parallel(chart.parallel_left(distance.clone()).unwrap());
+                assert_eq!(chart.family(), CurveFamily2::AnalyticParallel);
                 for source in &sources {
                     let parallel = BezierParallel2::from_source(source.clone(), distance.clone());
                     for reversed in [false, true] {
@@ -705,6 +752,7 @@ mod tests {
         }
     }
 
+    /// Requires self-incidence discovery on the full parabola parallel and injectivity on three cusp-free ranges.
     #[test]
     fn parallel_injectivity_requires_regularity_on_the_requested_range() {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -757,6 +805,7 @@ mod tests {
         }
     }
 
+    /// Checks vanishing derivatives at both isolated cusps and nonzero derivatives on the opposite sheet.
     #[test]
     fn finite_parallel_cusp_derivatives_retain_the_selected_normal_sheet() {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -826,6 +875,7 @@ mod tests {
         }
     }
 
+    /// Separates true rational poles from stationary source parameters, including the zero-distance case.
     #[test]
     fn parallel_source_tangents_exclude_poles_and_undefined_normals() {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -891,6 +941,7 @@ mod tests {
         }
     }
 
+    /// Checks an interior representative of an exterior interval under each traversal.
     #[test]
     fn retained_parallel_representatives_use_their_finite_support_range() {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -926,6 +977,7 @@ mod tests {
         }
     }
 
+    /// Separates a unit-chart certificate from exterior loops, collapsed spans and retraced circle images.
     #[test]
     fn injectivity_certificates_own_their_domain_and_circle_chart() {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -1006,6 +1058,7 @@ mod tests {
         }
     }
 
+    /// Encloses a parabola across its exterior minimum and the displaced samples on both parallels.
     #[test]
     fn exterior_bounds_include_interior_extrema_and_parallel_displacement() {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -1040,6 +1093,7 @@ mod tests {
         }
     }
 
+    /// Bounds restrictions on either side of a rational pole and rejects a range spanning it.
     #[test]
     fn finite_bounds_exclude_poles_elsewhere_in_the_native_chart() {
         let source = RationalBezier2::try_new(
@@ -1082,6 +1136,7 @@ mod tests {
         }
     }
 
+    /// Checks lazy algebraic endpoints and source-chart evaluation under restriction and traversal reversal.
     #[test]
     fn certified_bezier_ranges_preserve_source_chart_and_traversal() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

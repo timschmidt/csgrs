@@ -5,38 +5,44 @@ use crate::bezier_algebraic_image::map_rational_derivatives_from_power_basis;
 use crate::{CurveFamily2, CurveOperation2, CurveVector2, ExactCurveError, ExactCurveResult};
 use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale, bivariate_subtract};
 
+/// Attributes an invalid frame or angular definition to circle evaluation.
 fn invalid(cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(
         CurveOperation2::Evaluation,
-        CurveFamily2::RationalBezier,
+        CurveFamily2::CircularArc,
         cause,
     )
 }
 
+/// Carries the blocking predicate through the public circular-arc diagnostic.
 fn decided<T>(value: Classification<T>) -> ExactCurveResult<T> {
-    match value {
-        Classification::Decided(value) => Ok(value),
-        Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
-            CurveOperation2::Evaluation,
-            CurveFamily2::RationalBezier,
-            reason,
-        )),
-    }
+    ExactCurveError::decided_for(
+        CurveOperation2::Evaluation,
+        CurveFamily2::CircularArc,
+        value,
+    )
 }
 
+/// Reports a missing represented normal or angular point definition.
 fn unsupported() -> ExactCurveError {
     ExactCurveError::blocked(
         CurveOperation2::Evaluation,
-        CurveFamily2::RationalBezier,
+        CurveFamily2::CircularArc,
         UncertaintyReason::Unsupported,
     )
 }
 
+/// Embeds coefficients in the first variable of a joint-field polynomial.
 fn lift(coefficients: Vec<Real>) -> BivariatePolynomial {
     BivariatePolynomial::new(coefficients.into_iter().map(|value| vec![value]).collect())
 }
 
 impl BezierAlgebraicCuspSemicircleFragment2 {
+    /// Evaluates orders one through `max_order` in the original rational half-circle chart.
+    /// The caller checks the fragment range. The frame must supply a represented unit
+    /// normal and the cut must be a scalar chart value or admit a guarded joint-field
+    /// inverse. Differentiation holds the center fixed. Its inherited qualification
+    /// remains attached to every vector, including after center cancellation.
     pub(crate) fn derivatives_at_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -136,6 +142,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
 }
 
 impl BezierAlgebraicCuspSemicircle2 {
+    /// Recovers a mapped cut's scalar chart coordinate in its original point field.
+    /// For signed radial projections n and b, use b/(r+n+b), switching to
+    /// (r−n)/(r−n+b) at the opposite diameter endpoint. Both original radial
+    /// denominator guards and the selected inverse denominator must be proved.
     fn angular_point_form(
         &self,
         parameter: &BezierAlgebraicCuspSemicircleParameter2,

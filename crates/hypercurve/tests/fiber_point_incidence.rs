@@ -2,6 +2,10 @@
 
 #![cfg(feature = "svg")]
 
+/// Runs native replay assertions in a fresh receiver and checks its completion receipt.
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use std::cmp::Ordering;
 
 use hypercurve::{
@@ -484,6 +488,7 @@ fn correlated_circle_queries_retry_after_counted_exhaustion_without_policy_upgra
     }
 }
 
+/// Proves the squared radius of the image at u = β, recovers its cut and archives the reversed split.
 #[test]
 fn nonconstant_angular_point_reenters_selected_circle() {
     let center = center();
@@ -567,6 +572,8 @@ fn nonconstant_angular_point_reenters_selected_circle() {
     );
 }
 
+/// Maps the selected center to the oblique circle chart at u = scale·β + shift,
+/// preserving the shared denominator and both coordinates in the same field.
 fn algebraic_angular_point(radius: i32, clockwise: bool, scale: Real, shift: Real) -> CurvePoint2 {
     use hypersolve::bivariate_arithmetic::{
         bivariate_add, bivariate_multiply, bivariate_scale, bivariate_subtract,
@@ -597,7 +604,8 @@ fn algebraic_angular_point(radius: i32, clockwise: bool, scale: Real, shift: Rea
         .unwrap()
 }
 
-fn angular_location(
+/// Requires exactly one finite location and returns its parameter for evaluation or subdivision.
+fn unique_parameter_at(
     curve: &hypercurve::Curve2,
     point: &CurvePoint2,
 ) -> hypercurve::CurveParameter2 {
@@ -608,7 +616,8 @@ fn angular_location(
     locations[0].parameter().unwrap()
 }
 
-fn angular_svg(path: hypercurve::CurvePath2) -> String {
+/// Encodes one retained path as native SVG alongside an empty filled region.
+fn encode_path(path: hypercurve::CurvePath2) -> String {
     export_svg_document(&SvgGeometry2::new(
         CurveRegion2::empty(),
         vec![],
@@ -617,6 +626,7 @@ fn angular_svg(path: hypercurve::CurvePath2) -> String {
     .unwrap()
 }
 
+/// Orders cuts at β and β ± 2⁻⁸⁰, restricts to the outer cuts and replays the reversed split.
 #[test]
 fn selected_circle_points_order_independent_definitions_and_nearby_cuts() {
     let path = circle_path();
@@ -626,7 +636,7 @@ fn selected_circle_points_order_independent_definitions_and_nearby_cuts() {
         .map(|shift| algebraic_angular_point(1, true, Real::one(), shift));
     let parameters = points
         .each_ref()
-        .map(|point| angular_location(curve, point));
+        .map(|point| unique_parameter_at(curve, point));
     for index in 0..2 {
         assert_eq!(
             parameters[index].compare(&parameters[index + 1]).unwrap(),
@@ -642,7 +652,7 @@ fn selected_circle_points_order_independent_definitions_and_nearby_cuts() {
     assert!(independent.coordinates().is_none());
     assert_eq!(
         parameters[1]
-            .compare(&angular_location(curve, &independent))
+            .compare(&unique_parameter_at(curve, &independent))
             .unwrap(),
         Ordering::Equal
     );
@@ -652,12 +662,12 @@ fn selected_circle_points_order_independent_definitions_and_nearby_cuts() {
     let restricted = curve.restrict_source(range).unwrap();
     assert!(restricted.start().coincides_with(&points[0]).unwrap());
     assert!(restricted.end().coincides_with(&points[2]).unwrap());
-    let middle = angular_location(&restricted, &points[1]);
+    let middle = unique_parameter_at(&restricted, &points[1]);
     let (left, right) = restricted.split_at(middle).unwrap();
     let reversed =
         hypercurve::CurvePath2::try_new(vec![right.reversed().unwrap(), left.reversed().unwrap()])
             .unwrap();
-    let svg = angular_svg(reversed);
+    let svg = encode_path(reversed);
     let replay = import_svg_document(&svg).unwrap();
     assert!(
         replay.paths()[0]
@@ -666,9 +676,10 @@ fn selected_circle_points_order_independent_definitions_and_nearby_cuts() {
             .unwrap()
     );
     assert!(replay.paths()[0].end().coincides_with(&points[0]).unwrap());
-    assert_eq!(angular_svg(replay.paths()[0].clone()), svg);
+    assert_eq!(encode_path(replay.paths()[0].clone()), svg);
 }
 
+/// Checks both signed radii and turns through algebraic scaling and reflection, including excluded points.
 #[test]
 fn selected_circle_points_keep_signed_halves_and_similarity_transport() {
     for radius in [-1, 1] {
@@ -677,7 +688,7 @@ fn selected_circle_points_keep_signed_halves_and_similarity_transport() {
             let point = algebraic_angular_point(radius, clockwise, q(1, 2), q(1, 4));
             let opposite = algebraic_angular_point(-radius, clockwise, q(1, 2), q(1, 4));
             let curve = &path.curves()[0];
-            let parameter = angular_location(curve, &point);
+            let parameter = unique_parameter_at(curve, &point);
             assert!(
                 curve
                     .point_at(&parameter)
@@ -728,10 +739,10 @@ fn selected_circle_points_keep_signed_halves_and_similarity_transport() {
                 }
                 .into_point()
                 .unwrap();
-                let svg = angular_svg(transformed);
+                let svg = encode_path(transformed);
                 let replay = import_svg_document(&svg).unwrap();
                 for piece in replay.paths()[0].curves() {
-                    let parameter = angular_location(piece, &expected);
+                    let parameter = unique_parameter_at(piece, &expected);
                     assert!(
                         piece
                             .point_at(&parameter)
@@ -740,15 +751,15 @@ fn selected_circle_points_keep_signed_halves_and_similarity_transport() {
                             .unwrap()
                     );
                 }
-                assert_eq!(angular_svg(replay.paths()[0].clone()), svg);
+                assert_eq!(encode_path(replay.paths()[0].clone()), svg);
             }
         }
     }
 }
 
+/// Replays the two reversed pieces, locates the cut at β/2 and archives its two neighbors in a fresh receiver.
 #[test]
 fn selected_circle_points_replay_in_a_fresh_process_before_another_split() {
-    const INPUT: &str = "HYPERCURVE_SELECTED_CIRCLE_POINTS_REPLAY_INPUT";
     let verify = |text: &str| {
         let replay = import_svg_document(text).unwrap();
         let point = algebraic_angular_point(1, true, Real::one(), Real::zero());
@@ -766,56 +777,39 @@ fn selected_circle_points_replay_in_a_fresh_process_before_another_split() {
         );
         let next = algebraic_angular_point(1, true, q(1, 2), Real::zero());
         let curve = &replay.paths()[0].curves()[1];
-        let parameter = angular_location(curve, &next);
+        let parameter = unique_parameter_at(curve, &next);
         let (first, second) = curve.split_at(parameter).unwrap();
         assert!(first.end().coincides_with(&next).unwrap());
         assert!(second.start().coincides_with(&next).unwrap());
-        let next_svg = angular_svg(hypercurve::CurvePath2::try_new(vec![first, second]).unwrap());
+        let next_svg = encode_path(hypercurve::CurvePath2::try_new(vec![first, second]).unwrap());
         assert_eq!(
             export_svg_document(&import_svg_document(&next_svg).unwrap()).unwrap(),
             next_svg
         );
         assert_eq!(export_svg_document(&replay).unwrap(), text);
     };
-    if let Some(path) = std::env::var_os(INPUT) {
-        verify(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
-    let path = circle_path();
-    let curve = &path.curves()[0];
-    let point = algebraic_angular_point(1, true, Real::one(), Real::zero());
-    let (first, second) = curve.split_at(angular_location(curve, &point)).unwrap();
-    let text = angular_svg(
-        hypercurve::CurvePath2::try_new(vec![
-            second.reversed().unwrap(),
-            first.reversed().unwrap(),
-        ])
-        .unwrap(),
-    );
-    verify(&text);
-    let file = std::env::temp_dir().join(format!(
-        "hypercurve-selected-circle-points-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&file, &text).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "selected_circle_points_replay_in_a_fresh_process_before_another_split",
-            "--nocapture",
-        ])
-        .env(INPUT, &file)
-        .output()
-        .unwrap();
-    std::fs::remove_file(file).unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    svg_replay::in_fresh_process(
+        "selected_circle_points_replay_in_a_fresh_process_before_another_split",
+        || {
+            let path = circle_path();
+            let curve = &path.curves()[0];
+            let point = algebraic_angular_point(1, true, Real::one(), Real::zero());
+            let (first, second) = curve.split_at(unique_parameter_at(curve, &point)).unwrap();
+            let text = encode_path(
+                hypercurve::CurvePath2::try_new(vec![
+                    second.reversed().unwrap(),
+                    first.reversed().unwrap(),
+                ])
+                .unwrap(),
+            );
+            verify(&text);
+            text
+        },
+        verify,
     );
 }
 
+/// Retries a zero-budget angular inversion with 4,096 refinements and checks certification across policies.
 #[test]
 fn selected_circle_point_queries_retry_without_promoting_requested_policy() {
     let path = circle_path();
@@ -846,9 +840,9 @@ fn selected_circle_point_queries_retry_without_promoting_requested_policy() {
         hypercurve::PredicatePolicy::STRICT,
     ] {
         let outcome = hypercurve::evaluate_under(policy, || {
-            let parameter = angular_location(&path.curves()[0], &point);
+            let parameter = unique_parameter_at(&path.curves()[0], &point);
             let (first, second) = path.curves()[0].split_at(parameter).unwrap();
-            let text = angular_svg(hypercurve::CurvePath2::try_new(vec![first, second]).unwrap());
+            let text = encode_path(hypercurve::CurvePath2::try_new(vec![first, second]).unwrap());
             assert_eq!(
                 export_svg_document(&import_svg_document(&text).unwrap()).unwrap(),
                 text
@@ -858,13 +852,14 @@ fn selected_circle_point_queries_retry_without_promoting_requested_policy() {
     }
 }
 
+/// Compares the first derivative at β with independently differentiated joint Cartesian coordinates.
 #[test]
 fn selected_circle_point_derivative_keeps_joint_field_and_exact_magnitude() {
     use hypersolve::bivariate_arithmetic::bivariate_multiply;
     let path = circle_path();
     let curve = &path.curves()[0];
     let point = algebraic_angular_point(1, true, Real::one(), Real::zero());
-    let parameter = angular_location(curve, &point);
+    let parameter = unique_parameter_at(curve, &point);
     let denominator = polynomial(&[&[1], &[-2], &[2]]);
     // Differentiate the rational circle chart while holding its center fixed.
     // n'=-4u(1-u)/D^2, b'=2(1-2u)/D^2, N=(-4/5,3/5), T=(3/5,4/5).
@@ -887,10 +882,10 @@ fn selected_circle_point_derivative_keeps_joint_field_and_exact_magnitude() {
     );
 }
 
-// Independent closed form: z=(1-u+iu)/(1-u-iu), so for k>=1,
-// z^(k)=2i*k!*(1+i)^(k-1)/(1-(1+i)u)^(k+1).
-// Rationalizing this expression supplies all orders without the evaluator's
-// Leibniz recurrence or differentiation of a reduced selected-field value.
+/// Evaluates the kth derivative of the unit chart from its complex quotient,
+/// keeping the center fixed and applying the signed oblique frame. For k ≥ 1,
+/// `z^(k) = 2i k! (1+i)^(k−1) / (1−(1+i)u)^(k+1)`.
+/// Rationalization gives a point map independent of the production recurrence.
 fn circle_derivative_expectation(
     order: usize,
     radius: i32,
@@ -940,12 +935,13 @@ fn circle_derivative_expectation(
     )
 }
 
+/// Checks three orders at selected cuts against a complex quotient and replays each vector definition.
 #[test]
 fn selected_circle_derivatives_match_independent_complex_formula() {
     for (radius, clockwise) in [(1, true), (-2, false)] {
         let path = circle_path_in_frame(radius, clockwise);
         let point = algebraic_angular_point(radius, clockwise, q(1, 2), q(1, 4));
-        let parameter = angular_location(&path.curves()[0], &point);
+        let parameter = unique_parameter_at(&path.curves()[0], &point);
         let derivatives = path.curves()[0].derivatives_at(&parameter, 3).unwrap();
         assert_eq!(derivatives.len(), 3);
         for (index, derivative) in derivatives.iter().enumerate() {
@@ -971,6 +967,7 @@ fn selected_circle_derivatives_match_independent_complex_formula() {
     }
 }
 
+/// Checks eight derivative orders at both endpoints and the midpoint, plus zero order and invalid parameters.
 #[test]
 fn selected_circle_scalar_derivatives_keep_chart_endpoints_and_orders() {
     for radius in [-2, 1] {
@@ -1019,11 +1016,12 @@ fn selected_circle_scalar_derivatives_keep_chart_endpoints_and_orders() {
     }
 }
 
+/// Checks that a cut retains its source-chart derivative through reversal and the linear part of a similarity.
 #[test]
 fn selected_circle_derivatives_survive_restriction_reversal_and_similarity() {
     let path = circle_path();
     let point = algebraic_angular_point(1, true, q(1, 2), q(1, 4));
-    let parameter = angular_location(&path.curves()[0], &point);
+    let parameter = unique_parameter_at(&path.curves()[0], &point);
     let expected = center()
         .rational_image(&circle_derivative_expectation(1, 1, true, q(1, 2), q(1, 4)))
         .unwrap();
@@ -1033,7 +1031,7 @@ fn selected_circle_derivatives_survive_restriction_reversal_and_similarity() {
             .unwrap();
     // Retained ranges use the original source chart, including reversed traversal.
     for piece in split.curves() {
-        let at = angular_location(piece, &point);
+        let at = unique_parameter_at(piece, &point);
         assert!(
             piece
                 .derivative_at(&at)
@@ -1072,10 +1070,10 @@ fn selected_circle_derivatives_survive_restriction_reversal_and_similarity() {
         }
         .into_point()
         .unwrap();
-        let text = angular_svg(split.transform_similarity(&transform).unwrap());
+        let text = encode_path(split.transform_similarity(&transform).unwrap());
         let replay = import_svg_document(&text).unwrap();
         for piece in replay.paths()[0].curves() {
-            let at = angular_location(piece, &target);
+            let at = unique_parameter_at(piece, &target);
             assert!(
                 piece
                     .derivative_at(&at)
@@ -1086,15 +1084,16 @@ fn selected_circle_derivatives_survive_restriction_reversal_and_similarity() {
                     .unwrap()
             );
         }
-        assert_eq!(angular_svg(replay.paths()[0].clone()), text);
+        assert_eq!(encode_path(replay.paths()[0].clone()), text);
     }
 }
 
+/// Separates zero-charge derivative and vector queries from incidence that exhausts the zero budget.
 #[test]
 fn selected_circle_derivatives_retry_and_keep_requested_policy_certainty() {
     let path = circle_path();
     let point = algebraic_angular_point(1, true, Real::one(), Real::zero());
-    let parameter = angular_location(&path.curves()[0], &point);
+    let parameter = unique_parameter_at(&path.curves()[0], &point);
     let query = || path.curves()[0].derivative_at(&parameter);
     // This retained exact derivative needs no charged refinement or promotion.
     // Zero budget must permit it; exhaustion may only report work actually denied.
@@ -1164,19 +1163,27 @@ fn selected_circle_derivatives_retry_and_keep_requested_policy_certainty() {
     }
 }
 
+/// Requires unrepresentable output length to report an evaluation blocker attributed to the circular arc.
 #[test]
 fn selected_circle_derivative_size_guard() {
     let path = circle_path();
+    let curve = &path.curves()[0];
+    assert_eq!(curve.family(), hypercurve::CurveFamily2::CircularArc);
+    let error = curve
+        .derivatives_at(&Real::zero().into(), usize::MAX)
+        .unwrap_err();
+    assert_eq!(error.operation(), hypercurve::CurveOperation2::Evaluation);
+    assert_eq!(error.family(), Some(curve.family()));
     assert!(matches!(
-        path.curves()[0].derivatives_at(&Real::zero().into(), usize::MAX),
-        Err(hypercurve::ExactCurveError::Blocked(blocker))
+        error,
+        hypercurve::ExactCurveError::Blocked(blocker)
             if blocker.reason() == hypercurve::UncertaintyReason::Unsupported
     ));
 }
 
+/// Uses a derivative as a line endpoint, checks it in a fresh receiver and splits the reloaded line.
 #[test]
 fn selected_circle_derivative_points_replay_before_another_exact_split() {
-    const INPUT: &str = "HYPERCURVE_CIRCLE_DIFFERENTIAL_REPLAY_INPUT";
     let verify = |text: &str| {
         let replay = import_svg_document(text).unwrap();
         let expected = center()
@@ -1196,59 +1203,42 @@ fn selected_circle_derivative_points_replay_before_another_exact_split() {
                 .unwrap()
         );
         let midpoint = translate(&expected, q(1, 2), Real::zero());
-        let at = angular_location(line, &midpoint);
+        let at = unique_parameter_at(line, &midpoint);
         let (first, second) = line.split_at(at).unwrap();
         assert!(first.end().coincides_with(&midpoint).unwrap());
         assert!(second.start().coincides_with(&midpoint).unwrap());
-        let next = angular_svg(hypercurve::CurvePath2::try_new(vec![first, second]).unwrap());
+        let next = encode_path(hypercurve::CurvePath2::try_new(vec![first, second]).unwrap());
         assert_eq!(
             export_svg_document(&import_svg_document(&next).unwrap()).unwrap(),
             next
         );
         assert_eq!(export_svg_document(&replay).unwrap(), text);
     };
-    if let Some(path) = std::env::var_os(INPUT) {
-        verify(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
-    let path = circle_path();
-    let point = algebraic_angular_point(1, true, Real::one(), Real::zero());
-    let parameter = angular_location(&path.curves()[0], &point);
-    let vector = path.curves()[0]
-        .derivative_at(&parameter)
-        .unwrap()
-        .coordinate_image()
-        .unwrap();
-    let line = hypercurve::Curve2::try_line(
-        vector.clone(),
-        translate(&vector, Real::one(), Real::zero()),
-    )
-    .unwrap();
-    let text = angular_svg(hypercurve::CurvePath2::try_new(vec![line]).unwrap());
-    verify(&text);
-    let file = std::env::temp_dir().join(format!(
-        "hypercurve-circle-differential-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&file, &text).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "selected_circle_derivative_points_replay_before_another_exact_split",
-            "--nocapture",
-        ])
-        .env(INPUT, &file)
-        .output()
-        .unwrap();
-    std::fs::remove_file(file).unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    svg_replay::in_fresh_process(
+        "selected_circle_derivative_points_replay_before_another_exact_split",
+        || {
+            let path = circle_path();
+            let point = algebraic_angular_point(1, true, Real::one(), Real::zero());
+            let parameter = unique_parameter_at(&path.curves()[0], &point);
+            let vector = path.curves()[0]
+                .derivative_at(&parameter)
+                .unwrap()
+                .coordinate_image()
+                .unwrap();
+            let line = hypercurve::Curve2::try_line(
+                vector.clone(),
+                translate(&vector, Real::one(), Real::zero()),
+            )
+            .unwrap();
+            let text = encode_path(hypercurve::CurvePath2::try_new(vec![line]).unwrap());
+            verify(&text);
+            text
+        },
+        verify,
     );
 }
 
+/// Builds a line whose selected endpoint lies beyond a pole inside the initial base isolator.
 fn rational_point_line_across_coarse_pole() -> hypercurve::CurvePath2 {
     // The selected beta lies above 4/5, but its authored isolator [3/4,1]
     // contains that pole. Refining the retained selection is sufficient;
@@ -1264,6 +1254,7 @@ fn rational_point_line_across_coarse_pole() -> hypercurve::CurvePath2 {
         .unwrap()
 }
 
+/// Confirms the refined enclosure contains both actual endpoints on both axes and survives path replay.
 #[test]
 fn retained_rational_point_bounds_refine_original_pole_guards() {
     let path = rational_point_line_across_coarse_pole();
@@ -1279,13 +1270,14 @@ fn retained_rational_point_bounds_refine_original_pole_guards() {
             assert_ne!(value.compare_to_real(hi).unwrap(), Ordering::Greater);
         }
     }
-    let text = angular_svg(path);
+    let text = encode_path(path);
     assert_eq!(
         export_svg_document(&import_svg_document(&text).unwrap()).unwrap(),
         text
     );
 }
 
+/// Requires a cold zero-budget failure, a successful bounded retry and a subsequent zero-charge cached box.
 #[test]
 fn retained_point_bounds_retry_after_actual_exhaustion_without_cached_failure() {
     for _ in 0..2 {
@@ -1320,6 +1312,7 @@ fn retained_point_bounds_retry_after_actual_exhaustion_without_cached_failure() 
     }
 }
 
+/// Builds the same oblique image twice by composing two inverse translations on one copy.
 fn independently_rebuilt_equal_point_pair() -> (CurvePoint2, CurvePoint2) {
     let first = center()
         .rational_image(&RationalMap2::new(
@@ -1335,6 +1328,7 @@ fn independently_rebuilt_equal_point_pair() -> (CurvePoint2, CurvePoint2) {
     (first, second)
 }
 
+/// Checks both coordinate projections of equal joint images with zero charged refinements or promotions.
 #[test]
 fn shared_field_linear_identity_zero_work_control() {
     let (first, second) = independently_rebuilt_equal_point_pair();
@@ -1350,6 +1344,7 @@ fn shared_field_linear_identity_zero_work_control() {
     }
 }
 
+/// Checks exact coordinate order for equal images and opposite 2⁻⁸⁰ shifts under zero charged work.
 #[test]
 fn shared_field_coordinate_order_avoids_independent_projection() {
     let (first, second) = independently_rebuilt_equal_point_pair();
@@ -1379,6 +1374,7 @@ fn shared_field_coordinate_order_avoids_independent_projection() {
     }
 }
 
+/// Shares β across distinct fifth roots and checks their unequal ordinates before and after translation.
 #[test]
 fn coordinate_order_keeps_distinct_selected_fiber_fallback() {
     let first = center();
@@ -1420,13 +1416,14 @@ fn coordinate_order_keeps_distinct_selected_fiber_fallback() {
     }
 }
 
+/// Closes a split half with its complement and checks exact set recovery after round expansion and contraction.
 #[test]
 fn selected_circle_cuts_enter_region_and_repeated_round_offsets() {
     use hypercurve::{BooleanOp, CurvePath2, FillRule, OffsetCornerStyle2, RegionPointLocation};
     let path = circle_path();
     let point = algebraic_angular_point(1, true, Real::one(), Real::zero());
     let curve = &path.curves()[0];
-    let (first, second) = curve.split_at(angular_location(curve, &point)).unwrap();
+    let (first, second) = curve.split_at(unique_parameter_at(curve, &point)).unwrap();
     let complement = circle_path_in_frame(1, false);
     let full = CurvePath2::try_new(vec![
         first,
@@ -1434,9 +1431,8 @@ fn selected_circle_cuts_enter_region_and_repeated_round_offsets() {
         complement.curves()[0].reversed().unwrap(),
     ])
     .unwrap();
-    let text = angular_svg(full);
+    let text = encode_path(full);
     let replay = import_svg_document(&text).unwrap();
-    eprintln!("exact split, complement, and replay completed");
     let region = CurveRegion2::try_from_boundary_paths(replay.paths(), FillRule::NonZero).unwrap();
     assert_eq!(region.loop_role_counts().unwrap(), (1, 0));
     assert_eq!(
@@ -1447,7 +1443,6 @@ fn selected_circle_cuts_enter_region_and_repeated_round_offsets() {
         region.classify_point(&point).unwrap(),
         RegionPointLocation::Boundary
     );
-    eprintln!("region admission and independent interior/boundary completed");
     let union = region
         .boolean_region(&CurveRegion2::empty(), BooleanOp::Union)
         .unwrap();
@@ -1471,6 +1466,7 @@ fn selected_circle_cuts_enter_region_and_repeated_round_offsets() {
     );
 }
 
+/// Joins two complementary chart halves at their diameter endpoints with consistent traversal.
 fn selected_full_circle(radius: i32, clockwise: bool) -> hypercurve::CurvePath2 {
     let first = circle_path_in_frame(radius, clockwise);
     let second = circle_path_in_frame(radius, !clockwise);
@@ -1481,6 +1477,7 @@ fn selected_full_circle(radius: i32, clockwise: bool) -> hypercurve::CurvePath2 
     .unwrap()
 }
 
+/// Checks reversal and the fill-rule consequences of doubled and oppositely oriented circle boundaries.
 #[test]
 fn selected_circle_regions_preserve_winding_multiplicity_and_reversal() {
     use hypercurve::{BooleanOp, FillRule, RegionPointLocation};
@@ -1519,6 +1516,7 @@ fn selected_circle_regions_preserve_winding_multiplicity_and_reversal() {
     }
 }
 
+/// Checks the two concentric boundaries and the material between radii one and two.
 #[test]
 fn selected_circle_regions_preserve_nested_hole_ownership() {
     use hypercurve::{FillRule, RegionPointLocation};
@@ -1543,6 +1541,7 @@ fn selected_circle_regions_preserve_nested_hole_ownership() {
     }
 }
 
+/// Checks the two unit disks and the gap between their centers separated by five.
 #[test]
 fn selected_circle_regions_preserve_disconnected_components() {
     use hypercurve::{FillRule, RegionPointLocation, Similarity2};
@@ -1576,6 +1575,7 @@ fn selected_circle_regions_preserve_disconnected_components() {
     }
 }
 
+/// Closes an oblique semicircle with its diameter and checks both material sides and boundary features.
 #[test]
 fn selected_circle_regions_consume_mixed_line_and_circle_boundaries() {
     use hypercurve::{Curve2, CurvePath2, FillRule, RegionPointLocation};
@@ -1599,6 +1599,7 @@ fn selected_circle_regions_consume_mixed_line_and_circle_boundaries() {
     }
 }
 
+/// Requires the finite diameter to meet the selected half in two isolated contacts.
 #[test]
 fn selected_circle_diameter_retains_both_endpoint_contacts() {
     let curve = circle_path().curves()[0].clone();
@@ -1609,6 +1610,7 @@ fn selected_circle_diameter_retains_both_endpoint_contacts() {
     assert!(result.overlaps().is_empty());
 }
 
+/// Checks exact secant contacts, clipping and oriented tangent signs under independent operand reversals.
 #[test]
 fn selected_circle_endpoint_secants_preserve_half_domains_and_cross_signs() {
     use hypercurve::{Curve2, RealSign};
@@ -1683,6 +1685,7 @@ fn selected_circle_endpoint_secants_preserve_half_domains_and_cross_signs() {
     }
 }
 
+/// Checks certified interior and boundary queries across strict and approximate requests.
 #[test]
 fn selected_circle_region_queries_preserve_policy_certainty() {
     use hypercurve::{CurveCertainty, FillRule, PredicatePolicy, RegionPointLocation};
@@ -1713,90 +1716,74 @@ fn selected_circle_region_queries_preserve_policy_certainty() {
     }
 }
 
+/// Checks the reloaded annulus in a fresh receiver through two offsets and regularized difference.
 #[test]
 fn selected_circle_region_replays_in_a_fresh_process_then_offsets() {
     use hypercurve::{BooleanOp, FillRule, OffsetCornerStyle2, RegionPointLocation};
-    const KEY: &str = "HYPERCURVE_SELECTED_REGION_FRESH_REPLAY";
-    if let Some(path) = std::env::var_os(KEY) {
-        let text = std::fs::read_to_string(path).unwrap();
-        let doc = import_svg_document(&text).unwrap();
-        let region = doc.region();
-        assert_eq!(region.loop_role_counts().unwrap(), (1, 1));
-        assert_eq!(
-            region.classify_point(&center()).unwrap(),
-            RegionPointLocation::Outside
-        );
-        assert_eq!(
-            region
-                .classify_point(&translate(&center(), q(3, 2), Real::zero()))
-                .unwrap(),
-            RegionPointLocation::Inside
-        );
-        assert_eq!(export_svg_document(&doc).unwrap(), text);
-        let grown = region.offset(q(1, 4), &OffsetCornerStyle2::Round).unwrap();
-        for x in [q(3, 4), q(9, 4)] {
-            assert_eq!(
-                grown
-                    .classify_point(&translate(&center(), x, Real::zero()))
-                    .unwrap(),
-                RegionPointLocation::Boundary
+    svg_replay::in_fresh_process(
+        "selected_circle_region_replays_in_a_fresh_process_then_offsets",
+        || {
+            let region = CurveRegion2::try_from_boundary_paths(
+                &[
+                    selected_full_circle(2, true),
+                    selected_full_circle(1, false),
+                ],
+                FillRule::NonZero,
+            )
+            .unwrap();
+            let rebuilt = CurveRegion2::try_from_boundary_paths(
+                &region.boundary_paths().unwrap(),
+                FillRule::NonZero,
+            )
+            .unwrap();
+            assert!(
+                rebuilt
+                    .boolean_region(&region, BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
             );
-        }
-        let restored = grown.offset(q(-1, 4), &OffsetCornerStyle2::Round).unwrap();
-        assert!(
-            restored
-                .boolean_region(region, BooleanOp::Xor)
-                .unwrap()
-                .is_empty()
-        );
-        let empty = restored
-            .boolean_region(region, BooleanOp::Difference)
-            .unwrap();
-        assert!(empty.is_empty());
-        return;
-    }
-    let region = CurveRegion2::try_from_boundary_paths(
-        &[
-            selected_full_circle(2, true),
-            selected_full_circle(1, false),
-        ],
-        FillRule::NonZero,
-    )
-    .unwrap();
-    let rebuilt =
-        CurveRegion2::try_from_boundary_paths(&region.boundary_paths().unwrap(), FillRule::NonZero)
-            .unwrap();
-    assert!(
-        rebuilt
-            .boolean_region(&region, BooleanOp::Xor)
-            .unwrap()
-            .is_empty()
-    );
-    let text = export_svg_document(&SvgGeometry2::new(rebuilt, Vec::new(), Vec::new())).unwrap();
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-selected-region-replay-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&path, &text).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "selected_circle_region_replays_in_a_fresh_process_then_offsets",
-            "--exact",
-            "--nocapture",
-        ])
-        .env(KEY, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(&path).unwrap();
-    assert!(
-        output.status.success(),
-        "child {:?}: {}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+            export_svg_document(&SvgGeometry2::new(rebuilt, Vec::new(), Vec::new())).unwrap()
+        },
+        |text| {
+            let doc = import_svg_document(text).unwrap();
+            let region = doc.region();
+            assert_eq!(region.loop_role_counts().unwrap(), (1, 1));
+            assert_eq!(
+                region.classify_point(&center()).unwrap(),
+                RegionPointLocation::Outside
+            );
+            assert_eq!(
+                region
+                    .classify_point(&translate(&center(), q(3, 2), Real::zero()))
+                    .unwrap(),
+                RegionPointLocation::Inside
+            );
+            assert_eq!(export_svg_document(&doc).unwrap(), text);
+            let grown = region.offset(q(1, 4), &OffsetCornerStyle2::Round).unwrap();
+            for x in [q(3, 4), q(9, 4)] {
+                assert_eq!(
+                    grown
+                        .classify_point(&translate(&center(), x, Real::zero()))
+                        .unwrap(),
+                    RegionPointLocation::Boundary
+                );
+            }
+            let restored = grown.offset(q(-1, 4), &OffsetCornerStyle2::Round).unwrap();
+            assert!(
+                restored
+                    .boolean_region(region, BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
+            );
+            let empty = restored
+                .boolean_region(region, BooleanOp::Difference)
+                .unwrap();
+            assert!(empty.is_empty());
+        },
     );
 }
 
+/// Exercises zero-depth rejection on both sides of the wire, then checks exact set and byte equality.
 #[test]
 fn selected_region_replay_depth_limit_rejects_then_retries_exactly() {
     use hypercurve::{
@@ -1836,6 +1823,7 @@ fn selected_region_replay_depth_limit_rejects_then_retries_exactly() {
     assert_eq!(export_svg_document(&replay).unwrap(), text);
 }
 
+/// Checks concentric Boolean identities and consumes an erased disk in another offset and union.
 #[test]
 fn selected_circle_regions_boolean_annulus_and_empty_offsets() {
     use hypercurve::{BooleanOp, FillRule, OffsetCornerStyle2, RegionPointLocation};
@@ -1903,20 +1891,21 @@ fn selected_circle_regions_boolean_annulus_and_empty_offsets() {
     );
 }
 
-fn assert_circle_chord_contact_parameters(
-    circle: &hypercurve::Curve2,
-    chord: &hypercurve::Curve2,
+/// Evaluates both operand parameters and reconstructs the point definition, comparing all three exact images.
+fn assert_replayable_contact_on_both_curves(
+    first: &hypercurve::Curve2,
+    second: &hypercurve::Curve2,
     contact: &hypercurve::CurveIntersectionContact2,
 ) {
     assert!(
-        circle
+        first
             .point_at(&contact.first().parameter().unwrap())
             .unwrap()
             .coincides_with(contact.point())
             .unwrap()
     );
     assert!(
-        chord
+        second
             .point_at(&contact.second().parameter().unwrap())
             .unwrap()
             .coincides_with(contact.point())
@@ -1934,6 +1923,7 @@ fn assert_circle_chord_contact_parameters(
     );
 }
 
+/// Checks both diameter contacts and their transverse signs for all radius, half and chord directions.
 #[test]
 fn selected_circle_one_incident_radial_chords_keep_signed_radius_and_traversal() {
     use hypercurve::{Curve2, RealSign};
@@ -1966,13 +1956,14 @@ fn selected_circle_one_incident_radial_chords_keep_signed_radius_and_traversal()
                             RealSign::Negative
                         })
                     );
-                    assert_circle_chord_contact_parameters(&circle, &chord, contact);
+                    assert_replayable_contact_on_both_curves(&circle, &chord, contact);
                 }
             }
         }
     }
 }
 
+/// Distinguishes a clipped second root from a double tangent root at the same endpoint.
 #[test]
 fn selected_circle_one_incident_chords_clip_the_second_root_and_keep_tangency() {
     use hypercurve::{Curve2, RealSign};
@@ -2002,11 +1993,12 @@ fn selected_circle_one_incident_chords_clip_the_second_root_and_keep_tangency() 
                 contact.tangent_cross_sign() == Some(RealSign::Zero),
                 tangent
             );
-            assert_circle_chord_contact_parameters(&circle, &chord, contact);
+            assert_replayable_contact_on_both_curves(&circle, &chord, contact);
         }
     }
 }
 
+/// Checks both points and cross signs of an oblique secant through independent reversals.
 #[test]
 fn selected_circle_one_incident_oblique_chord_retains_both_exact_contacts() {
     use hypercurve::{Curve2, RealSign};
@@ -2044,12 +2036,13 @@ fn selected_circle_one_incident_oblique_chord_retains_both_exact_contacts() {
                         RealSign::Negative
                     })
                 );
-                assert_circle_chord_contact_parameters(&circle, &chord, contact);
+                assert_replayable_contact_on_both_curves(&circle, &chord, contact);
             }
         }
     }
 }
 
+/// Retains the appropriate antipode on each half, then splits at that contact and replays it.
 #[test]
 fn selected_circle_one_incident_fiber_chord_keeps_correlated_second_contact() {
     use hypercurve::{Curve2, RealSign};
@@ -2070,10 +2063,10 @@ fn selected_circle_one_incident_fiber_chord_keeps_correlated_second_contact() {
         assert!(contact.point().coincides_with(expected).unwrap());
         assert!(contact.is_certified_transverse());
         assert_eq!(contact.tangent_cross_sign(), Some(RealSign::Negative));
-        assert_circle_chord_contact_parameters(&circle, &line, contact);
+        assert_replayable_contact_on_both_curves(&circle, &line, contact);
         let parameter = contact.first().parameter().unwrap();
         let (first, second) = circle.split_at(parameter).unwrap();
-        let saved = angular_svg(hypercurve::CurvePath2::try_new(vec![first, second]).unwrap());
+        let saved = encode_path(hypercurve::CurvePath2::try_new(vec![first, second]).unwrap());
         let replay = import_svg_document(&saved).unwrap();
         assert!(
             replay.paths()[0].curves()[0]
@@ -2085,6 +2078,7 @@ fn selected_circle_one_incident_fiber_chord_keeps_correlated_second_contact() {
     }
 }
 
+/// Checks endpoint correspondence and orientation of an exact overlap in both operand orders after translation.
 #[test]
 fn selected_field_chords_retain_partial_overlap_through_similarity_and_reversal() {
     use hypercurve::{Curve2, CurveOverlapOrientation2, Similarity2};
@@ -2157,6 +2151,7 @@ fn selected_field_chords_retain_partial_overlap_through_similarity_and_reversal(
     }
 }
 
+/// Separates a 2⁻⁸⁰ parallel gap and a collinear gap from a transverse crossing at the selected center.
 #[test]
 fn selected_field_chord_sides_distinguish_near_parallel_and_transverse_supports() {
     use hypercurve::{Curve2, RealSign};
@@ -2189,9 +2184,10 @@ fn selected_field_chord_sides_distinguish_near_parallel_and_transverse_supports(
     assert!(!nearby.coincides_with(contact.point()).unwrap());
     assert!(contact.is_certified_transverse());
     assert_eq!(contact.tangent_cross_sign(), Some(RealSign::Positive));
-    assert_circle_chord_contact_parameters(&first, &transverse, contact);
+    assert_replayable_contact_on_both_curves(&first, &transverse, contact);
 }
 
+/// Reaches the zero limit before certifying the antipodal contact on bounded retries under both policies.
 #[test]
 fn selected_circle_one_incident_contacts_retry_and_preserve_policy_receipts() {
     use hypercurve::{Curve2, CurveCertainty, PredicatePolicy};
@@ -2236,18 +2232,20 @@ fn selected_circle_one_incident_contacts_retry_and_preserve_policy_receipts() {
             assert_eq!(result.contacts().len(), 1);
             let contact = &result.contacts()[0];
             assert!(contact.point().coincides_with(&opposite).unwrap());
-            assert_circle_chord_contact_parameters(&circle, &line, contact);
+            assert_replayable_contact_on_both_curves(&circle, &line, contact);
         });
         assert_eq!(outcome.certainty(), CurveCertainty::Certified);
     }
 }
 
+/// Closes the clockwise selected unit semicircle with its end-to-start diameter.
 fn selected_corner_half_disk() -> hypercurve::CurvePath2 {
     let arc = circle_path().curves()[0].clone();
     let diameter = hypercurve::Curve2::try_line(arc.end(), arc.start()).unwrap();
     hypercurve::CurvePath2::try_new(vec![arc, diameter]).unwrap()
 }
 
+/// Checks both edited joins and the removed corner, rebuilds the filled path and exercises offsets after replay.
 fn selected_corner_continuation(
     path: hypercurve::CurvePath2,
     previous: &CurvePoint2,
@@ -2276,7 +2274,7 @@ fn selected_corner_continuation(
     ] {
         assert_eq!(region.classify_point(point).unwrap(), expected);
     }
-    let text = angular_svg(path);
+    let text = encode_path(path);
     let path_replay = import_svg_document(&text).unwrap();
     assert_eq!(export_svg_document(&path_replay).unwrap(), text);
     let rebuilt =
@@ -2311,6 +2309,7 @@ fn selected_corner_continuation(
     );
 }
 
+/// Checks the quarter-unit chord setbacks on the semicircle and its closing diameter.
 #[test]
 fn selected_circle_diameter_chamfer_reconstructs_replays_and_offsets() {
     use hypercurve::CurveCornerMode2;
@@ -2328,6 +2327,7 @@ fn selected_circle_diameter_chamfer_reconstructs_replays_and_offsets() {
     selected_corner_continuation(solutions.into_solutions().pop().unwrap(), &previous, &next);
 }
 
+/// Selects the quarter-radius fillet by its radical center and both contacts, then consumes the edited boundary.
 #[test]
 fn selected_circle_diameter_constrained_fillet_reconstructs_replays_and_offsets() {
     use hypercurve::{CurveCornerMode2, CurveFillet2, CurveFilletContact2};
@@ -2354,6 +2354,7 @@ fn selected_circle_diameter_constrained_fillet_reconstructs_replays_and_offsets(
     selected_corner_continuation(solutions.into_solutions().pop().unwrap(), &previous, &next);
 }
 
+/// Translates a selected unit semicircle by a signed distance along the (3/5, 4/5) axis.
 fn shifted_selected_circle(distance: Real, clockwise: bool) -> hypercurve::Curve2 {
     let transform = hypercurve::Similarity2::try_from_real_affine(
         Real::one(),
@@ -2369,6 +2370,7 @@ fn shifted_selected_circle(distance: Real, clockwise: bool) -> hypercurve::Curve
         .unwrap()
 }
 
+/// Checks the two radical intersections of unit circles with centers one apart and their signs under reversal.
 #[test]
 fn selected_circle_shared_center_pair_contacts_preserve_exact_points_and_cross_signs() {
     use hypercurve::RealSign;
@@ -2416,12 +2418,13 @@ fn selected_circle_shared_center_pair_contacts_preserve_exact_points_and_cross_s
                         RealSign::Negative
                     })
                 );
-                assert_circle_chord_contact_parameters(&first, &second, contact);
+                assert_replayable_contact_on_both_curves(&first, &second, contact);
             }
         }
     }
 }
 
+/// Distinguishes external tangency from a 2⁻⁸⁰ gap and crossings outside the chosen half.
 #[test]
 fn selected_circle_shared_center_pair_contacts_keep_tangency_halves_and_separation() {
     use hypercurve::RealSign;
@@ -2437,7 +2440,7 @@ fn selected_circle_shared_center_pair_contacts_keep_tangency_halves_and_separati
         assert!(!contact.is_certified_transverse());
         assert_eq!(contact.tangent_cross_sign(), Some(RealSign::Zero));
         assert!(contact.point().coincides_with(&expected).unwrap());
-        assert_circle_chord_contact_parameters(first, second, contact);
+        assert_replayable_contact_on_both_curves(first, second, contact);
     }
     let tiny = (Real::one() / Real::from(1_u128 << 80)).unwrap();
     for second in [
@@ -2451,6 +2454,7 @@ fn selected_circle_shared_center_pair_contacts_keep_tangency_halves_and_separati
     }
 }
 
+/// Checks the two radical secant roots and the loss of one root on a shortened chord.
 #[test]
 fn selected_circle_shared_center_nonincident_chords_keep_roots_and_clipping() {
     use hypercurve::{Curve2, RealSign};
@@ -2491,12 +2495,13 @@ fn selected_circle_shared_center_nonincident_chords_keep_roots_and_clipping() {
                         RealSign::Negative
                     })
                 );
-                assert_circle_chord_contact_parameters(&first, &second, contact);
+                assert_replayable_contact_on_both_curves(&first, &second, contact);
             }
         }
     }
 }
 
+/// Distinguishes a tangent line from a parallel displacement of 2⁻⁸⁰ in the shared field.
 #[test]
 fn selected_circle_shared_center_nonincident_chords_keep_tangency_and_small_gaps() {
     use hypercurve::{Curve2, RealSign};
@@ -2524,11 +2529,12 @@ fn selected_circle_shared_center_nonincident_chords_keep_tangency_and_small_gaps
                     .coincides_with(&translate(&center(), q(3, 5), q(4, 5)))
                     .unwrap()
             );
-            assert_circle_chord_contact_parameters(&first, &second, contact);
+            assert_replayable_contact_on_both_curves(&first, &second, contact);
         }
     }
 }
 
+/// Checks exact signed endpoint displacements, zero-width bounds and rejection of a zero denominator.
 #[test]
 fn selected_circle_shared_center_generated_endpoint_queries_keep_the_original_field() {
     let center = center();
@@ -2569,6 +2575,7 @@ fn selected_circle_shared_center_generated_endpoint_queries_keep_the_original_fi
     }
 }
 
+/// Checks both circle contacts after a bounded retry, allowing zero-charge completion when evidence suffices.
 #[test]
 fn selected_circle_shared_center_contacts_retry_and_keep_certainty() {
     let first = circle_path().curves()[0].clone();
@@ -2579,7 +2586,7 @@ fn selected_circle_shared_center_contacts_retry_and_keep_certainty() {
         assert_eq!(result.contacts().len(), 2);
         assert!(result.overlaps().is_empty());
         for contact in result.contacts() {
-            assert_circle_chord_contact_parameters(&first, &second, contact);
+            assert_replayable_contact_on_both_curves(&first, &second, contact);
         }
     };
     for _ in 0..2 {
@@ -2613,9 +2620,9 @@ fn selected_circle_shared_center_contacts_retry_and_keep_certainty() {
     }
 }
 
+/// Splits at the upper radical contact and checks the expected contact set on each reloaded piece in a child.
 #[test]
 fn selected_circle_shared_center_contact_replays_before_further_intersection() {
-    const INPUT: &str = "HYPERCURVE_RETAINED_CIRCLE_PAIR_REPLAY";
     let verify = |text: &str| {
         let replay = import_svg_document(text).unwrap();
         assert_eq!(export_svg_document(&replay).unwrap(), text);
@@ -2631,63 +2638,67 @@ fn selected_circle_shared_center_contact_replays_before_further_intersection() {
                 .coincides_with(&upper)
                 .unwrap()
         );
+        let lower = translate(
+            &center(),
+            q(3, 10) + &root * q(2, 5),
+            q(2, 5) - &root * q(3, 10),
+        );
         let second = shifted_selected_circle(Real::one(), false);
-        for curve in replay.paths()[0].curves() {
+        for (index, curve) in replay.paths()[0].curves().iter().enumerate() {
             let result = curve.intersect_curve(&second).unwrap();
             assert!(result.blockers().is_empty(), "{:?}", result.blockers());
+            let expected = if index == 0 {
+                vec![&upper]
+            } else {
+                vec![&upper, &lower]
+            };
+            assert!(result.is_complete());
+            assert!(result.overlaps().is_empty());
+            assert_eq!(result.contacts().len(), expected.len());
+            for point in expected {
+                assert!(
+                    result
+                        .contacts()
+                        .iter()
+                        .any(|contact| contact.point().coincides_with(point).unwrap())
+                );
+            }
             for contact in result.contacts() {
-                assert_circle_chord_contact_parameters(curve, &second, contact);
+                assert_replayable_contact_on_both_curves(curve, &second, contact);
             }
         }
         assert_eq!(replay.paths()[0].curves().len(), 2);
     };
-    if let Some(file) = std::env::var_os(INPUT) {
-        verify(&std::fs::read_to_string(file).unwrap());
-        return;
-    }
-    let first = circle_path().curves()[0].clone();
-    let second = shifted_selected_circle(Real::one(), false);
-    let root = Real::from(3).sqrt().unwrap();
-    let upper = translate(
-        &center(),
-        q(3, 10) - &root * q(2, 5),
-        q(2, 5) + &root * q(3, 10),
-    );
-    let result = first.intersect_curve(&second).unwrap();
-    assert!(result.blockers().is_empty());
-    let contact = result
-        .contacts()
-        .iter()
-        .find(|contact| contact.point().coincides_with(&upper).unwrap())
-        .unwrap();
-    let (a, b) = first
-        .split_at(contact.first().parameter().unwrap())
-        .unwrap();
-    let text = angular_svg(hypercurve::CurvePath2::try_new(vec![a, b]).unwrap());
-    verify(&text);
-    let file = std::env::temp_dir().join(format!(
-        "hypercurve-retained-circle-pair-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&file, &text).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "selected_circle_shared_center_contact_replays_before_further_intersection",
-            "--exact",
-            "--nocapture",
-        ])
-        .env(INPUT, &file)
-        .output()
-        .unwrap();
-    std::fs::remove_file(file).unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    svg_replay::in_fresh_process(
+        "selected_circle_shared_center_contact_replays_before_further_intersection",
+        || {
+            let first = circle_path().curves()[0].clone();
+            let second = shifted_selected_circle(Real::one(), false);
+            let root = Real::from(3).sqrt().unwrap();
+            let upper = translate(
+                &center(),
+                q(3, 10) - &root * q(2, 5),
+                q(2, 5) + &root * q(3, 10),
+            );
+            let result = first.intersect_curve(&second).unwrap();
+            assert!(result.blockers().is_empty());
+            let contact = result
+                .contacts()
+                .iter()
+                .find(|contact| contact.point().coincides_with(&upper).unwrap())
+                .unwrap();
+            let (a, b) = first
+                .split_at(contact.first().parameter().unwrap())
+                .unwrap();
+            let text = encode_path(hypercurve::CurvePath2::try_new(vec![a, b]).unwrap());
+            verify(&text);
+            text
+        },
+        verify,
     );
 }
 
+/// Compares reversed corner edits by symmetric difference and rejects inconsistent center or contact constraints.
 #[test]
 fn selected_circle_corner_reversal_preserves_set_and_constraints() {
     use hypercurve::{BooleanOp, CurveCornerMode2, CurveFillet2, CurveFilletContact2, FillRule};
@@ -2766,6 +2777,7 @@ fn selected_circle_corner_reversal_preserves_set_and_constraints() {
     }
 }
 
+/// Classifies interior, boundary and exterior points after a round offset of the chamfered half disk.
 #[test]
 fn selected_corner_offset_queries_retain_mapped_endpoint_domains() {
     use hypercurve::{CurveCornerMode2, FillRule, OffsetCornerStyle2, RegionPointLocation};
@@ -2787,6 +2799,7 @@ fn selected_corner_offset_queries_retain_mapped_endpoint_domains() {
     }
 }
 
+/// Checks paired quarter-circle overlap endpoints in rotated frames, restricted replay and concentric separation.
 #[test]
 fn selected_circle_shared_center_rotated_frames_keep_partial_overlap() {
     use hypercurve::CurveOverlapOrientation2;
@@ -2822,6 +2835,21 @@ fn selected_circle_shared_center_rotated_frames_keep_partial_overlap() {
                 }
             );
             assert!(overlap.includes_start() && overlap.includes_end());
+            for (a, b) in [
+                (
+                    overlap.first_range().start(),
+                    overlap.second_range().start(),
+                ),
+                (overlap.first_range().end(), overlap.second_range().end()),
+            ] {
+                assert!(
+                    first
+                        .point_at(a)
+                        .unwrap()
+                        .coincides_with(&second.point_at(b).unwrap())
+                        .unwrap()
+                );
+            }
             for (curve, range) in [
                 (&first, overlap.first_range()),
                 (&second, overlap.second_range()),
@@ -2850,7 +2878,7 @@ fn selected_circle_shared_center_rotated_frames_keep_partial_overlap() {
                 };
                 let restricted = curve.restrict_source(range).unwrap();
                 let path = hypercurve::CurvePath2::try_new(vec![restricted.clone()]).unwrap();
-                let text = angular_svg(path);
+                let text = encode_path(path);
                 let replay = import_svg_document(&text).unwrap();
                 assert_eq!(export_svg_document(&replay).unwrap(), text);
                 assert!(

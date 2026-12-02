@@ -3,6 +3,7 @@
 use super::*;
 use std::cmp::Ordering;
 
+/// Converts comparison with zero into the sign of the queried projection.
 pub(super) fn order_sign(order: Ordering) -> RealSign {
     match order {
         Ordering::Less => RealSign::Negative,
@@ -41,7 +42,8 @@ impl CurveVector2 {
     ///
     /// This owns the original joint source, not two independently reconstructed
     /// roots. Selected native rational derivatives retain their parameter field.
-    /// Radical parallel speed ratios currently support signs but not this view.
+    /// A selected parallel with a radical speed ratio reports an evaluation
+    /// blocker attributed to the analytic parallel. Its direction remains queryable.
     pub fn coordinate_image(&self) -> ExactCurveResult<CurvePoint2> {
         match &self.data {
             CurveVectorData2::Represented(value) => {
@@ -64,7 +66,7 @@ impl CurveVector2 {
             }
             CurveVectorData2::SelectedParallel(_) => Err(ExactCurveError::blocked(
                 CurveOperation2::Evaluation,
-                CurveFamily2::RationalBezier,
+                CurveFamily2::AnalyticParallel,
                 crate::UncertaintyReason::Unsupported,
             )),
         }
@@ -72,7 +74,7 @@ impl CurveVector2 {
 
     /// Compares `a*dx + b*dy` with an exact authored value.
     /// Original joint coordinates and denominator guards remain authoritative.
-    /// Selected parallel vectors currently admit only a zero right-hand side.
+    /// Selected parallels require a structurally zero right-hand side. Other values return an analytic-parallel blocker.
     pub fn compare_linear_form(
         &self,
         a: &Real,
@@ -83,7 +85,7 @@ impl CurveVector2 {
             if !rhs.definitely_zero() {
                 return Err(ExactCurveError::blocked(
                     CurveOperation2::Classification,
-                    CurveFamily2::RationalBezier,
+                    CurveFamily2::AnalyticParallel,
                     crate::UncertaintyReason::Unsupported,
                 ));
             }
@@ -112,6 +114,8 @@ impl CurveVector2 {
             .rational_form(numerator, denominator)
     }
 
+    /// Retains both vector components as one point definition, including shared
+    /// root selections, rational denominators and inherited frame qualification.
     pub(crate) fn joint(point: CurvePoint2) -> Self {
         Self {
             data: CurveVectorData2::Joint(Box::new(point)),

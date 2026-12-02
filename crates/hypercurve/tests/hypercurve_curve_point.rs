@@ -364,7 +364,8 @@ mod generated_derivatives {
     }
 
     #[test]
-    /// Check traversal on either side of the centre of curvature for three signed offsets at a selected parameter.
+    /// Checks traversal on either side of the centre of curvature at a selected cut.
+    /// Missing magnitude and nonzero-threshold queries retain their operation and analytic-parallel family.
     fn selected_parallel_derivatives_orient_by_the_exact_speed_ratio() {
         use hyperreal::RealSign::{Negative, Positive};
         // The arch has v = (2, 4 - 8t) and cross(v, a) = -16, so its left
@@ -392,6 +393,28 @@ mod generated_derivatives {
                         .value;
                 assert!(derivative.represented_coordinates().is_none());
                 assert_eq!(signs(&derivative, &policy), expected);
+                for (error, operation) in [
+                    (
+                        derivative.coordinate_image().unwrap_err(),
+                        hypercurve::CurveOperation2::Evaluation,
+                    ),
+                    (
+                        derivative
+                            .compare_linear_form(&Real::one(), &Real::zero(), &Real::one())
+                            .unwrap_err(),
+                        hypercurve::CurveOperation2::Classification,
+                    ),
+                ] {
+                    assert_eq!(
+                        error.family(),
+                        Some(hypercurve::CurveFamily2::AnalyticParallel)
+                    );
+                    assert_eq!(error.operation(), operation);
+                    assert!(
+                        matches!(error, hypercurve::ExactCurveError::Blocked(blocker)
+                        if blocker.reason() == hypercurve::UncertaintyReason::Unsupported)
+                    );
+                }
                 // An independent represented evaluation nearby agrees.
                 let represented =
                     crate::support::under(&policy, || parallel.derivative_at(&nearby))

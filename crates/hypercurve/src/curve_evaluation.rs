@@ -210,20 +210,37 @@ impl Curve2 {
                 .validate_policy(policy)
                 .map_err(|cause| evaluation_error(family, cause))?;
             let line = chord.exact_line().ok_or_else(unsupported)?;
-            // A chord is affine in its parameter: constant first derivative.
-            let first = CurveDerivative2::new(
-                line.end().x() - line.start().x(),
-                line.end().y() - line.start().y(),
-            );
-            return Ok((1..=max_order)
-                .map(|order| {
-                    CurveVector2::represented(if order == 1 {
-                        first.clone()
-                    } else {
-                        CurveDerivative2::new(Real::zero(), Real::zero())
-                    })
-                })
-                .collect());
+            if parameter.as_bezier_parameter().is_some() || parameter.is_retained_scalar() {
+                // Represented chords also accept the normalized affine coordinate.
+                let unit = CurveParameterRange2::unit();
+                if !decided(
+                    CurveParameterDomain2::new(&unit, None)
+                        .contains_finite_parameter(parameter, policy)
+                        .map_err(|cause| evaluation_error(family, cause))?,
+                    family,
+                )? {
+                    return Err(evaluation_error(family, CurveError::InvalidCurveParameter));
+                }
+            } else {
+                // Reuse the point evaluator's finite-domain and incidence proofs.
+                self.point_at_parameter_with_policy(
+                    parameter,
+                    CurveParameterSide2::Automatic,
+                    policy,
+                )?;
+            }
+            let mut derivatives = Vec::new();
+            derivatives
+                .try_reserve_exact(max_order)
+                .map_err(|_| unsupported())?;
+            if max_order > 0 {
+                let (dx, dy) = line.delta();
+                derivatives.push(CurveVector2::represented(CurveDerivative2::new(dx, dy)));
+                derivatives.resize_with(max_order, || {
+                    CurveVector2::represented(CurveDerivative2::new(Real::zero(), Real::zero()))
+                });
+            }
+            return Ok(derivatives);
         }
         let scalar_circle_parameter;
         let parameter = if matches!(fragment, BezierSplitFragment2::AlgebraicCuspSemicircle(_))
@@ -901,6 +918,7 @@ mod tests {
         }
     }
 
+    /// Rejects a point-ordered parameter from a parallel line for values and all requested derivative orders.
     #[test]
     fn point_order_from_a_parallel_chord_is_not_an_incident_parameter() {
         let policy = CurveContext::STRICT;
@@ -920,6 +938,57 @@ mod tests {
         let curve = Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(chord(0)));
         let parameter = CurveParameter2::from_algebraic_chord(foreign.start_parameter());
         assert!(curve.point_at_with_policy(&parameter, &policy).is_err());
+        for order in [0, 1, 3] {
+            assert!(matches!(
+                curve.derivatives_at(&parameter, order),
+                Err(ExactCurveError::Invalid {
+                    family: Some(CurveFamily2::Line),
+                    cause: CurveError::InvalidCurveParameter,
+                    ..
+                })
+            ));
+        }
+    }
+
+    /// Validates an affine chord's query before publishing a constant derivative or zero tail.
+    #[test]
+    fn represented_chord_derivatives_validate_the_affine_domain_and_output_size() {
+        let chord = crate::test_support::decided_ok(BezierAlgebraicChord2::try_new(
+            Point2::from_values(1, 2).into(),
+            Point2::from_values(4, 6).into(),
+            &CurveContext::STRICT,
+        ));
+        let curve = Curve2::from(chord);
+        for parameter in [
+            curve.parameter_domain().end().clone(),
+            Real::one().into(),
+            selected_half_root_two(),
+        ] {
+            let derivatives = curve.derivatives_at(&parameter, 3).unwrap();
+            assert_eq!(derivatives.len(), 3);
+            for (vector, (x, y)) in derivatives.iter().zip([(3, 4), (0, 0), (0, 0)]) {
+                assert_eq!(
+                    vector.represented_coordinates().unwrap(),
+                    (&Real::from(x), &Real::from(y))
+                );
+            }
+            let error = curve.derivatives_at(&parameter, usize::MAX).unwrap_err();
+            assert!(matches!(error, ExactCurveError::Blocked(blocker)
+                if blocker.family() == Some(CurveFamily2::Line)
+                    && blocker.reason() == UncertaintyReason::Unsupported));
+        }
+        for outside in [-1, 2] {
+            for order in [0, 1, 3] {
+                assert!(matches!(
+                    curve.derivatives_at(&Real::from(outside).into(), order),
+                    Err(ExactCurveError::Invalid {
+                        operation: CurveOperation2::Evaluation,
+                        family: Some(CurveFamily2::Line),
+                        cause: CurveError::InvalidCurveParameter,
+                    })
+                ));
+            }
+        }
     }
 
     #[test]

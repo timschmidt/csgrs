@@ -1759,8 +1759,8 @@ the reflected display assertion. At the close of this increment, general
 independent fields, nonconstant angular inversion, other generated circle
 frames, repeated-offset chart transport and filled-region native archives were
 open. The following increment covers selected nonconstant angular points.
-Counted refinements/promotions do not bound total arithmetic, coefficient growth, expression size, heap use or
-cancellation. A finite corpus does not prove universal closure or performance.
+Counted refinements/promotions do not bound total arithmetic, coefficient
+growth, expression size, heap use or cancellation. A finite corpus does not prove universal closure or performance.
 Full repository pre-push qualification and published-package delivery remain
 pending for these bytes.
 
@@ -1809,12 +1809,13 @@ or weakening its fresh-process assertions. Interrupted checks are rerun on the
 same source after verified storage recovery. A later execution-session interruption
 preserves six completed groups and the partial downstream log; the interrupted
 command and remaining checks resume on the identical source, with fresh recorded
-exit statuses. Positive downstream probes still
-report `Blocked(Unsupported)` for public selected-circle derivatives and for a
-closed correlated-center circle's filled-region admission, before its offset
-chain. These are implementation gaps, not geometric completion or exhaustion.
-General fields, other frames, mixed regions, repeated offsets and corner edits
-remain open. Instrumented refinement limits do not bound total work, growth,
+exit statuses. At this revision, public selected-circle derivatives and
+filled-region admission of a closed correlated-center circle both returned
+`Blocked(Unsupported)`. The differential increment below subsequently
+qualified the derivative probe. The maintained
+`selected_circle_cuts_enter_region_and_repeated_round_offsets` witness now
+admits the replayed circle and checks the resulting set through both offsets.
+General fields and frames still require separate qualification. Instrumented refinement limits do not bound total work, growth,
 heap use or cancellation. Full pre-push qualification and package delivery remain
 pending; this finite corpus does not establish universal closure or a speedup.
 
@@ -1882,10 +1883,10 @@ core builds, denied-warning API docs and fuzz Clippy, format, 16 matrix guards,
 three parent receipts preserves every other qualified byte. Full and final
 parent-relative patches, original programs and all failed attempts are retained.
 
-The demonstrated domain uses represented circle frames and represented or
-shared polynomial-point angular authority. Other point-image fields and frames,
-correlated-center filled-region admission, repeated offsets and corner edits
-remain open. This finite corpus is not universal closure, a total resource bound
+The differential corpus uses represented circle frames with scalar cuts or
+cuts selected in a shared polynomial-point field. The results for this
+revision precede the region, offset and corner-edit witnesses below.
+Other fields and frames require their own derivative qualification. This finite corpus is not universal closure, a total resource bound
 or a speedup claim. Full pre-push and package delivery remain pending.
 
 **Retained rational point-image increment (2026-10-27).** The preceding

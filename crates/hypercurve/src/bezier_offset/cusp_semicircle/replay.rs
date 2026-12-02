@@ -667,6 +667,10 @@ mod tests {
                         false,
                         &policy,
                     ));
+                    let support = crate::curve_support::CurveSupport2::from_fragment(
+                        &crate::BezierSplitFragment2::AlgebraicCuspSemicircle(fragment.clone()),
+                    );
+                    assert_eq!(support.family(), crate::CurveFamily2::CircularArc);
                     let geometry = crate::SvgGeometry2::new(
                         crate::CurveRegion2::empty(),
                         Vec::new(),
