@@ -33,3 +33,6 @@ loca = "loca"
 
 # ELF relocation section prefix (`.rela.dyn`), read by the size harness
 rela = "rela"
+
+# Toom–Cook integer multiplication, including its source file names.
+toom = "toom"

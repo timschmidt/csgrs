@@ -347,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    /// Rejects name injection, a repeated-point ASCII facet and unparseable STL bytes.
+    /// Rejects name injection, a repeated-point ASCII facet and malformed STL bytes.
     fn rejects_injected_names_and_degenerate_geometry() {
         let cube = crate::solid::cube(Real::one()).expect("valid primitive fixture");
         assert!(to_stl_ascii(&cube, "safe\nendsolid forged").is_err());

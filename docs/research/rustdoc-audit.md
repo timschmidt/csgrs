@@ -27338,7 +27338,7 @@ Executed after the final link correction:
 - The public-consumer probe passes in both modes with output identical to the
   pre-edit baseline. It pins exact decimal/scientific/fraction inputs, NaN and
   infinity errors, zero-denominator/inverse errors, the four zero-divisor panics,
-  5/3 displaying as unparseable mixed text, truncation to 1.66, the separator
+  5/3 displaying as mixed text that the parser rejects, truncation to 1.66, the separator
   defect and Exhausted for 1e10000000 while 0e10000000 remains exact zero.
   These are finite examples; they do not prove all parser grammar or resource
   behavior. No implementation or fixture is changed to accommodate a failure.
@@ -36914,10 +36914,84 @@ release Clippy and private
 Rustdoc passed with warnings denied. The file-scope scan read all 4,605
 tracked paths, including 3,013 Rust files. The semantic audit remains open.
 
+## Recursive field rebasing, zero-speed projection and cold join replay
+
+The owning layers are Hypersolve’s recursive quadratic field and its
+selected-polynomial join/replay adapter (P2, P6, P10 and P17–P20).
+At `3fc53ddcb`, rebasing a one-axis field without extensions onto a
+two-axis tuple accepted target index 2. The extension loop had no
+radicand to transport, so it never encountered the invalid index.
+The field constructor now checks the map before returning a tower. The
+acceptance test rejects an empty map, the first out-of-range index and
+`usize::MAX`, then transports a mixed value through the valid second
+axis and compares it with its independently constructed closed form.
+The caller still supplies the semantic correspondence of roots and speeds.
+
+Single-component polynomial projection also lost zeros. For example,
+`(t - 2) sqrt(A)` with `A = 0` projects to an equation that vanishes
+for all parameters. The earlier projection returned just `t - 2`.
+The base projection preserves the radicand factors of the selected term,
+reduces them on the selected tuple and skips a proved nonzero scalar
+factor. This preserves the linear free-parameter degree in the controls.
+The regressions cover each speed separately, their product with either
+speed zero, a radicand that vanishes by the selected cubic relation, and
+positive nonconstant speeds. The positive controls check both the root
+and the nonzero linear coefficient or an independently evaluated nonroot.
+An extension above the base retains its strictly positive radicand precondition.
+
+The original foreign-native join test passed when its serialized positive
+radical was replaced by its negative. The receiver had ignored that output.
+The fresh receiver now checks positive `a³ = 2`, `s² = 2`, `r² = 1 + s`
+and the two positive cubic generator images with cubes `a` and `r`.
+It rejoins each distinct original and compares the matching image at the
+same depth. The WASI conformance table requires a completed receiver record.
+
+| Source | Semantic review |
+| --- | --- |
+| `crates/hypersolve/tests/recursive_quadratic_field_embeddings.rs` | Whole harness, including speed scaling, exact generator reuse, foreign and base-preserving maps, ordered-field errors, projection, root isolation, projective quotients, unresolved signs and policy transitions. |
+| `crates/hypersolve/tests/recursive_quadratic_witnesses.rs` | Whole harness, including zero padding, reduction of the cubic source equation, both axis orders, nonzero dyadic dependencies and the scalar cache. |
+| `crates/hypersolve/tests/selected_polynomial_join_retention.rs` | Rechecked the foreign-native producer, exact output equations and fresh receiver in the previously reviewed harness. |
+| `crates/hypersolve/src/recursive_quadratic_field.rs` | Reviewed tower construction, tuple and radical coordinates, shared refinements, witness materialization, arithmetic, the foreign/base-preserving maps, sign entry points, ordered-field adapter, scale recognition and the single-component projection. The semantic review of this file remains partial. |
+
+The executable scale example distinguishes the multiplier 4 between two
+radicands from the multiplier 2 between their square roots. The earlier
+Rustdoc assigned the square root to both functions.
+
+The Hypercurve ledger review now includes the October 29 join correspondence
+and integrated query increments, and the October 28 and 29 publication
+records. Recomputed the four archive digests over 619, 590, 14,191 and
+25,449 files respectively. The two admissions recorded 24 and 25 successful
+groups. Each publication receipt attributed 328 successful groups to its
+frozen revision, and every corresponding raw command log matched its
+attributed hash. These results describe the historical source revisions.
+
+On the host all-features release build, private Rustdoc JSON for the owning
+field file reports documentation on all 124 named authored items, including
+29 fields. The eight additional emitted methods are six derived Debug
+formatters and two derived Clone methods with inherited trait documentation.
+Source review also covered the function-local coefficient collector, graph
+rebuild, tensor evaluator and per-axis Horner evaluator. The private harness
+inventories report 19/19, 11/11 and 4/4 named items for join retention,
+recursive embeddings and scalar witnesses respectively. The expanded libtests
+carry the test cases omitted by those inventories.
+
+All 650 solver library tests and all 130 tests across the seven affected
+solver integration suites passed. Six downstream Hypercurve suites passed
+61 cases, including a second edit on the generated chord. Five dense
+projection and two recursive parallel sign tests passed, as did all three
+solver doctests. The repository spelling check now recognizes the Toom–Cook
+algorithm name. The three STL unit tests passed after the private test
+description was corrected. Release Clippy and private Rustdoc passed with
+warnings denied. WASI Preview 1 passed 41 direct cases and three separate
+join receivers with matching native records. Substituting the negative
+radical failed independently in native and WASI receivers. The repository
+file scan covered 4,605 tracked paths, including 3,013 Rust sources.
+The full workflow matrix remains waived for this session.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected-field join correspondence increment
+Hypercurve future-work ledger at the open dependencies following selected-query publication
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.

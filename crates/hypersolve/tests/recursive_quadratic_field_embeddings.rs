@@ -5,9 +5,14 @@
 //! closed form, an exact algebraic identity (such as `root^2 == radicand`),
 //! or a certified enclosure of the closed form.
 
+/// Shared source-root fixtures, policy contexts and closed-form comparison helpers.
 #[path = "support/recursive_quadratic.rs"]
 #[allow(dead_code)]
 mod support;
+
+/// Independent dense tensor evaluation at an exact source and free parameter.
+#[path = "support/represented_roots.rs"]
+mod represented_roots;
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -22,7 +27,7 @@ use hypersolve::{
 };
 use support::*;
 
-/// A rank-one base over `x = sqrt2` with constant speeds 2 and 3.
+/// A rank-one base over `x = sqrt2` with constant squared speeds 2 and 3.
 fn sqrt_two_base() -> RecursiveQuadraticField {
     RecursiveQuadraticField::base(
         vec![sqrt_two_root()],
@@ -49,7 +54,7 @@ fn pair_base(
     RecursiveQuadraticField::base(vec![cube_root_two(), sqrt_two_root()], first, second).unwrap()
 }
 
-/// A rank-one base over `c = 2^(1/3)` with the given speed polynomials.
+/// A rank-one base over `c = 2^(1/3)` with the given squared-speed polynomials.
 fn cube_field(first: &[Real], second: &[Real]) -> RecursiveQuadraticField {
     RecursiveQuadraticField::base(
         vec![cube_root_two()],
@@ -85,6 +90,7 @@ fn enclosure(lower: &Real, upper: &Real) -> RealInterval {
     }
 }
 
+/// Map both speed roots and the original generator into the enlarged tuple and compare a mixed value to its closed form.
 #[test]
 fn foreign_embeddings_scale_constant_speeds_and_adjoin_generators() {
     let policy = TestContext::strict();
@@ -130,6 +136,7 @@ fn foreign_embeddings_scale_constant_speeds_and_adjoin_generators() {
     assert!(embedding.value(&generator(&other), &joined).is_none());
 }
 
+/// Require the image of the positive root of one plus the shared axis to reuse the existing target extension.
 #[test]
 fn foreign_embeddings_reuse_an_existing_equal_generator() {
     let policy = TestContext::strict();
@@ -163,6 +170,7 @@ fn foreign_embeddings_reuse_an_existing_equal_generator() {
     );
 }
 
+/// Cancel twice the square root of two against the square root of eight before deciding generator identity.
 #[test]
 fn foreign_embeddings_prove_equal_generators_stored_differently() {
     let policy = TestContext::strict();
@@ -210,6 +218,7 @@ fn foreign_embeddings_prove_equal_generators_stored_differently() {
     ));
 }
 
+/// Keep the existing square root of five and verify the independently adjoined source generator.
 #[test]
 fn foreign_embeddings_adjoin_generators_distinct_from_existing_ones() {
     let policy = TestContext::strict();
@@ -233,6 +242,7 @@ fn foreign_embeddings_adjoin_generators_distinct_from_existing_ones() {
     assert_value(&preserved, &root_of(5));
 }
 
+/// Embed the positive square root of a polynomial square and a constant radical without growing the target tower.
 #[test]
 fn foreign_embeddings_select_polynomial_and_constant_roots() {
     let policy = TestContext::strict();
@@ -271,6 +281,7 @@ fn foreign_embeddings_select_polynomial_and_constant_roots() {
     assert_encloses(&mapped.interval(16).unwrap(), &(real(1) + &c + root_of(2)));
 }
 
+/// Adjoin the square root of the cubic axis once and reuse it for a second speed with four times the radicand.
 #[test]
 fn foreign_embeddings_adjoin_irrational_speed_roots_and_reuse_prior_ones() {
     let policy = TestContext::strict();
@@ -324,6 +335,7 @@ fn cube(field: &RecursiveQuadraticField) -> RecursiveQuadraticValue {
     field.retained_root_value(&cube_root_two()).unwrap()
 }
 
+/// Distinguish the invariant error for a negative radicand from absence for an invalid axis map.
 #[test]
 fn foreign_embeddings_reject_negative_speeds_and_malformed_axes() {
     let policy = TestContext::strict();
@@ -361,6 +373,7 @@ fn foreign_embeddings_reject_negative_speeds_and_malformed_axes() {
     ));
 }
 
+/// Drop precisely the terms containing the zero speed radical when evaluating the mapped expression.
 #[test]
 fn foreign_embeddings_map_a_zero_speed_to_zero() {
     let policy = TestContext::strict();
@@ -385,6 +398,7 @@ fn foreign_embeddings_map_a_zero_speed_to_zero() {
     assert_value(&mapped, &(real(1) + root_of(3)));
 }
 
+/// Check the positive scaling identities for both an earlier foreign root and a native speed root.
 #[test]
 fn foreign_base_roots_scale_prior_generators() {
     let policy = TestContext::strict();
@@ -437,6 +451,35 @@ fn foreign_base_roots_scale_prior_generators() {
     );
 }
 
+/// A base-only rebase validates its axis map before reporting success.
+/// The valid map must also transport the original dense value into the enlarged tuple.
+#[test]
+fn base_only_rebase_checks_axes_before_publishing_a_field() {
+    let source = sqrt_two_base();
+    let target = pair_base(constant_tensor(2, real(2)), constant_tensor(2, real(3)));
+    for invalid in [&[][..], &[2], &[usize::MAX]] {
+        assert!(
+            recursive_rebase_field_preserving_base(&source, base_arc(&target), invalid).is_none(),
+            "invalid axis map {invalid:?}"
+        );
+    }
+    let (rebased, original, embeddings) =
+        recursive_rebase_field_preserving_base(&source, base_arc(&target), &[1]).unwrap();
+    assert!(rebased.same_field(&target));
+    assert!(embeddings.is_empty());
+    let mapped = recursive_rebase_value_preserving_base(
+        &mixed_value(&source),
+        &original,
+        &base_arc(&target),
+        &[1],
+        &embeddings,
+    )
+    .unwrap();
+    assert!(mapped.field().same_field(&rebased));
+    assert_value(&mapped, &mixed_closed_form());
+}
+
+/// Map a radical extension into the second axis of a larger tuple and reject missing generator maps or unrelated sources.
 #[test]
 fn base_preserving_rebases_carry_values_into_a_larger_tuple() {
     let (source_base, source) = sqrt_two_tower();
@@ -494,6 +537,7 @@ fn ordered_context(
     }
 }
 
+/// Check closed-form tower arithmetic, foreign-field errors, sign decisions, scale normalization and the bounded remainder allowance.
 #[test]
 fn ordered_field_context_arithmetic_is_exact_and_typed() {
     let tower = Tower::new();
@@ -577,6 +621,7 @@ fn ordered_field_context_arithmetic_is_exact_and_typed() {
     assert_eq!(budget, Some(10));
 }
 
+/// Require a typed uncertain sign when the coefficient has no decided sign.
 #[test]
 fn ordered_field_context_reports_undecidable_coefficients() {
     let field = quadratic_base(2, 3);
@@ -588,6 +633,7 @@ fn ordered_field_context_reports_undecidable_coefficients() {
     ));
 }
 
+/// Compare the selected fourth root against two rational bounds and check both signed roots against the isolated intervals.
 #[test]
 fn ordered_field_selected_root_queries_over_a_tower() {
     let tower = Tower::new();
@@ -639,6 +685,80 @@ fn ordered_field_selected_root_queries_over_a_tower() {
     }
 }
 
+/// A lone speed radical can vanish at the selected tuple. Its multiple then
+/// vanishes at every free parameter, including values where the multiplier is nonzero.
+#[test]
+fn projection_retains_zeros_of_a_lone_speed_radical() {
+    for (first, second, term) in [(0, 3, 1), (2, 0, 2), (0, 3, 3), (2, 0, 3)] {
+        let field = quadratic_base(first, second);
+        let mut parts = [0; 4];
+        parts[term] = 1;
+        let coefficient = int_value(&field, parts);
+        let (_, projected) = recursive_quadratic_polynomial_projection(vec![
+            coefficient.scale(&real(-2)).unwrap(),
+            coefficient,
+        ])
+        .unwrap();
+        assert!(
+            projected
+                .coefficients()
+                .iter()
+                .all(|c| strict_sign(c) == Some(RealSign::Zero))
+        );
+    }
+    // The radicand c³ - 2 vanishes only after applying the selected cubic relation.
+    let field = cube_field(&[real(-2), real(0), real(0), real(1)], &[real(3)]);
+    let speed = recursive_quadratic_base_generator(&base_arc(&field), true).unwrap();
+    let (_, projected) = recursive_quadratic_polynomial_projection(vec![speed]).unwrap();
+    assert!(
+        projected
+            .coefficients()
+            .iter()
+            .all(|c| strict_sign(c) == Some(RealSign::Zero))
+    );
+}
+
+/// Positive nonconstant speed factors preserve the lone zero of a linear multiplier.
+#[test]
+fn projection_preserves_the_free_parameter_zero_with_nonconstant_speeds() {
+    let field = RecursiveQuadraticField::base(
+        vec![sqrt_two_root()],
+        axis_tensor(&[real(1), real(1)]),
+        axis_tensor(&[real(2), real(1)]),
+    )
+    .unwrap();
+    for term in 1..=3 {
+        let mut parts = [0; 4];
+        parts[term] = 1;
+        let [a, b, c, d] = parts.map(|n| [real(n)]);
+        let speed = axis_value(&field, &a, &b, &c, &d).unwrap();
+        let (_, projected) =
+            recursive_quadratic_polynomial_projection(vec![speed.scale(&real(-2)).unwrap(), speed])
+                .unwrap();
+        assert_eq!(projected.dimensions()[1], 2);
+        let evaluate = |t| represented_roots::evaluate_tensor(&projected, &[root_of(2), real(t)]);
+        assert_real_eq(&evaluate(2), &real(0));
+        assert!(matches!(
+            strict_sign(&evaluate(0)),
+            Some(RealSign::Negative | RealSign::Positive)
+        ));
+    }
+}
+
+/// A nonzero linear polynomial that vanishes at the supplied root has exactly that zero.
+fn assert_linear_root(projection: &DenseTensorPolynomial, root: &Real) {
+    assert_eq!(projection.dimensions(), &[2]);
+    assert!(matches!(
+        strict_sign(&projection.coefficients()[1]),
+        Some(RealSign::Negative | RealSign::Positive)
+    ));
+    assert_real_eq(
+        &Real::eval_poly(projection.coefficients(), root),
+        &Real::zero(),
+    );
+}
+
+/// Verify that projected single-component polynomials retain their selected linear zeros.
 #[test]
 fn projections_drop_vanishing_generator_components() {
     let tower = Tower::new();
@@ -652,20 +772,16 @@ fn projections_drop_vanishing_generator_components() {
         zero,
     ])
     .unwrap();
-    assert_real_eq(
-        &Real::eval_poly(projection.coefficients(), &real(2)),
-        &Real::zero(),
-    );
+
+    assert_linear_root(&projection, &real(2));
     // Lifted base coefficients carry no radical part: t - 3.
     let (_, projection) = recursive_quadratic_polynomial_projection(vec![
         tower.first.constant(real(-3)).unwrap(),
         tower.first.constant(real(1)).unwrap(),
     ])
     .unwrap();
-    assert_real_eq(
-        &Real::eval_poly(projection.coefficients(), &real(3)),
-        &Real::zero(),
-    );
+
+    assert_linear_root(&projection, &real(3));
     // Base coefficients supported on one radical component each.
     for (parts, root) in [
         ([[0, -1, 0, 0], [0, 1, 0, 0]], real(1)),
@@ -679,13 +795,12 @@ fn projections_drop_vanishing_generator_components() {
                 .collect(),
         )
         .unwrap();
-        assert_real_eq(
-            &Real::eval_poly(projection.coefficients(), &root),
-            &Real::zero(),
-        );
+
+        assert_linear_root(&projection, &root);
     }
 }
 
+/// Retain real-sign uncertainty when a leading term, valuation or square coefficient is unresolved.
 #[test]
 fn polynomial_square_roots_report_undecidable_coefficients() {
     let policy = TestContext::strict();
@@ -705,6 +820,7 @@ fn polynomial_square_roots_report_undecidable_coefficients() {
     }
 }
 
+/// Exercise both policies when the candidate radicands differ by an undecidable zero.
 #[test]
 fn joins_with_undecidable_radicand_equality_stay_undecided() {
     let field = quadratic_base(2, 3);
@@ -751,6 +867,7 @@ fn projective_scalars_with_undecidable_denominators_stay_undecided() {
     assert!(scalar.exact_real_value().is_none());
 }
 
+/// Validate the selected quotient of a quadratic and cubic root sum by its polynomial and isolating interval.
 #[test]
 fn projective_scalars_over_mixed_witness_tuples_publish_their_value() {
     let policy = TestContext::strict();
@@ -789,6 +906,7 @@ fn projective_scalars_over_mixed_witness_tuples_publish_their_value() {
     );
 }
 
+/// Construct an invalid negative radicand and check that its quotient cannot produce a decided real root.
 #[test]
 fn projective_scalars_with_imaginary_numerators_publish_no_real_value() {
     let policy = TestContext::strict();
@@ -805,6 +923,7 @@ fn projective_scalars_with_imaginary_numerators_publish_no_real_value() {
     ));
 }
 
+/// Keep the original square root of five while transporting both levels of the source radical tower.
 #[test]
 fn foreign_embeddings_of_deep_towers_skip_shallower_candidates() {
     let policy = TestContext::strict();
@@ -831,6 +950,7 @@ fn foreign_embeddings_of_deep_towers_skip_shallower_candidates() {
     assert_value(&joined.lift(&generator(&existing)).unwrap(), &root_of(5));
 }
 
+/// Require exact evidence to identify foreign generators under both query policies.
 #[test]
 fn foreign_embeddings_with_undecidable_generator_equality_stay_undecided() {
     let policy = TestContext::strict();
@@ -861,6 +981,7 @@ fn foreign_embeddings_with_undecidable_generator_equality_stay_undecided() {
     assert_eq!(approximate.approximations(), 0);
 }
 
+/// Propagate uncertainty from either speed radicand before publishing an embedding.
 #[test]
 fn foreign_embeddings_with_undecidable_speed_signs_stay_undecided() {
     let policy = TestContext::strict();
@@ -886,6 +1007,7 @@ fn foreign_embeddings_with_undecidable_speed_signs_stay_undecided() {
     );
 }
 
+/// Require the positive root of a square whose authored polynomial factor evaluates negative.
 #[test]
 fn foreign_base_roots_select_the_positive_polynomial_sheet() {
     let policy = TestContext::strict();
@@ -918,6 +1040,7 @@ fn foreign_base_roots_select_the_positive_polynomial_sheet() {
     assert_sign(root.sign(&policy), RealSign::Positive);
 }
 
+/// Require reuse in a complete pass and permit a bounded pass to decline without adjoining a duplicate.
 #[test]
 fn joins_in_a_bounded_pass_certify_hidden_generator_equality() {
     let policy = TestContext::strict();
@@ -954,6 +1077,7 @@ fn joins_in_a_bounded_pass_certify_hidden_generator_equality() {
     }
 }
 
+/// Compare cheap and complete sign decisions for two radical cancellations with different scalar witnesses.
 #[test]
 fn ordered_field_context_separates_exact_witness_zeros() {
     let field = quadratic_base(2, 8);

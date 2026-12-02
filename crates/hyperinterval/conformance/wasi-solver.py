@@ -54,6 +54,8 @@ REPLAYS = {
         "polynomial_inverse_over_selected_coefficients_keeps_replay": (
             "selected_polynomial_inverse_replay_child", "HYPERSOLVE_FIELD_INVERSE_REPLAY", 4)},
     "selected_polynomial_join_retention": {
+        "foreign_native_coefficient_maps_survive_generator_reuse_and_replay": (
+            None, "HYPERSOLVE_FOREIGN_JOIN_REPLAY_INPUT", 1),
         "join_correspondences_survive_fresh_process_replay_and_further_joins": (
             None, "HYPERSOLVE_JOIN_CORRESPONDENCE_INPUT", 1),
         "equal_generator_reduction_replays_fresh_with_original_selections_and_retries": (
@@ -68,6 +70,7 @@ REPLAYS = {
 
 # Retain complete model, scalar, diagnostic and trace rows, including work counters.
 RECORDS = {
+    "HYPERSOLVE_FOREIGN_JOIN_REPLAY_INPUT": ("JOIN_REPLAY ",),
     "HYPERSOLVE_JOIN_CORRESPONDENCE_INPUT": ("JOIN_REPLAY ",),
     "HYPERSOLVE_EQUAL_GENERATOR_REPLAY_INPUT": ("JOIN_REPLAY ",),
     "HYPERSOLVE_FIELD_INVERSE_REPLAY": ("INVERSE_REPLAY ",),

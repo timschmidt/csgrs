@@ -541,10 +541,9 @@ fn join_recipes_validate_original_selectors_references_and_resource_retries() {
     }
 }
 
-/// Reconsume a generator over a foreign radical base after reconstruction without growing the
-/// joined tower.
-#[test]
-fn foreign_native_coefficient_maps_survive_generator_reuse_and_replay() {
+/// Build a join whose two cubic generators depend on disjoint selected native axes.
+/// Reuse the second operand before exporting both generator images and their coefficients.
+fn foreign_join_graph() -> SelectedPolynomialDefinition {
     let context = TestContext::strict();
     let first_native = RecursiveQuadraticField::base(
         vec![cube_root_two()],
@@ -600,32 +599,77 @@ fn foreign_native_coefficient_maps_survive_generator_reuse_and_replay() {
             .unwrap(),
         Classification::Decided(hyperreal::RealSign::Zero)
     );
-    let graph =
-        SelectedPolynomialDefinition::from_values(&[x, second_root.generator().unwrap(), r], 10000)
-            .unwrap();
-    let replayed = value(
-        codec::decode(&codec::encode(&graph))
-            .replay(10000, &context)
-            .unwrap(),
+    let outputs = [
+        joined.embed(&first_root.generator().unwrap()).unwrap(),
+        x,
+        first_root.generator().unwrap(),
+        second_root.generator().unwrap(),
+        joined.embed(&a).unwrap(),
+        r,
+        reused.embed(&second.import_recursive(&s).unwrap()).unwrap(),
+    ];
+    SelectedPolynomialDefinition::from_values(&outputs, 10000).unwrap()
+}
+
+/// Recover both native axes and the selected positive radical in a fresh process.
+/// Rejoining each original cubic must recover its exported image at the same tower depth.
+#[test]
+fn foreign_native_coefficient_maps_survive_generator_reuse_and_replay() {
+    /// Encoded graph supplied by the parent to a native or WASI receiver.
+    const INPUT: &str = "HYPERSOLVE_FOREIGN_JOIN_REPLAY_INPUT";
+    /// Completion record emitted only after checking every reconstructed relation.
+    const RECEIPT: &str = "JOIN_REPLAY foreign native coefficients";
+    let Some(path) = std::env::var_os(INPUT) else {
+        replay_in_child(
+            "foreign_native_coefficient_maps_survive_generator_reuse_and_replay",
+            INPUT,
+            &codec::encode(&foreign_join_graph()),
+            RECEIPT,
+        );
+        return;
+    };
+    let context = TestContext::strict();
+    let graph = codec::decode(&std::fs::read_to_string(path).unwrap());
+    let values = value(graph.replay(graph.nodes.len(), &context).unwrap());
+    let [left, right, first, second, a, r, s] = values.as_slice() else {
+        panic!("expected both cubic images, their original generators and three coefficients");
+    };
+    let field = left.field();
+    assert_eq!(depth(field), 2);
+    assert!(!first.field().shares_authority(second.field()));
+    for scalar in [left, right, a, r, s] {
+        assert!(field.shares_authority(scalar.field()));
+        assert_eq!(
+            scalar.sign(&context).unwrap(),
+            Classification::Decided(hyperreal::RealSign::Positive)
+        );
+    }
+    let equal = |lhs: &SelectedPolynomialValue, rhs: &SelectedPolynomialValue| {
+        assert_eq!(
+            lhs.subtract(rhs).unwrap().sign(&context).unwrap(),
+            Classification::Decided(hyperreal::RealSign::Zero)
+        );
+    };
+    cube_is(a, 2);
+    equal(&s.multiply(s).unwrap(), &field.constant(real(2)).unwrap());
+    equal(
+        &r.multiply(r).unwrap(),
+        &s.add(&field.constant(real(1)).unwrap()).unwrap(),
     );
-    let original_depth = depth(replayed[0].field());
-    let again = value(
-        replayed[0]
-            .field()
-            .joined_with(replayed[1].field(), &context)
-            .unwrap(),
-    );
-    assert_eq!(depth(again.field()), original_depth);
-    assert_eq!(
-        again
-            .embed(&replayed[0])
-            .unwrap()
-            .subtract(&again.embed(&replayed[1]).unwrap())
-            .unwrap()
-            .sign(&context)
-            .unwrap(),
-        Classification::Decided(hyperreal::RealSign::Zero)
-    );
+    for (original, image, coefficient) in [(first, left, a), (second, right, r)] {
+        equal(
+            &image.multiply(image).unwrap().multiply(image).unwrap(),
+            coefficient,
+        );
+        let again = value(field.joined_with(original.field(), &context).unwrap());
+        assert_eq!(depth(again.field()), depth(field));
+        equal(
+            &again.embed(original).unwrap(),
+            &again.embed(image).unwrap(),
+        );
+    }
+    assert_eq!(context.approximations(), 0);
+    println!("{RECEIPT}");
 }
 
 /// Require one strict root in the open interval (1, 2) over the supplied parent.

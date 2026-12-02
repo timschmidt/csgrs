@@ -1,7 +1,8 @@
 //! Recursive quadratic coefficient fields over selected algebraic roots.
 //!
-//! The base field is the dense selected-root tuple with two positive speed
-//! radicals. Each extension appends one positive square root of a value of
+//! The base carries a dense selected-root tuple and two speed radicals.
+//! A zero speed can occur when mapping or projecting base coefficients.
+//! Each extension appends one positive square root of a value of
 //! its parent, so depth grows linearly while every level shares its parent.
 //! Values are `retained + radical * sqrt(radicand)` with the positive root.
 //! Signs, orders and enclosures use certified STRICT predicates unless the
@@ -19,7 +20,9 @@ use crate::represented_root::*;
 use crate::tensor_support::*;
 use crate::*;
 
+/// Homogeneous polynomial substitution with coefficients in a shared tower.
 mod polynomial;
+/// Projective ratios over retained tower values and their denominator predicates.
 mod projective_scalar;
 pub use polynomial::{
     compose_bivariate_homogeneous_polynomial, evaluate_bivariate_homogeneous_polynomial,
@@ -32,24 +35,41 @@ pub use projective_scalar::RecursiveQuadraticProjectiveScalar;
 /// discriminant, so depth grows linearly while each level shares its parent.
 #[derive(Clone, Debug)]
 pub enum RecursiveQuadraticField {
-    Base(Arc<RecursiveQuadraticBaseField>),
-    Extension(Arc<RecursiveQuadraticExtension>),
+    /// Dense coefficients on the ordered source tuple and its two speed radicals.
+    Base(
+        /// Shared tuple, speed radicands and refinement cache.
+        Arc<RecursiveQuadraticBaseField>,
+    ),
+    /// One additional positive square root over an existing field.
+    Extension(
+        /// Shared parent and defining radicand.
+        Arc<RecursiveQuadraticExtension>,
+    ),
 }
 
+/// Shared source selections and speed radicands for the four base coefficient terms.
 #[derive(Debug)]
 pub struct RecursiveQuadraticBaseField {
+    /// Ordered roots at which the dense tensor axes are evaluated.
     pub sources: Vec<AlgebraicRootRepresentation>,
+    /// Exact scalar for each source when available directly or through a proved low-degree factor.
     pub source_real_witnesses: Vec<Option<Real>>,
+    /// Shared per-axis isolation progress, allocated on the first positive refinement request.
     pub source_refinement: OnceLock<Mutex<RecursiveQuadraticSourceRefinement>>,
+    /// Radicand of the first speed generator, expressed on the source axes.
     pub first_speed_squared: DenseTensorPolynomial,
+    /// Radicand of the second speed generator on the same axes.
     pub second_speed_squared: DenseTensorPolynomial,
 }
 
+/// Refinement state reused by enclosures over the base tuple.
 pub struct RecursiveQuadraticSourceRefinement {
+    /// One slot per axis, initialized when a selected root needs refinement.
     pub sources: Vec<Option<RepresentedRootRefinement>>,
 }
 
 impl std::fmt::Debug for RecursiveQuadraticSourceRefinement {
+    /// Report the number of refinement slots without traversing individual root states.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("RecursiveQuadraticSourceRefinement")
@@ -58,8 +78,10 @@ impl std::fmt::Debug for RecursiveQuadraticSourceRefinement {
     }
 }
 
+/// A selected square root and the field containing its defining radicand.
 #[derive(Debug)]
 pub struct RecursiveQuadraticExtension {
+    /// Both coefficients of an element of this extension belong to this parent.
     pub parent: RecursiveQuadraticField,
     /// Strictly positive at the retained parent-field tuple.
     pub radicand: RecursiveQuadraticValue,
@@ -69,7 +91,9 @@ pub struct RecursiveQuadraticExtension {
 /// common tower. The target generator has the source radicand embedded in its
 /// own parent, so both name the same positive square root.
 pub struct RecursiveQuadraticExtensionEmbedding {
+    /// Original extension whose positive generator is being transported.
     pub source: Arc<RecursiveQuadraticExtension>,
+    /// Extension representing its image in the common tower.
     pub target: Arc<RecursiveQuadraticExtension>,
 }
 
@@ -78,34 +102,55 @@ pub struct RecursiveQuadraticExtensionEmbedding {
 /// root.  Both coefficients live in the shared parent field.
 #[derive(Clone, Debug)]
 pub struct RecursiveQuadraticValue {
+    /// Shared exact coordinates and their optional scalar witness.
     pub data: Arc<RecursiveQuadraticValueData>,
 }
 
+/// Coordinates of a value at its defining level of the radical tower.
 #[derive(Debug)]
 pub enum RecursiveQuadraticValueData {
+    /// Four dense terms multiplying one, each speed radical and their product.
     Base {
+        /// Source axes and both speed radicands for these coefficients.
         field: Arc<RecursiveQuadraticBaseField>,
+        /// Coefficients of the constant, first, second and product terms.
         expression: TwoSquareRootExpression<DenseTensorPolynomial>,
+        /// Cached exact scalar when a scalar expression can represent this value.
         real_witness: std::sync::OnceLock<Real>,
     },
+    /// Parent-field coefficients of the constant and additional positive radical terms.
     Extension {
+        /// Defining radicand and parent of this generator.
         field: Arc<RecursiveQuadraticExtension>,
+        /// Coefficient independent of the new generator.
         retained: RecursiveQuadraticValue,
+        /// Coefficient multiplying the positive square root.
         radical: RecursiveQuadraticValue,
+        /// Cached exact scalar for the evaluated two-term extension expression.
         real_witness: std::sync::OnceLock<Real>,
     },
 }
 
+/// Substitutions for evaluating a source tower over a different selected-root base.
 pub struct RecursiveQuadraticForeignBaseEmbedding {
+    /// Base whose values this substitution accepts by shared identity.
     pub source_base: Arc<RecursiveQuadraticBaseField>,
+    /// Common tuple on which mapped dense coefficients are reduced.
     pub target_base: Arc<RecursiveQuadraticBaseField>,
+    /// Target index for each source axis, in original source order.
     pub axes: Vec<usize>,
+    /// Image of the source base’s first speed radical.
     pub first_root: RecursiveQuadraticValue,
+    /// Image of the source base’s second speed radical.
     pub second_root: RecursiveQuadraticValue,
+    /// Generator correspondences above the base, in source construction order.
     pub extensions: Vec<RecursiveQuadraticExtensionEmbedding>,
 }
 
 impl RecursiveQuadraticField {
+    /// Constructs a base if each speed polynomial has one axis per selected root.
+    /// The caller supplies valid speed radicands. Construction checks rank and
+    /// records available exact source witnesses for later predicates.
     pub fn base(
         sources: Vec<AlgebraicRootRepresentation>,
         first_speed_squared: DenseTensorPolynomial,
@@ -141,6 +186,8 @@ impl RecursiveQuadraticField {
             })
     }
 
+    /// Adjoins the positive square root of a caller-proved positive radicand.
+    /// Returns `None` for a different field handle. This constructor checks ownership only.
     pub fn extension(&self, radicand: RecursiveQuadraticValue) -> Option<Self> {
         self.same_field(&radicand.field()).then(|| {
             Self::Extension(Arc::new(RecursiveQuadraticExtension {
@@ -189,6 +236,7 @@ impl RecursiveQuadraticField {
         }
     }
 
+    /// Returns the shared base and the extensions in parent-before-child order.
     pub fn base_and_extension_path(
         &self,
     ) -> (
@@ -414,6 +462,8 @@ impl RecursiveQuadraticField {
         Ok(Classification::Decided(Some((joined, embeddings))))
     }
 
+    /// Embeds the scalar with zero radical coefficients at every level.
+    /// Returns `None` if the base polynomial or tower coefficients cannot be formed.
     pub fn constant(&self, value: Real) -> Option<RecursiveQuadraticValue> {
         match self {
             Self::Base(field) => {
@@ -446,6 +496,8 @@ impl RecursiveQuadraticField {
         }
     }
 
+    /// Includes a value from this field or a shared ancestor with zero coefficients
+    /// on every added generator. Returns `None` for an unrelated tower.
     pub fn lift(&self, value: &RecursiveQuadraticValue) -> Option<RecursiveQuadraticValue> {
         if self.same_field(&value.field()) {
             return Some(value.clone());
@@ -479,6 +531,8 @@ impl RecursiveQuadraticField {
         .and_then(|value| self.lift(&value))
     }
 
+    /// Forms a retained term plus a multiple of the extension generator. Both
+    /// coefficients must belong to its immediate parent. A base or mismatched coefficient gives `None`.
     pub fn element(
         &self,
         retained: RecursiveQuadraticValue,
@@ -498,6 +552,7 @@ impl RecursiveQuadraticValue {
     /// If normalization is unavailable, every value stays unchanged,
     /// including its shared identity and cached scalar witness.
     pub fn normalize_positive_scale(values: &mut [Self]) {
+        /// Collect exact rational coefficients once per shared value node in traversal order.
         fn collect<'a>(
             value: &'a RecursiveQuadraticValue,
             coefficients: &mut Vec<&'a HyperRational>,
@@ -529,6 +584,7 @@ impl RecursiveQuadraticValue {
             Some(())
         }
 
+        /// Rebuild each shared node once from normalized integer coefficients, rescaling any cached witness.
         fn rebuild(
             value: &RecursiveQuadraticValue,
             coefficients: &mut impl Iterator<Item = num::BigInt>,
@@ -627,6 +683,8 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Reduce the four dense coefficients by the selected source relations. Returns `None`
+    /// if their ranks differ from the source tuple or reduction is unavailable.
     pub fn from_base(
         field: Arc<RecursiveQuadraticBaseField>,
         expression: TwoSquareRootExpression<DenseTensorPolynomial>,
@@ -653,6 +711,7 @@ impl RecursiveQuadraticValue {
         })
     }
 
+    /// Attach both coefficients to this generator only if they belong to its immediate parent.
     pub fn from_extension(
         field: Arc<RecursiveQuadraticExtension>,
         retained: Self,
@@ -669,6 +728,7 @@ impl RecursiveQuadraticValue {
             })
     }
 
+    /// Clone the defining field handle, preserving identity for arithmetic and lifting.
     pub fn field(&self) -> RecursiveQuadraticField {
         match self.data.as_ref() {
             RecursiveQuadraticValueData::Base { field, .. } => {
@@ -774,6 +834,8 @@ impl RecursiveQuadraticValue {
         equivalent
     }
 
+    /// Rebuild coordinates on a structurally equivalent base. Each extension level
+    /// needs a correspondence from its original generator to the target generator.
     pub fn rebased_to_equivalent_base(
         &self,
         target_base: Arc<RecursiveQuadraticBaseField>,
@@ -806,6 +868,8 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Add matching coordinates in a shared field. A stored zero preserves the other
+    /// value handle. Incompatible fields or unavailable coefficient arithmetic give `None`.
     pub fn add(&self, other: &Self) -> Option<Self> {
         if !self.field().same_field(&other.field()) {
             return None;
@@ -851,6 +915,7 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Subtract in a shared field, preserving the left value for a stored zero subtrahend.
     pub fn subtract(&self, other: &Self) -> Option<Self> {
         if !self.field().same_field(&other.field()) {
             return None;
@@ -861,6 +926,8 @@ impl RecursiveQuadraticValue {
         self.add(&other.scale(&Real::from(-1_i8))?)
     }
 
+    /// Multiply every coefficient by the scalar. Rational zero yields the field zero
+    /// and rational one preserves the original shared value.
     pub fn scale(&self, scale: &Real) -> Option<Self> {
         if scale
             .exact_rational_ref()
@@ -887,6 +954,8 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Multiply in the shared field, reducing products of radical generators by their
+    /// radicands. Incompatible fields or unavailable coefficient arithmetic give `None`.
     pub fn multiply(&self, other: &Self) -> Option<Self> {
         if !self.field().same_field(&other.field()) {
             return None;
@@ -948,6 +1017,8 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Return the parent-field coefficient of the generator in a product. Both
+    /// factors must belong to the same extension. Base or unrelated values give `None`.
     pub fn extension_cross_term(&self, other: &Self) -> Option<Self> {
         let (
             RecursiveQuadraticValueData::Extension {
@@ -974,6 +1045,8 @@ impl RecursiveQuadraticValue {
             .add(&radical.multiply(other_retained)?)
     }
 
+    /// Square the two-term or four-term representation using its own radicands,
+    /// retaining the original handle for a stored zero or unit.
     pub fn square(&self) -> Option<Self> {
         if self.is_coefficientwise_stored_zero() || self.is_coefficientwise_stored_one() {
             return Some(self.clone());
@@ -1043,6 +1116,7 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Recognize a stored unit with zero radical terms recursively, without deciding other algebraic identities.
     pub fn is_coefficientwise_stored_one(&self) -> bool {
         match self.data.as_ref() {
             RecursiveQuadraticValueData::Base { expression, .. } => expression.is_stored_one(),
@@ -1054,6 +1128,7 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Access the exact scalar cache shared by all clones of this value.
     pub fn real_witness(&self) -> &OnceLock<Real> {
         match self.data.as_ref() {
             RecursiveQuadraticValueData::Base { real_witness, .. }
@@ -1075,7 +1150,10 @@ impl RecursiveQuadraticValue {
         cache.get().cloned()
     }
 
+    /// Evaluate using exact scalars for the axes and radicals that contribute.
+    /// Returns `None` when a required witness or real square root is unavailable.
     pub fn compute_exact_real_witness(&self) -> Option<Real> {
+        /// Evaluate a dense row-major tensor using the scalar witnesses for its contributing axes.
         fn tensor_value(
             polynomial: &DenseTensorPolynomial,
             values: &[Option<Real>],
@@ -1084,6 +1162,8 @@ impl RecursiveQuadraticValue {
             if dimensions.len() != values.len() {
                 return None;
             }
+            /// Apply Horner evaluation on one axis. An unwitnessed axis can be skipped
+            /// when all its positive-power coefficient blocks contain only stored rational zeros.
             fn evaluate_axis(
                 polynomial: &DenseTensorPolynomial,
                 values: &[Option<Real>],
@@ -1201,6 +1281,8 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Refine the original base tuple once and bound this value and its radicals
+    /// on that box, applying the requested optional precision to coefficient bounds.
     pub fn interval_with_coefficient_precision(
         &self,
         refinement_steps: usize,
@@ -1216,6 +1298,7 @@ impl RecursiveQuadraticValue {
         self.interval_over_source_box_with_witnesses(&sources, coefficient_precision, false)
     }
 
+    /// Enclose the value after requesting this many source refinements, using the default coefficient bounds.
     pub fn interval(&self, refinement_steps: usize) -> Option<RealInterval> {
         self.interval_with_coefficient_precision(refinement_steps, None)
     }
@@ -1233,6 +1316,9 @@ impl RecursiveQuadraticValue {
         self.interval_over_source_box_with_witnesses(sources, coefficient_precision, true)
     }
 
+    /// Enclose the value on supplied isolators for its own ordered source tuple.
+    /// When enabled, exact scalar witnesses can give singleton intervals. The caller
+    /// preserves source identity. A rank mismatch or unavailable radical bound gives `None`.
     pub fn interval_over_source_box_with_witnesses(
         &self,
         sources: &[AlgebraicRootRepresentation],
@@ -1301,6 +1387,7 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Try to certify the sign from the supplied source box at coefficient precision −64.
     pub fn sign_over_source_box(
         &self,
         sources: &[AlgebraicRootRepresentation],
@@ -1310,6 +1397,9 @@ impl RecursiveQuadraticValue {
             .and_then(dense_strict_interval_sign)
     }
 
+    /// Refine valid source selections at the scheduled counts in the inclusive range,
+    /// up to 512, stopping at the first certified interval sign. Invalid selections
+    /// or an inconclusive schedule return no sign.
     pub fn sign_over_progressively_refined_source_box(
         &self,
         sources: &[AlgebraicRootRepresentation],
@@ -1825,6 +1915,9 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Given independently established nonvanishing, refine the supplied source
+    /// selections until the interval separates. Invalid selectors use the retained
+    /// field route. Step-count overflow reports uncertainty.
     pub fn sign_with_nonzero_certificate_over_source_box(
         &self,
         sources: &[AlgebraicRootRepresentation],
@@ -1862,6 +1955,9 @@ impl RecursiveQuadraticValue {
         }
     }
 
+    /// Decide the sign using stored and interval facts, exact scalar witnesses and
+    /// the recursive radical predicates. The supplied policy governs bounded passes,
+    /// uncertainty and any approximate scalar terminal.
     #[track_caller]
     pub fn sign<C: SelectedAlgebraContext>(
         &self,
@@ -2134,6 +2230,8 @@ impl RecursiveQuadraticValue {
 }
 
 impl RecursiveQuadraticBaseField {
+    /// Returns the selected roots with their best available certified brackets after
+    /// requesting the cumulative refinement count. Exact scalar witnesses give singleton intervals.
     pub fn source_box(&self, refinement_steps: usize) -> Vec<AlgebraicRootRepresentation> {
         if self.sources.is_empty() {
             return Vec::new();
@@ -2179,6 +2277,8 @@ impl RecursiveQuadraticBaseField {
 }
 
 impl RecursiveQuadraticForeignBaseEmbedding {
+    /// Remaps source exponents to the common axes and reduces by their defining relations.
+    /// Returns `None` if the axis map, tensor construction or reduction fails.
     pub fn base_polynomial(
         &self,
         polynomial: &DenseTensorPolynomial,
@@ -2190,6 +2290,8 @@ impl RecursiveQuadraticForeignBaseEmbedding {
         recursive_quadratic_rational_value(&self.target_base, polynomial)
     }
 
+    /// Substitutes the two speed images and their product into the four base terms.
+    /// The target must admit lifts of the mapped coefficients and both speed images.
     pub fn base_expression(
         &self,
         expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
@@ -2211,6 +2313,8 @@ impl RecursiveQuadraticForeignBaseEmbedding {
         rational.add(&first)?.add(&second)?.add(&product)
     }
 
+    /// Transports a source value using its base identity and recorded generator maps.
+    /// Returns `None` if a source node is unknown or its image cannot be lifted into the target.
     pub fn value(
         &self,
         value: &RecursiveQuadraticValue,
@@ -2250,7 +2354,10 @@ impl RecursiveQuadraticForeignBaseEmbedding {
 #[derive(Debug)]
 pub enum RecursiveQuadraticOrderedFieldError<E> {
     /// The selected-algebra context or a field invariant failed.
-    Context(E),
+    Context(
+        /// Original context error, including converted field invariant failures.
+        E,
+    ),
     /// A coefficient sign stayed undecided under the context's policy.
     Uncertain,
 }
@@ -2275,6 +2382,7 @@ pub struct RecursiveQuadraticOrderedFieldContext<C> {
 }
 
 impl<C: SelectedAlgebraContext> RecursiveQuadraticOrderedFieldContext<C> {
+    /// Wrap a coefficient-construction failure using the policy’s field invariant error conversion.
     fn invariant(message: &str) -> RecursiveQuadraticOrderedFieldError<C::Error> {
         RecursiveQuadraticOrderedFieldError::Context(FieldInvariantError(message.to_owned()).into())
     }
@@ -2283,14 +2391,17 @@ impl<C: SelectedAlgebraContext> RecursiveQuadraticOrderedFieldContext<C> {
 impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadraticValue>
     for RecursiveQuadraticOrderedFieldContext<C>
 {
+    /// Propagates a context failure or an unresolved coefficient sign to the polynomial engine.
     type Error = RecursiveQuadraticOrderedFieldError<C::Error>;
 
+    /// Embed a scalar in the context tower and report an invariant error on construction failure.
     fn constant(&mut self, value: &Real) -> Result<RecursiveQuadraticValue, Self::Error> {
         self.field.constant(value.clone()).ok_or_else(|| {
             Self::invariant("a recursive polynomial isolator lost its coefficient-field constant")
         })
     }
 
+    /// Add two compatible coefficient values and report failure through the context error.
     fn add(
         &mut self,
         left: &RecursiveQuadraticValue,
@@ -2301,6 +2412,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         })
     }
 
+    /// Multiply two compatible coefficients using their own shared tower.
     fn multiply(
         &mut self,
         left: &RecursiveQuadraticValue,
@@ -2311,6 +2423,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         })
     }
 
+    /// Scale a coefficient by an exact scalar, preserving any construction failure as an error.
     fn scale(
         &mut self,
         value: &RecursiveQuadraticValue,
@@ -2321,10 +2434,12 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         })
     }
 
+    /// Remove common positive rational content from the coefficient vector when available.
     fn normalize_positive_scale(&mut self, coefficients: &mut [RecursiveQuadraticValue]) {
         RecursiveQuadraticValue::normalize_positive_scale(coefficients);
     }
 
+    /// Translate a strict tower sign into an ordering, reporting uncertainty as an ordered-field error.
     fn sign(&mut self, value: &RecursiveQuadraticValue) -> Result<std::cmp::Ordering, Self::Error> {
         match self
             .policy
@@ -2338,6 +2453,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         }
     }
 
+    /// Limit leading-term eliminations only during a bounded exact predicate pass.
     fn remainder_elimination_budget(&self) -> Option<usize> {
         // Tower coefficients compound at every elimination; a bounded pass
         // keeps only replays of low-degree relations.
@@ -2346,6 +2462,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
             .then_some(BOUNDED_RECURSIVE_REMAINDER_ELIMINATIONS)
     }
 
+    /// Recognize stored or structural zero, then try bounded separation and scalar witnesses.
     fn sign_if_separated(
         &mut self,
         value: &RecursiveQuadraticValue,
@@ -2363,6 +2480,8 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
     }
 }
 
+/// Compares the ordered source representations and both stored speed polynomials.
+/// Enclosure progress and cached witnesses do not participate in this comparison.
 pub fn recursive_quadratic_bases_equivalent(
     first: &RecursiveQuadraticBaseField,
     second: &RecursiveQuadraticBaseField,
@@ -2372,6 +2491,8 @@ pub fn recursive_quadratic_bases_equivalent(
         && first.second_speed_squared == second.second_speed_squared
 }
 
+/// Reduces a dense polynomial at the selected source tuple with all radical
+/// coefficients zero. Rank mismatch or unavailable reduction yields `None`.
 pub fn recursive_quadratic_rational_value(
     base: &Arc<RecursiveQuadraticBaseField>,
     rational: DenseTensorPolynomial,
@@ -2382,6 +2503,11 @@ pub fn recursive_quadratic_rational_value(
     )
 }
 
+/// Transports both speed radicals and subsequent generators into a common tower.
+/// The caller supplies the source-to-target axis correspondence and a tower over
+/// the target base. Matching positive generators can be reused after exact comparison.
+/// A missing embedding yields decided absence. Unresolved comparisons retain their
+/// uncertainty, and context or field invariant errors propagate to the caller.
 pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
     source: &RecursiveQuadraticField,
     target_base: Arc<RecursiveQuadraticBaseField>,
@@ -2503,6 +2629,10 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
     Ok(Classification::Decided(Some((field, embedding))))
 }
 
+/// Returns a tower and the selected nonnegative square root of the mapped speed
+/// polynomial. Existing speed, prior and polynomial-square witnesses can avoid
+/// extending the tower. A zero radicand yields zero. The general sign path
+/// propagates uncertainty and reports a negative radicand as a field error.
 pub fn recursive_foreign_base_root<C: SelectedAlgebraContext>(
     polynomial: DenseTensorPolynomial,
     target_base: &Arc<RecursiveQuadraticBaseField>,
@@ -2626,6 +2756,8 @@ pub fn recursive_foreign_base_root<C: SelectedAlgebraContext>(
     }
 }
 
+/// Returns the positive multiplier between the square roots of proportional speed
+/// radicands. Takes the square root of the proved coefficientwise scale.
 pub fn dense_positive_square_root_scale(
     value: &DenseTensorPolynomial,
     reference: &DenseTensorPolynomial,
@@ -2633,11 +2765,21 @@ pub fn dense_positive_square_root_scale(
     dense_exact_positive_scale(value, reference)?.sqrt().ok()
 }
 
-/// Returns `sqrt(scale)` when `value == scale * reference` coefficientwise
-/// and the scalar is strictly positive. Recursive field joins use this to
-/// recognize the speed-squared polynomials carried through a similarity:
-/// their positive roots differ only by this exact positive factor and must
-/// not be adjoined as independent generators.
+/// Returns the positive coefficientwise multiplier when every coefficient of
+/// the value equals that multiplier times the reference coefficient. Both
+/// tensors must have the same rank. A zero reference, an undecided sign or
+/// an unproved coefficient identity yields `None`.
+///
+/// ```
+/// use hyperreal::Real;
+/// use hypersolve::DenseTensorPolynomial;
+/// use hypersolve::recursive_quadratic_field::{dense_exact_positive_scale, dense_positive_square_root_scale};
+///
+/// let reference = DenseTensorPolynomial::try_new(vec![2], vec![Real::from(1), Real::from(2)]).unwrap();
+/// let value = reference.scale(&Real::from(4)).unwrap();
+/// assert_eq!(dense_exact_positive_scale(&value, &reference), Some(Real::from(4)));
+/// assert_eq!(dense_positive_square_root_scale(&value, &reference), Some(Real::from(2)));
+/// ```
 pub fn dense_exact_positive_scale(
     value: &DenseTensorPolynomial,
     reference: &DenseTensorPolynomial,
@@ -2676,6 +2818,8 @@ pub fn dense_exact_positive_scale(
     Some(scale)
 }
 
+/// Forms the first speed radical if the flag is true, otherwise the second,
+/// using a unit coefficient on that term of the base expression.
 pub fn recursive_quadratic_base_generator(
     base: &Arc<RecursiveQuadraticBaseField>,
     first: bool,
@@ -2694,6 +2838,10 @@ pub fn recursive_quadratic_base_generator(
     )
 }
 
+/// Maps the four dense coefficient terms and recursively transports extension
+/// coefficients using the supplied generator correspondences. The caller must
+/// preserve both speed radicands and the selected axes under this map. Missing
+/// mappings, incompatible coefficient fields or unavailable reductions yield `None`.
 pub fn recursive_rebase_value_preserving_base(
     value: &RecursiveQuadraticValue,
     source_base: &Arc<RecursiveQuadraticBaseField>,
@@ -2755,6 +2903,11 @@ pub fn recursive_rebase_value_preserving_base(
     }
 }
 
+/// Rebuilds a tower over a supplied base with the same speed radicands under
+/// the given source-to-target axis map. The caller establishes the correspondence
+/// of selected roots and speed polynomials. Checks the axis count and indices
+/// even for a base-only field. On success returns the new tower, original base,
+/// and generator maps needed to transport values.
 pub fn recursive_rebase_field_preserving_base(
     field: &RecursiveQuadraticField,
     target_base: Arc<RecursiveQuadraticBaseField>,
@@ -2765,7 +2918,9 @@ pub fn recursive_rebase_field_preserving_base(
     Vec<RecursiveQuadraticExtensionEmbedding>,
 )> {
     let (source_base, source_path) = field.base_and_extension_path();
-    if source_base.sources.len() != axes.len() {
+    if source_base.sources.len() != axes.len()
+        || axes.iter().any(|&axis| axis >= target_base.sources.len())
+    {
         return None;
     }
     let mut target = RecursiveQuadraticField::Base(target_base.clone());
@@ -2791,6 +2946,9 @@ pub fn recursive_rebase_field_preserving_base(
     Some((target, source_base, embeddings))
 }
 
+/// Compacts available low-degree root witnesses and assigns one axis per equal
+/// resulting representation, visiting the first tuple before the second. Both
+/// returned index vectors preserve the order and repetitions of their inputs.
 pub fn recursive_quadratic_source_union(
     first: &[AlgebraicRootRepresentation],
     second: &[AlgebraicRootRepresentation],
@@ -2829,6 +2987,9 @@ pub fn recursive_quadratic_source_union(
 /// Eliminates every recursively retained positive quadratic generator from a
 /// polynomial over that field, leaving the selected dense base plus one free
 /// parameter axis. The result is an enumerator and must be sheet-replayed.
+/// A lone speed-radical term retains the zeros of its speed radicand, including
+/// those selected by a source relation. Each extension above the base requires
+/// its declared strictly positive radicand.
 pub fn recursive_quadratic_polynomial_projection(
     mut coefficients: Vec<RecursiveQuadraticValue>,
 ) -> Option<(Arc<RecursiveQuadraticBaseField>, DenseTensorPolynomial)> {
@@ -2936,16 +3097,35 @@ pub fn recursive_quadratic_polynomial_projection(
                 .filter(|zero| !zero)
                 .count();
                 if nonzero_components <= 1 {
-                    let selected = if !component_is_zero(|expression| &expression.rational) {
-                        component(|expression| &expression.rational)
-                    } else if !component_is_zero(|expression| &expression.first) {
-                        component(|expression| &expression.first)
-                    } else if !component_is_zero(|expression| &expression.second) {
-                        component(|expression| &expression.second)
-                    } else {
-                        component(|expression| &expression.product)
-                    }?;
-                    return Some((field.clone(), selected));
+                    let first = &field.first_speed_squared;
+                    let second = &field.second_speed_squared;
+                    let (mut polynomial, radicands): (_, &[&DenseTensorPolynomial]) =
+                        if !component_is_zero(|expression| &expression.rational) {
+                            (component(|e| &e.rational)?, &[])
+                        } else if !component_is_zero(|expression| &expression.first) {
+                            (component(|e| &e.first)?, &[first])
+                        } else if !component_is_zero(|expression| &expression.second) {
+                            (component(|e| &e.second)?, &[second])
+                        } else if nonzero_components == 0 {
+                            (component(|e| &e.product)?, &[])
+                        } else {
+                            (component(|e| &e.product)?, &[first, second])
+                        };
+                    // P(t) times a speed radical vanishes when either factor does.
+                    // Keeping its radicand preserves these zeros without squaring P.
+                    for radicand in radicands {
+                        if let [constant] = radicand.coefficients()
+                            && constant.zero_status() == ZeroKnowledge::NonZero
+                        {
+                            continue;
+                        }
+                        let factor = dense_tensor_with_output_axis(radicand)?;
+                        polynomial = dense_reduce_selected_root_relations(
+                            polynomial.multiply(&factor)?,
+                            &field.sources,
+                        )?;
+                    }
+                    return Some((field.clone(), polynomial));
                 }
                 let expression = TwoSquareRootExpression {
                     rational: component(|expression| &expression.rational)?,
@@ -3046,6 +3226,10 @@ pub fn recursive_quadratic_polynomial_multiply(
     Some(result)
 }
 
+/// Recover a real polynomial square root with positive lowest nonzero coefficient.
+/// Trim trailing zeros, halve the even valuation, solve ascending coefficients and
+/// replay the square. A zero input gives the zero polynomial. Nonsquares give
+/// decided absence, unresolved signs give uncertainty, and arithmetic errors propagate.
 pub fn polynomial_square_root<C: SelectedAlgebraContext>(
     coefficients: &[Real],
     policy: &C,

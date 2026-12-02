@@ -1,5 +1,6 @@
 //! Exact zero padding must not require unused selected-source witnesses.
 
+/// Selected root and dense tensor fixtures shared with the tower arithmetic tests.
 #[path = "support/recursive_quadratic.rs"]
 #[allow(dead_code)]
 mod support;
@@ -13,11 +14,13 @@ use hypersolve::recursive_quadratic_field::{RecursiveQuadraticField, RecursiveQu
 use hypersolve::{AlgebraicRootRepresentation, DenseTensorPolynomial};
 use support::{constant_tensor, cube_root_two, real, sqrt_two_root};
 
+/// Make the ordered source tuple with both speed radicands fixed at one.
 fn field(sources: Vec<AlgebraicRootRepresentation>) -> RecursiveQuadraticField {
     let one = constant_tensor(sources.len(), real(1));
     RecursiveQuadraticField::base(sources, one.clone(), one).unwrap()
 }
 
+/// Import a rational tensor in the indicated axis order and reduce it at the selected tuple.
 fn value(
     field: &RecursiveQuadraticField,
     dimensions: Vec<usize>,
@@ -36,6 +39,7 @@ fn value(
     .unwrap()
 }
 
+/// Check the independently derived scalar by strict comparison and require its cached witness.
 fn witness(value: &RecursiveQuadraticValue, expected: Real) {
     let actual = value
         .exact_real_value_with_retained_witnesses()
@@ -47,6 +51,7 @@ fn witness(value: &RecursiveQuadraticValue, expected: Real) {
     assert_eq!(value.real_witness().get(), Some(&actual));
 }
 
+/// Retain the cubic axis while evaluating constants whose higher coefficients vanish.
 #[test]
 fn padded_constants_preserve_the_unwitnessed_selected_source() {
     let field = field(vec![cube_root_two()]);
@@ -62,6 +67,7 @@ fn padded_constants_preserve_the_unwitnessed_selected_source() {
     }
 }
 
+/// Reduce one plus the cube of the selected cube root of two before requesting a scalar.
 #[test]
 fn selected_relation_reduction_can_remove_every_generator_dependency() {
     let field = field(vec![cube_root_two()]);
@@ -71,6 +77,8 @@ fn selected_relation_reduction_can_remove_every_generator_dependency() {
     assert!(value.field().same_field(&field));
 }
 
+/// Zero terms may discard an unwitnessed cubic axis in either position. A nonzero
+/// coefficient of size 2⁻⁸⁰ on that axis must still prevent scalar materialization.
 #[test]
 fn mixed_tensor_axis_orders_keep_every_nonzero_dependency() {
     let root = real(2).sqrt().unwrap();

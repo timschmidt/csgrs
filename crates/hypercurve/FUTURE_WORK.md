@@ -2702,12 +2702,14 @@ only for its demonstrated domain; the full closure plan and pre-push qualificati
 of this new increment remain open.
 
 **Selected-field join correspondence increment (2026-10-29).**
-Repeated joins now retain the validated correspondence to each original source
-generator. The baseline preserved exact cubic values but appended a duplicate
+At this checkpoint, repeated joins retained the validated correspondence to
+each original source generator. The baseline preserved exact cubic values but appended a duplicate
 generator when consuming its original second operand: depth grew from two to
-three. Immutable construction links now preserve both operands through repeated
-and diamond joins. Independent equal selections remain distinct unless an
-existing validated construction supplies their correspondence.
+three. Immutable construction links preserved both operands through repeated
+and diamond joins. Independent selections retained their own source records.
+The current join can also reuse a generator value after proving its defining
+equation and membership in the original isolator. Both original selections
+survive that reduction and can be reconsumed after replay.
 
 Definition graphs retain a `JoinedField` operation and replay the original join,
 source selections and coefficient maps. Original denominator checks precede
