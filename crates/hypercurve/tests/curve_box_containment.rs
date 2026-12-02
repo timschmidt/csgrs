@@ -290,6 +290,27 @@ fn an_irrational_extremum_is_decided_without_subdivision() {
             &Point2::new(peak_x.clone(), peak_y.clone())
         ));
     }
+    // Count the hull-only alternative on the same image. A rejected hull
+    // visits both children, so the number of tests and the depth differ.
+    for (exponent, expected_visits, expected_depth) in [(4, 5, 2), (200, 201, 100)] {
+        let top = &peak_y + tiny(exponent);
+        let mut stack = vec![(path.curves()[0].clone(), 0)];
+        let mut visits = 0;
+        let mut deepest = 0;
+        while let Some((piece, depth)) = stack.pop() {
+            visits += 1;
+            deepest = deepest.max(depth);
+            if compare(piece.bounds().unwrap().max_y(), &top) == Ordering::Greater {
+                assert!(
+                    depth < expected_depth,
+                    "hull still crosses at depth {depth}"
+                );
+                let (left, right) = piece.split_at(ratio(1, 2).into()).unwrap();
+                stack.extend([(left, depth + 1), (right, depth + 1)]);
+            }
+        }
+        assert_eq!((visits, deepest), (expected_visits, expected_depth));
+    }
     // The peak itself touches a closed box; refinement cannot prove this.
     assert_contained(&path, &below(peak_y));
 }

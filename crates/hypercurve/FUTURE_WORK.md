@@ -2939,37 +2939,45 @@ existing-query costs and remaining blockers are recorded in `PERFORMANCE.md`.
 - **Witness parameter.** The witness is a point. An arc's native fragment
   parameter is not its curve chart, so a curve parameter is not published.
 
-**Rejected: hull subdivision as the refinement.** Halving until each piece's
-control hull lies in the box decides the 9/4 fixture after one split, but a
-bound `2^-k` above an irrational peak needs about `k` levels (201 hull tests
-and 10.7 ms for `k = 200`, against 42 µs for the derivative roots), and a
-tangent bound at an irrational parameter is never decided, because a hull
-exceeds the curve wherever the curve's maximum is interior. Derivative roots
-decide both exactly.
+**Hull subdivision experiment.** One midpoint split suffices for the cubic
+whose peak is 9/4. For the separate cubic with its maximum at
+`(5 - sqrt(7))/6`, an upper bound `2^-200` above the peak takes 201 hull
+tests and reaches depth 100. The original timing was 10.7 ms for
+subdivision and 43.4 µs for the warm derivative-root query at that upper
+bound. At exact
+tangency the irrational parameter lies inside a piece at every finite
+dyadic depth. Its ordinate is a weighted average of the piece's control
+ordinates with every weight positive. Since that coordinate is nonconstant,
+some control ordinate exceeds the attained maximum. The derivative-root
+query can certify tangency directly.
 
 **C07 fixtures 2 to 4 (Alumina `ef94d9e`), with R24 follow-up (2026-11-04).**
-- *Set distance and same-parameter distance.* `BezierFlatteningCertificate`
-  bounds the distance between the curve and its chords as point sets: each
-  control lies in the capsule around its chord, so every curve point is
-  within the bound of the chord and, by continuity of the projection on the
-  chord, every chord point is within the bound of the curve. It is not a
-  same-parameter bound: `C(t) = (t^3, 0)` flattens to one chord at any bound,
-  while `L(t) = (t, 0)` is 3/8 away at `t = 1/2` (a test records this). No
-  API names it as one, and the offset verifiers name their same-parameter
-  bounds explicitly, so there is no conflation to fix. The polyline does not
-  publish each chord's source parameter interval; a consumer that needs a
-  pointwise certificate builds it from the control net, as Alumina does.
+- *Set distance and same-parameter distance.* On a certified span the
+  convex control hull lies in the closed tolerance capsule around its chord.
+  For rational spans the accepted local hull requires weights of common
+  nonzero sign. Every curve point therefore lies within tolerance of the
+  chord. Projection of the continuous curve onto the chord reaches both
+  endpoints and every point between them, proving the reverse distance
+  bound. A point chord is covered by its endpoint disk. The surrounding
+  policy evaluation records any approximate decision. The certificate
+  publishes the requested tolerance and subdivision statistics. The example
+  `C(t) = (t³, 0)` flattens to one chord at every positive tolerance, yet
+  `L(t) = (t, 0)` is 3/8 away at `t = 1/2`. A pointwise claim needs
+  its own parameter correspondence and proof.
 - *Fidelity across split and copy.* The R24 curve/path milestone now retains
   per-output source, metric, bound and consumed qualification through extraction,
   supported edits and checked native replay. Selected source parameters are not
   projected to scalars. See the [single owner qualification](PERFORMANCE.md#r24-per-output-parallel-fidelity-2026-11-04)
   for the demonstrated domain and costs. Filled arrangements, other consumers
-  and command quantization remain open; Alumina's moving-join policy retains
-  its own conservative span classification.
-- *Step quantization.* No Hypercurve or Hyperpath API rounds to a machine
-  lattice or writes commands back into source geometry. Alumina rounds with
-  `Real::round_certified` and keeps source and canonical-command travel checks
-  separate; `8 * 1600/3 = 12800/3` rounds to 4267 steps, `8.000625` mm.
+  and command quantization remain open. At the cited Alumina revision a
+  moving join requires two line motion elements traced to source spans
+  classified as lossless.
+- *Step quantization.* At Alumina revision `ef94d9e`, the compiler uses
+  `Real::round_certified` on the scaled source position and checks the
+  signed command error in millimetres. The 8 mm source endpoint fits the
+  8.0003 mm travel limit. At 1600/3 steps/mm it rounds from 12800/3 to
+  4267 steps, or exactly 8.000625 mm. The separate canonical travel check
+  rejects that command.
 
 ## 11. Resource experiments H16–H20 (2026-10-23)
 

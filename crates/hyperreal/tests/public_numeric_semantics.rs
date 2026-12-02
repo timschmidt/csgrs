@@ -39,6 +39,41 @@ fn certified_integer_operations_cover_signs_and_half_ties() {
     }
 }
 
+/// An angle-addition identity perturbed by a signed dyadic can straddle zero
+/// at the sign predicate's precision. The nearest and truncated integer
+/// are both zero throughout that enclosure. Scaling the same value can
+/// cross integer boundaries and then requires its own proof.
+#[test]
+fn rounding_within_the_zero_cell_does_not_require_the_sign() {
+    let addition_zero = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    let unit = Real::from(2).powi_i64(-2048).unwrap();
+    for direction in [-1, 0, 1] {
+        let value = &addition_zero + Real::from(direction) * &unit;
+        assert_eq!(value.round_certified(), Ok(BigInt::from(0)));
+        assert_eq!(value.trunc_certified(), Ok(BigInt::from(0)));
+        assert_eq!(value.fract_certified().unwrap(), value);
+        if direction != 0 {
+            let scaled = &value * Real::from(2).powi_i64(2050).unwrap();
+            for integer in [scaled.round_certified(), scaled.trunc_certified()] {
+                match integer {
+                    Ok(n) => assert_eq!(n, BigInt::from(4 * direction)),
+                    Err(problem) => assert_eq!(problem, Problem::Exhausted),
+                }
+            }
+        }
+    }
+    let mut interrupted = addition_zero + &unit;
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    interrupted.abort(flag.clone());
+    assert_eq!(interrupted.round_certified(), Err(Problem::Cancelled));
+    assert_eq!(interrupted.trunc_certified(), Err(Problem::Cancelled));
+    flag.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(interrupted.round_certified(), Ok(BigInt::from(0)));
+    assert_eq!(interrupted.trunc_certified(), Ok(BigInt::from(0)));
+}
+
 #[test]
 /// Check 8,224 numerator/denominator pairs against integer Euclidean floor/ceiling oracles for both Real and Computable.
 /// Also check +/-pi, sqrt(2), exp(sqrt(2)), and 2^4096+pi before/after formatting separate instances.

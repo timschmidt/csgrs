@@ -4,13 +4,16 @@
 use hyperreal::Real;
 use num::BigInt;
 
+/// Three serialized, non-rational representations of exact zero from periodic charts.
 const ZEROS: &str = include_str!("fixtures/periodic-rounding-zeros.json");
 
+/// Decode the fixture anew so prior predicates cannot supply cached facts to this call.
 fn fresh(index: usize) -> Real {
     let values: Vec<Real> = serde_json::from_str(ZEROS).unwrap();
     values[index].clone()
 }
 
+/// Require a fresh zero to give zero for either directed integer boundary.
 #[test]
 fn periodic_zero_offsets_round_from_cold_serialized_expressions() {
     for index in 0..3 {
@@ -23,6 +26,7 @@ fn periodic_zero_offsets_round_from_cold_serialized_expressions() {
     }
 }
 
+/// Translate each zero to seven integers and check floor and ceiling on both sides and at equality.
 #[test]
 fn translated_integer_boundaries_and_tiny_offsets_keep_their_direction() {
     let gap = (Real::one() / Real::from(1_000_000_000_000_u64)).unwrap();
@@ -41,6 +45,7 @@ fn translated_integer_boundaries_and_tiny_offsets_keep_their_direction() {
     }
 }
 
+/// Add each decoded zero at both half ties and check nearest and toward-zero rounding separately.
 #[test]
 fn exact_half_boundaries_round_away_from_zero_after_replay() {
     let half = (Real::one() / Real::from(2)).unwrap();

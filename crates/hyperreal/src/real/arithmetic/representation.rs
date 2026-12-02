@@ -582,10 +582,28 @@ impl Real {
         }
     }
 
+    /// Certify integer zero when a closed enclosure of the scaled value lies
+    /// strictly inside the rounding operation's open interval around zero.
+    /// Touching a boundary leaves the result open. An enclosure refused because
+    /// its evaluation observed an abort reports cancellation.
+    fn certify_zero_integer_within(&self, radius: &Rational) -> Result<BigInt, Problem> {
+        let [lower, upper] = self
+            .certified_rational_interval(Self::CERTIFIED_INTEGER_COMPARE_TOLERANCE)
+            .ok_or(Problem::Cancelled)?;
+        if lower > -radius && &upper < radius {
+            Ok(BigInt::from(0))
+        } else {
+            Err(Problem::Exhausted)
+        }
+    }
+
     /// Certified truncation toward zero as an integer.
     /// Rational storage truncates directly. Otherwise certify sign at -1024,
     /// choose ceiling for negative values and floor for positive values, or return
-    /// zero for proved zero. An unresolved sign returns Problem::Exhausted.
+    /// zero for proved zero. If the sign stays open, an enclosure strictly
+    /// inside (−1, 1) still certifies zero. This enclosure check reports an
+    /// observed abort as [`Problem::Cancelled`] and insufficient separation
+    /// as [`Problem::Exhausted`].
     pub fn trunc_certified(&self) -> Result<BigInt, Problem> {
         if let Some(rational) = self.exact_rational_ref() {
             crate::trace_dispatch!("real", "integer-rounding", "trunc-exact-rational");
@@ -609,14 +627,16 @@ impl Real {
                 sign: RealSign::Positive,
                 ..
             } => self.floor_certified(),
-            CertifiedRealSign::Unknown { .. } => Err(Problem::Exhausted),
+            CertifiedRealSign::Unknown { .. } => self.certify_zero_integer_within(&Rational::one()),
         }
     }
 
     /// Certified nearest integer, with ties rounded away from zero.
     /// Certify sign at -1024, then ceil(x-1/2) for negative or floor(x+1/2)
-    /// for positive values. Proved zero returns zero; unresolved sign or directional
-    /// rounding returns Problem::Exhausted. This is not IEEE ties-to-even rounding.
+    /// for positive values. Proved zero returns zero. When the sign stays open,
+    /// an enclosure strictly inside (−1/2, 1/2) suffices to round to zero.
+    /// This enclosure check reports an observed abort as [`Problem::Cancelled`].
+    /// An unresolved rounding boundary returns [`Problem::Exhausted`].
     pub fn round_certified(&self) -> Result<BigInt, Problem> {
         crate::trace_dispatch!("real", "integer-rounding", "round-certified");
         let half = Self::new(Rational::fraction(1, 2).expect("2 is nonzero"));
@@ -633,7 +653,7 @@ impl Real {
                 sign: RealSign::Positive,
                 ..
             } => (self + &half).floor_certified(),
-            CertifiedRealSign::Unknown { .. } => Err(Problem::Exhausted),
+            CertifiedRealSign::Unknown { .. } => self.certify_zero_integer_within(&half.rational),
         }
     }
 

@@ -2,6 +2,13 @@
 
 ## [0.14.0] - Unreleased
 
+### Certified integer rounding
+
+- `round_certified` and `trunc_certified` can now return zero for a symbolic
+  input of undecided sign when its certified enclosure lies strictly inside
+  the interval that rounds to zero. This enclosure check distinguishes an
+  observed abort from insufficient separation. Half ties still round away from zero.
+
 ### Native reciprocal admission
 
 - `Computable::inverse_until` checks the nonzero domain of a defined native

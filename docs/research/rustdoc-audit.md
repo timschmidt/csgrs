@@ -37162,11 +37162,121 @@ its chord, while the points at parameter one half are 3/8 apart.
   tool tests passed. The metadata scan accounted for 4,606 tracked paths
   including 3,014 Rust sources. Whole-repository semantic coverage is open.
 
+## Certified integer rounding and fidelity of transformed parallels
+
+At `927ce1e46`, `Real::round_certified` returned `Err(Exhausted)` on
+`z - 2^-2048`, where the angle-addition identity gives
+`z = sin(e + 1) - sin(e) cos(1) - cos(e) sin(1) = 0`. Its sign could
+remain unresolved while the rounded integer was uniquely determined.
+The scalar owner now uses a certified interval on the scaled value after
+the sign query returns unknown. Strict inclusion in (−1/2, 1/2) proves
+nearest integer zero. Strict inclusion in (−1, 1) proves truncation to
+zero. A wide enclosure leaves the result unresolved. The enclosure API
+returns no interval when it observes an abort, which now propagates as
+`Problem::Cancelled`. The existing routes still handle signed half ties. The precision floor for
+the unscaled basis does not bound total work or the scaled interval width.
+
+The public regression covers the exact identity and both perturbation
+signs, fractional-part reconstruction, scaling to ±4, an observed abort
+and retry. The scaled control permits an exact integer or exhaustion and
+rejects false zero. Reviewed the integer operations in
+`crates/hyperreal/src/real/arithmetic/representation.rs`, their consumers in
+`crates/hyperreal/tests/public_numeric_semantics.rs` and the complete
+`crates/hyperreal/tests/periodic_rounding.rs`. The latter starts from
+three fresh serialized periodic-chart expressions and retains the directed
+integer and half-tie controls. This fallback extends P1/P3/P6 completion
+for a common rounding interval. It supplies no general symbolic zero test.
+
+Independently checked every node of
+`crates/hyperreal/tests/fixtures/periodic-rounding-zeros.json`. Treating
+π and `A = atan(3/4)` as formal variables over the rationals makes each
+numerator identically zero, before the common outer scale of 1/2. The
+three trees have 173, 258 and 130 nodes. Throughout the original inverse
+operations the nonzero guards reduce to π², −A or ±(π/2 − A), with π
+also guarding its named reciprocal. All hold since 0 < A < π/4. This
+check uses no Hyperreal simplifier or floating-point equality.
+
+Reviewed all of `crates/hypercurve/src/curve_fidelity.rs` against the
+construction and SVG graph readers and writers (P15/P19/P20). The public
+receipt names an immediate operand, which can have its own receipt. A
+pointwise bound and an exact image are separate claims. Restrictions retain
+the original conservative bound. Affine transport compares against the
+transformed reference parallel. The private records now document shared
+path ownership, qualification at publication, chart edits, replay order,
+candidate geometry and recognition of identity maps.
+
+Extended `crates/hypercurve/tests/parallel_fidelity.rs` with an independent
+composition through SVG reload. Applying `(2x+y+3, y−2)` followed by
+`(x+4, 3x+y+2)` gives `(2x+y+7, 6x+4y+9)`. The witness checks both
+linear rows, translation, the transported point at one quarter, the bound
+scaled by 13, and the source-parameter claim for each output metric.
+This checks a noncommuting pair alongside the earlier single-shear and
+inverse-edit controls.
+
+Section 10 of `crates/hypercurve/FUTURE_WORK.md` now distinguishes visited
+hulls from depth. Exact rational de Casteljau subdivision of the cubic with
+control ordinates 0, 3, 1, 0 reproduced the original 5, 9, 17, 25, 65
+and 201 visits at clearances 2 to the negative powers 4, 8, 16, 24, 64
+and 200. The corresponding maximum depths were 2, 4, 8, 12, 32 and 100.
+`crates/hypercurve/tests/curve_box_containment.rs` checks the first and
+last pairs using public split and bounds operations. The timings in the
+ledger belong to the historical experiment.
+
+Inspected Alumina interface revision `ef94d9e`. In the core compiler
+`round_certified` selects a step before checking its command-space error.
+In the motion scheduler a moving line join requires both motion elements
+to refer to spans classified as lossless. The machine-profile fixture
+first admits the 8 mm endpoint under an 8.0003 mm travel limit and then
+rejects 4267 steps at 1600/3 steps per millimetre, which command exactly
+12801/1600 mm. The source geometry and commanded endpoint have separate
+owners and travel predicates.
+
+### Validation
+
+- The old public rounding regression failed with `Err(Exhausted)` in place
+  of integer zero. On the corrected implementation the standalone sign
+  probe returned `Unknown` at −1024 for all three inputs, while their
+  enclosures lay strictly inside (−1/2, 1/2) and rounding returned zero.
+- All-features release runs passed ten public numeric tests, three cold
+  periodic-rounding tests, twelve checked-scientific tests and two targeted
+  scalar and S-expression unit tests. The ten public numeric tests also
+  passed with default features disabled.
+- Native Hypercurve passed ten parallel-fidelity tests including its
+  fresh-process replay, five graph-admission tests, four flattening tests
+  and ten closed-box tests.
+- WASI passed all thirteen scalar and periodic-rounding tests and nine
+  fidelity tests under Node 24.22.3. The temporary manifest compiled the
+  tracked integration test sources with their shipping Rust dependencies.
+  The native fresh-process test was outside the single-process guest run.
+- Private Rustdoc JSON for the fidelity module had documentation on 61/61
+  declarations with default features disabled and 69/69 with SVG enabled.
+  All six authored trait items had documentation in both builds. Both
+  emitted eleven derived clone, debug and equality methods. The scalar HTML
+  rendered the fallback's strict bounds and observed-cancellation outcome.
+- HyperBRep's spatial restriction and native replay test passed. Inspected
+  the rendered public metric and receipt, the private edit and receipt
+  fields, and the documented affine composition order. The Hyperreal and
+  Hypercurve private HTML builds passed with warnings denied.
+- Both Alumina machine-profile travel tests passed against the integrated
+  crates, with interface `ef5061183` and firmware `9c874b2b8`. The
+  firmware dependency emitted its existing `AtomicU32::fetch_update`
+  deprecation warning. Across the native runs 59 distinct tests passed.
+  The WASI runs passed 22.
+- Focused release Clippy passed with warnings denied for both owning
+  crates and the changed rounding and fidelity integration targets.
+  Workspace formatting, spelling, staged whitespace, repository size
+  limits and the ten scope tool tests passed. The complete tracked-path
+  inventory still covers 4,606 files, including 3,014 Rust sources.
+
 ## Next work
 
-The integration register still has three partial files. Resume section 10
-of the Hypercurve future-work ledger at the historical subdivision costs,
-CAM fidelity and quantization records. Resume the interval progress ledger
+The integration register still has three partial files. Resume section 11
+of the Hypercurve future-work ledger at resource experiments H16–H20.
+For H18 check the eager preparation of potentially fallible Bézier ranges
+and the common intersection path for a pair with a polynomial support in
+`crates/hypercurve/src/curve_region_boolean.rs`. The historical capsule
+dispatch fixture covers the deferred Bézier/Bézier case.
+Resume the interval progress ledger
 at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 

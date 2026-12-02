@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Integer rounding near zero (2026-12-02)
+
+`Real::round_certified` and `trunc_certified` can now return zero when a
+symbolic value has undecided sign and its enclosure lies strictly inside
+the corresponding rounding interval. If that enclosure check observes an
+abort request, handle `Problem::Cancelled` before retrying. An enclosure
+that reaches a rounding boundary can still yield `Problem::Exhausted`.
+`fract_certified` propagates the truncation outcome.
+
 ## Closed-range ordered-field root isolation (2026-12-02)
 
 Recompute saved Bernstein root lists if the coefficient field could decline an

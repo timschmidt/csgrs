@@ -1,103 +1,164 @@
-//! Source fidelity follows the existing immutable parameter lineage.
+//! Fidelity of a generated parallel follows its immutable curve parameter lineage.
+//!
+//! Each receipt describes one output span relative to its immediate source. A
+//! restriction keeps the span's original bound. Image maps transport both the
+//! reference curve and that bound. Exact native replay checks the candidate
+//! against the source before publishing a new receipt.
 use super::*;
 
 /// What a retained parallel-construction receipt proves about its output.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CurveParallelFidelityMetric2 {
-    /// The image is the exact selected normal parallel. This does not assert
-    /// that an arbitrary native reparameterization is the source parameter.
+    /// The original output has the exact parallel image. After edits the claim
+    /// concerns the restricted or transformed image, in its current traversal.
+    /// The receipt supplies no pointwise source-parameter correspondence.
     ExactImage,
     /// Euclidean distance to the exact normal parallel at the corresponding
-    /// source parameter, throughout the certified source span.
+    /// source parameter, throughout the certified source span. Under an affine
+    /// edit the reference is the image of that parallel under the same map.
     SameParameterEuclidean,
 }
 
+/// Construction inputs and qualification shared by all output spans of a path.
 pub(crate) struct ParallelFidelityConstructionData2 {
+    /// Operand path in its original coordinate frame, including any earlier receipts.
     pub(crate) path: CurvePath2,
+    /// Signed left-normal distance applied to the operand.
     pub(crate) distance: Real,
+    /// Verifier depth requested during generation. A reader supplies its own limit.
     pub(crate) max_verification_depth: usize,
+    /// Set before publication. True records consumption of the approximate policy.
     pub(crate) qualified: OnceLock<bool>,
 }
 
-// Stop public auto-trait proofs at this existing shared allocation rather than
-// expanding the entire recursive provenance graph in every consumer. The
-// concrete definition must still satisfy every bound here; no manual unsafe
-// Send/Sync assertion or omitted source relation is involved.
+/// Borrow the concrete definition through one shared allocation. The trait
+/// bounds check thread and unwind safety without requiring every public
+/// consumer to expand the recursive path and provenance types.
 trait SharedFidelityConstruction2:
     Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe
 {
+    /// Borrow the construction that owns the source path and its qualification.
     fn definition(&self) -> &ParallelFidelityConstructionData2;
 }
 
 impl SharedFidelityConstruction2 for ParallelFidelityConstructionData2 {
+    /// Expose this allocation directly.
     fn definition(&self) -> &ParallelFidelityConstructionData2 {
         self
     }
 }
 
+/// Shared handle to the parallel construction used by its span receipts.
 #[derive(Clone)]
-pub(crate) struct ParallelFidelityConstruction2(Arc<dyn SharedFidelityConstruction2>);
+pub(crate) struct ParallelFidelityConstruction2(
+    /// One type-erased allocation retaining the concrete path and construction inputs.
+    Arc<dyn SharedFidelityConstruction2>,
+);
 
 impl ParallelFidelityConstruction2 {
+    /// Place a construction in a shared allocation before attaching its output spans.
     pub(crate) fn new(definition: ParallelFidelityConstructionData2) -> Self {
         Self(Arc::new(definition))
     }
 
     #[cfg(feature = "svg")]
+    /// Identify sharing during one native graph traversal while the handle is live.
     pub(crate) fn allocation_key(&self) -> *const () {
         Arc::as_ptr(&self.0).cast()
     }
 }
 
 impl std::ops::Deref for ParallelFidelityConstruction2 {
+    /// Concrete path, distance, depth request and qualification of the construction.
     type Target = ParallelFidelityConstructionData2;
 
+    /// Borrow the definition behind this handle.
     fn deref(&self) -> &Self::Target {
         self.0.definition()
     }
 }
 
+/// Select the immediate operand curve within a shared path construction.
 #[derive(Debug)]
 pub(crate) struct ParallelFidelitySource2 {
+    /// Path and construction inputs common to its generated pieces.
     pub(crate) construction: ParallelFidelityConstruction2,
+    /// Zero-based index in that path, checked when a native graph is read.
     pub(crate) index: usize,
 }
 
+/// Exact edit of a span after verification, retained for transport and native replay.
 #[derive(Clone, Debug)]
 pub(crate) enum ParallelFidelityEdit2 {
-    Restriction(Real, Real, bool),
+    /// Restrict in the preceding curve's native chart.
+    Restriction(
+        /// First native parameter.
+        Real,
+        /// Last native parameter.
+        Real,
+        /// Whether consecutive restrictions use affine unit-interval parameter maps.
+        bool,
+    ),
+    /// Traverse the same span in the opposite direction.
     Reversal,
-    Similarity(Similarity2),
-    // The index is consumed by optional native SVG replay.
+    /// Map both the output and its reference by a certified similarity.
+    Similarity(
+        /// Exact coefficients, positive scale and orientation of the map.
+        Similarity2,
+    ),
+    /// Extract a native Bézier fragment for subsequent edits or replay.
     #[cfg_attr(not(feature = "svg"), allow(dead_code))]
-    NativeSpan(usize),
+    NativeSpan(
+        /// Fragment index in the parent's decomposition.
+        usize,
+    ),
     #[cfg(feature = "svg")]
-    Affine([Real; 6]),
+    /// Affine image retained by the native SVG backend.
+    Affine(
+        /// Row-major linear part followed by the two translation coordinates.
+        [Real; 6],
+    ),
 }
 
 /// One proved image transport, in construction-to-result order.
 #[derive(Clone, Copy, Debug)]
 pub enum CurveParallelFidelityTransform2<'a> {
     /// A similarity transports Euclidean bounds by its exact positive scale.
-    Similarity(&'a Similarity2),
+    Similarity(
+        /// Map from the preceding frame to the next.
+        &'a Similarity2,
+    ),
     /// An affine image `[a,b,c,d,x,y]` retains the transformed reference image.
     /// Its Euclidean bound uses `|a|+|b|+|c|+|d|`, a certified operator bound;
     /// no offset/affine commutation or unchanged physical distance is claimed.
-    Affine(&'a [Real; 6]),
+    Affine(
+        /// Linear rows followed by translation in the target frame.
+        &'a [Real; 6],
+    ),
 }
 
+/// One retained edit, linked backwards from the current curve.
 pub(crate) struct ParallelFidelityStep2 {
+    /// Preceding edit, absent at the original verified span.
     pub(crate) parent: Option<Arc<ParallelFidelityStep2>>,
+    /// Action applied after the parent.
     pub(crate) edit: ParallelFidelityEdit2,
 }
 
+/// Original per-span evidence shared across exact edits of that output.
 pub(crate) struct ParallelFidelityReceipt2 {
+    /// Operand path and index of its generating curve.
     pub(crate) source: Arc<ParallelFidelitySource2>,
+    /// Inclusive source chart interval for this original candidate.
     pub(crate) source_range: ParamRange,
+    /// Kind of geometric correspondence established at construction.
     pub(crate) metric: CurveParallelFidelityMetric2,
+    /// Euclidean distance bound in the original frame, zero for an exact image.
     pub(crate) error_bound: Real,
+    /// Accepted verifier leaves for this span, zero for the exact construction.
     pub(crate) verification_leaf_count: usize,
     #[cfg(feature = "svg")]
+    /// Unedited native output geometry retained for revalidation during SVG replay.
     pub(crate) candidate: Option<CurveGeometry2>,
 }
 
@@ -110,13 +171,16 @@ pub(crate) struct ParallelFidelityReceipt2 {
 /// This is separate from numerical certainty of the current operation.
 #[derive(Clone, Copy, Debug)]
 pub struct CurveParallelFidelity2<'a> {
+    /// Current view whose parameter domain limits valid pointwise queries.
     curve: &'a Curve2,
+    /// Shared evidence for the unedited output.
     receipt: &'a ParallelFidelityReceipt2,
+    /// Root chart and edit history used to transport that evidence.
     lineage: &'a CurveParameterLineage2,
 }
 
 impl CurveParallelFidelity2<'_> {
-    /// Authored operand, including any preceding source-fidelity evidence.
+    /// Immediate operand curve, which may itself be a generated output with a receipt.
     pub fn source_curve(&self) -> &Curve2 {
         &self.receipt.source.construction.path.curves()[self.receipt.source.index]
     }
@@ -279,6 +343,8 @@ impl Curve2 {
         })
     }
 
+    /// Bind the receipt to the unique native lineage of a newly constructed
+    /// primitive before publication. SVG builds also retain its candidate geometry.
     pub(crate) fn with_parallel_fidelity(mut self, receipt: ParallelFidelityReceipt2) -> Self {
         #[cfg(feature = "svg")]
         let receipt = {
@@ -304,6 +370,9 @@ impl Curve2 {
 }
 
 impl CurveParameterLineage2 {
+    /// Extend a verified lineage, cancelling adjacent reversals, composing
+    /// compatible chart restrictions and image maps, and eliding recognized
+    /// identities. A lineage without a receipt leaves the edit closure unevaluated.
     pub(super) fn record_fidelity_edit(
         &self,
         edit: impl FnOnce() -> ParallelFidelityEdit2,
@@ -373,6 +442,7 @@ impl CurveParameterLineage2 {
 
 impl Curve2 {
     #[cfg(feature = "svg")]
+    /// Borrow the native lineage receipt and newest edit for graph encoding.
     pub(crate) fn parallel_fidelity_replay(
         &self,
     ) -> Option<(
@@ -410,6 +480,7 @@ impl Curve2 {
 }
 
 impl std::fmt::Debug for ParallelFidelityConstruction2 {
+    /// Show construction metadata without recursively formatting its operand path.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ParallelFidelityConstruction2")
             .field("source_curve_count", &self.path.curves().len())
@@ -420,6 +491,7 @@ impl std::fmt::Debug for ParallelFidelityConstruction2 {
     }
 }
 impl std::fmt::Debug for ParallelFidelityReceipt2 {
+    /// Show the selected source, metric and bound without traversing candidate geometry.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ParallelFidelityReceipt2")
             .field("source", &self.source)
@@ -431,6 +503,7 @@ impl std::fmt::Debug for ParallelFidelityReceipt2 {
     }
 }
 impl std::fmt::Debug for ParallelFidelityStep2 {
+    /// Show this edit and whether it has a predecessor without formatting the entire chain.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ParallelFidelityStep2")
             .field("edit", &self.edit)
@@ -439,6 +512,7 @@ impl std::fmt::Debug for ParallelFidelityStep2 {
     }
 }
 
+/// Recognize an identity from stored rational matrix entries and translations.
 fn affine_is_identity(c: [&Real; 6]) -> bool {
     [c[0], c[3]]
         .iter()
@@ -449,6 +523,7 @@ fn affine_is_identity(c: [&Real; 6]) -> bool {
 }
 
 #[cfg(feature = "svg")]
+/// Read the two linear rows and translation from an edit known to be an image map.
 fn affine_coefficients(edit: &ParallelFidelityEdit2) -> [Real; 6] {
     match edit {
         ParallelFidelityEdit2::Similarity(map) => {
@@ -461,6 +536,8 @@ fn affine_coefficients(edit: &ParallelFidelityEdit2) -> [Real; 6] {
 }
 
 #[cfg(feature = "svg")]
+/// Substitute the first affine map into the second, using degree-one
+/// polynomials with unit denominators. Missing coefficients represent zero.
 fn compose_affine(first: &[Real; 6], second: &[Real; 6]) -> [Real; 6] {
     use hypersolve::BivariatePolynomial;
     let one = BivariatePolynomial::new(vec![vec![Real::one()]]);

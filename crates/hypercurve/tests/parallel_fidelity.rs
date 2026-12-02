@@ -297,6 +297,56 @@ fn shear_transports_the_reference_image_and_uses_a_proved_operator_bound() {
                     .coincides_with(&expected.into())?
             );
         }
+        // Apply (x+4, 3x+y+2) after (2x+y+3, y-2). Reversing those
+        // maps changes both the linear part and the translation.
+        let second_document = export_svg_document(&image).unwrap().replacen(
+            "<path ",
+            "<path transform=\"matrix(1 3 0 1 4 2)\" ",
+            1,
+        );
+        let composed = import_svg_document(&second_document).unwrap();
+        let restored = replay(composed.paths()[0].curves());
+        assert_eq!(restored.len(), path.curves().len());
+        for (original, current) in path.curves().iter().zip(&restored) {
+            let receipt = current.parallel_fidelity().unwrap();
+            let maps = receipt.image_transforms();
+            let [CurveParallelFidelityTransform2::Affine(coefficients)] = maps.as_slice() else {
+                panic!("consecutive affine edits retain one composed reference map");
+            };
+            assert_eq!(**coefficients, [2, 1, 6, 4, 7, 9].map(Real::from));
+            assert_eq!(
+                receipt.error_bound(),
+                original.parallel_fidelity().unwrap().error_bound() * Real::from(13)
+            );
+            let parameter = CurveParameter2::from(q(1, 4));
+            let point = original.point_at(&parameter)?;
+            let p = point.coordinates().unwrap();
+            let expected = Point2::new(
+                Real::from(2) * p.x() + p.y() + Real::from(7),
+                Real::from(6) * p.x() + Real::from(4) * p.y() + Real::from(9),
+            );
+            assert!(
+                current
+                    .point_at(&parameter)?
+                    .coincides_with(&expected.into())?
+            );
+            let source_parameter = receipt.source_parameter_at(&parameter)?;
+            match receipt.metric() {
+                CurveParallelFidelityMetric2::ExactImage => assert!(source_parameter.is_none()),
+                CurveParallelFidelityMetric2::SameParameterEuclidean => {
+                    let span = original
+                        .parallel_fidelity()
+                        .unwrap()
+                        .construction_source_range()
+                        .clone();
+                    let expected = span.start() + q(1, 4) * (span.end() - span.start());
+                    assert_eq!(
+                        source_parameter.unwrap().compare(&expected.into())?,
+                        std::cmp::Ordering::Equal
+                    );
+                }
+            }
+        }
         let derived = image.paths()[0]
             .curves()
             .iter()
