@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Coarse tangent and cotangent enclosures (2026-12-02)
+
+Hyperinterval can now complete finite tangent and cotangent images on the
+grid with exponent `i32::MAX` when the certified quotient magnitude fits
+in the first cell. For example, tangent maps `[0, 1]` radians into the
+closed dyadic enclosure `[0, 1] × 2^i32::MAX` with complete domain
+coverage. Materializing the scaled divisor previously exhausted the
+size budget. Callers that track deterministic work can observe a lower
+debit on coarse grids. A rounded pair of rays that covers the entire
+line still carries partial coverage when the source crosses a pole.
+
 ## Finite projection of Bézier spans and procedural parallels (2026-12-02)
 
 Chord acceptance now includes the distance from the represented span to

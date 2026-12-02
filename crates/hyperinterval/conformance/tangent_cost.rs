@@ -1,12 +1,16 @@
 //! Completed tangent/cotangent images by width, scale, precision and backend.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
+/// Release per-thread MPFR caches used during fixture verification.
 mod mpfr_cache;
 use hyperinterval::{DyadicBudget, DyadicInterval, ExtendedInterval};
 use std::{hint::black_box, time::Instant};
 #[cfg(not(target_env = "msvc"))]
 #[path = "../tests/support/tangent_oracle.rs"]
+/// Independent directed values and branch counts for the finite benchmark sources.
 mod oracle;
+/// Report twenty timed batches of sixteen completed images per case, after warmup.
+/// Work units come from one untimed call. Finite oracle checks require the MPFR backend.
 fn main() {
     println!("backend,case,precision,sample,elapsed_ns,completed_images,work_units_per_image");
     for (case, a, b, e) in [
@@ -88,6 +92,7 @@ fn main() {
             };
             let (image, units) = work();
             assert_eq!(image.range.components(), &[ExtendedInterval::entire()]);
+            assert_eq!(image.domain, hyperinterval::DomainCoverage::Partial);
             black_box(image);
             for _ in 0..16 {
                 black_box(work());

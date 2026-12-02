@@ -1,18 +1,23 @@
+//! Exact branch topology, directed output cells, shared budgets and split-image replay.
 #![cfg(feature = "dyadic")]
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
+/// Release MPFR caches on each independent oracle thread.
 mod mpfr_cache;
 use hyperinterval::ExtendedInterval as E;
 #[cfg(feature = "serde")]
 use hyperinterval::IntervalSet2;
 use hyperinterval::{DomainCoverage, DyadicBudget, DyadicInterval, IntervalError};
+/// Fresh per-call allowance for the near-pole, large-phase and subnormal fixtures.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(32768, 10_000_000_000_000)
 }
+/// Construct the closed interval from integer endpoints in units of `2^e`.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
 #[test]
+/// One tangent pole separates two rays. The sole cotangent pole has no defined image.
 fn pole_images_and_exact_endpoint_pole() {
     let x = DyadicInterval::new(1.into(), 2.into(), 0).unwrap();
     let image = x
@@ -29,6 +34,7 @@ fn pole_images_and_exact_endpoint_pole() {
 }
 
 #[test]
+/// Check no-work empty/unbounded images, whole branches and the reflected limits at zero.
 fn exact_zero_empty_endpoint_limits_and_whole_branches() {
     for cot in [false, true] {
         let empty = E::<DyadicInterval>::empty();
@@ -96,6 +102,7 @@ fn exact_zero_empty_endpoint_limits_and_whole_branches() {
 
 #[cfg(feature = "rational")]
 #[test]
+/// Finite adapters preserve exact zero, empty-domain precedence and the finite branch result.
 fn finite_and_empty_adapters_preserve_domain_errors_and_receipts() {
     use hyperinterval::RationalInterval as I;
     use hyperreal::Rational as R;
@@ -131,11 +138,77 @@ fn finite_and_empty_adapters_preserve_domain_errors_and_receipts() {
     );
 }
 
+/// A very coarse output grid still distinguishes the sign, poles and local coverage.
+#[test]
+fn extreme_coarse_grid_preserves_signed_cells_and_excluded_poles() {
+    let p = i32::MAX;
+    for (cot, a, b, component, coverage) in [
+        (
+            false,
+            0,
+            1,
+            E::from_finite(d(0, 1, p)),
+            DomainCoverage::Complete,
+        ),
+        (
+            false,
+            -1,
+            0,
+            E::from_finite(d(-1, 0, p)),
+            DomainCoverage::Complete,
+        ),
+        (
+            true,
+            2,
+            2,
+            E::from_finite(d(-1, 0, p)),
+            DomainCoverage::Complete,
+        ),
+        (
+            true,
+            0,
+            1,
+            E::above(d(0, 0, 0)).unwrap(),
+            DomainCoverage::Partial,
+        ),
+        (false, 1, 2, E::entire(), DomainCoverage::Partial),
+    ] {
+        let source = d(a, b, 0);
+        let result = if cot {
+            source.cot(p, &mut budget())
+        } else {
+            source.tan(p, &mut budget())
+        }
+        .unwrap();
+        assert_eq!(result.range.components(), &[component]);
+        assert_eq!(result.domain, coverage);
+        #[cfg(feature = "rational")]
+        {
+            let rational = source.to_rational(&mut budget()).unwrap();
+            let replay = if cot {
+                rational.cot(p, &mut budget())
+            } else {
+                rational.tan(p, &mut budget())
+            };
+            assert_eq!(replay.unwrap(), result);
+        }
+    }
+    // cot(1/8) lies in (0,8) and cot(1/16) in (8,16). A coarser
+    // output grid alone does not justify accepting its first cell.
+    for (e, cell) in [(-3, d(0, 1, 3)), (-4, d(1, 2, 3))] {
+        let image = d(1, 1, e).cot(3, &mut budget()).unwrap();
+        assert_eq!(image.range.components(), &[E::from_finite(cell)]);
+        assert_eq!(image.domain, DomainCoverage::Complete);
+    }
+}
+
 #[cfg(not(target_env = "msvc"))]
 #[path = "support/tangent_oracle.rs"]
+/// Independent MPFR point and GMP pole-index expectations.
 mod oracle;
 #[cfg(not(target_env = "msvc"))]
 #[test]
+/// Compare the component bounds and domain receipt across a signed dyadic grid and explicit crossings.
 fn periodic_poles_and_monotone_ranges_match_mpfr() {
     use oracle::End::Value as V;
     for e in [-8, -1, 2] {
@@ -159,6 +232,7 @@ fn periodic_poles_and_monotone_ranges_match_mpfr() {
 
 #[cfg(all(feature = "rational", not(target_env = "msvc")))]
 #[test]
+/// Check non-dyadic ratios, both sides of quarter turns, and phases through 2^512.
 fn exact_rational_sources_near_poles_and_huge_phases() {
     use hyperinterval::RationalInterval as I;
     use hyperreal::Rational as R;
@@ -211,6 +285,7 @@ fn exact_rational_sources_near_poles_and_huge_phases() {
 
 #[cfg(not(target_env = "msvc"))]
 #[test]
+/// Distinguish resource limits from pole incidence, then reuse the recovered split set in exp.
 fn tiny_and_large_sources_refuse_then_retry_without_false_poles() {
     use oracle::End::Value as V;
     for (a, e, p) in [
@@ -258,6 +333,7 @@ fn tiny_and_large_sources_refuse_then_retry_without_false_poles() {
 
 #[cfg(all(feature = "rational", not(target_env = "msvc")))]
 #[test]
+/// An unresolved near-pole point can retry; coarse rounding may join the rays of a true crossing.
 fn near_pole_uncertainty_is_not_a_proved_pole_and_rounding_can_close_gaps() {
     use hyperinterval::RationalInterval as I;
     use hyperreal::Rational as R;
@@ -299,9 +375,11 @@ fn near_pole_uncertainty_is_not_a_proved_pole_and_rounding_can_close_gaps() {
 
 #[cfg(feature = "serde")]
 #[test]
+/// Replay the two exact outward rays in a child and take the cotangent of each.
 fn replay_then_another_pole_operation_in_fresh_process() {
     /// Exact child test filter bound to the payload receipt.
     const CASE: &str = "replay_then_another_pole_operation_in_fresh_process";
+    /// Environment key carrying the parent's serialized split interval into the child.
     const ENV: &str = "HYPERINTERVAL_TANGENT_REPLAY";
     if let Ok(bytes) = std::env::var(ENV) {
         let set: IntervalSet2<DyadicInterval> = serde_json::from_str(&bytes).unwrap();
@@ -332,4 +410,5 @@ fn replay_then_another_pole_operation_in_fresh_process() {
 
 #[cfg(feature = "serde")]
 #[path = "support/replay_binary.rs"]
+/// Require a child receipt for this exact test and payload.
 mod replay_binary;

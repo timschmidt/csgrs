@@ -1,5 +1,8 @@
+//! Compare tangent and cotangent images of signed dyadic and rational fixtures
+//! with directed MPFR bounds, then replay their serialized components through arctangent.
 #![no_main]
 #[path = "../../../hyperreal/tests/support/mpfr.rs"]
+/// Release thread-local MPFR state used by the independent oracle.
 mod mpfr_cache;
 use hyperinterval::{
     DomainCoverage, DyadicBudget, DyadicInterval, ExtendedInterval as E, IntervalSet2,
@@ -9,6 +12,7 @@ use hyperreal::Rational;
 use libfuzzer_sys::fuzz_target;
 use rug::Rational as Q;
 #[path = "../../tests/support/tangent_oracle.rs"]
+/// Compute branch counts and grid endpoints independently for each generated source.
 mod oracle;
 fuzz_target!(|data: [i16; 4]| {
     let [a, b, c, p] = data;

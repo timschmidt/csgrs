@@ -2,18 +2,22 @@
 use hyperinterval::{DomainCoverage, DyadicInterval, IntervalError, IntervalSet2, RangeEnclosure};
 use rug::{Float, Integer, Rational, float::Round};
 #[path = "set_oracle.rs"]
+/// Exact outward grid rounding and extraction of ordered component endpoints.
 mod set_oracle;
 pub use set_oracle::{End, Source, actual, q};
 #[path = "phase_oracle.rs"]
+/// Directed π/2 bounds for independent quarter-turn indices.
 mod phase_oracle;
 pub use phase_oracle::half_pi;
-// Each branch is bounded by consecutive poles. This closed-form floor
-// calculation is independent of production's extremum-residue scan.
+/// Number the branches between consecutive poles using the floor of the
+/// signed quarter-turn index (shifted by one for tangent) divided by two.
 fn branch(x: &Rational, cot: bool, pi: &(Rational, Rational)) -> Integer {
     let half_index = phase_oracle::index(x, pi);
     let shifted = if cot { half_index } else { half_index + 1 };
     (Rational::from(shifted) / 2i32).floor().numer().clone()
 }
+/// Evaluate both directed MPFR endpoint approximations on the source branch.
+/// Cotangent reverses their order before the final outward grid rounding.
 fn point(
     x: &Rational,
     cot: bool,
@@ -44,6 +48,8 @@ fn point(
         precision,
     )
 }
+/// Count interior and endpoint poles independently, then round and normalize the
+/// surviving monotone branches. A cotangent singleton at zero has empty domain.
 pub fn expected(
     source: &Source,
     precision: i32,
@@ -91,6 +97,7 @@ pub fn expected(
     }
     Ok((parts, DomainCoverage::Partial))
 }
+/// Require the exact domain outcome and every ordered bound of the independently rounded image.
 pub fn verify(
     result: Result<RangeEnclosure<IntervalSet2<DyadicInterval>>, IntervalError>,
     source: &Source,

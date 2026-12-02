@@ -1,4 +1,7 @@
-//! Pole incidence and monotone branches reuse certified trigonometric bounds.
+//! Closed images of tangent and cotangent for connected intervals in radians.
+//! A certified count of crossed poles determines the branch topology. The finite
+//! ends of each branch are rounded outward to multiples of `2^precision`. Two
+//! rays can touch after rounding even when the exact image omits an open gap.
 use crate::trigonometry::{Function, Reduced, Source, extrema, reduce, series, wide};
 #[cfg(feature = "rational")]
 use crate::trigonometry::{reserve_rational_sources, signed_rational_source};
@@ -8,34 +11,44 @@ use crate::{
 };
 use num_bigint::BigInt;
 use num_traits::{One, Zero};
+/// A single closed dyadic interval, possibly unbounded in either direction.
 type Extended = ExtendedInterval<DyadicInterval>;
+/// Up to two normalized components and the domain coverage of this operation.
 type Image = RangeEnclosure<IntervalSet2<DyadicInterval>>;
+/// Selects the quotient, its pole lattice and its direction on each branch.
 #[derive(Clone, Copy)]
 enum PoleFunction {
+    /// Sine divided by cosine, increasing between odd multiples of π/2.
     Tan,
+    /// Cosine divided by sine, decreasing between multiples of π.
     Cot,
 }
 impl PoleFunction {
+    /// Whether zero is a pole and the right endpoint supplies the branch minimum.
     fn cot(self) -> bool {
         matches!(self, Self::Cot)
     }
 }
 impl DyadicInterval {
-    /// Tight closed tangent enclosure on the requested grid, retaining split
-    /// images around poles. Empty maps to empty/Complete; excluded poles report
-    /// Partial. Certified phase selection distinguishes no pole, one pole and
+    /// Tight closed tangent enclosure in radians on the grid of spacing
+    /// `2^precision`. Empty maps to empty/Complete. Excluding an odd multiple
+    /// of π/2 reports Partial even if outward rounding joins the two rays.
+    /// Certified phase selection distinguishes no pole, one pole and
     /// full-branch coverage. An unresolved numerical denominator causes further
     /// refinement or typed exhaustion, never a whole-range fallback.
-    /// All nested work uses the caller's DyadicBudget; its exclusions apply.
+    /// Nested arithmetic shares the caller's [`DyadicBudget`]. A working
+    /// exponent outside the signed 32-bit range can also return [`IntervalError::Overflow`].
     pub fn tan(&self, precision: i32, budget: &mut DyadicBudget) -> Result<Image, IntervalError> {
         self.pole_trig(PoleFunction::Tan, precision, budget)
     }
-    /// Tight closed cotangent enclosure. Zero-only input returns EmptyDomain;
-    /// endpoint/interior poles use one-sided limits and Partial coverage.
+    /// Tight closed cotangent enclosure in radians. Zero-only input returns
+    /// [`IntervalError::EmptyDomain`]. Excluding a multiple of π at an endpoint
+    /// or in the interior uses one-sided limits and reports Partial coverage.
     /// Other semantics and resource accounting match [`Self::tan`].
     pub fn cot(&self, precision: i32, budget: &mut DyadicBudget) -> Result<Image, IntervalError> {
         self.pole_trig(PoleFunction::Cot, precision, budget)
     }
+    /// Handle empty and undefined singletons before borrowing the common-scale endpoints.
     fn pole_trig(
         &self,
         function: PoleFunction,
@@ -67,11 +80,12 @@ impl crate::RationalInterval {
     pub fn tan(&self, precision: i32, budget: &mut DyadicBudget) -> Result<Image, IntervalError> {
         self.pole_trig(PoleFunction::Tan, precision, budget)
     }
-    /// Cotangent of the exact rational source, including the exact zero pole.
+    /// Cotangent of the exact rational source in radians, excluding multiples of π.
     /// See [`DyadicInterval::cot`] for limits and shared-budget semantics.
     pub fn cot(&self, precision: i32, budget: &mut DyadicBudget) -> Result<Image, IntervalError> {
         self.pole_trig(PoleFunction::Cot, precision, budget)
     }
+    /// Admit both stored ratios and their possible reductions before copying canonical parts.
     fn pole_trig(
         &self,
         function: PoleFunction,
@@ -105,8 +119,9 @@ impl crate::RationalInterval {
     }
 }
 impl Extended {
-    /// Tangent including unbounded connected sources: each contains full
-    /// branches and poles, so its image is the entire line with Partial coverage.
+    /// Tangent of a connected source in radians. Each unbounded source contains
+    /// full branches and poles, giving the entire line with Partial coverage
+    /// without spending numerical work. Finite sources use [`DyadicInterval::tan`].
     pub fn tan(&self, precision: i32, budget: &mut DyadicBudget) -> Result<Image, IntervalError> {
         match self.view() {
             View::Empty => image(IntervalSet2::empty(), DomainCoverage::Complete),
@@ -124,18 +139,23 @@ impl Extended {
         }
     }
 }
+/// Attach operation-local domain coverage to an already normalized range.
 fn image(
     range: IntervalSet2<DyadicInterval>,
     domain: DomainCoverage,
 ) -> Result<Image, IntervalError> {
     Ok(RangeEnclosure { range, domain })
 }
+/// Publish the full real line when a complete branch and an excluded pole are proved.
 fn whole() -> Result<Image, IntervalError> {
     image(
         IntervalSet2::from_interval(Extended::entire()),
         DomainCoverage::Partial,
     )
 }
+/// Reduce ordered finite endpoints on a shared scale. Exclude zero endpoint
+/// poles from the interior count and refine unresolved phases or quotients
+/// against the original source until the grid bounds are certified.
 fn range(
     a: Source<'_>,
     b: Source<'_>,
@@ -220,6 +240,7 @@ fn range(
         working = working.checked_mul(2).ok_or(IntervalError::Overflow)?;
     }
 }
+/// Copy the selected outward endpoint of a nonempty enclosure as a dyadic singleton.
 fn endpoint(
     x: &DyadicInterval,
     lower: bool,
@@ -230,6 +251,8 @@ fn endpoint(
     budget.reserve(n.bits().max(1), 1, false)?;
     DyadicInterval::point(n.clone(), e)
 }
+/// Orient the endpoint enclosures by monotonicity and join the closed branch images.
+/// An absent endpoint represents the one-sided limit at a cotangent pole.
 fn assemble(
     left: Option<DyadicInterval>,
     right: Option<DyadicInterval>,
@@ -273,6 +296,9 @@ fn assemble(
         (None, None) => unreachable!("zero-only cotangent was rejected at ingress"),
     }
 }
+/// Enclose a defined endpoint using the reduced quadrant and a positive
+/// sine/cosine quotient. Return `None` if the divisor could include zero or
+/// the rounded quotient spans more than one cell. Ingress handles cotangent at zero.
 fn evaluate(
     source: Reduced,
     function: PoleFunction,
@@ -295,9 +321,20 @@ fn evaluate(
     if denominator.signs().contains_zero() {
         return Ok(None);
     }
-    let numerator = series(source.argument, !denominator_cosine, working, budget)?
-        .intersection(&unit, budget)?;
-    let value = numerator.div(&denominator, precision, budget)?;
+    let (lower, _, scale) = denominator.bounds().expect("positive divisor");
+    // The numerator is at most one. If the divisor's leading bit times the
+    // grid spacing is at least one, the entire magnitude fits in the first
+    // cell. Comparing exponents avoids forming a grid-sized integer divisor.
+    let value = if precision > 0
+        && i128::from(lower.bits()) - 1 + i128::from(scale) + i128::from(precision) >= 0
+    {
+        budget.reserve(1, 2, false)?;
+        DyadicInterval::new(0.into(), 1.into(), precision)?
+    } else {
+        let numerator = series(source.argument, !denominator_cosine, working, budget)?
+            .intersection(&unit, budget)?;
+        numerator.div(&denominator, precision, budget)?
+    };
     let value = if (source.quadrant % 2 == 1) ^ source.negative {
         value.neg(budget)?
     } else {

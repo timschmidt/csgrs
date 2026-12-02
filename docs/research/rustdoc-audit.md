@@ -35503,11 +35503,60 @@ passed the dispatch-trace test and both README tests. Its quick atlas
 ran 13 operations, including curve, path and region line meshes. No
 comparative throughput claim is attached to this run.
 
+## Tangent and cotangent on coarse dyadic grids (2 December 2026)
+
+Reviewed the tangent and cotangent admission section of
+`INTERVAL_REFACTOR_PROGRESS.md`. The 619 archived files reproduce the
+registered 124,164,420 bytes and SHA-256 digest. The historical coverage
+figures and timings describe the compiler and source in that record.
+
+| Whole file | Reviewed behavior |
+| --- | --- |
+| `crates/hyperinterval/src/tangent.rs` | All six public methods, rational ingress, phase and pole selection, endpoint evaluation, monotonicity, output normalization and shared-budget refusal. |
+| `crates/hyperinterval/tests/tangent.rs` | Empty and zero-only sources, directed near-pole and huge-phase checks, signed coarse cells, endpoint limits, resource retry and fresh-process reuse of both rays. |
+| `crates/hyperinterval/tests/support/tangent_oracle.rs` | GMP branch indices, MPFR argument enclosures on one branch, monotonic rounding, coverage and component order. |
+| `crates/hyperinterval/conformance/tangent_cost.rs` | Input scales, untimed finite oracle checks, warmup, work debits and sample grouping. The entire-line control now checks the partial-domain receipt as well as the range. |
+| `crates/hyperinterval/fuzz/fuzz_targets/tangent.rs` | Four signed input words, four directed rational/dyadic checks, exact split-set replay, subsequent arctangent and the unbounded tangent control. |
+
+On `f0c1b8fa9`, tangent of `[0, 1]` at precision `i32::MAX` returned
+`SizeExhausted` with 32,768 magnitude bits and 10¹³ work units. The
+represented output needs only mantissas zero and one. The endpoint kernel
+had already proved a positive divisor but attempted to shift it for
+integer division. For a coarse grid, the leading bit of the divisor's
+lower bound can prove that multiplying the divisor by the grid spacing
+gives at least one. Since the reduced numerator is at most one, the
+quotient then fits in the first magnitude cell. Quadrant parity and odd
+symmetry determine its sign. The new regression
+checks both signs, agreement across dyadic and rational sources, the
+one-sided cotangent limit, and a tangent pole whose rounded rays meet.
+Cotangents of 1/8 and 1/16 radians exercise opposite sides of the upper
+edge of the first cell on a grid of spacing eight.
+
+Private library Rustdoc JSON attached prose to all 21 authored declarations
+in the module. One generated `Clone::clone` inherited its trait contract.
+The fixture and oracle had prose on all eight named items emitted in their
+private JSON. The expanded harness registered all nine tests. Reviewed its
+local replay key and receipt, the expanded cost entry point, and the two
+generated fuzz entry points. Warning-denied private HTML rendered the
+public grid contract and both endpoint evaluation and branch assembly.
+
+The all-feature native tangent, periodic ingress, trigonometry and
+arctangent harnesses passed 24 tests, including child replay. All nine
+tangent tests passed in release mode and the five dyadic-only cases passed
+on Rust 1.88. The 12 crate doctests, focused warning-denied Clippy and
+formatting checks passed. Hypersolve passed its four rational Horner
+value and dispatch comparisons. The dyadic library built for Thumb hard-float
+on Rust 1.88 and for WASI Preview 1 with Serde. The fuzz executable ran
+six fixed inputs and a 200-run native smoke without coverage
+instrumentation. The release probe completed 1,560 samples of 16 images
+across all 78 groups.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the selected chord replay increment
-and the interval progress ledger at tangent and cotangent admission. The remaining
+and the interval progress ledger at Cartesian interval algebra and dependency
+boundary admission. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.
 
