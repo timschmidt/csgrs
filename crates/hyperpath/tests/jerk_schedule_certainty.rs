@@ -1,0 +1,262 @@
+//! Whole-phase feed bounds and certified input signs for constant-jerk route-length replay.
+use hyperlimit::{Point2, PredicatePolicy};
+use hyperpath::{
+    FeedPathElement, JerkRampPhaseProposal, JerkRampSpanProposal, LinePathSegment,
+    RouteCertificationError, certify_jerk_ramp_feed_schedule,
+    certify_multi_phase_jerk_ramp_feed_schedule, plan_monotonic_jerk_transition,
+};
+use hyperreal::Real;
+
+include!("../../hypersolve/tests/support/hidden_positive.rs");
+
+/// Constructs the directed segment from the origin to (length, 0).
+fn line(length: i64) -> FeedPathElement {
+    let point = |x| Point2::new(Real::from(x), Real::zero());
+    FeedPathElement::Line(
+        LinePathSegment::new(point(0), point(length), PredicatePolicy::STRICT).unwrap(),
+    )
+}
+
+/// Embeds a half-integer feed exactly.
+fn half(numerator: i64) -> Real {
+    (Real::from(numerator) / Real::from(2)).unwrap()
+}
+
+/// Replays an off-midpoint peak and trough at both traversal orientations,
+/// including exact contact with each allowed feed boundary.
+#[test]
+fn jerk_ramp_replay_certifies_the_entire_quadratic_feed_range() {
+    // T=6 and a(t)=2−4t/3 put the maximum at t=3/2, where
+    // v=v0+3/2. At t=0 and t=3 the feed equals v0.
+    // Negating the acceleration produces the corresponding interior minimum.
+    for (v0, v1, cap, a0, a1, length, safe) in [
+        (30, 6, 32, 2, -6, 78, false),
+        (30, 6, 33, 2, -6, 78, true),
+        (2, 26, 28, -2, 6, 18, false),
+        (3, 27, 28, -2, 6, 21, true),
+    ] {
+        let route = [line(length)];
+        for (start, end, start_acceleration, end_acceleration) in
+            [(v0, v1, a0, a1), (v1, v0, -a1, -a0)]
+        {
+            let ramp = JerkRampSpanProposal {
+                start_feed: half(start),
+                end_feed: half(end),
+                start_acceleration: start_acceleration.into(),
+                end_acceleration: end_acceleration.into(),
+                traversal_time: 6.into(),
+            };
+            let phases = [vec![JerkRampPhaseProposal {
+                path_length: length.into(),
+                ramp: ramp.clone(),
+            }]];
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                let span = certify_jerk_ramp_feed_schedule(
+                    &route,
+                    std::slice::from_ref(&ramp),
+                    half(cap),
+                    6.into(),
+                    2.into(),
+                    policy,
+                )
+                .unwrap();
+                let multi = certify_multi_phase_jerk_ramp_feed_schedule(
+                    &route,
+                    &phases,
+                    half(cap),
+                    6.into(),
+                    2.into(),
+                    policy,
+                )
+                .unwrap();
+                for report in [
+                    &span.spans[0].certification,
+                    &multi.elements[0].phases[0].certification,
+                ] {
+                    assert_eq!(report.all_satisfied(), safe);
+                    assert_eq!(report.certified_violation_rows, usize::from(!safe));
+                    if !safe {
+                        let violation = report
+                            .rows
+                            .iter()
+                            .find(|row| row.status.is_certified_violation())
+                            .unwrap();
+                        assert_eq!(
+                            violation.name,
+                            if a0 > 0 {
+                                "jerk ramp interior feed cap"
+                            } else {
+                                "jerk ramp interior feed nonnegative"
+                            }
+                        );
+                    }
+                }
+                assert_eq!(span.all_satisfied(), safe);
+                assert_eq!(multi.all_satisfied(), safe);
+            }
+        }
+    }
+}
+
+/// Checks the public verdict against an independent stationary-point calculation
+/// for constant, monotone and reversing accelerations on integer-length lines.
+#[test]
+fn quadratic_feed_replay_agrees_with_the_exact_stationary_point() {
+    for a0 in -2_i64..=2 {
+        for a1 in -2_i64..=2 {
+            for v0 in [0, 1, 4, 12] {
+                let v1 = v0 + 3 * (a0 + a1);
+                let length = 6 * (v0 + 2 * a0 + a1);
+                if v1 < 0 || length <= 0 {
+                    continue;
+                }
+                let route = [line(length)];
+                let ramp = JerkRampSpanProposal {
+                    start_feed: v0.into(),
+                    end_feed: v1.into(),
+                    start_acceleration: a0.into(),
+                    end_acceleration: a1.into(),
+                    traversal_time: 6.into(),
+                };
+                let endpoint_cap = v0.max(v1).max(1);
+                for cap in [endpoint_cap, endpoint_cap + 1] {
+                    // At a(t)=0 the feed is v0 + 3*a0²/(a0−a1).
+                    // Cross-multiply by a positive denominator so the oracle
+                    // uses integer arithmetic independent of the replay.
+                    let safe = if a0 * a1 < 0 {
+                        let denominator = (a0 - a1).abs();
+                        let numerator = v0 * denominator + 3 * a0 * a0 * (a0 - a1).signum();
+                        (0..=cap * denominator).contains(&numerator)
+                    } else {
+                        true
+                    };
+                    let report = certify_jerk_ramp_feed_schedule(
+                        &route,
+                        std::slice::from_ref(&ramp),
+                        cap.into(),
+                        2.into(),
+                        1.into(),
+                        PredicatePolicy::STRICT,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        report.all_satisfied(),
+                        safe,
+                        "a0={a0}, a1={a1}, v0={v0}, cap={cap}"
+                    );
+                    assert_eq!(
+                        report.spans[0].certification.has_certified_violation(),
+                        !safe
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A cap near the middle Bernstein control still has macroscopic headroom
+/// over the peak. A cap just below the actual maximum must never certify.
+#[test]
+fn jerk_ramp_checks_a_symbolic_cap_at_the_control_and_at_the_peak() {
+    let route = [line(78)];
+    let ramp = JerkRampSpanProposal {
+        start_feed: 15.into(),
+        end_feed: 3.into(),
+        start_acceleration: 2.into(),
+        end_acceleration: (-6).into(),
+        traversal_time: 6.into(),
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let replay = |cap| {
+            certify_jerk_ramp_feed_schedule(
+                &route,
+                std::slice::from_ref(&ramp),
+                cap,
+                6.into(),
+                2.into(),
+                policy,
+            )
+            .unwrap()
+        };
+        let epsilon = hidden_positive();
+        // The exact maximum is 33/2 while the middle control is 21.
+        for cap in [Real::from(21) + &epsilon, Real::from(21) - &epsilon] {
+            assert!(replay(cap).all_satisfied());
+        }
+        let unsafe_report = replay(half(33) - epsilon);
+        assert_eq!(unsafe_report.first_unsatisfied_span(), Some(0));
+        let rows = &unsafe_report.spans[0].certification.rows;
+        let bound = rows
+            .iter()
+            .find(|row| row.name == "jerk ramp interior feed cap")
+            .unwrap();
+        assert!(bound.status.is_unknown() || bound.status.is_certified_violation());
+        assert!(
+            rows.iter()
+                .filter(|row| row.name != bound.name)
+                .all(|row| row.status.is_certified_satisfied())
+        );
+    }
+}
+
+/// An unresolved start feed cannot become a valid zero, and a positive duration
+/// below the approximation floor cannot be diagnosed as exactly zero.
+#[test]
+fn jerk_schedule_input_signs_require_certificates_under_both_policies() {
+    let route = [line(1)];
+    let tiny = hidden_positive();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (start_feed, traversal_time) in
+            [(-tiny.clone(), Real::one()), (Real::one(), tiny.clone())]
+        {
+            let ramp = JerkRampSpanProposal {
+                start_feed,
+                end_feed: Real::one(),
+                start_acceleration: Real::zero(),
+                end_acceleration: Real::zero(),
+                traversal_time,
+            };
+            let phase = JerkRampPhaseProposal {
+                path_length: Real::one(),
+                ramp: ramp.clone(),
+            };
+            assert_eq!(
+                certify_jerk_ramp_feed_schedule(
+                    &route,
+                    &[ramp],
+                    2.into(),
+                    1.into(),
+                    1.into(),
+                    policy
+                )
+                .unwrap_err(),
+                RouteCertificationError::PredicateUnresolved
+            );
+            assert_eq!(
+                certify_multi_phase_jerk_ramp_feed_schedule(
+                    &route,
+                    &[vec![phase]],
+                    2.into(),
+                    1.into(),
+                    1.into(),
+                    policy
+                )
+                .unwrap_err(),
+                RouteCertificationError::PredicateUnresolved
+            );
+        }
+        assert_eq!(
+            plan_monotonic_jerk_transition(
+                &route[0],
+                -tiny.clone(),
+                1.into(),
+                2.into(),
+                1.into(),
+                1.into(),
+                policy
+            )
+            .unwrap_err(),
+            RouteCertificationError::PredicateUnresolved
+        );
+    }
+}

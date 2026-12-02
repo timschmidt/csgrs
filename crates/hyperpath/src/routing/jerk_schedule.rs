@@ -218,6 +218,7 @@ impl MultiPhaseJerkRampFeedScheduleReport {
 /// separate policy. The returned proposal is released only if
 /// [`certify_multi_phase_jerk_ramp_feed_schedule`] independently certifies its
 /// phase kinematics, feed/acceleration/jerk limits, length sum, and continuity.
+/// Input signs require certified decisions under either policy.
 pub fn plan_monotonic_jerk_transition(
     element: &FeedPathElement,
     start_feed: Real,
@@ -227,6 +228,7 @@ pub fn plan_monotonic_jerk_transition(
     max_jerk: Real,
     policy: PredicatePolicy,
 ) -> Result<PlannedMonotonicJerkTransition, RouteCertificationError> {
+    let policy = policy.certified_only();
     require_nonnegative_feed(&start_feed, policy)?;
     require_nonnegative_feed(&end_feed, policy)?;
     require_positive_feed(&max_feed_rate, policy)?;
@@ -306,9 +308,14 @@ pub fn plan_monotonic_jerk_transition(
 /// acceleration caps, jerk cap `(j*T)^2 - (a1-a0)^2 >= 0`, the velocity
 /// identity `2*(v1-v0) - (a0+a1)*T = 0`, and the denominator-free length
 /// identity `6*L - 6*v0*T - (2*a0+a1)*T^2 = 0`. A midpoint feed cap is also
-/// replayed from `v(T/2) = v0 + T*(3*a0+a1)/8`, which guards a common
-/// antagonistic case where endpoint speeds are valid but the affine
-/// acceleration proposal drives the interior feed outside the process window.
+/// replayed from `v(T/2) = v0 + T*(3*a0+a1)/8`. The quadratic Bernstein
+/// coefficients of both `v(t)` and `max_feed_rate − v(t)` establish the bounds
+/// over the entire closed time interval, including extrema away from the midpoint.
+///
+/// Input signs require certified decisions under either policy. For valid inputs,
+/// inspect [`JerkRampFeedScheduleReport::all_satisfied`] for the replay verdict.
+/// The report checks each element independently. A caller assembling elements
+/// must also establish continuity at their joins.
 pub fn certify_jerk_ramp_feed_schedule(
     route: &[FeedPathElement],
     proposals: &[JerkRampSpanProposal],
@@ -317,6 +324,7 @@ pub fn certify_jerk_ramp_feed_schedule(
     max_jerk: Real,
     policy: PredicatePolicy,
 ) -> Result<JerkRampFeedScheduleReport, RouteCertificationError> {
+    let policy = policy.certified_only();
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
@@ -362,7 +370,9 @@ pub fn certify_jerk_ramp_feed_schedule(
 /// have identical feed and acceleration states. Following Yap's exact
 /// computation paradigm, a controller's phase decomposition remains a
 /// candidate until all local kinematic, continuity, and path-length predicates
-/// are certified exactly.
+/// are certified exactly. Continuity rows link phases *within* each element.
+/// Check [`MultiPhaseJerkRampFeedScheduleReport::all_satisfied`] before using
+/// the proposal. An undecided input sign returns `PredicateUnresolved`.
 pub fn certify_multi_phase_jerk_ramp_feed_schedule(
     route: &[FeedPathElement],
     phases: &[Vec<JerkRampPhaseProposal>],
@@ -371,6 +381,7 @@ pub fn certify_multi_phase_jerk_ramp_feed_schedule(
     max_jerk: Real,
     policy: PredicatePolicy,
 ) -> Result<MultiPhaseJerkRampFeedScheduleReport, RouteCertificationError> {
+    let policy = policy.certified_only();
     if route.is_empty() {
         return Err(RouteCertificationError::EmptyRoute);
     }
@@ -418,6 +429,7 @@ pub fn certify_multi_phase_jerk_ramp_feed_schedule(
     Ok(MultiPhaseJerkRampFeedScheduleReport { elements })
 }
 
+/// Builds the endpoint, integral, midpoint and whole-phase feed checks for one fixed proposal.
 fn certify_jerk_ramp_span_candidate(
     path_length: Real,
     proposal: &JerkRampSpanProposal,
@@ -486,18 +498,65 @@ fn certify_jerk_ramp_span_candidate(
         time,
     ));
     problem.add_constraint(midpoint_feed_cap_constraint(
-        max_feed_rate,
+        max_feed_rate.clone(),
         start_feed,
         start_acceleration,
         end_acceleration,
         time,
     ));
 
-    let analysis = problem.analyze();
-    let context = context_from_problem(&problem);
-    certify_candidate(&analysis, &context)
+    // With zero acceleration at either endpoint, affine acceleration has
+    // one sign throughout the phase. The endpoint bounds already suffice.
+    if !proposal.start_acceleration.definitely_zero()
+        && !proposal.end_acceleration.definitely_zero()
+    {
+        let twice_middle_feed = Real::from(2) * &proposal.start_feed
+            + &proposal.traversal_time * &proposal.start_acceleration;
+        add_quadratic_feed_bound(
+            &mut problem,
+            "jerk ramp interior feed nonnegative",
+            &proposal.start_feed,
+            &proposal.end_feed,
+            &twice_middle_feed,
+        );
+        add_quadratic_feed_bound(
+            &mut problem,
+            "jerk ramp interior feed cap",
+            &(&max_feed_rate - &proposal.start_feed),
+            &(&max_feed_rate - &proposal.end_feed),
+            &(Real::from(2) * max_feed_rate - twice_middle_feed),
+        );
+    }
+    certify_problem(problem)
 }
 
+/// Completes the nonnegativity test for a quadratic in Bernstein form.
+/// The existing endpoint guards establish A,C ≥ 0. For x=1−t/T and y=t/T,
+/// the margin is A x² + M xy + C y², where M is twice the middle control.
+/// If M ≥ 0 the control polygon proves the bound. Otherwise the minimum
+/// can cross zero precisely when M² > 4AC, including when an endpoint is zero.
+/// The negative part of M keeps the test exact even when its sign is unknown.
+fn add_quadratic_feed_bound(
+    problem: &mut Problem,
+    name: &'static str,
+    start_margin: &Real,
+    end_margin: &Real,
+    twice_middle: &Real,
+) {
+    // |M|−M is twice the negative part. This also handles an undecided
+    // sign without division by a potentially zero acceleration change.
+    let twice_negative = twice_middle.abs() - twice_middle;
+    let residual = Real::from(16) * start_margin * end_margin - &twice_negative * &twice_negative;
+    problem.add_constraint(Constraint {
+        name: name.into(),
+        kind: ConstraintKind::GreaterOrEqual,
+        residual: Expr::real(residual),
+        weight: Real::one(),
+        active: true,
+    });
+}
+
+/// Replays the sum of the assigned scalar phase lengths against the measured route element.
 fn certify_phase_length_sum<'a>(
     route_length: Real,
     phases: impl Iterator<Item = &'a JerkRampPhaseProposal>,
@@ -516,6 +575,7 @@ fn certify_phase_length_sum<'a>(
     certify_problem(problem)
 }
 
+/// Checks both feed and signed acceleration at the shared boundary of two consecutive phases.
 fn certify_phase_continuity(pair: &[JerkRampPhaseProposal]) -> CandidateCertificationReport {
     let mut problem = Problem::default();
     let first_end_feed = problem.add_variable("first_end_feed", pair[0].ramp.end_feed.clone());
@@ -545,6 +605,7 @@ fn certify_phase_continuity(pair: &[JerkRampPhaseProposal]) -> CandidateCertific
     certify_problem(problem)
 }
 
+/// Checks the requested boundary states, equal durations and the order of the shared feed for the two-phase planner.
 fn certify_monotonic_transition_construction(
     phases: &[JerkRampPhaseProposal],
     requested_start_feed: Real,
@@ -614,6 +675,7 @@ fn certify_monotonic_transition_construction(
     certify_problem(problem)
 }
 
+/// Requires the endpoint feed to stay at or below the supplied positive cap.
 fn feed_cap_constraint(
     name: impl Into<String>,
     max_feed_rate: Real,
@@ -629,6 +691,7 @@ fn feed_cap_constraint(
     }
 }
 
+/// Bounds the magnitude of signed endpoint acceleration by comparing squared values.
 fn acceleration_cap_constraint(
     name: impl Into<String>,
     max_acceleration: Real,
@@ -646,6 +709,7 @@ fn acceleration_cap_constraint(
     }
 }
 
+/// Bounds constant jerk without division by comparing the squared acceleration change with the squared time-scaled cap.
 fn jerk_cap_constraint(
     name: impl Into<String>,
     max_jerk: Real,
@@ -667,6 +731,7 @@ fn jerk_cap_constraint(
     }
 }
 
+/// Integrates affine acceleration over the traversal time and clears the factor of two.
 fn velocity_identity_constraint(
     start_feed: hypersolve::VariableId,
     end_feed: hypersolve::VariableId,
@@ -685,6 +750,7 @@ fn velocity_identity_constraint(
     )
 }
 
+/// Integrates the quadratic feed over the traversal time and clears the factor of six.
 fn length_identity_constraint(
     path_length: Real,
     start_feed: hypersolve::VariableId,
@@ -707,6 +773,7 @@ fn length_identity_constraint(
     )
 }
 
+/// Checks eight times the feed at half time against zero.
 fn midpoint_feed_nonnegative_constraint(
     start_feed: hypersolve::VariableId,
     start_acceleration: hypersolve::VariableId,
@@ -726,6 +793,7 @@ fn midpoint_feed_nonnegative_constraint(
     }
 }
 
+/// Checks eight times the headroom under the feed cap at half time.
 fn midpoint_feed_cap_constraint(
     max_feed_rate: Real,
     start_feed: hypersolve::VariableId,
@@ -747,6 +815,7 @@ fn midpoint_feed_cap_constraint(
     }
 }
 
+/// Requires nonnegative endpoint feeds and positive traversal time before constructing residuals.
 fn validate_proposal(
     proposal: &JerkRampSpanProposal,
     policy: PredicatePolicy,
@@ -761,6 +830,7 @@ fn validate_proposal(
     }
 }
 
+/// Requires positive assigned length before validating the endpoint feeds and duration.
 fn validate_phase(
     phase: &JerkRampPhaseProposal,
     policy: PredicatePolicy,
@@ -775,12 +845,14 @@ fn validate_phase(
     validate_proposal(&phase.ramp, policy)
 }
 
+/// Evaluates the active constraint rows at the supplied variable values with the default bounded solver replay.
 fn certify_problem(problem: Problem) -> CandidateCertificationReport {
     let analysis = problem.analyze();
     let context = context_from_problem(&problem);
     certify_candidate(&analysis, &context)
 }
 
+/// Distinguishes a proved nonpositive length from an unresolved sign before planning a two-phase transition.
 fn require_positive_length(
     value: &Real,
     policy: PredicatePolicy,

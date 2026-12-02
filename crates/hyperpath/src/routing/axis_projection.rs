@@ -40,7 +40,7 @@ pub struct AxisMotionLimits {
 ///
 /// Entry `i` is the exact nonnegative value `|dq_i/ds|` for dense axis `i`.
 /// The vector length must equal the axis-limit count. At least one derivative
-/// must be structurally positive so the span represents machine motion.
+/// must be certified positive so the span represents machine motion.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AffineSpanAxisProjection {
     /// Exact absolute `dq_i/ds` values in dense-axis order.
@@ -85,7 +85,7 @@ pub struct AxisProjectedMotionLimitsReport {
 }
 
 impl AxisProjectedMotionLimitsReport {
-    /// Return whether every axis projection inequality replayed exactly.
+    /// Reports whether the nonempty replay proves every inequality with exact or certified filtered evidence.
     pub fn all_satisfied(&self) -> bool {
         !self.rows.is_empty()
             && self
@@ -117,7 +117,7 @@ pub struct PlannedAxisProjectedMotionLimits {
 }
 
 impl PlannedAxisProjectedMotionLimits {
-    /// Return whether every inequality and each selected limiting equality replayed.
+    /// Returns the combined satisfaction verdict from the stored inequality and bottleneck reports.
     pub fn all_satisfied(&self) -> bool {
         self.certification.all_satisfied() && self.bottleneck_certification.all_satisfied()
     }
@@ -126,11 +126,16 @@ impl PlannedAxisProjectedMotionLimits {
 /// Select and certify exact route-wide limits for affine dense-axis spans.
 ///
 /// Each positive derivative contributes `axis_limit / |dq_i/ds|` as a scalar
-/// candidate. Structurally zero derivatives contribute no limit. The exact
+/// candidate. Certified zero derivatives contribute no limit. The exact
 /// minimum is selected independently for velocity, acceleration, and jerk;
 /// ties retain the first span/axis row for deterministic evidence.
 /// Signs and comparisons must be certified, including the equality used to
-/// retain a tied row. An unresolved decision returns `PredicateUnresolved`.
+/// retain a tied row. Both inputs must be nonempty. Each span must have the
+/// same number of derivatives as there are axis limits and at least one moving
+/// axis. Limits must be strictly positive. An unresolved sign or comparison
+/// returns `PredicateUnresolved` even under an approximate-requested policy.
+/// Unavailable division returns `UnsupportedDivision`; failure to certify
+/// the selected proposal or its limiting equalities returns `AxisProjectionProposalUncertified`.
 pub fn plan_axis_projected_motion_limits(
     projections: &[AffineSpanAxisProjection],
     axis_limits: &[AxisMotionLimits],
@@ -217,10 +222,34 @@ pub fn plan_axis_projected_motion_limits(
 
 /// Replay proposed scalar limits against every affine dense-axis inequality.
 ///
-/// This does not require a proposal to be maximal; it certifies safety. The
-/// planner separately retains exact bottleneck equalities to establish that its
-/// selected values are the route-wide minima. Input signs must be certified
-/// before the inequalities can serve as evidence for an absolute derivative.
+/// Positive scalar limits below the route-wide minima can pass. A well-formed
+/// proposal returns its per-axis reports even when an inequality fails or
+/// remains undecided. Check [`AxisProjectedMotionLimitsReport::all_satisfied`]
+/// before consuming those limits. The planner separately certifies maximality.
+/// Both policies require certified input signs. The residual replay uses
+/// Hypersolve's default bounded certification configuration.
+///
+/// On an axis with derivative two and velocity limit six, feed three is
+/// maximal. Feed two is also safe, while feed four gives a velocity violation.
+///
+/// ```
+/// use hyperlimit::PredicatePolicy;
+/// use hyperpath::{AffineSpanAxisProjection, AxisMotionLimits, certify_axis_projected_motion_limits};
+///
+/// let spans = [AffineSpanAxisProjection { absolute_axis_derivatives: vec![2.into()] }];
+/// let axes = [AxisMotionLimits {
+///     maximum_velocity: 6.into(), maximum_acceleration: 4.into(), maximum_jerk: 2.into(),
+/// }];
+/// let replay = |feed: i32| certify_axis_projected_motion_limits(
+///     &spans, &axes, feed.into(), 1.into(), 1.into(), PredicatePolicy::STRICT,
+/// );
+/// assert!(replay(2)?.all_satisfied());
+/// assert!(replay(3)?.all_satisfied());
+/// let excessive = replay(4)?;
+/// assert!(!excessive.all_satisfied());
+/// assert_eq!(excessive.rows[0].certification.certified_violation_rows, 1);
+/// # Ok::<(), hyperpath::RouteCertificationError>(())
+/// ```
 pub fn certify_axis_projected_motion_limits(
     projections: &[AffineSpanAxisProjection],
     axis_limits: &[AxisMotionLimits],
@@ -276,6 +305,7 @@ pub fn certify_axis_projected_motion_limits(
     })
 }
 
+/// Checks nonempty dimensions, positive axis limits and one certified moving axis per span.
 fn validate_projection_inputs(
     projections: &[AffineSpanAxisProjection],
     axis_limits: &[AxisMotionLimits],
@@ -326,6 +356,7 @@ fn validate_projection_inputs(
     Ok(())
 }
 
+/// Uses the caller’s negative and zero diagnostics and preserves an undecided sign as a separate error.
 fn require_positive(
     value: &Real,
     negative: RouteCertificationError,
@@ -340,6 +371,7 @@ fn require_positive(
     }
 }
 
+/// Distinguishes a moving axis from a certified zero derivative and rejects negative or undecided inputs.
 fn is_positive_projection(
     value: &Real,
     policy: PredicatePolicy,
@@ -352,6 +384,7 @@ fn is_positive_projection(
     }
 }
 
+/// Retains the first row on a certified tie and returns an error if the candidate cannot be ordered.
 fn select_minimum(
     current: Option<(Real, AxisProjectionBottleneck)>,
     candidate: Real,
@@ -368,6 +401,7 @@ fn select_minimum(
     }
 }
 
+/// Replays the three independent upper bounds for one span and axis, including stationary axes.
 fn certify_projection_row(
     derivative: Real,
     axis_limits: &AxisMotionLimits,
@@ -403,6 +437,7 @@ fn certify_projection_row(
     certify_problem(problem)
 }
 
+/// Replays one equality for each limiting quantity at the row selected for that quantity.
 #[allow(clippy::too_many_arguments)]
 fn certify_bottlenecks(
     projections: &[AffineSpanAxisProjection],
@@ -451,6 +486,7 @@ fn certify_bottlenecks(
     certify_problem(problem)
 }
 
+/// Adds limit minus derivative times the scalar candidate at a previously validated span and axis index.
 #[allow(clippy::too_many_arguments)]
 fn add_bottleneck_equality(
     problem: &mut Problem,
@@ -472,6 +508,7 @@ fn add_bottleneck_equality(
     ));
 }
 
+/// Builds the active nonnegative residual for one affine projection onto a dense axis.
 fn projection_constraint(
     name: &'static str,
     axis_limit: Real,
@@ -489,6 +526,7 @@ fn projection_constraint(
     }
 }
 
+/// Analyzes the constraints and evaluates the candidate using the default bounded solver replay.
 fn certify_problem(problem: Problem) -> CandidateCertificationReport {
     let analysis = problem.analyze();
     let context = context_from_problem(&problem);

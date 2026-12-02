@@ -70,6 +70,12 @@ certified comparison to select each limiting row. Planning and replay return
 
 ### Changed
 
+- Single-span and multi-phase replay now check the feed over the full phase,
+  including extrema between the endpoint and midpoint samples. Phases with
+  nonzero endpoint accelerations can carry two additional whole-phase rows.
+  Schedule input signs and the monotonic transition planner now require
+  certified decisions under either predicate policy.
+
 - Direct tangent and G1 join classifications require certified comparisons
   under both predicate policies. Corner lookahead and feed schedule planning
   and replay return `PredicateUnresolved` when a join cannot be decided.

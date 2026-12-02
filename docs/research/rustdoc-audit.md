@@ -36095,11 +36095,66 @@ ten scope-tool tests and 17 capability-driver tests passed. The scope
 inventory observed 4,596 tracked paths.
 The integration register remains at 112 whole-file reviews out of 115.
 
+## Affine axis projection and whole-phase jerk replay (2 December 2026)
+
+On `471c18e11`, reviewed the axis extraction, metric-span/jerk extraction
+and two rejected code-generation experiments in `INTERVAL_REFACTOR_PROGRESS.md`.
+Reproduced the archive digests from 1,793, 1,792 and 30 historical files
+respectively. Hyperpath currently owns both public entry points for
+axis projection and the three constant-jerk planning and replay functions.
+The historical parser timings and executable sizes apply to the archived
+candidates.
+
+| Whole file reviewed | Inputs, outputs and consumers checked |
+| --- | --- |
+| `crates/hyperpath/src/routing/axis_projection.rs` | Dense derivatives on affine spans, positive machine limits, certified signs, skip of stationary axes, deterministic limiting row, and independent Hypersolve replay of inequalities and bottleneck equalities. The public example exercises a conservative proposal, a maximal one and a well-formed violation. |
+| `crates/hyperpath/src/routing/jerk_schedule.rs` | Fixed route lengths, positive durations, integrated feed and distance, local limits, continuity between phases within an element, and the two-phase monotonic planner. Read its lookahead and Alumina schedule consumers. |
+| `crates/hyperpath/tests/axis_projection_certainty.rs` | Checked both public operations, the hidden negative derivative, unresolved versus zero limits, first-row ties and the unchanged rational dispatch counts. |
+| `crates/hyperpath/tests/jerk_schedule_certainty.rs` | Off-midpoint extrema in both orientations, exact boundary contact, 136 integer-oracle proposals, symbolic caps and unresolved input signs under both policies. |
+| `crates/hypersolve/tests/support/hidden_positive.rs` | The sine addition identity leaves exactly 2⁻²⁰⁴⁸. Checked its two Hyperpath and four Hypersolve integration consumers. |
+
+Two reproduced failures concerned certification and consumption of exact
+scalar motion (P6, P8, P18, P19). For a six-unit duration with acceleration
+varying from 2 to −6, feed starts at 15, equals 15 at half time and ends
+at 3. The old report certified a cap of 16 on this length-78 line. The
+true maximum is 33/2 at time 3/2. An approximate-requested input check also
+accepted an unresolved, mathematically negative starting feed. Input guards
+now require certified decisions.
+
+Whole-phase replay checks each quadratic margin against zero. For normalized
+time `u`, the margin has Bernstein form `A(1−u)² + M(1−u)u + Cu²`. The
+existing endpoint checks establish nonnegative A and C. A negative middle
+coefficient then requires `M² ≤ 4AC`. The absolute-value formulation also
+admits provably safe proposals when the middle coefficient's sign is
+unresolved. A zero endpoint acceleration makes the feed monotone. The
+monotonic planner continues to use its endpoint rows on those phases. The
+integer oracle independently locates the stationary time by solving for zero
+acceleration.
+
+The all-feature host run passed 451 tests in the three Hyperpath suites.
+Both focused suites passed with default features (seven cases) and on WASI
+Preview 1 with all features (eight cases). Another 25 WASI cases exercised
+jerk and axis consumers. The four Hypersolve suites passed 15 cases. All
+199 Alumina Interface core tests passed against this worktree in isolated
+source snapshots (Interface `ef50611`, firmware `9c874b2`). The diagonal
+G1 fixture retained its 41,795-byte planner transcript and SHA-256
+`df893df83e90e6b53452e18586ffcaa2524a021631a395d4a6523be16263669c`.
+Two initial WASI launches could not start Node. The successful runs used
+Node 24.21.0 with the repository's Preview 1 runner.
+
+The public axis doctest, denied-warning private HTML and affected Clippy
+checks passed. Nightly private JSON had documentation on all 105 named
+authored items in the two owner modules. Derived implementations emitted
+37 trait members without separate attached prose. The expanded integration
+suites registered eight cases and retained documentation on all 13 distinct
+authored functions, including the shared witness. The integration register
+remains at 112 whole-file reviews out of 115.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the empty native replay increment
-and the interval progress ledger at the Hyperdynamics axis extraction candidate.
+and the interval progress ledger at the feed, join and lookahead extraction candidate.
 The remaining
 straight-skeleton implementation review is tracked separately in that
 register.

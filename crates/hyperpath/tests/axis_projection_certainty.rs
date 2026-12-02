@@ -8,6 +8,7 @@ use hyperreal::Real;
 
 include!("../../hypersolve/tests/support/hidden_positive.rs");
 
+/// Uses unit velocity, acceleration and jerk caps for every fixture axis.
 fn limits() -> AxisMotionLimits {
     AxisMotionLimits {
         maximum_velocity: Real::one(),
@@ -16,12 +17,14 @@ fn limits() -> AxisMotionLimits {
     }
 }
 
+/// Wraps dense absolute derivatives in one affine span.
 fn span(components: Vec<Real>) -> [AffineSpanAxisProjection; 1] {
     [AffineSpanAxisProjection {
         absolute_axis_derivatives: components,
     }]
 }
 
+/// Requires a certified derivative sign even when another axis proves that the span moves.
 #[test]
 fn an_unproved_zero_cannot_validate_an_absolute_axis_derivative() {
     // The signed addition formula leaves exactly -2^-2048. A second, moving
@@ -58,6 +61,7 @@ fn an_unproved_zero_cannot_validate_an_absolute_axis_derivative() {
     }
 }
 
+/// Distinguishes a tiny unresolved positive cap from a proved zero at both public entry points.
 #[test]
 fn an_unresolved_positive_limit_is_distinct_from_an_exact_zero() {
     let tiny = hidden_positive();
@@ -89,6 +93,7 @@ fn an_unresolved_positive_limit_is_distinct_from_an_exact_zero() {
     }
 }
 
+/// Requires proof of an equal limit before retaining the first row in a tie.
 #[test]
 fn an_unresolved_order_cannot_establish_a_bottleneck_tie() {
     let mut axis = limits();
@@ -113,6 +118,7 @@ fn an_unresolved_order_cannot_establish_a_bottleneck_tie() {
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Checks rational dispatch counts and skips the stationary first axis when selecting a bottleneck.
 #[test]
 fn rational_projection_preserves_exact_decision_counts() {
     use hyperreal::dispatch_trace;

@@ -129,12 +129,12 @@ was not attempted as an optimization.
 
 ### Erkorkmaz and Altintas, *High Speed CNC System Design. Part I*
 
-The motion layer exposes constant-jerk span identities, endpoint and midpoint
-feed constraints, acceleration and jerk bounds, multi-phase length sums, and
-feed/acceleration continuity. It treats controller schedules as proposals for
+The motion layer exposes constant-jerk span identities, endpoint, midpoint and
+whole-phase feed constraints, acceleration and jerk bounds, multi-phase length
+sums, and feed/acceleration continuity. It treats controller schedules as proposals for
 exact replay rather than claiming to implement the paper's full interpolation,
 Newton parameter update, resampling, or servo loop. The representative jerk
-schedule baseline is about 30.5 microseconds.
+schedule baseline of about 30.5 microseconds predates the whole-phase feed check.
 
 ### Ucamco, *Gerber Layer Format Specification*
 

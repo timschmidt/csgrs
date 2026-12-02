@@ -3029,6 +3029,12 @@ every previous archive row remains unchanged.
 
 ## 2026-11-12: Hyperdynamics axis extraction candidate, retention gate open
 
+This and the following jerk and code-generation entries describe archived
+experiments. In the current tree, Hyperpath owns the affine-axis planner and
+constant-jerk schedule replay in `crates/hyperpath/src/routing/axis_projection.rs`
+and `crates/hyperpath/src/routing/jerk_schedule.rs`. The candidate’s
+original/direct/compatibility comparisons describe its archived revisions.
+
 The preceding turn progressed by fixing dyadic zero alignment. Baseline CSGRS
 `0d17fe178839b002b95173adf1f05137291639f3`, Interface
 `ff668ca39d5e1ecee91b438b20eca806f3a26f29`, all managed trees initially clean.
