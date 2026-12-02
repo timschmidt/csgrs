@@ -6,7 +6,7 @@
 #[cfg(feature = "dyadic")]
 #[test]
 /// A map from the unit product returns its translation on the translation's own grid.
-/// A seven-bit copy fits even when adding a manufactured zero would need more bits.
+/// Seven-bit translation coordinates consume exactly one accounted copy each.
 fn unit_parameter_image_only_budgets_the_translation_copy() {
     use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
     use hyperlattice_interval::{AffineMap, IntervalLatticeError, IntervalMatrix, IntervalVector};

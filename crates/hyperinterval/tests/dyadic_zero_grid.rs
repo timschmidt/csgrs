@@ -1,14 +1,48 @@
+//! Exact zero identities, common-grid reservations and replay at both exponent limits.
+
 #![cfg(feature = "dyadic")]
 use hyperinterval::{DyadicBudget, DyadicInterval as D, IntervalError};
 
+/// Construct a checked interval from signed raw mantissas and a common exponent.
 fn d(a: i32, b: i32, e: i32) -> D {
     D::new(a.into(), b.into(), e).unwrap()
 }
+/// Allow the small integer fixtures to align and build their full output.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(64, 1000)
 }
 
+/// Zero addition and subtraction only copy or reflect the nonzero endpoints.
+/// A seven-bit stage fits either operation, including non-singletons crossing zero.
 #[test]
+fn additive_zero_needs_only_the_result_mantissas() {
+    let zero = d(0, 0, 0);
+    for exponent in [i32::MIN, 0, i32::MAX] {
+        let x = d(-127, 3, exponent);
+        let reflected = d(-3, 127, exponent);
+        for (op, left, right, expected) in [
+            (D::add as fn(&D, &D, &mut DyadicBudget) -> _, &x, &zero, &x),
+            (D::add, &zero, &x, &x),
+            (D::sub, &x, &zero, &x),
+            (D::sub, &zero, &x, &reflected),
+        ] {
+            assert_eq!(
+                op(left, right, &mut DyadicBudget::new(6, 14)),
+                Err(IntervalError::SizeExhausted)
+            );
+            assert_eq!(
+                op(left, right, &mut DyadicBudget::new(7, 13)),
+                Err(IntervalError::WorkExhausted)
+            );
+            let mut exact = DyadicBudget::new(7, 14);
+            assert_eq!(&op(left, right, &mut exact).unwrap(), expected);
+            assert_eq!(exact.remaining_work(), 0);
+        }
+    }
+}
+
+#[test]
+/// Compare nine shared-grid operations involving exact zero against signed integer expectations.
 fn zero_does_not_force_an_irrelevant_grid() {
     let zero = d(0, 0, 0);
     for exponent in [
@@ -73,6 +107,7 @@ fn zero_does_not_force_an_irrelevant_grid() {
 }
 
 #[test]
+/// Check genuine extreme-grid exhaustion, including intervals containing zero and empty identities.
 fn genuinely_distinct_nonzero_scales_still_exhaust() {
     let tiny = d(1, 1, i32::MIN);
     let huge = d(1, 1, i32::MAX);
@@ -104,8 +139,8 @@ fn genuinely_distinct_nonzero_scales_still_exhaust() {
     );
 }
 
-// Every operation retains its own result type; comparisons are mapped to a
-// point only in this test dispatcher so the resource sweep can share a loop.
+/// Select one of the nine operations. Encode predicate results as zero or one
+/// solely to share the resource sweep with interval-valued operations.
 fn operation(which: usize, a: &D, b: &D, budget: &mut DyadicBudget) -> Result<D, IntervalError> {
     match which {
         0 => a.add(b, budget),
@@ -128,6 +163,7 @@ fn operation(which: usize, a: &D, b: &D, budget: &mut DyadicBudget) -> Result<D,
 }
 
 #[test]
+/// Sweep every insufficient work limit for both operand orders before retrying with fresh budgets.
 fn work_thresholds_large_mantissas_and_retry() {
     use num_bigint::BigInt;
     let zero = d(0, 0, 0);
@@ -190,6 +226,7 @@ fn work_thresholds_large_mantissas_and_retry() {
 }
 
 #[test]
+/// Independently align signed i64 endpoints and check both result bounds and nonzero work debits.
 fn nonzero_addition_preserves_exact_output_and_accounting() {
     // Independently align small signed integers on an i64 grid. No scalar
     // arithmetic or interval wrapper supplies the expectation.
@@ -231,9 +268,11 @@ fn nonzero_addition_preserves_exact_output_and_accounting() {
 
 #[cfg(feature = "serde")]
 #[test]
+/// Reload five canonical dyadic intervals in a child process and use each one in a sum and intersection.
 fn fresh_process_replay_then_operation() {
     /// Exact child test filter bound to the payload receipt.
     const CASE: &str = "fresh_process_replay_then_operation";
+    /// Environment key carrying the complete serialized operand vector.
     const CHILD: &str = "HYPERINTERVAL_ZERO_GRID_REPLAY";
     if let Ok(encoded) = std::env::var(CHILD) {
         let values: Vec<D> = serde_json::from_str(&encoded).unwrap();

@@ -7,6 +7,9 @@
 #[path = "../conformance/allocations.rs"]
 /// Shared System allocator wrapper counting requests during the measured closure.
 mod allocations;
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
 use hyperlattice_interval::{
     CenteredMatrix, CenteredVector, IntervalArithmetic, IntervalMatrix, IntervalVector,
 };
@@ -55,14 +58,31 @@ fn primitive_authored_forms_allocate_nothing() {
         #[cfg(feature = "float-enclosure")]
         {
             use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
-            check(
-                F32Enclosure::point(0.5).unwrap(),
-                F32Enclosure::point(-0.5).unwrap(),
-            );
-            check(
-                F64Enclosure::point(0.5).unwrap(),
-                F64Enclosure::point(-0.5).unwrap(),
-            );
+            if ieee::qualified() {
+                check(
+                    F32Enclosure::point(0.5).unwrap(),
+                    F32Enclosure::point(-0.5).unwrap(),
+                );
+                check(
+                    F64Enclosure::point(0.5).unwrap(),
+                    F64Enclosure::point(-0.5).unwrap(),
+                );
+            } else {
+                use hyperlattice_interval::hyperinterval::IntervalError;
+                assert_eq!(
+                    F32Enclosure::point(0.5),
+                    Err(IntervalError::UnqualifiedEnvironment)
+                );
+                assert_eq!(
+                    F64Enclosure::point(0.5),
+                    Err(IntervalError::UnqualifiedEnvironment)
+                );
+                let source = CenteredVector::<F64Enclosure, 64>::empty()
+                    .unwrap()
+                    .affine_source(&mut ())
+                    .unwrap();
+                assert!(source.enclosure(&mut ()).unwrap().is_empty());
+            }
         }
     });
     assert_eq!((count, bytes), (0, 0));

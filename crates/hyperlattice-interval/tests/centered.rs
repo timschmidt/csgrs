@@ -10,6 +10,9 @@
     feature = "dyadic",
     feature = "float-enclosure"
 ))]
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
 use hyperlattice_interval::{
     AffineMap, CenteredMatrix, CenteredVector, IntervalArithmetic, IntervalLatticeError,
     IntervalMatrix, IntervalVector,
@@ -281,10 +284,33 @@ fn dyadic_oracle_and_budget_retry() {
 #[test]
 /// Check exactly representable integer fixtures and IEEE projection boundaries.
 /// Both precisions retain definitions after overflow, preserve least-subnormal
-/// widths, round tiny radii around one outward and accept signed zero. Enabled
-/// IEEE tests require a supported floating environment rather than skipping errors.
+/// widths, round tiny radii around one outward and accept signed zero. Unqualified
+/// receivers check unit projections, invalid empty centers and typed finite-ingress failures.
 fn ieee_oracles_and_extremes() {
     use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
+    if !ieee::qualified() {
+        /// A unit form has no scalar entries. An empty component cannot serve as its center.
+        fn check_unit<I: IntervalArithmetic<Context = ()> + core::fmt::Debug + PartialEq>() {
+            let unit = IntervalMatrix::<I, 2, 0>::new([[], []]).unwrap();
+            let form = CenteredMatrix::new(unit.clone(), unit.clone()).unwrap();
+            assert_eq!(form.enclosure(&mut ()).unwrap(), unit);
+            assert_eq!(
+                CenteredMatrix::new(IntervalMatrix::empty().unwrap(), unit),
+                Err(IntervalLatticeError::NonPointCenter)
+            );
+        }
+        check_unit::<F32Enclosure>();
+        check_unit::<F64Enclosure>();
+        assert_eq!(
+            F32Enclosure::point(f32::from_bits(1)),
+            Err(IntervalError::UnqualifiedEnvironment)
+        );
+        assert_eq!(
+            F64Enclosure::point(f64::from_bits(1)),
+            Err(IntervalError::UnqualifiedEnvironment)
+        );
+        return;
+    }
     corpus(|a, b| F32Enclosure::new(a as f32, b as f32).unwrap(), || ());
     corpus(
         |a, b| F64Enclosure::new(f64::from(a), f64::from(b)).unwrap(),

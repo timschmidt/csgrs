@@ -1,7 +1,7 @@
 // Run one WASI Preview 1 command module with a deliberately constructed guest argv,
-// environment and optional replay-directory preopen. Prefix order is one --env
+// environment and optional replay-directory preopen. Prefix order is zero or more --env
 // NAME VALUE, then one --replay-dir DIRECTORY, then BINARY and guest arguments.
-// Prefixes are consumed once and only at the front; remaining tokens are forwarded.
+// Options are consumed only at the front. A repeated name takes its last value.
 // Guest proc_exit becomes this process's exit code. Read/instantiate/start errors
 // propagate, and this launcher supplies no timeout or trap recovery.
 import { readFile } from "node:fs/promises";
@@ -11,7 +11,7 @@ import { WASI } from "node:wasi";
 const argv = process.argv.slice(2);
 // Guest variables start empty; the host environment is not copied into this object.
 const env = {};
-if (argv[0] === "--env") {
+while (argv[0] === "--env") {
   const [, name, value] = argv.splice(0, 3);
   if (!/^[A-Z_][A-Z_0-9]*$/.test(name ?? "") || value === undefined) {
     throw new Error("Expected --env NAME VALUE before the WASI executable");

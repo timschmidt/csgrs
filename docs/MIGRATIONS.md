@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Exact zero in dyadic sums and translated affine images (2026-12-02)
+
+For nonempty dyadic intervals, adding the singleton zero or subtracting it
+copies the other operand on its stored grid. Subtracting an interval from
+zero reflects the endpoints. A seven-bit mantissa now fits a seven-bit stage
+limit and fourteen work units for either operation. A nonsingleton that
+contains zero still participates in ordinary interval arithmetic.
+
+A rectangular affine map applied to a translated zero-dimensional unit now
+charges once for copying the translation. An empty parameter restriction
+still yields an empty image, including for zero-dimensional sources.
+
 ## Dyadic half projections and contraction budgets (2026-12-02)
 
 At exponent `i32::MIN`, dyadic midpoint and radius enclosures now reserve

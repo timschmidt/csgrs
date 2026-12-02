@@ -416,14 +416,29 @@ impl DyadicInterval {
         self.bounds().map_or(0, |(a, b, _)| a.bits().max(b.bits()))
     }
 
+    /// Only a nonempty singleton with two zero mantissas is the additive identity.
+    /// Normalization assigns it exponent zero, allowing other grids to bypass the endpoint check.
+    fn is_zero_point(&self) -> bool {
+        self.exponent == 0
+            && self
+                .bounds()
+                .is_some_and(|(a, b, _)| a.is_zero() && b.is_zero())
+    }
+
+    /// Copy both normalized endpoints after reserving their stored magnitude width.
+    fn copy_on_stored_grid(&self, budget: &mut DyadicBudget) -> Result<Self, IntervalError> {
+        budget.reserve(self.bits(), 2, false)?;
+        Ok(self.clone())
+    }
+
     /// Nonempty operands share the finer grid unless one is exactly zero.
     /// Canonical zero has exponent zero and is representable on every grid.
     fn common_exponent(&self, other: &Self) -> i32 {
         if self.exponent == other.exponent {
             self.exponent
-        } else if self.exponent == 0 && self.bits() == 0 {
+        } else if self.is_zero_point() {
             other.exponent
-        } else if other.exponent == 0 && other.bits() == 0 {
+        } else if other.is_zero_point() {
             self.exponent
         } else {
             self.exponent.min(other.exponent)
@@ -466,8 +481,7 @@ impl DyadicInterval {
         };
         if precision <= e {
             // Every point on the stored grid already lies on the requested grid.
-            budget.reserve(self.bits(), 2, false)?;
-            return Ok(self.clone());
+            return self.copy_on_stored_grid(budget);
         }
         budget.reserve(self.bits(), 4, false)?;
         let shift = usize::try_from(i64::from(precision) - i64::from(e))
@@ -477,12 +491,15 @@ impl DyadicInterval {
         Self::new(a >> shift, -((-b) >> shift), precision)
     }
 
-    /// Exact sum on a shared grid, with bounded shift reservations.
+    /// Exact sum on a shared grid, with bounded shift reservations. Adding a
+    /// singleton zero charges only for copying the other nonempty operand.
     pub fn add(&self, other: &Self, budget: &mut DyadicBudget) -> Result<Self, IntervalError> {
         self.add_sub(other, budget, false)
     }
 
-    /// Exact Minkowski difference; inputs are independent sets.
+    /// Exact Minkowski difference of independent sets. Subtracting zero from
+    /// a nonempty interval copies its endpoints. Subtracting from zero reflects
+    /// them. Both cases reserve two linear stages at the stored magnitude width.
     pub fn sub(&self, other: &Self, budget: &mut DyadicBudget) -> Result<Self, IntervalError> {
         self.add_sub(other, budget, true)
     }
@@ -497,7 +514,17 @@ impl DyadicInterval {
         if self.is_empty() || other.is_empty() {
             return Ok(Self::empty());
         }
-        let exponent = self.common_exponent(other);
+        if other.is_zero_point() {
+            return self.copy_on_stored_grid(budget);
+        }
+        if self.is_zero_point() {
+            return if subtract {
+                other.neg(budget)
+            } else {
+                other.copy_on_stored_grid(budget)
+            };
+        }
+        let exponent = self.exponent.min(other.exponent);
         let (a, b) = self
             .align(exponent, budget)?
             .expect("nonempty input")

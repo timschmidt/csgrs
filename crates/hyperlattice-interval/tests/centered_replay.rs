@@ -4,6 +4,9 @@
 //! Optional rational promotion and IEEE projections exercise reuse after decoding.
 
 #![cfg(all(feature = "fixed", feature = "serde"))]
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
 #[path = "support/replay.rs"]
 mod replay;
 use hyperlattice_interval::{
@@ -13,10 +16,18 @@ use hyperlattice_interval::{
 /// Whole-unit i64 endpoints for the retained overflowing source and JSON fixtures.
 type I = FixedInterval<i64, 0>;
 
+/// Wire encodings of the two binary64 center entries and the two radius entries.
+#[cfg(feature = "float-enclosure")]
+const IEEE_COMPONENTS: [[[(u64, u64); 2]; 1]; 2] = [
+    [[(1.0_f64.to_bits(), 1.0_f64.to_bits()), (1, 1)]],
+    [[(1, 1), (1, 1)]],
+];
+
 #[test]
 /// Check exact source encoding identity and retain components after projection overflow.
 /// The child optionally promotes fixed components to rational endpoints and checks
-/// intersection, and replays an IEEE matrix with subnormal radii before transpose.
+/// intersection, and replays an IEEE matrix with subnormal radii before transpose. An unqualified
+/// receiver checks the original endpoint bits and requires a decoder error.
 /// The parent invokes this exact test and requires success and a receipt for each source. Clear
 /// the marker and companion float payload to exercise parent setup.
 fn authored_definition_replays_in_fresh_process() {
@@ -36,7 +47,9 @@ fn authored_definition_replays_in_fresh_process() {
             center.lanes().unwrap()[0].bounds(),
             Some((i64::MAX, i64::MAX))
         );
+        assert_eq!(center.lanes().unwrap()[1].bounds(), Some((-3, -3)));
         assert_eq!(radius.lanes().unwrap()[0].bounds(), Some((1, 1)));
+        assert_eq!(radius.lanes().unwrap()[1].bounds(), Some((2, 2)));
         #[cfg(feature = "rational")]
         {
             use hyperlattice_interval::hyperinterval::RationalInterval as R;
@@ -64,28 +77,42 @@ fn authored_definition_replays_in_fresh_process() {
         {
             use hyperlattice_interval::hyperinterval::F64Enclosure as F;
             let payload = std::env::var("HYPERLATTICE_AUTHORED_CENTER_RADIUS_FLOAT").unwrap();
-            let form: CenteredMatrix<F, 1, 2> = serde_json::from_str(&payload).unwrap();
-            assert_eq!(serde_json::to_string(&form).unwrap(), payload);
-            let result = form.enclosure(&mut ()).unwrap();
             assert_eq!(
-                result.rows().unwrap()[0][0].bounds(),
-                Some((
-                    f64::from_bits(1.0f64.to_bits() - 1),
-                    f64::from_bits(1.0f64.to_bits() + 1)
-                ))
+                serde_json::from_str::<[[[(u64, u64); 2]; 1]; 2]>(&payload).unwrap(),
+                IEEE_COMPONENTS
             );
-            assert_eq!(
-                result.rows().unwrap()[0][1].bounds(),
-                Some((0.0, f64::from_bits(2)))
-            );
-            assert_eq!(
-                result
-                    .transpose(&mut ())
-                    .unwrap()
-                    .transpose(&mut ())
-                    .unwrap(),
-                result
-            );
+            let decoded = serde_json::from_str::<CenteredMatrix<F, 1, 2>>(&payload);
+            if ieee::qualified() {
+                let form = decoded.unwrap();
+                assert_eq!(serde_json::to_string(&form).unwrap(), payload);
+                let result = form.enclosure(&mut ()).unwrap();
+                assert_eq!(
+                    result.rows().unwrap()[0][0].bounds(),
+                    Some((
+                        f64::from_bits(1.0f64.to_bits() - 1),
+                        f64::from_bits(1.0f64.to_bits() + 1)
+                    ))
+                );
+                assert_eq!(
+                    result.rows().unwrap()[0][1].bounds(),
+                    Some((0.0, f64::from_bits(2)))
+                );
+                assert_eq!(
+                    result
+                        .transpose(&mut ())
+                        .unwrap()
+                        .transpose(&mut ())
+                        .unwrap(),
+                    result
+                );
+            } else {
+                assert!(
+                    decoded
+                        .unwrap_err()
+                        .to_string()
+                        .contains(&IntervalError::UnqualifiedEnvironment.to_string())
+                );
+            }
             replay::confirm(CASE, "HYPERLATTICE_AUTHORED_CENTER_RADIUS_FLOAT", &payload);
         }
         replay::confirm(CASE, KEY, &payload);
@@ -103,13 +130,17 @@ fn authored_definition_replays_in_fresh_process() {
             #[cfg(feature = "float-enclosure")]
             ("HYPERLATTICE_AUTHORED_CENTER_RADIUS_FLOAT", {
                 use hyperlattice_interval::{IntervalMatrix, hyperinterval::F64Enclosure as F};
-                let tiny = F::point(f64::from_bits(1)).unwrap();
-                let form = CenteredMatrix::new(
-                    IntervalMatrix::new([[F::point(1.0).unwrap(), tiny]]).unwrap(),
-                    IntervalMatrix::new([[tiny, tiny]]).unwrap(),
-                )
-                .unwrap();
-                serde_json::to_string(&form).unwrap()
+                if ieee::qualified() {
+                    let tiny = F::point(f64::from_bits(1)).unwrap();
+                    let form = CenteredMatrix::new(
+                        IntervalMatrix::new([[F::point(1.0).unwrap(), tiny]]).unwrap(),
+                        IntervalMatrix::new([[tiny, tiny]]).unwrap(),
+                    )
+                    .unwrap();
+                    serde_json::to_string(&form).unwrap()
+                } else {
+                    serde_json::to_string(&IEEE_COMPONENTS).unwrap()
+                }
             }),
         ],
     );

@@ -41,6 +41,30 @@ impl<I: IntervalArithmetic, const N: usize> CenteredVector<I, N> {
     /// in lane order, then hull the negative and positive radius products.
     /// The first error stops construction without refunding prior charges.
     /// Empty and zero-dimensional unit sources require no scalar operations.
+    ///
+    /// ```
+    /// # #[cfg(feature = "fixed")] {
+    /// use hyperlattice_interval::{
+    ///     AffineMap, CenteredVector, IntervalLatticeError, IntervalMatrix, IntervalVector,
+    /// };
+    /// use hyperlattice_interval::hyperinterval::{FixedInterval, IntervalError};
+    /// type I = FixedInterval<i32, 31>;
+    /// let half = I::point(1 << 30)?;
+    /// let point = IntervalVector::new([half])?;
+    /// let form = CenteredVector::new(point, point)?;
+    /// // The upper endpoint is one, just outside this signed grid.
+    /// let overflow = IntervalLatticeError::Scalar(IntervalError::Overflow);
+    /// assert_eq!(form.enclosure(&mut ()), Err(overflow));
+    /// let scale = AffineMap::new(
+    ///     IntervalMatrix::new([[half]])?,
+    ///     IntervalVector::new([I::point(0)?])?,
+    /// )?;
+    /// let image = scale.image(form.affine_source(&mut ())?);
+    /// let projected = image.enclosure(&mut ())?;
+    /// assert_eq!(projected.lanes().unwrap()[0].bounds(), Some((0, 1 << 30)));
+    /// # }
+    /// # Ok::<(), hyperlattice_interval::IntervalLatticeError>(())
+    /// ```
     pub fn affine_source(
         &self,
         context: &mut I::Context,
@@ -164,10 +188,15 @@ impl<I: IntervalArithmetic, const N: usize> sealed::Pullback<I, N> for Translate
     /// Enclose `L*(center + u) + t` as `L*u + (L*center + t)`.
     ///
     /// Empty parameters return empty before either affine evaluation. Otherwise
-    /// finish the shifted translation first, then apply the same coefficient
+    /// a zero-dimensional source requires just one copy of the translation.
+    /// For positive dimensions finish the shifted translation first, then apply the same coefficient
     /// bounds to offsets with that shift. These are enclosure computations, so
     /// intermediate rounded coefficient bounds may widen the result. One context
-    /// covers both phases; neither temporary bounds nor failures replace the source.
+    /// covers both phases. On a fixed grid the center and offset contributions can
+    /// round separately even for a point map. For example, halving a center and
+    /// radius of one raw unit projects to raw bounds `[-1, 2]`, enclosing the
+    /// exact scaled interval `[0, 1]`. A later addition can overflow at the edge
+    /// of the grid. The source remains available after a failed projection.
     fn enclose_affine<const R: usize>(
         &self,
         linear: &IntervalMatrix<I, R, N>,
@@ -179,6 +208,9 @@ impl<I: IntervalArithmetic, const N: usize> sealed::Pullback<I, N> for Translate
         }
         let center = self.center.as_ref().expect("nonempty translated source");
         let shifted = linear.affine_enclosure(center, translation, context)?;
+        if N == 0 {
+            return Ok(shifted);
+        }
         linear.affine_enclosure(&self.parameters, &shifted, context)
     }
 }

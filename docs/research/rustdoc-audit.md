@@ -35804,11 +35804,45 @@ cost probe completed 6,912 samples. Nightly private
 JSON documented all named authored layout library items. Its derived
 `Clone::clone` has no separately attached documentation.
 
+## Authored radii, translated affine sources and dyadic zero (2 December 2026)
+
+Reviewed the next three sections of `INTERVAL_REFACTOR_PROGRESS.md` on
+`805866f8a`. Regenerated the indexed digests from all 77 authored-definition
+files, 50 translated-source files and 56 zero-grid files. Historical fuel,
+binary-size and timing figures refer to the builds recorded there.
+
+| Owner and reviewed sources | Acceptance evidence |
+| --- | --- |
+| `crates/hyperlattice-interval/src/centered.rs` and `crates/hyperlattice-interval/src/affine/translated.rs` | Reviewed validation order, radius signs, component equality, offset restriction and constructor-based replay. The public example retains a fixed-grid source whose upper endpoint overflows and maps it to representable half-scale bounds. An odd-grid test checks the separately rounded center and offset contributions. |
+| `crates/hyperlattice-interval/tests/centered_affine.rs` and `crates/hyperlattice-interval/tests/affine_exact.rs` | A translated unit used to copy its translation twice. Fourteen work units now suffice for a seven-bit dyadic point under a rectangular map. A smaller work allowance fails and an empty restriction still projects with zero work. |
+| `crates/hyperinterval/src/dyadic.rs` and `crates/hyperinterval/tests/dyadic_zero_grid.rs` | Adding zero to a seven-bit interval exhausted fourteen work units. The four left/right sum and difference cases now copy or reflect the stored endpoints. Stage width and work are tested independently at the minimum, zero and maximum exponent. The suite also checks genuine scale gaps and every insufficient work limit on the existing large mantissas. |
+| `crates/hyperlattice-interval/tests/centered.rs`, `crates/hyperlattice-interval/tests/centered_no_alloc.rs` and `crates/hyperlattice-interval/tests/centered_replay.rs` | Reproduced unqualified IEEE panics in three arithmetic/allocation harnesses and the fresh replay child. The authored matrix wire case now checks all center and radius endpoint bits before accepting the qualified projection or typed receiver rejection. Both WASI guests confirmed both original payloads. |
+
+The archived zero-grid probe was rebuilt against the base and edited scalar
+sources with matching registry versions and checksums. All 60 ordinary and
+16 extreme results serialized identically. Work charges matched on all
+nonzero pairs. For `[-3,7] × 2^-17` and singleton zero, sums and differences
+in both orders used six work units instead of sixteen, with two allocations in
+both builds. The centered cost probe completed 1,440 samples.
+
+The freestanding Wasm consumer matched all 8,027 archived status/bounds rows,
+four additional odd-grid cases and three invalid-selector traps. The Preview 1
+driver passed 105 guest tests. Five scalar zero-grid tests also passed with
+guest-ABI GMP/MPFR. Native all-feature scalar tests and doctests passed 361
+cases. Seven Hyperlattice reexport cases, 27 Hyperdynamics cases and 20
+Rust 1.88 scalar/companion cases passed. The companion private build rendered
+the public projection example and its doctest passed.
+
+Nightly private JSON covered the authored items from the dyadic, centered and
+translated modules. Twenty derived trait members lacked separately attached
+documentation. The five expanded native harnesses registered 22 documented
+cases. These results cover the reviewed configurations.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the selected chord replay increment
-and the interval progress ledger at independently authored center/radius definitions.
+and the interval progress ledger at the Hyperdynamics axis extraction candidate.
 The remaining
 straight-skeleton implementation review is tracked separately in that
 register.

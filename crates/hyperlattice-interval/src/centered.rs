@@ -15,7 +15,7 @@ type Components<P> = (P, P);
 ///
 /// Callers first establish singleton radius products; this helper does not check
 /// singleton or empty status itself. It visits the supplied finite component
-/// iterator in order, accepting zero and the empty iterator without arithmetic.
+/// iterator in order and accepts zero radii and the empty iterator.
 /// Validation is unbudgeted and introduces no rounded sign decision.
 fn validate_radius<'a, I: IntervalArithmetic + 'a>(
     radii: impl Iterator<Item = &'a I>,
@@ -48,8 +48,9 @@ macro_rules! centered {
         /// Thus the exact definition survives endpoint projection overflow.
         ///
         /// This differs from the existing midpoint/radius decomposition, which
-        /// retains source bounds. Structural equality compares the authored
-        /// components; serde validates them again, without trusting cached flags.
+        /// retains source bounds. Equality compares the center and radius products
+        /// using the scalar backend's endpoint equality. Serde rechecks the authored
+        /// components on input.
         /// Vector forms can convert to an exact translated affine source with
         /// [`CenteredVector::affine_source`]. An explicit enclosure can also
         /// enter box operations without replacing this definition.
@@ -67,8 +68,10 @@ macro_rules! centered {
         impl<I: IntervalArithmetic, $(const $dimension: usize),+> $name<I, $($dimension),+> {
             /// Validates singleton centers, singleton radii, then nonnegative
             /// radius signs in component order. Empty components are invalid;
-            /// use `empty()` for the canonical empty set. No scalar copies or
-            /// arithmetic occur; signs are exact native facts.
+            /// use [`Self::empty`] for the canonical empty set. The singleton
+            /// checks compare endpoints, and each radius sign comes from its
+            /// scalar backend. These checks run without a caller work budget.
+            /// The constructor moves the products without projecting their bounds.
             /// Inputs are consumed, including on validation failure. Valid
             /// zero-sized unit products require no radius-entry checks.
             pub fn new(

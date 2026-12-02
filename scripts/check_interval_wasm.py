@@ -157,8 +157,12 @@ def main():
     if runtime:
         runner = root / "crates/hyperlattice-interval/conformance/run-wasi-test.mjs"
         test_command = ["cargo", f"+{args.toolchain}", "test", "--locked", "--release",
-                        "--no-default-features", "--target", target,
-                        "--config", f"target.{target}.runner={json.dumps(['node', str(runner)])}"]
+                        "--no-default-features", "--target", target]
+
+        def guest_runner(*options):
+            """Construct the Cargo runner argument with only the declared guest environment."""
+            return ["--config", f"target.{target}.runner={json.dumps(['node', str(runner), *options])}"]
+
         passed = {}
         affine_cases = {"exhaustive_strict_float_affine_chains", "float_runtime_words",
                         "exact_subnormal_definitions_survive_projection_underflow"}
@@ -169,15 +173,20 @@ def main():
         lattice_package = ["-p", "hyperlattice-interval"]
         layout_package = ["--manifest-path", str(root / "crates/hyperlattice-interval/conformance/primitive-layouts/Cargo.toml")]
         layout_cases = {"all_families_and_dimensions", "ieee_bits_subnormals_rounding_and_overflow"}
+        centered_cases = {"ieee_oracles_and_extremes", "ieee_sources_and_cancelled_overflow",
+                          "primitive_authored_forms_allocate_nothing"}
         allocation_case = "primitive_construction_composition_and_errors_do_not_allocate"
         required = {"qualified_midpoint_replay": {midpoint_replay}, "unqualified_midpoint_replay": {midpoint_replay},
-                    "arithmetic": affine_cases | reduction_cases | {allocation_case},
+                    "arithmetic": affine_cases | reduction_cases | centered_cases | {allocation_case, "translated_unit_projects_with_one_copy"},
+                    "unqualified_centered": centered_cases,
                     "unqualified_allocation": {allocation_case},
                     "qualified_layout": layout_cases, "unqualified_layout": layout_cases,
                     "unqualified_affine": affine_cases, "unqualified_reductions": reduction_cases}
         for name, package, features, selection in [
             ("arithmetic", lattice_package, "fixed,dyadic,float-enclosure-wasip1", ["--lib", "--tests"]),
             ("unqualified_allocation", lattice_package, "fixed,float-enclosure", ["--test", "no_alloc"]),
+            ("unqualified_centered", lattice_package, "fixed,float-enclosure",
+             ["--test", "centered", "--test", "centered_affine", "--test", "centered_no_alloc"]),
             ("unqualified_affine", lattice_package, "float-enclosure", ["--test", "affine", "--test", "affine_chain"]),
             ("unqualified_reductions", lattice_package, "float-enclosure",
              ["--test", "norms", "--test", "widths", "--test", "midpoint_radius", "--test", "contraction"]),
@@ -190,7 +199,7 @@ def main():
         ]:
             log = f"wasi-lattice-{name}"
             # A guest panic can trap before libtest flushes its captured diagnostics.
-            run(log, [*test_command, *package, "--features", features, *selection,
+            run(log, [*test_command, *guest_runner(), *package, "--features", features, *selection,
                       "--", "--test-threads=1", "--nocapture"])
             transcript = (output / f"{log}.log").read_text()
             completed = set(re.findall(r"^test (\S+) \.\.\. ok$", transcript, re.MULTILINE))
@@ -200,6 +209,24 @@ def main():
             passed[name] = sum(map(int, re.findall(r"^test result: ok\. (\d+) passed;", transcript, re.MULTILINE)))
             if not passed[name]:
                 raise SystemExit(f"No passing guest tests in {log}")
+        # Exercise the original child assertions with both payloads in one fresh guest.
+        case = "authored_definition_replays_in_fresh_process"
+        fixed_max = 2**63 - 1
+        one = 0x3ff0000000000000
+        payloads = {"HYPERLATTICE_AUTHORED_CENTER_RADIUS": [[[fixed_max, fixed_max], [-3, -3]], [[1, 1], [2, 2]]],
+                    "HYPERLATTICE_AUTHORED_CENTER_RADIUS_FLOAT": [[[[one, one], [1, 1]]], [[[1, 1], [1, 1]]]]}
+        wires = {key: json.dumps(value, separators=(",", ":")) for key, value in payloads.items()}
+        options = [arg for key, value in wires.items() for arg in ("--env", key, value)]
+        for name, backend in [("qualified", "float-enclosure-wasip1"), ("unqualified", "float-enclosure")]:
+            log = f"wasi-lattice-{name}-centered-replay"
+            run(log, [*test_command, *guest_runner(*options), *lattice_package, "--features", f"fixed,serde,{backend}",
+                      "--test", "centered_replay", "--", "--exact", case, "--test-threads=1", "--nocapture"])
+            transcript = (output / f"{log}.log").read_text()
+            lines = {line.removeprefix(f"test {case} ... ") for line in transcript.splitlines()}
+            if "test result: ok. 1 passed;" not in transcript or any(
+                    f"HYPERINTERVAL_REPLAYED {case} {key}={value}" not in lines for key, value in wires.items()):
+                raise SystemExit(f"Missing authored replay result or payload receipt in {log}")
+            passed[f"{name}_centered_replay"] = 1
         report["lattice_guest_tests"] = passed
         print(f"WASI Preview 1 lattice tests: {sum(passed.values())} passed")
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")

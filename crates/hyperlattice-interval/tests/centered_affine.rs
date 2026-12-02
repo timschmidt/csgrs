@@ -9,6 +9,9 @@
     feature = "dyadic",
     feature = "float-enclosure"
 ))]
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
 #[cfg(all(feature = "fixed", feature = "serde"))]
 #[path = "support/replay.rs"]
 mod replay;
@@ -274,6 +277,30 @@ fn fixed_sources_and_overflowing_original_bounds() {
             );
         }};
     }
+    // Half-scale multiplication rounds the translation and offset contributions
+    // separately. Both raw endpoint neighbors are observable on the public map.
+    /// Signed grid whose least positive value has raw numerator one.
+    type Fine = FixedInterval<i32, 31>;
+    let one_raw = IntervalVector::new([Fine::point(1).unwrap()]).unwrap();
+    let odd = CenteredVector::new(one_raw, one_raw)
+        .unwrap()
+        .affine_source(&mut ())
+        .unwrap();
+    let half_scale = AffineMap::new(
+        IntervalMatrix::new([[Fine::point(1 << 30).unwrap()]]).unwrap(),
+        IntervalVector::new([Fine::point(0).unwrap()]).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        half_scale
+            .image(odd)
+            .enclosure(&mut ())
+            .unwrap()
+            .lanes()
+            .unwrap()[0]
+            .bounds(),
+        Some((-1, 2))
+    );
     narrow!(i32, 31);
     narrow!(i64, 63);
 }
@@ -293,9 +320,31 @@ fn rational_sources() {
 #[test]
 /// Run both IEEE corpora, then cancel a duplicated overflowing f64 source to zero.
 /// The source and intermediate image cannot project, but their retained point maps
-/// compose before endpoint evaluation. The final literal zero checks that reuse.
+/// compose before endpoint evaluation. An unqualified receiver exercises an
+/// entry-free affine image and its empty offset restriction.
 fn ieee_sources_and_cancelled_overflow() {
     use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
+    if !ieee::qualified() {
+        /// The zero-dimensional translation and its offset restriction require no finite IEEE scalar.
+        fn check_unit<I: IntervalArithmetic<Context = ()> + core::fmt::Debug + PartialEq>() {
+            let unit = IntervalVector::<I, 0>::new([]).unwrap();
+            let source = CenteredVector::new(unit.clone(), unit.clone())
+                .unwrap()
+                .affine_source(&mut ())
+                .unwrap();
+            let image = AffineMap::new(IntervalMatrix::new([]).unwrap(), unit.clone())
+                .unwrap()
+                .image(source);
+            assert_eq!(image.enclosure(&mut ()).unwrap(), unit);
+            let restricted = image
+                .restrict_parameters(&IntervalVector::empty().unwrap(), &mut ())
+                .unwrap();
+            assert!(restricted.enclosure(&mut ()).unwrap().is_empty());
+        }
+        check_unit::<F32Enclosure>();
+        check_unit::<F64Enclosure>();
+        return;
+    }
     corpus(|a, b| F32Enclosure::new(a as f32, b as f32).unwrap(), || ());
     corpus(
         |a, b| F64Enclosure::new(f64::from(a), f64::from(b)).unwrap(),
@@ -453,4 +502,39 @@ fn dyadic_zero_centers_and_extreme_scale_accumulators() {
             IntervalVector::new([I::new((-4).into(), 4.into(), exponent).unwrap(),]).unwrap()
         );
     }
+}
+
+/// Project a retained zero-dimensional source through a rectangular map at the
+/// exact cost of one translation copy. Empty offset restrictions still win first.
+#[cfg(feature = "dyadic")]
+#[test]
+fn translated_unit_projects_with_one_copy() {
+    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
+    let unit = IntervalVector::<I, 0>::new([]).unwrap();
+    let source = CenteredVector::new(unit.clone(), unit)
+        .unwrap()
+        .affine_source(&mut DyadicBudget::new(0, 0))
+        .unwrap();
+    let translation = IntervalVector::new([I::point(127.into(), i32::MIN).unwrap()]).unwrap();
+    let map = AffineMap::new(IntervalMatrix::new([[]]).unwrap(), translation.clone()).unwrap();
+    let image = map.image(source);
+    assert_eq!(
+        image.enclosure(&mut DyadicBudget::new(7, 13)),
+        Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+    );
+    let mut exact = DyadicBudget::new(7, 14);
+    assert_eq!(image.enclosure(&mut exact).unwrap(), translation);
+    assert_eq!(exact.remaining_work(), 0);
+    let empty_image = image
+        .restrict_parameters(
+            &IntervalVector::empty().unwrap(),
+            &mut DyadicBudget::new(7, 100),
+        )
+        .unwrap();
+    assert!(
+        empty_image
+            .enclosure(&mut DyadicBudget::new(0, 0))
+            .unwrap()
+            .is_empty()
+    );
 }

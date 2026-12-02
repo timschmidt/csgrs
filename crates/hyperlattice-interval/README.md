@@ -141,7 +141,9 @@ the same scalar backend. A vector’s `affine_source(context)` creates a
 `TranslatedBox` with its exact center and signed offset parameters `[-r,r]`.
 Affine images and chains consume this definition before any absolute endpoint
 projection. Restrictions select offsets, not absolute coordinates. Replay
-validates the center and parameter box. Matrix forms are not affine sources.
+validates the center and parameter box. On fixed grids the mapped center and
+offset bounds can round separately. For example, scaling a center and radius of
+one raw unit by one half gives raw bounds `[-1, 2]`. Matrix forms are not affine sources.
 
 Square matrices provide `identity_minus()` for the Cartesian image of `Id - A`,
 and `contraction_margin_one()` / `contraction_margin_infinity()` for the ranges
