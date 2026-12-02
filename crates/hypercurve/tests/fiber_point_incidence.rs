@@ -1608,6 +1608,10 @@ fn selected_circle_diameter_retains_both_endpoint_contacts() {
     assert!(result.blockers().is_empty(), "{:?}", result.blockers());
     assert_eq!(result.contacts().len(), 2);
     assert!(result.overlaps().is_empty());
+    for endpoint in [curve.start(), curve.end()] {
+        let contact = contact_at(&result, &endpoint);
+        assert_replayable_contact_on_both_curves(&curve, &diameter, contact);
+    }
 }
 
 /// Checks exact secant contacts, clipping and oriented tangent signs under independent operand reversals.
@@ -1634,7 +1638,12 @@ fn selected_circle_endpoint_secants_preserve_half_domains_and_cross_signs() {
                 .unwrap()
         );
     }
-    for (start, end, expected) in [(&a, &b, 2), (&c, &d, 0), (&a, &c, 1)] {
+    let endpoints = [(&a, true), (&b, false)];
+    for (start, end, expected) in [
+        (&a, &b, &endpoints[..]),
+        (&c, &d, &endpoints[..0]),
+        (&a, &c, &endpoints[..1]),
+    ] {
         let line = Curve2::try_line(start.clone(), end.clone()).unwrap();
         for reverse_circle in [false, true] {
             let circle = if reverse_circle {
@@ -1651,10 +1660,9 @@ fn selected_circle_endpoint_secants_preserve_half_domains_and_cross_signs() {
                 let result = circle.intersect_curve(&chord).unwrap();
                 assert!(result.blockers().is_empty(), "{:?}", result.blockers());
                 assert!(result.overlaps().is_empty());
-                assert_eq!(result.contacts().len(), expected);
-                for contact in result.contacts() {
-                    let at_a = contact.point().coincides_with(&a).unwrap();
-                    assert!(at_a || contact.point().coincides_with(&b).unwrap());
+                assert_eq!(result.contacts().len(), expected.len());
+                for &(point, at_a) in expected {
+                    let contact = contact_at(&result, point);
                     assert!(contact.is_certified_transverse());
                     let positive = (!at_a) ^ reverse_circle ^ reverse_line;
                     assert_eq!(
@@ -1891,6 +1899,23 @@ fn selected_circle_regions_boolean_annulus_and_empty_offsets() {
     );
 }
 
+/// Finds the unique reported contact at an independently specified exact point.
+fn contact_at<'a>(
+    result: &'a hypercurve::CurveIntersectionResult2,
+    expected: &CurvePoint2,
+) -> &'a hypercurve::CurveIntersectionContact2 {
+    let mut matches = result
+        .contacts()
+        .iter()
+        .filter(|hit| hit.point().coincides_with(expected).unwrap());
+    let contact = matches.next().expect("missing expected contact");
+    assert!(
+        matches.next().is_none(),
+        "duplicate contact at the same point"
+    );
+    contact
+}
+
 /// Evaluates both operand parameters and reconstructs the point definition, comparing all three exact images.
 fn assert_replayable_contact_on_both_curves(
     first: &hypercurve::Curve2,
@@ -1943,9 +1968,8 @@ fn selected_circle_one_incident_radial_chords_keep_signed_radius_and_traversal()
                 assert!(result.blockers().is_empty(), "{:?}", result.blockers());
                 assert!(result.overlaps().is_empty());
                 assert_eq!(result.contacts().len(), 2);
-                for contact in result.contacts() {
-                    let at_n = contact.point().coincides_with(&n).unwrap();
-                    assert!(at_n || contact.point().coincides_with(&minus_n).unwrap());
+                for (point, at_n) in [(&n, true), (&minus_n, false)] {
+                    let contact = contact_at(&result, point);
                     let positive = (!at_n) ^ (!clockwise) ^ reverse_line;
                     assert!(contact.is_certified_transverse());
                     assert_eq!(
@@ -2023,9 +2047,8 @@ fn selected_circle_one_incident_oblique_chord_retains_both_exact_contacts() {
             assert!(result.blockers().is_empty(), "{:?}", result.blockers());
             assert!(result.overlaps().is_empty());
             assert_eq!(result.contacts().len(), 2);
-            for contact in result.contacts() {
-                let at_a = contact.point().coincides_with(&a).unwrap();
-                assert!(at_a || contact.point().coincides_with(&second).unwrap());
+            for (point, at_a) in [(&a, true), (&second, false)] {
+                let contact = contact_at(&result, point);
                 assert!(contact.is_certified_transverse());
                 let positive = (!at_a) ^ reverse_circle ^ reverse_line;
                 assert_eq!(
@@ -2403,9 +2426,8 @@ fn selected_circle_shared_center_pair_contacts_preserve_exact_points_and_cross_s
             assert!(result.blockers().is_empty(), "{:?}", result.blockers());
             assert!(result.overlaps().is_empty());
             assert_eq!(result.contacts().len(), 2);
-            for contact in result.contacts() {
-                let at_upper = contact.point().coincides_with(&upper).unwrap();
-                assert!(at_upper || contact.point().coincides_with(&lower).unwrap());
+            for (point, at_upper) in [(&upper, true), (&lower, false)] {
+                let contact = contact_at(&result, point);
                 assert!(contact.is_certified_transverse());
                 // CW J-negated first tangent and CCW second tangent give
                 // cross(T1,T2)=-cross(P-C1,P-C2): negative at +N.
@@ -2471,7 +2493,8 @@ fn selected_circle_shared_center_nonincident_chords_keep_roots_and_clipping() {
         q(2, 5) - &root * q(3, 10),
     );
     let at = |n: i32| translate(&center(), q(3, 10) + q(-4 * n, 5), q(2, 5) + q(3 * n, 5));
-    for (lo, expected_count) in [(-2, 2), (0, 1)] {
+    let roots = [(&upper, true), (&lower, false)];
+    for (lo, expected) in [(-2, &roots[..]), (0, &roots[..1])] {
         let second = Curve2::try_line(at(lo), at(2)).unwrap();
         for reverse in [false, true] {
             let second = if reverse {
@@ -2482,10 +2505,9 @@ fn selected_circle_shared_center_nonincident_chords_keep_roots_and_clipping() {
             let result = first.intersect_curve(&second).unwrap();
             assert!(result.blockers().is_empty(), "{:?}", result.blockers());
             assert!(result.overlaps().is_empty());
-            assert_eq!(result.contacts().len(), expected_count);
-            for contact in result.contacts() {
-                let at_upper = contact.point().coincides_with(&upper).unwrap();
-                assert!(at_upper || (lo < 0 && contact.point().coincides_with(&lower).unwrap()));
+            assert_eq!(result.contacts().len(), expected.len());
+            for &(point, at_upper) in expected {
+                let contact = contact_at(&result, point);
                 assert!(contact.is_certified_transverse());
                 assert_eq!(
                     contact.tangent_cross_sign(),
@@ -2499,6 +2521,67 @@ fn selected_circle_shared_center_nonincident_chords_keep_roots_and_clipping() {
             }
         }
     }
+}
+
+/// Checks both roots just inside tangency using the independent unit frame
+/// T=(3/5,4/5), N=(-4/5,3/5) and contacts C+dT±√(1−d²)N.
+/// Restricts the arc and checks the thin cap's interior and both boundary pieces after native replay.
+#[test]
+fn selected_circle_near_tangent_secant_retains_two_distinct_parameters() {
+    use hypercurve::{Curve2, RealSign};
+    let circle = circle_path().curves()[0].clone();
+    let d = Real::one() - (Real::one() / Real::from(1_u128 << 80)).unwrap();
+    let height = (Real::one() - &d * &d).sqrt().unwrap();
+    let at = |n: &Real| {
+        translate(
+            &center(),
+            &d * q(3, 5) - n * q(4, 5),
+            &d * q(4, 5) + n * q(3, 5),
+        )
+    };
+    let chord = Curve2::try_line(at(&(-Real::one())), at(&Real::one())).unwrap();
+    let hits = circle.intersect_curve(&chord).unwrap();
+    assert!(hits.blockers().is_empty() && hits.overlaps().is_empty());
+    assert_eq!(hits.contacts().len(), 2);
+    let [last_cut, first_cut] = [
+        (-height.clone(), RealSign::Negative),
+        (height, RealSign::Positive),
+    ]
+    .map(|(n, sign)| {
+        let expected = at(&n);
+        let hit = contact_at(&hits, &expected);
+        assert!(hit.is_certified_transverse());
+        assert_eq!(hit.tangent_cross_sign(), Some(sign));
+        assert_replayable_contact_on_both_curves(&circle, &chord, hit);
+        hit.first().parameter().unwrap()
+    });
+    let apex_parameter = q(1, 2).into();
+    assert_eq!(first_cut.compare(&apex_parameter).unwrap(), Ordering::Less);
+    assert_eq!(
+        last_cut.compare(&apex_parameter).unwrap(),
+        Ordering::Greater
+    );
+    let arc = circle
+        .restrict_source(hypercurve::CurveParameterRange2::try_new(first_cut, last_cut).unwrap())
+        .unwrap();
+    let closing_chord = Curve2::try_line(arc.end(), arc.start()).unwrap();
+    let cap = hypercurve::CurvePath2::try_new(vec![arc, closing_chord]).unwrap();
+    let path_svg = encode_path(cap);
+    let replay = import_svg_document(&path_svg).unwrap();
+    let region =
+        CurveRegion2::try_from_boundary_paths(replay.paths(), hypercurve::FillRule::NonZero)
+            .unwrap();
+    let along_normal = |r: &Real| translate(&center(), r * q(3, 5), r * q(4, 5));
+    use hypercurve::RegionPointLocation::{Boundary, Inside, Outside};
+    for (r, location) in [
+        (Real::one(), Boundary),
+        ((Real::one() + &d) * q(1, 2), Inside),
+        (d, Boundary),
+        (Real::zero(), Outside),
+    ] {
+        assert_eq!(region.classify_point(&along_normal(&r)).unwrap(), location);
+    }
+    assert_eq!(export_svg_document(&replay).unwrap(), path_svg);
 }
 
 /// Distinguishes a tangent line from a parallel displacement of 2⁻⁸⁰ in the shared field.
@@ -2630,6 +2713,12 @@ fn selected_circle_shared_center_contacts_retry_and_keep_certainty() {
         for contact in result.contacts() {
             assert_replayable_contact_on_both_curves(&first, &second, contact);
         }
+        assert!(
+            !result.contacts()[0]
+                .point()
+                .coincides_with(result.contacts()[1].point())
+                .unwrap()
+        );
     };
     for _ in 0..2 {
         let small =
@@ -2698,14 +2787,7 @@ fn selected_circle_shared_center_contact_replays_before_further_intersection() {
             assert!(result.overlaps().is_empty());
             assert_eq!(result.contacts().len(), expected.len());
             for point in expected {
-                assert!(
-                    result
-                        .contacts()
-                        .iter()
-                        .any(|contact| contact.point().coincides_with(point).unwrap())
-                );
-            }
-            for contact in result.contacts() {
+                let contact = contact_at(&result, point);
                 assert_replayable_contact_on_both_curves(curve, &second, contact);
             }
         }

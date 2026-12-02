@@ -5607,7 +5607,10 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// This is the compact authority shared by represented parallel-normal
     /// frames and selected frames whose retained coordinates simplify exactly.
     /// A retained support still uses the chord's own endpoint predicates for
-    /// finite clipping.
+    /// finite clipping. The solve orders the line endpoints lexicographically
+    /// when decidable and transports transverse signs back to the caller.
+    /// In a frame translated to a retained center, each kept point must also
+    /// satisfy the original radius equation before its translation is published.
     pub(in crate::bezier_offset) fn exact_frame_line_intersections(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -6986,7 +6989,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     }
 
     /// Returns a finite exact parameterization of `line` that contains the
-    /// complete selected circle. This lets bounded rational and selected-fiber
+    /// possible intersections of the line with the selected circle. This lets bounded rational and selected-fiber
     /// solvers enumerate an affine carrier without inventing a numeric extent.
     pub(in crate::bezier_offset) fn affine_line_cover(
         &self,

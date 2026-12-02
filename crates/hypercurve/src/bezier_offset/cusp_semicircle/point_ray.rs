@@ -3,6 +3,7 @@
 use super::*;
 
 impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
+    /// Signs the projections of both endpoint displacements from a selected Bézier point onto the supplied side vector.
     pub(crate) fn endpoint_side_signs(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -17,6 +18,7 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
             policy,
         )
     }
+    /// Checks circle incidence and the directed endpoint chord for a selected Bézier query point.
     pub(crate) fn contains_point(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -24,6 +26,7 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
     ) -> CurveResult<Classification<bool>> {
         self.contains_point_for_point(&point.point_image().clone().into(), policy)
     }
+    /// Counts forward crossings from a selected Bézier point on the arc after omitting the crossing at the origin.
     pub(crate) fn forward_ray_winding_delta_skipping_incident_origin(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -38,6 +41,7 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
             policy,
         )
     }
+    /// Counts signed forward crossings from a selected Bézier point, using known supporting-circle incidence when supplied.
     pub(crate) fn forward_ray_winding_delta(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -57,6 +61,7 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
 }
 
 impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
+    /// Signs (endpoint − point) · side in traversal order. Zero flags an endpoint collinear with the ray when side is its left normal.
     pub(crate) fn endpoint_side_signs_for_point(
         &self,
         point: &CurvePoint2,
@@ -74,6 +79,7 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
         Ok(Classification::Decided(signs))
     }
 
+    /// Requires a zero circle residual and membership in the closed half-plane selected by the oriented chord of the minor arc.
     pub(crate) fn contains_point_for_point(
         &self,
         point: &CurvePoint2,
@@ -141,6 +147,8 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
             .map(|delta| delta.map(|delta| Some(delta - skipped_origin_delta)))
     }
 
+    /// Projects endpoints into the directed ray frame and uses the half-open minor-arc crossing rule.
+    /// A certified origin on the supporting circle takes the exterior-limit branch.
     pub(crate) fn forward_ray_winding_delta_for_point(
         &self,
         point: &CurvePoint2,
@@ -210,6 +218,7 @@ impl BezierAlgebraicCuspSemicircleAlgebraicRay2 {
     }
 }
 
+/// Orders the two projections onto (a,b). Native Bézier pairs use their parameter fields. Other pairs try a common field before the retained chord fallback.
 fn point_linear_order(
     first: &CurvePoint2,
     second: &CurvePoint2,
@@ -234,6 +243,7 @@ fn point_linear_order(
         }
     }
 }
+/// Converts projection order to the sign of the first projection minus the second.
 fn point_linear_difference(
     first: &CurvePoint2,
     second: &CurvePoint2,
@@ -249,6 +259,7 @@ fn point_linear_difference(
         }),
     )
 }
+/// Classifies the query against the directed endpoint chord, using native Bézier predicates for three native images and the common point field otherwise.
 fn point_oriented_side(
     start: &CurvePoint2,
     end: &CurvePoint2,
@@ -268,6 +279,7 @@ fn point_oriented_side(
     }
     common_point_oriented_side(start, end, point, policy)
 }
+/// Signs the squared distance from the center minus the squared radius, retaining the coordinate correlations of both points.
 fn point_circle_residual(
     center: &CurvePoint2,
     point: &CurvePoint2,
@@ -285,6 +297,7 @@ fn point_circle_residual(
 }
 
 impl BezierAlgebraicCuspSemicircleFragment2 {
+    /// Prepares the current fragment’s center, transported endpoints, squared radius and traversal for point and ray tests. Missing endpoint evidence blocks the construction.
     pub(super) fn point_evidence_ray_evaluator(
         &self,
         policy: &CurveContext,

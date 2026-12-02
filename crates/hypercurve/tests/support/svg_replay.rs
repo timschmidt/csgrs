@@ -3,6 +3,9 @@
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
+/// Names the one child test that should consume the document on standard input.
+const CASE: &str = "HYPERCURVE_SVG_REPLAY_CHILD";
+
 /// Builds the document in the parent and checks its geometry in the child.
 /// A missing test filter can yield a successful exit with zero tests. Require
 /// a case-specific line emitted after all geometry assertions complete.
@@ -11,8 +14,6 @@ pub(super) fn in_fresh_process(
     build: impl FnOnce() -> String,
     verify: impl FnOnce(&str),
 ) {
-    /// Names the one child test that should consume the document on standard input.
-    const CASE: &str = "HYPERCURVE_SVG_REPLAY_CHILD";
     let receipt = format!("verified SVG replay {test}");
     if std::env::var(CASE).as_deref() == Ok(test) {
         let mut document = String::new();
@@ -22,7 +23,13 @@ pub(super) fn in_fresh_process(
         return;
     }
 
-    let document = build();
+    verify_in_child(test, &build());
+}
+
+/// Sends one document to a new receiver for the named case. A fixture builder
+/// can call this for additional documents that each require an independent process.
+pub(super) fn verify_in_child(test: &str, document: &str) {
+    let receipt = format!("verified SVG replay {test}");
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
         .env(CASE, test)

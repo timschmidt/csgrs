@@ -5507,17 +5507,19 @@ fn cloned_once_lock<T: Clone>(source: &OnceLock<T>) -> OnceLock<T> {
     cloned
 }
 
-/// Cached local-field geometry for classifying an algebraic ray against one
-/// cusp subarc. Endpoints normally share the cusp field; a nonrational mapped
-/// cut can instead lend its carrier field to an exactly rational companion.
-/// Distinct endpoint fields stay separate and use the cold three-field chord
-/// predicate, so no path constructs a primitive element.
+/// Retained geometry for containment and signed ray crossings of one directed minor arc.
+/// Endpoints and center carry the point evidence needed by the native or common-field predicates.
 #[derive(Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleAlgebraicRay2 {
+    /// First endpoint in fragment traversal order.
     start: CurvePoint2,
+    /// Last endpoint in fragment traversal order.
     end: CurvePoint2,
+    /// Selected center used in the circle residual and radial-direction tests.
     center: CurvePoint2,
+    /// Squared radius of the supporting circle, including any concentric offset.
     radius_squared: Real,
+    /// Clockwise traversal selects the left side of the directed endpoint chord.
     clockwise: bool,
 }
 

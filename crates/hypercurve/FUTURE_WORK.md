@@ -1988,9 +1988,9 @@ made. Full pre-push validation and delivery remain pending for this increment.
 
 **Circle line contacts increment (2026-10-28).** The owning layer is Hypercurve common point-field rational queries, circle/chord incidence, chord orientation and overlap, and point equality using retained two-support evidence,
 under P12, P15 and P17–P20, with native adapter obligations under P26.
-The measured domain is Selected circles with represented unit frames and signed radius, joint-field centers and chord endpoints, known incident endpoints, finite/reversed/partial chord domains, and the named repeated-offset region chains.
+The fixtures cover selected circles with represented unit frames and signed radius, joint-field centers and chord endpoints, known incident endpoints, finite/reversed/partial chord domains, and the named repeated-offset region chains.
 
-For an incident endpoint A, circle center C and nonzero chord direction D, the second line contact is A - 2((A-C) dot D)D/(D dot D). The common field retains the norm guard in the original rational map. A zero dot product proves tangency; candidate residuals, selected halves, finite domains, parameters and transverse signs are still checked. Shared-field orientation proves line coincidence or separation without separating coordinates. Two-support intersection evidence is consulted before generic point equality. Actual budget exhaustion propagates and does not poison retry.
+For an incident endpoint A, circle center C and nonzero chord direction D, the other supporting-line root, counted with multiplicity, is A - 2((A-C) dot D)D/(D dot D). The common field retains the norm guard in the original rational map. A zero dot product proves tangency; candidate residuals, selected halves, finite domains, parameters and transverse signs are still checked. Shared-field orientation proves line coincidence or separation without separating coordinates. Two-support intersection evidence is consulted before generic point equality. Actual budget exhaustion propagates and does not poison retry.
 
 Eight additional public fixtures preserve the full concentric Boolean, radius-one erosion-by-two, canonical empty, further offset and union chain. They also exercise signed and reversed radii, finite clipping and tangency, independent oblique contacts, nonconstant retained fibers, selected halves, splitting and native replay, partial and reversed line overlaps, 2^-80 distinct parallels, transverse contacts in both identity orders, zero-budget retry and policy transitions.
 
@@ -2007,14 +2007,14 @@ removed earlier temporary runs; recovery provenance and the fresh runs are
 archived, and lost attempts are not credited. The interrupted nested-workspace
 attempt is retained, followed by a complete rerun outside the outer workspace.
 
-The unchanged corner probes still expose a generated diameter setback identity blocker and unsupported explicitly constrained selected-circle fillet on this increment. General independent circle/line fields, arbitrary algebraic operation closure and complete resource bounds remain open. Shared refinement counters, external timeouts and process peak
+At this revision the corner probes exposed a generated diameter setback identity blocker and an unsupported explicitly constrained selected-circle fillet. The following selected circle corners increment qualified both programs. General independent circle/line fields, arbitrary algebraic operation closure and complete resource bounds remain open. Shared refinement counters, external timeouts and process peak
 RSS do not establish total-work, expression-growth, retained-memory or
 cancellation bounds. No comparative performance or universal closure claim is
 made. Full pre-push validation and delivery remain pending for this increment.
 
 **Selected circle corners increment (2026-10-28).** The owning layer is Hypercurve common point fields, selected-circle incidence and endpoint transport, corner reconstruction, arrangement side rays, finite projection and native circle definitions,
 under P12, P15 and P17–P20, with native adapter obligations under P26.
-The measured domain is The named jointly selected degree-seven/five circle centers, represented metric frames, signed radii, translated support contacts, finite and reversed overlaps, and diameter-corner edits with explicit algebraic constraints.
+The fixtures cover the named jointly selected degree-seven/five circle centers, represented metric frames, signed radii, translated support contacts, finite and reversed overlaps, and diameter-corner edits with explicit algebraic constraints.
 
 Common-field relations retain exact translated circle/circle and nonincident circle/line contacts, original radius equations, finite domains and tangent signs. Derived-point query views preserve coordinate guards and source identity. Coincident supports reuse the existing angular correspondence authority; overlap endpoints replay through their original point definitions. Mapped cuts use the fragment endpoint authority after concentric offsets. A finite set of distinct side rays in the certified normal half-plane avoids endpoint-collinear candidates without guessing winding. Exact point translations retain consumed policy and inherited barriers. Projection reuses only vertices whose exact connectivity is validated, while native definitions remain authoritative.
 
@@ -2036,9 +2036,7 @@ is not credited; the fresh complete attempt includes every final input.
 The third attempt exposed a native collapsed-circle regression and was
 interrupted without claiming resource exhaustion. Native coordinate-order
 dispatch now retains priority unless wrappers retain joint-field dependencies.
-The unchanged regression passes in
-29.96
-seconds in the final focused run. This is not a comparative benchmark.
+The unchanged regression took 29.96 seconds in the final focused run. This is not a comparative benchmark.
 The fourth attempt exposed an affine-chord dispatch regression. The join now
 reuses its original chord frame instead of constructing a replacement direction
 chord; the original dispatch and geometric assertions pass unchanged.

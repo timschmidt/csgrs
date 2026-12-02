@@ -11135,6 +11135,62 @@
       "timeout_seconds": 300
     },
     {
+      "id": "selected_circle_near_tangent_cap",
+      "target": "fiber_point_incidence",
+      "test": "selected_circle_near_tangent_secant_retains_two_distinct_parameters",
+      "owner": "Hypercurve retained points, selected-circle contacts and the existing CurveRegion2 arrangement",
+      "properties": [
+        "P12",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P26"
+      ],
+      "domain": "One unit circle with a jointly selected degree-seven/five center C and an oblique secant at distance d=1−2⁻⁸⁰. The chord covers both contacts on the selected half.",
+      "origins": [
+        "generated",
+        "selected_implicit"
+      ],
+      "families": [
+        "CircularArc",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Both distinct roots must survive finite-domain clipping, restriction and native path replay. The replayed minor arc and closing chord bound a nonzero cap under the nonzero winding rule.",
+      "claims": [
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "Each predicted root occurs exactly once with its expected transverse sign and parameters on both operands."
+        },
+        {
+          "stage": "restriction_reconstruction",
+          "outcome": "exact_success",
+          "assertion": "The selected arc parameters bracket the apex and restrict the arc joined by its closing chord."
+        },
+        {
+          "stage": "exact_replay",
+          "outcome": "exact_success",
+          "assertion": "Reimport preserves the cap geometry and re-export reproduces the native path document."
+        },
+        {
+          "stage": "region_admission",
+          "outcome": "exact_success",
+          "assertion": "The replayed closed path is admitted under nonzero winding."
+        },
+        {
+          "stage": "classification",
+          "outcome": "exact_success",
+          "assertion": "Exact point queries recover both boundary points, the thin interior and the exterior center."
+        }
+      ],
+      "oracle": "In the orthonormal frame T=(3/5,4/5), N=(-4/5,3/5), the two roots are C+dT±√(1−d²)N. Radial positions 0, d, (1+d)/2 and 1 independently distinguish the exterior, chord, interior and apex.",
+      "timeout_seconds": 300
+    },
+    {
       "id": "selected_circle_generated_point_queries",
       "target": "fiber_point_incidence",
       "test": "selected_circle_shared_center_generated_endpoint_queries_keep_the_original_field",
@@ -15740,6 +15796,45 @@
         }
       ],
       "oracle": "Original defining polynomial and retained positive speed selection; independently specified squared distances, cross/dot identities, signed traversal, pole guards and fresh replay."
+    },
+    {
+      "id": "selected_chord_radical_displacements",
+      "target": "selected_chord_displacements",
+      "test": "selected_chord_displacements_admit_signed_radical_distances",
+      "owner": "Hypercurve normalized chord point queries and source reconstruction; Hypersolve shared selected-field arithmetic and strict signs",
+      "properties": [
+        "P15",
+        "P18",
+        "P19"
+      ],
+      "domain": "A=(0,α), B=(1,α²), α³=2. Apply a left-normal displacement +√2/8 at A or a tangent displacement −√2/8 at B, then translate the constructed point by (2,−3).",
+      "origins": [
+        "authored",
+        "generated",
+        "selected_implicit"
+      ],
+      "families": [
+        "ImplicitPolynomial",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Both points retain the selected source chord through in-memory definition reconstruction.",
+      "timeout_seconds": 60,
+      "claims": [
+        {
+          "stage": "evaluation",
+          "outcome": "exact_success",
+          "assertion": "Both signed displacement vectors have the specified length and direction before and after reconstruction."
+        },
+        {
+          "stage": "exact_replay",
+          "outcome": "exact_success",
+          "assertion": "The rebuilt point coincides exactly with the original and satisfies the same equations."
+        }
+      ],
+      "oracle": "Subtract the translated endpoint. The squared displacement is 1/32. Its dot and cross products with B−A independently establish direction, orthogonality and sign."
     },
     {
       "id": "selected_chord_displacement_retry",

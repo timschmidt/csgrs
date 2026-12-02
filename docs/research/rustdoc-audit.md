@@ -36039,17 +36039,73 @@ retained prose on all 102 authored functions and registered 61 tests.
 Formatting, the ten scope-tool tests, 17 capability-driver checks and the
 repository budget passed. The file inventory observed all 4,596 tracked paths.
 
+## Selected circle contacts, winding and chord displacement (2 December 2026)
+
+Reviewed the circle line contacts and selected circle corners increments of
+`crates/hypercurve/FUTURE_WORK.md` from baseline `e622ae8c5`. Reproduced
+both indexed archive digests from the historical blobs, covering 407 and
+1,600 files respectively. The earlier corner probes were blockers on their
+recorded revision. The current chamfer and constrained fillet fixtures both
+complete reconstruction, native replay and further offsets.
+
+| Whole file reviewed | Contract checked |
+| --- | --- |
+| `crates/hypercurve/src/bezier_offset/cusp_semicircle/point_ray.rs` | Selected center and endpoints, exact circle residual, oriented minor-arc membership, half-open crossings and transport of mapped cuts. |
+| `crates/hypercurve/src/bezier_region/point_ray.rs` | Fragment preparation, strict predicate attempts, boundary-origin exclusion, finite slope search and filled-region classification. |
+| `crates/hypercurve/tests/selected_chord_displacements.rs` | Selected cubic-root endpoints, translation, signed tangent and left-normal distances, reversal, explicit origin, refusal and retry, reflected chamfers and fresh-process replay. |
+| `crates/hypercurve/tests/zero_chord_displacements.rs` | Zero distance on a chord with coordinate deltas of 2⁻¹¹⁰⁰. Checked both traversals, both endpoint selectors and both directions, including separate receiver processes. |
+| `crates/hypercurve/tests/support/svg_replay.rs` | Checked the common child-process helper after extracting the sender for fixtures with multiple documents. Each receiver acknowledges its named case after checking the geometry. |
+
+Partial reads in `crates/hypercurve/src/bezier_offset.rs`,
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs` and
+`crates/hypercurve/src/intersect.rs` covered the ray evaluator's stored
+fields, incident endpoint deflation, discriminant ordering, the affine line
+cover and finite clipping. The two complete ray modules contain 20 named
+authored items with attached prose in nightly private Rustdoc JSON. Inspected
+their private HTML and the evaluator fields. Nightly expansion of the two
+displacement suites registered nine cases and retained documentation on all
+29 distinct authored functions, including their shared replay helpers.
+
+The contact tests in `crates/hypercurve/tests/fiber_point_incidence.rs`
+previously allowed two copies of the same valid root in several secant
+cases. Each expected point now selects exactly one contact. At distance
+1−2⁻⁸⁰ from a selected unit-circle center, the new fixture checks both
+radical roots, transverse signs, operand parameters and the cuts bracketing
+the apex. The restricted arc and its closing chord replay through native
+SVG. The region then classifies the center, interior midpoint and one point
+on each boundary piece independently of the serialization comparison.
+The second new catalog fixture checks signed distances ±√2/8 on a selected
+chord against squared length and oriented products after definition replay.
+
+A stale exact test name reproduced a successful child exit with zero cases.
+Four displacement replay tests now require the named receiver's completion
+receipt and stream the source through standard input. The two reflected
+chamfer comparisons require three pieces in both paths before comparing
+paired endpoints. The zero-distance fixture also checks the stored direction
+and deterministic re-export.
+
+All 190 all-feature release cases in the 14 affected integration suites
+passed, including the stale-filter regression. Five side-ray unit tests,
+11 minimal-feature integration cases, nine root adapter tests and five B-rep
+archive tests passed. The public supporting-line doctest recovers parameters
+−2 and 0 and checks that the finite segment retains only the latter. All 11
+selected release capability fixtures passed with stable inputs. The affected
+private Rustdoc and Clippy builds passed with warnings denied. Formatting,
+ten scope-tool tests and 17 capability-driver tests passed. The scope
+inventory observed 4,596 tracked paths.
+The integration register remains at 112 whole-file reviews out of 115.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the circle line contacts increment
+Hypercurve future-work ledger at the empty native replay increment
 and the interval progress ledger at the Hyperdynamics axis extraction candidate.
 The remaining
 straight-skeleton implementation review is tracked separately in that
 register.
 
 Review remaining fresh-process tests that invoke libtest directly, including
-the polynomial chart, selected displacement and open-path composition suites.
+the polynomial chart, selected polynomial point and open-path composition suites.
 Check what the receiver actually verifies and how it reports completion.
 
 Continue with owning-crate implementations and remaining build/support files.

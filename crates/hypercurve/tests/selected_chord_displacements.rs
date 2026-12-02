@@ -1,4 +1,8 @@
 //! Generated normalized points preserve selected fields, distance and traversal.
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::{
     Curve2, CurvePoint2, CurvePointDefinition2, CurvePointRationalForm2, ExactCurveError, Real,
     UncertaintyReason,
@@ -6,9 +10,11 @@ use hypercurve::{
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 use std::cmp::Ordering;
 
+/// Builds an exact fixture ratio with a nonzero integer denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Builds a bivariate polynomial from rows in ascending x power and columns in ascending y power.
 fn p(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -16,9 +22,11 @@ fn p(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Queries a polynomial at its original selected point with unit denominator.
 fn form(point: &CurvePoint2, numerator: BivariatePolynomial) -> CurvePointRationalForm2 {
     point.rational_form(numerator, p(&[&[1]])).unwrap()
 }
+/// Builds the directed chord from (0,α) to (1,α²) for the positive cube root of two.
 fn source() -> Curve2 {
     let a = CurvePointDefinition2::PolynomialFiber {
         equation: p(&[&[-2, 0, 0, 1]]),
@@ -43,6 +51,7 @@ fn source() -> Curve2 {
     // alpha^2+2alpha-3 is nonrational; the positive sheet is necessary.
     Curve2::try_line(a, b).unwrap()
 }
+/// Replays a signed tangent or left-normal displacement at the chosen endpoint, followed by translation by (2,−3).
 fn displaced(source: &Curve2, normal: bool, end: bool, distance: Real) -> CurvePoint2 {
     CurvePointDefinition2::ChordDisplacement {
         source: source.clone(),
@@ -55,6 +64,7 @@ fn displaced(source: &Curve2, normal: bool, end: bool, distance: Real) -> CurveP
     .into_point()
     .unwrap()
 }
+/// Checks squared distance and both oriented products after subtracting the endpoint and translation.
 fn verify(source: &Curve2, point: &CurvePoint2, normal: bool, end: bool, distance: &Real) {
     let a = source.start();
     let b = source.end();
@@ -88,12 +98,14 @@ fn verify(source: &Curve2, point: &CurvePoint2, normal: bool, end: bool, distanc
             .unwrap(),
         Ordering::Equal
     );
-    let expected = if distance.definitely_zero() {
-        Ordering::Equal
-    } else if distance.exact_rational_ref().unwrap().is_negative() {
-        Ordering::Less
-    } else {
-        Ordering::Greater
+    let expected = match distance
+        .certified_sign_until(-512)
+        .sign()
+        .expect("the fixture distance has a certified sign")
+    {
+        hypercurve::RealSign::Negative => Ordering::Less,
+        hypercurve::RealSign::Zero => Ordering::Equal,
+        hypercurve::RealSign::Positive => Ordering::Greater,
     };
     if normal {
         assert_eq!(dot.compare_to_real(&Real::zero()).unwrap(), Ordering::Equal);
@@ -107,6 +119,7 @@ fn verify(source: &Curve2, point: &CurvePoint2, normal: bool, end: bool, distanc
     }
 }
 
+/// Checks both endpoint choices, displacement directions and distance signs under chord reversal and replay.
 #[test]
 fn selected_chord_displacements_keep_distance_side_and_reversal() {
     let line = source();
@@ -129,6 +142,21 @@ fn selected_chord_displacements_keep_distance_side_and_reversal() {
     }
 }
 
+/// Measures signed radical displacements on a cubic-root chord before and after definition replay.
+#[test]
+fn selected_chord_displacements_admit_signed_radical_distances() {
+    let chord = source();
+    let length = Real::from(2).sqrt().unwrap() * q(1, 8);
+    for (normal, end, distance) in [(true, false, length.clone()), (false, true, -length)] {
+        let point = displaced(&chord, normal, end, distance.clone());
+        verify(&chord, &point, normal, end, &distance);
+        let replay = point.definition().unwrap().into_point().unwrap();
+        verify(&chord, &replay, normal, end, &distance);
+        assert!(replay.coincides_with(&point).unwrap());
+    }
+}
+
+/// Checks refusal at zero work and reuses the same generated point under a larger budget.
 #[test]
 fn selected_chord_displacement_budget_refusal_keeps_retry_available() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
@@ -152,12 +180,13 @@ fn selected_chord_displacement_budget_refusal_keeps_retry_available() {
 }
 
 #[cfg(feature = "svg")]
+/// Rechecks both displaced endpoints in the receiver and constructs a subsequent signed tangent displacement.
 #[test]
 fn selected_chord_displacements_replay_in_a_fresh_process() {
     use hypercurve::{
         CurvePath2, CurveRegion2, SvgGeometry2, export_svg_document, import_svg_document,
     };
-    const INPUT: &str = "HYPERCURVE_SELECTED_CHORD_DISPLACEMENT_REPLAY";
+    /// Checks signed displacements from both replayed endpoints and a further construction.
     fn replay(text: &str) {
         let geometry = import_svg_document(text).unwrap();
         let source = &geometry.paths()[0].curves()[0];
@@ -167,49 +196,32 @@ fn selected_chord_displacements_replay_in_a_fresh_process() {
         let next = displaced(source, false, false, q(-1, 8));
         verify(source, &next, false, false, &q(-1, 8));
     }
-    if let Some(path) = std::env::var_os(INPUT) {
-        replay(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
-    let line = source();
-    let shifted = Curve2::try_line(
-        displaced(&line, true, false, q(1, 8)),
-        displaced(&line, true, true, q(1, 8)),
-    )
-    .unwrap();
-    let text = export_svg_document(&SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![
-            CurvePath2::try_new(vec![line]).unwrap(),
-            CurvePath2::try_new(vec![shifted]).unwrap(),
-        ],
-    ))
-    .unwrap();
-    replay(&text);
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-selected-chord-displacement-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&path, text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "selected_chord_displacements_replay_in_a_fresh_process",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output();
-    std::fs::remove_file(path).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "selected_chord_displacements_replay_in_a_fresh_process",
+        || {
+            let line = source();
+            let shifted = Curve2::try_line(
+                displaced(&line, true, false, q(1, 8)),
+                displaced(&line, true, true, q(1, 8)),
+            )
+            .unwrap();
+            let text = export_svg_document(&SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![
+                    CurvePath2::try_new(vec![line]).unwrap(),
+                    CurvePath2::try_new(vec![shifted]).unwrap(),
+                ],
+            ))
+            .unwrap();
+            replay(&text);
+            text
+        },
+        replay,
     );
 }
 
+/// Measures the displacement from an explicit translated origin and requires a typed error for a zero query denominator.
 #[test]
 fn selected_chord_displacement_keeps_explicit_origin_and_pole_guards() {
     use hypercurve::{CurveError, Point2};
@@ -265,7 +277,7 @@ fn selected_chord_displacement_keeps_explicit_origin_and_pole_guards() {
 }
 
 #[cfg(feature = "svg")]
-/// `|v|^2` and the signed cross and dot of `v` against `source`'s direction,
+/// Returns the signs of direction × v and direction · v followed by `|v|²`,
 /// where `v` is `point - origin - translation`.
 fn relation(
     source: &Curve2,
@@ -307,6 +319,7 @@ fn relation(
 }
 
 #[cfg(feature = "svg")]
+/// Computes the squared Euclidean separation using rational queries on the original selected points.
 fn distance_squared(first: &CurvePoint2, second: &CurvePoint2) -> CurvePointRationalForm2 {
     let x = p(&[&[], &[1]]);
     let y = p(&[&[0, 1]]);
@@ -347,6 +360,7 @@ fn check_reflected_displacement(line: &Curve2, shifted: &Curve2) {
 }
 
 #[cfg(feature = "svg")]
+/// Requires a unique trim-only chamfer at the second vertex with equal Euclidean setbacks.
 fn chamfer(path: &hypercurve::CurvePath2, setback: Real) -> hypercurve::CurvePath2 {
     match path
         .chamfer_vertex_by_setbacks(
@@ -363,15 +377,16 @@ fn chamfer(path: &hypercurve::CurvePath2, setback: Real) -> hypercurve::CurvePat
 }
 
 #[cfg(feature = "svg")]
+/// Checks reflected displacement and chamfer geometry at scale two before and after native replay.
 #[test]
 fn reflected_translated_displacement_replays_then_chamfers_with_scaled_setbacks() {
     use hypercurve::{
         CurvePath2, CurveRegion2, Point2, SvgGeometry2, export_svg_document, import_svg_document,
     };
-    const INPUT: &str = "HYPERCURVE_REFLECTED_DISPLACEMENT_REPLAY";
     // The far corner, in the image and in the original: (1 - 2(-2), 2 * 5/2).
     let far = Point2::from_values(5, 5);
     let far_source = Point2::new(Real::from(-2), q(5, 2));
+    /// Checks the transformed normal and both chamfer contacts against the squared setback.
     fn chamfer_and_check(image_line: &Curve2, image_shifted: &Curve2, far: &Point2) -> CurvePath2 {
         check_reflected_displacement(image_line, image_shifted);
         let corner = image_shifted.end();
@@ -392,66 +407,51 @@ fn reflected_translated_displacement_replays_then_chamfers_with_scaled_setbacks(
         }
         cut
     }
-    if let Some(path) = std::env::var_os(INPUT) {
-        let geometry = import_svg_document(&std::fs::read_to_string(path).unwrap()).unwrap();
-        chamfer_and_check(
-            &geometry.paths()[0].curves()[0],
-            &geometry.paths()[1].curves()[0],
-            &far,
-        );
-        return;
-    }
-    let line = source();
-    let shifted = Curve2::try_line(
-        displaced(&line, true, false, q(1, 8)),
-        displaced(&line, true, true, q(1, 8)),
-    )
-    .unwrap();
-    let image_line = line.transform_similarity(&reflection()).unwrap();
-    let image_shifted = shifted.transform_similarity(&reflection()).unwrap();
-    let cut = chamfer_and_check(&image_line, &image_shifted, &far);
-    // Setback scaling: the image of the original chamfer with setback 1/32.
-    let original = CurvePath2::try_new(vec![
-        shifted.clone(),
-        Curve2::try_line(shifted.end(), far_source.into()).unwrap(),
-    ])
-    .unwrap();
-    let mapped = chamfer(&original, q(1, 32))
-        .transform_similarity(&reflection())
-        .unwrap();
-    for (first, second) in cut.curves().iter().zip(mapped.curves()) {
-        assert!(first.start().coincides_with(&second.start()).unwrap());
-        assert!(first.end().coincides_with(&second.end()).unwrap());
-    }
-    let text = export_svg_document(&SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![
-            CurvePath2::try_new(vec![image_line]).unwrap(),
-            CurvePath2::try_new(vec![image_shifted]).unwrap(),
-        ],
-    ))
-    .unwrap();
-    let file = std::env::temp_dir().join(format!(
-        "hypercurve-reflected-displacement-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&file, text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "reflected_translated_displacement_replays_then_chamfers_with_scaled_setbacks",
-            "--nocapture",
-        ])
-        .env(INPUT, &file)
-        .output();
-    std::fs::remove_file(file).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "reflected_translated_displacement_replays_then_chamfers_with_scaled_setbacks",
+        || {
+            let line = source();
+            let shifted = Curve2::try_line(
+                displaced(&line, true, false, q(1, 8)),
+                displaced(&line, true, true, q(1, 8)),
+            )
+            .unwrap();
+            let image_line = line.transform_similarity(&reflection()).unwrap();
+            let image_shifted = shifted.transform_similarity(&reflection()).unwrap();
+            let cut = chamfer_and_check(&image_line, &image_shifted, &far);
+            // Setback scaling: the image of the original chamfer with setback 1/32.
+            let original = CurvePath2::try_new(vec![
+                shifted.clone(),
+                Curve2::try_line(shifted.end(), far_source.into()).unwrap(),
+            ])
+            .unwrap();
+            let mapped = chamfer(&original, q(1, 32))
+                .transform_similarity(&reflection())
+                .unwrap();
+            assert_eq!(cut.curves().len(), 3);
+            assert_eq!(mapped.curves().len(), 3);
+            for (first, second) in cut.curves().iter().zip(mapped.curves()) {
+                assert!(first.start().coincides_with(&second.start()).unwrap());
+                assert!(first.end().coincides_with(&second.end()).unwrap());
+            }
+            export_svg_document(&SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![
+                    CurvePath2::try_new(vec![image_line]).unwrap(),
+                    CurvePath2::try_new(vec![image_shifted]).unwrap(),
+                ],
+            ))
+            .unwrap()
+        },
+        |text| {
+            let geometry = import_svg_document(text).unwrap();
+            chamfer_and_check(
+                &geometry.paths()[0].curves()[0],
+                &geometry.paths()[1].curves()[0],
+                &far,
+            );
+        },
     );
 }
 
@@ -471,12 +471,12 @@ fn swap_reflection() -> hypercurve::Similarity2 {
 }
 
 #[cfg(feature = "svg")]
+/// Checks explicit origins, normal side and setback distances after an off-diagonal reflection and cold replay.
 #[test]
 fn swapped_reflection_of_explicit_origin_displacement_replays_then_chamfers() {
     use hypercurve::{
         CurvePath2, CurveRegion2, Point2, SvgGeometry2, export_svg_document, import_svg_document,
     };
-    const INPUT: &str = "HYPERCURVE_SWAPPED_DISPLACEMENT_REPLAY";
     // Explicit origins (3, -1) and (5, 4), and their images (1, 7) and (11, 11).
     let origins = [Point2::from_values(3, -1), Point2::from_values(5, 4)];
     let image_origins = [Point2::from_values(1, 7), Point2::from_values(11, 11)];
@@ -487,6 +487,7 @@ fn swapped_reflection_of_explicit_origin_displacement_replays_then_chamfers() {
     // normal, is `T(origin) + (-6, 4) + L(n) / 8`, where `L(v) = (2 v_y, 2 v_x)`.
     // `L` preserves dot products up to 4 and negates cross products, so the
     // image displacement has length 1/4 and lies on the image line's right.
+    /// Checks the transformed normal and both chamfer contacts against the squared setback.
     fn chamfer_and_check(
         image_line: &Curve2,
         image_shifted: &Curve2,
@@ -521,74 +522,59 @@ fn swapped_reflection_of_explicit_origin_displacement_replays_then_chamfers() {
         }
         cut
     }
-    if let Some(path) = std::env::var_os(INPUT) {
-        let geometry = import_svg_document(&std::fs::read_to_string(path).unwrap()).unwrap();
-        chamfer_and_check(
-            &geometry.paths()[0].curves()[0],
-            &geometry.paths()[1].curves()[0],
-            &image_origins,
-            &far,
-        );
-        return;
-    }
-    let line = source();
-    let [start, end] = origins.map(|origin| {
-        CurvePointDefinition2::ChordDisplacement {
-            source: line.clone(),
-            origin: Some(origin.into()),
-            at_end: false,
-            distance: q(1, 8),
-            translation: [2.into(), (-3).into()],
-            left_normal: true,
-        }
-        .into_point()
-        .unwrap()
-    });
-    let shifted = Curve2::try_line(start, end).unwrap();
-    let image_line = line.transform_similarity(&swap_reflection()).unwrap();
-    let image_shifted = shifted.transform_similarity(&swap_reflection()).unwrap();
-    let cut = chamfer_and_check(&image_line, &image_shifted, &image_origins, &far);
-    // Setback scaling: the image of the original chamfer with setback 1/32.
-    let original = CurvePath2::try_new(vec![
-        shifted.clone(),
-        Curve2::try_line(shifted.end(), far_source.into()).unwrap(),
-    ])
-    .unwrap();
-    let mapped = chamfer(&original, q(1, 32))
-        .transform_similarity(&swap_reflection())
-        .unwrap();
-    for (first, second) in cut.curves().iter().zip(mapped.curves()) {
-        assert!(first.start().coincides_with(&second.start()).unwrap());
-        assert!(first.end().coincides_with(&second.end()).unwrap());
-    }
-    let text = export_svg_document(&SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![
-            CurvePath2::try_new(vec![image_line]).unwrap(),
-            CurvePath2::try_new(vec![image_shifted]).unwrap(),
-        ],
-    ))
-    .unwrap();
-    let file = std::env::temp_dir().join(format!(
-        "hypercurve-swapped-displacement-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&file, text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "swapped_reflection_of_explicit_origin_displacement_replays_then_chamfers",
-            "--nocapture",
-        ])
-        .env(INPUT, &file)
-        .output();
-    std::fs::remove_file(file).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "swapped_reflection_of_explicit_origin_displacement_replays_then_chamfers",
+        || {
+            let line = source();
+            let [start, end] = origins.map(|origin| {
+                CurvePointDefinition2::ChordDisplacement {
+                    source: line.clone(),
+                    origin: Some(origin.into()),
+                    at_end: false,
+                    distance: q(1, 8),
+                    translation: [2.into(), (-3).into()],
+                    left_normal: true,
+                }
+                .into_point()
+                .unwrap()
+            });
+            let shifted = Curve2::try_line(start, end).unwrap();
+            let image_line = line.transform_similarity(&swap_reflection()).unwrap();
+            let image_shifted = shifted.transform_similarity(&swap_reflection()).unwrap();
+            let cut = chamfer_and_check(&image_line, &image_shifted, &image_origins, &far);
+            // Setback scaling: the image of the original chamfer with setback 1/32.
+            let original = CurvePath2::try_new(vec![
+                shifted.clone(),
+                Curve2::try_line(shifted.end(), far_source.into()).unwrap(),
+            ])
+            .unwrap();
+            let mapped = chamfer(&original, q(1, 32))
+                .transform_similarity(&swap_reflection())
+                .unwrap();
+            assert_eq!(cut.curves().len(), 3);
+            assert_eq!(mapped.curves().len(), 3);
+            for (first, second) in cut.curves().iter().zip(mapped.curves()) {
+                assert!(first.start().coincides_with(&second.start()).unwrap());
+                assert!(first.end().coincides_with(&second.end()).unwrap());
+            }
+            export_svg_document(&SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![
+                    CurvePath2::try_new(vec![image_line]).unwrap(),
+                    CurvePath2::try_new(vec![image_shifted]).unwrap(),
+                ],
+            ))
+            .unwrap()
+        },
+        |text| {
+            let geometry = import_svg_document(text).unwrap();
+            chamfer_and_check(
+                &geometry.paths()[0].curves()[0],
+                &geometry.paths()[1].curves()[0],
+                &image_origins,
+                &far,
+            );
+        },
     );
 }

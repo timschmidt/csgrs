@@ -799,9 +799,31 @@ impl LineSeg2 {
     /// This method ignores the finite line interval and the finite arc sweep.
     /// It returns affine parameters on the line support so callers can perform
     /// those object-level filters without recomputing the line-circle
-    /// quadratic. Structural-dispatch note: exact-rational line and circle
-    /// facts carried by curve query objects can later select specialized
-    /// discriminant reducers here while preserving this public relation shape.
+    /// quadratic. Strictly certified incident segment endpoints supply roots
+    /// directly when possible. Otherwise the discriminant decides the number
+    /// of contacts. Secant roots follow increasing affine parameter, including
+    /// roots outside the segment. An undecided discriminant yields
+    /// [`LineCircleRelation::Uncertain`].
+    ///
+    /// The upward segment from the top of the unit circle has one finite
+    /// contact. Its supporting line also meets the bottom at parameter −2.
+    ///
+    /// ```
+    /// use hypercurve::{CircularArc2, LineArcIntersection, LineCircleRelation, LineSeg2, Point2, Real};
+    ///
+    /// let p = Point2::from_values;
+    /// let upper = CircularArc2::try_from_center(p(1, 0), p(-1, 0), p(0, 0), false)?;
+    /// let line = LineSeg2::try_new(p(0, 1), p(0, 2))?;
+    /// let LineCircleRelation::Secant { first_point, first_param, second_point, second_param }
+    ///     = line.supporting_line_circle_relation(&upper)? else { panic!("expected a secant") };
+    /// assert_eq!((first_point, first_param), (p(0, -1), Real::from(-2)));
+    /// assert_eq!((second_point, second_param), (p(0, 1), Real::zero()));
+    /// let LineArcIntersection::Point(hit) = line.intersect_arc(&upper)? else {
+    ///     panic!("expected one finite contact");
+    /// };
+    /// assert_eq!(hit.point, p(0, 1));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn supporting_line_circle_relation(
         &self,
         arc: &CircularArc2,
@@ -921,6 +943,10 @@ fn line_circle_relation_at_endpoints(
     }))
 }
 
+/// Solves |A+tD−C|² = r² on a nondegenerate line with supplied circle data.
+/// The sign of the reduced discriminant selects zero, one or two contacts.
+/// In the secant case |D|² is positive, so the minus root precedes the plus
+/// root. Neither segment nor arc clipping is applied here.
 pub(crate) fn line_circle_relation_from_supports(
     line: &LineSeg2,
     circle_center: &Point2,

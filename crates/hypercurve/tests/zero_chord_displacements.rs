@@ -1,7 +1,12 @@
 //! Zero displacement retains the origin without requiring a normal enclosure.
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::{Curve2, CurvePoint2, CurvePointDefinition2, Point2, Real, Similarity2};
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 
+/// Builds a chord with coordinate deltas 2⁻¹¹⁰⁰ from a represented or selected cube-root origin.
 fn tiny_source(selected: bool) -> Curve2 {
     let a = if selected {
         CurvePointDefinition2::PolynomialFiber {
@@ -45,6 +50,7 @@ fn tiny_source(selected: bool) -> Curve2 {
     Curve2::try_line(a, b).unwrap()
 }
 
+/// Requires each side of the displaced point box to equal the correspondingly translated origin bound.
 fn verify_bounds(point: &CurvePoint2, origin: &CurvePoint2, translation: &[Real; 2]) {
     let expected = origin.bounds().unwrap();
     let actual = point.bounds().unwrap();
@@ -54,6 +60,7 @@ fn verify_bounds(point: &CurvePoint2, origin: &CurvePoint2, translation: &[Real;
     assert_eq!(actual.max_y(), &(expected.max_y() + &translation[1]));
 }
 
+/// Checks both directions, both endpoints and explicit origins on the tiny chord and its reversal.
 #[test]
 fn zero_displacement_bounds_preserve_origin_translation_and_reversal() {
     for selected in [false, true] {
@@ -93,12 +100,14 @@ fn zero_displacement_bounds_preserve_origin_translation_and_reversal() {
 }
 
 #[cfg(feature = "svg")]
+/// Reloads each zero-distance direction in its own process and checks its retained source and exact bounds.
 #[test]
 fn zero_displacement_of_a_tiny_selected_chord_replays_in_a_fresh_process() {
     use hypercurve::{
         CurvePath2, CurveRegion2, SvgGeometry2, export_svg_document, import_svg_document,
     };
-    const INPUT: &str = "HYPERCURVE_ZERO_CHORD_DISPLACEMENT_REPLAY";
+    /// Libtest path shared by the two independent document receivers.
+    const CASE: &str = "zero_displacement_of_a_tiny_selected_chord_replays_in_a_fresh_process";
     let source = tiny_source(true);
     let geometry = |line| {
         SvgGeometry2::new(
@@ -107,7 +116,8 @@ fn zero_displacement_of_a_tiny_selected_chord_replays_in_a_fresh_process() {
             vec![CurvePath2::try_new(vec![line]).unwrap()],
         )
     };
-    fn replay(text: &str, expected: &Curve2) {
+    /// Checks the stored direction, source endpoints, translation and reconstructed box.
+    fn replay(text: &str, expected: &Curve2) -> bool {
         let geometry = import_svg_document(text).unwrap();
         let line = &geometry.paths()[0].curves()[0];
         let point = line.start();
@@ -118,7 +128,7 @@ fn zero_displacement_of_a_tiny_selected_chord_replays_in_a_fresh_process() {
             at_end,
             distance,
             translation,
-            ..
+            left_normal,
         } = point.definition().unwrap()
         else {
             panic!("native replay must retain the exact displacement definition");
@@ -128,47 +138,34 @@ fn zero_displacement_of_a_tiny_selected_chord_replays_in_a_fresh_process() {
         assert!(source.start().coincides_with(&expected.start()).unwrap());
         assert!(source.end().coincides_with(&expected.end()).unwrap());
         assert!(line.end().coincides_with(&expected.end()).unwrap());
-        export_svg_document(&geometry).unwrap();
+        assert_eq!(export_svg_document(&geometry).unwrap(), text);
+        left_normal
     }
-    if let Some(path) = std::env::var_os(INPUT) {
-        replay(&std::fs::read_to_string(path).unwrap(), &source);
-        return;
-    }
-    export_svg_document(&geometry(source.clone())).unwrap();
-    for normal in [false, true] {
-        let point = CurvePointDefinition2::ChordDisplacement {
-            source: source.clone(),
-            origin: None,
-            at_end: false,
-            distance: Real::zero(),
-            translation: [0.into(), 0.into()],
-            left_normal: normal,
-        }
-        .into_point()
-        .unwrap();
-        let line = Curve2::try_line(point, source.end()).unwrap();
-        let text = export_svg_document(&geometry(line)).unwrap();
-        replay(&text, &source);
-        let path = std::env::temp_dir().join(format!(
-            "hypercurve-zero-chord-displacement-{}.svg",
-            std::process::id()
-        ));
-        std::fs::write(&path, text).unwrap();
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "zero_displacement_of_a_tiny_selected_chord_replays_in_a_fresh_process",
-                "--nocapture",
-            ])
-            .env(INPUT, &path)
-            .output();
-        std::fs::remove_file(path).unwrap();
-        let child = child.unwrap();
-        assert!(
-            child.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-    }
+    svg_replay::in_fresh_process(
+        CASE,
+        || {
+            export_svg_document(&geometry(source.clone())).unwrap();
+            let build = |normal| {
+                let point = CurvePointDefinition2::ChordDisplacement {
+                    source: source.clone(),
+                    origin: None,
+                    at_end: false,
+                    distance: Real::zero(),
+                    translation: [0.into(), 0.into()],
+                    left_normal: normal,
+                }
+                .into_point()
+                .unwrap();
+                let line = Curve2::try_line(point, source.end()).unwrap();
+                let text = export_svg_document(&geometry(line)).unwrap();
+                assert_eq!(replay(&text, &source), normal);
+                text
+            };
+            svg_replay::verify_in_child(CASE, &build(false));
+            build(true)
+        },
+        |text| {
+            replay(text, &source);
+        },
+    );
 }

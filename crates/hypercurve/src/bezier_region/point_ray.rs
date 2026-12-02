@@ -4,6 +4,7 @@ use super::*;
 use crate::bezier_offset::{BezierAlgebraicChord2, algebraic_chord_points_linear_order};
 use std::cmp::Ordering;
 
+/// Prepares each selected circular fragment or retained line in traversal order. Propagates unavailable line conversion, endpoint evidence or policy validation.
 fn prepare_point_ray_fragments(
     boundary: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
@@ -39,6 +40,8 @@ fn prepare_point_ray_fragments(
     Ok(Classification::Decided(result))
 }
 
+/// Counts signed crossings for one direction using exact predicate attempts under the caller’s replay policy.
+/// Ordinary membership reports boundary incidence first. A side ray omits origin contacts and rejects endpoint-collinear directions.
 fn prepared_point_ray_winding(
     fragments: &[AlgebraicRayRetainedFragment2],
     point: &CurvePoint2,
@@ -146,6 +149,7 @@ fn prepared_point_ray_winding(
     })
 }
 
+/// Classifies a point on one loop or counts its winding using rays of successive integral slope. Each of the two endpoints per piece excludes at most one slope away from the boundary. A reached budget stops the search.
 pub(super) fn point_evidence_loop_winding(
     boundary: &CurveRegionBoundaryLoop2,
     point: &CurvePoint2,
@@ -180,6 +184,7 @@ pub(super) fn point_evidence_loop_winding(
 }
 
 impl CurveRegion2 {
+    /// Returns boundary on proved incidence. Otherwise applies the region’s fill semantics to the signed winding of each loop.
     pub(crate) fn classify_point_evidence_by_ray(
         &self,
         point: &CurvePoint2,
@@ -201,6 +206,8 @@ impl CurveRegion2 {
             .map(Classification::Decided)
     }
 
+    /// Counts each loop along a supplied nonzero direction while skipping contacts at the boundary origin.
+    /// Tries the native Bézier point predicates first when available. The fallback checks the source indices and propagates ambiguous rays.
     pub(crate) fn point_evidence_loop_windings_from_boundary_side_ray(
         &self,
         point: &CurvePoint2,
