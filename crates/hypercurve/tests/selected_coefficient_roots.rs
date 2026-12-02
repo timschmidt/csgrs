@@ -1,3 +1,9 @@
+//! Select real roots over retained coefficient fields and consume them as geometric parameters.
+
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::*;
 use hypersolve::bivariate_topology::{
     BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
@@ -5,9 +11,11 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial, IsolatedRootInterval};
 use std::cmp::Ordering;
 
+/// Construct the exact fixture ratio n/d, requiring a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Build the bivariate polynomial whose row i lists ascending powers of y multiplying xⁱ.
 fn p(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -15,15 +23,19 @@ fn p(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Return the first coordinate polynomial x.
 fn x() -> BivariatePolynomial {
     p(&[&[], &[1]])
 }
+/// Return the second coordinate polynomial y.
 fn y() -> BivariatePolynomial {
     p(&[&[0, 1]])
 }
+/// Retain a polynomial query on the supplied point with constant denominator one.
 fn form(point: &CurvePoint2, numerator: BivariatePolynomial) -> CurvePointRationalForm2 {
     point.rational_form(numerator, p(&[&[1]])).unwrap()
 }
+/// Require the supplied polynomial to vanish exactly at the retained point.
 fn zero(point: &CurvePoint2, equation: BivariatePolynomial) {
     assert_eq!(
         form(point, equation)
@@ -32,6 +44,7 @@ fn zero(point: &CurvePoint2, equation: BivariatePolynomial) {
         Ordering::Equal
     );
 }
+/// Select the positive a with 8a² = 1 and the positive ordinate satisfying 16y³ = a over that same base.
 fn source() -> CurvePoint2 {
     let parameter = BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -54,9 +67,11 @@ fn source() -> CurvePoint2 {
     .into_point()
     .unwrap()
 }
+/// Admit the selected graph branches using the default fiber isolation limits.
 fn curves(equation: BivariatePolynomial) -> PolynomialCurveSet2 {
     curves_with_config(equation, AlgebraicFiberRootIsolationConfig::default())
 }
+/// Decompose on [−1, 1] × [−2, 2] with default topology limits, then admit fibers under the supplied isolation limits.
 fn curves_with_config(
     equation: BivariatePolynomial,
     config: AlgebraicFiberRootIsolationConfig,
@@ -73,6 +88,7 @@ fn curves_with_config(
     PolynomialCurveSet2::from_topology(topology, config).unwrap()
 }
 
+/// Select the positive root of 17y⁵ = 1 over x = 0 independently of the quadratic base.
 fn independent_coefficient_source() -> CurvePoint2 {
     CurvePointDefinition2::PolynomialFiber {
         equation: p(&[&[-1, 0, 0, 0, 0, 17]]),
@@ -88,6 +104,7 @@ fn independent_coefficient_source() -> CurvePoint2 {
     .unwrap()
 }
 
+/// Select the unique root of z³ + az − b in (1/2, 3/4), retaining the two independent coefficient queries.
 fn coefficient_root() -> (
     CurvePoint2,
     CurvePointRationalForm2,
@@ -119,6 +136,7 @@ fn coefficient_root() -> (
     (point, a, b)
 }
 
+/// Prove the cubic residual and isolator, then compose square-root and square graph evaluations at the replayed root.
 #[test]
 fn selected_coefficient_root_preserves_its_equation_and_feeds_geometry() {
     let (point, a, b) = coefficient_root();
@@ -154,12 +172,14 @@ fn selected_coefficient_root_preserves_its_equation_and_feeds_geometry() {
     assert_eq!(form(&returned, y()).compare(&z).unwrap(), Ordering::Equal);
 }
 
+/// Represent a constant coefficient as a denominator-one query at the Cartesian origin.
 fn constant(value: Real) -> CurvePointRationalForm2 {
     form(
         &Point2::from_values(0, 0).into(),
         BivariatePolynomial::new(vec![vec![value]]),
     )
 }
+/// Request the root in the supplied isolator with a deliberately incorrect count so construction must check the selector.
 fn select(
     coefficients: Vec<CurvePointRationalForm2>,
     lower: Real,
@@ -177,6 +197,7 @@ fn select(
     }
     .into_point()
 }
+/// Select the positive square root of the positive coefficient a satisfying 8a² = 1.
 fn simple_root() -> CurvePoint2 {
     let a = form(&source(), x());
     select(
@@ -192,6 +213,7 @@ fn simple_root() -> CurvePoint2 {
     .unwrap()
 }
 
+/// Select both roots of (z² − a)² separately, retaining the trailing zero coefficient and rejecting a selector containing both.
 #[test]
 fn selected_coefficient_roots_keep_repeated_factors_and_opposite_selections() {
     let a = form(&source(), x());
@@ -240,6 +262,7 @@ fn selected_coefficient_roots_keep_repeated_factors_and_opposite_selections() {
     ));
 }
 
+/// Prove 3z¹⁷ = a and recover the same selected parameter through a two-coordinate affine image.
 #[test]
 fn selected_coefficient_roots_keep_degree_seventeen_and_nonmonic_relations() {
     let a = form(&source(), x());
@@ -271,6 +294,7 @@ fn selected_coefficient_roots_keep_degree_seventeen_and_nonmonic_relations() {
     );
 }
 
+/// Check a valid exact singleton and reject false singleton, boundary, reversed, empty, zero and constant selections.
 #[test]
 fn selected_coefficient_roots_check_exact_roots_and_invalid_selectors() {
     let a = form(&source(), x());
@@ -299,6 +323,7 @@ fn selected_coefficient_roots_check_exact_roots_and_invalid_selectors() {
     }
 }
 
+/// Separate 1 and 1 + 10⁻¹² with disjoint isolators and prove the signed gap exactly.
 #[test]
 fn selected_coefficient_roots_distinguish_close_roots_without_tolerance() {
     let a = form(&source(), x());
@@ -338,6 +363,7 @@ fn selected_coefficient_roots_distinguish_close_roots_without_tolerance() {
     assert!(!first.coincides_with(&second).unwrap());
 }
 
+/// Replay the original pole guard of a zero coefficient and retry the selected root after a zero-work budget refusal.
 #[test]
 fn selected_coefficient_roots_retain_zero_coefficient_guards_and_retry_after_exhaustion() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
@@ -375,13 +401,62 @@ fn selected_coefficient_roots_retain_zero_coefficient_guards_and_retry_after_exh
     );
 }
 
+/// Consume the replayed fourth root as a derivative parameter and check both graph-depth refusals in the authoring process.
 #[cfg(feature = "svg")]
 #[test]
 fn selected_coefficient_roots_replay_in_a_fresh_process_and_feed_derivatives() {
+    /// Read a saved coefficient-root line directly when checking the receiver in isolation.
     const INPUT: &str = "HYPERCURVE_SELECTED_COEFFICIENT_ROOT_REPLAY";
+    /// Recover the coefficient source and both endpoints, then consume the selected abscissa as a derivative parameter.
     fn verify(text: &str) {
         let geometry = import_svg_document(text).unwrap();
-        let point = geometry.paths()[0].curves()[0].start();
+        assert!(geometry.region().is_empty() && geometry.wires().is_empty());
+        let [path] = geometry.paths() else {
+            panic!("expected one coefficient-root path")
+        };
+        let [line] = path.curves() else {
+            panic!("expected one line segment")
+        };
+        assert_eq!(line.family(), CurveFamily2::Line);
+        assert!(
+            line.end()
+                .coincides_with(&Point2::from_values(1, 1).into())
+                .unwrap(),
+            "incorrect coefficient-line endpoint"
+        );
+        let point = line.start();
+        zero(&point, y());
+        let CurvePointDefinition2::SelectedPolynomialRoot { coefficients, root } =
+            point.definition().unwrap()
+        else {
+            panic!("expected the retained selection over a coefficient field")
+        };
+        let [negative_a, linear, leading] = coefficients.as_slice() else {
+            panic!("expected the original quadratic over the selected coefficient")
+        };
+        assert_eq!(root.distinct_root_count, 1);
+        assert_eq!((root.lower, root.upper), (q(1, 2), q(3, 4)));
+        let base = negative_a.source();
+        let CurvePointDefinition2::PolynomialFiber { equation, .. } = base.definition().unwrap()
+        else {
+            panic!("expected the selected coefficient fiber")
+        };
+        assert_eq!(equation, p(&[&[0, 0, 0, 16], &[-1]]));
+        assert!(base.coincides_with(&source()).unwrap());
+        let a = form(base, x());
+        assert_eq!(
+            negative_a
+                .compare(&a.scaled(&(-1).into()).unwrap())
+                .unwrap(),
+            Ordering::Equal
+        );
+        assert_eq!(linear.compare_to_real(&0.into()).unwrap(), Ordering::Equal);
+        assert_eq!(leading.compare_to_real(&1.into()).unwrap(), Ordering::Equal);
+        let z = form(&point, x());
+        assert_eq!(
+            z.multiply(&z).unwrap().compare(&a).unwrap(),
+            Ordering::Equal
+        );
         // z²=a and 8a²=1; the positive selector determines the fourth root.
         zero(&point, p(&[&[-1], &[], &[], &[], &[8]]));
         assert_eq!(
@@ -421,50 +496,37 @@ fn selected_coefficient_roots_replay_in_a_fresh_process_and_feed_derivatives() {
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    let point = simple_root();
-    let line = Curve2::try_line(point, Point2::from_values(1, 1).into()).unwrap();
-    let geometry = SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![CurvePath2::try_new(vec![line]).unwrap()],
-    );
-    let text = export_svg_document(&geometry).unwrap();
-    verify(&text);
-    let limited = SvgOptions {
-        max_point_definition_depth: 0,
-        ..SvgOptions::default()
-    };
-    assert!(matches!(
-        import_svg_document_with_options(&text, limited),
-        Err(SvgError::SizeOverflow { .. })
-    ));
-    assert!(matches!(
-        export_svg_document_with_options(&geometry, limited),
-        Err(SvgError::SizeOverflow { .. })
-    ));
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-coefficient-roots-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&path, &text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "selected_coefficient_roots_replay_in_a_fresh_process_and_feed_derivatives",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "selected_coefficient_roots_replay_in_a_fresh_process_and_feed_derivatives",
+        || {
+            let point = simple_root();
+            let line = Curve2::try_line(point, Point2::from_values(1, 1).into()).unwrap();
+            let geometry = SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![CurvePath2::try_new(vec![line]).unwrap()],
+            );
+            let text = export_svg_document(&geometry).unwrap();
+            verify(&text);
+            let limited = SvgOptions {
+                max_point_definition_depth: 0,
+                ..SvgOptions::default()
+            };
+            assert!(matches!(
+                import_svg_document_with_options(&text, limited),
+                Err(SvgError::SizeOverflow { .. })
+            ));
+            assert!(matches!(
+                export_svg_document_with_options(&geometry, limited),
+                Err(SvgError::SizeOverflow { .. })
+            ));
+            text
+        },
+        verify,
     );
 }
 
+/// Check selected endpoint identity and inverse similarity across strict, approximate and renewed strict evaluation.
 #[test]
 fn selected_coefficient_roots_survive_restriction_reversal_and_similarity() {
     let point = simple_root();

@@ -14415,10 +14415,10 @@
         {
           "stage": "exact_replay",
           "outcome": "exact_success",
-          "assertion": "Fresh-process replay proves the original fourth-power relation and feeds exact rational derivatives; depth limits reject early."
+          "assertion": "The receiver recovers the quadratic coefficient queries and their selected fiber, proves the positive fourth-root relation and evaluates the derivative at that root. The parent checks import and export depth limits."
         }
       ],
-      "oracle": "Independent fourth-power equation and derivative (1,2z); byte equality is checked separately."
+      "oracle": "The line runs from (z,0) to (1,1). Its selection retains z² = a over the original positive coefficient a, with 8a² = 1. Check 8z⁴ = 1, the derivative (1,2z), and deterministic re-export."
     },
     {
       "owner": "Hypercurve selected coefficient point definitions and native graph replay; Hypersolve common fields, polynomial roots and exact arithmetic",
@@ -16261,7 +16261,7 @@
         {
           "stage": "exact_replay",
           "outcome": "exact_success",
-          "assertion": "A fresh process reconstructs original equations, factor exponents and region topology before further operations."
+          "assertion": "The receiver checks that the region-only document has one three-piece boundary with two selected branches of exponent two before further operations."
         },
         {
           "stage": "booleans",
@@ -17474,6 +17474,47 @@
       "timeout_seconds": 300
     },
     {
+      "id": "vertical_exchanged_map_order",
+      "target": "polynomial_vertical_components",
+      "test": "exchanged_column_keeps_map_order_and_final_similarity",
+      "owner": "Hypercurve polynomial chart admission and existing selected-branch consumers",
+      "properties": [
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P39"
+      ],
+      "domain": "The selected column x = 1 on [−2,2]², followed by a unit shear and a translated quarter-turn.",
+      "origins": [
+        "authored",
+        "generated"
+      ],
+      "families": [
+        "ImplicitPolynomial"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Exact coordinate exchange retains the complete defining polynomial, source domains, selected fibers and defining powers. No fitted curve, materialized algebraic coordinate or trusted replay flag. This fixture is a bounded increment, not general algebraic operation closure.",
+      "claims": [
+        {
+          "stage": "representation",
+          "outcome": "exact_success",
+          "assertion": "After appending the shear, chart exchange and shear appear in that order in the rational map sequence."
+        },
+        {
+          "stage": "transforms",
+          "outcome": "exact_success",
+          "assertion": "The separate final similarity maps the sheared column to (3−t,1+t)."
+        }
+      ],
+      "oracle": "Check (t,1), (1,t), (1+t,t) and (3−t,1+t) at three source parameters, including the lower endpoint. Inspect the retained shear and final similarity.",
+      "timeout_seconds": 300
+    },
+    {
       "id": "vertical_cold_replay",
       "target": "polynomial_vertical_components",
       "test": "exchanged_charts_replay_cold_and_compose",
@@ -17514,7 +17555,7 @@
         {
           "stage": "restriction_reconstruction",
           "outcome": "exact_success",
-          "assertion": "Replayed curves split with shared endpoint and exponent three; the replayed filled square re-enters classification and Boolean identities."
+          "assertion": "The reversed column runs from x = 5 to x = 1. Both split pieces retain traversal, ordered endpoints and exponent three. All four sides of the replayed square are checked before classification and Booleans."
         }
       ],
       "oracle": "Independent transformed polynomial identity, source multiplicity, exact point forms and region set identities; bytes checked separately.",

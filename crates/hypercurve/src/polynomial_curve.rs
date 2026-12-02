@@ -50,20 +50,26 @@ mod mapped_components;
 /// do not bound total work, coefficient size, memory or cancellation latency.
 #[derive(Clone, Debug)]
 pub struct PolynomialCurveSet2 {
+    /// Original projection chart, including vertical content and the solver's incidence records.
     source: Arc<PolynomialCurveSource2>,
+    /// Original graph arcs in slab/root order, followed by selected arcs from the exchanged chart.
     curves: Vec<Curve2>,
+    /// Event fibers in the original chart with no incident arc or whole vertical component.
     isolated_points: Vec<CurvePoint2>,
 }
 
+/// Equation, topology and evaluation limits shared by branches of one projection chart.
 #[derive(Debug, PartialEq)]
 struct PolynomialCurveSource2 {
+    /// Decomposition in this chart's coordinates, including its full input equation.
     topology: BivariateCurveTopology,
+    /// Isolation limits used for subsequent fiber evaluation and recorded for replay.
     fiber_config: AlgebraicFiberRootIsolationConfig,
 }
 
 impl PolynomialCurveSource2 {
-    // The original equation can vanish identically at a vertical event. The
-    // solver's exact residual retains all defining powers of the point fibers.
+    /// Remove the vertical content for point-fiber queries. The residual retains
+    /// the defining powers and remains meaningful on a whole vertical component.
     fn fiber_equation(&self) -> &hypersolve::BivariatePolynomial {
         self.topology.vertical_content().map_or_else(
             || self.topology.equation(),
@@ -151,13 +157,21 @@ impl PolynomialCurveSource2 {
 /// circular fillets and branch extension retain their capability blockers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolynomialCurveBranch2 {
+    /// Native chart whose ordered fibers select this branch, shared with its restrictions.
     source: Arc<PolynomialCurveSource2>,
+    /// Open projection slab between adjacent event parameters in the source chart.
     slab: usize,
+    /// Ordinal of the branch among this slab's ordered graph arcs.
     root: usize,
+    /// Closed restriction in increasing source abscissa, independent of traversal.
     pub(super) range: CurveParameterRange2,
+    /// Current image points at the lower and upper ends of the source restriction.
     endpoints: [CurvePoint2; 2],
+    /// Optional final similarity applied after every retained rational map.
     transform: Option<Similarity2>,
+    /// Guarded rational maps in application order, including earlier similarities folded into the chain.
     maps: Vec<crate::RationalMap2>,
+    /// Traverse from the upper to the lower endpoint while keeping the source parameterization.
     pub(super) reversed: bool,
 }
 
@@ -269,6 +283,8 @@ impl PolynomialCurveSet2 {
             .map_err(|error| error.with_operation(CurveOperation2::Construction))
     }
 
+    /// Admit the original graph arcs and, for whole columns, select the missing
+    /// factors in the exchanged chart and reflect their branches into the input plane.
     fn import_topology(
         topology: BivariateCurveTopology,
         fiber_config: AlgebraicFiberRootIsolationConfig,
@@ -328,8 +344,9 @@ impl PolynomialCurveSet2 {
         Ok(set)
     }
 
-    // Private partial chart import. Only import_topology publishes a complete
-    // collection: callers must assemble the vertical components before return.
+    /// Replay event fibers and connect their selected roots across each slab.
+    /// Mark roots on whole columns as incident here; the caller supplies those
+    /// columns' curve pieces from the exchanged chart.
     fn import_graphs(
         topology: BivariateCurveTopology,
         fiber_config: AlgebraicFiberRootIsolationConfig,
@@ -405,6 +422,7 @@ impl PolynomialCurveSet2 {
     ///
     /// Slab/root indices from a retained branch refer to its own source chart,
     /// not to the complete collection, which can also contain exchanged charts.
+    /// Returns `None` for either index outside its original-chart range.
     pub fn graph_branch(&self, slab: usize, root: usize) -> Option<&Curve2> {
         let cell = self.topology().slabs().get(slab)?;
         cell.arcs().get(root)?;
@@ -430,6 +448,7 @@ impl PolynomialCurveSet2 {
 }
 
 impl PolynomialCurveBranch2 {
+    /// Equation used to select an ordinate over this branch's source abscissa.
     pub(crate) fn fiber_equation(&self) -> &hypersolve::BivariatePolynomial {
         self.source.fiber_equation()
     }
@@ -444,6 +463,7 @@ impl PolynomialCurveBranch2 {
         self.reversed
     }
 
+    /// Increasing closed interval in the source chart, including for reversed and mapped curves.
     pub(crate) fn parameter_range(&self) -> &CurveParameterRange2 {
         &self.range
     }
@@ -478,11 +498,16 @@ impl PolynomialCurveBranch2 {
     pub fn root_index(&self) -> usize {
         self.root
     }
-    /// Composed map from the polynomial's plane to this curve's plane.
+    /// Final similarity applied after [`Self::rational_maps`]. Successive
+    /// similarities compose here. A later [`Curve2::rational_image`] moves
+    /// this similarity into the rational map sequence, so a mapped branch
+    /// can return `None`.
     pub fn image_transform(&self) -> Option<&Similarity2> {
         self.transform.as_ref()
     }
-    /// Ordered rational images applied before the final similarity.
+    /// Rational coordinate maps in application order from the branch's source
+    /// chart, including their denominator guards and any earlier similarities.
+    /// Apply [`Self::image_transform`] last when present.
     pub fn rational_maps(&self) -> &[crate::RationalMap2] {
         &self.maps
     }

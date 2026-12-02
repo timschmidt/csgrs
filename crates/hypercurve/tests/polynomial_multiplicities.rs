@@ -1,4 +1,9 @@
 //! Repeated defining factors retain source evidence through geometric consumers.
+
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::{
     BooleanOp, Curve2, CurveParameter2, CurveParameterRange2, CurvePath2, CurveRegion2, FillRule,
     LineSeg2, Point2, PolynomialCurveSet2, Real, RegionPointLocation,
@@ -7,9 +12,11 @@ use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_arithmetic::bivariate_multiply;
 use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
 
+/// Construct the exact fixture ratio n/d, requiring a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Build the bivariate polynomial whose row i lists ascending powers of y multiplying xⁱ.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -17,9 +24,11 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Multiply the defining polynomial by itself the requested number of times, with exponent zero giving one.
 fn power(p: &BivariatePolynomial, n: usize) -> BivariatePolynomial {
     (0..n).fold(polynomial(&[&[1]]), |a, _| bivariate_multiply(&a, p))
 }
+/// Decompose the equation on [−1, 1] × [−2, 2] and require the admitted topology to retain the input equation.
 fn curves(equation: &BivariatePolynomial) -> PolynomialCurveSet2 {
     let topology = decompose_bivariate_curve(
         equation,
@@ -33,11 +42,13 @@ fn curves(equation: &BivariatePolynomial) -> PolynomialCurveSet2 {
     assert_eq!(topology.equation(), equation);
     PolynomialCurveSet2::from_topology(topology, Default::default()).unwrap()
 }
+/// Construct a directed Cartesian segment between distinct exact endpoints.
 fn line(x0: Real, y0: Real, x1: Real, y1: Real) -> Curve2 {
     LineSeg2::try_new(Point2::new(x0, y0), Point2::new(x1, y1))
         .unwrap()
         .into()
 }
+/// Require the retained branch, full defining equation and unique factor record to agree on the expected multiplicity.
 fn has_source(curve: &Curve2, original: &BivariatePolynomial, exponent: usize) {
     let branch = curve.polynomial_branch().unwrap();
     assert_eq!(branch.defining_exponent(), exponent);
@@ -48,6 +59,7 @@ fn has_source(curve: &Curve2, original: &BivariatePolynomial, exponent: usize) {
     assert_eq!(factors[0].exponent(), exponent);
 }
 
+/// Check two source-chart derivatives of y = x² and the two transverse cuts at y = 1/4 under either traversal.
 #[test]
 fn repeated_graph_keeps_geometric_jets_and_transverse_contacts() {
     let support = polynomial(&[&[0, 1], &[], &[-1]]); // y=x²
@@ -59,6 +71,7 @@ fn repeated_graph_keeps_geometric_jets_and_transverse_contacts() {
         let parameter: CurveParameter2 = q(1, 2).into();
         for piece in [curve.clone(), curve.reversed().unwrap()] {
             let jets = piece.derivatives_at(&parameter, 2).unwrap();
+            assert_eq!(jets.len(), 2);
             for (jet, expected) in jets
                 .iter()
                 .zip([Point2::from_values(1, 1), Point2::from_values(0, 2)])
@@ -74,6 +87,15 @@ fn repeated_graph_keeps_geometric_jets_and_transverse_contacts() {
             let result = piece.intersect_curve(&cut).unwrap();
             assert!(result.is_complete() && result.overlaps().is_empty());
             assert_eq!(result.contacts().len(), 2);
+            for x in [q(-1, 2), q(1, 2)] {
+                let expected = Point2::new(x, q(1, 4)).into();
+                assert!(
+                    result
+                        .contacts()
+                        .iter()
+                        .any(|c| c.point().coincides_with(&expected).unwrap())
+                );
+            }
             for contact in result.contacts() {
                 assert!(contact.is_certified_transverse());
                 assert!(
@@ -96,6 +118,7 @@ fn repeated_graph_keeps_geometric_jets_and_transverse_contacts() {
     }
 }
 
+/// Distinguish the two vertical tangent directions at the left circle event and retain exponent three on both split pieces.
 #[test]
 fn repeated_circle_keeps_vertical_event_tangents() {
     let original = power(&polynomial(&[&[-1, 0, 1], &[], &[1]]), 3);
@@ -131,6 +154,7 @@ fn repeated_circle_keeps_vertical_event_tangents() {
     }
 }
 
+/// Intersect the doubled parabola and tripled diagonal with the diagonal, distinguishing coincident pieces from isolated contacts.
 #[test]
 fn mixed_factor_powers_preserve_component_overlaps_and_other_contacts() {
     let parabola = polynomial(&[&[0, 1], &[], &[-1]]);
@@ -168,6 +192,7 @@ fn mixed_factor_powers_preserve_component_overlaps_and_other_contacts() {
     assert_eq!(finite_contacts, 3);
 }
 
+/// Close the two branches of (y² − x) raised to the given power with the vertical segment at x = 1/4.
 fn parabola_region(exponent: usize) -> (CurveRegion2, BivariatePolynomial) {
     let original = power(&polynomial(&[&[0, 0, 1], &[-1]]), exponent);
     let set = curves(&original);
@@ -189,9 +214,22 @@ fn parabola_region(exponent: usize) -> (CurveRegion2, BivariatePolynomial) {
     )
 }
 
+/// Check the repeated boundary against the reduced parabola cap and consume its reconstructed and empty Boolean results.
 fn check_region(region: &CurveRegion2, original: &BivariatePolynomial) {
-    assert_eq!(region.boundary_paths().unwrap().len(), 1);
-    for curve in region.boundary_paths().unwrap()[0].curves() {
+    let paths = region.boundary_paths().unwrap();
+    let [boundary] = paths.as_slice() else {
+        panic!("expected one parabola cap")
+    };
+    assert_eq!(boundary.curves().len(), 3);
+    assert_eq!(
+        boundary
+            .curves()
+            .iter()
+            .filter(|c| c.polynomial_branch().is_some())
+            .count(),
+        2
+    );
+    for curve in boundary.curves() {
         if curve.polynomial_branch().is_some() {
             has_source(curve, original, 2);
             let point = curve.point_at(&q(1, 8).into()).unwrap();
@@ -234,51 +272,47 @@ fn check_region(region: &CurveRegion2, original: &BivariatePolynomial) {
     assert_eq!(restored.boundary_paths().unwrap()[0].curves().len(), 3);
 }
 
+/// Compare the squared and reduced equations as filled regions while checking the squared boundary’s retained multiplicity.
 #[test]
 fn repeated_boundary_uses_the_same_filled_set_and_arrangement() {
     let (region, original) = parabola_region(2);
     check_region(&region, &original);
 }
 
+/// Reimport the squared parabola cap in a fresh receiver and reuse it in exact region operations.
 #[cfg(feature = "svg")]
 #[test]
 fn repeated_source_replays_in_a_fresh_process_and_composes() {
     use hypercurve::{SvgGeometry2, export_svg_document, import_svg_document};
+    /// Read a saved native cap directly when exercising the receiver independently.
     const INPUT: &str = "HYPERCURVE_MULTIPLICITY_REPLAY_INPUT";
-    if let Some(path) = std::env::var_os(INPUT) {
-        let text = std::fs::read_to_string(path).unwrap();
-        let restored = import_svg_document(&text).unwrap();
+    /// Require the complete region-only document and test its repeated support after import.
+    fn verify(text: &str) {
+        let restored = import_svg_document(text).unwrap();
+        assert!(
+            restored.paths().is_empty() && restored.wires().is_empty(),
+            "unexpected stroke in the cap document"
+        );
         let original = power(&polynomial(&[&[0, 0, 1], &[-1]]), 2);
         check_region(restored.region(), &original);
         assert_eq!(export_svg_document(&restored).unwrap(), text);
+    }
+    if let Some(path) = std::env::var_os(INPUT) {
+        verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    let (region, original) = parabola_region(2);
-    check_region(&region, &original);
-    let text = export_svg_document(&SvgGeometry2::new(region, vec![], vec![])).unwrap();
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-multiplicities-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&path, text).unwrap();
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "repeated_source_replays_in_a_fresh_process_and_composes",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(&path).unwrap();
-    assert!(
-        result.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
+    svg_replay::in_fresh_process(
+        "repeated_source_replays_in_a_fresh_process_and_composes",
+        || {
+            let (region, original) = parabola_region(2);
+            check_region(&region, &original);
+            export_svg_document(&SvgGeometry2::new(region, vec![], vec![])).unwrap()
+        },
+        verify,
     );
 }
 
+/// Match both ends of the rational quarter-circle overlap in either operand order, then intersect the retained pieces again.
 #[test]
 fn repeated_circle_consumes_an_authored_rational_overlap() {
     let original = power(&polynomial(&[&[-1, 0, 1], &[], &[1]]), 2);
@@ -322,6 +356,7 @@ fn repeated_circle_consumes_an_authored_rational_overlap() {
     }
 }
 
+/// Check both transverse intersections against y² = x and (y − x)³ = 1/128 in both traversals.
 #[test]
 fn repeated_parabola_consumes_a_generated_selected_chord() {
     let original = power(&polynomial(&[&[0, 0, 1], &[-1]]), 2);
@@ -342,6 +377,12 @@ fn repeated_parabola_consumes_a_generated_selected_chord() {
         let result = piece.intersect_curve(&generated).unwrap();
         assert!(result.is_complete() && result.overlaps().is_empty());
         assert_eq!(result.contacts().len(), 2);
+        assert!(
+            !result.contacts()[0]
+                .point()
+                .coincides_with(result.contacts()[1].point())
+                .unwrap()
+        );
         for contact in result.contacts() {
             assert!(contact.is_certified_transverse());
             let point = contact.point();
@@ -372,6 +413,7 @@ fn repeated_parabola_consumes_a_generated_selected_chord() {
     }
 }
 
+/// Check both squared Euclidean setbacks of a trim-only chamfer and the retained branch’s defining exponent.
 #[test]
 fn repeated_branch_chamfer_retains_circle_setback_and_source() {
     use hypercurve::{CurveCornerMode2, CurveCornerSolutions2};

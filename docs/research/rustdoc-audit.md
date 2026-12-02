@@ -36305,6 +36305,34 @@ The all-feature private Rustdoc build and owning test target's Clippy check
 passed with warnings denied. The rendered enum and method pages contain the
 weight, control and denominator conditions and both examples.
 
+## Repeated factors, exchanged columns and selected-coefficient replay (2 December 2026)
+
+| File | Semantic review |
+| --- | --- |
+| `crates/hypercurve/tests/polynomial_multiplicities.rs` | Entire file. Followed the original defining powers through graph derivatives, cuts, overlaps, filled-set reconstruction and the Euclidean chamfer. Two jet orders and both transverse contacts are now required. The replay checks the two retained polynomial sides and the complete region-only document. |
+| `crates/hypercurve/tests/polynomial_vertical_components.rs` | Entire file. Reviewed original and exchanged chart domains, quintic column derivatives, singular incidences, bounds, exhaustion and retry. Square sides are checked against their exact corners and supports. The cold receiver checks traversal of the transformed column and both split pieces. |
+| `crates/hypercurve/tests/selected_coefficient_roots.rs` | Entire file. Traced coefficient source selection, guards, root uniqueness, close and repeated roots, degree 17, jet evaluation and similarity. Cold replay checks the original quadratic over the selected fiber, the positive fourth-root identity, both line endpoints and derivative (1, 2z). |
+| `crates/hypercurve/src/polynomial_curve.rs` | Partial. Reviewed collection admission, branch indexing, the shared source and branch fields, restrictions, and the order of rational maps and final similarity against evaluation and serialization. The `image_transform` accessor returns only the final similarity. An exchanged column followed by a shear and a quarter-turn exercises both public map accessors and the resulting world coordinates. |
+
+All three original binaries exited successfully for an absent receiver. The
+old geometry checks also accepted five well-formed substitutions: an extra
+stroke alongside the cap, a taller rectangle, a forward column, a different
+line endpoint and a rational quartic selecting the same point after dropping
+the original coefficient dependency. The repaired receivers rejected all five
+saved documents at the corresponding assertions. Each fresh-process case uses
+the shared stdin helper and requires its case-specific completion receipt.
+Saved-document receiver entry points remain available.
+
+All 25 release tests in the three reviewed suites and all nine polynomial
+projection tests passed. All 30 selected capability rows passed within their
+published limits with stable evidence inputs. All 22 in-process cases passed
+both in the minimal native build and on WASI Preview 1 with SVG enabled.
+The three native subprocess cases ran on Linux. Denied-warning Clippy and
+private Rustdoc passed. Rendered the three private test harnesses and checked
+their expanded libtest registrations and doc comments on all 55 authored
+functions. The library's rendered branch page describes the map order and
+the meaning of its stored endpoints.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
@@ -36315,7 +36343,7 @@ tracked separately in that register. Review the PCB consumers of
 `real_sign_with_policy` where a sign is retained without its certainty.
 
 Review remaining fresh-process tests that invoke libtest directly, including
-the polynomial multiplicity, vertical-component and selected-coefficient suites.
+the polynomial chamfer, query-fiber and boundary-component suites.
 Check what the receiver actually verifies and how it reports completion.
 
 Continue with owning-crate implementations and remaining build/support files.
