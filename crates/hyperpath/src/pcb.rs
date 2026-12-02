@@ -765,7 +765,8 @@ impl PcbViaStack {
         )
     }
 
-    /// Construct a drilled via stack under an explicit predicate policy.
+    /// Construct a drilled via stack after certifying both diameters are nonnegative.
+    /// The given intent determines how fabrication rules consume the retained drill.
     #[allow(clippy::too_many_arguments)]
     pub fn with_drill_intent(
         net: NetId,
@@ -778,11 +779,12 @@ impl PcbViaStack {
         policy: PredicatePolicy,
     ) -> Result<Self, &'static str> {
         let mut via = Self::new(net, start_layer, end_layer, center, land_diameter, policy)?;
-        if !matches!(
-            real_sign_with_policy(&drill_diameter, policy),
-            Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive)
-        ) {
-            return Err("via drill diameter must be nonnegative");
+        match real_sign_with_policy(&drill_diameter, policy.certified_only()) {
+            Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive) => {}
+            Some(hyperreal::RealSign::Negative) => {
+                return Err("via drill diameter must be nonnegative");
+            }
+            None => return Err("via drill diameter sign is unresolved"),
         }
         via.drill_diameter = Some(drill_diameter);
         via.drill_intent = drill_intent;
@@ -929,10 +931,10 @@ impl PcbViaStack {
 
     /// Certify the annular ring against an exact minimum requirement.
     ///
-    /// This checks `land >= drill + 2*minimum`. The comparison is exact and
-    /// belongs at the fabrication-rule boundary; trace/via topology still uses
-    /// clearance predicates. IPC-style annular-ring policy can layer richer
-    /// manufacturing classes over this exact primitive later.
+    /// With a drill present, first certify that the minimum is nonnegative,
+    /// then test `land >= drill + 2*minimum`. Either unresolved predicate
+    /// returns [`ViaAnnularRingReport::Unknown`], even when the caller permits
+    /// terminal approximation. A missing drill takes precedence over both checks.
     pub fn certify_annular_ring(
         &self,
         minimum: &Real,
@@ -941,8 +943,11 @@ impl PcbViaStack {
         let Some(drill) = self.drill_diameter.as_ref() else {
             return ViaAnnularRingReport::UnknownNoDrill;
         };
-        if real_sign_with_policy(minimum, policy) == Some(hyperreal::RealSign::Negative) {
-            return ViaAnnularRingReport::InvalidMinimum;
+        let policy = policy.certified_only();
+        match real_sign_with_policy(minimum, policy) {
+            Some(hyperreal::RealSign::Negative) => return ViaAnnularRingReport::InvalidMinimum,
+            None => return ViaAnnularRingReport::Unknown,
+            Some(hyperreal::RealSign::Positive | hyperreal::RealSign::Zero) => {}
         }
         let required = drill.clone() + minimum.clone() * Real::from(2);
         match compare_reals(self.land_diameter(), &required, policy).value() {
@@ -1011,7 +1016,8 @@ pub enum ViaAnnularRingReport {
 }
 
 impl PcbCircularPad {
-    /// Construct a circular pad or via land under an explicit predicate policy.
+    /// Construct a circular pad or via land with a certified nonnegative diameter.
+    /// An unresolved sign cannot supply the cached diameter class.
     pub fn new(
         net: NetId,
         layer: TraceLayer,
@@ -1019,7 +1025,7 @@ impl PcbCircularPad {
         diameter: Real,
         policy: PredicatePolicy,
     ) -> Result<Self, &'static str> {
-        let diameter_class = match real_sign_with_policy(&diameter, policy) {
+        let diameter_class = match real_sign_with_policy(&diameter, policy.certified_only()) {
             Some(hyperreal::RealSign::Negative) => {
                 return Err("pad diameter must be nonnegative");
             }

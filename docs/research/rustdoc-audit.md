@@ -36471,14 +36471,50 @@ and both fresh guest receivers. The replay dispatch in
 completion record against a native receiver. Focused Clippy and private
 Rustdoc builds with warnings denied covered the audited APIs.
 
+## Via dimensions and fabrication certificates (2 December 2026)
+
+P8 and P19 require evidence for the nonnegative minimum and the subsequent
+margin comparison. Reviewed the via land/drill constructors, annular ring
+certificate and plated-drill consumer in `crates/hyperpath/src/pcb.rs`.
+Reviewed all of `crates/hyperpath/src/pcb/drill_policy.rs` from process inputs
+to transition, ring, aspect and combined acceptance. Reviewed the public DRC
+labels, drill intent dispatch and policy regression in
+`crates/hyperdrc/src/exact_path_rules.rs`. The DRC adapter now translates
+the owning Hyperpath certificate. Missing drill takes precedence for the
+standalone ring calculation. The complete fabrication report validates the
+board and process inputs first.
+
+At `3eddf54a5`, the standalone ring check certified a hidden negative minimum
+on a via with ample land, and certified a land undersized by exactly 2⁻²⁰⁴⁸
+under APPROXIMATE_512. A warmed approximate zero also admitted a negative
+via land. The aspect-ratio comparison accepted a thickness over its limit
+by 2⁻²⁰⁴⁸. An unproved positive thickness was reported as nonpositive.
+The DRC wrapper independently certified a minimum whose strict sign was
+unresolved. The exact and approximate scalar controls for that original
+trigonometric identity remain in the DRC regression.
+
+Whole-file review of `crates/hyperpath/tests/via_fabrication_certainty.rs`
+covers dimensions, minimum sign, margin equality, aspect ratio, policy
+validity and the composed plated-via report. The signed perturbation uses
+the shared trigonometric identity fixture. An invalid process input and an
+undecided input sign have distinct errors. An undecided comparison on valid
+inputs gives an unknown subreport. The migration record covers exhaustive
+error matches.
+
+All five new public cases passed in minimal and all-feature native release
+builds and on WASI Preview 1. The 23 existing via-filtered path tests passed,
+including generated ring and fabrication controls. The HyperDRC regression
+passed through the public ring and drill-policy adapters.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the selected polynomial enclosure increment
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
-tracked separately in that register. Review the PCB consumers of
-`real_sign_with_policy` where a sign is retained without its certainty.
+tracked separately in that register. Continue the Hyperpath PCB certainty review
+at rectangular and rounded pad dimensions, swept trace widths, and clearance
+and contour comparisons that extract an ordering or sign without its certainty.
 
 Review remaining fresh-process tests that invoke libtest directly, including
 the polynomial chamfer, query-fiber and boundary-component suites.

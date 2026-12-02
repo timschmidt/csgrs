@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Certified via fabrication inputs and margins (2026-12-02)
+
+Hyperpath and HyperDRC report an unknown annular ring when the minimum sign
+or the land margin is unresolved. Exact equality at the required margin still
+passes. Via and circular-pad constructors require a certified nonnegative
+diameter even when the caller permits terminal approximation.
+
+Exhaustive matches on Hyperpath's `ViaFabricationError` must handle
+`PolicySignUnresolved`. It means the supplied thickness, minimum ring or
+aspect-ratio limit could not be validated. Once the inputs are valid, an
+undecided aspect or ring comparison remains visible in the fabrication report.
+
 ## Exact zero in dyadic sums and translated affine images (2026-12-02)
 
 For nonempty dyadic intervals, adding the singleton zero or subtracting it

@@ -1,12 +1,9 @@
 //! Exact retained via fabrication policy reports.
 //!
-//! Via fabrication rules mix discrete topology, drill process intent, and
-//! exact geometry. This module keeps those pieces explicit instead of folding
-//! them into one tolerance-driven accept/reject flag. It retains exact via and
-//! policy data, then exposes every predicate used to accept or reject the candidate. The
-//! individual checks mirror IPC-2221-style PCB design-rule practice, where
-//! annular ring, drill aspect ratio, plated/non-plated intent, and blind/
-//! buried/through transition capability are independent fabrication rules.
+//! The report records the layer transition, drill intent and diameter, annular
+//! ring status, aspect-ratio status and combined acceptance. The caller supplies
+//! the dimensions and process limits used to produce those results. A certified
+//! rule violation takes precedence over an unknown required comparison.
 
 use std::cmp::Ordering;
 
@@ -23,7 +20,9 @@ use crate::pcb::{
 /// `maximum_aspect_ratio` is the process limit for `board_thickness / drill`.
 /// The comparison is replayed denominator-free as
 /// `board_thickness <= drill_diameter * maximum_aspect_ratio`, so exact
-/// rational rules do not need a floating aspect-ratio division.
+/// rational rules do not need a floating aspect-ratio division. Constructors
+/// store these inputs. [`certify_via_fabrication_policy`] validates their
+/// domains before using them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViaFabricationPolicy {
     /// Total copper layer count in the board stackup.
@@ -147,6 +146,8 @@ pub enum ViaFabricationError {
     NonPositiveAspectRatio,
     /// Minimum annular ring must be nonnegative.
     NegativeAnnularRing,
+    /// A thickness, aspect-ratio limit or minimum ring could not be certified in its input domain.
+    PolicySignUnresolved,
 }
 
 /// Certify one retained via stack against a fabrication policy.
@@ -157,11 +158,16 @@ pub enum ViaFabricationError {
 /// transition, violates annular ring, or exceeds the drill aspect ratio. Each
 /// predicate remains visible in the returned report so importers and rule
 /// checkers can distinguish hard rejections from unknown exact comparisons.
+/// The policy requires positive thickness and aspect-ratio limit, and a
+/// nonnegative minimum ring. An undecided input sign returns
+/// [`ViaFabricationError::PolicySignUnresolved`]. An undecided comparison
+/// on a validated policy is reported in the corresponding subreport.
 pub fn certify_via_fabrication_policy(
     via: &PcbViaStack,
     policy: &ViaFabricationPolicy,
     predicate_policy: PredicatePolicy,
 ) -> Result<ViaFabricationReport, ViaFabricationError> {
+    let predicate_policy = predicate_policy.certified_only();
     validate_policy(policy, predicate_policy)?;
     let transition = via
         .classify_layer_transition(policy.board_layer_count)
@@ -189,6 +195,7 @@ pub fn certify_via_fabrication_policy(
     })
 }
 
+/// Check the stack count and the three scalar preconditions in their declared order.
 fn validate_policy(
     policy: &ViaFabricationPolicy,
     predicate_policy: PredicatePolicy,
@@ -196,8 +203,10 @@ fn validate_policy(
     if policy.board_layer_count == 0 {
         return Err(ViaFabricationError::InvalidBoardLayerCount);
     }
-    if compare_reals(&policy.board_thickness, &Real::zero(), predicate_policy).value()
-        != Some(Ordering::Greater)
+    if compare_reals(&policy.board_thickness, &Real::zero(), predicate_policy)
+        .value()
+        .ok_or(ViaFabricationError::PolicySignUnresolved)?
+        != Ordering::Greater
     {
         return Err(ViaFabricationError::NonPositiveBoardThickness);
     }
@@ -207,18 +216,22 @@ fn validate_policy(
         predicate_policy,
     )
     .value()
-        != Some(Ordering::Greater)
+    .ok_or(ViaFabricationError::PolicySignUnresolved)?
+        != Ordering::Greater
     {
         return Err(ViaFabricationError::NonPositiveAspectRatio);
     }
-    if classify_real_sign(&policy.minimum_annular_ring, predicate_policy).value()
-        == Some(Sign::Negative)
+    if classify_real_sign(&policy.minimum_annular_ring, predicate_policy)
+        .value()
+        .ok_or(ViaFabricationError::PolicySignUnresolved)?
+        == Sign::Negative
     {
         return Err(ViaFabricationError::NegativeAnnularRing);
     }
     Ok(())
 }
 
+/// Compare thickness with drill diameter times the limit without forming a quotient.
 fn certify_aspect_ratio(
     via: &PcbViaStack,
     policy: &ViaFabricationPolicy,
@@ -241,6 +254,7 @@ fn certify_aspect_ratio(
     }
 }
 
+/// Give a proved rule violation precedence, then propagate a missing or unknown required check.
 fn classify_acceptance(
     via: &PcbViaStack,
     policy: &ViaFabricationPolicy,
@@ -276,6 +290,7 @@ fn classify_acceptance(
     }
 }
 
+/// Read the permission bit for the discrete transition reported by the via.
 fn transition_allowed(class: ViaLayerTransitionClass, policy: &ViaFabricationPolicy) -> bool {
     match class {
         ViaLayerTransitionClass::SingleLayerLand => policy.allow_single_layer_land,
