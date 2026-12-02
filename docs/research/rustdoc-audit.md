@@ -36506,6 +36506,30 @@ builds and on WASI Preview 1. The 23 existing via-filtered path tests passed,
 including generated ring and fabrication controls. The HyperDRC regression
 passed through the public ring and drill-policy adapters.
 
+## Inclusive via layer counts (2 December 2026)
+
+The via fabrication review also exposed an independent discrete arithmetic
+error in `crates/hyperpath/src/pcb.rs`. Via endpoints admit every ordered
+pair of `u16` identifiers, including 0 and 65,535. The maximal inclusive
+span and its self-overlap each contain 65,536 layers. Before widening, the
+release witness reported zero shared layers for this case. The two counts
+are now computed with the same widened addition. The separate transition
+report checks its board size before narrowing its count.
+
+The regression in `crates/hyperpath/tests/path_primitives.rs` checks the
+full span and self-overlap, both orders of a one-layer intersection at the
+upper boundary, and admission or rejection against the largest board count.
+The generated overlap test still checks the independent interval formula.
+All 24 via-filtered release cases passed, and the maximal-span case passed
+in debug mode and on WASI. These are partial file reviews of the constructor,
+layer counts, classification and associated witnesses.
+
+Private Rustdoc for Hyperpath and HyperDRC built with warnings denied.
+Checked the rendered field transport, curve outcome conversion, via report
+count range and fabrication error. Expanded harnesses for both join suites
+and the via-certainty suite retained documentation on all 45 top-level
+authored functions and registered the expected 24 tests.
+
 ## Next work
 
 The integration register still has three partial files. Resume the

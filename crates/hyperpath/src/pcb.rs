@@ -112,8 +112,8 @@ pub struct ViaLayerSpanReport {
     pub overlap_start: Option<TraceLayer>,
     /// Inclusive overlap end when layers are shared.
     pub overlap_end: Option<TraceLayer>,
-    /// Number of shared layers.
-    pub shared_layers: u16,
+    /// Number of shared layers, from zero through 65,536 inclusive.
+    pub shared_layers: u32,
 }
 
 /// Exact retained intent for a via drill.
@@ -719,6 +719,11 @@ pub struct PcbViaStack {
     drill_intent: ViaDrillIntent,
 }
 
+/// Count an ordered pair of inclusive layer endpoints in a type wide enough for the full span.
+const fn inclusive_layer_count(start: TraceLayer, end: TraceLayer) -> u32 {
+    (end.0 - start.0) as u32 + 1
+}
+
 impl PcbViaStack {
     /// Construct a via stack under an explicit predicate policy.
     pub fn new(
@@ -806,9 +811,10 @@ impl PcbViaStack {
         self.end_layer
     }
 
-    /// Return the inclusive number of spanned layers.
-    pub const fn spanned_layer_count(&self) -> u16 {
-        self.end_layer.0 - self.start_layer.0 + 1
+    /// Count both endpoints, including all 65,536 distinct layer identifiers
+    /// when the span runs from layer zero through `u16::MAX`.
+    pub const fn spanned_layer_count(&self) -> u32 {
+        inclusive_layer_count(self.start_layer, self.end_layer)
     }
 
     /// Classify this via as a discrete board-layer transition.
@@ -844,7 +850,8 @@ impl PcbViaStack {
             board_layer_count,
             start_layer: self.start_layer,
             end_layer: self.end_layer,
-            spanned_layers: self.spanned_layer_count(),
+            spanned_layers: u16::try_from(self.spanned_layer_count())
+                .expect("span fits the validated board layer count"),
         })
     }
 
@@ -882,13 +889,9 @@ impl PcbViaStack {
         };
         let (overlap_start, overlap_end, shared_layers) = match relation {
             ViaLayerSpanRelation::TouchingLayer | ViaLayerSpanRelation::OverlappingLayers => {
-                let start = self.start_layer.0.max(other.start_layer.0);
-                let end = self.end_layer.0.min(other.end_layer.0);
-                (
-                    Some(TraceLayer(start)),
-                    Some(TraceLayer(end)),
-                    end - start + 1,
-                )
+                let start = self.start_layer.max(other.start_layer);
+                let end = self.end_layer.min(other.end_layer);
+                (Some(start), Some(end), inclusive_layer_count(start, end))
             }
             _ => (None, None, 0),
         };

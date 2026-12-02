@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Inclusive PCB layer counts (2026-12-02)
+
+`PcbViaStack::spanned_layer_count()` and `ViaLayerSpanReport::shared_layers`
+now use `u32`. Callers storing these counts must allow 65,536 for the inclusive
+span from layer 0 to layer 65,535. Individual layer identifiers remain `u16`.
+A transition report is bounded by its validated `u16` board layer count, so its
+`spanned_layers` field still fits in `u16`.
+
 ## Certified via fabrication inputs and margins (2026-12-02)
 
 Hyperpath and HyperDRC report an unknown annular ring when the minimum sign

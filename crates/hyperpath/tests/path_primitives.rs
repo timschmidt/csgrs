@@ -6072,6 +6072,41 @@ fn pcb_via_classifies_layer_span_relations_exactly() {
     );
 }
 
+/// Every u16 layer identifier belongs to the maximal inclusive span and its self-overlap.
+#[test]
+fn via_layer_span_counts_all_representable_layer_ids() {
+    let span = |first, last| {
+        strict_new!(PcbViaStack;
+            NetId(1), TraceLayer(first), TraceLayer(last), p(0, 0), r(10)
+        )
+        .unwrap()
+    };
+    let full = span(0, u16::MAX);
+    let top = span(u16::MAX, u16::MAX);
+    let overlap = full.classify_layer_span_with(&full);
+    assert_eq!(overlap.relation, ViaLayerSpanRelation::OverlappingLayers);
+    assert_eq!(overlap.overlap_start, Some(TraceLayer(0)));
+    assert_eq!(overlap.overlap_end, Some(TraceLayer(u16::MAX)));
+    assert_eq!(u64::from(overlap.shared_layers), 65_536);
+    assert_eq!(u64::from(full.spanned_layer_count()), 65_536);
+    for overlap in [
+        full.classify_layer_span_with(&top),
+        top.classify_layer_span_with(&full),
+    ] {
+        assert_eq!(overlap.relation, ViaLayerSpanRelation::TouchingLayer);
+        assert_eq!(overlap.shared_layers, 1);
+    }
+    let legal_board = span(0, u16::MAX - 1);
+    assert_eq!(
+        legal_board
+            .classify_layer_transition(u16::MAX)
+            .unwrap()
+            .spanned_layers,
+        u16::MAX
+    );
+    assert!(full.classify_layer_transition(u16::MAX).is_err());
+}
+
 #[test]
 fn pcb_via_annular_ring_certifies_fabrication_requirement() {
     let via =
@@ -11675,7 +11710,7 @@ proptest! {
         let overlap_end = a_end.min(b_end);
 
         if overlap_start <= overlap_end {
-            let shared = overlap_end - overlap_start + 1;
+            let shared = u32::from(overlap_end) - u32::from(overlap_start) + 1;
             prop_assert_eq!(report.overlap_start, Some(TraceLayer(overlap_start)));
             prop_assert_eq!(report.overlap_end, Some(TraceLayer(overlap_end)));
             prop_assert_eq!(report.shared_layers, shared);
