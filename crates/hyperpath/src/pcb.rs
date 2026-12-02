@@ -17,7 +17,9 @@ use hyperlimit::{
 };
 use hyperreal::{Real, RealExactSetFacts};
 
-use crate::pcb_shared::{classify_margins, pad_margin_report};
+use crate::pcb_shared::{
+    classify_margins, pad_margin_report, segment_segment_distance_squared, update_minimum_distance,
+};
 use crate::segment::{Axis, LinePathSegment, real_sign_with_policy};
 use crate::swept::SweptLineSegment;
 
@@ -1458,7 +1460,7 @@ pub fn check_trace_via_drill_clearance(
     check_trace_pad_clearance(trace, &drill, required_clearance, policy)
 }
 
-/// Check an axis-aligned trace against an axis-aligned rectangular pad.
+/// Check a straight trace against a closed axis-aligned rectangular pad.
 ///
 /// The checker compares exact squared distances to squared copper-overlap and
 /// clearance limits, avoiding square roots and primitive tolerances. It is a
@@ -1478,8 +1480,8 @@ pub fn check_trace_rect_pad_clearance(
             axis_gap: None,
         };
     }
-    let Some(distance_squared) =
-        axis_aligned_segment_rect_distance_squared(trace.swept.centerline(), pad, policy)
+    let Some(distance_squared) = rect_pad_bounds(pad)
+        .and_then(|bounds| segment_rect_distance_squared(trace.swept.centerline(), bounds, policy))
     else {
         return TraceClearanceReport {
             status: ClearanceStatus::Unknown,
@@ -1511,7 +1513,7 @@ pub fn check_trace_rect_pad_clearance(
     }
 }
 
-/// Check an axis-aligned trace against an axis-aligned rounded rectangular pad.
+/// Check a straight trace against a closed axis-aligned rounded rectangular pad.
 ///
 /// The rounded pad is represented exactly as `inner_rect + disk(radius)`, i.e.
 /// the Minkowski sum of a sharp inner rectangle with a circular corner kernel.
@@ -1536,11 +1538,9 @@ pub fn check_trace_rounded_rect_pad_clearance(
             axis_gap: None,
         };
     }
-    let Some(distance_squared) = axis_aligned_segment_rounded_rect_inner_distance_squared(
-        trace.swept.centerline(),
-        pad,
-        policy,
-    ) else {
+    let Some(distance_squared) = rounded_rect_inner_bounds(pad)
+        .and_then(|bounds| segment_rect_distance_squared(trace.swept.centerline(), bounds, policy))
+    else {
         return TraceClearanceReport {
             status: ClearanceStatus::Unknown,
             centerline_intersection: None,
@@ -2361,40 +2361,55 @@ fn interval_point_gap(a0: &Real, a1: &Real, point: &Real, policy: PredicatePolic
     Some(Real::zero())
 }
 
-/// Sum squared projection gaps between an axis-aligned centerline and the closed pad rectangle.
-fn axis_aligned_segment_rect_distance_squared(
+/// Measure squared distance to a closed axis-aligned rectangle, including a collapsed line or point.
+/// Independent projection gaps give the Euclidean distance for an axis-aligned segment.
+/// A diagonal needs containment, edge incidence, and the nearest disjoint edge distance.
+fn segment_rect_distance_squared(
     segment: &LinePathSegment,
-    pad: &PcbRectPad,
+    (min_x, max_x, min_y, max_y): (Real, Real, Real, Real),
     policy: PredicatePolicy,
 ) -> Option<Real> {
-    let half_width = (pad.width().clone() / Real::from(2)).ok()?;
-    let half_height = (pad.height().clone() / Real::from(2)).ok()?;
-    let min_x = pad.center().x.clone() - half_width.clone();
-    let max_x = pad.center().x.clone() + half_width;
-    let min_y = pad.center().y.clone() - half_height.clone();
-    let max_y = pad.center().y.clone() + half_height;
-
-    let x_gap = interval_gap(&segment.start().x, &segment.end().x, &min_x, &max_x, policy)?;
-    let y_gap = interval_gap(&segment.start().y, &segment.end().y, &min_y, &max_y, policy)?;
-    Some(Real::signed_product_sum(
-        [true, true],
-        [[&x_gap, &x_gap], [&y_gap, &y_gap]],
-    ))
-}
-
-/// Measure squared distance to the inset rectangle before applying the pad's circular corner kernel.
-fn axis_aligned_segment_rounded_rect_inner_distance_squared(
-    segment: &LinePathSegment,
-    pad: &PcbRoundedRectPad,
-    policy: PredicatePolicy,
-) -> Option<Real> {
-    let (min_x, max_x, min_y, max_y) = rounded_rect_inner_bounds(pad)?;
-    let x_gap = interval_gap(&segment.start().x, &segment.end().x, &min_x, &max_x, policy)?;
-    let y_gap = interval_gap(&segment.start().y, &segment.end().y, &min_y, &max_y, policy)?;
-    Some(Real::signed_product_sum(
-        [true, true],
-        [[&x_gap, &x_gap], [&y_gap, &y_gap]],
-    ))
+    if segment.facts().axis_aligned.is_some() {
+        let x_gap = interval_gap(&segment.start().x, &segment.end().x, &min_x, &max_x, policy)?;
+        let y_gap = interval_gap(&segment.start().y, &segment.end().y, &min_y, &max_y, policy)?;
+        return Some(Real::signed_product_sum(
+            [true, true],
+            [[&x_gap, &x_gap], [&y_gap, &y_gap]],
+        ));
+    }
+    if interval_contains_point(&min_x, &max_x, &segment.start().x, policy)?
+        && interval_contains_point(&min_y, &max_y, &segment.start().y, policy)?
+    {
+        return Some(Real::zero());
+    }
+    let corners = [
+        Point2::new(min_x.clone(), min_y.clone()),
+        Point2::new(max_x.clone(), min_y),
+        Point2::new(max_x, max_y.clone()),
+        Point2::new(min_x, max_y),
+    ];
+    let mut minimum = None;
+    for edge in crate::pcb_shared::polygon_edges(&corners, policy)? {
+        let intersection = classify_segment_intersection_with_facts(
+            segment.start(),
+            segment.end(),
+            edge.start(),
+            edge.end(),
+            segment.facts().segment,
+            edge.facts().segment,
+            policy,
+        )
+        .value()?;
+        if intersection != SegmentIntersection::Disjoint {
+            return Some(Real::zero());
+        }
+        update_minimum_distance(
+            &mut minimum,
+            segment_segment_distance_squared(segment, &edge, policy)?,
+            policy,
+        )?;
+    }
+    minimum
 }
 
 /// Measure squared Euclidean distance from the two projection gaps when both segments are axis-aligned.

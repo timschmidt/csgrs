@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Diagonal traces against rectangular pads (2026-12-02)
+
+Hyperpath now measures clearance from the finite diagonal centerline to the
+pad rectangle. The previous test could flag a short anywhere inside the
+trace's bounding box. The correction also applies to the inner rectangle of
+a rounded pad and to rectangular pads rotated by a quarter turn. Exact
+copper contact still counts as a short.
+
 ## PCB clearance witnesses and source-rule selection (2026-12-02)
 
 Swept widths, pad extents, contour geometry and Specctra rule ordering now

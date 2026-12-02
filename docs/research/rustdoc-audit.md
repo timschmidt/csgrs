@@ -36595,6 +36595,25 @@ and the authored Debug method in `bounds.rs`. The derived Clone method
 inherits its trait documentation. The expanded bounds harness registered
 all six cases.
 
+## Finite diagonal trace clearance (2026-12-02)
+
+On `ed788556c` the PCB rectangular-pad check reported a short between a
+unit-radius trace from (0,0) to (10,10) and the square [1,3] × [7,9].
+The trace bounding box contains the square. The nearest point on the square
+is (3,7), whose squared distance to the centerline is eight. A spacing rule
+of one therefore passes, and a rule of two fails. The rounded variant with
+corner radius one has a point core at (2,8), squared center distance eighteen
+and combined radii two. Rules of two and three distinguish its two outcomes.
+
+The correction in `crates/hyperpath/src/pcb.rs` retains projection gaps for
+axis-aligned centerlines and uses certified containment, finite segment
+intersection and edge distance for diagonals. The regression in
+`crates/hyperpath/tests/pcb_clearance_certainty.rs` checks both directions,
+both policies, the square and rounded cases, and a real short. The native
+release and WASI certainty suites passed all eleven cases. The 444 path
+primitives and clearance dispatch case also passed, as did focused Clippy
+and private Rustdoc with warnings denied.
+
 ## Next work
 
 The integration register still has three partial files. Resume the

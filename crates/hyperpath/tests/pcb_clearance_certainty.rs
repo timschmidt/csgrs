@@ -373,3 +373,75 @@ fn specctra_width_distinguishes_uncertainty_from_an_invalid_rule() {
         }
     }
 }
+
+/// A diagonal segment's bounding box can contain a pad far from the centerline.
+#[test]
+fn diagonal_trace_uses_the_segment_for_rectangular_pad_spacing() {
+    use hyperpath::{check_trace_rect_pad_clearance, check_trace_rounded_rect_pad_clearance};
+    for policy in POLICIES {
+        for (start, end) in [(point(0, 0), point(10, 10)), (point(10, 10), point(0, 0))] {
+            let line = LinePathSegment::new(start, end, policy).unwrap();
+            let trace = PcbTrace::new(
+                NetId(1),
+                TraceLayer(0),
+                SweptLineSegment::new(line, Real::from(2), policy).unwrap(),
+                policy,
+            );
+            let pad = |center| {
+                PcbRectPad::new(
+                    NetId(2),
+                    TraceLayer(0),
+                    center,
+                    Real::from(2),
+                    Real::from(2),
+                    policy,
+                )
+                .unwrap()
+            };
+            let square = pad(point(2, 8));
+            // The nearest corner is (3,7), at squared distance 8 from y=x.
+            for (rule, status) in [
+                (1, ClearanceStatus::CertifiedClear),
+                (2, ClearanceStatus::ClearanceViolation),
+            ] {
+                assert_eq!(
+                    check_trace_rect_pad_clearance(&trace, &square, &Real::from(rule), policy)
+                        .status,
+                    status
+                );
+            }
+            // Radius one shrinks the square to a point at (2,8) before the disk sweep.
+            // Its squared center distance is 18, with two units of combined radii.
+            let disk = PcbRoundedRectPad::new(
+                NetId(2),
+                TraceLayer(0),
+                point(2, 8),
+                Real::from(2),
+                Real::from(2),
+                Real::one(),
+                policy,
+            )
+            .unwrap();
+            for (rule, status) in [
+                (2, ClearanceStatus::CertifiedClear),
+                (3, ClearanceStatus::ClearanceViolation),
+            ] {
+                assert_eq!(
+                    check_trace_rounded_rect_pad_clearance(
+                        &trace,
+                        &disk,
+                        &Real::from(rule),
+                        policy
+                    )
+                    .status,
+                    status
+                );
+            }
+            assert_eq!(
+                check_trace_rect_pad_clearance(&trace, &pad(point(5, 5)), &Real::zero(), policy)
+                    .status,
+                ClearanceStatus::NoShortViolation
+            );
+        }
+    }
+}
