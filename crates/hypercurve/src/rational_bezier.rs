@@ -21,14 +21,16 @@ use crate::{
 };
 use hypersolve::exact_factor::quadratic_bernstein_to_power;
 
-/// Coarse conic family represented by a rational quadratic Bezier segment.
+/// Weight-discriminant class of a rational quadratic Bézier segment.
+/// For noncollinear controls with nonzero weights this identifies the family of the supporting conic.
+/// Collinear or coincident controls can give a line or point image in any class.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RationalQuadraticConicKind {
-    /// Ellipse-like conic arc, including circular arcs.
+    /// Negative discriminant. A nondegenerate support is an ellipse, possibly a circle.
     EllipseLike,
-    /// Parabolic conic arc.
+    /// Zero discriminant. A nondegenerate support is a parabola.
     Parabola,
-    /// Hyperbola-like conic arc.
+    /// Positive discriminant. A nondegenerate support is a hyperbola.
     HyperbolaLike,
 }
 
@@ -332,7 +334,30 @@ impl RationalQuadraticBezier2 {
         )
     }
 
-    /// Constructs a rational quadratic segment after rejecting provably zero weights.
+    /// Retains the three Cartesian controls and their homogeneous weights in Bernstein order.
+    /// Returns [`CurveError::ZeroRationalBezierWeight`] if a weight is structurally known
+    /// to be zero. Coincident controls and mixed weight signs are admitted. With mixed
+    /// signs the denominator can vanish inside the chart.
+    /// [`Self::point_at`] checks projection at the requested parameter.
+    ///
+    /// For weights (1, −1, 1) the denominator is (1 − 2t)². The weight discriminant
+    /// is parabolic even though the midpoint has no finite Cartesian image.
+    ///
+    /// ```
+    /// use hypercurve::{
+    ///     ExactCurveError, Point2, RationalQuadraticBezier2, RationalQuadraticConicKind,
+    ///     Real, UncertaintyReason,
+    /// };
+    ///
+    /// let curve = RationalQuadraticBezier2::try_new(
+    ///     Point2::from_values(0, 0), Point2::from_values(1, 1), Point2::from_values(2, 0),
+    ///     1.into(), (-1).into(), 1.into(),
+    /// ).unwrap();
+    /// assert_eq!(curve.conic_kind().unwrap(), RationalQuadraticConicKind::Parabola);
+    /// let half = (Real::one() / Real::from(2)).unwrap();
+    /// assert!(matches!(curve.point_at(half), Err(ExactCurveError::Blocked(blocker))
+    ///     if blocker.reason() == UncertaintyReason::Boundary));
+    /// ```
     pub fn try_new(
         start: Point2,
         control: Point2,
@@ -878,7 +903,31 @@ impl RationalQuadraticBezier2 {
         RationalBezier2::from(self.clone()).certified_bounds_classified()
     }
 
-    /// Classifies the represented conic family from the homogeneous weights.
+    /// Classifies the sign of `w₁² − w₀w₂` under the active predicate policy.
+    /// Negative, zero and positive select the elliptic, parabolic and hyperbolic
+    /// classes respectively. An unresolved sign yields a typed evaluation blocker.
+    /// This comparison uses only the weights. Noncollinearity of the controls
+    /// is a separate precondition for a nondegenerate conic. A finite chart
+    /// also requires a nonvanishing denominator on the relevant parameter interval.
+    ///
+    /// A collinear segment can have hyperbolic weights and an exact line image.
+    ///
+    /// ```
+    /// use hypercurve::{
+    ///     BezierLineImageFitRelation, Point2, RationalQuadraticBezier2, RationalQuadraticConicKind,
+    /// };
+    ///
+    /// let curve = RationalQuadraticBezier2::try_new(
+    ///     Point2::from_values(0, 0), Point2::from_values(1, 0), Point2::from_values(2, 0),
+    ///     1.into(), 2.into(), 1.into(),
+    /// ).unwrap();
+    /// assert_eq!(curve.conic_kind().unwrap(), RationalQuadraticConicKind::HyperbolaLike);
+    /// let BezierLineImageFitRelation::Fit(fit) = curve.fit_exact_line_image().unwrap() else {
+    ///     panic!("expected the full endpoint segment");
+    /// };
+    /// assert_eq!(fit.line().start(), curve.start());
+    /// assert_eq!(fit.line().end(), curve.end());
+    /// ```
     pub fn conic_kind(&self) -> crate::ExactCurveResult<RationalQuadraticConicKind> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Evaluation,

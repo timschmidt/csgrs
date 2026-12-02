@@ -36282,6 +36282,29 @@ checked separately. The integration register remains at 112 whole files
 out of 115. The workspace lockfile adds one Linux-only test dependency edge
 to the already resolved tempfile 3.27.0.
 
+## Rational quadratic weight classification (2 December 2026)
+
+Reviewed the public conic-kind enum, its variants and the rational quadratic
+constructor and classifier in `crates/hypercurve/src/rational_bezier.rs`.
+The classifier takes the sign of the weight discriminant under the active
+predicate policy. Establishing a nondegenerate support also requires
+noncollinear controls and nonzero weights. With mixed weight signs, a
+finite chart requires a separate denominator check. Two executable examples
+exercise these distinctions. One obtains an exact line segment from
+collinear controls with a positive discriminant. The other obtains a typed
+boundary blocker when projecting the midpoint with weights (1, −1, 1).
+
+The hard-corner regression now checks the exact signed control determinants
+of both authored quadratic spans (−6 and −12) as well as their original
+weights and discriminant. This establishes that both spans have elliptic
+support. This review covers the named items in the implementation file.
+
+Both public examples and all 52 Bézier fitting and offset tests passed in
+release mode. The authored-seed test passed on native Linux and WASI Preview 1.
+The all-feature private Rustdoc build and owning test target's Clippy check
+passed with warnings denied. The rendered enum and method pages contain the
+weight, control and denominator conditions and both examples.
+
 ## Next work
 
 The integration register still has three partial files. Resume the

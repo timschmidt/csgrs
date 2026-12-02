@@ -809,11 +809,17 @@ fn hard_corner_seeds_retain_their_authored_weights_and_conic_kind() {
     use hypercurve::{CurveGeometry2, RationalQuadraticConicKind};
     let ellipses = seed_path(&filleted_ellipse_seed());
     assert_eq!(ellipses.curves().len(), 2);
-    for curve in ellipses.curves() {
+    for (curve, twice_area) in ellipses.curves().iter().zip([-6, -12]) {
         let Some(CurveGeometry2::RationalQuadraticBezier(conic)) = curve.geometry() else {
             panic!("expected an authored rational quadratic")
         };
         let [start, middle, end] = conic.weights();
+        let (dx, dy) = conic.end().delta_from(conic.start());
+        let (cx, cy) = conic.control().delta_from(conic.start());
+        assert_eq!(
+            Real::diff_of_products(&dx, &cy, &dy, &cx),
+            Real::from(twice_area)
+        );
         assert_eq!(start, &Real::one());
         assert_eq!(end, &Real::one());
         assert_eq!(middle, &fraction(2, 3));
