@@ -1,24 +1,25 @@
-#[cfg(all(
-    feature = "float-enclosure",
-    target_arch = "x86_64",
-    not(target_env = "msvc")
-))]
+//! Tight midpoint and radius projections across endpoint formats, including
+//! directed neighbors of half-grid values and typed representability limits.
+#[cfg(all(feature = "float-enclosure", not(target_env = "msvc")))]
 #[path = "support/float_oracle.rs"]
 mod float_oracle;
-#[cfg(all(
-    feature = "float-enclosure",
-    target_arch = "x86_64",
-    not(target_env = "msvc")
-))]
+#[cfg(feature = "float-enclosure")]
+#[path = "support/float_target.rs"]
+mod float_target;
+#[cfg(all(feature = "float-enclosure", not(target_env = "msvc")))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 
 #[cfg(feature = "fixed")]
 #[test]
+/// Check integer-grid containment and tightness by doubling raw bounds. Full-range
+/// radii can overflow signed storage even when their midpoint fits.
 fn fixed_half_steps_extremes_and_tightness() {
     use hyperinterval::{FixedInterval, IntervalError};
+    /// Exercise one signed numerator width and fractional-bit count.
     macro_rules! family {
         ($ty:ty, $frac:literal) => {{
+            /// Signed grid selected by this macro invocation.
             type I = FixedInterval<$ty, $frac>;
             for a in -32..=32 {
                 for b in a..=32 {
@@ -58,6 +59,7 @@ fn fixed_half_steps_extremes_and_tightness() {
 
 #[cfg(feature = "rational")]
 #[test]
+/// The independently derived rational center and radius reconstruct both source endpoints.
 fn rational_parts_reconstruct_exact_endpoints() {
     use hyperinterval::RationalInterval as I;
     use hyperreal::Rational;
@@ -75,6 +77,61 @@ fn rational_parts_reconstruct_exact_endpoints() {
 
 #[cfg(feature = "dyadic")]
 #[test]
+/// Halving a signed numerator on the finest grid fits a linear work budget,
+/// including negative odd sums and a carry into the positive upper endpoint.
+fn finest_grid_halves_fit_linear_work() {
+    use hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
+    use num_bigint::BigInt;
+
+    let power = BigInt::from(1) << 2048usize;
+    let below = &power - 1u8;
+    let e = i32::MIN;
+    let left = I::new(-&power, -&below, e).unwrap();
+    let right = I::new(below.clone(), power.clone(), e).unwrap();
+    let half_step = I::new(0.into(), 1.into(), e).unwrap();
+    // At most 2050 bits for an endpoint sum, followed by two directed bounds.
+    let work = 3 * 2050;
+    for source in [left, right] {
+        for (project, expected) in [
+            (
+                I::midpoint_enclosure as fn(&I, &mut DyadicBudget) -> _,
+                &source,
+            ),
+            (I::radius_enclosure, &half_step),
+        ] {
+            assert_eq!(
+                project(&source, &mut DyadicBudget::new(2050, work - 1)),
+                Err(IntervalError::WorkExhausted)
+            );
+            assert_eq!(
+                project(&source, &mut DyadicBudget::new(2049, work)),
+                Err(IntervalError::SizeExhausted)
+            );
+            assert_eq!(
+                &project(&source, &mut DyadicBudget::new(2050, work)).unwrap(),
+                expected
+            );
+        }
+    }
+    let symmetric = I::new(-&below, below.clone(), e).unwrap();
+    assert_eq!(
+        symmetric
+            .midpoint_enclosure(&mut DyadicBudget::new(2049, work))
+            .unwrap(),
+        I::point(0.into(), 0).unwrap()
+    );
+    assert_eq!(
+        symmetric
+            .radius_enclosure(&mut DyadicBudget::new(2049, work))
+            .unwrap(),
+        I::point(below, e).unwrap()
+    );
+}
+
+#[cfg(feature = "dyadic")]
+#[test]
+/// Compare ordinary halves to exact points and finest-grid odd halves to both adjacent
+/// mantissas. Check exact-only overflow, empty input and fresh-budget retries.
 fn dyadic_projection_preserves_halves_or_outward_minimum_grid() {
     use hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
     let budget = || DyadicBudget::new(256, 1_000_000);
@@ -153,12 +210,26 @@ fn dyadic_projection_preserves_halves_or_outward_minimum_grid() {
     );
 }
 
-#[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+#[cfg(feature = "float-enclosure")]
+/// Instantiate finite endpoint, subnormal, and directed rational oracle checks at one IEEE width.
 macro_rules! float_cases {
     ($test:ident, $i:ty, $f:ty, $bits:ty, $infinity:expr, $fraction:expr, $from:ident, $round:ident) => {
         #[test]
+        /// On qualified targets compare both projected halves to their outward bounds.
+        /// Elsewhere, empty halves are defined and nonempty scalar ingress fails.
         fn $test() {
+            /// Strict IEEE interval type paired with this test's native format.
             type I = $i;
+            assert_eq!(I::backend_supported(), float_target::required());
+            if !I::backend_supported() {
+                assert!(I::empty().midpoint_enclosure().unwrap().is_empty());
+                assert!(I::empty().radius_enclosure().unwrap().is_empty());
+                assert_eq!(
+                    I::point(<$f>::from_bits(1)),
+                    Err(hyperinterval::IntervalError::UnqualifiedEnvironment)
+                );
+                return;
+            }
             let tiny = <$f>::from_bits(1);
             let full = I::new(-<$f>::MAX, <$f>::MAX).unwrap();
             assert_eq!(full.midpoint_enclosure().unwrap(), I::point(0.).unwrap());
@@ -237,7 +308,7 @@ macro_rules! float_cases {
         }
     };
 }
-#[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+#[cfg(feature = "float-enclosure")]
 float_cases!(
     binary32_halves,
     hyperinterval::F32Enclosure,
@@ -248,7 +319,7 @@ float_cases!(
     from_f32,
     round_f32
 );
-#[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+#[cfg(feature = "float-enclosure")]
 float_cases!(
     binary64_halves,
     hyperinterval::F64Enclosure,

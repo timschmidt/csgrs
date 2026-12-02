@@ -126,7 +126,8 @@ ownership transfer, including half-steps and cases where a numerical projection
 overflows. `midpoint_enclosure` and `radius_enclosure` explicitly produce
 endpoint-family enclosures with a shared context. They can be nonsingletons
 and never replace the retained exact definition. Replay validates the source
-intervals through the existing serializer; empty and unit products stay distinct.
+intervals through the existing serializer. On WASI Preview 1, replaying finite
+IEEE endpoints requires the scalar backend opt-in. Empty and unit products stay distinct.
 
 `CenteredVector<I, N>` and `CenteredMatrix<I, R, C>` instead retain independently
 authored point centers and nonnegative point radii. `new(center, radius)` checks
@@ -149,7 +150,9 @@ Krawczyk arithmetic. Positive lower margins supply norm evidence; consumers
 still establish Jacobian validity, self-mapping and solver decisions. Empty
 inputs stay empty. Nonempty queries require representable scalar one, except
 zero-dimensional identity subtraction; fixed i32/F31 and i64/F63 therefore
-report typed overflow. Scalar operations share the caller's context.
+report typed overflow. The nonempty zero-dimensional margin returns scalar one
+without spending dyadic work. Off-diagonal identity subtraction negates each
+interval on its own grid.
 
 The standalone [Alumina FOC client](conformance/alumina-foc/README.md) exercises
 Clarke/Park transforms through the shared fixed kernels, retaining Alumina's

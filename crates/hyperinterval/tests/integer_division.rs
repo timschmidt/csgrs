@@ -1,8 +1,10 @@
+//! Tight fixed-grid division by an exact signed integer, including divisors outside the grid.
+
 #![cfg(feature = "fixed")]
 use hyperinterval::{FixedInterval, IntervalError};
 
-// Independent exact cross-product witness for containment and tightness. It
-// performs no integer division and does not call the implementation's helper.
+/// Check that both returned grid bounds enclose the exact quotient and that moving
+/// either inward would exclude an endpoint. Products fit in i128 for signed 64-bit inputs.
 fn tight(bounds: (i128, i128), a: i128, b: i128, divisor: i64) {
     let (lower, upper, denominator) = if divisor < 0 {
         (-b, -a, -i128::from(divisor))
@@ -14,13 +16,16 @@ fn tight(bounds: (i128, i128), a: i128, b: i128, divisor: i64) {
     assert!(hi * denominator >= upper && (hi - 1) * denominator < upper);
 }
 
+/// Generate a qualification test for one endpoint width at each listed binary scale.
 macro_rules! qualify {
     ($name:ident, $endpoint:ty, $($frac:literal),+) => {
+        /// Check tight quotients, signed overflow and zero-divisor precedence at each selected scale.
         #[test]
         fn $name() {
             $(
                 check_scale::<$frac>();
             )+
+            /// Enumerate small intervals and extreme endpoints on the same grid, then reuse each successful extreme result.
             fn check_scale<const F: u32>() {
                 for a in -32..=32 {
                     for b in a..=32 {
@@ -65,11 +70,14 @@ qualify!(i32_all_selected_scales, i32, 0, 1, 4, 30, 31);
 qualify!(i64_all_selected_scales, i64, 0, 1, 4, 30, 32, 62, 63);
 
 #[test]
+/// Compare division by representable integer points with interval division and exercise larger exact divisors.
 fn point_denominator_equivalence_and_nonrepresentable_integer_divisors() {
     // Exact point lifting is admitted only when it fits. The new operation
     // agrees there; it also admits integers outside the point representation.
+    /// Check both public quotient paths on the signed endpoints at one binary scale.
     macro_rules! case {
         ($ty:ty, $frac:literal) => {{
+            /// Fixed grid on which the integer point and interval quotients are compared.
             type I = FixedInterval<$ty, $frac>;
             let points: [$ty; 7] = [
                 <$ty>::MIN,
@@ -98,6 +106,7 @@ fn point_denominator_equivalence_and_nonrepresentable_integer_divisors() {
     case!(i64, 0);
     case!(i64, 32);
     case!(i64, 63);
+    /// Fine grid whose maximum point is strictly less than one.
     type I = FixedInterval<i64, 63>;
     assert_eq!(I::from_ratio(3, 1), Err(IntervalError::Overflow));
     let x = I::new(i64::MIN, i64::MAX).unwrap();
@@ -108,10 +117,13 @@ fn point_denominator_equivalence_and_nonrepresentable_integer_divisors() {
 
 #[cfg(feature = "serde")]
 #[test]
+/// Round the full signed range outward, reload the quotient in a fresh process, widen and divide again.
 fn replayed_output_feeds_widening_and_further_division() {
     /// Exact child test filter bound to the payload receipt.
     const CASE: &str = "replayed_output_feeds_widening_and_further_division";
+    /// Signed 32-bit source grid retained through JSON replay.
     type I = FixedInterval<i32, 31>;
+    /// The original serialized quotient selects the child branch.
     const KEY: &str = "HYPERINTERVAL_INTEGER_DIV_REPLAY";
     if let Ok(text) = std::env::var(KEY) {
         let replay: I = serde_json::from_str(&text).unwrap();
@@ -149,6 +161,7 @@ fn replayed_output_feeds_widening_and_further_division() {
 }
 
 #[test]
+/// Exercise exact tightness on 20,000 reproducible full-width numerator and divisor triples.
 fn seeded_full_width_divisors_satisfy_exact_tightness() {
     let mut state = 20_261_113_u64;
     let mut next = || {

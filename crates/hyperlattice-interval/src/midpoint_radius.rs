@@ -141,6 +141,19 @@ impl<I: IntervalArithmetic, const R: usize, const C: usize> IntervalMatrix<I, R,
     /// Retains an exact matrix midpoint/radius decomposition by ownership transfer.
     /// No point is rounded, selected or materialized during construction.
     /// Empty/unit identity and shape are preserved without scalar copies or a context.
+    ///
+    /// ```
+    /// # #[cfg(feature = "fixed")] {
+    /// use hyperlattice_interval::{IntervalLatticeError, IntervalMatrix};
+    /// use hyperlattice_interval::hyperinterval::{FixedInterval, IntervalError};
+    /// type I = FixedInterval<i64, 63>;
+    /// let full = I::new(i64::MIN, i64::MAX).unwrap();
+    /// let form = IntervalMatrix::new([[full]]).unwrap().midpoint_radius();
+    /// assert_eq!(form.radius_enclosure(&mut ()), Err(IntervalLatticeError::Scalar(IntervalError::Overflow)));
+    /// assert_eq!(form.midpoint_enclosure(&mut ()).unwrap().rows().unwrap()[0][0].bounds(), Some((-1, 0)));
+    /// assert_eq!(form.into_intervals().rows().unwrap()[0], [full]);
+    /// # }
+    /// ```
     pub fn midpoint_radius(self) -> MidpointRadiusMatrix<I, R, C> {
         MidpointRadiusMatrix { source: self }
     }

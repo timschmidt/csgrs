@@ -10,15 +10,12 @@ use crate::{IntervalArithmetic, IntervalLatticeError, IntervalMatrix, array_resu
 impl<I: IntervalArithmetic, const N: usize> IntervalMatrix<I, N, N> {
     /// Encloses `{ Id - A : A in self }`, subtracting from the identity matrix.
     ///
-    /// Entries are evaluated in row-major order with one shared scalar context.
     /// Empty maps to empty. The nonempty 0×0 matrix maps to itself without
     /// constructing scalar one. Otherwise one must be representable: fixed
     /// i32/F31 and i64/F63 return typed overflow, even if some output entries
-    /// would fit. All scalar subtraction failures propagate without partial output.
-    /// Positive dimensions construct one before zero, then subtract each entry
-    /// from its identity entry. The unit product constructs neither scalar
-    /// constant because both array callbacks are skipped. These constants do
-    /// not charge the context; entry subtractions do, without refund on failure.
+    /// would fit. Visit entries in row-major order under one context, subtracting
+    /// diagonal entries from one and negating off-diagonal intervals on their own
+    /// grids. The first scalar failure propagates without partial output.
     ///
     /// This supplies the `Id - C*J(X)` remainder in Krawczyk arithmetic after
     /// a matrix product. It does not establish that `J(X)` encloses a Jacobian,
@@ -30,16 +27,18 @@ impl<I: IntervalArithmetic, const N: usize> IntervalMatrix<I, N, N> {
         let Some(rows) = self.rows() else {
             return Self::empty();
         };
-        // The unit product requires no entries and may use a family without +1.
+        // A nonempty 0-by-0 matrix has no scalar entries to copy.
         if N == 0 {
-            return Self::new(array_result(|_| array_result(|_| I::zero()))?);
+            return Ok(self.clone());
         }
         let one = I::one()?;
-        let zero = I::zero()?;
         Self::new(array_result(|r| {
             array_result(|c| {
-                let identity = if r == c { &one } else { &zero };
-                identity.sub(&rows[r][c], context)
+                if r == c {
+                    one.sub(&rows[r][c], context)
+                } else {
+                    rows[r][c].neg(context)
+                }
             })
         })?)
     }
@@ -53,23 +52,17 @@ impl<I: IntervalArithmetic, const N: usize> IntervalMatrix<I, N, N> {
     ///
     /// Empty maps to empty. The nonempty 0×0 margin is one. Nonempty queries
     /// first construct exact one (typed overflow for fixed i32/F31 or i64/F63),
-    /// then evaluate the existing norm and subtract it, sharing the context.
+    /// then for positive dimensions evaluate and subtract the norm under one context.
     /// Rational/dyadic success gives the exact range. Primitive arithmetic may
     /// widen or overflow, including in an intermediate norm. Constant
     /// construction has the same accounting exclusion as scalar zero.
-    /// The unit-product value one is conditional on representable constants
-    /// and successful scalar subtraction; unlike `identity_minus`, this query
-    /// can exhaust a dyadic work budget even in dimension zero.
+    /// The unit product returns the backend's one directly, with no scalar
+    /// work debit. Representability of one is still required.
     pub fn contraction_margin_one(
         &self,
         context: &mut I::Context,
     ) -> Result<I, IntervalLatticeError> {
-        if self.is_empty() {
-            return Ok(I::empty()?);
-        }
-        let one = I::one()?;
-        let norm = self.norm_one(context)?;
-        Ok(one.sub(&norm, context)?)
+        self.contraction_margin(context, Self::norm_one)
     }
 
     /// Encloses `{ 1 - ||A||_infinity : A in self }` using the maximum absolute
@@ -79,11 +72,25 @@ impl<I: IntervalArithmetic, const N: usize> IntervalMatrix<I, N, N> {
         &self,
         context: &mut I::Context,
     ) -> Result<I, IntervalLatticeError> {
+        self.contraction_margin(context, Self::norm_infinity)
+    }
+
+    /// Handle empty and unit domains before evaluating the selected induced
+    /// norm. For positive dimension the same budget covers the norm and the
+    /// subtraction from the representable scalar one.
+    fn contraction_margin(
+        &self,
+        context: &mut I::Context,
+        norm: impl FnOnce(&Self, &mut I::Context) -> Result<I, IntervalLatticeError>,
+    ) -> Result<I, IntervalLatticeError> {
         if self.is_empty() {
             return Ok(I::empty()?);
         }
         let one = I::one()?;
-        let norm = self.norm_infinity(context)?;
+        if N == 0 {
+            return Ok(one);
+        }
+        let norm = norm(self, context)?;
         Ok(one.sub(&norm, context)?)
     }
 }

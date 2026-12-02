@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Dyadic half projections and contraction budgets (2026-12-02)
+
+At exponent `i32::MIN`, dyadic midpoint and radius enclosures now reserve
+three work units per bit of the maximum endpoint magnitude plus its carry
+bit. A half-step projects to its two adjacent grid points, including for a
+negative midpoint. A 2,049-bit endpoint therefore fits a 2,050-bit stage
+limit and 6,150 work units per projection.
+
+The nonempty 0×0 contraction margins return representable scalar one with
+zero dyadic work. For positive dimensions, `identity_minus` negates each
+off-diagonal interval on its stored grid. Callers can now reflect a
+seven-bit dyadic entry with a seven-bit stage limit.
+
 ## Cartesian reduction and single-axis selection budgets (2026-12-02)
 
 Dyadic one-norms start with the first absolute coordinate or matrix entry

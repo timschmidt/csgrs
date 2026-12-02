@@ -309,19 +309,24 @@ impl DyadicInterval {
 
     /// Exact singleton midpoint where representable. At the minimum stored
     /// exponent, an unrepresentable half-step gets its tight outward neighbors
-    /// on that grid. Empty maps to empty; all work shares the caller's budget.
+    /// on that grid. This finest-grid projection reserves linear work in endpoint
+    /// bit length. Empty input returns empty without charging the budget.
     pub fn midpoint_enclosure(&self, budget: &mut DyadicBudget) -> Result<Self, IntervalError> {
         self.half_measure_enclosure(false, budget)
     }
 
     /// Exact singleton half-width where representable, otherwise tight outward
     /// neighbors on the minimum stored grid. It measures the source radius,
-    /// not a radius about a separately rounded midpoint.
+    /// not a radius about a separately rounded midpoint. The finest-grid work
+    /// reservation is the same as for [`Self::midpoint_enclosure`].
     pub fn radius_enclosure(&self, budget: &mut DyadicBudget) -> Result<Self, IntervalError> {
         self.half_measure_enclosure(true, budget)
     }
 
-    /// Bound half the endpoint sum or difference on the finest stored grid when the exact midpoint or radius lies between grid points.
+    /// At the finest exponent, a signed right shift floors the half numerator.
+    /// Its ceiling is one grid unit higher exactly when the numerator is odd,
+    /// including for negative values. Reserve linear work for the numerator
+    /// and both retained bounds before constructing any of them.
     fn half_measure_enclosure(
         &self,
         difference: bool,
@@ -333,9 +338,11 @@ impl DyadicInterval {
         if exponent != i32::MIN {
             return self.measure(difference, true, budget);
         }
-        budget.reserve(self.bits().saturating_add(1).max(2), 3, false)?;
+        budget.reserve(self.bits().saturating_add(1), 3, false)?;
         let value = if difference { b - a } else { a + b };
-        let (lo, hi) = scaled_quotient(&value, &BigInt::from(2), 0, budget)?;
+        let odd = value.is_odd();
+        let lo = value >> 1usize;
+        let hi = if odd { &lo + 1u8 } else { lo.clone() };
         Self::new(lo, hi, exponent)
     }
 
@@ -1161,14 +1168,21 @@ mod bridge {
 }
 
 #[cfg(feature = "serde")]
+/// Encode the normalized endpoint mantissas together with their shared exponent.
 impl serde::Serialize for DyadicInterval {
+    /// Emit `None` for empty or `Some((lower, upper, exponent))` for a nonempty interval.
+    /// The serializer borrows both mantissas and propagates format errors.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.bounds().serialize(serializer)
     }
 }
 
 #[cfg(feature = "serde")]
+/// Reconstruct the exact interval from its optional common-scale endpoint tuple.
 impl<'de> serde::Deserialize<'de> for DyadicInterval {
+    /// Decode both owned mantissas, check their order and normalize common powers of two.
+    /// Reversed bounds and malformed tuples produce deserializer errors. Input-size
+    /// limits during parsing belong to the caller, as with [`DyadicInterval::new`].
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         match Option::<(BigInt, BigInt, i32)>::deserialize(deserializer)? {
             None => Ok(Self::empty()),

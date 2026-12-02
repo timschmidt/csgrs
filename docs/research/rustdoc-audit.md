@@ -35714,11 +35714,42 @@ contracts. All 17 named items emitted for the Cartesian norm and width
 source modules had documentation. Expanded native libtest registered 24
 documented test functions across the two scalar and three companion harnesses.
 
+## Retained halves, contraction arithmetic and integer division (2 December 2026)
+
+Reviewed the midpoint/radius, contraction, Alumina FOC client and fixed-integer
+division sections of `INTERVAL_REFACTOR_PROGRESS.md` on base `d5b9a602c`.
+Regenerated the indexed archive digests from 417, 226, 123 and 191 files,
+respectively. Historical cost comparisons still refer to their recorded builds.
+
+| Owner and witness | Current result |
+| --- | --- |
+| `crates/hyperinterval/src/dyadic.rs` and `crates/hyperinterval/tests/midpoint_radius.rs` | A 2,049-bit endpoint at the minimum exponent exhausted 6,150 work units when general integer division produced the half bounds. Signed shifting and an oddness check now give tight bounds for both signs at that budget. The regression checks work and stage limits independently. Replayed dyadic mantissas still pass through checked normalization. |
+| `crates/hyperlattice-interval/src/contraction.rs` and `crates/hyperlattice-interval/tests/contraction.rs` | The old unit margin exhausted a zero-sized budget while subtracting zero. Both unit margins now return one directly. A seven-bit off-diagonal interval at the finest exponent can be reflected twice to recover the original matrix. Highest fixed scales retain their typed failure to represent one. |
+| `crates/hyperlattice-interval/src/midpoint_radius.rs` and `crates/hyperlattice-interval/tests/midpoint_radius_replay.rs` | The matrix example recovers the full signed source after radius overflow. A fresh unqualified WASI receiver formerly panicked when the scalar decoder rejected finite endpoints. Both WASI configurations now check the same binary64 endpoint bytes and confirm the original payload after validation. |
+| `crates/hyperinterval/tests/integer_division.rs` and the standalone FOC client | Reviewed fixed-grid containment and tightness by exact cross products, signed extrema, zero divisors, widening and further division after replay. The Clarke consumer divides a wide numerator by the exact integer three before narrowing. Seven native client tests passed against Alumina `9c874b2b8`. Two fresh WebAssembly instances each checked 825 transform outputs and 251 range outcomes. |
+
+The two scalar IEEE midpoint cases previously registered zero tests on a
+float-only WASI build. They now run there with and without the Preview 1
+opt-in. Each qualified width checked both directed halves on 10,081 endpoint
+pairs against the rational/MPFR oracle. The Cartesian WASI driver passed 82
+tests, including named cases for decomposition, contractions and replay.
+The public Hyperlattice reexport passed all seven surface tests.
+
+Native focused checks passed 24 scalar tests, 19 scalar doctests, 109
+companion tests and eight companion doctests. Rust 1.88 passed 19 selected
+tests. The midpoint/radius and norm cost probes completed 480 and 880 samples.
+Private HTML built with warnings denied and rendered the matrix example and
+finest-grid budget contract. Nightly private JSON showed documentation on
+all named authored items emitted from the dyadic, contraction and retained
+midpoint/radius library modules. Sixteen derived trait members had no separate
+documentation. Native libtest expansion registered 16 documented cases across
+the two scalar and two companion harnesses in the table.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the selected chord replay increment
-and the interval progress ledger at retained midpoint/radius decomposition.
+and the interval progress ledger at unit-bearing measurement construction.
 The remaining
 straight-skeleton implementation review is tracked separately in that
 register.

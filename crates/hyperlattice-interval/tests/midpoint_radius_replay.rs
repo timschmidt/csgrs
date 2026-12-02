@@ -7,6 +7,9 @@
 //! payload. Projection errors do not replace retained sources.
 
 #![cfg(all(feature = "fixed", feature = "serde"))]
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
 #[path = "support/replay.rs"]
 mod replay;
 use hyperlattice_interval::{
@@ -16,12 +19,69 @@ use hyperlattice_interval::{
 /// Signed 64-bit endpoint grid used by the mandatory fixed-vector payload.
 type I = FixedInterval<i64, 63>;
 
+/// Binary64 endpoint encodings of the least positive subnormal interval and the full finite range.
+#[cfg(feature = "float-enclosure")]
+const FLOAT_BOUNDS: [[(u64, u64); 2]; 1] = [[(0, 1), (f64::MIN.to_bits(), f64::MAX.to_bits())]];
+
+/// Validate the original wire endpoints before exercising the receiving backend.
+#[cfg(feature = "float-enclosure")]
+fn check_float_replay(payload: &str) {
+    use hyperlattice_interval::{
+        IntervalMatrix, MidpointRadiusMatrix, hyperinterval::F64Enclosure as F,
+    };
+    assert_eq!(
+        serde_json::from_str::<[[(u64, u64); 2]; 1]>(payload).unwrap(),
+        FLOAT_BOUNDS
+    );
+    let form = serde_json::from_str::<MidpointRadiusMatrix<F, 1, 2>>(payload);
+    if !ieee::qualified() {
+        assert!(
+            form.unwrap_err()
+                .to_string()
+                .contains(&IntervalError::UnqualifiedEnvironment.to_string())
+        );
+        return;
+    }
+    let form = form.unwrap();
+    assert_eq!(serde_json::to_string(&form).unwrap(), payload);
+    let tiny = F::new(0., f64::from_bits(1)).unwrap();
+    assert_eq!(
+        form.radius_enclosure(&mut ()).unwrap().rows().unwrap()[0],
+        [tiny, F::point(f64::MAX).unwrap()]
+    );
+    let source = form.into_intervals();
+    assert_eq!(
+        source.rows().unwrap()[0],
+        [tiny, F::new(-f64::MAX, f64::MAX).unwrap()]
+    );
+    let restored: IntervalMatrix<F, 1, 2> =
+        serde_json::from_str(&serde_json::to_string(&source).unwrap()).unwrap();
+    assert_eq!(restored.intersection(&source, &mut ()).unwrap(), source);
+    assert_eq!(
+        restored
+            .midpoint_radius()
+            .midpoint_enclosure(&mut ())
+            .unwrap()
+            .rows()
+            .unwrap()[0],
+        [tiny, F::point(0.).unwrap()]
+    );
+}
+
+/// Replay the portable finite endpoint payload on receivers with and without the IEEE opt-in.
+#[cfg(feature = "float-enclosure")]
+#[test]
+fn binary64_replay_checks_the_receiving_environment() {
+    check_float_replay(&serde_json::to_string(&FLOAT_BOUNDS).unwrap());
+}
+
 #[test]
 /// Spawn the same exact-filtered test, or validate payloads in its child branch.
 /// Fixed replay checks identical encoding, an off-grid midpoint, typed radius overflow
 /// and subsequent exact width selection. Optional f64 matrix replay checks identical
 /// encoding, a maximal finite radius, reconstructed-source intersection and a
-/// nonsingleton midpoint enclosure. Optional minimum-exponent dyadic replay checks
+/// nonsingleton midpoint enclosure on a qualified receiver. An unqualified receiver
+/// must reject the same finite endpoint bytes. Optional minimum-exponent dyadic replay checks
 /// identical encoding, outward midpoint neighbors and an exact source width.
 /// No materialized half coordinates or live projection caches cross the process boundary.
 fn retained_halves_replay_in_a_fresh_process() {
@@ -52,34 +112,8 @@ fn retained_halves_replay_in_a_fresh_process() {
         );
         #[cfg(feature = "float-enclosure")]
         {
-            use hyperlattice_interval::{
-                IntervalMatrix, MidpointRadiusMatrix, hyperinterval::F64Enclosure as F,
-            };
             let payload = std::env::var("HYPERLATTICE_MIDPOINT_RADIUS_FLOAT").unwrap();
-            let form: MidpointRadiusMatrix<F, 1, 2> = serde_json::from_str(&payload).unwrap();
-            assert_eq!(serde_json::to_string(&form).unwrap(), payload);
-            let tiny = F::new(0., f64::from_bits(1)).unwrap();
-            assert_eq!(
-                form.radius_enclosure(&mut ()).unwrap().rows().unwrap()[0],
-                [tiny, F::point(f64::MAX).unwrap()]
-            );
-            let source = form.into_intervals();
-            assert_eq!(
-                source.rows().unwrap()[0],
-                [tiny, F::new(-f64::MAX, f64::MAX).unwrap()]
-            );
-            let restored: IntervalMatrix<F, 1, 2> =
-                serde_json::from_str(&serde_json::to_string(&source).unwrap()).unwrap();
-            assert_eq!(restored.intersection(&source, &mut ()).unwrap(), source);
-            assert_eq!(
-                restored
-                    .midpoint_radius()
-                    .midpoint_enclosure(&mut ())
-                    .unwrap()
-                    .rows()
-                    .unwrap()[0],
-                [tiny, F::point(0.).unwrap()]
-            );
+            check_float_replay(&payload);
             replay::confirm(CASE, "HYPERLATTICE_MIDPOINT_RADIUS_FLOAT", &payload);
         }
         #[cfg(feature = "dyadic")]
@@ -119,13 +153,17 @@ fn retained_halves_replay_in_a_fresh_process() {
             #[cfg(feature = "float-enclosure")]
             ("HYPERLATTICE_MIDPOINT_RADIUS_FLOAT", {
                 use hyperlattice_interval::{IntervalMatrix, hyperinterval::F64Enclosure as F};
-                let form = IntervalMatrix::new([[
-                    F::new(0., f64::from_bits(1)).unwrap(),
-                    F::new(-f64::MAX, f64::MAX).unwrap(),
-                ]])
-                .unwrap()
-                .midpoint_radius();
-                serde_json::to_string(&form).unwrap()
+                if ieee::qualified() {
+                    let form = IntervalMatrix::new([[
+                        F::new(0., f64::from_bits(1)).unwrap(),
+                        F::new(-f64::MAX, f64::MAX).unwrap(),
+                    ]])
+                    .unwrap()
+                    .midpoint_radius();
+                    serde_json::to_string(&form).unwrap()
+                } else {
+                    serde_json::to_string(&FLOAT_BOUNDS).unwrap()
+                }
             }),
             #[cfg(feature = "dyadic")]
             ("HYPERLATTICE_MIDPOINT_RADIUS_DYADIC", {

@@ -163,14 +163,20 @@ def main():
         affine_cases = {"exhaustive_strict_float_affine_chains", "float_runtime_words",
                         "exact_subnormal_definitions_survive_projection_underflow"}
         reduction_cases = {"float_norms_measures_and_margins", "ieee_subnormals_and_nonrepresentable_sums_remain_enclosed",
-                           "float_widths_and_ties"}
-        required = {"arithmetic": affine_cases | reduction_cases,
+                           "float_widths_and_ties", "float_decomposition_and_reconstruction",
+                           "subnormal_tails_and_boundary_margins_are_not_rounded_to_proofs"}
+        midpoint_replay = "binary64_replay_checks_the_receiving_environment"
+        required = {"qualified_midpoint_replay": {midpoint_replay}, "unqualified_midpoint_replay": {midpoint_replay},
+                    "arithmetic": affine_cases | reduction_cases,
                     "unqualified_affine": affine_cases, "unqualified_reductions": reduction_cases}
         for name, features, selection in [
             ("arithmetic", "fixed,dyadic,float-enclosure-wasip1", ["--lib", "--tests"]),
             ("unqualified_affine", "float-enclosure", ["--test", "affine", "--test", "affine_chain"]),
-            ("unqualified_reductions", "float-enclosure", ["--test", "norms", "--test", "widths"]),
+            ("unqualified_reductions", "float-enclosure",
+             ["--test", "norms", "--test", "widths", "--test", "midpoint_radius", "--test", "contraction"]),
             ("replay", "fixed,serde", ["--test", "replay"]),
+            ("qualified_midpoint_replay", "fixed,serde,float-enclosure-wasip1", ["--test", "midpoint_radius_replay", midpoint_replay]),
+            ("unqualified_midpoint_replay", "fixed,serde,float-enclosure", ["--test", "midpoint_radius_replay", midpoint_replay]),
             ("shape_replay", "fixed,serde", ["--test", "shape_replay"]),
         ]:
             log = f"wasi-lattice-{name}"
