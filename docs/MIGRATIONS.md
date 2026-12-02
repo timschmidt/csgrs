@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Exact SVG replay of circular Béziers and finite source charts (2026-11-30)
+
+A standalone rational Bézier path with retained circle evidence now uses the
+version 4 graph. A rational quadratic with affine controls uses existing
+tag 31. A homogeneous Bézier uses tag 43, including after degree elevation
+or as the source of a point or parallel. The record carries native controls,
+the center and squared radius. Replay requires a positive squared radius and
+proves incidence over the whole parameterization before attaching the circle.
+Tangent contacts require separate construction evidence.
+
+Tag 32 still requires an ascending nonempty subrange of the unit interval.
+Replay now preserves its original source parameters even when both endpoints
+are rational. Tag 44 carries the same source, bounds and traversal for a
+general finite chart. Replay checks order and rational denominator validity
+over the entire selected interval. Older readers reject the new tags.
+Previously written version 3 paths remain readable with the geometry and
+evidence their bytes carry.
+
 ## Hyperlimit performance atlas receipts and fixtures (2026-11-30)
 
 Regenerate timing and resource baselines for the predicate atlas. Direct,

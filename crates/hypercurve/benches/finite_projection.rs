@@ -1,3 +1,5 @@
+//! Counts projected points and boundary spans under strict predicates and reports elapsed time.
+/// Supplies the predicate scope shared with the integration fixtures.
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
@@ -8,10 +10,12 @@ use hypercurve::{
     PredicatePolicy, RationalBezier2, Real,
 };
 
+/// Builds the integer coordinates used by both workloads.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// A weighted quartic stroke whose alternating controls require subdivision for display.
 fn rational_path() -> CurvePath2 {
     CurvePath2::try_new(vec![Curve2::from(
         RationalBezier2::try_new(
@@ -35,6 +39,7 @@ fn rational_path() -> CurvePath2 {
     .unwrap()
 }
 
+/// An even-odd region bounded by three lines and an outward-bowing cubic.
 fn cubic_region() -> CurveRegion2 {
     let path = CurvePath2::try_new(vec![
         Curve2::from(LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap()),
@@ -51,7 +56,13 @@ fn cubic_region() -> CurveRegion2 {
     CurveRegion2::try_from_boundary_paths(&[path], hypercurve::FillRule::EvenOdd).unwrap()
 }
 
+/// Reports elapsed time per iteration and a wrapping count of returned elements.
+/// Zero iterations skip the workload and produce no timing sample.
 fn measure(name: &str, iterations: u32, mut workload: impl FnMut() -> usize) {
+    if iterations == 0 {
+        println!("{name}: skipped (0 iterations)");
+        return;
+    }
     let started = Instant::now();
     let mut checksum = 0_usize;
     for _ in 0..iterations {
@@ -64,6 +75,7 @@ fn measure(name: &str, iterations: u32, mut workload: impl FnMut() -> usize) {
     );
 }
 
+/// Runs the four projections with saturating iteration multipliers and a 0.001 display tolerance.
 fn main() {
     let iterations: u32 = std::env::var("HYPERCURVE_PROJECTION_BENCH_ITERATIONS")
         .ok()

@@ -35349,10 +35349,60 @@ power method, endpoint fields and private point kernel. Focused Clippy,
 warning-denied private HTML, workspace and fuzz formatting passed under
 the session waiver. The file register still has three partial reviews.
 
+## Native SVG circle evidence and finite Bézier chart replay (2 December 2026)
+
+On `fd5160d8f`, single-path replay discarded the supporting circle on both
+a rational quadratic and its degree-elevated homogeneous form. The native
+control points survived. The graph writer now carries the center and squared
+radius on standalone paths, point sources and parallel sources. Import
+checks the circle equation on the whole parameterization before retaining
+that support. The homogeneous cases include an interior control at infinity
+and a wrong circle through both endpoints. P15, P18–P20 and P28–P30 apply.
+
+The original tag 32 decoder also rebased a rationally bounded polynomial
+restriction. It now reconstructs the finite source chart through the strict
+constructor. Tag 44 extends replay to finite exterior ranges. The public
+SVG regression caught a second failure in the drawing path, which required
+unit-interval subdivision before the exact metadata could be published.
+The sampler now uses affine restriction on extensions. Tests check both
+traversals, an interior evaluation, and a second restriction ending at
+`sqrt(2)` with independent endpoint `(2 sqrt(2), 8)`. Rational replay
+rejects a range crossing a pole and accepts a range strictly beyond it.
+
+| Whole file | Reviewed behavior |
+| --- | --- |
+| `crates/hypercurve/src/svg/exact/graph.rs` | Versioned tables, immutable owners, dependency order, reference kinds, byte and depth checks, strict reconstruction and compound path roots. |
+| `crates/hypercurve/src/svg/exact/graph/selected_rational.rs` | Parameter and point dependencies, pole exclusion over the selected range, endpoint agreement and traversal. |
+| `crates/hypercurve/src/svg/exact/graph/circle_certificate_tests.rs` | Specialized and homogeneous records, major arcs, nested sources, strict interior incidence and rejected circles. |
+| `crates/hypercurve/src/svg/exact/graph/retained_bezier_tests.rs` | Finite scalar and selected charts, malformed references, source poles, selected endpoint replay and region XOR. |
+| `crates/hypercurve/src/rational_bezier_general/circle_incidence.rs` | Whole-chart circle substitution, finite-range admission and fallback when a quadratic inverse is unavailable. |
+| `crates/hypercurve/tests/svg_selected_replay.rs` | Shared roots, native families, transforms, invalid records, byte and segment limits, separate-process replay and further operations. |
+| `crates/hypercurve/benches/finite_projection.rs` | Exact fixtures, projected point or span counts, iteration scaling and timing. |
+| `crates/hypercurve/scripts/test-finite-projection-bench.sh` | Exercises four zero-iteration reports through Cargo. The previous benchmark divided a duration by zero. |
+
+The selected-replay child now confirms that it finished the second archive
+and overlap checks. The overlap check includes direction and ownership of
+both endpoints. The small fixture travels in the child's environment.
+The October 27 evidence record matched its published SHA-256 across
+289 files and 8,114,777 bytes. Its test totals are historical.
+
+The repaired code passed 44 Hypercurve unit tests, 74 Hypercurve SVG
+integration tests and 12 downstream csgrs SVG tests. Focused all-feature
+Clippy and warning-denied private HTML passed. The zero-iteration benchmark
+regression and all four positive-iteration workloads passed. The all-feature
+private library inventory found attached Rustdoc on 79 items in the graph
+module, four in the selected rational codec and three in the circle
+incidence module. With the test configuration the two graph fixture files
+had prose on all 7 and 9 emitted items. The integration and benchmark
+inventories had prose on all 17 and 6 emitted items respectively. The
+expanded integration harness registered all ten selected-source tests.
+The curve, intersection, projection, format-dispatch
+and point-source parent files received targeted review of the affected paths.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected native source replay increment
+Hypercurve future-work ledger at the procedural parallel replay increment
 and the interval progress ledger at tangent and cotangent admission. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.

@@ -1386,7 +1386,7 @@ source spans through its fragment sampler; display commands never replace the
 authoritative metadata. The existing maximum SVG segment count is checked
 before publication, and exact replay errors retain their kernel category.
 
-Nine curve witnesses include a separate-process reload followed by exact point
+The nine curve witnesses at this revision include a separate-process reload followed by exact point
 incidence, further restriction, another archive and reversed overlap; shared
 degree-seven roots and projective charts; algebraic coefficients; similarity
 and replay; rational trims of all eight authored families; invalid selectors,
@@ -1396,7 +1396,7 @@ exercise public replay and typed invalid geometry paired with an empty path.
 The all-family witness uses rational trims; selected algebraic trim success
 is limited to the named cases.
 
-Final checks pass: 2,790 Hypercurve tests (87 suites, 34 existing ignored),
+The October 27 qualification passed 2,790 Hypercurve tests (87 suites, 34 existing ignored),
 60 root tests across seven affected suites, and 3,010 tests across six
 dependent packages, none ignored. Strict Hypercurve/CSGRS all-target/all-feature
 MSRV Clippy, the no-default-feature Hypercurve build, both API documentation
@@ -1408,9 +1408,13 @@ remain unchanged after this receipt. The initial compilation errors, projection
 failures and lint failure are retained; no existing test or hard fixture was
 weakened.
 
-This is a per-path authored-source restriction format. Other generated supports,
-selected or joint fibers, filled-region native replay, cross-path sharing and
-shared scalar-expression DAG serialization remain open. Byte and segment limits
+This increment introduced per-path authored-source restrictions. Subsequent
+entries cover procedural parallels, additional selected sources and compound
+filled boundaries sharing version 5 definitions. The November 30 replay
+audit also covers supporting circles on standalone Bézier paths and finite
+source charts extending beyond the unit interval. The October qualification
+did not exercise those cases or shared scalar-expression DAG serialization.
+Byte and segment limits
 do not bound total arithmetic, coefficient growth, memory or cancellation. No
 performance improvement or universal closure is claimed. Full repository
 pre-push qualification and published-package delivery remain pending for this

@@ -45,13 +45,13 @@ enum PointTask {
 }
 
 impl GraphWriter {
+    /// Reuses a homogeneous source by control storage, preserving any circle claim for checked replay.
     pub(super) fn point_source(&mut self, source: &RationalBezier2) -> SvgResult<u32> {
         let key = source.homogeneous_controls().as_ptr();
         if let Some((_, index)) = self.point_sources.get(&key) {
             return Ok(*index);
         }
-        let index = self.begin(NATIVE_CURVE)?;
-        self.writer.write_curve(&Curve2::from(source.clone()))?;
+        let index = self.native_curve(&Curve2::from(source.clone()))?;
         self.point_sources.insert(key, (source.clone(), index));
         Ok(index)
     }

@@ -30,6 +30,10 @@ pub(super) fn encode_path(
 ) -> SvgResult<String> {
     if path.curves().iter().any(|curve| {
         curve.parallel_fidelity().is_some()
+            || curve
+                .geometry()
+                .and_then(CurveGeometry2::retained_bezier_circle)
+                .is_some()
             || curve.polynomial_branch().is_some()
             || curve.source_restriction().is_some()
             || curve.analytic_parallel().is_some()

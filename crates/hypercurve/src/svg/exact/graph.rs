@@ -2,7 +2,7 @@
 //!
 //! References share replayed objects; neither an address nor a stored success
 //! flag establishes mathematical identity. Every definition is checked before
-//! any path is published. Single native paths continue to use version 3.
+//! any path is published. Single paths with bare authored controls can use version 3.
 //! Version 5 shares the same definitions across multiple boundary paths.
 
 use super::{ExactReader, ExactWriter, encode_bytes, extension_overflow, malformed};
@@ -14,32 +14,58 @@ use crate::{
 };
 use std::collections::HashMap;
 
+/// Replays native circle proofs and checks refuted support claims.
 #[cfg(test)]
 mod circle_certificate_tests;
+/// Encodes circle frames, their selected contacts and finite circular ranges.
 mod circles;
+/// Reconstructs the source path, verification and edits behind a fidelity claim.
 mod fidelity;
+/// Checks replay of parallel normal frames, contacts, cusps and depth limits.
 #[cfg(test)]
 mod parallel_circle_tests;
+/// Writes and checks shared point dependencies, chords and selected parameter expressions.
 mod points;
+/// Rebuilds a selected real branch over its polynomial topology.
 mod polynomial;
+/// Exercises selected chart endpoints, traversal, pole exclusion and region reconstruction.
 #[cfg(test)]
 mod retained_bezier_tests;
+/// Rechecks the saved endpoint images of a finite homogeneous source range.
 mod selected_rational;
 
+/// Text discriminator for a single path with shared graph definitions.
 pub(super) const PREFIX: &str = "4:";
+/// Binary header for one path, independent of its text discriminator.
 const MAGIC: &[u8; 4] = b"HCP4";
+/// Text discriminator for multiple paths sharing one definition table.
 pub(super) const PATHS_PREFIX: &str = "5:";
+/// Binary header for the compound boundary format.
 const PATHS_MAGIC: &[u8; 4] = b"HCP5";
+/// One curve in the authored control or primitive encoding.
 const NATIVE_CURVE: u8 = 0;
+/// An exact scalar parameter serialized by value.
 const SCALAR_PARAMETER: u8 = 1;
+/// Power coefficients and an interval selecting one polynomial root.
 const SELECTED_ROOT: u8 = 2;
+/// A linear-fractional image referring back to its selected base parameter.
 const PARAMETER_IMAGE: u8 = 3;
+/// A native support and its oriented range in the original chart.
 const SOURCE_RESTRICTION: u8 = 4;
+/// A signed normal distance on an earlier native Bézier source.
 const PARALLEL_SUPPORT: u8 = 5;
+/// A finite oriented parameter range on an earlier parallel support.
 const PARALLEL_RANGE: u8 = 6;
+/// An affine-control rational quadratic with a circle to revalidate.
 const CIRCULAR_CONIC: u8 = 31;
+/// An oriented subarc with both parameter bounds in the source unit interval.
 const RETAINED_BEZIER: u8 = 32;
+/// A native homogeneous Bézier chart followed by its claimed center and positive squared radius.
+const HOMOGENEOUS_CIRCLE: u8 = 43;
+/// A finite range in the original Bézier chart, which can extend beyond the unit interval.
+const FINITE_BEZIER_RANGE: u8 = 44;
 
+/// Writes one graph followed by the path’s ordered curve references within the byte limit.
 pub(super) fn encode_path(
     path: &CurvePath2,
     max_bytes: usize,
@@ -64,29 +90,47 @@ pub(super) fn encode_path(
     Ok(encode_bytes(PREFIX, &graph.writer.bytes))
 }
 
+/// Emits definitions before their dependents and memoizes immutable owners for this document.
 struct GraphWriter {
+    /// Binary payload and scalar codec subject to the extension byte limit.
     writer: ExactWriter,
+    /// Next definition index, also the final table length.
     count: u32,
     // These pointers memoize live immutable storage, never leave the encoder,
     // and do not merge independently authored definitions by geometric fit.
+    /// Indices for native geometry held by the input path or construction.
     sources: HashMap<*const CurveGeometry2, u32>,
+    /// Selected roots and their indices, keyed by live polynomial storage.
     parameters: HashMap<*const BezierParameterPolynomial, (BezierAlgebraicParameter2, u32)>,
+    /// Source record shared by distances derived from the same immutable support.
     parallel_sources: HashMap<*const BezierParallelSource2, (BezierParallel2, u32)>,
+    /// Retained parallel owners and indices keyed by their distance storage.
     parallels: HashMap<*const Real, (BezierParallel2, u32)>,
+    /// Homogeneous source owners used by rational points and selected ranges.
     point_sources: HashMap<*const crate::HomogeneousControl2, (crate::RationalBezier2, u32)>,
+    /// Point definitions keyed by representation and shared storage.
     points: HashMap<(u8, *const ()), (crate::CurvePoint2, u32)>,
+    /// Chord supports keyed by the address of a retained endpoint.
     chords: HashMap<*const crate::CurvePoint2, (crate::BezierAlgebraicChord2, u32)>,
+    /// Finite fragment owners whose definitions may be referenced again.
     retained_curves: HashMap<*const crate::BezierSplitFragment2, (Curve2, u32)>,
+    /// Shared chord displacement records indexed by construction storage.
     displacements: HashMap<*const (), (crate::CurvePoint2, u32)>,
+    /// Dependency depth at each emitted index, including zero for leaves.
     point_depths: Vec<usize>,
+    /// Configured ceiling for point dependencies and nested fidelity definitions.
     max_point_depth: usize,
+    /// Selected polynomial queries shared by representation and allocation.
     query_parameters:
         HashMap<(bool, *const ()), (crate::selected_query_scalar::SelectedQueryScalar2, u32)>,
+    /// Polynomial topology owners shared across selected branches.
     polynomial_sources: HashMap<
         *const hypersolve::bivariate_topology::BivariateCurveTopology,
         (crate::PolynomialCurveBranch2, u32),
     >,
+    /// Selected cusp-semicircle supports shared among their contacts and ranges.
     circles: HashMap<*const (), (crate::bezier_offset::BezierAlgebraicCuspSemicircle2, u32)>,
+    /// Parameter definitions scoped to a particular circle record.
     circle_parameters: HashMap<
         (u32, *const ()),
         (
@@ -94,13 +138,18 @@ struct GraphWriter {
             u32,
         ),
     >,
+    /// Indices of the source path and offset options used by fidelity roots.
     fidelity_constructions: HashMap<*const (), u32>,
+    /// Indices of verified candidate roots reused by descendant edits.
     fidelity_roots: HashMap<*const crate::curve::ParallelFidelityReceipt2, u32>,
+    /// Indices of shared edit nodes in retained fidelity histories.
     fidelity_steps: HashMap<*const crate::curve::ParallelFidelityStep2, u32>,
+    /// Currently active nested fidelity writes, restored when a scope returns.
     active_fidelity_depth: usize,
 }
 
 impl GraphWriter {
+    /// Starts an empty graph under the caller’s byte and depth limits.
     fn new(max_bytes: usize, max_point_depth: usize) -> Self {
         Self {
             writer: ExactWriter::new(max_bytes),
@@ -127,6 +176,7 @@ impl GraphWriter {
         }
     }
 
+    /// Writes the tag, reserves its index and initializes leaf depth.
     fn begin(&mut self, tag: u8) -> SvgResult<u32> {
         let index = self.count;
         self.count = self.count.checked_add(1).ok_or_else(extension_overflow)?;
@@ -135,6 +185,7 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Reuses a previously emitted fragment or emits its complete definition.
     fn curve(&mut self, curve: &Curve2) -> SvgResult<u32> {
         let key = curve.retained_fragment().map(std::ptr::from_ref);
         if let Some((_, index)) = key.and_then(|key| self.retained_curves.get(&key)) {
@@ -147,6 +198,7 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Dispatches the retained construction and emits dependencies before their references.
     fn curve_definition(&mut self, curve: &Curve2) -> SvgResult<u32> {
         if let Some(branch) = curve.polynomial_branch() {
             return self.polynomial_branch(branch);
@@ -168,12 +220,20 @@ impl GraphWriter {
             ..
         }) = curve.retained_fragment()
         {
-            // The source chart and both exact boundaries define the piece;
-            // replay rebuilds its endpoint images with the same splitter.
+            let tag = match in_unit_chart(start, end) {
+                Ok(true) => RETAINED_BEZIER,
+                Ok(false) => FINITE_BEZIER_RANGE,
+                Err(SvgError::Exact(ExactCurveError::Blocked(blocker)))
+                    if !blocker.reason().is_resource_failure() =>
+                {
+                    FINITE_BEZIER_RANGE
+                }
+                Err(error) => return Err(error),
+            };
             let source = self.native_curve(&Curve2::from(source_curve.clone()))?;
             let start = self.parameter(start)?;
             let end = self.parameter(end)?;
-            let index = self.begin(RETAINED_BEZIER)?;
+            let index = self.begin(tag)?;
             self.point_depths[index as usize] =
                 self.point_depths[start as usize].max(self.point_depths[end as usize]);
             self.writer.write_u32(source)?;
@@ -246,14 +306,11 @@ impl GraphWriter {
         // A retained circle is construction evidence, not a cache: later
         // offsets use its exact center and radius instead of reconstructing
         // them from the controls. Replay checks it against the native curve.
-        let circle = match geometry {
-            CurveGeometry2::RationalQuadraticBezier(conic) => conic.retained_circular_conic(),
-            _ => None,
-        };
-        let index = self.begin(if circle.is_some() {
-            CIRCULAR_CONIC
-        } else {
-            NATIVE_CURVE
+        let circle = geometry.retained_bezier_circle();
+        let index = self.begin(match (circle, geometry) {
+            (Some(_), CurveGeometry2::RationalBezier(_)) => HOMOGENEOUS_CIRCLE,
+            (Some(_), _) => CIRCULAR_CONIC,
+            (None, _) => NATIVE_CURVE,
         })?;
         self.writer.write_curve(curve)?;
         if let Some(circle) = circle {
@@ -263,6 +320,7 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Emits the reusable source and signed distance before any finite range on that support.
     fn parallel(&mut self, parallel: &BezierParallel2) -> SvgResult<u32> {
         // Distance belongs to the immutable parallel allocation and identifies
         // that complete support, including its source. Its address stays local.
@@ -280,9 +338,7 @@ impl GraphWriter {
                 BezierParallelSource2::Cubic(curve) => Curve2::from(curve.clone()),
                 BezierParallelSource2::Rational(curve) => Curve2::from(curve.clone()),
             };
-            let index = self.begin(NATIVE_CURVE)?;
-            // Never memoize the temporary native wrapper's address.
-            self.writer.write_curve(&native)?;
+            let index = self.native_curve(&native)?;
             self.parallel_sources
                 .insert(source_key, (parallel.clone(), index));
             index
@@ -294,6 +350,7 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Writes a scalar, isolated root or projective image while retaining shared selections.
     fn parameter(&mut self, parameter: &BezierParameter2) -> SvgResult<u32> {
         let BezierParameter2::Algebraic(root) = parameter else {
             let BezierParameter2::Exact(value) = parameter else {
@@ -327,23 +384,80 @@ impl GraphWriter {
     }
 }
 
+/// Checks whether the ascending range fits the legacy tag's closed unit chart.
+fn in_unit_chart(start: &BezierParameter2, end: &BezierParameter2) -> SvgResult<bool> {
+    use std::cmp::Ordering;
+    let strict = &CurveContext::STRICT;
+    Ok(certified(
+        start.cmp_by_refinement_with_policy(&BezierParameter2::Exact(Real::zero()), strict),
+    )? != Ordering::Less
+        && certified(
+            end.cmp_by_refinement_with_policy(&BezierParameter2::Exact(Real::one()), strict),
+        )? != Ordering::Greater)
+}
+
+/// A graph node reconstructed from checked data. References below must resolve to the required kind.
 enum Definition {
-    FidelityConstruction(crate::curve::ParallelFidelityConstruction2),
-    PolynomialSource(crate::PolynomialCurveSet2),
-    Curve(Curve2),
-    Parameter(BezierParameter2),
-    QueryParameter(crate::CurveParameter2),
-    Parallel(BezierParallel2),
-    Point(crate::CurvePoint2),
-    Chord(crate::BezierAlgebraicChord2),
-    Displacement(crate::BezierAlgebraicChordParallelPoint2),
-    Circle(crate::bezier_offset::BezierAlgebraicCuspSemicircle2),
+    /// Shared inputs for candidate verification.
+    FidelityConstruction(
+        /// Retained path, distance and verification settings.
+        crate::curve::ParallelFidelityConstruction2,
+    ),
+    /// Source of one or more selected polynomial branches.
+    PolynomialSource(
+        /// Topology reconstructed from the defining polynomial.
+        crate::PolynomialCurveSet2,
+    ),
+    /// A finite curve available to path roots or dependent constructions.
+    Curve(
+        /// Reconstructed geometry and its retained evidence.
+        Curve2,
+    ),
+    /// An ordinary Bézier chart boundary.
+    Parameter(
+        /// Exact value or isolated root, possibly in a projective chart.
+        BezierParameter2,
+    ),
+    /// An endpoint evaluated in a selected point’s field.
+    QueryParameter(
+        /// Retained scalar query and its dependencies.
+        crate::CurveParameter2,
+    ),
+    /// A parallel support awaiting a finite restriction.
+    Parallel(
+        /// Signed distance and native source.
+        BezierParallel2,
+    ),
+    /// A selected point consumed by chords, contacts or range endpoints.
+    Point(
+        /// Reconstructed point and defining relation.
+        crate::CurvePoint2,
+    ),
+    /// Supporting line defined by two selected points.
+    Chord(
+        /// Shared oriented chord construction.
+        crate::BezierAlgebraicChord2,
+    ),
+    /// A chord-normal displacement shared across point constructions.
+    Displacement(
+        /// Retained chord frame and signed displacement.
+        crate::BezierAlgebraicChordParallelPoint2,
+    ),
+    /// A selected semicircle available to ranges and contact points.
+    Circle(
+        /// Reconstructed circle frame.
+        crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
+    ),
+    /// A parameter belonging to one specific circle frame.
     CircleParameter {
+        /// Owning support index, checked when the parameter is consumed.
         circle: u32,
+        /// Scalar parameter or selected contact in the owning frame.
         parameter: crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,
     },
 }
 
+/// Resolves an earlier curve node or reports a malformed source reference.
 fn curve_reference(definitions: &[Definition], index: usize) -> SvgResult<&Curve2> {
     match definitions.get(index) {
         Some(Definition::Curve(curve)) => Ok(curve),
@@ -353,6 +467,7 @@ fn curve_reference(definitions: &[Definition], index: usize) -> SvgResult<&Curve
     }
 }
 
+/// Resolves an earlier scalar or algebraically selected Bézier parameter.
 fn parameter_reference(definitions: &[Definition], index: usize) -> SvgResult<&BezierParameter2> {
     match definitions.get(index) {
         Some(Definition::Parameter(parameter)) => Ok(parameter),
@@ -362,6 +477,7 @@ fn parameter_reference(definitions: &[Definition], index: usize) -> SvgResult<&B
     }
 }
 
+/// Resolves either an ordinary Bézier parameter or a retained polynomial query.
 fn scalar_parameter_reference(
     definitions: &[Definition],
     index: usize,
@@ -375,6 +491,7 @@ fn scalar_parameter_reference(
     }
 }
 
+/// Preserves construction errors and requires a decided classification before publishing the value.
 fn certified<T>(value: CurveResult<Classification<T>>) -> SvgResult<T> {
     let value = value.map_err(|cause| {
         SvgError::Exact(ExactCurveError::invalid_unattributed(
@@ -385,6 +502,7 @@ fn certified<T>(value: CurveResult<Classification<T>>) -> SvgResult<T> {
     ExactCurveError::decided(CurveOperation2::Construction, value).map_err(SvgError::Exact)
 }
 
+/// Validates the table, ordered roots and complete consumption before strict path assembly.
 pub(super) fn decode_path(
     bytes: &[u8],
     max_bytes: usize,
@@ -427,6 +545,26 @@ fn read_definitions(
         let mut point_depth = 0;
         let definition = match reader.read_u8()? {
             NATIVE_CURVE => Definition::Curve(reader.read_curve()?),
+            HOMOGENEOUS_CIRCLE => {
+                let curve = reader.read_curve()?;
+                let Some(CurveGeometry2::RationalBezier(source)) = curve.geometry() else {
+                    return Err(malformed(
+                        "exact homogeneous circle requires a rational Bezier chart",
+                    ));
+                };
+                let center = reader.read_point()?;
+                let radius_squared = reader.read_real()?;
+                let circle = certified(source.checked_circle_support(center, radius_squared))?
+                    .ok_or_else(|| {
+                        malformed("exact circle certificate does not hold for its curve")
+                    })?;
+                Definition::Curve(
+                    source
+                        .clone()
+                        .with_implicit_quadratic_conic(circle.implicit_coefficients(), Some(circle))
+                        .into(),
+                )
+            }
             CIRCULAR_CONIC => {
                 let curve = reader.read_curve()?;
                 let Some(CurveGeometry2::RationalQuadraticBezier(conic)) = curve.geometry() else {
@@ -499,7 +637,9 @@ fn read_definitions(
                 ))?;
                 let curve = source.restrict_source(range).map_err(SvgError::Exact)?;
                 Definition::Curve(if reversed {
-                    curve.reversed().map_err(SvgError::Exact)?
+                    curve
+                        .reversed_raw(&CurveContext::STRICT)
+                        .map_err(SvgError::Exact)?
                 } else {
                     curve
                 })
@@ -556,66 +696,53 @@ fn read_definitions(
                     &CurveContext::STRICT,
                 ))?;
                 Definition::Curve(if reversed {
-                    curve.reversed().map_err(SvgError::Exact)?
+                    curve
+                        .reversed_raw(&CurveContext::STRICT)
+                        .map_err(SvgError::Exact)?
                 } else {
                     curve
                 })
             }
-            RETAINED_BEZIER => {
-                let source = match curve_reference(&definitions, reader.read_len()?)?.geometry() {
-                    Some(CurveGeometry2::QuadraticBezier(curve)) => {
-                        crate::BezierSubcurve2::Quadratic(curve.clone())
-                    }
-                    Some(CurveGeometry2::CubicBezier(curve)) => {
-                        crate::BezierSubcurve2::Cubic(curve.clone())
-                    }
-                    Some(CurveGeometry2::RationalQuadraticBezier(curve)) => {
-                        crate::BezierSubcurve2::RationalQuadratic(curve.clone())
-                    }
-                    Some(CurveGeometry2::RationalBezier(curve)) => {
-                        crate::BezierSubcurve2::Rational(curve.clone())
-                    }
-                    _ => {
-                        return Err(malformed(
-                            "exact retained Bezier range must reference a native Bezier source",
-                        ));
-                    }
+            tag @ (RETAINED_BEZIER | FINITE_BEZIER_RANGE) => {
+                let source = curve_reference(&definitions, reader.read_len()?)?.geometry();
+                let Some(
+                    source @ (CurveGeometry2::QuadraticBezier(_)
+                    | CurveGeometry2::CubicBezier(_)
+                    | CurveGeometry2::RationalQuadraticBezier(_)
+                    | CurveGeometry2::RationalBezier(_)),
+                ) = source
+                else {
+                    return Err(malformed(
+                        "exact retained Bezier range must reference a native Bezier source",
+                    ));
                 };
                 let start_index = reader.read_len()?;
                 let end_index = reader.read_len()?;
-                let start = parameter_reference(&definitions, start_index)?.clone();
-                let end = parameter_reference(&definitions, end_index)?.clone();
+                let start = parameter_reference(&definitions, start_index)?;
+                let end = parameter_reference(&definitions, end_index)?;
                 point_depth = point_depths[start_index].max(point_depths[end_index]);
                 let reversed = reader.read_bool()?;
-                let ordered = |first: &BezierParameter2, second: &BezierParameter2| {
-                    certified(first.cmp_by_refinement_with_policy(second, &CurveContext::STRICT))
-                        .map(|order| order == std::cmp::Ordering::Less)
-                };
-                let zero = BezierParameter2::Exact(Real::zero());
-                let one = BezierParameter2::Exact(Real::one());
-                if !ordered(&start, &end)? || ordered(&start, &zero)? || ordered(&one, &end)? {
+                if certified(start.cmp_by_refinement_with_policy(end, &CurveContext::STRICT))?
+                    != std::cmp::Ordering::Less
+                    || (tag == RETAINED_BEZIER && !in_unit_chart(start, end)?)
+                {
                     return Err(SvgError::Exact(ExactCurveError::invalid_unattributed(
                         CurveOperation2::Construction,
                         crate::CurveError::InvalidBezierRange,
                     )));
                 }
-                let range = BezierParameterRange2::new_validated(start, end);
-                let split = certified(source.split_at_parameters_refined(
-                    &range,
-                    &[],
-                    &CurveContext::STRICT,
-                ))?;
-                let [fragment] = split.fragments() else {
-                    return Err(malformed(
-                        "exact retained Bezier range must rebuild one fragment",
-                    ));
-                };
-                let curve = Curve2::from_retained_fragment(fragment.clone());
-                Definition::Curve(if reversed {
-                    curve.reversed().map_err(SvgError::Exact)?
-                } else {
-                    curve
-                })
+                let (start, end) = if reversed { (end, start) } else { (start, end) };
+                let range =
+                    CurveParameterRange2::new_validated(start.clone().into(), end.clone().into());
+                Definition::Curve(
+                    Curve2::try_from_bezier_range_with_policy(
+                        source.clone(),
+                        range,
+                        &CurveContext::STRICT,
+                    )
+                    .map_err(SvgError::Exact)?
+                    .into_value(),
+                )
             }
             selected_rational::RANGE => {
                 let (curve, depth) = selected_rational::read_range(
@@ -745,6 +872,7 @@ pub(super) fn encode_paths(
     Ok(encode_bytes(PATHS_PREFIX, &graph.writer.bytes))
 }
 
+/// Checks every boundary against one shared table and rejects trailing bytes.
 pub(super) fn decode_paths(
     bytes: &[u8],
     max_bytes: usize,

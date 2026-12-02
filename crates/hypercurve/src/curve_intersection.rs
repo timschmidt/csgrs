@@ -1186,11 +1186,7 @@ fn retained_tangent_line_arc_contact(
     line: &crate::LineSeg2,
     arc: &CircularArc2,
 ) -> Option<LineArcIntersection> {
-    let circle = match arc_curve.geometry() {
-        Some(CurveGeometry2::RationalQuadraticBezier(curve)) => curve.retained_circular_conic(),
-        Some(CurveGeometry2::RationalBezier(curve)) => curve.retained_circular_conic(),
-        _ => None,
-    }?;
+    let circle = arc_curve.geometry()?.retained_bezier_circle()?;
     let contacts = circle.tangent_contacts.as_deref()?;
     for contact in contacts {
         let crate::rational_bezier::RationalQuadraticCircleTangentContact2::Line {

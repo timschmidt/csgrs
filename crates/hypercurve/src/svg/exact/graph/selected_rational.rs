@@ -5,9 +5,11 @@ use crate::bezier_split::{BezierSelectedFiberFragment2, BezierSelectedFiberSourc
 use crate::{CurveFamily2, RationalBezier2};
 use std::cmp::Ordering;
 
+/// The source, ascending bounds and their selected point images, followed by traversal.
 pub(super) const RANGE: u8 = 40;
 
 impl GraphWriter {
+    /// Emits five dependencies in ascending parameter order and charges one level beyond the deepest.
     pub(super) fn selected_rational_range(
         &mut self,
         fragment: &BezierSelectedFiberFragment2,
@@ -43,6 +45,8 @@ impl GraphWriter {
     }
 }
 
+/// Rebuilds a finite rational fragment after proving strict order, pole exclusion and both point images.
+/// Applies traversal last so each stored point is checked at its original parameter.
 pub(super) fn read_range(
     reader: &mut ExactReader<'_>,
     definitions: &[Definition],

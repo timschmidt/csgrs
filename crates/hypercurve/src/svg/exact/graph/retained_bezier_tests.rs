@@ -1,12 +1,15 @@
+//! Original-chart and selected-endpoint replay, including invalid range records.
 use super::*;
 use crate::{
     BezierParameterInterval, BezierParameterPolynomial, LineSeg2, Point2, RationalQuadraticBezier2,
 };
 
+/// Builds exact integer coordinates for chart and containment checks.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Uses exact division for fixture weights and parameters.
 fn ratio(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
@@ -59,6 +62,7 @@ fn retained_piece() -> Curve2 {
     Curve2::from_retained_fragment(fragment.clone())
 }
 
+/// Reads the entire table and resolves the requested curve reference.
 fn decode(writer: GraphWriter, reference: u32) -> SvgResult<Curve2> {
     let mut input = writer.count.to_be_bytes().to_vec();
     input.extend_from_slice(&writer.writer.bytes);
@@ -68,16 +72,19 @@ fn decode(writer: GraphWriter, reference: u32) -> SvgResult<Curve2> {
     curve_reference(&definitions, reference as usize).cloned()
 }
 
+/// Round-trips a single curve through the dependency graph.
 fn replay(curve: &Curve2) -> SvgResult<Curve2> {
     let mut writer = GraphWriter::new(1_048_576, 256);
     let reference = writer.curve(curve)?;
     decode(writer, reference)
 }
 
+/// Requires a strictly decided equality of two selected points.
 fn coincide(first: &crate::CurvePoint2, second: &crate::CurvePoint2) -> bool {
     first.same_point(second, &CurveContext::STRICT) == Classification::Decided(true)
 }
 
+/// Replays an irrational arc restriction in each direction and checks both endpoint images.
 #[test]
 fn replay_rebuilds_retained_bezier_ranges_in_their_source_chart() {
     for reversed in [false, true] {
@@ -131,20 +138,111 @@ fn replay_rebuilds_retained_bezier_ranges_in_their_source_chart() {
     }
 }
 
+/// Finite polynomial restrictions keep original parameters for both traversals,
+/// including extrapolation beyond the author's unit interval.
+#[test]
+fn scalar_ranges_replay_in_the_original_bezier_chart() {
+    let source = CurveGeometry2::QuadraticBezier(crate::QuadraticBezier2::new(
+        point(0, 0),
+        point(1, 0),
+        point(2, 4),
+    ));
+    for (start, end) in [(ratio(1, 2), ratio(3, 4)), (ratio(-1, 2), ratio(3, 2))] {
+        for reversed in [false, true] {
+            let range =
+                CurveParameterRange2::try_new(start.clone().into(), end.clone().into()).unwrap();
+            let curve = Curve2::try_from_bezier_range(source.clone(), range).unwrap();
+            let curve = if reversed {
+                curve.reversed().unwrap()
+            } else {
+                curve
+            };
+            let path = CurvePath2::try_new(vec![curve]).unwrap();
+            let geometry =
+                crate::SvgGeometry2::new(crate::CurveRegion2::empty(), vec![], vec![path]);
+            let document = crate::export_svg_document(&geometry).unwrap();
+            let imported = crate::import_svg_document(&document).unwrap();
+            let restored = &imported.paths()[0].curves()[0];
+            let Some(crate::BezierSplitFragment2::RetainedBezier {
+                reversed: actual_reversed,
+                start: actual_start,
+                end: actual_end,
+                ..
+            }) = restored.retained_fragment()
+            else {
+                panic!("lost finite source chart")
+            };
+            assert_eq!(*actual_reversed, reversed);
+            assert_eq!(actual_start, &BezierParameter2::Exact(start.clone()));
+            assert_eq!(actual_end, &BezierParameter2::Exact(end.clone()));
+            let at = |t: &Real| Point2::new(Real::from(2) * t, Real::from(4) * t * t).into();
+            let middle = ratio(5, 8);
+            assert!(coincide(
+                &restored.point_at(&middle.clone().into()).unwrap(),
+                &at(&middle)
+            ));
+            assert!(coincide(
+                &restored.start(),
+                &at(if reversed { &end } else { &start })
+            ));
+            assert!(coincide(
+                &restored.end(),
+                &at(if reversed { &start } else { &end })
+            ));
+        }
+    }
+}
+
+/// A selected exterior endpoint keeps its projective relation to the positive
+/// root of 2t²−1 through display sampling, SVG replay and another restriction.
+#[test]
+fn exterior_selected_range_survives_public_svg_and_restriction() {
+    let upper = root().affine_image(&Real::from(2), &Real::zero()).unwrap();
+    let source = CurveGeometry2::QuadraticBezier(crate::QuadraticBezier2::new(
+        point(0, 0),
+        point(1, 0),
+        point(2, 4),
+    ));
+    let range = CurveParameterRange2::try_new(Real::zero().into(), upper.clone().into()).unwrap();
+    let curve = Curve2::try_from_bezier_range(source, range).unwrap();
+    let path = CurvePath2::try_new(vec![curve]).unwrap();
+    let geometry = crate::SvgGeometry2::new(crate::CurveRegion2::empty(), vec![], vec![path]);
+    let imported =
+        crate::import_svg_document(&crate::export_svg_document(&geometry).unwrap()).unwrap();
+    let restored = &imported.paths()[0].curves()[0];
+    let end = restored.parameter_domain().end();
+    assert_eq!(
+        end.compare(&upper.into()).unwrap(),
+        std::cmp::Ordering::Equal
+    );
+    let Some(BezierParameter2::Algebraic(selected)) = end.as_bezier_parameter() else {
+        panic!("expected selected image")
+    };
+    assert!(selected.source_chart().is_some());
+    let restriction = restored.subcurve(Real::one().into(), end.clone()).unwrap();
+    assert!(coincide(&restriction.start(), &point(2, 4).into()));
+    assert!(coincide(
+        &restriction.end(),
+        &Point2::new(Real::from(2) * Real::from(2).sqrt().unwrap(), Real::from(8)).into()
+    ));
+}
+
+/// Checks range order, tag-specific domain, native source kind and rational poles.
 #[test]
 fn replay_rejects_invalid_retained_bezier_ranges() {
-    let record = |source: Curve2, start: Real, end: Real| {
+    let range_record = |tag, source: Curve2, start: Real, end: Real| {
         let mut writer = GraphWriter::new(1_048_576, 256);
         let source = writer.native_curve(&source).unwrap();
         let start = writer.parameter(&BezierParameter2::Exact(start)).unwrap();
         let end = writer.parameter(&BezierParameter2::Exact(end)).unwrap();
-        let index = writer.begin(RETAINED_BEZIER).unwrap();
+        let index = writer.begin(tag).unwrap();
         for reference in [source, start, end] {
             writer.writer.write_u32(reference).unwrap();
         }
         writer.writer.write_bool(false).unwrap();
         decode(writer, index)
     };
+    let record = |source, start, end| range_record(RETAINED_BEZIER, source, start, end);
     let quarter = Curve2::from(quarter());
     // Descending, empty and out-of-chart ranges.
     for (start, end) in [
@@ -165,8 +263,26 @@ fn replay_rejects_invalid_retained_bezier_ranges() {
     ));
     // A valid record over the same source decodes.
     assert!(record(quarter, ratio(1, 4), ratio(3, 4)).is_ok());
+    // Linear denominator 1+t is regular on the unit chart and vanishes at −1.
+    let source: Curve2 = crate::RationalBezier2::try_new(
+        vec![point(0, 0), point(1, 0)],
+        vec![Real::one(), Real::from(2)],
+    )
+    .unwrap()
+    .into();
+    assert!(matches!(
+        range_record(
+            FINITE_BEZIER_RANGE,
+            source.clone(),
+            Real::from(-2),
+            Real::zero()
+        ),
+        Err(SvgError::Exact(_))
+    ));
+    assert!(range_record(FINITE_BEZIER_RANGE, source, Real::from(-3), Real::from(-2)).is_ok());
 }
 
+/// Checks the endpoint definition, depth and byte limits, then closes the arc with a chord and compares filled regions.
 #[test]
 fn replay_preserves_selected_rational_endpoint_authority() {
     use crate::bezier_split::{BezierSelectedFiberFragment2, BezierSelectedFiberSource2};
@@ -284,6 +400,7 @@ fn replay_preserves_selected_rational_endpoint_authority() {
     }
 }
 
+/// Rejects inconsistent endpoint images, wrong point references, descending bounds and a pole.
 #[test]
 fn replay_rejects_forged_selected_rational_ranges() {
     use crate::{HomogeneousControl2, RationalBezier2};

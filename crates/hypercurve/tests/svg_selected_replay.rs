@@ -1,3 +1,4 @@
+//! Exact native SVG replay of selected parameter domains, shared sources and subsequent operations.
 #![cfg(feature = "svg")]
 
 use hypercurve::{
@@ -10,18 +11,22 @@ use hypercurve::{
 use std::cmp::Ordering;
 use std::fmt::Write;
 
+/// Constructs an exact test ratio with nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Builds a Cartesian fixture with integer coordinates.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(x.into(), y.into())
 }
 
+/// The parabola with parameterization (2t, 4t(1−t)).
 fn source() -> Curve2 {
     QuadraticBezier2::new(point(0, 0), point(1, 2), point(2, 0)).into()
 }
 
+/// Selects a real power-basis root using the supplied isolating interval.
 fn root(coefficients: Vec<Real>, lower: Real, upper: Real) -> BezierParameter2 {
     BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -32,16 +37,19 @@ fn root(coefficients: Vec<Real>, lower: Real, upper: Real) -> BezierParameter2 {
     )
 }
 
+/// Selects the positive root of 2t²−1 inside the unit chart.
 fn beta() -> BezierParameter2 {
     root(vec![(-1).into(), 0.into(), 2.into()], q(1, 2), q(3, 4))
 }
 
+/// Retains a nonempty interval in the original source coordinates.
 fn restrict(source: &Curve2, start: CurveParameter2, end: CurveParameter2) -> Curve2 {
     source
         .restrict_source(CurveParameterRange2::try_new(start, end).unwrap())
         .unwrap()
 }
 
+/// Places the connected curves in one standalone stroke with empty material.
 fn geometry(curves: Vec<Curve2>) -> SvgGeometry2 {
     SvgGeometry2::new(
         CurveRegion2::empty(),
@@ -50,6 +58,7 @@ fn geometry(curves: Vec<Curve2>) -> SvgGeometry2 {
     )
 }
 
+/// Checks a fresh archive against the parabola equation, then restricts, replays and intersects it.
 fn verify_trimmed_pair(document: &str) {
     let imported = import_svg_document(document).unwrap();
     assert!(imported.region().is_empty());
@@ -118,13 +127,24 @@ fn verify_trimmed_pair(document: &str) {
         .unwrap();
     assert!(contacts.is_complete());
     assert_eq!(contacts.overlaps().len(), 1);
+    let overlap = &contacts.overlaps()[0];
+    assert_eq!(
+        overlap.orientation(),
+        hypercurve::CurveOverlapOrientation2::Reversed
+    );
+    assert!(overlap.includes_start() && overlap.includes_end());
 }
 
+/// Requires the child process to finish the selected-domain and overlap checks.
 #[test]
 fn fresh_process_replays_selected_trim_before_further_operations() {
-    const INPUT: &str = "HYPERCURVE_SELECTED_SVG_REPLAY_INPUT";
-    if let Some(path) = std::env::var_os(INPUT) {
-        verify_trimmed_pair(&std::fs::read_to_string(path).unwrap());
+    /// Carries this small SVG document into the fresh process.
+    const DOCUMENT: &str = "HYPERCURVE_SELECTED_SVG_REPLAY_DOCUMENT";
+    /// Emitted after the child has completed its second archive and intersection.
+    const VERIFIED: &str = "selected SVG replay verified";
+    if let Ok(document) = std::env::var(DOCUMENT) {
+        verify_trimmed_pair(&document);
+        println!("\n{VERIFIED}");
         return;
     }
     let trimmed = restrict(&source(), Real::zero().into(), beta().into());
@@ -134,29 +154,27 @@ fn fresh_process_replays_selected_trim_before_further_operations() {
     ]))
     .unwrap();
     assert!(document.contains("data-hypercurve-path=\"4:"));
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-selected-svg-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&path, &document).unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "fresh_process_replays_selected_trim_before_further_operations",
             "--nocapture",
         ])
-        .env(INPUT, &path)
+        .env(DOCUMENT, document)
         .output()
         .unwrap();
-    std::fs::remove_file(&path).unwrap();
     assert!(
-        output.status.success(),
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .any(|line| line == VERIFIED),
         "fresh process failed: {}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
 }
 
+/// Two projective images recover a common degree-seven base selection and their respective maps.
 #[test]
 fn projective_parameters_replay_one_shared_selected_root() {
     let selected = root(
@@ -225,6 +243,7 @@ fn projective_parameters_replay_one_shared_selected_root() {
     assert_eq!(export_svg_document(&input).unwrap(), document);
 }
 
+/// Checks an exact interior point after changing the finite drawing independently of the metadata.
 #[test]
 fn algebraic_coefficients_and_authoritative_metadata_survive_replay() {
     let a = Real::from(2).sqrt().unwrap();
@@ -257,6 +276,7 @@ fn algebraic_coefficients_and_authoritative_metadata_survive_replay() {
     );
 }
 
+/// Checks the reflected and scaled point and its algebraic domain after a second replay.
 #[test]
 fn replayed_restriction_consumes_a_similarity_and_another_archive() {
     let trimmed = restrict(&source(), Real::zero().into(), beta().into());
@@ -296,6 +316,7 @@ fn replayed_restriction_consumes_a_similarity_and_another_archive() {
     );
 }
 
+/// Restricts all eight authored families again after replay and checks their source endpoints.
 #[test]
 fn source_restrictions_replay_each_authored_family_in_its_original_chart() {
     let controls = vec![point(0, 0), point(1, 2), point(3, 0)];
@@ -364,16 +385,19 @@ fn source_restrictions_replay_each_authored_family_in_its_original_chart() {
     }
 }
 
+/// Appends one big-endian 32-bit record count or reference.
 fn put_len(bytes: &mut Vec<u8>, count: usize) {
     bytes.extend_from_slice(&u32::try_from(count).unwrap().to_be_bytes());
 }
 
+/// Appends length-prefixed native scalar bytes to a hand-authored fixture.
 fn put_real(bytes: &mut Vec<u8>, value: Real) {
     let encoded = value.to_bytes();
     put_len(bytes, encoded.len());
     bytes.extend(encoded);
 }
 
+/// Encodes a polynomial and isolator without using the graph writer.
 fn root_record(coefficients: &[i32], lower: Real, upper: Real) -> Vec<u8> {
     let mut bytes = vec![2];
     put_len(&mut bytes, coefficients.len());
@@ -385,12 +409,14 @@ fn root_record(coefficients: &[i32], lower: Real, upper: Real) -> Vec<u8> {
     bytes
 }
 
+/// Builds a standalone exact scalar parameter definition.
 fn scalar_record(value: Real) -> Vec<u8> {
     let mut bytes = vec![1];
     put_real(&mut bytes, value);
     bytes
 }
 
+/// Encodes the fixture parabola as one native quadratic graph node.
 fn native_record() -> Vec<u8> {
     let mut bytes = vec![0, 2];
     for coordinate in [0, 0, 1, 2, 2, 0] {
@@ -399,6 +425,7 @@ fn native_record() -> Vec<u8> {
     bytes
 }
 
+/// Encodes a forward restriction with the supplied source and parameter indices.
 fn restriction_record(source: usize, start: usize, end: usize) -> Vec<u8> {
     let mut bytes = vec![4];
     for reference in [source, start, end] {
@@ -408,6 +435,7 @@ fn restriction_record(source: usize, start: usize, end: usize) -> Vec<u8> {
     bytes
 }
 
+/// Embeds arbitrary graph bytes in native metadata alongside a finite drawing.
 fn document_bytes(bytes: &[u8]) -> String {
     let mut encoded = String::from("4:");
     for byte in bytes {
@@ -418,6 +446,7 @@ fn document_bytes(bytes: &[u8]) -> String {
     )
 }
 
+/// Frames independent records and path roots for the public SVG reader.
 fn graph_document(records: &[Vec<u8>], path: &[usize]) -> String {
     let mut bytes = b"HCP4".to_vec();
     put_len(&mut bytes, records.len());
@@ -431,6 +460,7 @@ fn graph_document(records: &[Vec<u8>], path: &[usize]) -> String {
     document_bytes(&bytes)
 }
 
+/// Checks that invalid isolators and restrictions fail even for unused graph nodes.
 #[test]
 fn invalid_root_selectors_and_domains_never_become_geometry() {
     for selected in [
@@ -474,6 +504,7 @@ fn invalid_root_selectors_and_domains_never_become_geometry() {
     }
 }
 
+/// Exercises wrong-kind and missing dependencies, undefined projective images and malformed framing.
 #[test]
 fn malformed_graph_references_and_chart_poles_are_explicit_failures() {
     for restriction in [
@@ -599,6 +630,7 @@ fn exact_extension_byte_exhaustion_does_not_poison_retry() {
     );
 }
 
+/// Checks both displayed endpoints against the line equation and both exact source bounds.
 #[test]
 fn finite_projection_consumes_the_retained_domain_and_traversal() {
     let native: Curve2 = hypercurve::LineSeg2::try_new(point(0, 0), point(8, 0))

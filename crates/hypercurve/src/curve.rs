@@ -591,6 +591,20 @@ impl PartialEq for NativeBezierFragment2 {
 }
 
 impl CurveGeometry2 {
+    /// Borrows a circle already established for a native rational Bézier chart.
+    /// The center and squared radius alone certify support, while tangent contacts
+    /// require separate construction evidence.
+    pub(crate) fn retained_bezier_circle(
+        &self,
+    ) -> Option<&Arc<crate::rational_bezier::RationalQuadraticCircle2>> {
+        match self {
+            Self::RationalQuadraticBezier(curve) => curve.retained_circular_conic(),
+            Self::RationalBezier(curve) => curve.retained_circular_conic(),
+            _ => None,
+        }
+    }
+
+    /// Wraps one authored Bézier span without converting its controls.
     pub(crate) fn from_bezier(curve: BezierSubcurve2) -> Self {
         match curve {
             BezierSubcurve2::Quadratic(curve) => Self::QuadraticBezier(curve),

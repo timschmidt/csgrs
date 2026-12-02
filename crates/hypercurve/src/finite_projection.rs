@@ -897,7 +897,7 @@ fn project_curve_region_loop_to_curve_path(
                 ..
             } => {
                 let (start, end) = finite_parameter_pair(start, end, policy)?;
-                let curve = match source.subcurve_between_exact(&start, &end, policy)? {
+                let curve = match finite_display_subcurve(source, &start, &end, policy)? {
                     Classification::Decided(curve) => curve,
                     Classification::Uncertain(_) => return Ok(None),
                 };
@@ -960,6 +960,27 @@ fn projection_points_are_structurally_equal(left: &Point2, right: &Point2) -> bo
         return left_x == right_x && left_y == right_y;
     }
     left == right
+}
+
+/// Materializes a display chart for ordered finite parameters. Inside the
+/// unit interval rational spans keep their native subdivision and conic evidence.
+/// Extensions use affine substitution, with a denominator proof on the supplied range.
+fn finite_display_subcurve(
+    source: &BezierSubcurve2,
+    start: &Real,
+    end: &Real,
+    policy: &CurveContext,
+) -> CurveResult<Classification<BezierSubcurve2>> {
+    if matches!(
+        source,
+        BezierSubcurve2::Rational(_) | BezierSubcurve2::RationalQuadratic(_)
+    ) && crate::classify::in_closed_unit_interval(start, policy) == Some(true)
+        && crate::classify::in_closed_unit_interval(end, policy) == Some(true)
+    {
+        source.subcurve_between_exact(start, end, policy)
+    } else {
+        source.subcurve_between_affine_exact(start, end, policy)
+    }
 }
 
 fn finite_parameter_pair(
@@ -1131,7 +1152,7 @@ fn append_curve_fragment_samples(
         } => {
             let start = finite_sample_parameter_representative(start, source, options, policy)?;
             let end = finite_sample_parameter_representative(end, source, options, policy)?;
-            let subcurve = match source.subcurve_between_exact(&start, &end, policy)? {
+            let subcurve = match finite_display_subcurve(source, &start, &end, policy)? {
                 Classification::Decided(curve) => curve,
                 Classification::Uncertain(reason) => {
                     return Err(CurveError::Topology(format!(
@@ -1815,7 +1836,7 @@ fn finite_sample_parameter_representative(
             continue;
         };
         let Classification::Decided(subcurve) =
-            source.subcurve_between_exact(interval.start(), interval.end(), policy)?
+            finite_display_subcurve(source, interval.start(), interval.end(), policy)?
         else {
             continue;
         };

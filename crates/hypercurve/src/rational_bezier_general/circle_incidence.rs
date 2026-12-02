@@ -2,6 +2,46 @@
 use super::*;
 
 impl RationalBezier2 {
+    /// Checks a claimed positive-radius circle on a freshly decoded homogeneous
+    /// chart. Substitution clears the denominator symbolically, so an interior
+    /// control at infinity requires no affine projection. Only a zero polynomial
+    /// proves support. The identity supplies no tangent or parameter-frame proof.
+    #[cfg(feature = "svg")]
+    pub(crate) fn checked_circle_support(
+        &self,
+        center: Point2,
+        radius_squared: Real,
+    ) -> CurveResult<Classification<Option<Arc<crate::rational_bezier::RationalQuadraticCircle2>>>>
+    {
+        let policy = &CurveContext::STRICT;
+        match real_sign(&radius_squared, policy) {
+            Some(RealSign::Positive) => {}
+            Some(_) => return Ok(Classification::Decided(None)),
+            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+        }
+        let circle = Arc::new(crate::rational_bezier::RationalQuadraticCircle2 {
+            center,
+            radius_squared,
+            tangent_contacts: None,
+        });
+        let Some(residual) = substitute_implicit_conic(
+            &circle.implicit_coefficients(),
+            self.homogeneous_power_basis()?,
+        ) else {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        };
+        for coefficient in residual {
+            match is_zero(&coefficient, policy) {
+                Some(true) => {}
+                Some(false) => return Ok(Classification::Decided(None)),
+                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            }
+        }
+        Ok(Classification::Decided(Some(circle)))
+    }
+
     /// The caller has proved the requested range lies in the finite unit chart.
     /// A failed extra proof leaves the general incidence authority available.
     pub(super) fn retained_circle_incidence_on_unit_subrange(
