@@ -2296,16 +2296,16 @@ closed bounds, and `refined` narrows a clone while retaining the original
 value, root dependencies and finite-denominator evidence. Neither bounds nor
 midpoints replace an authoritative coordinate or create an independent root.
 
-Five new witnesses pass: rational endpoint certificates for dependent
+Five witnesses passed on the qualified revision: rational endpoint certificates for dependent
 `c^45=2`; rational-image and negative-value equations with exact zero; invalid
 bounds and closed endpoints; separation of values `2^-160` apart; and budget
 refusal, larger retry and zero-step certificate reuse without approximation.
-The thirteen preceding field selection/join witnesses also pass. Missing APIs
+The thirteen preceding field selection/join witnesses also passed. Missing APIs
 were reproduced before implementation. Alignment to parent `4f018c062029149707d9b1a2023422c5d36e2b46` changed
 only Git ancestry and three admission receipts; qualified implementation bytes
 remain identical.
 
-All 13 qualification groups pass, including full/all-target solver release
+All 13 historical qualification groups passed, including full/all-target solver release
 (1,258 passed,
 0 ignored), minimal solver tests
 (1,255 passed), affected Hypercurve consumers
@@ -2320,11 +2320,15 @@ an attempt count, not a total arithmetic, coefficient-growth, expression-size,
 memory, time or cancellation bound. Checked singleton and zero-step reuse need
 no new comparison. No performance or universal closure claim is made.
 
-Seven geometric operations and the independent cubic-root point-query sum
-still return `Unsupported` on this source, with all corresponding controls
-passing. The additive enclosure API is not yet used by existing geometric
-paths. Point/parameter integration, exact field-graph replay and completed
-modeling operations remain open. Full pre-push verification remains pending.
+On the archived source, seven geometric operations and the independent cubic-root
+point-query sum returned `Unsupported`, and their controls passed. At that
+revision the geometric paths did not yet use the enclosure API, and the full
+pre-push verification was still pending. Hypercurve
+now retains the field enclosure in its [selected parameter query](src/selected_query_scalar.rs).
+Its [finite projection test](src/finite_projection.rs) checks the projected
+bounds against the exact query, including the reversed chart, and exercises
+zero-budget refusal before retry. The scalar [enclosure tests](../hypersolve/tests/selected_polynomial_bounds.rs)
+also check a midpoint-proved singleton under a zero-budget reuse.
 
 **Selected polynomial graph replay increment (2026-10-28).**
 Hypersolve owns shared scalar definitions and strict replay under P1, P4-P6,

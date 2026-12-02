@@ -36562,10 +36562,43 @@ authored trait member, including 142 fields in the declaration count. The
 168 derived trait members carry no separately attached prose. The expanded
 integration harness registered the ten authored regressions.
 
+## Selected polynomial enclosure certificates (2026-12-02)
+
+Reviewed the complete implementation in
+`crates/hypersolve/src/selected_polynomial_field/bounds.rs` and all fixtures
+in `crates/hypersolve/tests/selected_polynomial_bounds.rs`. The enclosure
+stores the field quotient and its checked interval. Discovery doubles the
+magnitude bound until strict comparison brackets the value or proves an exact
+endpoint. Refinement bisects a clone. A midpoint equality installs a singleton
+that can be reused without charging another comparison. The comparison counter
+does not account for all arithmetic inside the field predicate.
+
+The new fixture builds (a³ + 1)/2 from the positive cube root of two. One
+charged midpoint comparison collapses [1,2] to {3/2}. The same certificate
+accepts a request for `usize::MAX` further steps with zero refinement budget,
+retains the field of the input, and subtracts from the original value to zero
+under both predicate policies.
+
+Recomputed the selected-polynomial-bounds record digest from 104 files and
+6,609,652 bytes at evidence revision `f9373479078a`. The archived admission
+records 13 successful command groups. Its seven unsupported geometric probes
+and separate cubic-root query sum describe that source revision. The current
+Hypercurve finite-projection witness consumes the enclosure of a scaled sum
+of independent cubic roots, checks both bounds and their complements, and
+retries after zero-budget refusal.
+
+All six enclosure cases passed in minimal and all-feature native release
+builds and in the WASI guest. The native Hypercurve projection case passed.
+The private library Rustdoc and focused Clippy builds passed with warnings
+denied. The private JSON attributed prose to all eleven named declarations
+and the authored Debug method in `bounds.rs`. The derived Clone method
+inherits its trait documentation. The expanded bounds harness registered
+all six cases.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected polynomial enclosure increment
+Hypercurve future-work ledger at the selected polynomial graph replay increment
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.

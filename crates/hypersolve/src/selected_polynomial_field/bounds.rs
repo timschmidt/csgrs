@@ -10,11 +10,14 @@ use crate::RealInterval;
 /// comparisons against the original value. Clones share that immutable value.
 #[derive(Clone)]
 pub struct SelectedPolynomialEnclosure {
+    /// Authoritative quotient in its original selected field, shared by refinements.
     value: SelectedPolynomialValue,
+    /// Closed endpoints certified to contain that same quotient.
     interval: RealInterval,
 }
 
 impl std::fmt::Debug for SelectedPolynomialEnclosure {
+    /// Print the certified interval while omitting the potentially shared field graph.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Diagnostics must not expand the shared field/value graph as a tree.
         f.debug_struct("SelectedPolynomialEnclosure")
@@ -88,6 +91,7 @@ impl SelectedPolynomialValue {
 }
 
 impl SelectedPolynomialEnclosure {
+    /// Store the same scalar as both endpoints after proving that the field value equals it.
     fn exact(value: SelectedPolynomialValue, point: Real) -> Self {
         Self {
             value,
@@ -169,6 +173,8 @@ impl SelectedPolynomialEnclosure {
     }
 }
 
+/// Charge a root-refinement unit before lifting the comparison point into the same
+/// field and deciding the sign of the difference. The field sign may need additional work.
 fn compare_at<C: SelectedAlgebraContext>(
     value: &SelectedPolynomialValue,
     point: &Real,

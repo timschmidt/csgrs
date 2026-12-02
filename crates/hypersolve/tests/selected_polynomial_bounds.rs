@@ -13,12 +13,14 @@ use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use hypersolve::{RealInterval, SelectedAlgebraContext};
 use support::*;
 
+/// Extract an exact completion and fail the fixture on uncertainty.
 fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
     match value {
         Classification::Decided(value) => value,
         other => panic!("expected certified completion: {other:?}"),
     }
 }
+/// Select the unique positive root of t^degree = value in the interval from one to two.
 fn root(
     parent: &SelectedPolynomialField,
     value: &SelectedPolynomialValue,
@@ -35,6 +37,7 @@ fn root(
     .generator()
     .unwrap()
 }
+/// Construct the positive cube root of two over the empty rational source tuple.
 fn cube_root() -> SelectedPolynomialValue {
     let q = SelectedPolynomialField::from_recursive(
         RecursiveQuadraticField::base(
@@ -46,18 +49,22 @@ fn cube_root() -> SelectedPolynomialValue {
     );
     root(&q, &q.constant(real(2)).unwrap(), 3)
 }
+/// Multiply in the original field so powers keep their source relations.
 fn power(value: &SelectedPolynomialValue, n: usize) -> SelectedPolynomialValue {
     (0..n).fold(value.field().constant(real(1)).unwrap(), |p, _| {
         p.multiply(value).unwrap()
     })
 }
+/// Compute endpoint powers independently using scalar multiplication.
 fn rational_power(value: &Real, n: usize) -> Real {
     (0..n).fold(real(1), |p, _| p * value)
 }
+/// Require an exact scalar sign for the independent endpoint checks.
 fn sign(value: Real) -> RealSign {
     TestContext::strict().real_sign(&value).unwrap()
 }
 
+/// Check both endpoints against t^45 − 2 after nine bisections and reuse the original certificate.
 #[test]
 fn dependent_root_bounds_have_independent_rational_certificates() {
     let a = cube_root();
@@ -96,6 +103,7 @@ fn dependent_root_bounds_have_independent_rational_certificates() {
         }
     );
 }
+/// Check quotient bounds with the eliminated cubic, reflect them for its negation and prove a vanishing relation.
 #[test]
 fn rational_images_negative_values_and_exact_zero_keep_their_meaning() {
     let a = cube_root();
@@ -129,6 +137,7 @@ fn rational_images_negative_values_and_exact_zero_keep_their_meaning() {
         }
     );
 }
+/// Pair inverted and noncontaining intervals with valid closed and singleton certificates.
 #[test]
 fn authored_bounds_are_checked_including_closed_endpoints() {
     let a = cube_root();
@@ -183,6 +192,7 @@ fn authored_bounds_are_checked_including_closed_endpoints() {
         }
     );
 }
+/// Separate a cube root from its translate by 2⁻¹⁶⁰ using independently refined enclosures.
 #[test]
 fn near_values_are_separated_without_merging_their_fields() {
     let a = cube_root();
@@ -197,6 +207,7 @@ fn near_values_are_separated_without_merging_their_fields() {
         RealSign::Positive
     );
 }
+/// Exercise failed and successful refinement budgets on a shared field under a terminal-permitting policy.
 #[test]
 fn bounds_refusal_retries_and_never_consumes_approximation() {
     let value = cube_root();
@@ -241,4 +252,61 @@ fn bounds_refusal_retries_and_never_consumes_approximation() {
         narrowed.interval()
     );
     assert_eq!(policy.approximations(), 0);
+}
+
+/// A midpoint can certify a singleton even when the value was authored using a selected root.
+/// Further refinement must reuse this exact equality at zero budget.
+#[test]
+fn midpoint_singleton_reuses_its_field_and_certificate() {
+    let root = cube_root();
+    // (a^3 + 1)/2 = 3/2 for a^3 = 2.
+    let field = root.field();
+    let value = power(&root, 3)
+        .add(&field.constant(real(1)).unwrap())
+        .unwrap()
+        .scale(&fraction(1, 2))
+        .unwrap();
+    for policy in [TestContext::strict(), TestContext::approximate()] {
+        let original = decided(value.enclosed(&policy).unwrap());
+        assert_eq!(
+            original.interval(),
+            &RealInterval {
+                lower: real(1),
+                upper: real(2)
+            }
+        );
+        let result = with_budget(
+            WorkBudget {
+                refinements: 1,
+                promotions: 0,
+            },
+            || original.refined(32, &policy).unwrap(),
+        );
+        let exact = decided(result.result.unwrap());
+        assert_eq!(result.usage.refinements, 1);
+        assert_eq!(
+            exact.interval(),
+            &RealInterval {
+                lower: fraction(3, 2),
+                upper: fraction(3, 2)
+            }
+        );
+        let reuse = with_budget(WorkBudget::ZERO, || {
+            exact.refined(usize::MAX, &policy).unwrap()
+        });
+        let reused = decided(reuse.result.unwrap());
+        assert_eq!(reuse.usage.refinements, 0);
+        assert_eq!(reused.interval(), exact.interval());
+        assert!(reused.value().field().shares_authority(field));
+        assert_eq!(
+            reused
+                .value()
+                .subtract(&value)
+                .unwrap()
+                .sign(&policy)
+                .unwrap(),
+            Classification::Decided(RealSign::Zero)
+        );
+        assert_eq!(policy.approximations(), 0);
+    }
 }
