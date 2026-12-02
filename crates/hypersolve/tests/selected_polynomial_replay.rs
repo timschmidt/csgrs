@@ -18,6 +18,7 @@ use hypersolve::selected_polynomial_field::{
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use support::*;
 
+/// Require a completed exact classification before consuming the value in a fixture.
 fn decided<T: std::fmt::Debug>(result: Classification<T>) -> T {
     match result {
         Classification::Decided(value) => value,
@@ -25,14 +26,17 @@ fn decided<T: std::fmt::Debug>(result: Classification<T>) -> T {
     }
 }
 
+/// Export all outputs together so shared field and value references remain observable.
 fn definition(values: &[SelectedPolynomialValue]) -> SelectedPolynomialDefinition {
     SelectedPolynomialDefinition::from_values(values, 10000).unwrap()
 }
 
+/// Admit every graph node under strict decisions and return its roots in the requested order.
 fn replay(graph: &SelectedPolynomialDefinition) -> Vec<SelectedPolynomialValue> {
     decided(graph.replay(10000, &TestContext::strict()).unwrap())
 }
 
+/// Verify replay of the eight original graph variants, native radical coefficients and a repeated nonmonic relation.
 #[test]
 fn native_and_repeated_polynomial_relations_survive_replay() {
     let source = cube_root_two();
@@ -140,6 +144,7 @@ fn native_and_repeated_polynomial_relations_survive_replay() {
     }
 }
 
+/// Recover the positive gap of 2⁻¹⁶⁰ between independent roots after replay and field joining.
 #[test]
 fn replayed_nearby_selections_remain_distinct_and_joinable() {
     let q = base();
@@ -188,6 +193,7 @@ fn replayed_nearby_selections_remain_distinct_and_joinable() {
     );
 }
 
+/// Reject invalid references, unused invalid selections, foreign coordinates and zero denominators.
 #[test]
 fn graph_replay_rejects_invalid_references_selectors_and_denominators() {
     let q = base();
@@ -286,6 +292,7 @@ fn graph_replay_rejects_invalid_references_selectors_and_denominators() {
     assert_eq!(replay(&graph).len(), 1);
 }
 
+/// Recheck interval ownership, explicit roots and the distinct radicand rules for base and extension records.
 #[test]
 fn native_replay_rechecks_root_ownership_and_radical_preconditions() {
     let source = cube_root_two();
@@ -386,6 +393,7 @@ fn native_replay_rechecks_root_ownership_and_radical_preconditions() {
     }
 }
 
+/// Separate node limits from promotion exhaustion and check shared aliases after an exact retry.
 #[test]
 fn graph_limits_refuse_atomically_and_retry_without_approximation() {
     let q = base();
@@ -440,6 +448,7 @@ fn graph_limits_refuse_atomically_and_retry_without_approximation() {
     assert!(decided(empty.replay(0, &policy).unwrap()).is_empty());
 }
 
+/// Preserve a thousand output aliases without duplicating nodes and replay three dependent roots in a new process.
 #[test]
 fn graph_encoding_shares_repeated_outputs_and_replays_in_a_fresh_process() {
     let q = base();
@@ -451,8 +460,23 @@ fn graph_encoding_shares_repeated_outputs_and_replays_in_a_fresh_process() {
     let wire = codec::encode(&graph);
     assert_eq!(wire, codec::encode(&definition(&roots)));
     let repeated = definition(&vec![roots[2].clone(); 1000]);
+    assert_eq!(repeated.roots.len(), 1000);
     assert!(repeated.nodes.len() <= graph.nodes.len());
     assert!(repeated.roots.iter().all(|id| *id == repeated.roots[0]));
+    let decoded = codec::decode(&codec::encode(&repeated));
+    assert_eq!(decoded.roots, repeated.roots);
+    let aliases = replay(&decoded);
+    assert_eq!(aliases.len(), 1000);
+    assert!(
+        aliases
+            .iter()
+            .all(|alias| alias.field().shares_authority(aliases[0].field()))
+    );
+    zero(
+        &power(&aliases[0], 45)
+            .subtract(&aliases[0].field().constant(real(2)).unwrap())
+            .unwrap(),
+    );
     eprintln!(
         "replay fixture: {} nodes, {} exact JSON bytes; 1000 output aliases use {} nodes",
         graph.nodes.len(),
@@ -474,14 +498,22 @@ fn graph_encoding_shares_repeated_outputs_and_replays_in_a_fresh_process() {
         .output();
     std::fs::remove_file(path).unwrap();
     let child = child.unwrap();
+    let stdout = String::from_utf8(child.stdout).unwrap();
     assert!(
         child.status.success(),
-        "fresh replay failed: {}{}",
-        String::from_utf8_lossy(&child.stdout),
+        "fresh replay failed: {stdout}{}",
         String::from_utf8_lossy(&child.stderr)
+    );
+    assert!(
+        stdout.lines().any(|line| line == REPLAY_RECEIPT),
+        "missing replay receipt: {stdout}"
     );
 }
 
+/// Printed only after the receiver has checked the tower and selected a further root.
+const REPLAY_RECEIPT: &str = "verified selected polynomial tower replay";
+
+/// Read a supplied graph, re-establish all three dependent roots, then consume the last root in a new extension.
 #[test]
 fn replay_in_fresh_process_child() {
     let Some(path) = std::env::var_os("HYPERSOLVE_SELECTED_REPLAY_TEST_INPUT") else {
@@ -508,8 +540,10 @@ fn replay_in_fresh_process_child() {
     assert!(c.field().parent().unwrap().shares_authority(b.field()));
     let next = root(c, 3);
     zero(&power(&next, 3).subtract(c).unwrap());
+    println!("\n{REPLAY_RECEIPT}");
 }
 
+/// Build the root-free recursive base with unit speed squares and expose it as a selected field.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
         RecursiveQuadraticField::base(
@@ -521,6 +555,7 @@ fn base() -> SelectedPolynomialField {
     )
 }
 
+/// Select the root of tᵈ = value between one and two in an extension of the value’s field.
 fn root(value: &SelectedPolynomialValue, degree: usize) -> SelectedPolynomialValue {
     let field = value.field();
     let mut coefficients = vec![field.constant(real(0)).unwrap(); degree + 1];
@@ -535,12 +570,14 @@ fn root(value: &SelectedPolynomialValue, degree: usize) -> SelectedPolynomialVal
     .unwrap()
 }
 
+/// Compute a nonnegative integer power by multiplication in the selected field.
 fn power(value: &SelectedPolynomialValue, exponent: usize) -> SelectedPolynomialValue {
     (0..exponent).fold(value.field().constant(real(1)).unwrap(), |v, _| {
         v.multiply(value).unwrap()
     })
 }
 
+/// Require a strict, decided zero sign for an exact residual.
 fn zero(value: &SelectedPolynomialValue) {
     assert_eq!(
         value.sign(&TestContext::strict()).unwrap(),
@@ -548,6 +585,7 @@ fn zero(value: &SelectedPolynomialValue) {
     );
 }
 
+/// Preserve the original field tower, quotient relation, further root selection and refined enclosure.
 #[test]
 fn dependent_polynomial_graph_replay_retains_joint_authority() {
     let q = base();
@@ -588,6 +626,7 @@ fn dependent_polynomial_graph_replay_retains_joint_authority() {
     );
 }
 
+/// Recover the selected elliptic contact and its displacement from the original clipped corner at radius 1/64.
 #[test]
 fn elliptic_contact_graph_replays_original_curve_distance_and_side() {
     use hypersolve::BivariatePolynomial;
@@ -687,6 +726,21 @@ fn elliptic_contact_graph_replays_original_curve_distance_and_side() {
             .add(&power(&dy, 2))
             .unwrap()
             .subtract(&field.constant(&r * &r).unwrap())
+            .unwrap(),
+    );
+    // Recover the authored center from the replayed point and its directed displacement.
+    let center_x = x.subtract(&dx).unwrap();
+    crate::zero(
+        &power(&center_x, 3)
+            .scale(&real(4))
+            .unwrap()
+            .add(&field.constant(real(3)).unwrap())
+            .unwrap(),
+    );
+    crate::zero(
+        &y.subtract(&dy)
+            .unwrap()
+            .subtract(&field.constant(fraction(1, 2)).unwrap())
             .unwrap(),
     );
     // The cut remains on the original upper branch between x=-1 and x=a;

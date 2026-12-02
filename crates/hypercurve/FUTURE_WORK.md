@@ -2339,18 +2339,19 @@ call. Replay validates every backward reference, root selection, radicand,
 coefficient field and denominator, including unused records, before exposing
 outputs. Serialized validity/count flags and live caches are not proof.
 
-Eight witnesses and their fresh-process child pass, together with eighteen
-preceding field witnesses. They cover dependent c^45=2, subsequent arithmetic,
-selection, joins and enclosures; all eight graph variants and both native
-radicals; repeated nonmonic relations; 2^-160 separation; invalid references,
-field ownership, selectors, point witnesses, radicals and zero denominators;
-budget refusal and retry; deterministic encoding and 1000 shared output aliases.
+At the qualified revision, eight witnesses and their fresh-process child passed
+alongside eighteen preceding field witnesses. They covered the dependent root
+c^45=2, subsequent arithmetic, selection, joins, enclosures, all eight original
+graph variants, both native radicals, repeated nonmonic relations and roots
+separated by 2^-160. Other cases exercised invalid references, field ownership,
+selectors, point witnesses, radicals, zero denominators, budget refusal and
+retry, deterministic encoding and 1000 shared output aliases.
 The original elliptic contact replays its curve equation, radius 1/64 and
 left/down selection. Scalar JSON is a test-only adapter using Hyperreal's
 validated exact interchange; this API does not prescribe a production format.
 
-All 14 qualification groups pass: full/all-target solver release
-(1,267 passed,
+The archive records 14 passing qualification groups, including full/all-target
+solver release (1,267 passed,
 0 ignored), minimal solver tests
 (1,264 passed), production minimal-core checking,
 affected Hypercurve consumers (160 passed),
@@ -2366,11 +2367,16 @@ selections charge the shared promotion counter. These are not total arithmetic,
 coefficient-size, memory, time or cancellation bounds. No performance or
 universal closure claim is made.
 
-Seven geometric operations and the independent cubic-root point-query sum
-remain Unsupported with all corresponding controls passing. Scalar replay
-is not yet connected to geometric point/parameter or native curve interchange
-consumers. Those integrations, completed modeling operations and full pre-push
-verification remain open.
+On the archived revision, seven geometric operations and the independent
+cubic-root point-query sum returned `Unsupported`. Their controls passed.
+Geometry consumers and full pre-push qualification were pending at the time.
+The later [selected point fixtures](tests/selected_polynomial_points.rs)
+exercise shared-field arithmetic and replay from the geometric point definition.
+Hypersolve’s [scalar replay tests](../hypersolve/tests/selected_polynomial_replay.rs)
+check 1,000 output references and recover the original elliptic corner from
+the replayed point and displacement. The native parent requires a receipt
+after the child reconstructs the field tower and selects a further root.
+
 **Combined pre-push qualification (2026-10-27).** The source revision
 `b1c011a070e61970fc7ee15a0c206b2f3b84e5f0` combines the qualified closure increments through
 polynomial/rational sections with the unchanged-write voxel test correction.

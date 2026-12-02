@@ -1,3 +1,5 @@
+//! Check field and value definitions against previously admitted records before resolving outputs.
+
 use super::super::{FieldData, SelectedPolynomialField, unavailable};
 use super::*;
 use crate::classification::{Classification, UncertaintyReason};
@@ -9,9 +11,12 @@ use crate::{
 };
 use hyperreal::RealSign;
 
+/// Replay failure retaining the selected algebra context’s error type.
 type Error<E> = SelectedPolynomialReplayError<E>;
+/// Internal outcome of reading a reference or validating a single record.
 type Result<T, E> = std::result::Result<T, Error<E>>;
 
+/// Preserve an undecided reason until the public replay boundary restores its classification.
 fn exact<T, E>(result: Classification<T>) -> Result<T, E> {
     match result {
         Classification::Decided(value) => Ok(value),
@@ -19,11 +24,13 @@ fn exact<T, E>(result: Classification<T>) -> Result<T, E> {
     }
 }
 
+/// Charge one shared algebraic promotion before admitting a native field.
 fn promotion<E>() -> Result<(), E> {
     crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1)
         .map_err(|_| SelectedPolynomialError::Uncertain(UncertaintyReason::BudgetExhausted).into())
 }
 
+/// Require a decided sign under the caller’s strict replay pass.
 fn native_sign<C: SelectedAlgebraContext>(
     value: &RecursiveQuadraticValue,
     policy: &C,
@@ -35,16 +42,38 @@ fn native_sign<C: SelectedAlgebraContext>(
     )
 }
 
+/// A reconstructed record available to later dependencies after its checks succeed.
 enum Admitted {
-    NativeField(RecursiveQuadraticField),
-    NativeValue(RecursiveQuadraticValue),
-    Field(SelectedPolynomialField),
-    Value(SelectedPolynomialValue),
+    /// A base or extension in the recursive quadratic tower.
+    NativeField(
+        /// Native field supplying the radical basis.
+        RecursiveQuadraticField,
+    ),
+    /// A value represented in a recursive quadratic field.
+    NativeValue(
+        /// Native coefficient expression and its field.
+        RecursiveQuadraticValue,
+    ),
+    /// A selected polynomial field or a common-field construction.
+    Field(
+        /// Owned handle to its defining field.
+        SelectedPolynomialField,
+    ),
+    /// A selected scalar with native or polynomial quotient coordinates.
+    Value(
+        /// Owned handle to the scalar and its field.
+        SelectedPolynomialValue,
+    ),
 }
 
-struct Reader<'a>(&'a [Admitted]);
+/// Resolves typed references exclusively against the validated graph prefix.
+struct Reader<'a>(
+    /// Prior records in the input graph’s order.
+    &'a [Admitted],
+);
 
 impl Reader<'_> {
+    /// Identify the offending index and the record or output list that requested it.
     fn invalid<E>(&self, reference: usize) -> Error<E> {
         Error::InvalidReference {
             node: self.0.len(),
@@ -52,6 +81,7 @@ impl Reader<'_> {
         }
     }
 
+    /// Resolve an earlier recursive quadratic field record.
     fn native_field<E>(&self, reference: usize) -> Result<RecursiveQuadraticField, E> {
         match self.0.get(reference) {
             Some(Admitted::NativeField(value)) => Ok(value.clone()),
@@ -59,6 +89,7 @@ impl Reader<'_> {
         }
     }
 
+    /// Resolve an earlier recursive quadratic coefficient value.
     fn native_value<E>(&self, reference: usize) -> Result<RecursiveQuadraticValue, E> {
         match self.0.get(reference) {
             Some(Admitted::NativeValue(value)) => Ok(value.clone()),
@@ -66,6 +97,7 @@ impl Reader<'_> {
         }
     }
 
+    /// Resolve an earlier selected field, including a reconstructed join.
     fn field<E>(&self, reference: usize) -> Result<SelectedPolynomialField, E> {
         match self.0.get(reference) {
             Some(Admitted::Field(value)) => Ok(value.clone()),
@@ -73,6 +105,7 @@ impl Reader<'_> {
         }
     }
 
+    /// Resolve an earlier selected scalar with its original field authority.
     fn value<E>(&self, reference: usize) -> Result<SelectedPolynomialValue, E> {
         match self.0.get(reference) {
             Some(Admitted::Value(value)) => Ok(value.clone()),
@@ -80,10 +113,12 @@ impl Reader<'_> {
         }
     }
 
+    /// Resolve all selected values in reference order, preserving repeated indices.
     fn values<E>(&self, references: &[usize]) -> Result<Vec<SelectedPolynomialValue>, E> {
         references.iter().map(|id| self.value(*id)).collect()
     }
 
+    /// Attribute a failed coordinate compatibility check to the record under construction.
     fn coordinates<E>(&self, valid: bool) -> Result<(), E> {
         if valid {
             Ok(())
@@ -92,6 +127,7 @@ impl Reader<'_> {
         }
     }
 
+    /// Rebuild one field or value using validated dependencies, checking original selections, signs and coordinate ownership.
     fn admit<C: SelectedAlgebraContext>(
         &self,
         definition: &SelectedPolynomialDefinitionNode,

@@ -1,3 +1,5 @@
+//! Export shared field and coordinate definitions in dependency order.
+
 use super::super::{Coordinates, FieldData, SelectedPolynomialField};
 use super::*;
 use crate::recursive_quadratic_field::{
@@ -5,17 +7,36 @@ use crate::recursive_quadratic_field::{
 };
 use std::{collections::HashMap, sync::Arc};
 
+/// One owned handle kept alive while assigning graph record indices.
 #[derive(Clone)]
 enum Input {
-    Field(SelectedPolynomialField),
-    Value(SelectedPolynomialValue),
-    NativeField(RecursiveQuadraticField),
-    NativeValue(RecursiveQuadraticValue),
+    /// A selected polynomial field or a common-field construction.
+    Field(
+        /// Owned handle to its defining field.
+        SelectedPolynomialField,
+    ),
+    /// A selected scalar with native or polynomial quotient coordinates.
+    Value(
+        /// Owned handle to the scalar and its field.
+        SelectedPolynomialValue,
+    ),
+    /// A base or extension in the recursive quadratic tower.
+    NativeField(
+        /// Native field supplying the radical basis.
+        RecursiveQuadraticField,
+    ),
+    /// A value represented in a recursive quadratic field.
+    NativeValue(
+        /// Native coefficient expression and its field.
+        RecursiveQuadraticValue,
+    ),
 }
 
+/// Variant tag and live allocation address for deduplication within this export.
 type Key = (u8, usize);
 
 impl Input {
+    /// Identify the allocation, with separate tags for selected and native storage.
     fn key(&self) -> Key {
         match self {
             Self::Field(v) => (0, Arc::as_ptr(&v.0) as usize),
@@ -28,6 +49,7 @@ impl Input {
         }
     }
 
+    /// List the prior records required to encode this input, preserving operand and coefficient order.
     fn dependencies(&self) -> Vec<Self> {
         match self {
             Self::Field(v) => match v.0.as_ref() {
@@ -84,6 +106,7 @@ impl Input {
         }
     }
 
+    /// Emit the original recipe using assigned indices for every dependency.
     fn node(&self, ids: &HashMap<Key, usize>) -> SelectedPolynomialDefinitionNode {
         use SelectedPolynomialDefinitionNode as Node;
         let id = |input: Self| ids[&input.key()];
@@ -173,6 +196,7 @@ impl Input {
     }
 }
 
+/// Visit dependencies before owners using an explicit stack and preserve repeated output indices. Exceeding the record cap discards the partial graph.
 pub(super) fn encode(
     values: &[SelectedPolynomialValue],
     limit: usize,

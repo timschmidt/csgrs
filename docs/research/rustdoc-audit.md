@@ -36670,10 +36670,53 @@ in both harnesses and the new source and point checks. Expansion registered
 27 and 14 tests respectively. Focused Clippy with warnings denied,
 workspace formatting, repository budget and scope-tool tests passed.
 
+## Selected polynomial definition graph (2 December 2026)
+
+Hypersolve owns these scalar construction records, their original selectors
+and the dependencies between coefficient fields under P1, P4–P6, P8 and
+P18–P20. The native base admits zero speed squares. An adjoined square
+root requires a strictly positive radicand. A polynomial extension requires
+one distinct root inside an open interval with nonroot endpoints. Replay
+checks even unused records before resolving the requested output indices.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hypersolve/src/selected_polynomial_field/definition.rs` | Public root selectors, nine record kinds and their payloads, record cap and typed replay errors. |
+| `crates/hypersolve/src/selected_polynomial_field/definition/encode.rs` | Iterative dependency order, allocation keys scoped to the export, original join operands, coefficient order and repeated output indices. |
+| `crates/hypersolve/src/selected_polynomial_field/definition/replay.rs` | Typed backward references, root and radical admission, field ownership, denominator signs, joins, strict decisions, exhaustion and ordered outputs. |
+| `crates/hypersolve/tests/selected_polynomial_replay.rs` | Eight witnesses and the separate child entry point, including rejected graphs, resource retry, native radicals, repeated roots, dependent field arithmetic and the original elliptic contact. |
+
+On the parent revision the alias witness accepted a single output in place
+of 1,000 and a no-op replay driver. The repaired witness checks the count,
+root indices across the test codec, shared field after replay and the equation
+of the selected value. It also requires a receipt after the receiving process
+checks the three roots and extends the tower. A one-output fixture and a
+no-op driver each failed the corresponding assertion.
+
+Swapping the serialized displacement coordinates in the elliptic fixture
+also passed the original test. The distance, signs and contact point all
+survive that swap. The witness now recovers the original corner from the
+replayed values using 4(x−dx)³ + 3 = 0 and y−dy = 1/2. The swapped fixture
+failed the first equation. The nine native replay tests, 13 join-retention
+tests and 13 downstream selected-point cases passed. The native parent
+also verified the dependent-root case with one fresh WASI Preview 1 child.
+
+Private Rustdoc rendered the schema, encoder and reader. All 50 selected
+fields had attached prose. The named-item inventory found documentation on
+106 of 118 emitted items. The remaining 12 are derived trait members with
+no separately attached documentation. Harness expansion registered nine
+tests. Focused Clippy passed with warnings denied.
+
+The historical graph replay record matched its archive digest across all
+145 files (9,456,865 bytes). Its admission report records 14 successful
+groups at the qualified revision. The later Hypercurve fixture checks the
+degree-nine equation for the independent cube-root sum and reconstructs its
+geometric point definition.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected polynomial graph replay increment
+Hypercurve future-work ledger at the combined pre-push qualification record
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
