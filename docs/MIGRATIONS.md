@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Affine projection from a zero-dimensional box (2026-12-02)
+
+For a nonempty matrix with zero columns and the unit parameter box,
+`IntervalMatrix::affine_enclosure` returns an accounted copy of the
+translation. This also applies when projecting an `AffineMap` on that
+box. Callers tracking dyadic work now pay only for copying the translation
+coordinates. For example, the constant point `127 × 2^-100` can be
+projected with a seven-bit budget. An empty parameter box still has an
+empty image.
+
 ## Coarse tangent and cotangent enclosures (2026-12-02)
 
 Hyperinterval can now complete finite tangent and cotangent images on the

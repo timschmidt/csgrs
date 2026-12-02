@@ -10,6 +10,10 @@
     feature = "dyadic",
     feature = "float-enclosure"
 ))]
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
+
 use hyperlattice_interval::{
     AffineChain, AffineMap, AffineSource, IntervalArithmetic, IntervalMatrix, IntervalVector,
 };
@@ -168,9 +172,27 @@ fn dyadic_runtime_words() {
 #[cfg(feature = "float-enclosure")]
 #[test]
 /// Run both IEEE backends on small integer words with exactly representable results.
-/// The enabled tests require a supported floating environment and do not skip errors.
+/// Without qualified arithmetic, appending the unique zero-dimensional map still
+/// preserves both possible source sets and the occupied map count.
 fn float_runtime_words() {
     use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
+    if !ieee::qualified() {
+        /// Exercise an empty word and a one-map word without requesting scalar one.
+        fn check<I: IntervalArithmetic<Context = ()> + core::fmt::Debug + PartialEq>() {
+            let unit = IntervalVector::<I, 0>::new([]).unwrap();
+            let identity = AffineMap::new(IntervalMatrix::new([]).unwrap(), unit.clone()).unwrap();
+            for source in [unit, IntervalVector::empty().unwrap()] {
+                let mut chain = AffineChain::<_, _, 0, 1>::new(source.clone());
+                assert_eq!(chain.enclosure(&mut ()).unwrap(), source);
+                chain.push(identity.clone()).unwrap();
+                assert_eq!(chain.map_count(), 1);
+                assert_eq!(chain.enclosure(&mut ()).unwrap(), source);
+            }
+        }
+        check::<F32Enclosure>();
+        check::<F64Enclosure>();
+        return;
+    }
     qualify(|a, b| F32Enclosure::new(a as f32, b as f32).unwrap(), || ());
     qualify(|a, b| F64Enclosure::new(a.into(), b.into()).unwrap(), || ());
 }
@@ -339,7 +361,12 @@ fn runtime_budget_is_shared_with_sources_copies_and_outer_maps() {
         outer.enclosure(&mut DyadicBudget::new(256, spent - 1)),
         Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
     );
-    assert!(outer.enclosure(&mut DyadicBudget::new(256, spent)).is_ok());
+    let mut exact = DyadicBudget::new(256, spent);
+    assert_eq!(
+        outer.enclosure(&mut exact).unwrap().lanes(),
+        Some(&[scalar(25, 205)])
+    );
+    assert_eq!(exact.remaining_work(), 0);
     let empty = outer
         .restrict_parameters(
             &IntervalVector::empty().unwrap(),

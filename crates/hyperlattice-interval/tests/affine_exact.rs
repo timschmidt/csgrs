@@ -3,6 +3,58 @@
 //! Inverse maps cancel before projection; replay retains source parameters and point
 //! coefficients rather than substituting a previously rounded coordinate enclosure.
 
+#[cfg(feature = "dyadic")]
+#[test]
+/// A map from the unit product returns its translation on the translation's own grid.
+/// A seven-bit copy fits even when adding a manufactured zero would need more bits.
+fn unit_parameter_image_only_budgets_the_translation_copy() {
+    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
+    use hyperlattice_interval::{AffineMap, IntervalLatticeError, IntervalMatrix, IntervalVector};
+
+    let unit = IntervalVector::new([]).unwrap();
+    let matrix = IntervalMatrix::new([[]]).unwrap();
+    let translation = IntervalVector::new([I::point(127.into(), -100).unwrap()]).unwrap();
+    let image = AffineMap::new(matrix.clone(), translation.clone())
+        .unwrap()
+        .image(unit.clone());
+    let empty = IntervalVector::empty().unwrap();
+    // Copying two seven-bit endpoint mantissas costs fourteen linear work units.
+    let copy_work = 14;
+    assert_eq!(
+        image.enclosure(&mut DyadicBudget::new(7, copy_work - 1)),
+        Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+    );
+    assert_eq!(
+        image.enclosure(&mut DyadicBudget::new(6, 1000)),
+        Err(IntervalLatticeError::Scalar(IntervalError::SizeExhausted))
+    );
+    let mut exact = DyadicBudget::new(7, copy_work);
+    assert_eq!(image.enclosure(&mut exact).unwrap(), translation);
+    assert_eq!(exact.remaining_work(), 0);
+
+    let uncertain = IntervalVector::new([I::new((-127).into(), 63.into(), -100).unwrap()]).unwrap();
+    assert_eq!(
+        matrix
+            .affine_enclosure(&unit, &uncertain, &mut DyadicBudget::new(7, copy_work))
+            .unwrap(),
+        uncertain
+    );
+
+    let empty_source = IntervalVector::empty().unwrap();
+    let empty_matrix = IntervalMatrix::empty().unwrap();
+    for (a, x, b) in [
+        (&matrix, &empty_source, &translation),
+        (&empty_matrix, &unit, &translation),
+        (&matrix, &unit, &empty),
+    ] {
+        assert_eq!(
+            a.affine_enclosure(x, b, &mut DyadicBudget::new(0, 0))
+                .unwrap(),
+            empty
+        );
+    }
+}
+
 #[cfg(feature = "rational")]
 #[test]
 /// Cancel a fractional triangular map and translation over large rational source bounds.
@@ -13,10 +65,15 @@ fn fractional_inverse_retains_large_rational_parameters() {
     use hyperlattice_interval::hyperinterval::RationalInterval as I;
     use hyperlattice_interval::{AffineMap, IntervalMatrix, IntervalVector};
     let p = |s: &str| I::point(s.parse().unwrap());
-    let source=IntervalVector::new([
-        I::new("-123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789/7".parse().unwrap(),"123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789/13".parse().unwrap()).unwrap(),
-        I::new("-19/17".parse().unwrap(),"23/19".parse().unwrap()).unwrap(),
-    ]).unwrap();
+    /// Common magnitude of the first coordinate's two endpoint numerators.
+    const NUMERATOR: &str = "123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
+    let lower = format!("-{NUMERATOR}/7").parse().unwrap();
+    let upper = format!("{NUMERATOR}/13").parse().unwrap();
+    let source = IntervalVector::new([
+        I::new(lower, upper).unwrap(),
+        I::new("-19/17".parse().unwrap(), "23/19".parse().unwrap()).unwrap(),
+    ])
+    .unwrap();
     let first = AffineMap::new(
         IntervalMatrix::new([[p("1/2"), p("1/3")], [p("0"), p("1/5")]]).unwrap(),
         IntervalVector::new([p("1/7"), p("-1/11")]).unwrap(),

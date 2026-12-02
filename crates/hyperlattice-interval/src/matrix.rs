@@ -202,19 +202,22 @@ impl<I: IntervalArithmetic, const R: usize, const C: usize> IntervalMatrix<I, R,
     /// Correlation between output coordinates is not retained. This does not
     /// construct the exact correlated affine image of a box.
     ///
-    /// Checks empty translation first, avoiding even a product that would overflow.
-    /// Otherwise finishes the entire matrix-vector enclosure before adding translation
-    /// coordinatewise. Both phases share context, with no refund if the second fails.
+    /// Any empty operand gives empty. For a nonempty zero-dimensional input,
+    /// the result is an accounted copy of the translation, including when its
+    /// coordinates are intervals. For a positive input dimension, the entire
+    /// matrix-vector product precedes coordinatewise addition. Both phases share
+    /// context, with no refund if the second fails.
     pub fn affine_enclosure(
         &self,
         vector: &IntervalVector<I, C>,
         translation: &IntervalVector<I, R>,
         context: &mut I::Context,
     ) -> Result<IntervalVector<I, R>, IntervalLatticeError> {
-        // Empty translation makes the entire source domain empty; do not perform
-        // arithmetic that has no image (and could overflow).
-        if translation.is_empty() {
+        if translation.is_empty() || self.is_empty() || vector.is_empty() {
             return IntervalVector::empty();
+        }
+        if C == 0 {
+            return translation.hull(&IntervalVector::empty()?, context);
         }
         self.mul_vector(vector, context)?.add(translation, context)
     }

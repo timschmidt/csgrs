@@ -226,6 +226,36 @@ impl<I: IntervalArithmetic, S: AffineSource<I, C>, const R: usize, const C: usiz
     /// Restrict the immediate source first, then copy this last map. Recursion
     /// therefore copies inner maps before outer maps. Copies still occur when
     /// the restricted domain is empty, so empty results can require resources.
+    ///
+    /// Projecting onto the first coordinate leaves the second coordinate
+    /// available for subsequent parameter restrictions.
+    ///
+    /// ```
+    /// # #[cfg(feature = "fixed")] {
+    /// use hyperlattice_interval::{AffineChain, AffineMap, IntervalMatrix, IntervalVector};
+    /// use hyperlattice_interval::hyperinterval::FixedInterval;
+    /// type I = FixedInterval<i32, 0>;
+    /// let x = I::new(1, 2)?;
+    /// let domain = IntervalVector::new([x, I::new(-1, 1)?])?;
+    /// let project = AffineMap::new(
+    ///     IntervalMatrix::new([[I::point(1)?, I::point(0)?]])?,
+    ///     IntervalVector::new([I::point(0)?])?,
+    /// )?;
+    /// let image = project.image(domain);
+    /// let bottom = IntervalVector::new([x, I::point(-1)?])?;
+    /// let top = IntervalVector::new([x, I::point(1)?])?;
+    /// let lower = image.restrict_parameters(&bottom, &mut ())?;
+    /// let upper = image.restrict_parameters(&top, &mut ())?;
+    /// assert_ne!(lower.parameter_domain(), upper.parameter_domain());
+    /// for face in [lower, upper] {
+    ///     assert_eq!(face.enclosure(&mut ())?, IntervalVector::new([x])?);
+    /// }
+    /// let chain = AffineChain::<_, _, 1, 0>::new(lower);
+    /// let disjoint = chain.restrict_parameters(&top, &mut ())?;
+    /// assert!(disjoint.enclosure(&mut ())?.is_empty());
+    /// # }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn restrict_parameters(
         &self,
         restriction: &S::Parameters,

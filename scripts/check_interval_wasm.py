@@ -17,6 +17,7 @@ import time
 
 
 def floating_operations(assembly):
+    """List floating arithmetic opcodes in folded Binaryen text, ignoring bit transfers."""
     # wasm-dis emits folded instructions. Skip quoted names and data, which
     # can themselves contain text that looks like an instruction.
     tokens = re.finditer(r'"(?:\\.|[^"\\])*"|;;[^\n]*|\(([if]\d+(?:x\d+)?)\.([a-z][a-z0-9_]*)(?=[\s)])', assembly)
@@ -36,6 +37,7 @@ def floating_operations(assembly):
 
 
 def main():
+    """Build the linked clients and record completed runtime, codegen and guest checks."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", default="stable")
     parser.add_argument("--target", choices=("wasm32-unknown-unknown", "wasm32-wasip1"), default="wasm32-unknown-unknown")
@@ -52,6 +54,7 @@ def main():
     commands = []
 
     def run(name, command, *, timeout=900):
+        """Write separate output streams and record the exit status before accepting a step."""
         start = time.monotonic()
         with (output / f"{name}.log").open("w") as log, (output / f"{name}.stderr.log").open("w") as errors:
             result = subprocess.run(command, cwd=root, env=env, stdout=log, stderr=errors, timeout=timeout)
@@ -159,6 +162,7 @@ def main():
         passed = {}
         for name, features, selection in [
             ("arithmetic", "fixed,dyadic,float-enclosure-wasip1", ["--lib", "--tests"]),
+            ("unqualified_affine", "float-enclosure", ["--test", "affine", "--test", "affine_chain"]),
             ("replay", "fixed,serde", ["--test", "replay"]),
             ("shape_replay", "fixed,serde", ["--test", "shape_replay"]),
         ]:
@@ -167,6 +171,12 @@ def main():
             run(log, [*test_command, "--features", features, *selection,
                       "--", "--test-threads=1", "--nocapture"])
             transcript = (output / f"{log}.log").read_text()
+            if name in {"arithmetic", "unqualified_affine"}:
+                affine_cases = {"exhaustive_strict_float_affine_chains", "float_runtime_words",
+                                "exact_subnormal_definitions_survive_projection_underflow"}
+                missing = affine_cases - set(re.findall(r"^test (\S+) \.\.\. ok$", transcript, re.MULTILINE))
+                if missing:
+                    raise SystemExit(f"Missing affine guest tests in {log}: {sorted(missing)}")
             passed[name] = sum(map(int, re.findall(r"^test result: ok\. (\d+) passed;", transcript, re.MULTILINE)))
             if not passed[name]:
                 raise SystemExit(f"No passing guest tests in {log}")

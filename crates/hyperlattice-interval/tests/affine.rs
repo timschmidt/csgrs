@@ -10,6 +10,10 @@
     feature = "dyadic",
     feature = "float-enclosure"
 ))]
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
+
 use hyperlattice_interval::{
     AffineMap, AffineSource, IntervalArithmetic, IntervalMatrix, IntervalVector,
 };
@@ -193,9 +197,29 @@ fn exhaustive_dyadic_affine_chains() {
 #[cfg(feature = "float-enclosure")]
 #[test]
 /// Run both IEEE backends on small integer fixtures with exactly representable results.
-/// Enabled tests require a supported floating environment; errors are not skipped.
+/// Without qualified IEEE arithmetic, a zero-dimensional map still acts on unit and empty.
 fn exhaustive_strict_float_affine_chains() {
     use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
+    if !ieee::qualified() {
+        /// Both sets in dimension zero have distinct images under the unique unit map.
+        fn check<I: IntervalArithmetic<Context = ()> + core::fmt::Debug + PartialEq>() {
+            let unit = IntervalVector::<I, 0>::new([]).unwrap();
+            let identity = AffineMap::new(IntervalMatrix::new([]).unwrap(), unit.clone()).unwrap();
+            for source in [unit, IntervalVector::empty().unwrap()] {
+                assert_eq!(
+                    identity
+                        .clone()
+                        .image(source.clone())
+                        .enclosure(&mut ())
+                        .unwrap(),
+                    source
+                );
+            }
+        }
+        check::<F32Enclosure>();
+        check::<F64Enclosure>();
+        return;
+    }
     qualify(|a, b| F32Enclosure::new(a as f32, b as f32).unwrap(), || ());
     qualify(|a, b| F64Enclosure::new(a.into(), b.into()).unwrap(), || ());
 }
@@ -250,8 +274,20 @@ fn off_grid_definitions_and_overflow_remain_consumable() {
 /// Keep half of the least positive IEEE subnormal as an exact retained definition.
 /// Its projection widens to include zero, while later doubling restores the original
 /// point. Optional Serde roundtrip preserves the definition before that next map.
+/// Without qualified arithmetic, construction rejects the subnormal at both widths.
 fn exact_subnormal_definitions_survive_projection_underflow() {
-    use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
+    use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
+    if !ieee::qualified() {
+        assert_eq!(
+            F32Enclosure::point(f32::from_bits(1)),
+            Err(IntervalError::UnqualifiedEnvironment)
+        );
+        assert_eq!(
+            F64Enclosure::point(f64::from_bits(1)),
+            Err(IntervalError::UnqualifiedEnvironment)
+        );
+        return;
+    }
     /// Instantiate subnormal projection/reuse assertions for matching IEEE interval/float types.
     /// Use the least positive subnormal and exact half/two coefficients; no rounded
     /// intermediate enclosure is adopted as the source of the next retained operation.
