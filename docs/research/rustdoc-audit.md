@@ -36988,10 +36988,94 @@ radical failed independently in native and WASI receivers. The repository
 file scan covered 4,605 tracked paths, including 3,013 Rust sources.
 The full workflow matrix remains waived for this session.
 
+## Smooth circular skeletons and simultaneous event incidence
+
+Hypercurve owns the two decisions in this review. The geometric input is a
+validated connected contour on one circle, with a positive radius and
+codirected arcs. The graph input is a node with one or more recorded event
+transitions at a shared exact position and time (P6, P15, P18, P19).
+
+At `2b1a32446`, splitting the arc from (7, −3) to (5, 1) on the circle
+centered at (2, −3) at one third of its angular sweep caused
+`UncertainSelfContact` on a simple closed traversal. The recognizer tried
+to prove the radial incidence of a constructed interior point again. The
+whole-file review of `crates/hypercurve/src/straight_skeleton/smooth_circle.rs`
+covers the shared center and traversal checks, single-cover proof, interior
+witness fallback, uncertain outcomes and completed disk graph.
+
+On a closed codirected chain, an intermediate return to the starting point
+proves a second turn. With two arcs the builder checks their shared junction.
+With more arcs every possible intermediate return lies in a closed sweep
+between the first and last arcs. One proved hit settles the result even when
+another sweep is undecided. If the starting point leaves the result open, an
+interior point of an arc can independently distinguish the covers using its
+known incidence on the common circle. This argument requires positive radius,
+validated closure and at most a full turn per individual arc.
+
+Rechecked all of `crates/hypercurve/tests/straight_skeleton_circular_pairs.rs`.
+The public corpus includes a subdivided circle, distinct single and repeated
+covers, and a second turn that crosses the starting point strictly inside an
+arc. It checks both traversals, the contour and path entry points, certainty,
+the empty smooth-circle graph, final time, original edge count and event
+multiplicity. The unequal-radius lens also checks the starting graph node
+and both incident supports for each timed hyperbolic branch.
+
+In `crates/hypercurve/src/straight_skeleton.rs` and
+`crates/hypercurve/src/straight_skeleton/tests.rs`, reviewed the line split
+contact projection, graph-node merge rules and source-collapse lookup and
+replacement. After the terminal vertex assembler added incidence at the
+line split at (87/4, 7/4), time 7/4, the previous projection returned an
+empty list while the graph still counted one split. The receiving query now
+reads all clustered transitions. The vertex collapse regression starts from
+an edge collapse, adds a terminal contact and then reclassifies one
+collapse as a bubble. The vertex keeps its incident edges, the other
+collapsed edges remain recorded, and a repeated replacement leaves the
+result intact. These graph-level controls exercise the node assembler
+directly. The two large parent files remain under semantic review.
+
+Private all-feature release Rustdoc emitted 400 authored declarations in
+the parent implementation and four in the circle module. All 404 carry
+documentation. The parent also has 103 derived trait members without
+item-local prose. The circular-pair integration target renders its module
+documentation, and its expanded libtest registers all five documented
+tests. The graph collector nested inside `line_split_contacts` and the
+circle module's uncertainty test were checked in source.
+
+### Polynomial projection and the H07–H08 work queue
+
+Read all of `crates/hypercurve/tests/polynomial_projection.rs`. Documented
+the three fixture helpers and all nine cases. The quadratic error oracle
+bounds each chord by the exact secant error, and the cubic oracle bounds
+error between vertices even when endpoints and midpoint share an ordinate.
+The cusp case now also checks the displayed tip at the correct end after
+reversal and at (1, 3) after the translated quarter-turn. The source retains
+its selected branch throughout. The SVG cases use native branch replay,
+then split the path or recombine the filled regions. The host SVG-enabled
+private harness inventory includes the documented root and three helpers.
+The expanded libtest registers nine tests.
+
+Reviewed the open dependencies through section 8 of
+`crates/hypercurve/FUTURE_WORK.md`. The R05 split-point experiment remains
+withdrawn. The revised H07 and H08 entries identify the demonstrated vertical
+charts, trim-only chamfer, finite projection and fresh-process path replay.
+The parabola cap fixture still requires typed blockers on its nonzero round
+offset and circular fillet.
+
+The all-feature native release checks passed 73 straight-skeleton library
+tests and 24 circular-pair, radical and self-contact integration tests.
+The four polynomial suites passed all 43 cases, including the fresh-process
+replays and a second chamfer on a generated chord. Hypercurve's private HTML
+build and Clippy library and test checks passed with warnings denied. The
+straight-skeleton fuzz target compiled. On WASI Preview 1, Node ran all five
+circular-pair, fourteen radical and seven polynomial projection cases
+available without default features. Formatting,
+spelling, repository size and the ten file-scope inventory tests passed.
+The file inventory includes 4,606 tracked paths and 3,014 Rust sources.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the open dependencies following selected-query publication
+Hypercurve future-work ledger at section 9 on selected-root comparison and fillet centres
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.

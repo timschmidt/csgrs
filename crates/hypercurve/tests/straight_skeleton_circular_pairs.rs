@@ -1,5 +1,5 @@
-//! Exact terminal positions, source indices and carrier families of two-arc
-//! wavefronts, with a smooth line–circle junction as a linear control.
+//! Terminal positions, selected conic branches and source indices of circular wavefronts,
+//! including smooth single covers, repeated traversals and line–circle junctions.
 
 use hypercurve::{
     CircularArc2, Contour2, Curve2, CurvePath2, LineSeg2, Point2, Segment2,
@@ -198,6 +198,22 @@ fn unequal_lens_retains_both_timed_hyperbolic_branches() {
         let StraightSkeletonArcGeometry2::ConicBranch(branch) = arc.geometry() else {
             panic!("unequal lens needs a hyperbola");
         };
+        let start = &graph.nodes()[arc.start_node()];
+        assert_eq!(start.point(), source.segments()[index].start());
+        assert_eq!(start.time(), &Real::zero());
+        assert_eq!(
+            start.kind(),
+            &StraightSkeletonNodeKind2::SourceVertex {
+                source_vertex: index
+            }
+        );
+        assert_eq!(
+            arc.kind(),
+            &StraightSkeletonArcKind2::VertexBisector {
+                left_source_edge: 1 - index,
+                right_source_edge: index,
+            }
+        );
         let terminal = &graph.nodes()[arc.end_node()];
         assert_eq!(terminal.point(), &Point2::from_values(1, 0));
         assert_eq!(terminal.time(), &Real::from(2));
@@ -307,6 +323,104 @@ fn shrinking_caps_finish_at_the_certified_terminal_ridge() {
                     .unwrap();
                 let ends = [ridge.start_node(), ridge.end_node()].map(|i| graph.nodes()[i].point());
                 assert!(ends.contains(&&p(0, bottom_y)) && ends.contains(&&p(0, height)));
+            }
+        }
+    }
+}
+
+/// A smooth circle has no skeleton branches, including after an angular restriction.
+/// Traversing it twice must be rejected even when the second lap uses different junctions.
+#[test]
+fn smooth_circle_cover_is_independent_of_arc_subdivision() {
+    let center = Point2::from_values(2, -3);
+    let point = |x: i64, y: i64| Point2::from_values(x + 2, y - 3);
+    let arc =
+        |start, end| CircularArc2::try_from_center(start, end, center.clone(), false).unwrap();
+    let a = point(5, 0);
+    let b = point(3, 4);
+    let c = point(-4, 3);
+    let d = point(-3, -4);
+    let first = arc(a.clone(), b.clone());
+    let third = (Real::one() / Real::from(3)).unwrap();
+    let (one, two) = first.split_at_sweep_fraction(&third).unwrap();
+    let lap = vec![
+        one,
+        two,
+        arc(b.clone(), c.clone()),
+        arc(c.clone(), d.clone()),
+        arc(d.clone(), a.clone()),
+    ];
+    let mut double = lap.clone();
+    double.extend([arc(a.clone(), d.clone()), arc(d.clone(), a.clone())]);
+    // The transition from d to b passes through a strictly inside its sweep.
+    let interior_return = [
+        a.clone(),
+        c.clone(),
+        d.clone(),
+        b.clone(),
+        point(-5, 0),
+        a.clone(),
+    ]
+    .windows(2)
+    .map(|w| arc(w[0].clone(), w[1].clone()))
+    .collect();
+    let full = arc(a.clone(), a.clone());
+    for (arcs, simple) in [
+        (lap, true),
+        (double, false),
+        (interior_return, false),
+        (vec![arc(a.clone(), c.clone()), arc(c, a)], true),
+        (vec![full.clone()], true),
+        (vec![full.clone(), full], false),
+    ] {
+        let segments: Vec<_> = arcs.into_iter().map(Segment2::Arc).collect();
+        for ring in [
+            segments.clone(),
+            segments.iter().rev().map(Segment2::reversed).collect(),
+        ] {
+            let contour = Contour2::try_new(ring).unwrap();
+            let evidence = contour.straight_skeleton().unwrap();
+            let path = CurvePath2::try_new(
+                contour
+                    .segments()
+                    .iter()
+                    .map(|segment| {
+                        let Segment2::Arc(arc) = segment else {
+                            unreachable!()
+                        };
+                        Curve2::from(arc.clone())
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            assert_eq!(path.straight_skeleton().unwrap(), evidence);
+            assert_eq!(
+                provisional(|| contour.straight_skeleton())
+                    .certified()
+                    .unwrap()
+                    .unwrap(),
+                evidence
+            );
+            assert_eq!(evidence.source_edge_count(), segments.len());
+            if simple {
+                let graph = evidence
+                    .skeleton()
+                    .unwrap_or_else(|| panic!("single cover blocked: {:?}", evidence.blocker()));
+                assert_eq!(graph.source_edge_count(), segments.len());
+                assert!(graph.nodes().is_empty() && graph.arcs().is_empty());
+                assert_eq!(graph.maximum_time(), &Real::from(5));
+                assert_eq!(evidence.event_count(), 1);
+                assert_eq!(
+                    evidence.simultaneous_event_count(),
+                    usize::from(segments.len() > 1)
+                );
+            } else {
+                assert_eq!(
+                    evidence.blocker(),
+                    Some(&StraightSkeletonBlocker2::SelfContact)
+                );
+                assert!(evidence.skeleton().is_none());
+                assert_eq!(evidence.event_count(), 0);
             }
         }
     }

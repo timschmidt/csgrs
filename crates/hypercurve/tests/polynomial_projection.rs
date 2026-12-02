@@ -13,10 +13,13 @@ use hypersolve::bivariate_topology::{
 };
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 
+/// Form an exact fixture ratio. Every caller supplies a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Decompose the zero set inside the two closed coordinate intervals. Row i holds
+/// the coefficients in y multiplying x to the power i.
 fn curves(rows: &[&[i32]], first: [i32; 2], second: [i32; 2]) -> PolynomialCurveSet2 {
     let equation = BivariatePolynomial::new(
         rows.iter()
@@ -36,6 +39,7 @@ fn curves(rows: &[&[i32]], first: [i32; 2], second: [i32; 2]) -> PolynomialCurve
         .unwrap()
 }
 
+/// Require a decided non-strict upper bound under the strict predicate policy.
 fn leq(first: &Real, second: &Real) {
     assert!(matches!(
         compare_reals(first, second, PredicatePolicy::STRICT).value(),
@@ -43,6 +47,7 @@ fn leq(first: &Real, second: &Real) {
     ));
 }
 
+/// Check each dyadic parabola vertex and its full secant error bound, then split the original exact curve.
 #[test]
 fn polynomial_projection_preserves_the_exact_source() {
     let source = curves(&[&[1, 2], &[], &[-2]], [-1, 1], [-1, 1]);
@@ -89,6 +94,8 @@ fn polynomial_projection_preserves_the_exact_source() {
     assert!(right.end().coincides_with(&curve.end()).unwrap());
 }
 
+/// Project a cusp branch from its singular endpoint to the positive root of x² = 1/2,
+/// including its reverse and a scaled quarter-turn. Check finite output and retained endpoints.
 #[test]
 fn polynomial_projection_handles_selected_trims_and_singular_endpoints() {
     let source = curves(&[&[0, 0, 1], &[], &[], &[-1]], [0, 1], [-1, 1]);
@@ -113,16 +120,31 @@ fn polynomial_projection_handles_selected_trims_and_singular_endpoints() {
         3.into(),
     )
     .unwrap();
-    for curve in [
-        curve.clone(),
-        curve.reversed().unwrap(),
-        curve.transform_similarity(&transform).unwrap(),
+    for (curve, cusp, cusp_is_start) in [
+        (curve.clone(), [0.0, 0.0], true),
+        (curve.reversed().unwrap(), [0.0, 0.0], false),
+        (
+            curve.transform_similarity(&transform).unwrap(),
+            [1.0, 3.0],
+            true,
+        ),
     ] {
         let path = CurvePath2::try_new(vec![curve.clone()]).unwrap();
         let projected = path
             .project_to_finite_polyline(&FiniteProjectionOptions::try_new(0.02).unwrap())
             .unwrap();
         assert!(projected.points().len() >= 2);
+        let (start, end) = (
+            projected.points().first().unwrap(),
+            projected.points().last().unwrap(),
+        );
+        let (tip, cut) = if cusp_is_start {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        assert_eq!(*tip, cusp);
+        assert_ne!(*cut, cusp);
         assert!(
             projected
                 .points()
@@ -141,6 +163,8 @@ fn polynomial_projection_handles_selected_trims_and_singular_endpoints() {
     }
 }
 
+/// Bound every cubic secant using the second derivative and check both lobes,
+/// which endpoint and midpoint samples alone would miss.
 #[test]
 fn polynomial_projection_bounds_waves_between_equal_samples() {
     // y=16x^3-24x^2+8x vanishes at both endpoints and their midpoint.
@@ -176,6 +200,8 @@ fn polynomial_projection_bounds_waves_between_equal_samples() {
     );
 }
 
+/// Exercise subdivision and work limits on the same exact source. A larger allowance
+/// reproduces the ordinary polyline and a later zero-work attempt still fails.
 #[test]
 fn polynomial_projection_exhausts_and_retries_without_partial_output() {
     use hypercurve::{ExactCurveError, UncertaintyReason};
@@ -225,6 +251,7 @@ fn polynomial_projection_exhausts_and_retries_without_partial_output() {
     );
 }
 
+/// Project (x, y)/(2 + y), check the rounded display endpoints, then split in the retained source chart.
 #[test]
 fn polynomial_projection_transports_original_rational_maps() {
     let source = curves(&[&[1, 2], &[], &[-2]], [-1, 1], [-1, 1]);
@@ -258,6 +285,8 @@ fn polynomial_projection_transports_original_rational_maps() {
     );
 }
 
+/// After translation by 2⁶⁰ the endpoint rounding exceeds the allowed chord error.
+/// The projection must report a predicate blocker.
 #[test]
 fn polynomial_projection_rejects_an_unrepresentable_error_budget() {
     use hypercurve::{ExactCurveError, UncertaintyReason};
@@ -279,6 +308,8 @@ fn polynomial_projection_rejects_an_unrepresentable_error_budget() {
     );
 }
 
+/// Reload a mapped, transformed and reversed branch, compare three exact evaluations,
+/// and check its split endpoints, shared source and deterministic re-export.
 #[cfg(feature = "svg")]
 #[test]
 fn polynomial_svg_replay_preserves_maps_reversal_and_further_restriction() {
@@ -343,6 +374,8 @@ fn polynomial_svg_replay_preserves_maps_reversal_and_further_restriction() {
     assert_eq!(export_svg_document(&replay).unwrap(), text);
 }
 
+/// Check the reloaded parabolic cap against its defining inequalities and Boolean identities.
+/// Repeat the set comparison after subtracting a hole and adding a disconnected cap.
 #[cfg(feature = "svg")]
 #[test]
 fn polynomial_filled_svg_replay_reenters_the_shared_arrangement() {
@@ -488,6 +521,7 @@ fn polynomial_filled_svg_replay_reenters_the_shared_arrangement() {
     assert_eq!(export_svg_document(&replay).unwrap(), text);
 }
 
+/// Check the restricted abscissa bounds before and after translation and verify shared source identity.
 #[test]
 fn polynomial_bounds_keep_selected_abscissas_before_images() {
     let source = curves(&[&[0, 0, 1], &[-1]], [-1, 1], [-2, 2]);

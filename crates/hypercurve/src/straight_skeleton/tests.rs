@@ -2972,6 +2972,98 @@ fn line_contact_query_reports_split_after_an_earlier_edge_collapse() {
     );
 }
 
+/// A terminal vertex contact can share a node with an already recorded line split.
+/// Reading the graph must preserve that split and its original support indices.
+#[test]
+fn line_contact_query_retains_a_split_in_a_shared_event_node() {
+    let source = contour(&[
+        (0, 0),
+        (30, 0),
+        (30, 24),
+        (20, 24),
+        (20, 7),
+        (17, 11),
+        (17, 24),
+        (0, 24),
+    ]);
+    let mut graph = source.straight_skeleton().unwrap().into_skeleton().unwrap();
+    let time = (r(7) / r(4)).unwrap();
+    let point = Point2::new((r(87) / r(4)).unwrap(), time.clone());
+    let expected = StraightSkeletonGlobalContactEvent2 {
+        time: time.clone(),
+        point: point.clone(),
+        kind: StraightSkeletonGlobalContactKind2::Split {
+            source_vertex: 4,
+            left_source_edge: 3,
+            right_source_edge: 4,
+            hit_source_edge: 0,
+        },
+    };
+    assert_eq!(graph.line_split_contacts(), std::slice::from_ref(&expected));
+    let index = terminal_vertex_node(
+        &mut graph.nodes,
+        point,
+        &time,
+        vec![0, 3, 4],
+        &CurveContext::STRICT,
+    )
+    .unwrap();
+    assert!(matches!(
+        graph.nodes[index].kind(),
+        StraightSkeletonNodeKind2::EventCluster { .. }
+    ));
+    assert_eq!(skeleton_split_event_count(&graph), 1);
+    assert_eq!(graph.line_split_contacts(), [expected]);
+}
+
+/// A terminal vertex retains its incident supports when one of its recorded collapses
+/// is reclassified as a bubble, including when another transition records that collapse.
+#[test]
+fn bubble_reclassification_preserves_shared_vertex_incidence() {
+    let mut nodes = vec![StraightSkeletonNode2 {
+        point: Point2::from_values(2, 3),
+        time: r(1),
+        kind: StraightSkeletonNodeKind2::EdgeEvent {
+            collapsed_source_edges: vec![2, 4],
+        },
+    }];
+    terminal_vertex_node(
+        &mut nodes,
+        Point2::from_values(2, 3),
+        &r(1),
+        vec![1, 2, 4],
+        &CurveContext::STRICT,
+    )
+    .unwrap();
+    let kind = &mut nodes[0].kind;
+    assert!(node_kind_contains_source_collapse(kind, 4));
+    merge_straight_skeleton_node_kind(
+        kind,
+        StraightSkeletonNodeKind2::EdgeEvent {
+            collapsed_source_edges: vec![4, 7],
+        },
+    )
+    .unwrap();
+    let before = kind.clone();
+    assert!(!replace_source_collapse_with_bubble(kind, 1));
+    assert_eq!(*kind, before);
+    assert!(replace_source_collapse_with_bubble(kind, 4));
+    let StraightSkeletonNodeKind2::EventCluster { events } = kind else {
+        panic!("vertex contact and bubble share one node")
+    };
+    assert_eq!(events.len(), 3);
+    assert!(events.contains(&StraightSkeletonNodeKind2::VertexEvent {
+        incident_source_edges: vec![1, 2, 4],
+        collapsed_source_edges: vec![2]
+    }));
+    assert!(events.contains(&StraightSkeletonNodeKind2::EdgeEvent {
+        collapsed_source_edges: vec![7]
+    }));
+    assert!(events.contains(&StraightSkeletonNodeKind2::BubbleEvent { source_edge: 4 }));
+    assert!(!node_kind_contains_source_collapse(kind, 4));
+    assert!(!replace_source_collapse_with_bubble(kind, 4));
+}
+
 /// Follow a mixed contour's split candidate onto its finite moving edge and check its
 /// materialization in the skeleton.
 #[test]

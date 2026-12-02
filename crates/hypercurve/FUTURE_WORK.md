@@ -2858,16 +2858,22 @@ plan and recorded capability gaps remain open.
   rational images, further pair images and selected coefficient fields still
   need their own source-domain and incidence proofs; source-x monotonicity is
   not world-x monotonicity.
-- **Repeated and vertical components (H07).** See `hypersolve/FUTURE_WORK.md`.
+- **Repeated and vertical components (H07).** Hypercurve's vertical-component
+  tests cover coordinate exchange, retained defining powers, selected quintic
+  columns and admission of vertical edges to a reconstructed region. The
+  solver tracks the remaining general topology work. [Hypersolve work ledger](../hypersolve/FUTURE_WORK.md)
 - **Complete implicit regions and BRep trims (H08).** The unchanged H08 cap
   now passes loop orientation and shared `CurveRegion2` admission. The bounded
   region corpus exercises retained graph supports, holes, disconnected and
   touching material, mixed circles, exact trims and later operations. This
   does not complete arbitrary implicit branches, coefficient fields, singular
-  sectors, image maps or BRep trimming. Nonzero polynomial-support offsets,
-  corner edits, finite projection and fresh-process native replay still need
-  their own acceptance work. Source/root/domain and contact evidence must
-  remain available throughout those extensions.
+  sectors, image maps or BRep trimming. On the original parabola cap, a
+  trim-only chord-setback chamfer survives reconstruction and Boolean
+  comparison. Finite projection bounds the cap's display chords and retains
+  the exact branch. A separate algebraic path chamfer replays in a fresh
+  process and recovers both selected cuts. The cap's nonzero round offset
+  and circular fillet still report `Unsupported`. Extending these operations
+  to other inputs requires preserving source, root, domain and contact evidence.
 
 ## 9. Selected-root comparison, fillet centres and tangent events (2026-10-23)
 

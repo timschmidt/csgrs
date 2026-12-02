@@ -22,6 +22,7 @@ mod pair_tracking;
 use pair_tracking::*;
 
 mod path;
+mod smooth_circle;
 
 mod line_builders;
 use line_builders::*;
@@ -280,7 +281,8 @@ pub struct StraightSkeletonSpliceEvent2 {
 pub enum StraightSkeletonGlobalContactKind2 {
     /// A reflex vertex contacts the strict interior of a nonincident edge.
     Split {
-        /// Reflex junction contacting the target.
+        /// Index of the outgoing source edge at the moving reflex junction. On
+        /// the initial contour this is also the index of the authored vertex.
         source_vertex: usize,
         /// Segment entering the reflex junction.
         left_source_edge: usize,
@@ -618,7 +620,7 @@ impl StraightSkeletonNode2 {
 }
 
 /// Collect a collapse transition’s support identities, lifting source indices into the shared
-/// provenance type. Other event classes have no such collapse list.
+/// provenance type. A vertex contact keeps its incident and collapsed edges separately.
 fn collapsed_support_provenance(
     kind: &StraightSkeletonNodeKind2,
 ) -> Option<Vec<StraightSkeletonSupportProvenance2>> {
@@ -762,6 +764,10 @@ fn node_kind_contains_source_collapse(
     match kind {
         StraightSkeletonNodeKind2::EdgeEvent {
             collapsed_source_edges,
+        }
+        | StraightSkeletonNodeKind2::VertexEvent {
+            collapsed_source_edges,
+            ..
         } => collapsed_source_edges.contains(&source_edge),
         StraightSkeletonNodeKind2::SupportEvent { collapsed_supports } => collapsed_supports
             .contains(&StraightSkeletonSupportProvenance2::SourceEdge { source_edge }),
@@ -778,29 +784,36 @@ fn replace_source_collapse_with_bubble(
     kind: &mut StraightSkeletonNodeKind2,
     source_edge: usize,
 ) -> bool {
+    if !node_kind_contains_source_collapse(kind, source_edge) {
+        return false;
+    }
     let original = std::mem::replace(
         kind,
         StraightSkeletonNodeKind2::EventCluster { events: Vec::new() },
     );
     let mut events = Vec::new();
     append_cluster_node_kind(&mut events, original);
-    let Some(index) = events.iter().position(|event| {
+    if let Some(index) = events.iter().position(|event| {
         collapsed_support_provenance(event).is_some_and(|provenances| {
             provenances.contains(&StraightSkeletonSupportProvenance2::SourceEdge { source_edge })
         })
-    }) else {
-        *kind = match events.as_slice() {
-            [only] => only.clone(),
-            _ => StraightSkeletonNodeKind2::EventCluster { events },
-        };
-        return false;
-    };
-    let mut collapsed = collapsed_support_provenance(&events.remove(index)).unwrap();
-    collapsed.retain(|provenance| {
-        provenance != &StraightSkeletonSupportProvenance2::SourceEdge { source_edge }
-    });
-    if !collapsed.is_empty() {
-        append_cluster_node_kind(&mut events, collapsed_support_node_kind(collapsed));
+    }) {
+        let mut collapsed = collapsed_support_provenance(&events.remove(index)).unwrap();
+        collapsed.retain(|provenance| {
+            provenance != &StraightSkeletonSupportProvenance2::SourceEdge { source_edge }
+        });
+        if !collapsed.is_empty() {
+            append_cluster_node_kind(&mut events, collapsed_support_node_kind(collapsed));
+        }
+    }
+    for event in &mut events {
+        if let StraightSkeletonNodeKind2::VertexEvent {
+            collapsed_source_edges,
+            ..
+        } = event
+        {
+            collapsed_source_edges.retain(|edge| *edge != source_edge);
+        }
     }
     append_cluster_node_kind(
         &mut events,
@@ -958,6 +971,45 @@ impl StraightSkeleton2 {
     /// Return the number of source contour edges recorded by this graph builder.
     pub const fn source_edge_count(&self) -> usize {
         self.source_edge_count
+    }
+
+    /// Project each original-support split onto its node's position and time, including
+    /// splits sharing the node with simultaneous terminal or collapse transitions.
+    fn line_split_contacts(&self) -> Vec<StraightSkeletonGlobalContactEvent2> {
+        /// Descend through simultaneous transitions without changing their stored order.
+        fn collect(
+            kind: &StraightSkeletonNodeKind2,
+            node: &StraightSkeletonNode2,
+            contacts: &mut Vec<StraightSkeletonGlobalContactEvent2>,
+        ) {
+            match kind {
+                StraightSkeletonNodeKind2::SplitEvent {
+                    left_source_edge,
+                    right_source_edge,
+                    hit_source_edge,
+                } => contacts.push(StraightSkeletonGlobalContactEvent2 {
+                    kind: StraightSkeletonGlobalContactKind2::Split {
+                        source_vertex: *right_source_edge,
+                        left_source_edge: *left_source_edge,
+                        right_source_edge: *right_source_edge,
+                        hit_source_edge: *hit_source_edge,
+                    },
+                    time: node.time().clone(),
+                    point: node.point().clone(),
+                }),
+                StraightSkeletonNodeKind2::EventCluster { events } => {
+                    for event in events {
+                        collect(event, node, contacts);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut contacts = Vec::new();
+        for node in self.nodes() {
+            collect(node.kind(), node, &mut contacts);
+        }
+        contacts
     }
 
     /// Return the last wavefront event time, including disappearance of a detached
@@ -1840,7 +1892,8 @@ impl Contour2 {
     /// Return exact global contacts for a simple contour with a decided orientation.
     ///
     /// For a line polygon the query builds the skeleton and reports its split
-    /// nodes, including splits after earlier edge collapses. A blocked graph
+    /// transitions, including splits after earlier edge collapses and splits that
+    /// share a node with a simultaneous event. A blocked graph
     /// leaves the query undecided. For a contour with circular arcs it predicts
     /// splits and squeezes on the initial wavefront through the earliest
     /// local edge collapse, circle disappearance or splice, including ties.
@@ -1849,7 +1902,16 @@ impl Contour2 {
     pub fn straight_skeleton_global_contact_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonGlobalContactEvent2>> {
-        self.straight_skeleton_global_contact_events_with_policy(&crate::policy::principal_context()).map_err(|cause| crate::ExactCurveError::invalid_unattributed(crate::CurveOperation2::StraightSkeleton, cause)).and_then(|value| crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value))
+        self.straight_skeleton_global_contact_events_with_policy(&crate::policy::principal_context())
+            .map_err(|cause| {
+                crate::ExactCurveError::invalid_unattributed(
+                    crate::CurveOperation2::StraightSkeleton,
+                    cause,
+                )
+            })
+            .and_then(|value| {
+                crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
+            })
     }
 
     /// [`Self::straight_skeleton_global_contact_events`] under an explicit predicate policy.
@@ -1875,31 +1937,7 @@ impl Contour2 {
                     crate::UncertaintyReason::Predicate,
                 ));
             };
-            let events = skeleton
-                .nodes()
-                .iter()
-                .filter_map(|node| {
-                    let StraightSkeletonNodeKind2::SplitEvent {
-                        left_source_edge,
-                        right_source_edge,
-                        hit_source_edge,
-                    } = node.kind()
-                    else {
-                        return None;
-                    };
-                    Some(StraightSkeletonGlobalContactEvent2 {
-                        kind: StraightSkeletonGlobalContactKind2::Split {
-                            source_vertex: *right_source_edge,
-                            left_source_edge: *left_source_edge,
-                            right_source_edge: *right_source_edge,
-                            hit_source_edge: *hit_source_edge,
-                        },
-                        time: node.time().clone(),
-                        point: node.point().clone(),
-                    })
-                })
-                .collect();
-            return Ok(Classification::Decided(events));
+            return Ok(Classification::Decided(skeleton.line_split_contacts()));
         }
         let support_records = supports
             .iter()
@@ -2164,6 +2202,8 @@ impl Contour2 {
     /// transition. Inspect [`StraightSkeletonResult2::blocker`] when topology
     /// or predicate decisions prevent completion. A smooth circle has a
     /// completed graph with no nodes or arcs and a final time equal to its radius.
+    /// Subdivision preserves that result for a single traversal. A proved repeated
+    /// turn is a self-contact and an undecided cover leaves the graph blocked.
     pub fn straight_skeleton(&self) -> crate::ExactCurveResult<StraightSkeletonResult2> {
         self.straight_skeleton_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -2341,106 +2381,6 @@ impl Contour2 {
                 }
             }
         })
-    }
-
-    /// Recognize a closed chain of codirected arcs sharing center and radius.
-    /// Test interior representatives against the other arcs for self-contact.
-    /// A smooth single cover yields an empty graph with final time equal to
-    /// the radius. Failed recognition falls through to other builders.
-    fn co_circular_shape_preserving_skeleton(
-        &self,
-        policy: &CurveContext,
-    ) -> CurveResult<Option<StraightSkeletonResult2>> {
-        let Some(Segment2::Arc(first)) = self.segments().first() else {
-            return Ok(None);
-        };
-        // Validated adjacent endpoints lie on both circles. Equal centers
-        // therefore imply equal radii even when the stored expressions differ.
-        if !self.segments().iter().all(|segment| match segment {
-            Segment2::Arc(arc) => {
-                arc.is_clockwise() == first.is_clockwise()
-                    && crate::segment::points_equal(arc.center(), first.center(), policy)
-                        == Some(true)
-            }
-            Segment2::Line(_) => false,
-        }) {
-            return Ok(None);
-        }
-        let arcs = self
-            .segments()
-            .iter()
-            .map(|segment| match segment {
-                Segment2::Arc(arc) => arc,
-                Segment2::Line(_) => unreachable!(),
-            })
-            .collect::<Vec<_>>();
-        let mut overlap = false;
-        for (index, arc) in arcs.iter().enumerate() {
-            let representative = match arc.representative_point_with_policy(policy)? {
-                Classification::Decided(point) => point,
-                Classification::Uncertain(_) => {
-                    return Ok(Some(StraightSkeletonResult2 {
-                        stage: StraightSkeletonStage2::InputValidation,
-                        source_edge_count: self.segments().len(),
-                        event_count: 0,
-                        simultaneous_event_count: 0,
-                        split_event_count: 0,
-                        vertex_event_count: 0,
-                        skeleton: None,
-                        blocker: Some(StraightSkeletonBlocker2::UncertainSelfContact),
-                    }));
-                }
-            };
-            for (other_index, other) in arcs.iter().enumerate() {
-                if index == other_index {
-                    continue;
-                }
-                match other.contains_point_with_policy(&representative, policy) {
-                    Classification::Decided(true) => overlap = true,
-                    Classification::Decided(false) => {}
-                    Classification::Uncertain(_) => {
-                        return Ok(Some(StraightSkeletonResult2 {
-                            stage: StraightSkeletonStage2::InputValidation,
-                            source_edge_count: self.segments().len(),
-                            event_count: 0,
-                            simultaneous_event_count: 0,
-                            split_event_count: 0,
-                            vertex_event_count: 0,
-                            skeleton: None,
-                            blocker: Some(StraightSkeletonBlocker2::UncertainSelfContact),
-                        }));
-                    }
-                }
-            }
-        }
-        if overlap {
-            return Ok(Some(StraightSkeletonResult2 {
-                stage: StraightSkeletonStage2::InputValidation,
-                source_edge_count: self.segments().len(),
-                event_count: 0,
-                simultaneous_event_count: 0,
-                split_event_count: 0,
-                vertex_event_count: 0,
-                skeleton: None,
-                blocker: Some(StraightSkeletonBlocker2::SelfContact),
-            }));
-        }
-        let radius = first.radius_squared().sqrt()?;
-        Ok(Some(StraightSkeletonResult2 {
-            stage: StraightSkeletonStage2::Complete,
-            source_edge_count: self.segments().len(),
-            event_count: 1,
-            simultaneous_event_count: usize::from(self.segments().len() > 1),
-            split_event_count: 0,
-            vertex_event_count: 0,
-            skeleton: Some(StraightSkeleton2 {
-                nodes: Vec::new(),
-                arcs: Vec::new(),
-                source_edge_count: self.segments().len(),
-                maximum_time: radius,
-            }),
-            blocker: None,
-        }))
     }
 
     /// Handle a circular arc closed by its chord. The two source vertices follow the support
