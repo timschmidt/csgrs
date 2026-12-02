@@ -1,17 +1,24 @@
+//! Exact path numbers, circular sweep, transforms and point-list geometry through SVG interchange.
 #![cfg(feature = "svg")]
 
 mod support;
 
+#[path = "support/svg_ingress.rs"]
+mod svg_ingress;
+use svg_ingress::expected_rectangle;
+
 use hypercurve::{
-    BooleanOp, CubicBezier2, Curve2, CurveCertainty, CurvePath2, CurveRegion2, FillRule, Point2,
+    BooleanOp, CubicBezier2, Curve2, CurveCertainty, CurvePath2, CurveRegion2, Point2,
     PredicatePolicy, QuadraticBezier2, Real, Similarity2, SvgError, SvgGeometry2,
     export_svg_document, import_svg_document, parse_svg_path_data,
 };
 
+/// Form an exact rational endpoint, coefficient or parameter from integer literals.
 fn ratio(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Check each line endpoint of a mixed absolute and relative decimal path.
 #[test]
 fn svg_path_decimal_coordinates_remain_exact() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -35,6 +42,7 @@ fn svg_path_decimal_coordinates_remain_exact() {
     }
 }
 
+/// Preserve adjacent signed tokens, unit differences above 2⁵³ and distances below binary64 range.
 #[test]
 fn svg_path_scientific_tokens_and_distinct_coordinates_are_not_rounded() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -70,6 +78,7 @@ fn svg_path_scientific_tokens_and_distinct_coordinates_are_not_rounded() {
     }
 }
 
+/// Compare absolute and relative cubic and quadratic commands, including reflected smooth controls.
 #[test]
 fn svg_bezier_controls_and_reflections_retain_decimal_values() {
     let p = |x, y| Point2::new(ratio(x, 10), ratio(y, 10));
@@ -91,21 +100,22 @@ fn svg_bezier_controls_and_reflections_retain_decimal_values() {
     }
 }
 
+/// Check signed semicircle midpoints, unequal-radius refusal and malformed tokens.
 #[test]
 fn svg_compact_arc_flags_preserve_exact_radii_and_ellipse_rejection() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        for data in [
-            "M.1 0A.1 .1 0 01-.1 0",
-            "M.1 0A-.1 -1e-1 0 10-.1 0",
-            "M-.1 0a.1 .1 0 00.2 0",
-            "M-.1 0a-.1 -.1 0 11.2 0",
+        for (data, sign) in [
+            ("M.1 0A.1 .1 0 01-.1 0", 1),
+            ("M.1 0A-.1 -1e-1 0 10-.1 0", -1),
+            ("M-.1 0a.1 .1 0 00.2 0", 1),
+            ("M-.1 0a-.1 -.1 0 11.2 0", -1),
         ] {
             let result = support::under(&policy, || parse_svg_path_data(data)).unwrap();
             assert_eq!(result.certainty, CurveCertainty::Certified);
             let curve = &result.value[0].path().curves()[0];
             let midpoint = curve.point_at(&ratio(1, 2).into()).unwrap();
             assert_eq!(midpoint.coordinates().unwrap().x(), &Real::zero());
-            assert_eq!(midpoint.coordinates().unwrap().y().abs(), ratio(1, 10));
+            assert_eq!(midpoint.coordinates().unwrap().y(), &ratio(sign, 10));
         }
         assert!(matches!(
             support::under(&policy, || {
@@ -130,37 +140,203 @@ fn svg_compact_arc_flags_preserve_exact_radii_and_ellipse_rejection() {
     }
 }
 
+/// A draw command after closepath starts a new subpath at the preceding move point.
+#[test]
+fn svg_closepath_retains_the_origin_for_following_draw_commands() {
+    let paths = parse_svg_path_data("M2 3h2v1zz l-1 0v-1z m4 0h1").unwrap();
+    let [first, second, third] = paths.as_slice() else {
+        panic!("three drawable subpaths")
+    };
+    assert!(first.is_closed() && second.is_closed() && !third.is_closed());
+    let expected = [(2, 3), (1, 3), (1, 2), (2, 3)];
+    assert_eq!(second.path().curves().len(), 3);
+    for (curve, pair) in second.path().curves().iter().zip(expected.windows(2)) {
+        assert_eq!(
+            curve.start().coordinates(),
+            Some(&Point2::from_values(pair[0].0, pair[0].1))
+        );
+        assert_eq!(
+            curve.end().coordinates(),
+            Some(&Point2::from_values(pair[1].0, pair[1].1))
+        );
+    }
+    let [last] = third.path().curves() else {
+        panic!("one final line")
+    };
+    assert_eq!(last.start().coordinates(), Some(&Point2::from_values(6, 3)));
+    assert_eq!(last.end().coordinates(), Some(&Point2::from_values(7, 3)));
+}
+
+/// Check the ordinary display line and viewport as binary64 values independently of the native path.
+#[test]
+fn svg_display_preserves_tiny_finite_coordinates() {
+    let original =
+        r#"<svg><line stroke="black" x1="-1e-30" y1="1e-24" x2="1e-30" y2="2e-24"/></svg>"#;
+    let geometry = import_svg_document(original).unwrap();
+    let text = export_svg_document(&geometry).unwrap();
+    let data = text
+        .split_once(" d=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let segments: Vec<_> = svgtypes::PathParser::from(data)
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        segments,
+        [
+            svgtypes::PathSegment::MoveTo {
+                abs: true,
+                x: -1e-30,
+                y: 1e-24
+            },
+            svgtypes::PathSegment::LineTo {
+                abs: true,
+                x: 1e-30,
+                y: 2e-24
+            },
+        ]
+    );
+    let view = text
+        .split_once("viewBox=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let bounds: Vec<_> = view
+        .split_whitespace()
+        .map(|v| v.parse::<f64>().unwrap())
+        .collect();
+    assert_eq!(bounds, [-1e-30, 1e-24, 2e-30, 1e-24]);
+}
+
+/// Two finite world bounds can have an unrepresentable display width.
+#[test]
+fn svg_export_rejects_overflow_of_the_viewport_extent() {
+    let geometry =
+        import_svg_document(r#"<svg><line stroke="black" x1="-1e308" x2="1e308" y2="1"/></svg>"#)
+            .unwrap();
+    assert!(
+        matches!(export_svg_document(&geometry), Err(SvgError::Geometry(detail)) if detail.contains("viewport"))
+    );
+}
+
+/// Check the four SVG center and direction choices for the same endpoints and radius.
+#[test]
+fn svg_arc_flags_select_the_original_center_and_traversal() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (flags, center, clockwise) in [
+            ("00", Point2::from_values(1, 1), true),
+            ("01", Point2::from_values(0, 0), false),
+            ("10", Point2::from_values(0, 0), true),
+            ("11", Point2::from_values(1, 1), false),
+        ] {
+            let data = format!("M1 0 A1 1 0 {flags} 0 1");
+            let result = support::under(&policy, || parse_svg_path_data(&data)).unwrap();
+            assert_eq!(result.certainty, CurveCertainty::Certified);
+            let [path] = result.value.as_slice() else {
+                panic!("one subpath for {data}")
+            };
+            let [curve] = path.path().curves() else {
+                panic!("one arc for {data}")
+            };
+            let Some(hypercurve::CurveGeometry2::CircularArc(arc)) = curve.geometry() else {
+                panic!("expected native circle for {data}")
+            };
+            assert_eq!(arc.center(), &center, "{data}");
+            assert_eq!(arc.is_clockwise(), clockwise, "{data}");
+            assert_eq!(arc.start(), &Point2::from_values(1, 0));
+            assert_eq!(arc.end(), &Point2::from_values(0, 1));
+        }
+    }
+}
+
+/// Read the ordinary SVG display commands independently of the native extension and importer.
+#[test]
+fn svg_export_writes_standard_sweeps_for_minor_major_and_full_arcs() {
+    use svgtypes::{PathParser, PathSegment};
+    for clockwise in [false, true] {
+        for full in [false, true] {
+            let start = Point2::from_values(1, 0);
+            let end = if full {
+                start.clone()
+            } else {
+                Point2::from_values(0, 1)
+            };
+            let arc = hypercurve::CircularArc2::try_from_center(
+                start,
+                end,
+                Point2::from_values(0, 0),
+                clockwise,
+            )
+            .unwrap();
+            let path = CurvePath2::try_new(vec![arc.into()]).unwrap();
+            let text = export_svg_document(&SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![path],
+            ))
+            .unwrap();
+            let data = text
+                .split_once(" d=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap();
+            let mut segments = PathParser::from(data).map(Result::unwrap);
+            assert_eq!(
+                segments.next(),
+                Some(PathSegment::MoveTo {
+                    abs: true,
+                    x: 1.0,
+                    y: 0.0
+                })
+            );
+            let ends: &[(f64, f64)] = if full {
+                &[(-1.0, 0.0), (1.0, 0.0)]
+            } else {
+                &[(0.0, 1.0)]
+            };
+            for &(x, y) in ends {
+                assert_eq!(
+                    segments.next(),
+                    Some(PathSegment::EllipticalArc {
+                        abs: true,
+                        rx: 1.0,
+                        ry: 1.0,
+                        x_axis_rotation: 0.0,
+                        large_arc: !full && clockwise,
+                        sweep: !clockwise,
+                        x,
+                        y,
+                    })
+                );
+            }
+            assert!(segments.next().is_none());
+        }
+    }
+}
+
+/// Recover the same rational rectangle from path coordinates or nested transforms, then reflect and erase it.
 #[test]
 fn svg_decimal_filled_region_survives_boolean_and_native_replay() {
+    /// Input document passed to the named fresh receiver.
     const REPLAY: &str = "HYPERCURVE_DECIMAL_SVG_REPLAY";
     let replay_input = std::env::var(REPLAY).ok();
-    let points = [
-        Point2::new(ratio(1, 10), ratio(1, 5)),
-        Point2::new(ratio(2, 5), ratio(1, 5)),
-        Point2::new(ratio(2, 5), ratio(3, 5)),
-        Point2::new(ratio(1, 10), ratio(3, 5)),
-    ];
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for document in [
             "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M.1 .2h.3v.4h-.3z\"/></svg>",
             "<svg xmlns=\"http://www.w3.org/2000/svg\"><g transform=\"translate(.1 .2)\"><path transform=\"scale(.3 .4)\" d=\"M0 0h1v1h-1z\"/></g></svg>",
         ] {
             let result = support::under(&policy, || {
-                let boundary = CurvePath2::try_new(
-                    (0..4)
-                        .map(|i| {
-                            Curve2::try_line(
-                                points[i].clone().into(),
-                                points[(i + 1) % 4].clone().into(),
-                            )
-                            .unwrap()
-                        })
-                        .collect(),
-                )
-                .unwrap();
                 let expected =
-                    CurveRegion2::try_from_boundary_paths(&[boundary], FillRule::NonZero).unwrap();
+                    expected_rectangle([ratio(1, 10), ratio(1, 5), ratio(2, 5), ratio(3, 5)]);
                 let imported = import_svg_document(replay_input.as_deref().unwrap_or(document))?;
+                assert!(imported.wires().is_empty() && imported.paths().is_empty());
                 assert!(
                     imported
                         .region()
@@ -171,31 +347,15 @@ fn svg_decimal_filled_region_survives_boolean_and_native_replay() {
                 let text = export_svg_document(&imported)?;
                 #[cfg(not(target_arch = "wasm32"))]
                 if replay_input.is_none() {
-                    let child = std::process::Command::new(std::env::current_exe().unwrap())
-                        .args([
-                            "--exact",
-                            "svg_decimal_filled_region_survives_boolean_and_native_replay",
-                            "--nocapture",
-                        ])
-                        .env(REPLAY, &text)
-                        .output()
-                        .unwrap();
-                    let stdout = String::from_utf8(child.stdout).unwrap();
-                    assert!(
-                        child.status.success(),
-                        "{stdout}\n{}",
-                        String::from_utf8_lossy(&child.stderr)
+                    svg_ingress::replay(
+                        "svg_decimal_filled_region_survives_boolean_and_native_replay",
+                        REPLAY,
+                        &text,
+                        None,
                     );
-                    assert!(
-                        stdout.lines().any(|line| line
-                            .starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
-                        "fresh replay must execute its acceptance test: {stdout}"
-                    );
-                    for line in stdout.lines() {
-                        println!("fresh SVG replay: {line}");
-                    }
                 }
                 let replayed = import_svg_document(&text)?;
+                assert!(replayed.wires().is_empty() && replayed.paths().is_empty());
                 let transform = Similarity2::try_from_real_affine(
                     2.into(),
                     0.into(),
@@ -206,7 +366,12 @@ fn svg_decimal_filled_region_survives_boolean_and_native_replay() {
                 )
                 .unwrap();
                 let moved = replayed.region().transform_similarity(&transform).unwrap();
-                let moved_expected = expected.transform_similarity(&transform).unwrap();
+                let moved_expected = expected_rectangle([
+                    ratio(12, 35),
+                    ratio(-52, 35),
+                    ratio(33, 35),
+                    ratio(-24, 35),
+                ]);
                 assert!(
                     moved
                         .boolean_region(&moved_expected, BooleanOp::Xor)
@@ -239,8 +404,12 @@ fn svg_decimal_filled_region_survives_boolean_and_native_replay() {
             assert_eq!(result.certainty, CurveCertainty::Certified);
         }
     }
+    if replay_input.is_some() {
+        println!("\n{}", svg_ingress::receipt(REPLAY, None));
+    }
 }
 
+/// Compare matrix, translation and scale results with independent exact endpoint coordinates.
 #[test]
 fn svg_matrix_and_translation_tokens_remain_exact() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -269,18 +438,12 @@ fn svg_matrix_and_translation_tokens_remain_exact() {
             );
             let outcome = support::under(&policy, || import_svg_document(&document)).unwrap();
             assert_eq!(outcome.certainty, CurveCertainty::Certified);
-            let [wire] = outcome.value.wires() else {
-                panic!("one native wire required");
-            };
-            let [hypercurve::Segment2::Line(line)] = wire.segments() else {
-                panic!("one native line required");
-            };
-            assert_eq!(line.start(), &start, "{transform}");
-            assert_eq!(line.end(), &end, "{transform}");
+            assert_native_attribute_line(&outcome.value, &start, &end);
         }
     }
 }
 
+/// Retain a unit translation between large canceling outer and inner translations.
 #[test]
 fn svg_nested_transforms_do_not_round_intermediate_composition() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -297,9 +460,12 @@ fn svg_nested_transforms_do_not_round_intermediate_composition() {
     }
 }
 
+/// Check both ends of each rotated or skewed line before and after case-selected native replay.
 #[test]
 fn svg_rotation_centers_and_skews_use_exact_trigonometry() {
+    /// Input document passed to the named fresh receiver.
     const REPLAY: &str = "HYPERCURVE_SVG_ROTATION_REPLAY";
+    /// Index selecting the independent endpoint pair used to check a supplied document.
     const CASE: &str = "HYPERCURVE_SVG_ROTATION_CASE";
     let replay_input = std::env::var(REPLAY).ok();
     let replay_case = std::env::var(CASE)
@@ -356,56 +522,29 @@ fn svg_rotation_centers_and_skews_use_exact_trigonometry() {
             let document = replay_input.as_deref().unwrap_or(&authored);
             let outcome = support::under(&policy, || import_svg_document(document)).unwrap();
             assert_eq!(outcome.certainty, CurveCertainty::Certified);
-            let [wire] = outcome.value.wires() else {
-                panic!("one native wire required");
-            };
-            let [hypercurve::Segment2::Line(line)] = wire.segments() else {
-                panic!("one native line required");
-            };
-            assert_eq!(line.start(), &start, "{transform}");
-            assert_eq!(line.end(), &end, "{transform}");
+            assert_native_attribute_line(&outcome.value, &start, &end);
             let encoded = export_svg_document(&outcome.value).unwrap();
             let replayed = import_svg_document(&encoded).unwrap();
-            let [wire] = replayed.wires() else {
-                panic!("one replayed native wire required");
-            };
-            let [hypercurve::Segment2::Line(line)] = wire.segments() else {
-                panic!("one replayed native line required");
-            };
-            assert_eq!(line.start(), &start, "native replay of {transform}");
-            assert_eq!(line.end(), &end, "native replay of {transform}");
+            assert_native_attribute_line(&replayed, &start, &end);
             assert_eq!(export_svg_document(&replayed).unwrap(), encoded);
             #[cfg(not(target_arch = "wasm32"))]
             if replay_input.is_none() {
-                let child = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args([
-                        "--exact",
-                        "svg_rotation_centers_and_skews_use_exact_trigonometry",
-                        "--nocapture",
-                    ])
-                    .env(REPLAY, &encoded)
-                    .env(CASE, index.to_string())
-                    .output()
-                    .unwrap();
-                let stdout = String::from_utf8_lossy(&child.stdout);
-                assert!(
-                    child.status.success(),
-                    "{stdout}\n{}",
-                    String::from_utf8_lossy(&child.stderr)
-                );
-                assert!(
-                    stdout
-                        .lines()
-                        .any(|line| line
-                            .starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
-                    "fresh rotation replay must execute one test: {stdout}"
+                svg_ingress::replay(
+                    "svg_rotation_centers_and_skews_use_exact_trigonometry",
+                    REPLAY,
+                    &encoded,
+                    Some((CASE, index)),
                 );
             }
         }
         assert!(executed > 0, "a selected replay case must execute");
     }
+    if replay_input.is_some() {
+        println!("\n{}", svg_ingress::receipt(REPLAY, replay_case));
+    }
 }
 
+/// Separate malformed transform parameters from singular trigonometric skew values.
 #[test]
 fn svg_transform_invalid_grammar_and_undefined_skews_remain_typed() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -444,6 +583,7 @@ fn svg_transform_invalid_grammar_and_undefined_skews_remain_typed() {
     }
 }
 
+/// Require the whole document to consist of one directed native line with the supplied endpoints.
 fn assert_native_attribute_line(geometry: &SvgGeometry2, start: &Point2, end: &Point2) {
     assert!(geometry.region().is_empty());
     assert!(geometry.paths().is_empty());
@@ -457,6 +597,7 @@ fn assert_native_attribute_line(geometry: &SvgGeometry2, start: &Point2, end: &P
     assert_eq!(line.end(), end);
 }
 
+/// Retain decimal, large-integer and tiny line endpoints through exact native export and replay.
 #[test]
 fn svg_native_line_attributes_retain_exact_coordinates() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -497,6 +638,7 @@ fn svg_native_line_attributes_retain_exact_coordinates() {
     }
 }
 
+/// Read a two-point polyline as one directed native line and check both exact endpoints after replay.
 #[test]
 fn svg_point_list_coordinates_retain_exact_values_and_native_replay() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -543,34 +685,18 @@ fn svg_point_list_coordinates_retain_exact_values_and_native_replay() {
     }
 }
 
+/// Require polygon and implicitly closed filled polyline to survive replay, reflection and Boolean composition.
 #[test]
 fn svg_point_list_filled_region_survives_replay_and_further_operations() {
+    /// Input document passed to the named fresh receiver.
     const REPLAY: &str = "HYPERCURVE_NATIVE_POINT_LIST_REPLAY";
     let replay = std::env::var(REPLAY).ok();
-    let points = [
-        Point2::new(ratio(1, 10), ratio(1, 5)),
-        Point2::new(ratio(2, 5), ratio(1, 5)),
-        Point2::new(ratio(2, 5), ratio(3, 5)),
-        Point2::new(ratio(1, 10), ratio(3, 5)),
-    ];
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for tag in ["polygon", "polyline"] {
             let document = format!("<svg><{tag} points=\".1 .2 .4 .2 .4 .6 .1 .6\"/></svg>");
             let outcome = support::under(&policy, || {
-                let boundary = CurvePath2::try_new(
-                    (0..4)
-                        .map(|i| {
-                            Curve2::try_line(
-                                points[i].clone().into(),
-                                points[(i + 1) % 4].clone().into(),
-                            )
-                            .unwrap()
-                        })
-                        .collect(),
-                )
-                .unwrap();
                 let expected =
-                    CurveRegion2::try_from_boundary_paths(&[boundary], FillRule::NonZero).unwrap();
+                    expected_rectangle([ratio(1, 10), ratio(1, 5), ratio(2, 5), ratio(3, 5)]);
                 let imported = import_svg_document(replay.as_deref().unwrap_or(&document))?;
                 assert!(imported.wires().is_empty() && imported.paths().is_empty());
                 assert!(
@@ -584,31 +710,15 @@ fn svg_point_list_filled_region_survives_replay_and_further_operations() {
                 let text = export_svg_document(&imported)?;
                 #[cfg(not(target_arch = "wasm32"))]
                 if replay.is_none() {
-                    let child = std::process::Command::new(std::env::current_exe().unwrap())
-                        .args([
-                            "--exact",
-                            "svg_point_list_filled_region_survives_replay_and_further_operations",
-                            "--nocapture",
-                        ])
-                        .env(REPLAY, &text)
-                        .output()
-                        .unwrap();
-                    let stdout = String::from_utf8(child.stdout).unwrap();
-                    assert!(
-                        child.status.success(),
-                        "{stdout}\n{}",
-                        String::from_utf8_lossy(&child.stderr)
+                    svg_ingress::replay(
+                        "svg_point_list_filled_region_survives_replay_and_further_operations",
+                        REPLAY,
+                        &text,
+                        None,
                     );
-                    assert!(
-                        stdout.lines().any(|line| line
-                            .starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
-                        "fresh replay must execute the maintained witness: {stdout}"
-                    );
-                    for line in stdout.lines() {
-                        println!("fresh point-list replay: {line}");
-                    }
                 }
                 let replayed = import_svg_document(&text)?;
+                assert!(replayed.wires().is_empty() && replayed.paths().is_empty());
                 assert!(
                     replayed
                         .region()
@@ -627,7 +737,12 @@ fn svg_point_list_filled_region_survives_replay_and_further_operations() {
                 )
                 .unwrap();
                 let moved = replayed.region().transform_similarity(&reflection).unwrap();
-                let moved_expected = expected.transform_similarity(&reflection).unwrap();
+                let moved_expected = expected_rectangle([
+                    ratio(12, 35),
+                    ratio(-52, 35),
+                    ratio(33, 35),
+                    ratio(-24, 35),
+                ]);
                 assert!(
                     moved
                         .boolean_region(&moved_expected, BooleanOp::Xor)
@@ -652,8 +767,12 @@ fn svg_point_list_filled_region_survives_replay_and_further_operations() {
             assert_eq!(outcome.certainty, CurveCertainty::Certified);
         }
     }
+    if replay.is_some() {
+        println!("\n{}", svg_ingress::receipt(REPLAY, None));
+    }
 }
 
+/// Reject malformed coordinates and degenerate native primitives even when paint would hide them.
 #[test]
 fn svg_native_attribute_grammar_and_degeneracy_remain_typed() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {

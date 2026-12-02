@@ -1,27 +1,24 @@
+//! Exact sign, range and inheritance of SVG paint factors under both predicate policies.
 #![cfg(feature = "svg")]
 
 #[macro_use]
 mod support;
 
+#[path = "support/svg_ingress.rs"]
+mod svg_ingress;
+use svg_ingress::expected_rectangle;
+
 use hypercurve::{
-    BooleanOp, Curve2, CurveCertainty, CurvePath2, CurveRegion2, FillRule, Point2, PredicatePolicy,
-    Segment2, Similarity2, SvgError, export_svg_document, import_svg_document,
+    BooleanOp, CurveCertainty, CurveRegion2, Point2, PredicatePolicy, Segment2, Similarity2,
+    SvgError, export_svg_document, import_svg_document,
 };
 
+/// Use the native unit square for filled paint and empty-set composition checks.
 fn unit_square() -> CurveRegion2 {
-    let points = [pt!(0, 0), pt!(1, 0), pt!(1, 1), pt!(0, 1)];
-    let boundary = CurvePath2::try_new(
-        (0..4)
-            .map(|i| {
-                Curve2::try_line(points[i].clone().into(), points[(i + 1) % 4].clone().into())
-                    .unwrap()
-            })
-            .collect(),
-    )
-    .unwrap();
-    CurveRegion2::try_from_boundary_paths(&[boundary], FillRule::NonZero).unwrap()
+    expected_rectangle([0.into(), 0.into(), 1.into(), 1.into()])
 }
 
+/// Check exact filled material and directed stroke endpoints for tiny positive opacity and width.
 #[test]
 fn svg_positive_paint_factors_do_not_underflow() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -87,6 +84,7 @@ fn svg_positive_paint_factors_do_not_underflow() {
     }
 }
 
+/// Reject negative or oversized opacity, invalid width units and nonfinite or non-decimal tokens.
 #[test]
 fn svg_invalid_paint_ranges_remain_typed_errors() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -138,6 +136,7 @@ fn svg_invalid_paint_ranges_remain_typed_errors() {
     }
 }
 
+/// Distinguish inherited paint from group opacity and verify style overrides, signed zero and visibility.
 #[test]
 fn svg_paint_inheritance_zero_and_style_precedence_are_exact() {
     let cases = [
@@ -208,89 +207,79 @@ fn svg_paint_inheritance_zero_and_style_precedence_are_exact() {
     }
 }
 
+/// Replay a square painted with tiny factors and check its independent reflected bounds and subsequent Booleans.
 #[test]
 fn svg_positive_paint_survives_native_replay_and_further_boolean() {
+    /// Input document passed to the named fresh receiver.
     const REPLAY: &str = "HYPERCURVE_POSITIVE_PAINT_REPLAY";
     let replay = std::env::var(REPLAY).ok();
     let source = "<svg opacity=\"1e-200\"><g opacity=\"1e-200\"><path fill-opacity=\"1e-400%\" d=\"M0 0h1v1h-1z\"/></g></svg>";
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let outcome =
-            support::under(&policy, || {
-                let imported = import_svg_document(replay.as_deref().unwrap_or(source))?;
-                assert!(!imported.is_empty());
-                let expected = unit_square();
-                assert!(
-                    imported
-                        .region()
-                        .boolean_region(&expected, BooleanOp::Xor)
-                        .unwrap()
-                        .is_empty()
+        let outcome = support::under(&policy, || {
+            let imported = import_svg_document(replay.as_deref().unwrap_or(source))?;
+            assert!(imported.wires().is_empty() && imported.paths().is_empty());
+            assert!(!imported.is_empty());
+            let expected = unit_square();
+            assert!(
+                imported
+                    .region()
+                    .boolean_region(&expected, BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
+            );
+            let text = export_svg_document(&imported)?;
+            #[cfg(not(target_arch = "wasm32"))]
+            if replay.is_none() {
+                svg_ingress::replay(
+                    "svg_positive_paint_survives_native_replay_and_further_boolean",
+                    REPLAY,
+                    &text,
+                    None,
                 );
-                let text = export_svg_document(&imported)?;
-                #[cfg(not(target_arch = "wasm32"))]
-                if replay.is_none() {
-                    let child = std::process::Command::new(std::env::current_exe().unwrap())
-                        .args([
-                            "--exact",
-                            "svg_positive_paint_survives_native_replay_and_further_boolean",
-                            "--nocapture",
-                        ])
-                        .env(REPLAY, &text)
-                        .output()
-                        .unwrap();
-                    let stdout = String::from_utf8(child.stdout).unwrap();
-                    assert!(
-                        child.status.success(),
-                        "{stdout}\n{}",
-                        String::from_utf8_lossy(&child.stderr)
-                    );
-                    assert!(
-                        stdout.lines().any(|line| line
-                            .starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
-                        "fresh replay did not execute its witness: {stdout}"
-                    );
-                    for line in stdout.lines() {
-                        println!("fresh paint replay: {line}");
-                    }
-                }
-                let reloaded = import_svg_document(&text)?;
-                assert!(
-                    reloaded
-                        .region()
-                        .boolean_region(&expected, BooleanOp::Xor)
-                        .unwrap()
-                        .is_empty()
-                );
-                assert_eq!(export_svg_document(&reloaded)?, text);
-                let reflection =
-                    Similarity2::try_from_real_affine(r!(-1), r!(0), r!(0), r!(1), r!(3), r!(0))
-                        .unwrap();
-                let moved = reloaded.region().transform_similarity(&reflection).unwrap();
-                let moved_expected = expected.transform_similarity(&reflection).unwrap();
-                assert!(
-                    moved
-                        .boolean_region(&moved_expected, BooleanOp::Xor)
-                        .unwrap()
-                        .is_empty()
-                );
-                let empty = moved
-                    .boolean_region(&moved_expected, BooleanOp::Difference)
+            }
+            let reloaded = import_svg_document(&text)?;
+            assert!(reloaded.wires().is_empty() && reloaded.paths().is_empty());
+            assert!(
+                reloaded
+                    .region()
+                    .boolean_region(&expected, BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(export_svg_document(&reloaded)?, text);
+            let reflection =
+                Similarity2::try_from_real_affine(r!(-1), r!(0), r!(0), r!(1), r!(3), r!(0))
                     .unwrap();
-                assert!(empty.is_empty());
-                let restored = empty.boolean_region(&expected, BooleanOp::Union).unwrap();
-                assert!(
-                    restored
-                        .boolean_region(&expected, BooleanOp::Xor)
-                        .unwrap()
-                        .is_empty()
-                );
-                Ok::<_, SvgError>(())
-            })
-            .unwrap();
+            let moved = reloaded.region().transform_similarity(&reflection).unwrap();
+            let moved_expected = expected_rectangle([2.into(), 0.into(), 3.into(), 1.into()]);
+            assert!(
+                moved
+                    .boolean_region(&moved_expected, BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
+            );
+            let empty = moved
+                .boolean_region(&moved_expected, BooleanOp::Difference)
+                .unwrap();
+            assert!(empty.is_empty());
+            let restored = empty.boolean_region(&expected, BooleanOp::Union).unwrap();
+            assert!(
+                restored
+                    .boolean_region(&expected, BooleanOp::Xor)
+                    .unwrap()
+                    .is_empty()
+            );
+            Ok::<_, SvgError>(())
+        })
+        .unwrap();
         assert_eq!(outcome.certainty, CurveCertainty::Certified);
+    }
+    if replay.is_some() {
+        println!("\n{}", svg_ingress::receipt(REPLAY, None));
     }
 }
 
+/// Distinguish positive, zero and invalid negative paint factors with a 400-digit exponent.
 #[test]
 fn svg_extreme_scientific_paint_preserves_exact_sign() {
     let exponent = "9".repeat(400);
@@ -352,6 +341,7 @@ fn svg_extreme_scientific_paint_preserves_exact_sign() {
     }
 }
 
+/// Validate hidden line and point-list sources before consuming their empty geometry.
 #[test]
 fn svg_hidden_native_primitives_validate_before_empty_selection() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {

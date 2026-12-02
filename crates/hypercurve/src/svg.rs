@@ -3,9 +3,11 @@
 //! SVG syntax is parsed at this feature-gated interchange boundary and
 //! materialized directly into Hypercurve topology. Filled geometry remains a
 //! [`CurveRegion2`], line/circular-arc strokes remain [`CurveString2`] values,
-//! and higher-order strokes remain [`CurvePath2`] values. Unsupported paint or
+//! and higher-order or fidelity-bearing strokes remain [`CurvePath2`] values. Unsupported paint or
 //! viewport behavior is rejected explicitly instead of being approximated as
-//! different topology.
+//! different topology. The circle, ellipse and rounded-rectangle elements use a
+//! binary64 polygon sampler. Their imported geometry represents those chords.
+//! An unrounded rectangle or a circular arc in path data retains its native support.
 //!
 //! Exported stroke paths use standard SVG line, circular-arc, quadratic, and
 //! cubic commands where those commands can represent the source family. Every
@@ -61,8 +63,10 @@ use crate::{
 };
 use std::fmt::{self, Write};
 
+/// Name of the versioned graph attribute used for native replay.
 const EXACT_PATH_ATTRIBUTE: &str = "data-hypercurve-path";
 
+/// Decide the sign under strict geometry policy, returning `None` on uncertainty.
 fn svg_real_sign(value: &Real) -> Option<RealSign> {
     crate::classify::real_sign(value, &CurveContext::STRICT)
 }
@@ -71,17 +75,35 @@ fn svg_real_sign(value: &Real) -> Option<RealSign> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SvgError {
     /// Syntactically malformed SVG input or invalid finite attributes.
-    MalformedInput(String),
+    MalformedInput(
+        /// Parser or attribute validation detail.
+        String,
+    ),
     /// Valid SVG behavior that cannot be represented by Hypercurve topology.
-    Unsupported(String),
+    Unsupported(
+        /// Feature or representation outside this interchange path.
+        String,
+    ),
     /// Exact geometry construction, transformation, or Boolean failure.
-    Geometry(String),
+    Geometry(
+        /// Diagnostic from construction, transformation or finite projection.
+        String,
+    ),
     /// Exact arrangement, geometry operation or native replay failed, retaining its cause.
-    Exact(ExactCurveError),
+    Exact(
+        /// Original typed operation failure.
+        ExactCurveError,
+    ),
     /// Polynomial topology reconstruction failed before publishing an exact path.
-    PolynomialTopology(hypersolve::bivariate_topology::BivariateTopologyError),
+    PolynomialTopology(
+        /// Topology solver’s reconstruction failure.
+        hypersolve::bivariate_topology::BivariateTopologyError,
+    ),
     /// An exact coordinate has an undecided certificate or exhausted its budget.
-    Scalar(hyperreal::Problem),
+    Scalar(
+        /// Original exact arithmetic or decision failure.
+        hyperreal::Problem,
+    ),
     /// A configured projection, extension-byte or point-definition-depth bound was exceeded.
     SizeOverflow {
         /// Name of the exceeded bound.
@@ -90,6 +112,7 @@ pub enum SvgError {
 }
 
 impl fmt::Display for SvgError {
+    /// Render the operation category and the underlying diagnostic.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MalformedInput(detail) => write!(formatter, "malformed SVG input: {detail}"),
@@ -111,6 +134,7 @@ impl fmt::Display for SvgError {
 }
 
 impl std::error::Error for SvgError {
+    /// Expose the underlying scalar or exact-operation error when the variant carries one.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Scalar(error) => Some(error),
@@ -121,18 +145,21 @@ impl std::error::Error for SvgError {
 }
 
 impl From<std::num::ParseFloatError> for SvgError {
+    /// Report a rejected numeric attribute as malformed SVG.
     fn from(error: std::num::ParseFloatError) -> Self {
         Self::MalformedInput(error.to_string())
     }
 }
 
 impl From<svg::parser::Error> for SvgError {
+    /// Report the document parser’s diagnostic as malformed SVG.
     fn from(error: svg::parser::Error) -> Self {
         Self::MalformedInput(error.to_string())
     }
 }
 
 impl From<std::io::Error> for SvgError {
+    /// Preserve the reader’s diagnostic when opening the SVG stream fails.
     fn from(error: std::io::Error) -> Self {
         Self::MalformedInput(error.to_string())
     }
@@ -144,12 +171,12 @@ pub type SvgResult<T> = Result<T, SvgError>;
 /// Controls finite SVG shape sampling, export projection, and exact extensions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SvgOptions {
-    /// Maximum allowed geometric error at finite SVG output boundaries.
+    /// Positive finite projection tolerance, also used as a target arc length per sample
+    /// for imported circles, ellipses and rounded corners.
     pub curve_tolerance: f64,
-    /// Maximum segment count for a sampled primitive or an exported display path.
-    /// An open polyline with eight segments has nine vertices. The minimum
-    /// setting is eight. A retained path is projected before its segment
-    /// count is checked, so this limit does not bound projection work.
+    /// Cap on the requested full-revolution sampling count and the segments of each
+    /// exported stroke or projected profile ring. The minimum is eight. Projection
+    /// can consume additional work before the output count is known.
     pub max_curve_segments: usize,
     /// Maximum decoded byte length of one exact Hypercurve path extension.
     pub max_extension_bytes: usize,
@@ -165,6 +192,7 @@ pub struct SvgOptions {
 }
 
 impl Default for SvgOptions {
+    /// Use a 0.1 sampling tolerance, 4,096 segments and a 16 MiB native graph limit.
     fn default() -> Self {
         Self {
             curve_tolerance: 0.1,
@@ -177,6 +205,7 @@ impl Default for SvgOptions {
 }
 
 impl SvgOptions {
+    /// Check the finite tolerance and minimum segment, byte and verification limits.
     fn validate(self) -> SvgResult<Self> {
         if !self.curve_tolerance.is_finite()
             || self.curve_tolerance <= 0.0
@@ -191,6 +220,7 @@ impl SvgOptions {
         Ok(self)
     }
 
+    /// Budget at least sixteen samples per revolution using circumference divided by tolerance.
     fn segments_for_radius(self, radius: f64) -> SvgResult<usize> {
         if !radius.is_finite() || radius <= 0.0 {
             return Err(SvgError::MalformedInput(
@@ -212,8 +242,11 @@ impl SvgOptions {
 /// Complete Hypercurve topology represented by one SVG document.
 #[derive(Clone, Debug)]
 pub struct SvgGeometry2 {
+    /// Union of the document’s selected filled shapes.
     region: CurveRegion2,
+    /// Stroked paths representable as native line and circular-arc strings.
     wires: Vec<CurveString2>,
+    /// Stroke paths kept in their supplied or fidelity-bearing representation.
     paths: Vec<CurvePath2>,
 }
 
@@ -251,7 +284,7 @@ impl SvgGeometry2 {
         &self.wires
     }
 
-    /// Borrows higher-order stroked paths.
+    /// Borrows strokes stored as paths, including higher-order and fidelity-bearing curves.
     pub fn paths(&self) -> &[CurvePath2] {
         &self.paths
     }
@@ -281,6 +314,7 @@ impl SvgGeometry2 {
         export_svg_document_with_options(self, options)
     }
 
+    /// Union both fills under strict predicates, then append strokes in document order.
     fn append(&mut self, mut other: Self) -> SvgResult<()> {
         if self.region.is_empty() {
             self.region = other.region;
@@ -299,7 +333,9 @@ impl SvgGeometry2 {
 /// One parsed SVG path-data subpath.
 #[derive(Clone, Debug)]
 pub struct SvgSubpath2 {
+    /// Connected curves emitted since the last move or close command.
     path: CurvePath2,
+    /// Whether an explicit close command terminated this subpath.
     closed: bool,
 }
 
@@ -320,10 +356,12 @@ impl SvgSubpath2 {
     }
 }
 
+/// Retain the construction diagnostic as SVG geometry-conversion text.
 fn svg_geometry_error(error: impl fmt::Display) -> SvgError {
     SvgError::Geometry(error.to_string())
 }
 
+/// Preserve an uncertain evaluation as an exact blocker when converting projection errors.
 fn svg_projection_error(error: crate::CurveError) -> SvgError {
     match error {
         crate::CurveError::UncertainFiniteCurveProjection { reason } => SvgError::Exact(
@@ -333,11 +371,13 @@ fn svg_projection_error(error: crate::CurveError) -> SvgError {
     }
 }
 
+/// Lift a finite binary64 sample or default to its exact binary value.
 fn real(value: f64, name: &'static str) -> SvgResult<Real> {
     Real::try_from(value)
         .map_err(|error| SvgError::MalformedInput(format!("{name} is invalid: {error}")))
 }
 
+/// Validate the standard command grammar and attach path context to syntax errors.
 fn svg_path_segments(data: &str) -> impl Iterator<Item = SvgResult<svgtypes::PathSegment>> + '_ {
     svgtypes::PathParser::from(data).map(|segment| {
         segment.map_err(|error| SvgError::MalformedInput(format!("invalid path data: {error}")))
@@ -352,8 +392,9 @@ fn svg_path_segments(data: &str) -> impl Iterator<Item = SvgResult<svgtypes::Pat
 /// numeric range. Numeric attributes and transform strings use separate ingress.
 ///
 /// Lines, circular arcs, quadratic Beziers, and cubic Beziers remain native
-/// curves. SVG elliptical arcs are accepted only when `rx == ry`; a genuine
-/// ellipse has no single native circular-arc representation and is rejected.
+/// curves. A zero radius yields a line. Positive equal radii admit circular
+/// arcs, with coincident endpoints omitted. Positive unequal radii are unsupported.
+/// A close command returns to the move point for subsequent relative commands.
 pub fn parse_svg_path_data(data: &str) -> SvgResult<Vec<SvgSubpath2>> {
     use svgtypes::PathSegment;
 
@@ -506,7 +547,7 @@ pub fn parse_svg_path_data(data: &str) -> SvgResult<Vec<SvgSubpath2>> {
                 let first = start.as_ref().ok_or_else(svg_path_requires_move)?.clone();
                 push_svg_line(&mut curves, &mut current, first)?;
                 finish_svg_subpath(&mut output, &mut curves, true)?;
-                start = None;
+                // A following draw command implicitly starts again at the same move point.
                 previous_cubic_control = None;
                 previous_quadratic_control = None;
             }
@@ -521,6 +562,7 @@ pub fn parse_svg_path_data(data: &str) -> SvgResult<Vec<SvgSubpath2>> {
     Ok(output)
 }
 
+/// Advance the current point, recording an edge only when the endpoints differ.
 fn push_svg_line(
     curves: &mut Vec<Curve2>,
     current: &mut Option<Point2>,
@@ -536,6 +578,7 @@ fn push_svg_line(
     Ok(())
 }
 
+/// Drain a nonempty segment buffer into a checked path and retain explicit closure.
 fn finish_svg_subpath(
     output: &mut Vec<SvgSubpath2>,
     curves: &mut Vec<Curve2>,
@@ -549,10 +592,14 @@ fn finish_svg_subpath(
     Ok(())
 }
 
+/// Report a drawing command encountered before its first move point.
 fn svg_path_requires_move() -> SvgError {
     SvgError::MalformedInput("path drawing command precedes move-to".into())
 }
 
+/// Select the circular support and traversal from SVG endpoint parameters.
+/// Positive SVG sweep increases the angle in the supplied coordinate axes.
+/// A chord longer than the diameter selects a semicircle on the corrected radius.
 fn svg_circular_arc(
     start: Point2,
     end: Point2,
@@ -606,6 +653,7 @@ fn svg_circular_arc(
         Point2::new(midpoint.x() + &offset_x, midpoint.y() + &offset_y),
         Point2::new(midpoint.x() - &offset_x, midpoint.y() - &offset_y),
     ];
+    let clockwise = !sweep;
     for center in centers {
         let start_x = start.x() - center.x();
         let start_y = start.y() - center.y();
@@ -615,12 +663,12 @@ fn svg_circular_arc(
         let cross_sign = svg_real_sign(&cross);
         let is_major = match cross_sign {
             Some(RealSign::Zero) => false,
-            Some(RealSign::Positive) => sweep,
-            Some(RealSign::Negative) => !sweep,
+            Some(RealSign::Positive) => clockwise,
+            Some(RealSign::Negative) => !clockwise,
             None => continue,
         };
         if is_major == large_arc || cross_sign == Some(RealSign::Zero) {
-            return CircularArc2::try_from_center(start, end, center, sweep)
+            return CircularArc2::try_from_center(start, end, center, clockwise)
                 .map(Some)
                 .map_err(svg_geometry_error);
         }
@@ -630,17 +678,25 @@ fn svg_circular_arc(
     ))
 }
 
+/// Exact user-coordinate affine matrix and translation in SVG composition order.
 #[derive(Clone, Debug)]
 struct ExactAffine2 {
+    /// Input x coefficient of output x.
     m00: Real,
+    /// Input y coefficient of output x.
     m01: Real,
+    /// Input x coefficient of output y.
     m10: Real,
+    /// Input y coefficient of output y.
     m11: Real,
+    /// Translation added to output x.
     tx: Real,
+    /// Translation added to output y.
     ty: Real,
 }
 
 impl ExactAffine2 {
+    /// Construct the neutral transform for an empty SVG transform list.
     fn identity() -> Self {
         Self::from_coefficients([
             Real::one(),
@@ -652,6 +708,7 @@ impl ExactAffine2 {
         ])
     }
 
+    /// Read SVG matrix(a,b,c,d,e,f) with columns (a,b) and (c,d) and translation (e,f).
     fn from_coefficients([a, b, c, d, e, f]: [Real; 6]) -> Self {
         Self {
             m00: a,
@@ -663,6 +720,7 @@ impl ExactAffine2 {
         }
     }
 
+    /// Translate along the coordinate axes without altering the linear part of the identity.
     fn translation(tx: Real, ty: Real) -> Self {
         Self {
             tx,
@@ -671,6 +729,7 @@ impl ExactAffine2 {
         }
     }
 
+    /// Postmultiply by the next SVG matrix. Applied to a point, the right operand acts first.
     fn then(self, rhs: Self) -> Self {
         Self {
             m00: &self.m00 * &rhs.m00 + &self.m01 * &rhs.m10,
@@ -682,6 +741,7 @@ impl ExactAffine2 {
         }
     }
 
+    /// Recognize structural zero and one coefficients to skip a redundant transport.
     fn is_identity(&self) -> bool {
         self.m00.definitely_one()
             && self.m10.definitely_zero()
@@ -691,6 +751,7 @@ impl ExactAffine2 {
             && self.ty.definitely_zero()
     }
 
+    /// Apply both affine coordinate expressions in exact arithmetic.
     fn transform_point(&self, point: &Point2) -> Point2 {
         Point2::new(
             &self.m00 * point.x() + &self.m01 * point.y() + self.tx.clone(),
@@ -698,6 +759,7 @@ impl ExactAffine2 {
         )
     }
 
+    /// Return a checked similarity when the exact affine coefficients admit one.
     fn similarity(&self) -> Option<Similarity2> {
         Similarity2::try_from_real_affine(
             self.m00.clone(),
@@ -711,24 +773,36 @@ impl ExactAffine2 {
     }
 }
 
+/// Paint selection and coordinate transform inherited at the current document depth.
 #[derive(Clone, Debug)]
 struct StyleContext {
+    /// Accumulated parent and local transforms, absent before the first transform.
     transform: Option<ExactAffine2>,
+    /// Whether the inherited or overridden fill paint selects material.
     fill: bool,
+    /// Whether the selected stroke paint requests a centerline.
     stroke: bool,
+    /// Whether every enclosing group and this element allow display.
     displayed: bool,
+    /// Visibility after this element’s override of the inherited value.
     visibility: bool,
     // Paint values select geometry; this importer does not retain appearance
     // or construct stroke thickness. After exact nonnegative range validation,
     // positivity is the sufficient retained fact, including for tiny values.
+    /// True when every enclosing opacity and the current opacity are positive.
     opacity_positive: bool,
+    /// Positivity of the inherited or locally overridden fill opacity.
     fill_opacity_positive: bool,
+    /// Positivity of the inherited or locally overridden stroke opacity.
     stroke_opacity_positive: bool,
+    /// Whether stroke width selects a centerline after exact sign validation.
     stroke_width_positive: bool,
+    /// Winding rule used when assembling this element’s filled subpaths.
     fill_rule: FillRule,
 }
 
 impl Default for StyleContext {
+    /// Start with visible nonzero-rule fill and no stroke at the document root.
     fn default() -> Self {
         Self {
             transform: None,
@@ -746,19 +820,23 @@ impl Default for StyleContext {
 }
 
 impl StyleContext {
+    /// Combine display, visibility and group opacity before materializing a shape.
     fn visible(&self) -> bool {
         self.displayed && self.visibility && self.opacity_positive
     }
 
+    /// Select fill paint with positive fill opacity, subject to overall visibility.
     fn fills(&self) -> bool {
         self.fill && self.fill_opacity_positive
     }
 
+    /// Select stroke paint with positive width and opacity, subject to overall visibility.
     fn strokes(&self) -> bool {
         self.stroke && self.stroke_opacity_positive && self.stroke_width_positive
     }
 }
 
+/// Validate the finite SVG number-list grammar. Point lists use the resulting token count.
 fn parse_numbers(value: &str) -> SvgResult<Vec<f64>> {
     svgtypes::NumberListParser::from(value)
         .map(|number| {
@@ -776,6 +854,7 @@ fn parse_numbers(value: &str) -> SvgResult<Vec<f64>> {
         .collect()
 }
 
+/// Validate SVG transform syntax, then compose exact authored decimals in SVG order.
 fn parse_transform(value: &str) -> SvgResult<ExactAffine2> {
     // Keep svgtypes as the grammar authority, including optional arguments,
     // compact signed numbers and the existing finite-token input envelope.
@@ -851,10 +930,12 @@ fn parse_transform(value: &str) -> SvgResult<ExactAffine2> {
     Ok(transform)
 }
 
+/// Convert an exact degree measure to a multiple of π, propagating scalar failures.
 fn radians(degrees: Real) -> SvgResult<Real> {
     (degrees * Real::pi() / Real::from(180)).map_err(SvgError::Scalar)
 }
 
+/// Construct a rotation about the origin from exact sine and cosine of the SVG angle.
 fn rotation(degrees: Real) -> SvgResult<ExactAffine2> {
     let angle = radians(degrees)?;
     let sin = angle.clone().sin();
@@ -869,6 +950,8 @@ fn rotation(degrees: Real) -> SvgResult<ExactAffine2> {
     ]))
 }
 
+/// Apply presentation attributes followed by inline declarations and compose the local transform.
+/// Unsupported clipping, markers and stroke geometry produce explicit errors.
 fn apply_style(
     mut context: StyleContext,
     attrs: &svg::node::Attributes,
@@ -963,6 +1046,7 @@ fn apply_style(
     Ok(context)
 }
 
+/// Accept opacity in [0, 1] or [0%, 100%] and retain its exact positivity.
 fn unit_interval_positive(value: &str, name: &str) -> SvgResult<bool> {
     let (value, upper) = if let Some(percent) = value.strip_suffix('%') {
         (percent, 100)
@@ -978,6 +1062,7 @@ fn unit_interval_positive(value: &str, name: &str) -> SvgResult<bool> {
     )
 }
 
+/// Validate finite numeric syntax and decide the exact sign and optional inclusive upper bound.
 fn style_number_positive(value: &str, upper: Option<u8>, invalid: &str) -> SvgResult<bool> {
     // Preserve the previous finite numeric syntax envelope. The validator's
     // rounded value never supplies a sign, range decision or retained scalar.
@@ -1010,6 +1095,7 @@ fn style_number_positive(value: &str, upper: Option<u8>, invalid: &str) -> SvgRe
     Ok(sign == RealSign::Positive)
 }
 
+/// Read a finite binary64 attribute or use the supplied default for an omitted attribute.
 fn number(attrs: &svg::node::Attributes, name: &str, default: Option<f64>) -> SvgResult<f64> {
     let value = match attrs.get(name) {
         Some(value) => value.parse::<f64>()?,
@@ -1025,6 +1111,7 @@ fn number(attrs: &svg::node::Attributes, name: &str, default: Option<f64>) -> Sv
     Ok(value)
 }
 
+/// Validate the finite numeric grammar but lift the original decimal spelling for authored data.
 fn exact_number(
     attrs: &svg::node::Attributes,
     name: &str,
@@ -1040,6 +1127,7 @@ fn exact_number(
     }
 }
 
+/// Read at least two exact coordinate pairs after validating the entire points list.
 fn points(value: &str) -> SvgResult<Vec<Point2>> {
     let numbers = parse_numbers(value)?;
     if numbers.len() < 4 || numbers.len() % 2 != 0 {
@@ -1058,6 +1146,7 @@ fn points(value: &str) -> SvgResult<Vec<Point2>> {
         .collect()
 }
 
+/// Transport each curve, preserving order, and validate connectivity of the resulting path.
 fn transform_path(path: &CurvePath2, transform: &ExactAffine2) -> SvgResult<CurvePath2> {
     let mut curves = Vec::new();
     for curve in path.curves() {
@@ -1066,6 +1155,9 @@ fn transform_path(path: &CurvePath2, transform: &ExactAffine2) -> SvgResult<Curv
     CurvePath2::try_new(curves).map_err(svg_geometry_error)
 }
 
+/// Transport native controls and admissible retained definitions under an exact affine map.
+/// A nonsimilarity may split circles into rational spans. Selected sources must retain a
+/// supported chart, and other retained families require a checked similarity.
 fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Curve2>> {
     if curve.parallel_fidelity().is_some() {
         if let Some(similarity) = transform.similarity() {
@@ -1241,6 +1333,7 @@ fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Cu
     Ok(transformed)
 }
 
+/// Map a Bézier fragment’s controls in its original family, preserving rational weights.
 fn transform_bezier_subcurve(
     curve: &BezierSubcurve2,
     transform: &ExactAffine2,
@@ -1288,6 +1381,7 @@ fn transform_bezier_subcurve(
     }
 }
 
+/// Connect successive unequal points with lines and reject an entirely degenerate stroke.
 fn open_path(points: &[Point2]) -> SvgResult<CurvePath2> {
     let curves = points
         .windows(2)
@@ -1306,6 +1400,8 @@ fn open_path(points: &[Point2]) -> SvgResult<CurvePath2> {
     CurvePath2::try_new(curves).map_err(svg_geometry_error)
 }
 
+/// Remove adjacent repetitions and a duplicate closing point, then connect at least three
+/// remaining vertices with an explicit last-to-first edge.
 fn closed_path(points: &[Point2]) -> SvgResult<CurvePath2> {
     let mut points = points.to_vec();
     points.dedup();
@@ -1336,6 +1432,7 @@ fn closed_path(points: &[Point2]) -> SvgResult<CurvePath2> {
     CurvePath2::try_new(curves).map_err(svg_geometry_error)
 }
 
+/// Join equally spaced angular binary64 samples to form the imported polygonal boundary.
 fn sampled_ellipse_path(
     cx: f64,
     cy: f64,
@@ -1360,6 +1457,8 @@ fn sampled_ellipse_path(
     closed_path(&points)
 }
 
+/// Check center and exact radius signs before paint selection. Visible selected shapes
+/// require positive representable binary64 radii and sufficient sample budget.
 fn ellipse_path(
     attrs: &svg::node::Attributes,
     radius_attributes: (&str, Option<&str>),
@@ -1408,6 +1507,8 @@ fn ellipse_path(
     sampled_ellipse_path(cx, cy, rx, ry, segments).map(Some)
 }
 
+/// Validate exact dimensions and radii even for hidden shapes. Build four exact edges
+/// for square corners or sample clamped positive radii for visible rounded corners.
 fn rectangle_path(
     attrs: &svg::node::Attributes,
     options: SvgOptions,
@@ -1499,16 +1600,9 @@ fn rectangle_path(
     let rx = rx.clamp(0.0, width / 2.0);
     let ry = ry.clamp(0.0, height / 2.0);
     if rx == 0.0 || ry == 0.0 {
-        return closed_path(&[
-            Point2::new(real(x, "rectangle x")?, real(y, "rectangle y")?),
-            Point2::new(real(x + width, "rectangle x")?, real(y, "rectangle y")?),
-            Point2::new(
-                real(x + width, "rectangle x")?,
-                real(y + height, "rectangle y")?,
-            ),
-            Point2::new(real(x, "rectangle x")?, real(y + height, "rectangle y")?),
-        ])
-        .map(Some);
+        return Err(SvgError::Unsupported(
+            "rounded rectangle cannot be sampled with binary64 corner radii".into(),
+        ));
     }
 
     let segments = (options.segments_for_radius(rx.max(ry))? / 4).max(1);
@@ -1530,6 +1624,8 @@ fn rectangle_path(
     closed_path(&boundary).map(Some)
 }
 
+/// Try the primitive line-and-arc string carrier when every stroke can discard its path wrapper
+/// without losing parallel fidelity.
 fn path_as_native_wire(path: &CurvePath2) -> Option<CurveString2> {
     if path
         .curves()
@@ -1550,6 +1646,7 @@ fn path_as_native_wire(path: &CurvePath2) -> Option<CurveString2> {
     CurveString2::try_new(segments).ok()
 }
 
+/// Arrange closed paths under the selected winding rule, preserving native lines on replay.
 fn region_from_paths(
     paths: &[CurvePath2],
     fill_rule: FillRule,
@@ -1565,6 +1662,7 @@ fn region_from_paths(
         .map_err(SvgError::Exact)
 }
 
+/// Build selected fill and stroke geometry from ordinary SVG path inputs.
 fn geometry_from_paths(
     fill_paths: &[CurvePath2],
     stroke_paths: &[CurvePath2],
@@ -1573,6 +1671,7 @@ fn geometry_from_paths(
     geometry_from_paths_preserving_native_lines(fill_paths, stroke_paths, context, false)
 }
 
+/// Transform selected paths, arrange fills, and retain strokes in the narrowest faithful carrier.
 fn geometry_from_paths_preserving_native_lines(
     fill_paths: &[CurvePath2],
     stroke_paths: &[CurvePath2],
@@ -1621,6 +1720,8 @@ fn geometry_from_paths_preserving_native_lines(
     Ok(SvgGeometry2::new(region, wires, paths))
 }
 
+/// Decode native graphs before paint selection and verify closedness for a selected fill.
+/// Hidden ordinary paths require valid grammar. Visible ordinary fills require explicit closure.
 fn path_geometry(
     data: &str,
     exact_path: Option<&str>,
@@ -1676,7 +1777,9 @@ pub fn import_svg_document(document: &str) -> SvgResult<SvgGeometry2> {
     import_svg_document_with_options(document, SvgOptions::default())
 }
 
-/// Parses a complete SVG document into native Hypercurve topology.
+/// Imports supported elements in user coordinates with explicit sampling and replay limits.
+/// Visible ordinary filled paths require explicit closure. Nested viewport transforms,
+/// clipping and masks are unsupported. See the module for sampled primitive fidelity.
 pub fn import_svg_document_with_options(
     document: &str,
     options: SvgOptions,
@@ -1859,7 +1962,8 @@ pub fn export_svg_document(geometry: &SvgGeometry2) -> SvgResult<String> {
 }
 
 /// Serializes native Hypercurve topology with explicit finite projection and
-/// exact-extension bounds.
+/// exact-extension bounds. Display coordinates and viewport extents must be finite
+/// in binary64. The native extension retains the exact geometry.
 pub fn export_svg_document_with_options(
     geometry: &SvgGeometry2,
     options: SvgOptions,
@@ -1874,7 +1978,14 @@ pub fn export_svg_document_with_options(
         .region
         .regularized_region_raw(&CurveContext::STRICT)
         .map_err(SvgError::Exact)?;
-    let bounds = exact_finite_bounds(geometry, &region)?;
+    let [left, bottom, right, top] = exact_finite_bounds(geometry, &region)?;
+    let (width, height) = (right - left, top - bottom);
+    if !width.is_finite() || !height.is_finite() {
+        return Err(SvgError::Geometry(
+            "SVG viewport extent is not representable as finite f64".into(),
+        ));
+    }
+    let [x, y, width, height] = [left, bottom, width, height].map(SvgNumber);
 
     if !region.is_empty() || (geometry.wires.is_empty() && geometry.paths.is_empty()) {
         let boundaries = ExactCurveError::decided(
@@ -1947,14 +2058,11 @@ pub fn export_svg_document_with_options(
     }
 
     Ok(format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{:.17} {:.17} {:.17} {:.17}\">\n{body}</svg>",
-        bounds[0],
-        bounds[1],
-        bounds[2] - bounds[0],
-        bounds[3] - bounds[1],
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x} {y} {width} {height}\">\n{body}</svg>",
     ))
 }
 
+/// Lift each native wire segment into a checked path for graph encoding and display.
 fn curve_path_from_wire(wire: &CurveString2) -> SvgResult<CurvePath2> {
     let curves = wire
         .segments()
@@ -1993,17 +2101,17 @@ fn append_native_path(
         for (index, point) in projected.points().iter().enumerate() {
             write!(
                 output,
-                "{} {:.17} {:.17}",
+                "{} {} {}",
                 if index == 0 { "M" } else { " L" },
-                point[0],
-                point[1]
+                SvgNumber(point[0]),
+                SvgNumber(point[1])
             )
             .expect("writing SVG path data to String cannot fail");
         }
         return Ok(());
     }
     let start = finite_point(path.curves()[0].geometry().expect("native path").start())?;
-    write!(output, "M {:.17} {:.17}", start[0], start[1])
+    write!(output, "M {} {}", start[0], start[1])
         .expect("writing SVG path data to String cannot fail");
     let mut emitted_segments = 0_usize;
 
@@ -2027,7 +2135,7 @@ fn append_native_path(
                             "circular arc radius is not representable as finite f64".into(),
                         )
                     })?;
-                let sweep = u8::from(arc.is_clockwise());
+                let sweep = u8::from(!arc.is_clockwise());
                 match crate::arc_bezier::classify_sweep(arc).map_err(svg_geometry_error)? {
                     crate::arc_bezier::ArcSweepKind::FullCircle => {
                         let midpoint = match arc
@@ -2062,7 +2170,7 @@ fn append_native_path(
                 let end = finite_point(curve.end())?;
                 write!(
                     output,
-                    " Q {:.17} {:.17} {:.17} {:.17}",
+                    " Q {} {} {} {}",
                     control[0], control[1], end[0], end[1]
                 )
                 .expect("writing SVG quadratic command to String cannot fail");
@@ -2074,7 +2182,7 @@ fn append_native_path(
                 let end = finite_point(curve.end())?;
                 write!(
                     output,
-                    " C {:.17} {:.17} {:.17} {:.17} {:.17} {:.17}",
+                    " C {} {} {} {} {} {}",
                     control1[0], control1[1], control2[0], control2[1], end[0], end[1]
                 )
                 .expect("writing SVG cubic command to String cannot fail");
@@ -2102,7 +2210,7 @@ fn append_native_path(
                             "finite projection emitted a non-finite coordinate".into(),
                         ));
                     }
-                    write!(output, " L {:.17} {:.17}", point[0], point[1])
+                    write!(output, " L {} {}", SvgNumber(point[0]), SvgNumber(point[1]))
                         .expect("writing SVG path data to String cannot fail");
                 }
                 emitted_segments += polyline.points().len() - 1;
@@ -2117,13 +2225,15 @@ fn append_native_path(
     Ok(())
 }
 
+/// Write an absolute SVG line to the finite projection of its exact endpoint.
 fn append_line_command(output: &mut String, end: &Point2) -> SvgResult<()> {
     let end = finite_point(end)?;
-    write!(output, " L {:.17} {:.17}", end[0], end[1])
+    write!(output, " L {} {}", end[0], end[1])
         .expect("writing SVG line command to String cannot fail");
     Ok(())
 }
 
+/// Write a circular endpoint arc with equal radii and the selected SVG traversal flags.
 fn append_arc_command(
     output: &mut String,
     radius: f64,
@@ -2131,10 +2241,11 @@ fn append_arc_command(
     sweep: u8,
     end: &Point2,
 ) -> SvgResult<()> {
+    let radius = SvgNumber(radius);
     let end = finite_point(end)?;
     write!(
         output,
-        " A {radius:.17} {radius:.17} 0 {} {sweep} {:.17} {:.17}",
+        " A {radius} {radius} 0 {} {sweep} {} {}",
         u8::from(large_arc),
         end[0],
         end[1]
@@ -2143,7 +2254,31 @@ fn append_arc_command(
     Ok(())
 }
 
-fn finite_point(point: &Point2) -> SvgResult<[f64; 2]> {
+/// Format a finite display coordinate without rounding it a second time at the text boundary.
+struct SvgNumber(
+    /// Binary64 value selected by the finite projection.
+    f64,
+);
+
+impl fmt::Display for SvgNumber {
+    /// Preserve the fixed-point spelling wherever it round-trips. Small coordinates can
+    /// need more than 17 fractional digits, in which case use shortest scientific notation.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = self.0;
+        if value == 0.0 || value.abs() >= 1.0 {
+            return write!(formatter, "{value:.17}");
+        }
+        let fixed = format!("{value:.17}");
+        if fixed.parse::<f64>() == Ok(value) {
+            formatter.write_str(&fixed)
+        } else {
+            write!(formatter, "{value:e}")
+        }
+    }
+}
+
+/// Project both exact coordinates to finite binary64 display values or report conversion failure.
+fn finite_point(point: &Point2) -> SvgResult<[SvgNumber; 2]> {
     [point.x(), point.y()]
         .map(|coordinate| {
             coordinate
@@ -2157,9 +2292,11 @@ fn finite_point(point: &Point2) -> SvgResult<[f64; 2]> {
         })
         .into_iter()
         .collect::<SvgResult<Vec<_>>>()
-        .map(|point| [point[0], point[1]])
+        .map(|point| [SvgNumber(point[0]), SvgNumber(point[1])])
 }
 
+/// Combine the strict region, wire and path bounds and project their corners to binary64.
+/// Empty geometry uses the unit display box.
 fn exact_finite_bounds(geometry: &SvgGeometry2, region: &CurveRegion2) -> SvgResult<[f64; 4]> {
     let policy = CurveContext::STRICT;
     let mut bounds = if region.is_empty() {
@@ -2215,6 +2352,7 @@ fn exact_finite_bounds(geometry: &SvgGeometry2, region: &CurveRegion2) -> SvgRes
     .map(|bounds| [bounds[0], bounds[1], bounds[2], bounds[3]])
 }
 
+/// Extend the accumulated box only when the bounding-coordinate order can be decided.
 fn merge_bounds(bounds: &mut Option<Aabb2>, next: Aabb2) -> SvgResult<()> {
     *bounds = Some(match bounds.take() {
         Some(current) => match current.union(&next) {
@@ -2230,6 +2368,7 @@ fn merge_bounds(bounds: &mut Option<Aabb2>, next: Aabb2) -> SvgResult<()> {
     Ok(())
 }
 
+/// Emit the supplied finite polyline with optional closure after checking its size and coordinates.
 fn append_finite_path(
     output: &mut String,
     points: &[[f64; 2]],
@@ -2256,10 +2395,10 @@ fn append_finite_path(
         ));
     }
     let first = points[0];
-    write!(output, "M {:.17} {:.17}", first[0], first[1])
+    write!(output, "M {} {}", SvgNumber(first[0]), SvgNumber(first[1]))
         .expect("writing SVG path data to String cannot fail");
     for point in &points[1..] {
-        write!(output, " L {:.17} {:.17}", point[0], point[1])
+        write!(output, " L {} {}", SvgNumber(point[0]), SvgNumber(point[1]))
             .expect("writing SVG path data to String cannot fail");
     }
     if closed {

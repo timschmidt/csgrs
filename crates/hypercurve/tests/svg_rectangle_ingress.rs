@@ -1,34 +1,19 @@
+//! Exact dimensions, paint selection, replay and finite sampler limits of SVG rectangles.
 #![cfg(feature = "svg")]
 
 #[macro_use]
 mod support;
 
+#[path = "support/svg_ingress.rs"]
+mod svg_ingress;
+use svg_ingress::expected_rectangle;
+
 use hypercurve::{
-    BooleanOp, Curve2, CurveCertainty, CurvePath2, CurveRegion2, FillRule, Point2, PredicatePolicy,
-    Real, Similarity2, SvgError, export_svg_document, import_svg_document,
+    BooleanOp, CurveCertainty, PredicatePolicy, Real, Similarity2, SvgError, export_svg_document,
+    import_svg_document,
 };
 
-// The bounds supplied by each witness are independent exact expectations.
-// This helper only assembles their four native line supports.
-fn expected_rectangle([x0, y0, x1, y1]: [Real; 4]) -> CurveRegion2 {
-    let points = [
-        Point2::new(x0.clone(), y0.clone()),
-        Point2::new(x1.clone(), y0),
-        Point2::new(x1, y1.clone()),
-        Point2::new(x0, y1),
-    ];
-    let boundary = CurvePath2::try_new(
-        (0..4)
-            .map(|i| {
-                Curve2::try_line(points[i].clone().into(), points[(i + 1) % 4].clone().into())
-                    .unwrap()
-            })
-            .collect(),
-    )
-    .unwrap();
-    CurveRegion2::try_from_boundary_paths(&[boundary], FillRule::NonZero).unwrap()
-}
-
+/// Compare all four native edges and their fill with exact decimal, large-integer and subnormal-sized extents.
 #[test]
 fn svg_unrounded_rectangles_retain_exact_values_and_distinct_extents() {
     let tiny = (Real::one() / Real::from(10).powi(400.into()).unwrap()).unwrap();
@@ -81,6 +66,7 @@ fn svg_unrounded_rectangles_retain_exact_values_and_distinct_extents() {
                 );
                 let text = export_svg_document(&imported)?;
                 let replayed = import_svg_document(&text)?;
+                assert!(replayed.wires().is_empty() && replayed.paths().is_empty());
                 assert_eq!(export_svg_document(&replayed)?, text);
                 assert!(
                     replayed
@@ -98,6 +84,7 @@ fn svg_unrounded_rectangles_retain_exact_values_and_distinct_extents() {
     }
 }
 
+/// Verify square corners when either radius is zero, including inherited tiny opacity and nested affine maps.
 #[test]
 fn svg_zero_corner_rectangles_combine_exact_paint_and_transform() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -134,6 +121,7 @@ fn svg_zero_corner_rectangles_combine_exact_paint_and_transform() {
     }
 }
 
+/// Require invalid dimensions, corner radii and numeric tokens to fail even under hidden paint.
 #[test]
 fn svg_rectangle_dimensions_and_corner_guards_remain_typed() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -173,8 +161,10 @@ fn svg_rectangle_dimensions_and_corner_guards_remain_typed() {
     }
 }
 
+/// Recover the filled rectangle from native SVG, reflect it and compose its empty difference under both policies.
 #[test]
 fn svg_rectangle_native_replay_continues_through_transform_and_boolean() {
+    /// Input document passed to the named fresh receiver.
     const REPLAY: &str = "HYPERCURVE_RECTANGLE_SVG_REPLAY";
     let replay_input = std::env::var(REPLAY).ok();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -182,6 +172,7 @@ fn svg_rectangle_native_replay_continues_through_transform_and_boolean() {
             let expected = expected_rectangle([r!(1 / 10), r!(1 / 5), r!(2 / 5), r!(3 / 5)]);
             let authored = r#"<svg><rect x=".1" y=".2" width=".3" height=".4"/></svg>"#;
             let imported = import_svg_document(replay_input.as_deref().unwrap_or(authored))?;
+            assert!(imported.wires().is_empty() && imported.paths().is_empty());
             assert!(
                 imported
                     .region()
@@ -192,29 +183,15 @@ fn svg_rectangle_native_replay_continues_through_transform_and_boolean() {
             let text = export_svg_document(&imported)?;
             #[cfg(not(target_arch = "wasm32"))]
             if replay_input.is_none() {
-                let child = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args([
-                        "--exact",
-                        "svg_rectangle_native_replay_continues_through_transform_and_boolean",
-                        "--nocapture",
-                    ])
-                    .env(REPLAY, &text)
-                    .output()
-                    .unwrap();
-                let stdout = String::from_utf8(child.stdout).unwrap();
-                assert!(
-                    child.status.success(),
-                    "{stdout}\n{}",
-                    String::from_utf8_lossy(&child.stderr)
+                svg_ingress::replay(
+                    "svg_rectangle_native_replay_continues_through_transform_and_boolean",
+                    REPLAY,
+                    &text,
+                    None,
                 );
-                assert!(stdout.lines().any(|line| {
-                    line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")
-                }));
-                for line in stdout.lines() {
-                    println!("fresh rectangle replay: {line}");
-                }
             }
             let replayed = import_svg_document(&text)?;
+            assert!(replayed.wires().is_empty() && replayed.paths().is_empty());
             assert_eq!(export_svg_document(&replayed)?, text);
             let reflection = Similarity2::try_from_real_affine(
                 r!(2),
@@ -231,7 +208,7 @@ fn svg_rectangle_native_replay_continues_through_transform_and_boolean() {
                     .transform_similarity(&reflection)
                     .unwrap()
                     .boolean_region(
-                        &expected.transform_similarity(&reflection).unwrap(),
+                        &expected_rectangle([r!(12 / 35), r!(-52 / 35), r!(33 / 35), r!(-24 / 35)]),
                         BooleanOp::Xor,
                     )
                     .unwrap()
@@ -255,8 +232,12 @@ fn svg_rectangle_native_replay_continues_through_transform_and_boolean() {
         .unwrap();
         assert_eq!(outcome.certainty, CurveCertainty::Certified);
     }
+    if replay_input.is_some() {
+        println!("\n{}", svg_ingress::receipt(REPLAY, None));
+    }
 }
 
+/// Replay hidden valid rectangles as empty geometry and use each as a union operand.
 #[test]
 fn svg_valid_hidden_rectangles_remain_empty_and_composable() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -294,6 +275,7 @@ fn svg_valid_hidden_rectangles_remain_empty_and_composable() {
     }
 }
 
+/// Construct and consume a rectangle whose exact far edge exceeds the binary64 range.
 #[test]
 fn svg_rectangle_construction_does_not_require_finite_float_sums() {
     // Each authored attribute is finite binary64, while their exact sum need
@@ -333,6 +315,7 @@ fn svg_rectangle_construction_does_not_require_finite_float_sums() {
     }
 }
 
+/// Suppress valid rounded shapes at extreme scales and preserve their empty set through replay and union.
 #[test]
 fn svg_hidden_rounded_rectangles_do_not_require_sampled_materialization() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -345,6 +328,7 @@ fn svg_hidden_rounded_rectangles_do_not_require_sampled_materialization() {
             for attributes in [
                 r#"width="1e-400" height="1e-400" rx="1e-400" ry="1e-400""#,
                 r#"x="1e308" width="1e308" height="1" rx="1" ry="1""#,
+                r#"width="1" height="1" rx=".25" ry="1e-400""#,
             ] {
                 let outcome = support::under(&policy, || {
                     let imported = import_svg_document(&format!(
@@ -375,6 +359,7 @@ fn svg_hidden_rounded_rectangles_do_not_require_sampled_materialization() {
     }
 }
 
+/// Distinguish a visible subnormal-sized rounded sampling limit from malformed geometry.
 #[test]
 fn svg_visible_rounded_sampling_limits_remain_unsupported() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -391,6 +376,24 @@ fn svg_visible_rounded_sampling_limits_remain_unsupported() {
     }
 }
 
+/// A positive corner radius lost by the binary64 sampler must not turn into a sharp rectangle.
+#[test]
+fn svg_positive_rounded_corner_underflow_preserves_the_representation_failure() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for corners in [r#"rx="1e-400""#, r#"rx=".25" ry="1e-400""#] {
+            let document = format!(r#"<svg><rect width="1" height="1" {corners}/></svg>"#);
+            assert!(
+                matches!(
+                    support::under(&policy, || import_svg_document(&document)),
+                    Err(SvgError::Unsupported(_))
+                ),
+                "{document}"
+            );
+        }
+    }
+}
+
+/// Require typed refusal when a visible rounded rectangle exceeds the finite sampler’s coordinate range.
 #[test]
 fn svg_visible_rounded_coordinate_overflow_is_unsupported() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {

@@ -681,6 +681,8 @@ fn svg_adapter_keeps_rounded_sampling_limits_unsupported() {
         let outcome = hypercurve::evaluate_under(policy, || {
             for attributes in [
                 r#"width="1e-400" height="1e-400" rx="1e-400" ry="1e-400""#,
+                r#"width="1" height="1" rx="1e-400""#,
+                r#"width="1" height="1" rx=".25" ry="1e-400""#,
                 r#"x="1e308" width="1e308" height="1" rx="1" ry="1""#,
             ] {
                 let document = format!("<svg><rect {attributes}/></svg>");

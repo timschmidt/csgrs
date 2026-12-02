@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Standard SVG arc traversal and finite display output (2026-12-02)
+
+A positive sweep flag now follows increasing angle in SVG user coordinates.
+Older Hypercurve exports wrote the opposite flag for circular strokes. If an
+older document still carries its native `data-hypercurve-path` attribute,
+import and re-export it to regenerate the standard display path from the
+stored center and traversal. For a standard-only file created by that exporter,
+recovering the intended curve requires knowing its provenance. Ordinary SVG
+files from conforming writers can be imported directly.
+
+Small display coordinates may now use scientific notation to preserve their
+finite binary64 value. Regenerate text or checksum baselines that depend on
+the old spelling. An unrepresentable viewport extent now returns a geometry
+error. A visible rounded rectangle whose positive corner radius underflows
+the sampler now returns an unsupported-representation error.
+
 ## Diagonal traces against rectangular pads (2026-12-02)
 
 Hyperpath now measures clearance from the finite diagonal centerline to the

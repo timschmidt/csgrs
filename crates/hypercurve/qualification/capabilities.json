@@ -19013,12 +19013,12 @@
       ],
       "domain": "Decimal semicircle, compact flags, distinct near-equal ellipse radii and malformed numeric/flag tokens.",
       "semantics": "Exact circular radius, existing typed ellipse rejection, and malformed syntax remain separate outcomes.",
-      "oracle": "Exact semicircle midpoint ordinate magnitude 1/10, zero abscissa, typed unsupported ellipse and malformed-input assertions.",
+      "oracle": "Signed semicircle midpoint ordinate +1/10 or -1/10 from the authored start and sweep, zero abscissa, typed unsupported ellipse and malformed-input assertions.",
       "claims": [
         {
           "stage": "evaluation",
           "outcome": "exact_success",
-          "assertion": "The semicircle midpoint satisfies its exact radius relation."
+          "assertion": "The semicircle midpoint has the signed ordinate selected by its traversal."
         },
         {
           "stage": "classification",
@@ -20103,6 +20103,43 @@
         }
       ],
       "oracle": "Direct typed error assertion on exact-positive finite source; root adapter separately verifies IoError::Unsupported for SVG.",
+      "timeout_seconds": 300
+    },
+    {
+      "id": "svg_rounded_corner_underflow",
+      "target": "svg_rectangle_ingress",
+      "test": "svg_positive_rounded_corner_underflow_preserves_the_representation_failure",
+      "owner": "Hypercurve SVG sampled rounded representation boundary",
+      "properties": [
+        "P6",
+        "P14",
+        "P16",
+        "P18",
+        "P25",
+        "P27",
+        "P39"
+      ],
+      "domain": "Unit rectangles with an inherited or independently specified positive corner radius of 1e-400.",
+      "origins": [
+        "authored"
+      ],
+      "families": [
+        "CircularArc",
+        "RationalQuadraticBezier"
+      ],
+      "policies": [
+        "STRICT",
+        "APPROXIMATE_512"
+      ],
+      "semantics": "A positive authored radius that vanishes at the binary64 sampling boundary requires an explicit representation failure.",
+      "claims": [
+        {
+          "stage": "representation",
+          "outcome": "unsupported",
+          "assertion": "Import returns SvgError::Unsupported for the visible rounded rectangle."
+        }
+      ],
+      "oracle": "Check the typed failure under both policies for one inherited and two independent radii. The root SVG adapter checks its translated error.",
       "timeout_seconds": 300
     },
     {

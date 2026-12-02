@@ -2,6 +2,16 @@
 
 ## [0.4.0] - Unreleased
 
+- Standard SVG circular arcs now import and export the specified sweep.
+  Earlier versions reversed the traversal and could choose the other circle
+  center for the same endpoints. The correction applies to ordinary SVG path
+  commands. Native path records carry their own explicit center and direction.
+
+- Closing a standard SVG subpath now keeps its move point for subsequent
+  drawing commands. Export preserves tiny finite display coordinates and
+  rejects viewport extents that overflow binary64. Import reports an
+  unsupported rounded rectangle when a positive corner radius underflows.
+
 - Three-carrier straight-skeleton queries recover isolated contacts when parallel
   spatial constraints fix the event time. This includes opposed lines meeting
   a transverse line and circles with collinear centers. Both points of a

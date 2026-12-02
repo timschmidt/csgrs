@@ -2,9 +2,14 @@
 
 use super::{Point2, Real, SvgError, SvgResult};
 
-pub(super) struct PathNumbers<'a>(&'a str);
+/// Cursor over the original ASCII number spans in an SVG path, point list or transform.
+pub(super) struct PathNumbers<'a>(
+    /// Suffix of the validated input beginning at the next unread byte.
+    &'a str,
+);
 
 impl<'a> PathNumbers<'a> {
+    /// Start at the first token without converting through the grammar validator’s binary64 view.
     pub(super) const fn new(data: &'a str) -> Self {
         Self(data)
     }
@@ -17,14 +22,18 @@ impl<'a> PathNumbers<'a> {
         }
     }
 
+    /// Consume one signed decimal or scientific token with its exact rational value.
     pub(super) fn number(&mut self) -> SvgResult<Real> {
         self.read_number(false)
     }
 
+    /// Read an arc radius, dropping its optional sign before exact conversion.
     pub(super) fn magnitude(&mut self) -> SvgResult<Real> {
         self.read_number(true)
     }
 
+    /// Advance over the mantissa, optional exponent and list separator. Keep CSS unit prefixes
+    /// outside the token so the path validator can report the malformed command.
     fn read_number(&mut self, magnitude: bool) -> SvgResult<Real> {
         self.skip_spaces();
         let token_start = self.0;
@@ -68,6 +77,7 @@ impl<'a> PathNumbers<'a> {
         Ok(value)
     }
 
+    /// Consume exactly one arc-flag digit so adjacent flags and coordinates stay distinct.
     pub(super) fn flag(&mut self) -> SvgResult<bool> {
         self.skip_spaces();
         let Some(flag @ (b'0' | b'1')) = self.peek() else {
@@ -83,6 +93,8 @@ impl<'a> PathNumbers<'a> {
         Ok(flag == b'1')
     }
 
+    /// Read two coordinates and add the current point for a relative command.
+    /// A first relative move uses the origin.
     pub(super) fn point(&mut self, absolute: bool, current: Option<&Point2>) -> SvgResult<Point2> {
         let x = self.number()?;
         let y = self.number()?;
@@ -95,20 +107,24 @@ impl<'a> PathNumbers<'a> {
         }
     }
 
+    /// Inspect the next byte, returning `None` at the end of the input.
     fn peek(&self) -> Option<u8> {
         self.0.as_bytes().first().copied()
     }
 
+    /// Discard one ASCII byte after the caller recognizes it.
     fn advance(&mut self) {
         self.0 = &self.0[1..];
     }
 
+    /// Consume the decimal digit run, stopping before its first nondigit.
     fn skip_digits(&mut self) {
         while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
             self.advance();
         }
     }
 
+    /// Skip SVG’s ASCII space, tab and line separators.
     fn skip_spaces(&mut self) {
         while matches!(self.peek(), Some(b' ' | b'\n' | b'\r' | b'\t')) {
             self.advance();

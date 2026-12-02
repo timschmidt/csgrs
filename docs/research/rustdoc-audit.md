@@ -36742,6 +36742,52 @@ early EOF, and rejects package blobs in the distributed archive. All three
 regression cases passed, including original manifest generation before
 package removal and archive verification after removal.
 
+## Standard SVG paths, sampling and fresh-process ingress (2 December 2026)
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hypercurve/src/svg.rs` | Document import and export, strict path predicates, paint inheritance, selected transforms, primitive sampling, graph dispatch, finite viewport and path emission. Native graph internals live in child modules. |
+| `crates/hypercurve/src/svg/path_numbers.rs` | Original numeric spans, signed radii, exponent grammar, compact flags, relative point accumulation and cursor advancement after grammar validation. |
+| `crates/hypercurve/tests/svg_decimal_ingress.rs` | Decimal and scientific inputs, signed arc geometry, independent standard-command export, continuation after close, transform composition, finite display limits and replay. |
+| `crates/hypercurve/tests/svg_rectangle_ingress.rs` | Exact unrounded bounds, radius and dimension validation, hidden selection, visible sampling limits and subsequent region operations. |
+| `crates/hypercurve/tests/svg_paint_ingress.rs` | Exact opacity and width signs, precedence, hidden geometry, certified continuation and native replay. |
+| `crates/hypercurve/tests/support/svg_ingress.rs` | Directed rectangle edges from independently specified bounds and a receiver-specific completion record after both policy runs. |
+
+Hypercurve owns ordinary SVG geometry and finite projection. The root SVG
+adapter translates the resulting failure (P6, P12, P18–P20, P27, P29, P35, P37, P39).
+A positive-sweep semicircle starting at (1/10, 0) and ending at (−1/10, 0)
+previously evaluated below the x-axis. Export also inverted the flag. The
+fixtures check signed midpoint ordinates, both candidate centers and both
+directions. An independent SVG command parser checks the published flags
+for minor, major and split full circles without using native replay.
+
+A second close command previously lost the move point. A line with coordinates
+of order 10⁻³⁰ collapsed in display text, and an interval spanning ±10³⁰⁸
+exported an infinite viewport width. Each original case now has a regression.
+A visible unit rectangle with a 10⁻⁴⁰⁰ corner radius previously imported as a
+sharp rectangle. Both the inherited-radius and unequal-axis fixtures now require
+typed representation failure through Hypercurve and the root adapter. The
+changelog and option docs identify the sampled primitive boundary.
+
+Before the change the three ingress suites passed with all five native
+receivers redirected to unrelated passing tests and with altered reflection
+translations. Each parent now verifies a receipt from its requested receiver.
+In isolated builds all five wrong-receiver substitutions failed. Affine output
+is compared against independently specified rectangle bounds. Changing just
+the applied translation failed all four reflection fixtures.
+
+Private Rustdoc rendered the library and all three harnesses with warnings
+denied. Compiler JSON reports documentation on all 35 fields and tuple
+payloads in the two library files and on all authored named items. Fifteen
+derived trait members in `svg.rs` have no attached prose. Inspected the
+rendered sampling options, matrix multiplication order, token cursor and
+replay helper. Rustc expansion registered 18 decimal, ten rectangle and six
+paint tests. Those 34 tests passed in native and WASI Preview 1 builds.
+The nine native Hypercurve suites passed 106 tests, and the three root
+adapter suites passed 11. Focused release Clippy passed with warnings denied.
+The signed arc, paint replay, dimension underflow and corner underflow
+capability fixtures all passed with stable inputs.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
@@ -36749,9 +36795,6 @@ Hypercurve future-work ledger at the selected polynomial point and parameter inc
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
-
-Review the remaining direct libtest receivers in the SVG ingress suites. Check what each receiver verifies and what the parent
-requires as evidence of completion.
 
 Continue with owning-crate implementations and remaining build/support files.
 Consult existing whole-file records before selecting the next batch, and maintain
