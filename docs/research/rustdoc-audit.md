@@ -36713,10 +36713,39 @@ groups at the qualified revision. The later Hypercurve fixture checks the
 degree-nine equation for the independent cube-root sum and reconstructs its
 geometric point definition.
 
+## Combined and replay publication qualification records (2 December 2026)
+
+The two historical receipts apply to `b1c011a070` and `9d64f5dcab`.
+For each, the archived status table contains 328 distinct successful groups,
+each matched to its source revision and command record. The inventory counts
+131 locally executable workflow groups, 196 strict Clippy groups and one
+security audit. The receipts retain two and three unsuccessful attempts
+respectively. On the earlier revision the launcher exited 143 and the
+original sanitizer workflow child exited zero. On the later revision the
+record identifies fresh executions after host restart. These are historical
+results for the named revisions.
+
+Recomputed both record digests from the archived Git blobs, paths and modes.
+The combined record contains 14,368 files (43,715,836 bytes), the replay
+publication record 13,491 files (41,256,350 bytes). Both match the tracked
+manifest. This check covered those two records.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `scripts/evidence_archive.py` | Evidence root grouping, UTF-8 byte ordering, Git blob protocol, executable and symbolic-link markers, retained package receipts and distributed verification. |
+| `scripts/test-evidence-archive.py` | Isolated Git tree acceptance, binary and empty payloads, multiple read chunks, truncated records and package exclusion. |
+
+On `6b60be173` the verifier accepted an extra package in a distributed
+record and failed to terminate on a short blob body in a controlled pipe.
+It now checks the returned blob identity, type, size and delimiter, stops at
+early EOF, and rejects package blobs in the distributed archive. All three
+regression cases passed, including original manifest generation before
+package removal and archive verification after removal.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the combined pre-push qualification record
+Hypercurve future-work ledger at the selected polynomial point and parameter increment
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.

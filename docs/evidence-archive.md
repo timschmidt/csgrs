@@ -202,6 +202,12 @@ python3 scripts/evidence_archive.py verify csgrs-evidence.git \
   cd8bf060aa577231f84fffd7cf21e15127c028b0
 ```
 
+The verifier reads the Git tree directly and checks each blob’s object ID,
+type, declared byte count and terminating newline before accepting its digest.
+An interrupted blob read fails verification. The reference manifest can retain
+package exclusion receipts. A package found under an archived evidence root
+causes verification to fail.
+
 ## Excluded third-party archives
 
 Four downloaded package archives (`*.crate`) were part of the audit corpora.

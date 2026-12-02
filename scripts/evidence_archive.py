@@ -44,6 +44,7 @@ KINDS = {"100644": "-", "100755": "x", "120000": "l"}
 
 
 def tree_entries(repository, revision):
+    """Yield tracked paths, manifest file kinds and blob IDs beneath the evidence roots."""
     output = subprocess.run(
         ["git", "-C", repository, "ls-tree", "-r", "-z", "--full-tree", revision, "--", *ROOTS],
         check=True,
@@ -59,33 +60,46 @@ def tree_entries(repository, revision):
         yield path.decode(), KINDS[mode], oid
 
 
+def read_blob_digest(stream, oid):
+    """Hash exactly one requested Git blob, including empty and binary payloads."""
+    header = stream.readline().split()
+    if (len(header) != 3 or header[:2] != [oid.encode(), b"blob"]
+            or not header[2].isdigit()):
+        raise SystemExit(f"invalid git cat-file header for {oid}: {header!r}")
+    size = int(header[2])
+    remaining = size
+    digest = hashlib.sha256()
+    while remaining:
+        chunk = stream.read(min(remaining, 1 << 20))
+        if not chunk:
+            raise SystemExit(f"truncated git blob {oid}: missing {remaining} bytes")
+        digest.update(chunk)
+        remaining -= len(chunk)
+    if stream.read(1) != b"\n":
+        raise SystemExit(f"missing git cat-file terminator for {oid}")
+    return digest.hexdigest(), size
+
+
 def blob_digests(repository, oids):
-    process = subprocess.Popen(
+    """Stream distinct objects through one Git process, keeping only hashes and byte counts."""
+    digests = {}
+    with subprocess.Popen(
         ["git", "-C", repository, "cat-file", "--batch"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-    )
-    digests = {}
-    for oid in oids:
-        process.stdin.write(f"{oid}\n".encode())
-        process.stdin.flush()
-        header = process.stdout.readline().split()
-        size = int(header[2])
-        digest = hashlib.sha256()
-        remaining = size
-        while remaining:
-            chunk = process.stdout.read(min(remaining, 1 << 20))
-            digest.update(chunk)
-            remaining -= len(chunk)
-        process.stdout.read(1)
-        digests[oid] = (digest.hexdigest(), size)
-    process.stdin.close()
-    if process.wait():
-        raise SystemExit("git cat-file failed")
+    ) as process:
+        for oid in oids:
+            process.stdin.write(f"{oid}\n".encode())
+            process.stdin.flush()
+            digests[oid] = read_blob_digest(process.stdout, oid)
+        process.stdin.close()
+        if process.wait():
+            raise SystemExit("git cat-file failed")
     return digests
 
 
 def record_of(path):
+    """Return the owning record and its relative digest path according to the root layout."""
     for root, per_child in ROOTS.items():
         if path.startswith(root + "/"):
             if not per_child:
@@ -96,6 +110,7 @@ def record_of(path):
 
 
 def manifest(repository, revision):
+    """Produce ordered record digests and separate receipts for package blobs in the source tree."""
     entries = list(tree_entries(repository, revision))
     digests = blob_digests(repository, sorted({oid for _, _, oid in entries}))
     grouped = {}
@@ -118,11 +133,10 @@ def manifest(repository, revision):
 
 
 def verify(repository, revision, expected_path):
-    def archived(rows):
-        return [row for row in rows if not row.startswith("excluded:")]
-
-    expected = archived(expected_path.read_text().splitlines())
-    actual = archived(manifest(repository, revision))
+    """Compare the distributed archive with the retained rows of the reference manifest."""
+    expected = [row for row in expected_path.read_text().splitlines()
+                if not row.startswith("excluded:")]
+    actual = manifest(repository, revision)
     if expected == actual:
         print(f"verified {len(expected) - 1} evidence records at {revision}")
         return 0
@@ -134,6 +148,7 @@ def verify(repository, revision, expected_path):
 
 
 def main(argv):
+    """Print a source manifest or compare an archive revision with the selected manifest."""
     if len(argv) == 4 and argv[1] == "manifest":
         print("\n".join(manifest(argv[2], argv[3])))
         return 0
