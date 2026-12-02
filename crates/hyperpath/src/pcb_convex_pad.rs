@@ -18,7 +18,7 @@ use crate::pcb::{
     PcbBoardOutline, PcbTrace, TraceClearanceReport,
 };
 use crate::pcb_shared::{
-    classify_margins, classify_swept_distance, edge_cross, polygon_edges,
+    classify_swept_distance, edge_cross, pad_margin_report, polygon_edges,
     polygon_signed_area_twice, segment_segment_distance_squared, unknown_pad_board_report,
     unknown_trace_report, update_minimum_distance, vertex_extrema,
 };
@@ -47,20 +47,26 @@ pub struct PcbConvexPadFacts {
 /// (1994), avoiding a tolerance ray cast for this pad family.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbConvexPad {
+    /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
     net: crate::pcb::NetId,
+    /// Copper layer used to select participating traces and pads.
     layer: crate::pcb::TraceLayer,
+    /// Boundary in traversal order, with the closing edge implicit.
     vertices: Vec<Point2>,
+    /// Representation and geometric facts established when this shape was constructed.
     facts: PcbConvexPadFacts,
 }
 
 impl PcbConvexPad {
-    /// Construct a convex polygon pad under an explicit predicate policy.
+    /// Admit a simple copper boundary with strictly consistent turns and certified winding.
+    /// Four or more vertices require pairwise nonadjacent edge checks.
     pub fn new(
         net: crate::pcb::NetId,
         layer: crate::pcb::TraceLayer,
         vertices: Vec<Point2>,
         policy: PredicatePolicy,
     ) -> Result<Self, BoardContourError> {
+        let policy = policy.certified_only();
         if vertices.len() < 3 {
             return Err(BoardContourError::TooFewVertices);
         }
@@ -72,6 +78,9 @@ impl PcbConvexPad {
             None => return Err(BoardContourError::UnknownOrientation),
         };
         validate_strict_convexity(&vertices, orientation, policy)?;
+        if vertices.len() > 3 {
+            crate::pcb::validate_simple_polygon_edges(&vertices, policy)?;
+        }
         let refs = vertices
             .iter()
             .flat_map(|point| [&point.x, &point.y])
@@ -127,6 +136,7 @@ pub fn check_trace_convex_pad_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     if trace.layer() != pad.layer() || trace.net() == pad.net() {
         return TraceClearanceReport {
             status: ClearanceStatus::NotApplicable,
@@ -158,6 +168,7 @@ pub fn check_convex_pad_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> PadBoardClearanceReport {
+    let policy = policy.certified_only();
     let Some((min_x, max_x, min_y, max_y)) = vertex_extrema(pad.vertices(), policy) else {
         return unknown_pad_board_report();
     };
@@ -167,15 +178,10 @@ pub fn check_convex_pad_board_clearance(
         min_y - board.min().y.clone(),
         board.max().y.clone() - max_y,
     ];
-    match classify_margins(&margins, required_clearance, policy) {
-        Some((status, copper_gap)) => PadBoardClearanceReport {
-            status,
-            copper_gap: Some(copper_gap),
-        },
-        None => unknown_pad_board_report(),
-    }
+    pad_margin_report(&margins, required_clearance, policy)
 }
 
+/// Return zero on containment or edge contact, otherwise minimize the squared distance over the pad boundary.
 fn segment_convex_polygon_distance_squared(
     segment: &LinePathSegment,
     pad: &PcbConvexPad,
@@ -211,6 +217,7 @@ fn segment_convex_polygon_distance_squared(
     minimum
 }
 
+/// Check membership in every oriented closed half-plane of the validated convex pad.
 fn point_inside_convex_polygon(
     point: &Point2,
     vertices: &[Point2],
@@ -228,6 +235,7 @@ fn point_inside_convex_polygon(
     Some(true)
 }
 
+/// Require a nonzero turn matching the winding at every vertex. Simplicity is checked separately.
 fn validate_strict_convexity(
     vertices: &[Point2],
     orientation: BoardContourOrientation,
@@ -252,6 +260,7 @@ fn validate_strict_convexity(
     Ok(())
 }
 
+/// Return the edge determinant with sign chosen so a point strictly inside the supporting half-plane has positive value.
 fn oriented_edge_side(
     edge_start: &Point2,
     edge_end: &Point2,

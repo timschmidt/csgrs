@@ -20,7 +20,7 @@ use crate::pcb::{
     TraceWidthClass,
 };
 use crate::pcb_shared::{
-    classify_margins, point_segment_distance_squared, unknown_pad_board_report,
+    pad_margin_report, point_segment_distance_squared, unknown_pad_board_report,
     unknown_trace_report, update_minimum_distance,
 };
 use crate::segment::LinePathSegment;
@@ -48,10 +48,15 @@ pub struct PcbObroundPadFacts {
 /// represent round pads without losing their source family.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbObroundPad {
+    /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
     net: crate::pcb::NetId,
+    /// Copper layer used to select participating traces and pads.
     layer: crate::pcb::TraceLayer,
+    /// Segment swept by the circular cross-section, including both end-cap centers.
     spine: LinePathSegment,
+    /// Full transverse diameter, admitted with a certified nonnegative sign.
     diameter: Real,
+    /// Representation and geometric facts established when this shape was constructed.
     facts: PcbObroundPadFacts,
 }
 
@@ -64,6 +69,7 @@ impl PcbObroundPad {
         diameter: Real,
         policy: PredicatePolicy,
     ) -> Result<Self, &'static str> {
+        let policy = policy.certified_only();
         let diameter_class = match classify_real_sign(&diameter, policy).value() {
             Some(Sign::Negative) => return Err("obround pad diameter must be nonnegative"),
             Some(Sign::Zero) => TraceWidthClass::Zero,
@@ -129,6 +135,7 @@ pub fn check_trace_obround_pad_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     if trace.layer() != pad.layer() || trace.net() == pad.net() {
         return TraceClearanceReport {
             status: ClearanceStatus::NotApplicable,
@@ -162,6 +169,7 @@ pub fn check_obround_pad_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> PadBoardClearanceReport {
+    let policy = policy.certified_only();
     let Some((min_x, max_x, min_y, max_y)) = obround_outer_bounds(pad, policy) else {
         return unknown_pad_board_report();
     };
@@ -171,15 +179,10 @@ pub fn check_obround_pad_board_clearance(
         min_y - board.min().y.clone(),
         board.max().y.clone() - max_y,
     ];
-    match classify_margins(&margins, required_clearance, policy) {
-        Some((status, copper_gap)) => PadBoardClearanceReport {
-            status,
-            copper_gap: Some(copper_gap),
-        },
-        None => unknown_pad_board_report(),
-    }
+    pad_margin_report(&margins, required_clearance, policy)
 }
 
+/// Compare the squared spine separation with the combined diameters for copper contact and requested spacing.
 fn classify_swept_segment_distance(
     distance_squared: Real,
     trace_width: &Real,
@@ -212,6 +215,7 @@ fn classify_swept_segment_distance(
     }
 }
 
+/// Return zero for intersecting spines, otherwise the least of their four endpoint-to-segment squared distances.
 fn segment_segment_distance_squared(
     first: &LinePathSegment,
     second: &LinePathSegment,
@@ -254,6 +258,7 @@ fn segment_segment_distance_squared(
     minimum
 }
 
+/// Expand the spine's coordinate extrema by half the capsule diameter on both axes.
 fn obround_outer_bounds(
     pad: &PcbObroundPad,
     policy: PredicatePolicy,

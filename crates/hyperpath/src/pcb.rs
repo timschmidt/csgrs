@@ -6,8 +6,8 @@
 //! This module starts that boundary for straight trace segments. See Lee,
 //! "An Algorithm for Path Connections and Its Applications," *IRE
 //! Transactions on Electronic Computers* 1961, and Hightower, "A solution to
-//! line-routing problems on the continuous plane," DAC 1969. Exact predicates
-//! certify every accepted route.
+//! line-routing problems on the continuous plane," DAC 1969. Rule reports certify individual geometric comparisons for nonnegative clearance
+//! requirements. An undecided predicate can leave a rule or its optional gap unknown.
 
 use std::cmp::Ordering;
 
@@ -17,6 +17,7 @@ use hyperlimit::{
 };
 use hyperreal::{Real, RealExactSetFacts};
 
+use crate::pcb_shared::{classify_margins, pad_margin_report};
 use crate::segment::{Axis, LinePathSegment, real_sign_with_policy};
 use crate::swept::SweptLineSegment;
 
@@ -29,11 +30,17 @@ pub use drill_policy::{
 
 /// Stable PCB net identifier.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct NetId(pub u32);
+pub struct NetId(
+    /// Opaque connectivity label compared for equality by routing rules.
+    pub u32,
+);
 
 /// PCB copper layer identifier.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct TraceLayer(pub u16);
+pub struct TraceLayer(
+    /// Zero-based copper layer index used by inclusive via spans.
+    pub u16,
+);
 
 /// Exact discrete via transition class for a known board layer count.
 ///
@@ -164,9 +171,9 @@ pub struct ViaDrillPolicyReport {
 pub enum TraceWidthClass {
     /// Width is exactly zero.
     Zero,
-    /// Width is structurally positive.
+    /// The scalar has a certified positive sign.
     Positive,
-    /// Width sign is not structurally known.
+    /// The classifier could not certify a sign within the supplied policy.
     Unknown,
 }
 
@@ -184,9 +191,13 @@ pub struct PcbTraceFacts {
 /// Straight swept PCB trace segment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbTrace {
+    /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
     net: NetId,
+    /// Copper layer used to select participating traces and pads.
     layer: TraceLayer,
+    /// Centerline and full copper width consumed by spacing and contact checks.
     swept: SweptLineSegment,
+    /// Width, axis alignment and scalar facts used to select trace predicates.
     facts: PcbTraceFacts,
 }
 
@@ -200,8 +211,11 @@ pub struct PcbTrace {
 /// outline coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbBoardOutline {
+    /// Lower included corner of the rectangular board in both coordinates.
     min: Point2,
+    /// Upper included corner of the rectangular board in both coordinates.
     max: Point2,
+    /// Scalar representation facts for the retained outline coordinates.
     exact: RealExactSetFacts,
 }
 
@@ -244,8 +258,11 @@ pub enum BoardContourError {
 /// Lee/Hightower-style candidate routes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbConvexBoardOutline {
+    /// Boundary in traversal order, with the closing edge implicit.
     vertices: Vec<Point2>,
+    /// Winding determined from the certified sign of twice the signed area.
     orientation: BoardContourOrientation,
+    /// Scalar representation facts for the retained outline coordinates.
     exact: RealExactSetFacts,
 }
 
@@ -261,8 +278,11 @@ pub struct PcbConvexBoardOutline {
 /// object certifies containment and edge clearance before route acceptance.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbOrthogonalBoardOutline {
+    /// Boundary in traversal order, with the closing edge implicit.
     vertices: Vec<Point2>,
+    /// Winding determined from the certified sign of twice the signed area.
     orientation: BoardContourOrientation,
+    /// Scalar representation facts for the retained outline coordinates.
     exact: RealExactSetFacts,
 }
 
@@ -284,23 +304,33 @@ pub struct PcbRoundedRectPadFacts {
     pub corner_radius_class: TraceWidthClass,
 }
 
-/// Exact circular pad/via approximation for first routing predicates.
+/// Closed disk representing circular pad copper or a via land.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbCircularPad {
+    /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
     net: NetId,
+    /// Copper layer used to select participating traces and pads.
     layer: TraceLayer,
+    /// Exact center in board coordinates.
     center: Point2,
+    /// Full transverse diameter, admitted with a certified nonnegative sign.
     diameter: Real,
+    /// Center and diameter representation facts with the certified diameter class.
     facts: PcbPadFacts,
 }
 
 /// Exact axis-aligned rectangular pad.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbRectPad {
+    /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
     net: NetId,
+    /// Copper layer used to select participating traces and pads.
     layer: TraceLayer,
+    /// Exact center in board coordinates.
     center: Point2,
+    /// Full extent along the first local axis before any rotation.
     width: Real,
+    /// Full extent along the second local axis before any rotation.
     height: Real,
 }
 
@@ -316,12 +346,19 @@ pub struct PcbRectPad {
 /// materializing approximate arcs or triangle meshes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbRoundedRectPad {
+    /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
     net: NetId,
+    /// Copper layer used to select participating traces and pads.
     layer: TraceLayer,
+    /// Exact center in board coordinates.
     center: Point2,
+    /// Full extent along the first local axis before any rotation.
     width: Real,
+    /// Full extent along the second local axis before any rotation.
     height: Real,
+    /// Radius of the disk added to the inner rectangle and its diameter fits both outer extents.
     corner_radius: Real,
+    /// Coordinate and dimension facts together with the certified corner-radius class.
     facts: PcbRoundedRectPadFacts,
 }
 
@@ -347,17 +384,24 @@ pub enum CardinalRotation {
 /// certified by the same squared-distance predicate as axis-aligned pads.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbCardinalRectPad {
+    /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
     net: NetId,
+    /// Copper layer used to select participating traces and pads.
     layer: TraceLayer,
+    /// Exact center in board coordinates.
     center: Point2,
+    /// Full extent along the first local axis before any rotation.
     width: Real,
+    /// Full extent along the second local axis before any rotation.
     height: Real,
+    /// Quarter-turn mapping from local dimensions to board axes.
     rotation: CardinalRotation,
 }
 
 impl PcbBoardOutline {
-    /// Construct an axis-aligned board outline under an explicit predicate policy.
+    /// Require certified coordinate order on both axes. Zero extents are admitted.
     pub fn new(min: Point2, max: Point2, policy: PredicatePolicy) -> Result<Self, &'static str> {
+        let policy = policy.certified_only();
         if !matches!(
             compare_reals(&min.x, &max.x, policy).value(),
             Some(Ordering::Less | Ordering::Equal)
@@ -391,8 +435,10 @@ impl PcbBoardOutline {
 }
 
 impl PcbConvexBoardOutline {
-    /// Construct a strictly convex board outline under an explicit predicate policy.
+    /// Admit a simple closed walk with strictly consistent turns and certified winding.
+    /// For four or more vertices, nonadjacent edge pairs are checked for intersections.
     pub fn new(vertices: Vec<Point2>, policy: PredicatePolicy) -> Result<Self, BoardContourError> {
+        let policy = policy.certified_only();
         if vertices.len() < 3 {
             return Err(BoardContourError::TooFewVertices);
         }
@@ -404,6 +450,9 @@ impl PcbConvexBoardOutline {
             None => return Err(BoardContourError::UnknownOrientation),
         };
         validate_strict_convexity(&vertices, orientation, policy)?;
+        if vertices.len() > 3 {
+            validate_simple_polygon_edges(&vertices, policy)?;
+        }
         let refs = vertices
             .iter()
             .flat_map(|point| [&point.x, &point.y])
@@ -435,6 +484,7 @@ impl PcbConvexBoardOutline {
 impl PcbOrthogonalBoardOutline {
     /// Construct a simple orthogonal board outline under an explicit predicate policy.
     pub fn new(vertices: Vec<Point2>, policy: PredicatePolicy) -> Result<Self, BoardContourError> {
+        let policy = policy.certified_only();
         if vertices.len() < 3 {
             return Err(BoardContourError::TooFewVertices);
         }
@@ -476,7 +526,7 @@ impl PcbOrthogonalBoardOutline {
 }
 
 impl PcbRectPad {
-    /// Construct an axis-aligned rectangular pad under an explicit predicate policy.
+    /// Retain closed rectangular copper after proving both full extents nonnegative.
     pub fn new(
         net: NetId,
         layer: TraceLayer,
@@ -485,6 +535,7 @@ impl PcbRectPad {
         height: Real,
         policy: PredicatePolicy,
     ) -> Result<Self, &'static str> {
+        let policy = policy.certified_only();
         if !matches!(
             real_sign_with_policy(&width, policy),
             Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive)
@@ -533,7 +584,7 @@ impl PcbRectPad {
 }
 
 impl PcbRoundedRectPad {
-    /// Construct an axis-aligned rounded rectangular pad under an explicit predicate policy.
+    /// Prove both full extents and the radius nonnegative, then bound the diameter by each extent.
     pub fn new(
         net: NetId,
         layer: TraceLayer,
@@ -543,6 +594,7 @@ impl PcbRoundedRectPad {
         corner_radius: Real,
         policy: PredicatePolicy,
     ) -> Result<Self, &'static str> {
+        let policy = policy.certified_only();
         if !matches!(
             real_sign_with_policy(&width, policy),
             Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive)
@@ -623,7 +675,7 @@ impl PcbRoundedRectPad {
 }
 
 impl PcbCardinalRectPad {
-    /// Construct a cardinally rotated rectangular pad under an explicit predicate policy.
+    /// Validate both local extents before retaining their exact quarter-turn orientation.
     pub fn new(
         net: NetId,
         layer: TraceLayer,
@@ -633,6 +685,7 @@ impl PcbCardinalRectPad {
         rotation: CardinalRotation,
         policy: PredicatePolicy,
     ) -> Result<Self, &'static str> {
+        let policy = policy.certified_only();
         if !matches!(
             real_sign_with_policy(&width, policy),
             Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive)
@@ -711,11 +764,17 @@ impl PcbCardinalRectPad {
 /// Exact via stack spanning a contiguous layer range.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbViaStack {
+    /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
     net: NetId,
+    /// Lowest layer index occupied by the land, inclusive.
     start_layer: TraceLayer,
+    /// Highest layer index occupied by the land, inclusive.
     end_layer: TraceLayer,
+    /// Circular land whose center and diameter apply across the entire span.
     pad: PcbCircularPad,
+    /// Optional full hole diameter retained independently of the copper land.
     drill_diameter: Option<Real>,
+    /// Fabrication intent supplied for the hole, used to select the annular-ring rule.
     drill_intent: ViaDrillIntent,
 }
 
@@ -1083,6 +1142,7 @@ impl PcbTrace {
         swept: SweptLineSegment,
         policy: PredicatePolicy,
     ) -> Self {
+        let policy = policy.certified_only();
         let width_class = match real_sign_with_policy(swept.width(), policy) {
             Some(hyperreal::RealSign::Zero) => TraceWidthClass::Zero,
             Some(hyperreal::RealSign::Positive) => TraceWidthClass::Positive,
@@ -1127,11 +1187,11 @@ impl PcbTrace {
 pub enum ClearanceStatus {
     /// Same-net or different-layer traces are not clearance violations here.
     NotApplicable,
-    /// Centerlines intersect on the same layer and different nets.
+    /// Different-net copper is in contact, including an established centerline intersection.
     NoShortViolation,
-    /// Axis-aligned swept geometry is certified separated.
+    /// The tested geometry meets this clearance requirement.
     CertifiedClear,
-    /// Axis-aligned swept geometry is certified too close.
+    /// The tested geometry violates this spacing or board-containment rule.
     ClearanceViolation,
     /// Current exact specialized predicates could not decide this shape.
     Unknown,
@@ -1142,7 +1202,7 @@ pub enum ClearanceStatus {
 pub struct DrillBoardClearanceReport {
     /// Classification status.
     pub status: ClearanceStatus,
-    /// Exact minimum center margin to the board edge when it was computed.
+    /// Proved minimum center margin on success, or the first failing edge margin on violation.
     pub axis_gap: Option<Real>,
     /// Whether the via had no drill diameter.
     pub missing_drill: bool,
@@ -1153,7 +1213,7 @@ pub struct DrillBoardClearanceReport {
 pub struct PadBoardClearanceReport {
     /// Classification status.
     pub status: ClearanceStatus,
-    /// Exact minimum copper margin to the board edge when it was computed.
+    /// Proved minimum copper margin on success, or a failing edge margin on violation.
     pub copper_gap: Option<Real>,
 }
 
@@ -1169,7 +1229,7 @@ pub struct TraceClearanceReport {
 }
 
 impl TraceClearanceReport {
-    /// Returns whether this report proves the pair is route-safe.
+    /// Returns whether this particular rule passed or did not apply to the pair.
     pub const fn is_certified_clear(&self) -> bool {
         matches!(
             self.status,
@@ -1185,6 +1245,7 @@ pub fn check_trace_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     if first.layer != second.layer || first.net == second.net {
         return TraceClearanceReport {
             status: ClearanceStatus::NotApplicable,
@@ -1251,6 +1312,7 @@ pub fn check_trace_clearance(
     }
 }
 
+/// Compare twice the centerline separation with both full widths plus twice the required gap. Equality satisfies the spacing rule.
 fn trace_clearance_from_axis_gap(
     first: &PcbTrace,
     second: &PcbTrace,
@@ -1288,6 +1350,7 @@ pub fn check_trace_pad_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     if trace.layer != pad.layer || trace.net == pad.net {
         return TraceClearanceReport {
             status: ClearanceStatus::NotApplicable,
@@ -1407,6 +1470,7 @@ pub fn check_trace_rect_pad_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     if trace.layer != pad.layer || trace.net == pad.net {
         return TraceClearanceReport {
             status: ClearanceStatus::NotApplicable,
@@ -1464,6 +1528,7 @@ pub fn check_trace_rounded_rect_pad_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     if trace.layer != pad.layer || trace.net == pad.net {
         return TraceClearanceReport {
             status: ClearanceStatus::NotApplicable,
@@ -1545,6 +1610,7 @@ pub fn check_trace_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     let Some(min_x) = real_min(
         &trace.swept.centerline().start().x,
         &trace.swept.centerline().end().x,
@@ -1585,7 +1651,7 @@ pub fn check_trace_board_clearance(
         Some((status, margin)) => TraceClearanceReport {
             status,
             centerline_intersection: None,
-            axis_gap: Some(margin),
+            axis_gap: margin,
         },
         None => unknown_clearance_report(),
     }
@@ -1605,6 +1671,7 @@ pub fn check_trace_convex_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     let required_doubled = trace.swept.width().clone() + required_clearance.clone() * Real::from(2);
     let required_squared = required_doubled.clone() * required_doubled;
     for edge_index in 0..board.vertices.len() {
@@ -1664,6 +1731,7 @@ pub fn check_trace_orthogonal_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     if trace.facts().axis_aligned.is_none() {
         return unknown_clearance_report();
     }
@@ -1687,7 +1755,7 @@ pub fn check_trace_orthogonal_board_clearance(
     let trace_segment = trace.swept.centerline();
     let required_doubled = trace.swept.width().clone() + required_clearance.clone() * Real::from(2);
     let required_squared = required_doubled.clone() * required_doubled;
-    let mut minimum_distance_squared: Option<Real> = None;
+    let mut status = ClearanceStatus::CertifiedClear;
     for edge_index in 0..board.vertices.len() {
         let Ok(edge) = LinePathSegment::new(
             board.vertices[edge_index].clone(),
@@ -1718,34 +1786,24 @@ pub fn check_trace_orthogonal_board_clearance(
                 SegmentIntersection::Disjoint
                 | SegmentIntersection::EndpointTouch
                 | SegmentIntersection::Identical,
-            )
-            | None => {}
+            ) => {}
+            None => return unknown_clearance_report(),
         }
         let Some(distance_squared) =
             axis_aligned_segment_segment_distance_squared(trace_segment, &edge, policy)
         else {
             return unknown_clearance_report();
         };
-        let replace_minimum = match minimum_distance_squared.as_ref() {
-            Some(minimum) => matches!(
-                compare_reals(&distance_squared, minimum, policy).value(),
-                Some(Ordering::Less)
-            ),
-            None => true,
-        };
-        if replace_minimum {
-            minimum_distance_squared = Some(distance_squared);
+        let lhs = distance_squared * Real::from(4);
+        match compare_reals(&lhs, &required_squared, policy).value() {
+            Some(Ordering::Less) => {
+                status = ClearanceStatus::ClearanceViolation;
+                break;
+            }
+            Some(Ordering::Equal | Ordering::Greater) => {}
+            None => status = ClearanceStatus::Unknown,
         }
     }
-    let Some(minimum_distance_squared) = minimum_distance_squared else {
-        return unknown_clearance_report();
-    };
-    let lhs = minimum_distance_squared * Real::from(4);
-    let status = match compare_reals(&lhs, &required_squared, policy).value() {
-        Some(Ordering::Less) => ClearanceStatus::ClearanceViolation,
-        Some(Ordering::Equal | Ordering::Greater) => ClearanceStatus::CertifiedClear,
-        None => ClearanceStatus::Unknown,
-    };
     TraceClearanceReport {
         status,
         centerline_intersection: None,
@@ -1766,6 +1824,7 @@ pub fn check_circular_pad_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> PadBoardClearanceReport {
+    let policy = policy.certified_only();
     let margins = [
         pad.center().x.clone() - board.min().x.clone(),
         board.max().x.clone() - pad.center().x.clone(),
@@ -1778,9 +1837,11 @@ pub fn check_circular_pad_board_clearance(
     else {
         return unknown_pad_board_report();
     };
-    let copper_gap = (pad.diameter().clone() / Real::from(2))
-        .ok()
-        .map(|radius| minimum_center_margin - radius);
+    let copper_gap = minimum_center_margin.and_then(|margin| {
+        (pad.diameter().clone() / Real::from(2))
+            .ok()
+            .map(|radius| margin - radius)
+    });
     PadBoardClearanceReport { status, copper_gap }
 }
 
@@ -1796,6 +1857,7 @@ pub fn check_rect_pad_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> PadBoardClearanceReport {
+    let policy = policy.certified_only();
     let Some((min_x, max_x, min_y, max_y)) = rect_pad_bounds(pad) else {
         return unknown_pad_board_report();
     };
@@ -1805,13 +1867,7 @@ pub fn check_rect_pad_board_clearance(
         min_y - board.min().y.clone(),
         board.max().y.clone() - max_y,
     ];
-    match classify_margins(&margins, required_clearance, policy) {
-        Some((status, copper_gap)) => PadBoardClearanceReport {
-            status,
-            copper_gap: Some(copper_gap),
-        },
-        None => unknown_pad_board_report(),
-    }
+    pad_margin_report(&margins, required_clearance, policy)
 }
 
 /// Check exact clearance from an axis-aligned rounded rectangular pad to a board.
@@ -1828,6 +1884,7 @@ pub fn check_rounded_rect_pad_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> PadBoardClearanceReport {
+    let policy = policy.certified_only();
     let Some((min_x, max_x, min_y, max_y)) = rounded_rect_outer_bounds(pad) else {
         return unknown_pad_board_report();
     };
@@ -1837,13 +1894,7 @@ pub fn check_rounded_rect_pad_board_clearance(
         min_y - board.min().y.clone(),
         board.max().y.clone() - max_y,
     ];
-    match classify_margins(&margins, required_clearance, policy) {
-        Some((status, copper_gap)) => PadBoardClearanceReport {
-            status,
-            copper_gap: Some(copper_gap),
-        },
-        None => unknown_pad_board_report(),
-    }
+    pad_margin_report(&margins, required_clearance, policy)
 }
 
 /// Check exact clearance from a cardinally rotated rectangular pad to a board.
@@ -1876,6 +1927,7 @@ pub fn check_via_drill_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> DrillBoardClearanceReport {
+    let policy = policy.certified_only();
     let Some(drill_diameter) = via.drill_diameter() else {
         return DrillBoardClearanceReport {
             status: ClearanceStatus::Unknown,
@@ -1901,11 +1953,12 @@ pub fn check_via_drill_board_clearance(
     };
     DrillBoardClearanceReport {
         status,
-        axis_gap: Some(minimum_margin),
+        axis_gap: minimum_margin,
         missing_drill: false,
     }
 }
 
+/// Return an undecided edge rule without a copper-margin witness.
 fn unknown_pad_board_report() -> PadBoardClearanceReport {
     PadBoardClearanceReport {
         status: ClearanceStatus::Unknown,
@@ -1913,6 +1966,7 @@ fn unknown_pad_board_report() -> PadBoardClearanceReport {
     }
 }
 
+/// Return the exact perpendicular centerline separation when the coordinate projections overlap on at least one supported axis.
 fn axis_aligned_gap(
     first: &LinePathSegment,
     second: &LinePathSegment,
@@ -1972,6 +2026,7 @@ fn axis_aligned_gap(
     }
 }
 
+/// Return an undecided trace rule with neither a distance nor an intersection witness.
 fn unknown_clearance_report() -> TraceClearanceReport {
     TraceClearanceReport {
         status: ClearanceStatus::Unknown,
@@ -1980,28 +2035,18 @@ fn unknown_clearance_report() -> TraceClearanceReport {
     }
 }
 
+/// Check center margins against a diameter-based rule while retaining the witness in length units.
 fn classify_doubled_margins(
     margins: &[Real; 4],
-    required_doubled: &Real,
+    required: &Real,
     policy: PredicatePolicy,
-) -> Option<(ClearanceStatus, Real)> {
-    let mut minimum_margin = margins[0].clone();
-    for margin in margins {
-        if matches!(
-            compare_reals(margin, &minimum_margin, policy).value(),
-            Some(Ordering::Less)
-        ) {
-            minimum_margin = margin.clone();
-        }
-        let doubled_margin = margin.clone() * Real::from(2);
-        match compare_reals(&doubled_margin, required_doubled, policy).value()? {
-            Ordering::Less => return Some((ClearanceStatus::ClearanceViolation, margin.clone())),
-            Ordering::Equal | Ordering::Greater => {}
-        }
-    }
-    Some((ClearanceStatus::CertifiedClear, minimum_margin))
+) -> Option<(ClearanceStatus, Option<Real>)> {
+    classify_margins(margins, policy, |margin| {
+        compare_reals(&(margin.clone() * Real::from(2)), required, policy).value()
+    })
 }
 
+/// Sum oriented edge determinants, closing the walk from its last vertex to its first.
 fn polygon_signed_area_twice(vertices: &[Point2]) -> Real {
     let mut area = Real::zero();
     for index in 0..vertices.len() {
@@ -2012,6 +2057,7 @@ fn polygon_signed_area_twice(vertices: &[Point2]) -> Real {
     area
 }
 
+/// Require a nonzero turn matching the winding at every vertex. Simplicity is checked separately.
 fn validate_strict_convexity(
     vertices: &[Point2],
     orientation: BoardContourOrientation,
@@ -2036,6 +2082,7 @@ fn validate_strict_convexity(
     Ok(())
 }
 
+/// Require every consecutive pair, including the closing edge, to define a nonzero horizontal or vertical segment.
 fn validate_orthogonal_edges(
     vertices: &[Point2],
     policy: PredicatePolicy,
@@ -2060,7 +2107,9 @@ fn validate_orthogonal_edges(
     Ok(())
 }
 
-fn validate_simple_polygon_edges(
+/// Reject intersections between nonadjacent edges of a closed vertex walk.
+/// Edge construction or incidence can fail when coordinate order is unresolved.
+pub(super) fn validate_simple_polygon_edges(
     vertices: &[Point2],
     policy: PredicatePolicy,
 ) -> Result<(), BoardContourError> {
@@ -2089,6 +2138,7 @@ fn validate_simple_polygon_edges(
     Ok(())
 }
 
+/// Construct consecutive closed-walk segments, including the last-to-first edge. Unresolved endpoint order prevents construction.
 fn polygon_edges(
     vertices: &[Point2],
     policy: PredicatePolicy,
@@ -2105,17 +2155,23 @@ fn polygon_edges(
         .collect()
 }
 
+/// Test whether two distinct increasing edge indices share a vertex, including the closing vertex.
 fn polygon_edges_are_adjacent(first: usize, second: usize, edge_count: usize) -> bool {
     first + 1 == second || (first == 0 && second + 1 == edge_count)
 }
 
+/// Location relative to the closed rectilinear board contour.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OrthogonalPointLocation {
+    /// A ray from the point crosses the boundary an odd number of times.
     Inside,
+    /// The point lies on a retained edge or vertex.
     Boundary,
+    /// The point is off the boundary and has even crossing parity.
     Outside,
 }
 
+/// Test boundary incidence first, then count vertical crossings to the right using a lower-inclusive, upper-exclusive height interval.
 fn classify_point_in_orthogonal_polygon(
     point: &Point2,
     vertices: &[Point2],
@@ -2156,6 +2212,7 @@ fn classify_point_in_orthogonal_polygon(
     })
 }
 
+/// Test incidence on a horizontal or vertical closed segment by equality on one axis and containment on the other.
 fn point_on_axis_aligned_segment(
     point: &Point2,
     start: &Point2,
@@ -2175,6 +2232,7 @@ fn point_on_axis_aligned_segment(
     Some(false)
 }
 
+/// Return the edge determinant with sign chosen so a point strictly inside the supporting half-plane has positive value.
 fn oriented_edge_side(
     edge_start: &Point2,
     edge_end: &Point2,
@@ -2188,6 +2246,7 @@ fn oriented_edge_side(
     }
 }
 
+/// Compute the signed determinant of the displacements from the first point to the other two.
 fn edge_cross(a: &Point2, b: &Point2, c: &Point2) -> Real {
     let ab_x = b.x.clone() - a.x.clone();
     let ab_y = b.y.clone() - a.y.clone();
@@ -2196,33 +2255,14 @@ fn edge_cross(a: &Point2, b: &Point2, c: &Point2) -> Real {
     ab_x * ac_y - ab_y * ac_x
 }
 
+/// Sum the squared coordinate differences without extracting a square root.
 fn squared_distance_points(a: &Point2, b: &Point2) -> Real {
     let dx = b.x.clone() - a.x.clone();
     let dy = b.y.clone() - a.y.clone();
     dx.clone() * dx + dy.clone() * dy
 }
 
-fn classify_margins(
-    margins: &[Real; 4],
-    required: &Real,
-    policy: PredicatePolicy,
-) -> Option<(ClearanceStatus, Real)> {
-    let mut minimum_margin = margins[0].clone();
-    for margin in margins {
-        if matches!(
-            compare_reals(margin, &minimum_margin, policy).value(),
-            Some(Ordering::Less)
-        ) {
-            minimum_margin = margin.clone();
-        }
-        match compare_reals(margin, required, policy).value()? {
-            Ordering::Less => return Some((ClearanceStatus::ClearanceViolation, margin.clone())),
-            Ordering::Equal | Ordering::Greater => {}
-        }
-    }
-    Some((ClearanceStatus::CertifiedClear, minimum_margin))
-}
-
+/// Check whether two closed coordinate projections share a point, accepting either endpoint order.
 fn intervals_overlap(
     a0: &Real,
     a1: &Real,
@@ -2238,6 +2278,7 @@ fn intervals_overlap(
     ))
 }
 
+/// Order the two endpoints and test the closed interval, including singleton intervals.
 fn interval_contains_point(
     a0: &Real,
     a1: &Real,
@@ -2255,6 +2296,7 @@ fn interval_contains_point(
     )
 }
 
+/// Return zero for intersecting closed intervals and the distance between their nearest ends otherwise.
 fn interval_gap(
     a0: &Real,
     a1: &Real,
@@ -2275,6 +2317,7 @@ fn interval_gap(
     Some(a_min.clone() - b_max.clone())
 }
 
+/// Subtract the smaller coordinate from the larger once their order is established.
 fn coordinate_gap(first: &Real, second: &Real, policy: PredicatePolicy) -> Option<Real> {
     match compare_reals(first, second, policy).value()? {
         Ordering::Less | Ordering::Equal => Some(second.clone() - first.clone()),
@@ -2282,6 +2325,7 @@ fn coordinate_gap(first: &Real, second: &Real, policy: PredicatePolicy) -> Optio
     }
 }
 
+/// Sum the squared longitudinal and transverse gaps to a closed axis-aligned centerline.
 fn axis_aligned_point_segment_distance_squared(
     segment: &LinePathSegment,
     point: &Point2,
@@ -2304,6 +2348,7 @@ fn axis_aligned_point_segment_distance_squared(
     ))
 }
 
+/// Return zero inside the closed projection or the distance to its nearer endpoint outside.
 fn interval_point_gap(a0: &Real, a1: &Real, point: &Real, policy: PredicatePolicy) -> Option<Real> {
     let min = real_min(a0, a1, policy)?;
     let max = real_max(a0, a1, policy)?;
@@ -2316,6 +2361,7 @@ fn interval_point_gap(a0: &Real, a1: &Real, point: &Real, policy: PredicatePolic
     Some(Real::zero())
 }
 
+/// Sum squared projection gaps between an axis-aligned centerline and the closed pad rectangle.
 fn axis_aligned_segment_rect_distance_squared(
     segment: &LinePathSegment,
     pad: &PcbRectPad,
@@ -2336,6 +2382,7 @@ fn axis_aligned_segment_rect_distance_squared(
     ))
 }
 
+/// Measure squared distance to the inset rectangle before applying the pad's circular corner kernel.
 fn axis_aligned_segment_rounded_rect_inner_distance_squared(
     segment: &LinePathSegment,
     pad: &PcbRoundedRectPad,
@@ -2350,6 +2397,7 @@ fn axis_aligned_segment_rounded_rect_inner_distance_squared(
     ))
 }
 
+/// Measure squared Euclidean distance from the two projection gaps when both segments are axis-aligned.
 fn axis_aligned_segment_segment_distance_squared(
     first: &LinePathSegment,
     second: &LinePathSegment,
@@ -2378,6 +2426,7 @@ fn axis_aligned_segment_segment_distance_squared(
     ))
 }
 
+/// Compute minimum and maximum x followed by minimum and maximum y from the full pad dimensions.
 fn rect_pad_bounds(pad: &PcbRectPad) -> Option<(Real, Real, Real, Real)> {
     let half_width = (pad.width().clone() / Real::from(2)).ok()?;
     let half_height = (pad.height().clone() / Real::from(2)).ok()?;
@@ -2389,6 +2438,7 @@ fn rect_pad_bounds(pad: &PcbRectPad) -> Option<(Real, Real, Real, Real)> {
     ))
 }
 
+/// Compute the four axial copper extrema from the full outer dimensions of the rounded pad.
 fn rounded_rect_outer_bounds(pad: &PcbRoundedRectPad) -> Option<(Real, Real, Real, Real)> {
     let half_width = (pad.width().clone() / Real::from(2)).ok()?;
     let half_height = (pad.height().clone() / Real::from(2)).ok()?;
@@ -2400,6 +2450,7 @@ fn rounded_rect_outer_bounds(pad: &PcbRoundedRectPad) -> Option<(Real, Real, Rea
     ))
 }
 
+/// Inset the outer half-extents by the corner radius to recover the rectangle swept by the corner disk.
 fn rounded_rect_inner_bounds(pad: &PcbRoundedRectPad) -> Option<(Real, Real, Real, Real)> {
     let half_width = (pad.width().clone() / Real::from(2)).ok()?;
     let half_height = (pad.height().clone() / Real::from(2)).ok()?;
@@ -2413,6 +2464,7 @@ fn rounded_rect_inner_bounds(pad: &PcbRoundedRectPad) -> Option<(Real, Real, Rea
     ))
 }
 
+/// Borrow the smaller operand, selecting the left on equality. An unresolved order yields no selection.
 pub(crate) fn real_min<'a>(
     left: &'a Real,
     right: &'a Real,
@@ -2424,6 +2476,7 @@ pub(crate) fn real_min<'a>(
     }
 }
 
+/// Borrow the larger operand, selecting the right on equality. An unresolved order yields no selection.
 pub(crate) fn real_max<'a>(
     left: &'a Real,
     right: &'a Real,

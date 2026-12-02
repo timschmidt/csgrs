@@ -36,8 +36,11 @@ pub struct PcbCircularBoardOutlineFacts {
 /// squared distance to the disk center is convex along the segment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbCircularBoardOutline {
+    /// Exact center in board coordinates.
     center: Point2,
+    /// Distance from the disk center to the board boundary.
     radius: Real,
+    /// Representation and geometric facts established when this shape was constructed.
     facts: PcbCircularBoardOutlineFacts,
 }
 
@@ -48,6 +51,7 @@ impl PcbCircularBoardOutline {
         radius: Real,
         policy: PredicatePolicy,
     ) -> Result<Self, &'static str> {
+        let policy = policy.certified_only();
         let radius_class = match classify_real_sign(&radius, policy).value() {
             Some(Sign::Negative) => return Err("circular board radius must be nonnegative"),
             Some(Sign::Zero) => TraceWidthClass::Zero,
@@ -95,6 +99,7 @@ pub fn check_trace_circular_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     let Some(max_distance_squared) = max_trace_endpoint_distance_squared(trace, board, policy)
     else {
         return unknown_trace_report();
@@ -127,6 +132,7 @@ pub fn check_circular_pad_circular_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> PadBoardClearanceReport {
+    let policy = policy.certified_only();
     let center_distance_squared = squared_distance(pad.center(), board.center());
     let required_doubled = pad.diameter().clone() + required_clearance.clone() * Real::from(2);
     let status = classify_inside_circular_board(
@@ -141,6 +147,7 @@ pub fn check_circular_pad_circular_board_clearance(
     }
 }
 
+/// Select the farther squared distance from the board center to the two trace endpoints.
 fn max_trace_endpoint_distance_squared(
     trace: &PcbTrace,
     board: &PcbCircularBoardOutline,
@@ -154,6 +161,7 @@ fn max_trace_endpoint_distance_squared(
     }
 }
 
+/// Check the eroded radius sign before testing the squared radial limit, including tangency.
 fn classify_inside_circular_board(
     distance_squared: Real,
     board_radius: &Real,
@@ -175,6 +183,7 @@ fn classify_inside_circular_board(
     }
 }
 
+/// Report an undecided trace check without a distance or intersection witness.
 fn unknown_trace_report() -> TraceClearanceReport {
     TraceClearanceReport {
         status: ClearanceStatus::Unknown,
@@ -183,6 +192,7 @@ fn unknown_trace_report() -> TraceClearanceReport {
     }
 }
 
+/// Sum the squared coordinate differences between a board center and a candidate point.
 fn squared_distance(first: &Point2, second: &Point2) -> Real {
     let dx = first.x.clone() - second.x.clone();
     let dy = first.y.clone() - second.y.clone();

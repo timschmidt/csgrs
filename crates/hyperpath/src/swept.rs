@@ -16,26 +16,30 @@ use crate::segment::LinePathSegment;
 pub struct SweptLineSegmentFacts {
     /// Exact-set facts across centerline endpoints and width.
     pub exact: RealExactSetFacts,
-    /// Whether the width is structurally nonnegative.
+    /// Constructed sweeps carry `Some(true)` after proving the width nonnegative.
     pub width_nonnegative: Option<bool>,
 }
 
 /// Centerline segment plus exact sweep width.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SweptLineSegment {
+    /// Exact path between the centers of the two end caps.
     centerline: LinePathSegment,
+    /// Full sweep diameter, including zero for the bare centerline.
     width: Real,
+    /// Facts established when the width and endpoints were admitted.
     facts: SweptLineSegmentFacts,
 }
 
 impl SweptLineSegment {
-    /// Construct swept geometry with an explicit predicate policy.
+    /// Retain the centerline and its certified nonnegative full width.
+    /// A negative sign and an unresolved sign return distinct errors under either policy.
     pub fn new(
         centerline: LinePathSegment,
         width: Real,
         policy: PredicatePolicy,
     ) -> Result<Self, &'static str> {
-        let width_nonnegative = match classify_real_sign(&width, policy).value() {
+        let width_nonnegative = match classify_real_sign(&width, policy.certified_only()).value() {
             Some(Sign::Negative) => return Err("swept path width must be nonnegative"),
             Some(Sign::Zero | Sign::Positive) => Some(true),
             None => return Err("swept path width sign is unresolved"),

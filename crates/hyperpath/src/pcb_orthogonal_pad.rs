@@ -25,7 +25,7 @@ use crate::pcb::{
     PcbBoardOutline, PcbTrace, TraceClearanceReport,
 };
 use crate::pcb_shared::{
-    classify_margins, classify_swept_distance, edge_cross, polygon_edges,
+    classify_swept_distance, edge_cross, pad_margin_report, polygon_edges,
     polygon_signed_area_twice, segment_segment_distance_squared, unknown_pad_board_report,
     unknown_trace_report, update_minimum_distance, vertex_extrema,
 };
@@ -48,9 +48,13 @@ pub struct PcbOrthogonalPadFacts {
 /// boolean execution in `hyperpath`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbOrthogonalPad {
+    /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
     net: crate::pcb::NetId,
+    /// Copper layer used to select participating traces and pads.
     layer: crate::pcb::TraceLayer,
+    /// Boundary in traversal order, with the closing edge implicit.
     vertices: Vec<Point2>,
+    /// Representation and geometric facts established when this shape was constructed.
     facts: PcbOrthogonalPadFacts,
 }
 
@@ -62,6 +66,7 @@ impl PcbOrthogonalPad {
         vertices: Vec<Point2>,
         policy: PredicatePolicy,
     ) -> Result<Self, BoardContourError> {
+        let policy = policy.certified_only();
         if vertices.len() < 4 {
             return Err(BoardContourError::TooFewVertices);
         }
@@ -128,6 +133,7 @@ pub fn check_trace_orthogonal_pad_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     if trace.layer() != pad.layer() || trace.net() == pad.net() {
         return TraceClearanceReport {
             status: ClearanceStatus::NotApplicable,
@@ -159,6 +165,7 @@ pub fn check_orthogonal_pad_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> PadBoardClearanceReport {
+    let policy = policy.certified_only();
     let Some((min_x, max_x, min_y, max_y)) = vertex_extrema(pad.vertices(), policy) else {
         return unknown_pad_board_report();
     };
@@ -168,15 +175,10 @@ pub fn check_orthogonal_pad_board_clearance(
         min_y - board.min().y.clone(),
         board.max().y.clone() - max_y,
     ];
-    match classify_margins(&margins, required_clearance, policy) {
-        Some((status, copper_gap)) => PadBoardClearanceReport {
-            status,
-            copper_gap: Some(copper_gap),
-        },
-        None => unknown_pad_board_report(),
-    }
+    pad_margin_report(&margins, required_clearance, policy)
 }
 
+/// Test containment and edge intersection before minimizing the exterior distance over the rectilinear boundary.
 fn segment_orthogonal_polygon_distance_squared(
     segment: &LinePathSegment,
     pad: &PcbOrthogonalPad,
@@ -212,6 +214,7 @@ fn segment_orthogonal_polygon_distance_squared(
     minimum
 }
 
+/// Include points on the boundary and classify other points by the parity of half-open vertical edge crossings.
 fn point_inside_orthogonal_polygon(
     point: &Point2,
     vertices: &[Point2],
@@ -242,6 +245,7 @@ fn point_inside_orthogonal_polygon(
     Some(crossings % 2 == 1)
 }
 
+/// Check collinearity and both coordinate ranges to include exactly the finite segment.
 fn point_on_closed_segment(
     point: &Point2,
     start: &Point2,
@@ -271,6 +275,7 @@ fn point_on_closed_segment(
     )
 }
 
+/// Require every consecutive pair, including the closing edge, to define a nonzero horizontal or vertical segment.
 fn validate_orthogonal_edges(
     vertices: &[Point2],
     policy: PredicatePolicy,
@@ -285,6 +290,7 @@ fn validate_orthogonal_edges(
     Ok(())
 }
 
+/// Test every nonadjacent edge pair of the closed walk for certified disjointness.
 fn validate_simple_polygon(
     vertices: &[Point2],
     policy: PredicatePolicy,
@@ -316,10 +322,12 @@ fn validate_simple_polygon(
     Ok(())
 }
 
+/// Test consecutive indices in cyclic order, with the smaller index supplied first.
 fn adjacent_edges(first: usize, second: usize, len: usize) -> bool {
     first + 1 == second || (first == 0 && second + 1 == len)
 }
 
+/// Return coordinate endpoints in increasing order when their order can be decided.
 fn ordered_pair(first: &Real, second: &Real, policy: PredicatePolicy) -> Option<(Real, Real)> {
     match compare_reals(first, second, policy).value()? {
         Ordering::Less | Ordering::Equal => Some((first.clone(), second.clone())),

@@ -1,7 +1,7 @@
 //! Exact geometric helpers shared by the PCB clearance modules.
 //!
-//! Each function here was previously copied, byte for byte, into several
-//! `pcb_*` modules. Keeping one copy keeps their decisions identical.
+//! Callers supply a certified-only policy for clearance reports. Squared distances,
+//! projected bounds and margin witnesses use the original exact coordinates.
 
 use std::cmp::Ordering;
 
@@ -11,27 +11,48 @@ use hyperreal::Real;
 use crate::pcb::{ClearanceStatus, PadBoardClearanceReport, TraceClearanceReport};
 use crate::segment::LinePathSegment;
 
+/// Check each rectangular edge in order. A violation carries the first failing margin.
+/// A clear result carries the minimum only if its ordering was certified.
+/// The caller supplies the rule comparison in the units of its threshold.
 pub(crate) fn classify_margins(
     margins: &[Real; 4],
-    required: &Real,
     policy: PredicatePolicy,
-) -> Option<(ClearanceStatus, Real)> {
-    let mut minimum_margin = margins[0].clone();
+    compare_with_rule: impl Fn(&Real) -> Option<Ordering>,
+) -> Option<(ClearanceStatus, Option<Real>)> {
+    let mut minimum = Some(&margins[0]);
     for margin in margins {
-        if matches!(
-            compare_reals(margin, &minimum_margin, policy).value(),
-            Some(Ordering::Less)
-        ) {
-            minimum_margin = margin.clone();
+        if let Some(current) = minimum {
+            minimum = match compare_reals(margin, current, policy).value() {
+                Some(Ordering::Less) => Some(margin),
+                Some(Ordering::Equal | Ordering::Greater) => Some(current),
+                None => None,
+            };
         }
-        match compare_reals(margin, required, policy).value()? {
-            Ordering::Less => return Some((ClearanceStatus::ClearanceViolation, margin.clone())),
+        match compare_with_rule(margin)? {
+            Ordering::Less => {
+                return Some((ClearanceStatus::ClearanceViolation, Some(margin.clone())));
+            }
             Ordering::Equal | Ordering::Greater => {}
         }
     }
-    Some((ClearanceStatus::CertifiedClear, minimum_margin))
+    Some((ClearanceStatus::CertifiedClear, minimum.cloned()))
 }
 
+/// Compare each outer copper extent to its rectangular board edge under the same clearance rule.
+pub(crate) fn pad_margin_report(
+    margins: &[Real; 4],
+    required: &Real,
+    policy: PredicatePolicy,
+) -> PadBoardClearanceReport {
+    match classify_margins(margins, policy, |margin| {
+        compare_reals(margin, required, policy).value()
+    }) {
+        Some((status, copper_gap)) => PadBoardClearanceReport { status, copper_gap },
+        None => unknown_pad_board_report(),
+    }
+}
+
+/// Compare squared centerline distance against contact and then the required spacing. Copper contact counts as a short.
 pub(crate) fn classify_swept_distance(
     distance_squared: Real,
     trace_width: &Real,
@@ -61,14 +82,17 @@ pub(crate) fn classify_swept_distance(
     }
 }
 
+/// Compute the signed area determinant of two planar vectors.
 pub(crate) fn cross(first: &Point2, second: &Point2) -> Real {
     first.x.clone() * second.y.clone() - first.y.clone() * second.x.clone()
 }
 
+/// Contract the two coordinate products into an exact scalar projection.
 pub(crate) fn dot(first: &Point2, second: &Point2) -> Real {
     Real::signed_product_sum([true, true], [[&first.x, &second.x], [&first.y, &second.y]])
 }
 
+/// Compute the signed determinant of the displacements from the first point to the other two.
 pub(crate) fn edge_cross(a: &Point2, b: &Point2, c: &Point2) -> Real {
     let ab_x = b.x.clone() - a.x.clone();
     let ab_y = b.y.clone() - a.y.clone();
@@ -77,6 +101,7 @@ pub(crate) fn edge_cross(a: &Point2, b: &Point2, c: &Point2) -> Real {
     ab_x * ac_y - ab_y * ac_x
 }
 
+/// Project onto the closed segment, using endpoint distances outside its parameter interval and the squared perpendicular distance inside.
 pub(crate) fn point_segment_distance_squared(
     point: &Point2,
     segment: &LinePathSegment,
@@ -118,6 +143,7 @@ pub(crate) fn point_segment_distance_squared(
     (cross_squared / length_squared).ok()
 }
 
+/// Construct consecutive closed-walk segments, including the last-to-first edge. Unresolved endpoint order prevents construction.
 pub(crate) fn polygon_edges(
     vertices: &[Point2],
     policy: PredicatePolicy,
@@ -134,6 +160,7 @@ pub(crate) fn polygon_edges(
         .collect()
 }
 
+/// Sum oriented edge determinants, closing the walk from its last vertex to its first.
 pub(crate) fn polygon_signed_area_twice(vertices: &[Point2]) -> Real {
     let mut area = Real::zero();
     for index in 0..vertices.len() {
@@ -144,6 +171,7 @@ pub(crate) fn polygon_signed_area_twice(vertices: &[Point2]) -> Real {
     area
 }
 
+/// Sum both squared vector components as one exact product sum.
 pub(crate) fn squared_norm(vector: &Point2) -> Real {
     Real::signed_product_sum(
         [true, true],
@@ -151,6 +179,7 @@ pub(crate) fn squared_norm(vector: &Point2) -> Real {
     )
 }
 
+/// Return an undecided edge rule without a copper-margin witness.
 pub(crate) fn unknown_pad_board_report() -> PadBoardClearanceReport {
     PadBoardClearanceReport {
         status: ClearanceStatus::Unknown,
@@ -158,6 +187,7 @@ pub(crate) fn unknown_pad_board_report() -> PadBoardClearanceReport {
     }
 }
 
+/// Report an undecided trace check without a distance or intersection witness.
 pub(crate) fn unknown_trace_report() -> TraceClearanceReport {
     TraceClearanceReport {
         status: ClearanceStatus::Unknown,
@@ -166,6 +196,7 @@ pub(crate) fn unknown_trace_report() -> TraceClearanceReport {
     }
 }
 
+/// Initialize the minimum or replace it on a proved decrease. An unresolved comparison leaves the accumulator untouched and returns no decision.
 pub(crate) fn update_minimum_distance(
     minimum: &mut Option<Real>,
     candidate: Real,
@@ -181,6 +212,7 @@ pub(crate) fn update_minimum_distance(
     Some(())
 }
 
+/// Scan a nonempty vertex list for the four ordered bounds, returning no bounds if any required comparison is unresolved.
 pub(crate) fn vertex_extrema(
     vertices: &[Point2],
     policy: PredicatePolicy,
@@ -206,6 +238,7 @@ pub(crate) fn vertex_extrema(
     Some((min_x, max_x, min_y, max_y))
 }
 
+/// Minimize the four endpoint-to-segment squared distances for segments already proved disjoint by the caller.
 pub(crate) fn segment_segment_distance_squared(
     first: &LinePathSegment,
     second: &LinePathSegment,

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## PCB clearance witnesses and source-rule selection (2026-12-02)
+
+Swept widths, pad extents, contour geometry and Specctra rule ordering now
+require certified decisions under either predicate policy. Handle unresolved
+construction and rule-selection errors. A width or clearance comparison can
+return an unknown status even under `APPROXIMATE_512`. A crossed polygon with
+consistent local turns now returns `BoardContourError::SelfIntersecting` from
+the convex pad and board constructors.
+
+On a rectangular board, a clear report can omit its optional gap when all four
+edges pass but the closest edge cannot be identified. A violation carries the
+margin of the edge that failed the check. Orthogonal-board trace checks compare
+each edge against the required distance.
+
 ## Inclusive PCB layer counts (2026-12-02)
 
 `PcbViaStack::spanned_layer_count()` and `ViaLayerSpanReport::shared_layers`

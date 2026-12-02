@@ -18,7 +18,7 @@ use crate::pcb::{
     TraceWidthClass,
 };
 use crate::pcb_shared::{
-    classify_margins, dot, point_segment_distance_squared, squared_norm, unknown_pad_board_report,
+    dot, pad_margin_report, point_segment_distance_squared, squared_norm, unknown_pad_board_report,
     update_minimum_distance,
 };
 use crate::segment::LinePathSegment;
@@ -49,12 +49,19 @@ pub struct PcbOrientedRectPadFacts {
 /// geometric certification.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbOrientedRectPad {
+    /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
     net: crate::pcb::NetId,
+    /// Copper layer used to select participating traces and pads.
     layer: crate::pcb::TraceLayer,
+    /// Exact center in board coordinates.
     center: Point2,
+    /// Full extent along the first local axis before any rotation.
     width: Real,
+    /// Full extent along the second local axis before any rotation.
     height: Real,
+    /// Certified unit direction of the local width axis in board coordinates.
     local_x: Point2,
+    /// Representation and geometric facts established when this shape was constructed.
     facts: PcbOrientedRectPadFacts,
 }
 
@@ -69,6 +76,7 @@ impl PcbOrientedRectPad {
         local_x: Point2,
         policy: PredicatePolicy,
     ) -> Result<Self, &'static str> {
+        let policy = policy.certified_only();
         let width_class = classify_nonnegative_extent(&width, "oriented rect pad width", policy)?;
         let height_class =
             classify_nonnegative_extent(&height, "oriented rect pad height", policy)?;
@@ -153,6 +161,7 @@ pub fn check_trace_oriented_rect_pad_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     if trace.layer() != pad.layer() || trace.net() == pad.net() {
         return TraceClearanceReport {
             status: ClearanceStatus::NotApplicable,
@@ -190,6 +199,7 @@ pub fn check_oriented_rect_pad_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> PadBoardClearanceReport {
+    let policy = policy.certified_only();
     let Some(corners) = oriented_rect_corners(pad) else {
         return unknown_pad_board_report();
     };
@@ -202,15 +212,10 @@ pub fn check_oriented_rect_pad_board_clearance(
         min_y - board.min().y.clone(),
         board.max().y.clone() - max_y,
     ];
-    match classify_margins(&margins, required_clearance, policy) {
-        Some((status, copper_gap)) => PadBoardClearanceReport {
-            status,
-            copper_gap: Some(copper_gap),
-        },
-        None => unknown_pad_board_report(),
-    }
+    pad_margin_report(&margins, required_clearance, policy)
 }
 
+/// Classify a full pad dimension as zero or positive, distinguishing negative extents from undecided signs.
 fn classify_nonnegative_extent(
     value: &Real,
     label: &'static str,
@@ -227,6 +232,7 @@ fn classify_nonnegative_extent(
     }
 }
 
+/// Compare the squared separation against contact and then the requested spacing of the swept centerline.
 fn classify_swept_distance_squared(
     distance_squared: Real,
     trace_width: &Real,
@@ -256,6 +262,7 @@ fn classify_swept_distance_squared(
     }
 }
 
+/// Check containment and contact with the four pad edges before selecting an exterior squared distance.
 fn segment_oriented_rect_distance_squared(
     segment: &LinePathSegment,
     pad: &PcbOrientedRectPad,
@@ -309,6 +316,7 @@ fn segment_oriented_rect_distance_squared(
     minimum
 }
 
+/// Compare both absolute local coordinates with the pad half-extents, including boundary points.
 fn point_inside_oriented_rect(
     point: &Point2,
     pad: &PcbOrientedRectPad,
@@ -333,6 +341,7 @@ fn point_inside_oriented_rect(
     )
 }
 
+/// Combine the center and signed half-extents along the two exact local axes to construct the four corners.
 fn oriented_rect_corners(pad: &PcbOrientedRectPad) -> Option<[Point2; 4]> {
     let half_width = (pad.width().clone() / Real::from(2)).ok()?;
     let half_height = (pad.height().clone() / Real::from(2)).ok()?;
@@ -361,6 +370,7 @@ fn oriented_rect_corners(pad: &PcbOrientedRectPad) -> Option<[Point2; 4]> {
     ])
 }
 
+/// Connect the four transformed corners in boundary order, propagating unresolved endpoint order.
 fn oriented_rect_edges(
     corners: &[Point2; 4],
     policy: PredicatePolicy,
@@ -373,6 +383,7 @@ fn oriented_rect_edges(
     ])
 }
 
+/// Find the four axial support coordinates of the oriented rectangle from its transformed corners.
 fn corner_extrema(
     corners: &[Point2; 4],
     policy: PredicatePolicy,
@@ -398,6 +409,7 @@ fn corner_extrema(
     Some((min_x, max_x, min_y, max_y))
 }
 
+/// Select a signed projection or its negation from a decided sign, returning no magnitude on uncertainty.
 fn abs_real(value: &Real, policy: PredicatePolicy) -> Option<Real> {
     match compare_reals(value, &Real::zero(), policy).value()? {
         Ordering::Less => Some(-value.clone()),

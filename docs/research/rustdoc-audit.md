@@ -36530,15 +36530,45 @@ count range and fabrication error. Expanded harnesses for both join suites
 and the via-certainty suite retained documentation on all 45 top-level
 authored functions and registered the expected 24 tests.
 
+## PCB construction, clearance and Specctra rule evidence (2026-12-02)
+
+At `1f204397e`, Hyperpath could accept a negative sweep width as zero,
+certify a clearance shortfall as equality, and admit a self-crossing polygon
+as a strictly convex board. The public Specctra audit could also retain the
+weaker of two nearly equal net rules and certify a trace below its minimum
+width. These violate P8, P9 and P19 before a caller sees the report.
+
+Reviewed the constructors, private fields, predicate helpers and rule reports
+in `swept.rs`, `pcb.rs`, `pcb_shared.rs`, the circular and obround board
+modules, the obround, oriented, convex and orthogonal pad modules, and
+`specctra/rule_audit.rs`. Checked strict containment, closed endpoints,
+equality at spacing limits, winding, contact, squared distances, rule scope
+and the propagation of uncertainty through the public reports. Convex board
+and pad admission now check nonadjacent edge pairs after the local turns,
+which takes quadratic pair checks in the worst case. For rectangular boards
+the four rule comparisons and the optional closest-edge witness have distinct
+proof requirements. Orthogonal boards check each edge against the threshold.
+
+All ten new cases in `tests/pcb_clearance_certainty.rs` failed before their
+respective repairs. They use integer pentagram vertices and an exact
+trigonometric identity hiding a displacement of 2⁻²⁰⁴⁸. All ten passed in
+minimal and all-feature native release builds and under WASI. The all-feature
+run also passed the 444 path primitives, the clearance dispatch test and
+five via-certainty cases. The Hypercircuit layout autorouter passed its
+non-circular pad channel and rotation case. Private Rustdoc and focused Clippy
+passed with warnings denied. Across the ten implementation modules the native
+all-feature JSON contained documentation on all 488 declarations and one
+authored trait member, including 142 fields in the declaration count. The
+168 derived trait members carry no separately attached prose. The expanded
+integration harness registered the ten authored regressions.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the selected polynomial enclosure increment
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
-tracked separately in that register. Continue the Hyperpath PCB certainty review
-at rectangular and rounded pad dimensions, swept trace widths, and clearance
-and contour comparisons that extract an ordering or sign without its certainty.
+tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 
 Review remaining fresh-process tests that invoke libtest directly, including
 the polynomial chamfer, query-fiber and boundary-component suites.

@@ -47,8 +47,11 @@ pub struct PcbObroundBoardOutlineFacts {
 /// lie in the eroded capsule lies wholly in that eroded capsule.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbObroundBoardOutline {
+    /// Segment swept by the circular cross-section, including both end-cap centers.
     spine: LinePathSegment,
+    /// Full transverse diameter, admitted with a certified nonnegative sign.
     diameter: Real,
+    /// Representation and geometric facts established when this shape was constructed.
     facts: PcbObroundBoardOutlineFacts,
 }
 
@@ -59,6 +62,7 @@ impl PcbObroundBoardOutline {
         diameter: Real,
         policy: PredicatePolicy,
     ) -> Result<Self, &'static str> {
+        let policy = policy.certified_only();
         let diameter_class = match classify_real_sign(&diameter, policy).value() {
             Some(Sign::Negative) => return Err("obround board diameter must be nonnegative"),
             Some(Sign::Zero) => TraceWidthClass::Zero,
@@ -113,6 +117,7 @@ pub fn check_trace_obround_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> TraceClearanceReport {
+    let policy = policy.certified_only();
     let required_doubled =
         trace.swept().width().clone() + required_clearance.clone() * Real::from(2);
     let status = classify_points_inside_eroded_obround_board(
@@ -143,6 +148,7 @@ pub fn check_circular_pad_obround_board_clearance(
     required_clearance: &Real,
     policy: PredicatePolicy,
 ) -> PadBoardClearanceReport {
+    let policy = policy.certified_only();
     let required_doubled = pad.diameter().clone() + required_clearance.clone() * Real::from(2);
     let status = classify_points_inside_eroded_obround_board(
         [pad.center(), pad.center()],
@@ -156,6 +162,7 @@ pub fn check_circular_pad_obround_board_clearance(
     }
 }
 
+/// Require each supplied center to lie within the remaining capsule radius of the spine, accepting tangency and rejecting a negative remaining radius.
 fn classify_points_inside_eroded_obround_board<'a>(
     points: impl IntoIterator<Item = &'a Point2>,
     board: &PcbObroundBoardOutline,

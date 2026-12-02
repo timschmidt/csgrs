@@ -44,6 +44,7 @@ pub enum SpecctraRouteRuleScopeClass {
 }
 
 impl SpecctraRouteRuleScopeClass {
+    /// Rank matching rules, giving net restrictions precedence over layer-only rules.
     fn specificity(self) -> u8 {
         match self {
             Self::Global => 0,
@@ -85,6 +86,7 @@ pub enum SpecctraRouteRuleTraceClearanceStatus {
 }
 
 impl From<ClearanceStatus> for SpecctraRouteRuleTraceClearanceStatus {
+    /// Preserve the geometric outcome in the pair audit alongside its selected rule.
     fn from(status: ClearanceStatus) -> Self {
         match status {
             ClearanceStatus::NotApplicable => Self::NotApplicable,
@@ -153,7 +155,7 @@ pub struct SpecctraRouteRuleTraceClearanceAudit {
 }
 
 impl SpecctraRouteRuleTraceClearanceAudit {
-    /// Return true when every pair with applicable rules is certified clear or not applicable.
+    /// Return true when every pair passed or was exempt. A missing rule yields false.
     pub fn all_clearances_certified(&self) -> bool {
         self.pairs.iter().all(|pair| {
             matches!(
@@ -209,14 +211,17 @@ impl SpecctraRouteRuleAudit {
 /// Errors while auditing retained route rules.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SpecctraRouteRuleAuditError {
-    /// A route item width was structurally negative.
+    /// A route item width was certified negative.
     NegativeRouteWidth,
-    /// A rule width or clearance was structurally negative.
+    /// A rule width or clearance was certified negative.
     NegativeRuleValue,
-    /// Exact comparison could not choose the strongest selected rule value.
+    /// A required input sign or ordering between candidate rule values was undecided.
     UnknownRuleOrdering,
     /// A trace record could not be lowered into exact PCB trace geometry.
-    InvalidTrace(SpecctraImportError),
+    InvalidTrace(
+        /// Lowering failure for the retained segment endpoints or width.
+        SpecctraImportError,
+    ),
 }
 
 /// Audit exact route widths against retained Specctra route-rule records.
@@ -235,6 +240,7 @@ pub fn audit_specctra_route_rule_widths(
     rules: &[SpecctraRouteRuleRecord],
     policy: PredicatePolicy,
 ) -> Result<SpecctraRouteRuleAudit, SpecctraRouteRuleAuditError> {
+    let policy = policy.certified_only();
     validate_rules(rules, policy)?;
     let mut items = Vec::with_capacity(traces.len() + arcs.len());
     for (index, trace) in traces.iter().enumerate() {
@@ -277,6 +283,7 @@ pub fn audit_specctra_trace_rule_clearances(
     rules: &[SpecctraRouteRuleRecord],
     policy: PredicatePolicy,
 ) -> Result<SpecctraRouteRuleTraceClearanceAudit, SpecctraRouteRuleAuditError> {
+    let policy = policy.certified_only();
     let item_report = audit_specctra_route_rule_widths(traces, &[], rules, policy)?;
     let lowered_traces = traces
         .iter()
@@ -322,6 +329,7 @@ pub fn audit_specctra_trace_rule_clearances(
     })
 }
 
+/// Require certified nonnegative width and clearance for every rule, including rules that match no route.
 fn validate_rules(
     rules: &[SpecctraRouteRuleRecord],
     policy: PredicatePolicy,
@@ -340,6 +348,7 @@ fn validate_rules(
     Ok(())
 }
 
+/// Validate the width, retain every rule index of highest specificity, then check the strongest minimum.
 fn audit_item(
     item_kind: SpecctraRouteRuleItemKind,
     item_index: usize,
@@ -412,6 +421,7 @@ fn audit_item(
     })
 }
 
+/// Discard a rule if either named coordinate disagrees, otherwise classify its scope from the supplied coordinates.
 fn matching_scope(
     rule: &SpecctraRouteRuleRecord,
     net: NetId,
@@ -430,6 +440,7 @@ fn matching_scope(
     }
 }
 
+/// Keep the first candidate on certified equality and report an error when the maximum cannot be selected.
 fn max_real_option(
     current: Option<Real>,
     candidate: Real,
@@ -447,6 +458,7 @@ fn max_real_option(
     }
 }
 
+/// Record the input indices of a pair for which either trace lacks an applicable rule.
 fn unruled_pair(
     first_index: usize,
     second_index: usize,
