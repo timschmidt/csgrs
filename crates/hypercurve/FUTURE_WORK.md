@@ -2542,7 +2542,7 @@ Original discovery failures remain archived. Bounded remainder-context refusal
 is distinguished from an actual denied refinement charge. Small-budget runs
 publish no partial list and larger retries succeed repeatedly.
 
-All 15 affected qualification groups pass: full Hypersolve
+The archived run passed all 15 affected qualification groups, including full Hypersolve
 (1,280 passed,
 0 ignored), minimal solver tests, selected
 curve/model/native archive consumers, strict four-package MSRV Clippy, denied-
@@ -2552,13 +2552,13 @@ patches and file inventories. Only the finalized point parent's three receipt
 files changed during alignment. Commands, logs and source snapshots are in
 docs/evidence/2026-10-28-hypercurve-closure-selected-field-root-discovery, SHA-256 2d7816185d4199b16fb59c194500599805dc62ebb230f7f3f6a7ef0f2c15aa8e. Receipt checks run after the final ledger edit.
 
-Seven original polynomial region offset/corner operations still return
-Unsupported, with their three controls passing. Geometric algorithms do not
-yet consume this new scalar discovery interface. Shared subdivision counts do
-not bound total arithmetic, coefficient growth, memory, elapsed time or
-cancellation. Configured bounded contexts can still request a complete
-fallback. General operation closure and full pre-push verification of this
-increment remain open.
+At this checkpoint the seven original polynomial region offset/corner
+operations returned Unsupported and their three controls passed. The next
+increment used complete scalar discovery to select dependent polynomial-query
+fibers. Subdivision counts measure instrumented refinements. Total arithmetic,
+coefficient growth, memory and elapsed time require separate accounting.
+Full pre-push qualification was pending at this checkpoint. General
+operation closure remained open.
 
 **2026-10-29 dependent polynomial-query fibers:**
 An exact source query v with v>0, 16v^3=u and u>0, 8u^2=1 could not be
@@ -2586,7 +2586,7 @@ Another reproduced failure attributed invalid construction to Evaluation;
 the diagnostic now retains Construction. Both failures and the original
 unsupported chain remain archived alongside corrected results.
 
-All 25 affected qualification groups pass, including full Hypersolve
+The archived run passed all 25 affected qualification groups, including full Hypersolve
 (1,281 passed), Hypercurve
 (2,960 passed), CSGRS
 (691 passed), six downstream suites, strict
@@ -2598,20 +2598,19 @@ three receipt files change during alignment. Source, original failures,
 completion times and peak RSS are in docs/evidence/2026-10-29-hypercurve-closure-selected-query-fibers, SHA-256 24c4e6fddbed73a91bffa8466b176f8fab26ff22b4abea8749712c8b9f4b380d.
 Receipt checks run after the final ledger edit. No speedup is claimed.
 
-Seven original region offset/corner operations still return Unsupported with
-three controls passing. Native scalar fibers without source-query recipes,
-more general relative-coefficient geometry and general operation closure remain
-open. Configured depth and refinement counts do not bound total arithmetic,
-coefficient growth, memory, elapsed time or cancellation. This increment still
-requires full pre-push verification before publication.
+The isolated checkpoint recorded seven unsupported region offset/corner
+operations and three passing controls. Its depth and refinement limits bounded
+subdivision. Native scalar fibers without source-query recipes, relative
+coefficients and wider operation closure were outside that qualification.
+The integrated source received its own later publication run.
 
-Two cross-increment witnesses also remain open on this isolated source:
-the generated fiber's parameter is Unsupported in rational differentiation,
-and a derived quotient recipe loses its original divisor pole guard and
-incorrectly accepts that pole. Their source control passes. The separately
-qualified derivative and guard fixes must be integrated and both original
-witnesses must pass before this work is published. The failed integration
-observations are retained in the same archive; they are not exact successes.
+Two integration witnesses failed on that checkpoint. Differentiation could
+not consume the generated fiber parameter, and a derived quotient accepted
+the original divisor pole. The integrated tests in
+`crates/hypercurve/tests/polynomial_query_fibers.rs` now exercise both cases.
+They evaluate the first three parabola derivatives, reuse the derivative in
+another polynomial, and require rebinding at the removed pole to report
+`ZeroRationalPointDenominator`.
 
 **Rational quotient guard increment (2026-10-29).**
 A source-bound quotient now preserves the original divisor denominator in its
@@ -2631,7 +2630,7 @@ saves and reloads again. Replayed recipes still reject the original divisor
 pole. The original failing witness and subsequent fixture compilation error
 remain in the evidence; no assertion or policy was weakened.
 
-All 20 affected qualification groups pass, including full Hypercurve
+The archived run passed all 20 affected qualification groups, including full Hypercurve
 (2,955 passed,
 34 ignored), CSGRS
 (691 passed,
@@ -2643,9 +2642,9 @@ bytes remain identical. Commands, raw logs, source inventories and patches
 are retained in docs/evidence/2026-10-29-hypercurve-closure-rational-query-guards, SHA-256 8dd0311b5bd14b8b8502a1c6f267a3bd45317ff8bda41a18549a2105caf4978d. Receipt checks follow the final
 documentation edit.
 
-The seven original polynomial region offset/corner blockers remain Unsupported,
-and three controls still pass. Refinement and promotion counters do not bound
-total work, guard-polynomial growth, memory or cancellation. No general speed,
+At the guard checkpoint, the seven original polynomial region offset/corner
+operations returned Unsupported and three controls passed. Refinement and
+promotion counters do not bound total work, guard-polynomial growth, memory or cancellation. No general speed,
 universal closure or publication claim is made. Complete pre-push qualification
 of this increment remains required.
 
@@ -2680,7 +2679,7 @@ Strict and approximate-policy requests in this exact corpus remain certified.
 The unrepresentable usize::MAX order is an implementation size refusal, not
 claimed configured resource exhaustion. No artificial charge was added.
 
-All 20 affected qualification groups pass: full Hypercurve
+The archived run passed all 20 affected qualification groups, including full Hypercurve
 (2,962 passed,
 34 ignored), CSGRS
 (691 passed,
@@ -2694,8 +2693,8 @@ alignment proof are retained in docs/evidence/2026-10-28-hypercurve-closure-sele
 failures and all commands/logs. Receipt checks run after the final documentation
 edit. No public type or archive format addition is needed for this increment.
 
-Seven original polynomial region offset/corner operations still return
-Unsupported after alignment, while all three controls pass. Shared refinement
+The aligned derivative checkpoint recorded seven unsupported polynomial region
+offset/corner operations and three passing controls. Shared refinement
 and promotion counts do not bound total arithmetic, coefficient/expression
 size, memory, elapsed time or cancellation. Concurrent test timings do not prove
 a performance improvement. This supersedes the earlier query-derivative gap

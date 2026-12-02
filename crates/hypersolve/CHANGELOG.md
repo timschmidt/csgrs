@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Bounded ordered-field root isolation requests complete isolation when it
+  cannot decide the range order or a required boundary sign. Earlier versions
+  could omit an endpoint or repeated subdivision root and report success.
+  A cancellation observed before returning now yields `BudgetExhausted`.
+  Isolated roots are emitted in subdivision order across deflation restarts.
+
 - Taylor model joins now account for the parameter map, node demand counts
   and value slots together. Recipes with tight structural budgets may require
   more entries or work to reproduce their previous certified result.

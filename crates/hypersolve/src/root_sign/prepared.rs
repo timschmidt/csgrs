@@ -1,11 +1,15 @@
 //! Operation-owned Sturm sequence for repeated counts on one polynomial.
 use super::*;
 
+/// Signed remainder sequence shared by successive open-interval counts for one polynomial.
 pub(crate) struct PreparedSturmChain<C> {
+    /// Positively scaled defining equation followed by its Sturm sequence in evaluation order.
     polynomials: Vec<Vec<C>>,
 }
 
 impl<C: Clone> PreparedSturmChain<C> {
+    /// Prepares a chain after removing leading zeros. A nonzero constant needs one entry.
+    /// An empty or zero equation, or a declined remainder sequence, returns `None`.
     pub(crate) fn new<F: OrderedFieldPolynomialContext<C>>(
         defining: &[C],
         field: &mut F,
@@ -38,6 +42,9 @@ impl<C: Clone> PreparedSturmChain<C> {
         )
     }
 
+    /// Counts distinct roots by subtracting endpoint sign variations and skipping zero remainders.
+    /// Requires provably increasing endpoints and a defining polynomial nonzero at each.
+    /// An unproved precondition or inconsistent variation order yields `None`.
     pub(crate) fn count<F: OrderedFieldPolynomialContext<C>>(
         &self,
         lower: &Real,

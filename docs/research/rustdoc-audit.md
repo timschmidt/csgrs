@@ -36837,10 +36837,87 @@ test passed. The metadata fixture also checks that a malformed scalar reaches
 the JSON decoding error when the exact size limits admit it. Focused release
 Clippy and private Rustdoc passed with warnings denied.
 
+## Closed-range selected-field root discovery (2 December 2026)
+
+| File | Whole-file review |
+| --- | --- |
+| `crates/hypersolve/src/ordered_field_roots.rs` | Reviewed coefficient operations, signed remainder schedules and their operation counts, positive normalization, Bernstein variation, deflation, boundary ownership and unit-test field implementations. A decision at the shared boundary is required before pruning either open child. |
+| `crates/hypersolve/src/ordered_field_roots/complete.rs` | Traced Sturm separation, segment-local depth, refinement charges and exclusion of removed roots from original-equation selectors. Both isolators now check shared exhaustion before publishing a report. |
+| `crates/hypersolve/src/root_sign/prepared.rs` | Traced positive scaling, derivative construction, signed remainders and the difference of endpoint variations. Zero remainders are skipped in the count. A zero defining equation or undecided endpoint precondition cannot certify a finite count. |
+| `crates/hypersolve/tests/ordered_field_sturm_reuse.rs` | Reviewed preparation counts, endpoint and midpoint fallback, shared cancellation, refinement retry and the ordered identities of rational and irrational roots. |
+| `crates/hypersolve/tests/selected_polynomial_root_discovery.rs` | Reviewed all thirteen cases and the replay driver, including signed roots after degree drop, elliptic contact and side selection, and the dependent degree-63 replay relation. |
+
+Before the fix the Bernstein solver reported `Isolated` with an empty list
+for `p(t) = t` on `[0, 1]` after the speculative predicate declined at zero.
+It also reported success inside a cancelled budget and classified the
+strictly increasing interval from sin²(e) + cos²(e) to 1 + 2⁻⁴⁰⁹⁶ as
+invalid. These are separate regression cases. The boundary fixture checks
+both endpoints and the double root of (2t − 1)² at the subdivision midpoint.
+The complete retry must return every exact point, including both endpoints
+when the first was unresolved. A second fixture deflates a double root at
+√2 as the lower endpoint, upper endpoint and midpoint of represented ranges.
+Another fixture checks the order and identities of all five roots of
+t(4t² − 1)(2t² − 1) across deflation restarts.
+
+The October discovery archive matched the index digest across 371 files and
+24,836,942 bytes. Its fifteen successful groups refer to the qualified
+snapshot based on `abddc05cda`. Seven region edits were unsupported there.
+The subsequent dependent-query implementation uses complete discovery when
+specializing a polynomial fiber over a selected abscissa.
+
+Reviewed all of `crates/hypercurve/src/polynomial_point/selected_fiber.rs`
+against the curve evaluator, definition replay, known-fiber intersection and
+the existing whole-file reviews of the guard, derivative and fiber tests.
+Abscissa specialization evaluates the original query in its selected field.
+A represented ordinate must satisfy the original equation at both coincident
+bounds. For other selectors the parent field checks uniqueness before
+adjoining the ordinate. The constructed point retains its parameter recipe.
+
+The dependent-query, quotient-guard and derivative archive digests matched
+across 723, 553 and 845 files respectively. Their admission records contain
+25, 20 and 20 successful source-stable groups. The isolated dependent-query
+record preserved two integration failures. Current witnesses consume the
+dependent parameter through three exact derivatives and reject the original
+divisor pole after quotient replay.
+
+An immediate fallback on the first unknown boundary made the clustered
+algebraic-fiber fixture build a three-entry Sturm chain for two simple roots.
+The accepted path retains the boundary value through Bernstein subdivision.
+Later coefficient queries can refine the shared field enclosure. A nonconstant
+residual requires a strict sign for every outstanding cut before publication,
+including cuts whose two open children were discarded. The clustered witness again passes with zero
+Sturm entries for simple roots and a nonempty Sturm chain for the repeated
+root under both policies.
+
+Host private Rustdoc rendered all six reviewed files' containing targets.
+Across these sources the compiler inventories attach prose to 107 authored
+named items including 20 fields. Eleven derived members lack attached
+prose. Inspected the rendered boundary and Sturm structures, the test-field
+cancellation control and the generated-fiber constructor. Rustc expansion
+registers 18 ordered-field unit tests and the two integration harnesses'
+seven and thirteen tests. The review also corrected the Bernstein fallback
+description in `crates/hypersolve/src/algebraic_fiber.rs` for represented
+irrational cuts. A native parent consumed the WASI receiver's
+degree-63 replay receipt. Substituting a successful empty receiver caused
+the parent assertion to fail. Reversing the two Sturm selectors in a scratch
+harness also failed the new signed-root check. WASI ran all seven tests in
+the Sturm harness and the twelve direct discovery cases alongside the separate
+replay parent.
+
+All 650 native Hypersolve library tests passed. The four affected solver
+integration suites passed 53 tests. The three Hypercurve suites for dependent
+query fibers, selected points and polynomial chamfers passed 35 tests,
+including a second chamfer on a generated chord. The quotient guard and
+derivative suites passed another 18. Three direct Hypercurve isolation
+consumers passed their nonrational sign and dispatch assertions. Focused
+release Clippy and private
+Rustdoc passed with warnings denied. The file-scope scan read all 4,605
+tracked paths, including 3,013 Rust files. The semantic audit remains open.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected-field root-discovery increment
+Hypercurve future-work ledger at the selected-field join correspondence increment
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.

@@ -1826,9 +1826,10 @@ fn predicate_sign_by_isolation(
 ///
 /// `None` is a deliberate request to use the division-based Sturm fallback:
 /// it occurs only when a basis-change index cannot be represented exactly,
-/// subdivision exhausts its accelerator budget, or exact variation
-/// bookkeeping does not identify a unique child. Repeated irrational roots
-/// require Sturm counting: Bernstein subdivision cannot separate them.
+/// the bounded accelerator cannot certify the range order or signed partition,
+/// or its subdivision depth is insufficient. A repeated root in the open
+/// interior of every tested segment requires Sturm counting. A represented
+/// endpoint or midpoint root can be deflated directly.
 fn isolate_local_polynomial_roots_bernstein(
     polynomial: Vec<LocalFieldElement>,
     fiber_lower: &Real,

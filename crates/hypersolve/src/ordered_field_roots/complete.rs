@@ -3,49 +3,26 @@
 use super::*;
 use crate::root_sign::{PreparedSturmChain, field_polynomial_sign};
 
-struct Boundary {
-    value: Real,
-    exact_root: bool,
-}
-
+/// Pending subinterval of the current deflated polynomial.
 struct Node {
+    /// Left subdivision endpoint.
     lower: Real,
+    /// Right subdivision endpoint.
     upper: Real,
+    /// Distinct interior roots certified by the prepared chain or subtraction from the parent count.
     count: usize,
+    /// Subdivisions already made since the interval first held one root.
     refinements: usize,
+    /// Subdivisions since the segment between retained boundaries was created.
     depth: usize,
+    /// The left endpoint must be excluded before publishing an original-equation selector.
     lower_is_removed_root: bool,
+    /// The right endpoint must be excluded before publishing an original-equation selector.
     upper_is_removed_root: bool,
 }
 
-fn finish(
-    status: OrderedFieldRootIsolationStatus,
-    intervals: Vec<IsolatedRootInterval>,
-    steps: usize,
-) -> OrderedFieldRootIsolationReport {
-    if crate::work_budget::exhaustion().is_some() {
-        report(
-            OrderedFieldRootIsolationStatus::BudgetExhausted,
-            Vec::new(),
-            steps,
-        )
-    } else {
-        report(status, intervals, steps)
-    }
-}
-
-fn exact_interval(root: &Real) -> IsolatedRootInterval {
-    IsolatedRootInterval {
-        lower: root.clone(),
-        upper: root.clone(),
-        exact_root: Some(root.clone()),
-        distinct_root_count: 1,
-    }
-}
-
-// The caller has already proved the first root occurrence. Remove all its
-// multiplicities from the temporary counting polynomial, never from the
-// original equation consumed by subsequent selected-field construction.
+/// Removes all multiplicities of a certified root from the temporary counting polynomial.
+/// The caller retains the original equation for subsequent selected-field construction.
 fn deflate<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     mut polynomial: Vec<C>,
     root: &Real,
@@ -126,6 +103,8 @@ where
     )
 }
 
+/// Counts roots between known boundaries, restarting with a quotient when a split finds a root.
+/// Both entry points share this traversal and its operation-wide refinement accounting.
 fn isolate<C, F>(
     mut polynomial: Vec<C>,
     lower: &Real,
@@ -140,11 +119,11 @@ where
 {
     use OrderedFieldRootIsolationStatus as Status;
     if crate::work_budget::exhaustion().is_some() {
-        return Ok(finish(Status::BudgetExhausted, Vec::new(), 0));
+        return Ok(report(Status::BudgetExhausted, Vec::new(), 0));
     }
     let width = field.constant(&(upper - lower))?;
     if field.sign(&width)? != Ordering::Greater {
-        return Ok(finish(Status::InvalidInterval, Vec::new(), 0));
+        return Ok(report(Status::InvalidInterval, Vec::new(), 0));
     }
     if polynomial.is_empty() {
         polynomial.push(field.constant(&Real::zero())?);
@@ -156,7 +135,7 @@ where
         } else {
             Status::Isolated
         };
-        return Ok(finish(status, Vec::new(), 0));
+        return Ok(report(status, Vec::new(), 0));
     }
     let mut boundaries = Vec::with_capacity(2);
     for value in [lower, upper] {
@@ -172,7 +151,7 @@ where
     let mut steps = 0_usize;
     'restart: loop {
         let Some(chain) = PreparedSturmChain::new(&polynomial, field)? else {
-            return Ok(finish(Status::CompleteFallbackRequired, Vec::new(), steps));
+            return Ok(report(Status::CompleteFallbackRequired, Vec::new(), steps));
         };
         // Discovering a represented root restarts with its exact quotient.
         // Boundaries remain ordered by certified dyadic subdivision, so no
@@ -185,7 +164,7 @@ where
                 intervals.push(exact_interval(&lower.value));
             }
             let Some(count) = chain.count(&lower.value, &upper.value, field)? else {
-                return Ok(finish(Status::CompleteFallbackRequired, Vec::new(), steps));
+                return Ok(report(Status::CompleteFallbackRequired, Vec::new(), steps));
             };
             let mut stack = vec![Node {
                 lower: lower.value.clone(),
@@ -214,15 +193,15 @@ where
                     continue;
                 }
                 if depth_limit.is_some_and(|limit| node.depth >= limit) {
-                    return Ok(finish(Status::BudgetExhausted, Vec::new(), steps));
+                    return Ok(report(Status::BudgetExhausted, Vec::new(), steps));
                 }
                 if crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1)
                     .is_err()
                 {
-                    return Ok(finish(Status::BudgetExhausted, Vec::new(), steps));
+                    return Ok(report(Status::BudgetExhausted, Vec::new(), steps));
                 }
                 let Some(middle) = midpoint(&node.lower, &node.upper) else {
-                    return Ok(finish(Status::CompleteFallbackRequired, Vec::new(), steps));
+                    return Ok(report(Status::CompleteFallbackRequired, Vec::new(), steps));
                 };
                 steps = steps.saturating_add(1);
                 if field_polynomial_sign(&polynomial, &middle, field)? == Ordering::Equal {
@@ -237,10 +216,10 @@ where
                     continue 'restart;
                 }
                 let Some(left_count) = chain.count(&node.lower, &middle, field)? else {
-                    return Ok(finish(Status::CompleteFallbackRequired, Vec::new(), steps));
+                    return Ok(report(Status::CompleteFallbackRequired, Vec::new(), steps));
                 };
                 let Some(right_count) = node.count.checked_sub(left_count) else {
-                    return Ok(finish(Status::CompleteFallbackRequired, Vec::new(), steps));
+                    return Ok(report(Status::CompleteFallbackRequired, Vec::new(), steps));
                 };
                 let refinements = if node.count == 1 {
                     node.refinements.saturating_add(1)
@@ -273,6 +252,6 @@ where
         if last.exact_root {
             intervals.push(exact_interval(&last.value));
         }
-        return Ok(finish(Status::Isolated, intervals, steps));
+        return Ok(report(Status::Isolated, intervals, steps));
     }
 }

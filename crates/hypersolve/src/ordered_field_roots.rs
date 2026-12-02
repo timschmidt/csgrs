@@ -80,6 +80,7 @@ pub struct OrderedFieldRootIsolationConfig {
 }
 
 impl Default for OrderedFieldRootIsolationConfig {
+    /// Allows 128 levels of subdivision and requests eight singleton refinements.
     fn default() -> Self {
         Self {
             max_subdivision_depth: 128,
@@ -95,12 +96,12 @@ pub enum OrderedFieldRootIsolationStatus {
     Isolated,
     /// Every exact coefficient vanished.
     IdenticallyZero,
-    /// A repeated/nonseparable root or speculative sign exceeded this path.
+    /// The current route could not certify separation, range order or a required sign.
     CompleteFallbackRequired,
     /// The lower bound is not strictly below the upper bound.
     InvalidInterval,
-    /// The enclosing work budget or configured Sturm subdivision-depth limit
-    /// declined a required subdivision. No partial roots are published.
+    /// A shared resource limit, cancellation or the configured Sturm depth stopped isolation.
+    /// The report contains no partial roots.
     BudgetExhausted,
 }
 
@@ -117,11 +118,37 @@ pub struct OrderedFieldRootIsolationReport {
     pub subdivision_steps: usize,
 }
 
+/// A range endpoint or discovered root, retained in subdivision order across deflation.
+struct Boundary {
+    /// Exact parameter in the original closed search range.
+    value: Real,
+    /// Whether to emit this boundary as a singleton for the original polynomial.
+    exact_root: bool,
+}
+
+/// Builds the point selector for one distinct represented root, regardless of multiplicity.
+fn exact_interval(root: &Real) -> IsolatedRootInterval {
+    IsolatedRootInterval {
+        lower: root.clone(),
+        upper: root.clone(),
+        exact_root: Some(root.clone()),
+        distinct_root_count: 1,
+    }
+}
+
+/// Publishes a terminal result only after checking for exhaustion during field callbacks.
 fn report(
     status: OrderedFieldRootIsolationStatus,
     intervals: Vec<IsolatedRootInterval>,
     subdivision_steps: usize,
 ) -> OrderedFieldRootIsolationReport {
+    if crate::work_budget::exhaustion().is_some() {
+        return OrderedFieldRootIsolationReport {
+            status: OrderedFieldRootIsolationStatus::BudgetExhausted,
+            intervals: Vec::new(),
+            subdivision_steps,
+        };
+    }
     OrderedFieldRootIsolationReport {
         status,
         intervals,
@@ -129,10 +156,12 @@ fn report(
     }
 }
 
+/// Bisects represented endpoints using exact real arithmetic.
 fn midpoint(lower: &Real, upper: &Real) -> Option<Real> {
     ((lower + upper) / Real::from(2_u8)).ok()
 }
 
+/// Discards certified leading zeros while retaining the last coefficient of a nonempty input.
 pub(crate) fn trim_polynomial<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &mut Vec<C>,
     field: &mut F,
@@ -149,21 +178,21 @@ pub(crate) fn trim_polynomial<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     Ok(())
 }
 
-fn polynomial_sign_at_if_separated<C: Clone, F: OrderedFieldPolynomialContext<C>>(
+/// Evaluates by Horner substitution, retaining the field value for sign tests.
+fn polynomial_value_at<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     parameter: &Real,
     field: &mut F,
-) -> Result<Option<Ordering>, F::Error> {
+) -> Result<C, F::Error> {
     let Some((leading, remaining)) = polynomial.split_last() else {
-        let zero = field.constant(&Real::zero())?;
-        return field.sign_if_separated(&zero);
+        return field.constant(&Real::zero());
     };
     let mut value = leading.clone();
     for coefficient in remaining.iter().rev() {
         let scaled = field.scale(&value, parameter)?;
         value = field.add(&scaled, coefficient)?;
     }
-    field.sign_if_separated(&value)
+    Ok(value)
 }
 
 /// Returns the Euclidean quotient by `x - root` in the caller's exact field.
@@ -251,8 +280,8 @@ pub fn ordered_field_polynomial_sign_remainder<C: Clone, F: OrderedFieldPolynomi
 /// eliminating the dividend's leading term at each step.
 ///
 /// `lower_modulus` holds the modulus coefficients below its leading one, and
-/// `positive_leading` is the absolute leading coefficient, whose sign is
-/// `leading_sign`. Each elimination multiplies every remaining coefficient by
+/// `positive_leading` is the absolute leading coefficient. `leading_sign` is
+/// the sign before taking that absolute value. Each elimination multiplies every remaining coefficient by
 /// `positive_leading`.
 fn eliminating_sign_remainder<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
@@ -393,27 +422,39 @@ pub fn ordered_field_polynomial_gcd<C: Clone, F: OrderedFieldPolynomialContext<C
     Ok(left)
 }
 
+/// Removes every certified occurrence of a represented root. An undecided sign
+/// retains the residual boundary value for a second check before publication.
 fn deflate_at_represented_root<C: Clone, F: OrderedFieldPolynomialContext<C>>(
-    mut polynomial: Vec<C>,
+    polynomial: &mut Vec<C>,
     root: &Real,
+    pending: &mut Vec<C>,
     field: &mut F,
-) -> Result<(Vec<C>, bool), F::Error> {
+) -> Result<bool, F::Error> {
     let mut had_root = false;
     let mut embedded_root = None;
-    while polynomial.len() > 1
-        && polynomial_sign_at_if_separated(&polynomial, root, field)? == Some(Ordering::Equal)
-    {
+    while polynomial.len() > 1 {
+        let value = polynomial_value_at(polynomial, root, field)?;
+        match field.sign_if_separated(&value)? {
+            Some(Ordering::Equal) => {}
+            Some(_) => break,
+            None => {
+                pending.push(value);
+                break;
+            }
+        }
         let root = match &embedded_root {
             Some(root) => root,
             None => embedded_root.insert(field.constant(root)?),
         };
-        polynomial = ordered_field_polynomial_linear_quotient(&polynomial, root, field)?;
-        trim_polynomial(&mut polynomial, field)?;
+        *polynomial = ordered_field_polynomial_linear_quotient(polynomial, root, field)?;
+        trim_polynomial(polynomial, field)?;
         had_root = true;
     }
-    Ok((polynomial, had_root))
+    Ok(had_root)
 }
 
+/// Converts ascending power coefficients to Bernstein controls on the affine image of [0, 1].
+/// Empty input or an unavailable exact binomial ratio yields `None`.
 pub(crate) fn power_to_bernstein_on_interval<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     lower: &Real,
@@ -476,6 +517,7 @@ pub(crate) fn power_to_bernstein_on_interval<C: Clone, F: OrderedFieldPolynomial
     Ok(Some(controls))
 }
 
+/// Splits nonempty controls by de Casteljau, scaling only the emitted edges of its tableau.
 pub(crate) fn midpoint_subdivide<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     mut work: Vec<C>,
     field: &mut F,
@@ -530,6 +572,7 @@ pub(crate) fn bernstein_common_strict_sign<C, F: OrderedFieldPolynomialContext<C
     Ok(common)
 }
 
+/// Counts sign changes only when every assignment of the unresolved controls gives the same count.
 fn bernstein_sign_variations<C, F: OrderedFieldPolynomialContext<C>>(
     controls: &[C],
     field: &mut F,
@@ -567,12 +610,18 @@ fn bernstein_sign_variations<C, F: OrderedFieldPolynomialContext<C>>(
     Ok(states.iter().all(|state| state.1 == first).then_some(first))
 }
 
-/// Isolate all simple roots of `polynomial` in one closed represented range.
+/// Attempts to isolate every distinct root of `polynomial` in a closed represented range.
 ///
-/// Variation-one intervals and rational roots are exact construction
-/// evidence. Irrational repeated roots deliberately return
-/// [`OrderedFieldRootIsolationStatus::CompleteFallbackRequired`], allowing a
-/// caller with field division or a global projection to retain completeness.
+/// Both endpoints and each shared subdivision boundary require a decided sign
+/// before open-interior variation counts can certify the closed result. An
+/// unresolved boundary or range order requests complete isolation without partial results.
+/// Selectors follow left-to-right subdivision order across deflation restarts.
+/// A represented endpoint or midpoint can be removed with its full multiplicity,
+/// including at an irrational parameter. A repeated root strictly inside every
+/// tested segment cannot acquire a variation-one certificate. The bounded route
+/// then requests complete isolation. Pending cuts retain one field value per
+/// undecided sign until the partition is discarded or its result checked.
+/// Subdivision depth does not bound total field work or retained memory.
 pub fn isolate_ordered_field_polynomial_roots<C, F>(
     mut polynomial: Vec<C>,
     lower: &Real,
@@ -591,12 +640,22 @@ where
             0,
         ));
     }
-    if lower.partial_cmp(upper) != Some(Ordering::Less) {
-        return Ok(report(
-            OrderedFieldRootIsolationStatus::InvalidInterval,
-            Vec::new(),
-            0,
-        ));
+    match lower.partial_cmp(upper) {
+        Some(Ordering::Less) => {}
+        Some(_) => {
+            return Ok(report(
+                OrderedFieldRootIsolationStatus::InvalidInterval,
+                Vec::new(),
+                0,
+            ));
+        }
+        None => {
+            return Ok(report(
+                OrderedFieldRootIsolationStatus::CompleteFallbackRequired,
+                Vec::new(),
+                0,
+            ));
+        }
     }
     if polynomial.is_empty() {
         polynomial.push(field.constant(&Real::zero())?);
@@ -611,36 +670,37 @@ where
         return Ok(report(status, Vec::new(), 0));
     }
 
-    let mut exact_roots = Vec::new();
+    let mut boundaries = Vec::with_capacity(2);
+    let mut pending = Vec::new();
     for endpoint in [lower, upper] {
-        let (deflated, had_root) = deflate_at_represented_root(polynomial, endpoint, field)?;
-        polynomial = deflated;
-        if had_root {
-            exact_roots.push(endpoint.clone());
-        }
+        let had_root = deflate_at_represented_root(&mut polynomial, endpoint, &mut pending, field)?;
+        boundaries.push(Boundary {
+            value: endpoint.clone(),
+            exact_root: had_root,
+        });
     }
 
-    #[derive(Clone)]
+    /// Pending Bernstein subinterval of a segment between retained boundaries.
     struct Node<C> {
+        /// Index of the segment's left boundary across the current deflation pass.
+        segment: usize,
+        /// Left endpoint of the current subinterval.
         lower: Real,
+        /// Right endpoint of the current subinterval.
         upper: Real,
+        /// Bernstein coefficients on this subinterval, in increasing basis index.
         controls: Vec<C>,
+        /// Dyadic subdivision depth within the segment.
         depth: usize,
     }
 
     let mut subdivision_steps = 0_usize;
     loop {
         if polynomial.len() == 1 {
-            exact_roots.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
-            exact_roots.dedup();
-            let intervals = exact_roots
-                .into_iter()
-                .map(|root| IsolatedRootInterval {
-                    lower: root.clone(),
-                    upper: root.clone(),
-                    exact_root: Some(root),
-                    distinct_root_count: 1,
-                })
+            let intervals = boundaries
+                .iter()
+                .filter(|b| b.exact_root)
+                .map(|b| exact_interval(&b.value))
                 .collect();
             return Ok(report(
                 OrderedFieldRootIsolationStatus::Isolated,
@@ -649,22 +709,14 @@ where
             ));
         }
 
-        exact_roots.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
-        exact_roots.dedup();
-        let mut boundaries = Vec::with_capacity(exact_roots.len() + 2);
-        boundaries.push(lower.clone());
-        boundaries.extend(
-            exact_roots
-                .iter()
-                .filter(|root| root > &lower && root < &upper)
-                .cloned(),
-        );
-        boundaries.push(upper.clone());
-
         let mut stack = Vec::with_capacity(boundaries.len());
-        for segment in boundaries.windows(2).rev() {
-            let Some(controls) =
-                power_to_bernstein_on_interval(&polynomial, &segment[0], &segment[1], field)?
+        for (index, segment) in boundaries.windows(2).enumerate().rev() {
+            let Some(controls) = power_to_bernstein_on_interval(
+                &polynomial,
+                &segment[0].value,
+                &segment[1].value,
+                field,
+            )?
             else {
                 return Ok(report(
                     OrderedFieldRootIsolationStatus::CompleteFallbackRequired,
@@ -673,16 +725,30 @@ where
                 ));
             };
             stack.push(Node {
-                lower: segment[0].clone(),
-                upper: segment[1].clone(),
+                segment: index,
+                lower: segment[0].value.clone(),
+                upper: segment[1].value.clone(),
                 controls,
                 depth: 0,
             });
         }
 
         let mut isolated = Vec::new();
-        let mut rational_root = None;
+        let mut split_root = None;
+        // Later coefficient queries can tighten the same retained field enclosure.
+        let retained_pending = pending.len();
+        let mut next_boundary = 0;
         while let Some(mut node) = stack.pop() {
+            let lower_boundary = &boundaries[node.segment];
+            let upper_boundary = &boundaries[node.segment + 1];
+            // Left-first traversal visits each segment contiguously. Its left
+            // boundary precedes every singleton emitted for that segment.
+            if node.segment == next_boundary {
+                if lower_boundary.exact_root {
+                    isolated.push(exact_interval(&lower_boundary.value));
+                }
+                next_boundary += 1;
+            }
             // Share the midpoint tableau between both children, but restart
             // from the authored polynomial every eight levels. Thus lazy
             // coefficient expressions cannot grow with subdivision depth.
@@ -710,9 +776,8 @@ where
                     .transpose()?
                     .flatten();
                 let touches_exact_root = |lower: &Real, upper: &Real| {
-                    exact_roots
-                        .iter()
-                        .any(|root| root == lower || root == upper)
+                    (lower_boundary.exact_root && lower == &lower_boundary.value)
+                        || (upper_boundary.exact_root && upper == &upper_boundary.value)
                 };
                 let mut refinements = 0;
                 // Deflation proves this interval for a smaller polynomial.
@@ -753,13 +818,12 @@ where
                         ));
                     };
                     subdivision_steps = subdivision_steps.saturating_add(1);
-                    let midpoint_sign =
-                        polynomial_sign_at_if_separated(&polynomial, &midpoint, field)?;
-                    let Some(midpoint_sign) = midpoint_sign else {
+                    let value = polynomial_value_at(&polynomial, &midpoint, field)?;
+                    let Some(midpoint_sign) = field.sign_if_separated(&value)? else {
                         break;
                     };
                     if midpoint_sign == Ordering::Equal {
-                        rational_root = Some(midpoint);
+                        split_root = Some((node.segment + 1, midpoint));
                         break;
                     }
                     if midpoint_sign == lower_sign {
@@ -770,7 +834,7 @@ where
                     node.depth += 1;
                     refinements += 1;
                 }
-                if rational_root.is_some() {
+                if split_root.is_some() {
                     break;
                 }
                 if touches_exact_root(&node.lower, &node.upper) {
@@ -812,21 +876,23 @@ where
             };
             let (left, right) = midpoint_subdivide(node.controls, field)?;
             subdivision_steps = subdivision_steps.saturating_add(1);
-            if matches!(
-                left.last()
-                    .map(|value| field.sign_if_separated(value))
-                    .transpose()?
-                    .flatten(),
-                Some(Ordering::Equal)
-            ) {
-                rational_root = Some(midpoint);
-                break;
+            // Variation counts see only open interiors. An undecided shared
+            // boundary remains an obligation even if both children are pruned.
+            let split = left.last().expect("nonempty Bernstein controls");
+            match field.sign_if_separated(split)? {
+                Some(Ordering::Equal) => {
+                    split_root = Some((node.segment + 1, midpoint));
+                    break;
+                }
+                Some(_) => {}
+                None => pending.push(split.clone()),
             }
             let left_variations = bernstein_sign_variations(&left, field)?;
             let right_variations = bernstein_sign_variations(&right, field)?;
             let next_depth = node.depth + 1;
             if right_variations != Some(0) {
                 stack.push(Node {
+                    segment: node.segment,
                     lower: midpoint.clone(),
                     upper: node.upper,
                     controls: right,
@@ -835,6 +901,7 @@ where
             }
             if left_variations != Some(0) {
                 stack.push(Node {
+                    segment: node.segment,
                     lower: node.lower,
                     upper: midpoint,
                     controls: left,
@@ -843,34 +910,45 @@ where
             }
         }
 
-        if let Some(root) = rational_root {
-            let (deflated, had_root) = deflate_at_represented_root(polynomial, &root, field)?;
-            if !had_root {
+        if let Some((index, root)) = split_root {
+            // The child partition is discarded on restart. Endpoint checks
+            // for segments retained across deflation still apply.
+            pending.truncate(retained_pending);
+            if !deflate_at_represented_root(&mut polynomial, &root, &mut pending, field)? {
                 return Ok(report(
                     OrderedFieldRootIsolationStatus::CompleteFallbackRequired,
                     Vec::new(),
                     subdivision_steps,
                 ));
             }
-            polynomial = deflated;
-            if !exact_roots.contains(&root) {
-                exact_roots.push(root);
-            }
+            boundaries.insert(
+                index,
+                Boundary {
+                    value: root,
+                    exact_root: true,
+                },
+            );
             continue;
         }
 
-        isolated.extend(exact_roots.into_iter().map(|root| IsolatedRootInterval {
-            lower: root.clone(),
-            upper: root.clone(),
-            exact_root: Some(root),
-            distinct_root_count: 1,
-        }));
-        isolated.sort_by(|first, second| {
-            first
-                .lower
-                .partial_cmp(&second.lower)
-                .unwrap_or(Ordering::Equal)
-        });
+        for boundary_value in &pending {
+            if !matches!(
+                field.sign_if_separated(boundary_value)?,
+                Some(Ordering::Less | Ordering::Greater)
+            ) {
+                return Ok(report(
+                    OrderedFieldRootIsolationStatus::CompleteFallbackRequired,
+                    Vec::new(),
+                    subdivision_steps,
+                ));
+            }
+        }
+        let last = boundaries
+            .last()
+            .expect("both range endpoints are retained");
+        if last.exact_root {
+            isolated.push(exact_interval(&last.value));
+        }
         return Ok(report(
             OrderedFieldRootIsolationStatus::Isolated,
             isolated,
@@ -880,30 +958,38 @@ where
 }
 
 #[cfg(test)]
+/// Exact-field witnesses for quotients, signed remainders and closed-range isolation.
 mod tests {
     use super::*;
 
+    /// Uses exact real arithmetic and removes common rational content when available.
     struct RealContext;
 
     impl OrderedFieldPolynomialContext<Real> for RealContext {
+        /// Represents an unavailable scalar decision.
         type Error = ();
 
+        /// Copies a represented real as a field element.
         fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
             Ok(value.clone())
         }
 
+        /// Adds the two exact field elements.
         fn add(&mut self, left: &Real, right: &Real) -> Result<Real, Self::Error> {
             Ok(left + right)
         }
 
+        /// Forms the exact product of the two elements.
         fn multiply(&mut self, left: &Real, right: &Real) -> Result<Real, Self::Error> {
             Ok(left * right)
         }
 
+        /// Scales a field element by the represented real.
         fn scale(&mut self, value: &Real, scale: &Real) -> Result<Real, Self::Error> {
             Ok(value * scale)
         }
 
+        /// Uses primitive integer coefficients when the entire tuple admits this positive rescaling.
         fn normalize_positive_scale(&mut self, coefficients: &mut [Real]) {
             if let Some(normalized) =
                 crate::integer_interpolation::primitive_integer_polynomial(coefficients)
@@ -912,19 +998,23 @@ mod tests {
             }
         }
 
+        /// Compares the exact field value with zero.
         fn sign(&mut self, value: &Real) -> Result<Ordering, Self::Error> {
             value.partial_cmp(&Real::zero()).ok_or(())
         }
 
+        /// Delegates to the exact sign available for these fixtures.
         fn sign_if_separated(&mut self, value: &Real) -> Result<Option<Ordering>, Self::Error> {
             self.sign(value).map(Some)
         }
     }
 
+    /// Builds a represented rational from signed test integers with nonzero denominator.
     fn fraction(numerator: i64, denominator: i64) -> Real {
         (Real::from(numerator) / Real::from(denominator)).expect("nonzero integer denominator")
     }
 
+    /// Checks the zero polynomial, trimmed inputs and the unit gcd against known factors.
     #[test]
     fn gcd_keeps_zero_and_coprime_equations_distinct() {
         let polynomial = [-2, 1, 1, 0, 0].map(Real::from);
@@ -948,30 +1038,43 @@ mod tests {
         }
     }
 
+    /// Recovers the double quadratic-field factor with both branch signs and nonmonic scales.
     #[test]
     fn gcd_preserves_repeated_roots_in_the_selected_coefficient_field() {
         // a+b*theta, theta>0 and theta^2=2. No standalone Real theta exists.
+        /// One element written as a + bθ with θ² = 2.
         #[derive(Clone)]
-        struct Quadratic([Real; 2]);
+        struct Quadratic(
+            /// Constant coefficient followed by the generator coefficient.
+            [Real; 2],
+        );
+        /// Computes in the ordered quadratic extension with positive generator squaring to two.
         struct Field;
         impl OrderedFieldPolynomialContext<Quadratic> for Field {
+            /// Represents an unavailable scalar decision.
             type Error = ();
+            /// Embeds the scalar with zero generator coefficient.
             fn constant(&mut self, value: &Real) -> Result<Quadratic, ()> {
                 Ok(Quadratic([value.clone(), Real::zero()]))
             }
+            /// Adds the two exact field elements.
             fn add(&mut self, a: &Quadratic, b: &Quadratic) -> Result<Quadratic, ()> {
                 Ok(Quadratic([&a.0[0] + &b.0[0], &a.0[1] + &b.0[1]]))
             }
+            /// Reduces the generator square to two after multiplication.
             fn multiply(&mut self, a: &Quadratic, b: &Quadratic) -> Result<Quadratic, ()> {
                 Ok(Quadratic([
                     &a.0[0] * &b.0[0] + Real::from(2) * &a.0[1] * &b.0[1],
                     &a.0[0] * &b.0[1] + &a.0[1] * &b.0[0],
                 ]))
             }
+            /// Scales a field element by the represented real.
             fn scale(&mut self, value: &Quadratic, scale: &Real) -> Result<Quadratic, ()> {
                 Ok(Quadratic([&value.0[0] * scale, &value.0[1] * scale]))
             }
+            /// Keeps the authored coefficient scale.
             fn normalize_positive_scale(&mut self, _: &mut [Quadratic]) {}
+            /// Uses coefficient signs and the quadratic norm when the two terms oppose.
             fn sign(&mut self, value: &Quadratic) -> Result<Ordering, ()> {
                 let a = value.0[0].partial_cmp(&Real::zero()).ok_or(())?;
                 let b = value.0[1].partial_cmp(&Real::zero()).ok_or(())?;
@@ -989,6 +1092,7 @@ mod tests {
                     sign
                 })
             }
+            /// Delegates to the exact sign available for these fixtures.
             fn sign_if_separated(&mut self, value: &Quadratic) -> Result<Option<Ordering>, ()> {
                 self.sign(value).map(Some)
             }
@@ -1028,12 +1132,14 @@ mod tests {
         fraction(numerator, (index % 3 + 1) as i64)
     }
 
+    /// Appends a known nonzero leading coefficient of the requested sign to a deterministic rational sample.
     fn sample_modulus(degree: usize, gauge: i64) -> Vec<Real> {
         let mut modulus: Vec<_> = (0..degree).map(|index| sample(index, 5)).collect();
         modulus.push(fraction(gauge * (degree as i64 + 2), 3));
         modulus
     }
 
+    /// Requires canonical rational coefficients for coefficientwise comparison of both schedules.
     fn exact(values: &[Real]) -> Vec<hyperreal::Rational> {
         values
             .iter()
@@ -1045,6 +1151,7 @@ mod tests {
             .collect()
     }
 
+    /// Checks both reduction schedules against each other for signed moduli, degree variations and padding.
     #[test]
     fn sign_remainder_schedules_return_the_same_coefficients() {
         // Both schedules equal positive_leading^k * polynomial modulo the
@@ -1097,6 +1204,7 @@ mod tests {
         }
     }
 
+    /// Checks divisibility of an authored product and the signs of unit perturbations.
     #[test]
     fn horner_sign_remainder_proves_divisibility_of_a_long_dividend() {
         // modulus * cofactor, with a nonmonic modulus of either sign, has the
@@ -1133,35 +1241,46 @@ mod tests {
         }
     }
 
+    /// Counts the field products for a degree-192 dividend and verifies the remainder coefficientwise.
     #[test]
     fn long_dividend_sign_remainder_keeps_only_the_modulus_degree_running() {
         // The degree-192 rational dividend and degree-6 modulus of the
         // chamfered bevel stroke's endpoint equality: k = 187 eliminations.
         // Scaling the whole dividend at each one costs 2kn + k(k-1)/2 =
         // 19,635 field products; the Horner schedule costs k(2n+1) - 1.
+        /// Counts field-by-field products in the two pseudo-remainder schedules.
         #[derive(Default)]
         struct CountingContext {
+            /// Field multiplications counted since construction.
             products: usize,
         }
         impl OrderedFieldPolynomialContext<Real> for CountingContext {
+            /// Represents an unavailable scalar decision.
             type Error = ();
+            /// Copies a represented real as a field element.
             fn constant(&mut self, value: &Real) -> Result<Real, ()> {
                 Ok(value.clone())
             }
+            /// Adds the two exact field elements.
             fn add(&mut self, left: &Real, right: &Real) -> Result<Real, ()> {
                 Ok(left + right)
             }
+            /// Counts the field product before computing its exact value.
             fn multiply(&mut self, left: &Real, right: &Real) -> Result<Real, ()> {
                 self.products += 1;
                 Ok(left * right)
             }
+            /// Scales a field element by the represented real.
             fn scale(&mut self, value: &Real, scale: &Real) -> Result<Real, ()> {
                 Ok(value * scale)
             }
+            /// Keeps the authored coefficient scale.
             fn normalize_positive_scale(&mut self, _: &mut [Real]) {}
+            /// Compares the exact field value with zero.
             fn sign(&mut self, value: &Real) -> Result<Ordering, ()> {
                 value.partial_cmp(&Real::zero()).ok_or(())
             }
+            /// Delegates to the exact sign available for these fixtures.
             fn sign_if_separated(&mut self, value: &Real) -> Result<Option<Ordering>, ()> {
                 self.sign(value).map(Some)
             }
@@ -1188,6 +1307,7 @@ mod tests {
         assert_eq!(exact(&remainder), exact(&expected));
     }
 
+    /// Checks signed tiny residuals against rational and symbolic gauges of a cubic relation.
     #[test]
     fn sign_remainder_preserves_nonmonic_relations_without_division() {
         let radical = Real::from(2_i8).sqrt().unwrap();
@@ -1239,6 +1359,7 @@ mod tests {
         }
     }
 
+    /// Checks charged subdivisions, refusal without partial roots and repeatable larger-budget isolation.
     #[test]
     fn operation_budget_bounds_both_isolation_and_singleton_refinement() {
         use crate::work_budget::{WorkBudget, WorkKind, with_budget};
@@ -1295,6 +1416,7 @@ mod tests {
         }
     }
 
+    /// Checks the residual of x modulo x³−x and distinguishes zero and constant moduli.
     #[test]
     fn sign_remainder_keeps_distinct_roots_and_degenerate_relations_separate() {
         // A remainder of x has different signs at the three selected roots
@@ -1329,29 +1451,39 @@ mod tests {
         );
     }
 
+    /// Divides exact linear factors with only field addition and multiplication, including nonzero remainders.
     #[test]
     fn linear_quotient_reuses_certified_nonrational_roots_without_predicates() {
+        /// Accepts just the two arithmetic operations needed by synthetic division.
         struct ArithmeticOnly;
         impl OrderedFieldPolynomialContext<Real> for ArithmeticOnly {
+            /// Unit placeholder for this arithmetic-only fixture.
             type Error = ();
+            /// Panics if the quotient requests reconstruction from a scalar.
             fn constant(&mut self, _: &Real) -> Result<Real, ()> {
                 panic!("synthetic division does not reconstruct the zero remainder")
             }
+            /// Adds the two exact field elements.
             fn add(&mut self, left: &Real, right: &Real) -> Result<Real, ()> {
                 Ok(left + right)
             }
+            /// Forms the exact product of the two elements.
             fn multiply(&mut self, left: &Real, right: &Real) -> Result<Real, ()> {
                 Ok(left * right)
             }
+            /// Panics if synthetic division tries to scale by a represented root.
             fn scale(&mut self, _: &Real, _: &Real) -> Result<Real, ()> {
                 panic!("the root is already represented in the coefficient field")
             }
+            /// Panics if the quotient tries to discard coefficient magnitudes.
             fn normalize_positive_scale(&mut self, _: &mut [Real]) {
                 panic!("linear division must preserve actual coefficient values")
             }
+            /// Panics on an attempt to re-prove root incidence.
             fn sign(&mut self, _: &Real) -> Result<Ordering, ()> {
                 panic!("the caller already owns the incidence proof")
             }
+            /// Panics on a speculative predicate during synthetic division.
             fn sign_if_separated(&mut self, _: &Real) -> Result<Option<Ordering>, ()> {
                 panic!("the quotient needs no speculative predicate")
             }
@@ -1399,40 +1531,54 @@ mod tests {
         }
     }
 
+    /// Checks both signs of the quadratic generator using independently expanded dividend coefficients.
     #[test]
     fn linear_quotient_retains_a_root_in_its_coefficient_field() {
         // a + b*theta with theta^2 = 2. Neither branch of theta is ever
         // materialized as a Real; the quotient must use the retained field.
+        /// One element written as a + bθ with θ² = 2.
         #[derive(Clone)]
-        struct Quadratic([Real; 2]);
+        struct Quadratic(
+            /// Constant coefficient followed by the generator coefficient.
+            [Real; 2],
+        );
+        /// Multiplies using the quadratic relation without choosing a scalar representation of the generator.
         struct QuadraticField;
         impl OrderedFieldPolynomialContext<Quadratic> for QuadraticField {
+            /// Unit placeholder for this arithmetic-only fixture.
             type Error = ();
 
+            /// Panics if the quotient requests reconstruction from a scalar.
             fn constant(&mut self, _: &Real) -> Result<Quadratic, ()> {
                 panic!("the root already belongs to the coefficient field")
             }
+            /// Adds the two exact field elements.
             fn add(&mut self, left: &Quadratic, right: &Quadratic) -> Result<Quadratic, ()> {
                 Ok(Quadratic([
                     &left.0[0] + &right.0[0],
                     &left.0[1] + &right.0[1],
                 ]))
             }
+            /// Reduces the product using θ² = 2.
             fn multiply(&mut self, left: &Quadratic, right: &Quadratic) -> Result<Quadratic, ()> {
                 Ok(Quadratic([
                     &left.0[0] * &right.0[0] + Real::from(2) * &left.0[1] * &right.0[1],
                     &left.0[0] * &right.0[1] + &left.0[1] * &right.0[0],
                 ]))
             }
+            /// Panics if synthetic division tries to scale by a represented root.
             fn scale(&mut self, _: &Quadratic, _: &Real) -> Result<Quadratic, ()> {
                 panic!("no scalar representation of theta is available")
             }
+            /// Panics if the quotient tries to discard coefficient magnitudes.
             fn normalize_positive_scale(&mut self, _: &mut [Quadratic]) {
                 panic!("division preserves coefficient values, not just their signs")
             }
+            /// Panics on an attempt to re-prove root incidence.
             fn sign(&mut self, _: &Quadratic) -> Result<Ordering, ()> {
                 panic!("the quotient does not re-prove incidence")
             }
+            /// Panics on a speculative predicate during synthetic division.
             fn sign_if_separated(&mut self, _: &Quadratic) -> Result<Option<Ordering>, ()> {
                 panic!("the quotient does not re-prove incidence")
             }
@@ -1463,6 +1609,7 @@ mod tests {
         }
     }
 
+    /// Compares each child with direct conversion of the source on the corresponding half interval.
     #[test]
     fn midpoint_tableau_matches_authored_polynomial_on_both_children() {
         for degree in 0..=9 {
@@ -1494,21 +1641,29 @@ mod tests {
         }
     }
 
+    /// Retains the represented coefficient alongside its longest arithmetic dependency path.
     #[derive(Clone)]
     struct DepthTracked {
+        /// Exact coefficient used for all sign and equality checks.
         value: Real,
+        /// Maximum number of arithmetic edges from any input to this coefficient.
         depth: usize,
     }
 
+    /// Records expression depth and scalar multiplication counts during Bernstein operations.
     #[derive(Default)]
     struct DepthTrackingContext {
+        /// Largest dependency depth observed in a field operation.
         max_depth: usize,
+        /// Number of multiplications by represented real scalars.
         scale_calls: usize,
     }
 
     impl OrderedFieldPolynomialContext<DepthTracked> for DepthTrackingContext {
+        /// Represents an unavailable scalar decision.
         type Error = ();
 
+        /// Embeds a represented scalar at depth zero.
         fn constant(&mut self, value: &Real) -> Result<DepthTracked, Self::Error> {
             Ok(DepthTracked {
                 value: value.clone(),
@@ -1516,6 +1671,7 @@ mod tests {
             })
         }
 
+        /// Records one level above the deeper summand.
         fn add(
             &mut self,
             left: &DepthTracked,
@@ -1529,6 +1685,7 @@ mod tests {
             })
         }
 
+        /// Records one level above the deeper factor.
         fn multiply(
             &mut self,
             left: &DepthTracked,
@@ -1542,6 +1699,7 @@ mod tests {
             })
         }
 
+        /// Counts the scalar product and records its new depth.
         fn scale(
             &mut self,
             value: &DepthTracked,
@@ -1556,10 +1714,12 @@ mod tests {
             })
         }
 
+        /// Compares the exact field value with zero.
         fn sign(&mut self, value: &DepthTracked) -> Result<Ordering, Self::Error> {
             value.value.partial_cmp(&Real::zero()).ok_or(())
         }
 
+        /// Normalizes underlying values through the rational context while retaining their recorded depths.
         fn normalize_positive_scale(&mut self, coefficients: &mut [DepthTracked]) {
             let mut values: Vec<_> = coefficients
                 .iter()
@@ -1571,6 +1731,7 @@ mod tests {
             }
         }
 
+        /// Delegates to the exact sign available for these fixtures.
         fn sign_if_separated(
             &mut self,
             value: &DepthTracked,
@@ -1579,6 +1740,7 @@ mod tests {
         }
     }
 
+    /// Checks exact child coefficients, the number of scalar products and the longest arithmetic path.
     #[test]
     fn midpoint_subdivision_preserves_coefficients_with_linear_field_scaling() {
         for degree in [0_usize, 1, 2, 7, 16] {
@@ -1623,6 +1785,7 @@ mod tests {
         }
     }
 
+    /// Checks that extending the fallback depth for a repeated irrational root preserves the expression-depth bound.
     #[test]
     fn repeated_root_subdivision_keeps_coefficient_expression_depth_bounded() {
         let mut depths = Vec::new();
@@ -1655,6 +1818,7 @@ mod tests {
         assert_eq!(depths[0], depths[1]);
     }
 
+    /// Separates two nearby rational roots and checks both selectors after repeated basis conversion.
     #[test]
     fn clustered_simple_roots_survive_periodic_coefficient_recomposition() {
         let center = fraction(1, 5);
@@ -1691,6 +1855,7 @@ mod tests {
         }
     }
 
+    /// Checks ordered point selectors at both endpoints and at the double midpoint root.
     #[test]
     fn rational_endpoint_and_midpoint_roots_deflate_to_distinct_witnesses() {
         // x(x-1)(x-1/2)^2 has three distinct represented roots. This fixes
@@ -1727,6 +1892,7 @@ mod tests {
         );
     }
 
+    /// Checks that a nearby non-dyadic root can be selected with the original polynomial after deflation.
     #[test]
     fn retained_intervals_exclude_previously_deflated_endpoint_and_interior_roots() {
         let delta = Real::from(2_i8).powi_i64(-29).unwrap();
@@ -1823,6 +1989,7 @@ mod tests {
         }
     }
 
+    /// Checks point ownership when moving off zero reveals a second dyadic root.
     #[test]
     fn excluding_a_deflated_boundary_can_find_another_exact_root() {
         let near = fraction(1, 1024);
@@ -1843,6 +2010,7 @@ mod tests {
         assert_eq!(report.intervals[1].exact_root, Some(near));
     }
 
+    /// Bounds the search for a double irrational root and requires an empty fallback report.
     #[test]
     fn repeated_irrational_root_requests_the_complete_fallback() {
         // (x^2-2)^2 has one repeated irrational root in (1,2); bounded

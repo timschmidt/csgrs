@@ -5,6 +5,9 @@ use crate::selected_field::{self as field, FieldError, Value};
 use hypersolve::OrderedFieldRootIsolationStatus;
 use hypersolve::selected_polynomial_field::SelectedPolynomialContext;
 
+/// Runs a selected-field operation with the supplied geometric operation in its diagnostics.
+/// Shared exhaustion takes precedence when the field call returns. Invalid inputs are
+/// attributed to the implicit polynomial family and undecided results retain their reason.
 pub(super) fn resolve<T>(
     kind: CurveOperation2,
     operation: impl FnOnce() -> field::Result<T>,
@@ -17,6 +20,9 @@ pub(super) fn resolve<T>(
     )
 }
 
+/// Evaluates the original abscissa recipe, including its pole guard, in its selected field.
+/// Returns that abscissa and the coefficients of the ordinate polynomial in ascending order.
+/// A parameter without a polynomial query cannot be specialized through this route.
 pub(super) fn coefficients(
     equation: &BivariatePolynomial,
     parameter: &CurveParameter2,
@@ -46,6 +52,10 @@ pub(super) fn coefficients(
 }
 
 impl PolynomialPoint2 {
+    /// Isolates the distinct ordinates over one selected query in a closed, increasing range.
+    /// Strict decisions preserve the abscissa field across Sturm counting. The supplied limits
+    /// govern subdivision depth and refinement. A zero fiber or invalid selector is invalid
+    /// for this finite root list. A declined solver route and exhaustion retain distinct reasons.
     pub(crate) fn query_fiber_roots(
         equation: &BivariatePolynomial,
         parameter: &CurveParameter2,
@@ -86,6 +96,11 @@ impl PolynomialPoint2 {
         })
     }
 
+    /// Reconstructs each requested fiber point with its original equation and base parameter.
+    /// Bézier parameters use native fiber construction. Over a selected query, exact ordinates
+    /// must equal both bounds and satisfy the specialized nonzero equation. Other selectors
+    /// must isolate one distinct root, which is adjoined to the abscissa field. The supplied
+    /// count flag does not certify either case. Any failure aborts the entire list.
     pub(crate) fn from_parameter_fiber(
         equation: BivariatePolynomial,
         parameter: CurveParameter2,

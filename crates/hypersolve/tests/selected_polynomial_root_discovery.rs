@@ -11,6 +11,7 @@ use hypersolve::selected_polynomial_field::{SelectedPolynomialField, SelectedPol
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use support::*;
 
+/// Builds a selected field over rational constants without adjoining any roots.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
         RecursiveQuadraticField::base(
@@ -22,6 +23,7 @@ fn base() -> SelectedPolynomialField {
     )
 }
 
+/// Requires a certified test result and reports the full classification on failure.
 fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
     match value {
         Classification::Decided(value) => value,
@@ -29,6 +31,7 @@ fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
     }
 }
 
+/// Embeds ascending integer coefficients in the supplied field.
 fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<SelectedPolynomialValue> {
     values
         .iter()
@@ -36,6 +39,7 @@ fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<Selected
         .collect()
 }
 
+/// Adjoins the unique root in the supplied integer interval under strict decisions.
 fn select(
     field: &SelectedPolynomialField,
     values: Vec<SelectedPolynomialValue>,
@@ -54,6 +58,7 @@ fn select(
     )
 }
 
+/// Raises a value by repeated squaring inside its selected field, including the zeroth power.
 fn power(value: &SelectedPolynomialValue, mut exponent: usize) -> SelectedPolynomialValue {
     let mut result = value.field().constant(real(1)).unwrap();
     let mut factor = value.clone();
@@ -69,6 +74,7 @@ fn power(value: &SelectedPolynomialValue, mut exponent: usize) -> SelectedPolyno
     result
 }
 
+/// Requires a certified strict zero for a defining relation.
 fn is_zero(value: &SelectedPolynomialValue) {
     assert_eq!(
         value.sign(&TestContext::strict()).unwrap(),
@@ -76,6 +82,7 @@ fn is_zero(value: &SelectedPolynomialValue) {
     );
 }
 
+/// Selects a dependent cubic and replays its relation to its parent after conversion to a definition graph.
 #[test]
 fn selected_field_simple_root_discovery_control() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialContext;
@@ -138,6 +145,7 @@ fn selected_field_simple_root_discovery_control() {
     let values = decided(graph.replay(10000, &policy).unwrap());
     is_zero(&power(&values[0], 3).subtract(&values[1]).unwrap());
 }
+/// Discovers one distinct root of a squared cubic and reuses the original degree-six equation.
 #[test]
 fn selected_field_repeated_root_discovery_frontier() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialContext;
@@ -213,6 +221,7 @@ fn selected_field_repeated_root_discovery_frontier() {
             .unwrap(),
     );
 }
+/// Selects the left/down circle contact and proves the elliptic equation, radius and trim inequalities.
 #[test]
 fn selected_field_elliptic_contact_discovery_frontier() {
     use hypersolve::BivariatePolynomial;
@@ -353,6 +362,7 @@ fn selected_field_elliptic_contact_discovery_frontier() {
 #[path = "support/selected_polynomial_replay.rs"]
 mod codec;
 
+/// Runs complete Sturm discovery on a closed range with the requested post-isolation refinement.
 fn discover(
     field: &SelectedPolynomialField,
     polynomial: Vec<SelectedPolynomialValue>,
@@ -375,6 +385,7 @@ fn discover(
     .unwrap()
 }
 
+/// Convolves two nonempty ascending coefficient lists in their shared selected field.
 fn product(
     field: &SelectedPolynomialField,
     first: &[SelectedPolynomialValue],
@@ -389,6 +400,7 @@ fn product(
     result
 }
 
+/// Selects both irrational roots between three represented roots using the original nonmonic equation.
 #[test]
 fn complete_discovery_keeps_original_multiplicities_and_excludes_exact_roots() {
     use hypersolve::OrderedFieldRootIsolationStatus as Status;
@@ -449,6 +461,7 @@ fn complete_discovery_keeps_original_multiplicities_and_excludes_exact_roots() {
     }
 }
 
+/// Selects the two opposite square roots after the leading coefficient vanishes and joins their fields.
 #[test]
 fn complete_discovery_resolves_field_degree_drop_and_independent_roots() {
     use hypersolve::OrderedFieldRootIsolationStatus as Status;
@@ -492,6 +505,8 @@ fn complete_discovery_resolves_field_degree_drop_and_independent_roots() {
                 value
             })
             .collect();
+        assert_sign(values[0].sign(&policy), RealSign::Negative);
+        assert_sign(values[1].sign(&policy), RealSign::Positive);
         let join = decided(
             values[0]
                 .field()
@@ -509,6 +524,7 @@ fn complete_discovery_resolves_field_degree_drop_and_independent_roots() {
     }
 }
 
+/// Separates roots spaced by 2⁻¹⁶⁰ and verifies refinement charges across denied attempts and retries.
 #[test]
 fn complete_discovery_separates_near_roots_and_refuses_without_partial_success() {
     use hypersolve::OrderedFieldRootIsolationStatus as Status;
@@ -580,6 +596,7 @@ fn complete_discovery_separates_near_roots_and_refuses_without_partial_success()
     }
 }
 
+/// Distinguishes the zero equation, empty root set, invalid range, multiple endpoint and bounded fallback.
 #[test]
 fn complete_discovery_keeps_zero_rootless_and_invalid_outcomes_distinct() {
     use hypersolve::OrderedFieldRootIsolationStatus as Status;
@@ -636,6 +653,7 @@ fn complete_discovery_keeps_zero_rootless_and_invalid_outcomes_distinct() {
     assert!(bounded.intervals.is_empty());
 }
 
+/// Discovers and adjoins the unique root of `t^degree = value` in `[1, 2]` for the tower fixtures.
 fn discovered_root(value: &SelectedPolynomialValue, degree: usize) -> SelectedPolynomialValue {
     let parent = value.field();
     let mut equation = vec![parent.constant(real(0)).unwrap(); degree + 1];
@@ -663,6 +681,7 @@ fn discovered_root(value: &SelectedPolynomialValue, degree: usize) -> SelectedPo
     .unwrap()
 }
 
+/// Writes a cubic and seventh-root selection and requires the receiver to complete another cubic.
 #[test]
 fn discovered_roots_replay_in_a_fresh_process_and_feed_further_discovery() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialDefinition;
@@ -692,14 +711,20 @@ fn discovered_roots_replay_in_a_fresh_process_and_feed_further_discovery() {
         .output();
     std::fs::remove_file(path).unwrap();
     let child = child.unwrap();
+    let stdout = String::from_utf8(child.stdout).unwrap();
     assert!(
         child.status.success(),
         "{}{}",
-        String::from_utf8_lossy(&child.stdout),
+        stdout,
         String::from_utf8_lossy(&child.stderr)
+    );
+    assert!(
+        stdout.lines().any(|line| line == REPLAY_RECEIPT),
+        "missing discovery receipt: {stdout}"
     );
 }
 
+/// Reads the supplied selections, verifies their dependencies and proves the new root raised to 63 equals two.
 #[test]
 fn discovered_root_replay_child() {
     let Some(path) = std::env::var_os("HYPERSOLVE_ROOT_DISCOVERY_REPLAY") else {
@@ -723,40 +748,58 @@ fn discovered_root_replay_child() {
             .subtract(&c.field().constant(real(2)).unwrap())
             .unwrap(),
     );
+    println!("\n{REPLAY_RECEIPT}");
 }
 
-struct LimitedRemainder<F>(F);
+/// Emitted after the cold receiver proves the degree-63 consequence of its new extension.
+const REPLAY_RECEIPT: &str = "verified discovered cubic over replayed seventh root";
+
+/// Forwards field decisions while allowing zero pseudo-remainder eliminations.
+struct LimitedRemainder<F>(
+    /// Original selected coefficient field and its decision policy.
+    F,
+);
 
 impl<C, F: hypersolve::OrderedFieldPolynomialContext<C>>
     hypersolve::OrderedFieldPolynomialContext<C> for LimitedRemainder<F>
 {
+    /// Preserves the underlying arithmetic or decision failure.
     type Error = F::Error;
+    /// Embeds the scalar through the wrapped field.
     fn constant(&mut self, value: &Real) -> Result<C, Self::Error> {
         self.0.constant(value)
     }
+    /// Adds without changing either operand’s field.
     fn add(&mut self, a: &C, b: &C) -> Result<C, Self::Error> {
         self.0.add(a, b)
     }
+    /// Delegates multiplication in the selected field.
     fn multiply(&mut self, a: &C, b: &C) -> Result<C, Self::Error> {
         self.0.multiply(a, b)
     }
+    /// Applies the represented scalar through the original field.
     fn scale(&mut self, value: &C, scale: &Real) -> Result<C, Self::Error> {
         self.0.scale(value, scale)
     }
+    /// Preserves the wrapped field’s positive normalization.
     fn normalize_positive_scale(&mut self, values: &mut [C]) {
         self.0.normalize_positive_scale(values);
     }
+    /// Uses the wrapped authoritative sign decision.
     fn sign(&mut self, value: &C) -> Result<std::cmp::Ordering, Self::Error> {
         self.0.sign(value)
     }
+    /// Preserves a declined speculative sign.
     fn sign_if_separated(&mut self, value: &C) -> Result<Option<std::cmp::Ordering>, Self::Error> {
         self.0.sign_if_separated(value)
     }
+    /// Declines the first required elimination to exercise fallback.
     fn remainder_elimination_budget(&self) -> Option<usize> {
         Some(0)
     }
 }
 
+/// Checks that a refused remainder sequence spends no refinement units and can be retried.
 #[test]
 fn complete_discovery_retains_context_fallback_without_inventing_exhaustion() {
     let q = base();
@@ -802,6 +845,7 @@ fn complete_discovery_retains_context_fallback_without_inventing_exhaustion() {
     assert_eq!(retry.intervals.len(), 1);
 }
 
+/// Verifies the selected seventeenth root through its retained cubic parent and the degree-51 consequence.
 #[test]
 fn complete_discovery_admits_degree_seventeen_over_an_algebraic_field() {
     let q = base();
@@ -820,6 +864,7 @@ fn complete_discovery_admits_degree_seventeen_over_an_algebraic_field() {
     assert!(value.field().parent().unwrap().shares_authority(a.field()));
 }
 
+/// Checks depth limits during separation, refinement and endpoint exclusion, then selects both signed roots.
 #[test]
 fn complete_discovery_enforces_local_depth_without_partial_roots_or_poisoning_retry() {
     use hypersolve::{OrderedFieldRootIsolationConfig, OrderedFieldRootIsolationStatus as Status};
@@ -856,7 +901,11 @@ fn complete_discovery_enforces_local_depth_without_partial_roots_or_poisoning_re
     assert_eq!(separated.status, Status::Isolated);
     assert_eq!(separated.intervals.len(), 2);
     assert_eq!(separated.subdivision_steps, 1);
-    for root in separated.intervals {
+    for (root, sign) in separated
+        .intervals
+        .into_iter()
+        .zip([RealSign::Negative, RealSign::Positive])
+    {
         let selected = decided(
             field
                 .select(
@@ -868,6 +917,7 @@ fn complete_discovery_enforces_local_depth_without_partial_roots_or_poisoning_re
                 .unwrap(),
         );
         let value = selected.generator().unwrap();
+        assert_sign(value.sign(&policy), sign);
         is_zero(
             &value
                 .multiply(&value)
@@ -893,6 +943,7 @@ fn complete_discovery_enforces_local_depth_without_partial_roots_or_poisoning_re
     assert_eq!(control.intervals.len(), 2);
 }
 
+/// Counts distinct repeated roots against algebraic endpoints in their own coefficient field.
 #[test]
 fn selected_value_endpoints_count_distinct_roots_without_projection() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialContext;

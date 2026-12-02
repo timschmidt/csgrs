@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Closed-range ordered-field root isolation (2026-12-02)
+
+Recompute saved Bernstein root lists if the coefficient field could decline an
+endpoint or split-point sign. Earlier successful lists could omit a boundary
+root. When the bounded isolator returns `CompleteFallbackRequired`, retry
+with the complete ordered-field isolator or the caller's exact fallback.
+This status can also arise when the range order is undecided. A certified
+reversed or zero-width range still yields `InvalidInterval`. Cancellation
+observed before the report is returned yields `BudgetExhausted` with an empty
+list.
+
 ## Standard SVG arc traversal and finite display output (2026-12-02)
 
 A positive sweep flag now follows increasing angle in SVG user coordinates.
