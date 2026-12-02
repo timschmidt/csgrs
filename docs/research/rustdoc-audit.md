@@ -36644,6 +36644,32 @@ The capability driver replayed the six catalog rows covering these receiver
 changes and the traversal/setback witness. Every row passed within its
 published timeout, with stable source and binary digests.
 
+## Mapped implicit-curve replay (2 December 2026)
+
+On `0a25dfaea`, both native SVG replay tests passed after removing reversal
+from the source fixtures. The expected sets of preimages have the same
+increasing parameter order in either traversal. They did not detect the change.
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hypercurve/tests/rational_image_locations.rs` | All 14 native and selected-branch tests, including algebraic point queries, canceled poles, one-sided spline knots, mixed isolated and continuous preimages, interval intersection and budget retry. |
+| `crates/hypercurve/tests/support/implicit_map_components.rs` | All 13 implicit-graph tests, including shared components, original denominators, independent selected fields, both policies and the two fresh receivers. |
+| `crates/hypercurve/tests/support/translated_line.rs` | The shared check used by both replay harnesses verifies the line family, unit horizontal displacement and equal endpoint ordinates. |
+
+Both receivers now check traversal from 3/4 to 1/4 and the original polynomial
+and rational maps. They verify the positive branch by requiring X−Y = Y² = t
+and Y > 0 at the endpoints and selected interior visit. The puncture fixture
+also checks its independent (2, 3) query and rejects evaluation at 1/2 on
+both adjacent components. Each parent requires the child's completion message.
+Both tests rejected the original mutation at the directed parameter comparison.
+
+All 27 rational-image tests and 14 polynomial-fiber tests passed in the
+native all-feature release build. The two affected capability rows passed
+with stable evidence inputs. Private HTML rendered the shared line assertion
+in both harnesses and the new source and point checks. Expansion registered
+27 and 14 tests respectively. Focused Clippy with warnings denied,
+workspace formatting, repository budget and scope-tool tests passed.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
@@ -36652,9 +36678,7 @@ and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 
-Review the remaining direct libtest receivers in
-`crates/hypercurve/tests/support/implicit_map_components.rs` and the SVG
-ingress suites. Check what each receiver verifies and what the parent
+Review the remaining direct libtest receivers in the SVG ingress suites. Check what each receiver verifies and what the parent
 requires as evidence of completion.
 
 Continue with owning-crate implementations and remaining build/support files.

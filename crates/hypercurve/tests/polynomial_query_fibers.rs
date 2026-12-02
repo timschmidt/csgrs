@@ -3,6 +3,11 @@
 #[cfg(feature = "svg")]
 #[path = "support/svg_replay.rs"]
 mod svg_replay;
+#[cfg(feature = "svg")]
+#[path = "support/translated_line.rs"]
+mod translated_line;
+#[cfg(feature = "svg")]
+use translated_line::translated_line_start;
 
 use hypercurve::*;
 use hypersolve::bivariate_topology::{
@@ -403,27 +408,6 @@ fn selected_query_fibers_consume_mixed_authored_and_generated_sources() {
             .coincides_with(&point)
             .unwrap()
     );
-}
-
-/// Verify the two endpoints encode the directed unit translation carried by the saved line.
-#[cfg(feature = "svg")]
-fn translated_line_start(line: &Curve2) -> CurvePoint2 {
-    assert_eq!(line.family(), CurveFamily2::Line);
-    let start = line.start();
-    let end = line.end();
-    assert_eq!(
-        form(&end, x())
-            .subtract(&form(&start, x()))
-            .unwrap()
-            .compare_to_real(&Real::one())
-            .unwrap(),
-        Ordering::Equal
-    );
-    assert_eq!(
-        form(&end, y()).compare(&form(&start, y())).unwrap(),
-        Ordering::Equal
-    );
-    start
 }
 
 /// Reuse a saved positive root in a second polynomial and check both endpoints of its translated line.

@@ -8,9 +8,11 @@ use hypersolve::bivariate_topology::{
 };
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 use std::cmp::Ordering;
+/// Form an exact fixture coefficient from integers with a nonzero denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Read ascending powers of x by row and ascending powers of y within each row.
 fn p(rows: Vec<Vec<i32>>) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.into_iter()
@@ -18,6 +20,7 @@ fn p(rows: Vec<Vec<i32>>) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Decompose the equation inside the closed coordinate box and expose its selected curve charts.
 fn branches(equation: BivariatePolynomial, first: [Real; 2], second: [Real; 2]) -> Vec<Curve2> {
     let t = decompose_bivariate_curve(
         &equation,
@@ -30,6 +33,7 @@ fn branches(equation: BivariatePolynomial, first: [Real; 2], second: [Real; 2]) 
         .curves()
         .to_vec()
 }
+/// Select the horizontal graph y = 0 for abscissas from −1 through 1.
 fn branch() -> Curve2 {
     branches(
         p(vec![vec![0, 1]]),
@@ -38,6 +42,7 @@ fn branch() -> Curve2 {
     )
     .remove(0)
 }
+/// Select the unique unit-interval root of t⁵ + t − 1 as a parameter.
 fn alpha() -> CurveParameter2 {
     hypercurve::BezierParameterPolynomial::try_new_power_basis(
         [-1, 1, 0, 0, 0, 1].map(Real::from).to_vec(),
@@ -48,7 +53,9 @@ fn alpha() -> CurveParameter2 {
         .clone()
         .into()
 }
+/// Represent the unit-interval path (tˣ, tʸ) in the Bernstein basis of the given degree.
 fn monomials(degree: usize, x: usize, y: usize) -> Curve2 {
+    /// Compute the small binomial coefficients used to elevate a monomial to the fixture degree.
     fn choose(n: usize, k: usize) -> i64 {
         if k > n {
             return 0;
@@ -69,6 +76,7 @@ fn monomials(degree: usize, x: usize, y: usize) -> Curve2 {
     .unwrap()
     .into()
 }
+/// Require isolated visits in strictly increasing parameter order and verify each mapped point.
 fn locations(source: &Curve2, map: &RationalMap2, query: &CurvePoint2) -> Vec<CurveParameter2> {
     let CurvePointLocations2::Locations(found) =
         source.rational_image_point_locations(map, query).unwrap()
@@ -92,6 +100,7 @@ fn locations(source: &Curve2, map: &RationalMap2, query: &CurvePoint2) -> Vec<Cu
     }
     parameters
 }
+/// Check both roots of the square map and the single surviving visit on a nonnegative trim.
 #[test]
 fn folded_selected_branch_reports_every_exact_visit() {
     let source = branch();
@@ -134,6 +143,7 @@ fn folded_selected_branch_reports_every_exact_visit() {
         2
     );
 }
+/// Recover independently selected parameters on a line and a spline with non-unit knot spacing, including a canceled pole.
 #[test]
 fn native_map_queries_keep_independent_fields_knots_and_original_poles() {
     let source = Curve2::from(
@@ -223,6 +233,7 @@ fn native_map_queries_keep_independent_fields_knots_and_original_poles() {
         assert_eq!(t.compare(&expected).unwrap(), Ordering::Equal);
     }
 }
+/// Distinguish opposite square-root branches and the full preimage of a selected constant ordinate.
 #[test]
 fn selected_nonrational_branches_keep_rank_and_constant_images() {
     let curves = branches(
@@ -276,6 +287,7 @@ fn selected_nonrational_branches_keep_rank_and_constant_images() {
         .unwrap();
     assert!(locations(&source, &map, &wrong).is_empty());
 }
+/// Check entire and punctured constant loci and certified finite visits after zero-budget refusal.
 #[test]
 fn constant_and_punctured_images_and_budget_retry_stay_explicit() {
     use hypercurve::{CurveCertainty, PredicatePolicy, WorkBudget, evaluate_with_budget};
@@ -358,6 +370,7 @@ fn constant_and_punctured_images_and_budget_retry_stay_explicit() {
         assert_eq!(found.len(), 1);
     }
 }
+/// Reject the canceled denominator root on a selected parabola and accept a regular algebraic visit.
 #[test]
 fn polynomial_map_queries_keep_removable_poles_on_the_original_branch() {
     let source = branches(
@@ -379,6 +392,7 @@ fn polynomial_map_queries_keep_removable_poles_on_the_original_branch() {
     let pole = source.point_at(&q(1, 2).into()).unwrap();
     assert!(locations(&source, &map, &pole).is_empty());
 }
+/// Require the typed zero-denominator error before declaring a query empty.
 #[test]
 fn zero_map_denominators_are_invalid_even_when_coordinates_have_no_roots() {
     let source = branch();
@@ -391,6 +405,7 @@ fn zero_map_denominators_are_invalid_even_when_coordinates_have_no_roots() {
         })
     ));
 }
+/// Count distinct visits on a major arc after squaring both coordinates, including seam contacts.
 #[test]
 fn native_circular_charts_keep_multiple_visits_and_shared_seams() {
     use hypercurve::CircularArc2;
@@ -428,6 +443,7 @@ fn native_circular_charts_keep_multiple_visits_and_shared_seams() {
         2
     );
 }
+/// Recover both one-sided values at a repeated knot even when their mapped coordinates coincide.
 #[test]
 fn discontinuous_spline_map_contacts_keep_both_source_charts_at_one_knot() {
     let source = Curve2::from(
@@ -482,6 +498,7 @@ fn discontinuous_spline_map_contacts_keep_both_source_charts_at_one_knot() {
     }
 }
 
+/// Recover the closed constant span and the isolated return to the origin on a piecewise linear spline.
 #[test]
 fn mixed_constant_intervals_and_isolated_visits_are_complete() {
     let zero = Curve2::from(
@@ -556,6 +573,7 @@ fn mixed_constant_intervals_and_isolated_visits_are_complete() {
     }
 }
 
+/// Compare the complete ordered interval list, including endpoint values and inclusion on each side.
 fn assert_components(
     result: CurvePointLocations2,
     expected: &[(CurveParameter2, CurveParameter2, [bool; 2])],
@@ -573,12 +591,14 @@ fn assert_components(
         assert_eq!(&part.endpoint_inclusion(), inclusion);
     }
 }
+/// Return the coordinate projections with constant unit denominator.
 fn identity_map() -> RationalMap2 {
     RationalMap2::new(
         [p(vec![vec![], vec![1]]), p(vec![vec![0, 1]])],
         p(vec![vec![1]]),
     )
 }
+/// Construct (2, 3) by mapping a selected algebraic point for comparisons across independent definitions.
 fn selected_constant_query() -> CurvePoint2 {
     monomials(1, 1, 1)
         .point_at(&alpha())
@@ -589,6 +609,7 @@ fn selected_constant_query() -> CurvePoint2 {
         ))
         .unwrap()
 }
+/// Exclude both the rational source pole and the separate map pole from the constant preimage.
 #[test]
 fn original_source_and_map_poles_split_a_constant_locus_without_filling_holes() {
     // X=t, W=2t-1; the source pole is 1/2. D=x-2 has its
@@ -624,6 +645,7 @@ fn original_source_and_map_poles_split_a_constant_locus_without_filling_holes() 
         matches!(line.rational_image_point_locations(&nowhere,&query).unwrap(),CurvePointLocations2::Locations(points) if points.is_empty())
     );
 }
+/// Preserve the excluded root of t⁵ + t − 1 under intersection with a visit and restriction at the root.
 #[test]
 fn algebraic_punctures_keep_selected_endpoints_and_exact_restrictions() {
     let source = Curve2::from(
@@ -667,6 +689,7 @@ fn algebraic_punctures_keep_selected_endpoints_and_exact_restrictions() {
         &[(a, Real::one().into(), [false, true])],
     );
 }
+/// Check which endpoint of a half-open locus survives reversal and exact parameter intersection.
 #[test]
 fn endpoint_exclusions_survive_intersection_and_reversal() {
     let source = Curve2::from(
@@ -720,6 +743,7 @@ fn endpoint_exclusions_survive_intersection_and_reversal() {
         &[(Real::zero().into(), Real::one().into(), [false, true])],
     );
 }
+/// Intersect folded visits by span as well as knot value across a jump discontinuity.
 #[test]
 fn parameter_intersection_distinguishes_discontinuous_source_germs() {
     let source = Curve2::from(
@@ -772,6 +796,7 @@ fn parameter_intersection_distinguishes_discontinuous_source_germs() {
     }
 }
 
+/// Locate explicit and independently selected queries on a constant rational span with an interior pole.
 #[test]
 fn ordinary_constant_source_queries_keep_original_punctures() {
     let source = Curve2::from(
@@ -792,6 +817,13 @@ fn ordinary_constant_source_queries_keep_original_punctures() {
         );
     }
 }
+
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+#[cfg(feature = "svg")]
+#[path = "support/translated_line.rs"]
+mod translated_line;
 
 #[path = "support/implicit_map_components.rs"]
 mod implicit_map_components;

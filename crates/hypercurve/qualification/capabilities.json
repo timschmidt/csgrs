@@ -18474,7 +18474,7 @@
           "assertion": "Replay consumes a component, verifies its exact selected point and finds its retained parameter by a subsequent query/intersection."
         }
       ],
-      "oracle": "Independent source parameter x=3/8, original y^2=x relation and exact interval [1/4,1/2) union (1/2,3/4]; deterministic SVG bytes checked separately after semantic replay."
+      "oracle": "The receiver checks the original equation and guarded identity followed by shear, directed endpoints at 3/4 and 1/4, and X-Y=Y^2=x with Y positive at both ends and x=3/8. It checks both unit lines, recovers [1/4,1/2) union (1/2,3/4], rejects x=1/2 on either component, and verifies deterministic SVG bytes."
     },
     {
       "target": "rational_image_locations",
@@ -18863,7 +18863,7 @@
           "assertion": "The reconstructed generated point satisfies X-Y=1/2 and Y\u00b2=1/2, and another source query returns the original parameter."
         }
       ],
-      "oracle": "Independent defining relations and exact source parameter 1/2 after cold replay; deterministic SVG bytes checked separately."
+      "oracle": "The receiver checks the original reducible equation, shear and directed endpoints at 3/4 and 1/4. At both ends and the isolated visit x=1/2 it requires X-Y=Y^2=x and Y positive. It checks the directed unit line and verifies deterministic SVG bytes separately."
     },
     {
       "target": "svg_decimal_ingress",
