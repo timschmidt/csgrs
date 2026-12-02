@@ -1,12 +1,17 @@
+//! Inherited normalization certainty in region queries, native caches and similarity results.
+
 use hypercurve::{
     Curve2, CurveCertainty, CurvePath2, CurveRegion2, FillRule, Point2, PredicatePolicy,
     QuadraticBezier2, Real, RegionPointLocation,
 };
 
+/// Construct a Cartesian control or query point from exact integers.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(x.into(), y.into())
 }
 
+/// Build a quadratic cap from (0,0) to (2,0) with control (1,h). Prove h > 0
+/// after approximate admission collapses the cap so construction runs without the sign proof.
 fn positive_height_qualified_empty_region() -> (Real, CurveRegion2) {
     let height = (Real::e() + Real::one()).sin()
         - Real::e().sin() * Real::one().cos()
@@ -45,11 +50,26 @@ fn positive_height_qualified_empty_region() -> (Real, CurveRegion2) {
     (height, region)
 }
 
+/// Run a fixture operation with both instrumented work limits at zero and retain its own policy receipt.
+fn without_refinement_or_promotion<T>(
+    policy: PredicatePolicy,
+    query: impl FnOnce() -> T,
+) -> hypercurve::Provisional<T> {
+    let attempt = hypercurve::evaluate_with_budget(policy, hypercurve::WorkBudget::ZERO, query);
+    assert_eq!(
+        (attempt.usage.refinements, attempt.usage.promotions),
+        (0, 0)
+    );
+    attempt.result.unwrap()
+}
+
+/// Require a typed predicate blocker under strict policy and a consumed-approximation receipt with a value under the authorized policy.
 fn check_qualified_region_query<T: std::fmt::Debug>(
     result: hypercurve::Provisional<hypercurve::ExactCurveResult<T>>,
     policy: PredicatePolicy,
 ) -> Option<T> {
     if policy == PredicatePolicy::STRICT {
+        assert_eq!(result.certainty(), CurveCertainty::Certified);
         assert!(
             matches!(result.as_unverified(), Err(hypercurve::ExactCurveError::Blocked(reason)) if reason.reason() == hypercurve::UncertaintyReason::Predicate),
             "strict query lost inherited topology: {:?}",
@@ -67,6 +87,7 @@ fn check_qualified_region_query<T: std::fmt::Debug>(
     }
 }
 
+/// Query the source-interior point (1,h/4) and an exterior point through scalar and batch membership of the retained empty boundary.
 #[test]
 fn qualified_empty_membership_queries_retain_topology_receipts() {
     let (height, region) = positive_height_qualified_empty_region();
@@ -79,17 +100,18 @@ fn qualified_empty_membership_queries_retain_topology_receipts() {
         PredicatePolicy::APPROXIMATE_512,
         PredicatePolicy::STRICT,
     ] {
-        let one = hypercurve::evaluate_under(policy, || region.classify_point(&points[0]));
+        let one = without_refinement_or_promotion(policy, || region.classify_point(&points[0]));
         if let Some(value) = check_qualified_region_query(one, policy) {
             assert_eq!(value, RegionPointLocation::Outside);
         }
-        let batch = hypercurve::evaluate_under(policy, || region.classify_points(&points));
+        let batch = without_refinement_or_promotion(policy, || region.classify_points(&points));
         if let Some(values) = check_qualified_region_query(batch, policy) {
             assert_eq!(values, vec![RegionPointLocation::Outside; 2]);
         }
     }
 }
 
+/// Require both signed and filled zero area of the collapsed carrier to retain the source qualification.
 #[test]
 fn qualified_empty_area_queries_retain_topology_receipts() {
     let (_, region) = positive_height_qualified_empty_region();
@@ -99,8 +121,8 @@ fn qualified_empty_area_queries_retain_topology_receipts() {
         PredicatePolicy::STRICT,
     ] {
         for result in [
-            hypercurve::evaluate_under(policy, || region.signed_area()),
-            hypercurve::evaluate_under(policy, || region.filled_area()),
+            without_refinement_or_promotion(policy, || region.signed_area()),
+            without_refinement_or_promotion(policy, || region.filled_area()),
         ] {
             if let Some(area) = check_qualified_region_query(result, policy) {
                 assert_eq!(area, Some(Real::zero()));
@@ -109,6 +131,7 @@ fn qualified_empty_area_queries_retain_topology_receipts() {
     }
 }
 
+/// Read roles, material/hole counts and profiles across strict, approximate and renewed strict requests.
 #[test]
 fn qualified_empty_role_queries_retain_topology_receipts() {
     let (_, region) = positive_height_qualified_empty_region();
@@ -118,13 +141,15 @@ fn qualified_empty_role_queries_retain_topology_receipts() {
         PredicatePolicy::STRICT,
     ] {
         for result in [
-            hypercurve::evaluate_under(policy, || region.loop_roles().map(|roles| roles.len())),
-            hypercurve::evaluate_under(policy, || {
+            without_refinement_or_promotion(policy, || {
+                region.loop_roles().map(|roles| roles.len())
+            }),
+            without_refinement_or_promotion(policy, || {
                 region
                     .loop_role_counts()
                     .map(|(material, holes)| material + holes)
             }),
-            hypercurve::evaluate_under(policy, || {
+            without_refinement_or_promotion(policy, || {
                 region.boundary_profiles().map(|profiles| profiles.len())
             }),
         ] {
@@ -135,6 +160,7 @@ fn qualified_empty_role_queries_retain_topology_receipts() {
     }
 }
 
+/// Warm the empty native contour view under authorized approximation and require strict readback to block again.
 #[test]
 fn qualified_empty_native_view_retain_topology_receipts() {
     let (_, region) = positive_height_qualified_empty_region();
@@ -143,7 +169,7 @@ fn qualified_empty_native_view_retain_topology_receipts() {
         PredicatePolicy::APPROXIMATE_512,
         PredicatePolicy::STRICT,
     ] {
-        let result = hypercurve::evaluate_under(policy, || {
+        let result = without_refinement_or_promotion(policy, || {
             region
                 .native_contours_fast_path()
                 .map(|view| view.map(|view| view.is_empty()))
@@ -154,6 +180,7 @@ fn qualified_empty_native_view_retain_topology_receipts() {
     }
 }
 
+/// Require inherited certainty even when the component list is empty.
 #[test]
 fn qualified_empty_material_components_retain_topology_receipts() {
     let (_, region) = positive_height_qualified_empty_region();
@@ -162,13 +189,14 @@ fn qualified_empty_material_components_retain_topology_receipts() {
         PredicatePolicy::APPROXIMATE_512,
         PredicatePolicy::STRICT,
     ] {
-        let result = hypercurve::evaluate_under(policy, || region.material_components());
+        let result = without_refinement_or_promotion(policy, || region.material_components());
         if let Some(components) = check_qualified_region_query(result, policy) {
             assert!(components.is_empty());
         }
     }
 }
 
+/// Read the empty side list and contour counts without certifying the collapsed source.
 #[test]
 fn qualified_empty_side_and_fact_queries_retain_topology_receipts() {
     let (_, region) = positive_height_qualified_empty_region();
@@ -177,17 +205,23 @@ fn qualified_empty_side_and_fact_queries_retain_topology_receipts() {
         PredicatePolicy::APPROXIMATE_512,
         PredicatePolicy::STRICT,
     ] {
-        let side = hypercurve::evaluate_under(policy, || {
+        let side = without_refinement_or_promotion(policy, || {
             region.filled_side_is_left().map(|sides| sides.len())
         });
         if let Some(count) = check_qualified_region_query(side, policy) {
             assert_eq!(count, 0);
         }
-        let facts = hypercurve::evaluate_under(policy, || region.structural_facts());
-        check_qualified_region_query(facts, policy);
+        let facts = without_refinement_or_promotion(policy, || region.structural_facts());
+        if let Some(facts) = check_qualified_region_query(facts, policy) {
+            assert_eq!(
+                (facts.material_contour_count, facts.hole_contour_count),
+                (0, 0)
+            );
+        }
     }
 }
 
+/// Require authorized consumption to return absent bounds while strict requests retain the predicate blocker.
 #[test]
 fn qualified_empty_bounds_keep_topology_receipts() {
     let (_, region) = positive_height_qualified_empty_region();
@@ -196,13 +230,14 @@ fn qualified_empty_bounds_keep_topology_receipts() {
         PredicatePolicy::APPROXIMATE_512,
         PredicatePolicy::STRICT,
     ] {
-        let result = hypercurve::evaluate_under(policy, || region.bounds());
+        let result = without_refinement_or_promotion(policy, || region.bounds());
         if let Some(bounds) = check_qualified_region_query(result, policy) {
             assert_eq!(bounds, None);
         }
     }
 }
 
+/// Translate the collapsed cap by (3,−2) and check strict regularization on the returned empty region.
 #[test]
 fn qualified_empty_similarity_keeps_native_lowering_receipt() {
     let (_, region) = positive_height_qualified_empty_region();
@@ -230,6 +265,7 @@ fn qualified_empty_similarity_keeps_native_lowering_receipt() {
     }
 }
 
+/// Build the disjoint comparison square `[4,6]²` from four directed lines under nonzero fill.
 fn exact_square_region() -> CurveRegion2 {
     let points = [point(4, 4), point(6, 4), point(6, 6), point(4, 6)];
     let boundary = CurvePath2::try_new(
@@ -244,16 +280,26 @@ fn exact_square_region() -> CurveRegion2 {
     CurveRegion2::try_from_boundary_paths(&[boundary], FillRule::NonZero).unwrap()
 }
 
+/// Check the canonical empty set and the square against independent membership, area, topology and translated center membership.
 #[test]
 fn exact_region_queries_remain_certified_across_policy_changes() {
-    for region in [CurveRegion2::default(), exact_square_region()] {
-        let empty = region.is_empty();
+    let square = without_refinement_or_promotion(PredicatePolicy::STRICT, exact_square_region);
+    assert_eq!(square.certainty(), CurveCertainty::Certified);
+    for (region, empty) in [
+        (CurveRegion2::default(), true),
+        (square.into_unverified(), false),
+    ] {
+        assert_eq!(
+            region.is_empty(),
+            empty,
+            "unexpected emptiness for exact control"
+        );
         for policy in [
             PredicatePolicy::STRICT,
             PredicatePolicy::APPROXIMATE_512,
             PredicatePolicy::STRICT,
         ] {
-            let result = hypercurve::evaluate_under(policy, || {
+            let result = without_refinement_or_promotion(policy, || {
                 let count = usize::from(!empty);
                 let area = if empty { Real::zero() } else { Real::from(4) };
                 let inside = if empty {
@@ -317,6 +363,7 @@ fn exact_region_queries_remain_certified_across_policy_changes() {
     }
 }
 
+/// Union the collapsed cap with a disjoint square, then query the retained component and its qualification through repeated policy changes.
 #[test]
 fn qualified_nonempty_queries_and_components_retain_topology_receipts() {
     let (height, collapsed) = positive_height_qualified_empty_region();
@@ -411,5 +458,54 @@ fn qualified_nonempty_queries_and_components_retain_topology_receipts() {
         }
         // Consuming the qualified union does not alter the exact operand.
         assert_eq!(square.filled_area().unwrap(), Some(Real::from(4)));
+    }
+}
+
+/// Translate the qualified nonempty union, drop its source and query the translated square
+/// and missing cap under strict, approximate and renewed strict policies.
+#[test]
+fn qualified_nonempty_similarity_output_retains_source_topology_receipt() {
+    let (height, collapsed) = positive_height_qualified_empty_region();
+    let built = hypercurve::evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        collapsed
+            .boolean_region(&exact_square_region(), hypercurve::BooleanOp::Union)
+            .unwrap()
+    });
+    assert_eq!(built.certainty(), CurveCertainty::Approximate512Consumed);
+    let source = built.into_unverified();
+    drop(collapsed);
+    let translation = hypercurve::Similarity2::try_from_real_affine(
+        1.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+        3.into(),
+        (-2).into(),
+    )
+    .unwrap();
+    let moved = hypercurve::evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        source.transform_similarity(&translation).unwrap()
+    });
+    assert_eq!(moved.certainty(), CurveCertainty::Approximate512Consumed);
+    let moved = moved.into_unverified();
+    drop(source);
+    assert!(
+        matches!(moved.regularized_region(), Err(hypercurve::ExactCurveError::Blocked(reason))
+        if reason.reason() == hypercurve::UncertaintyReason::Predicate)
+    );
+    let cap_interior = Point2::new(4.into(), (height / Real::from(4)).unwrap() - Real::from(2));
+    let points = [point(8, 3).into(), cap_interior.into()];
+    for policy in [
+        PredicatePolicy::STRICT,
+        PredicatePolicy::APPROXIMATE_512,
+        PredicatePolicy::STRICT,
+    ] {
+        let locations = hypercurve::evaluate_under(policy, || moved.classify_points(&points));
+        if let Some(values) = check_qualified_region_query(locations, policy) {
+            assert_eq!(
+                values,
+                [RegionPointLocation::Inside, RegionPointLocation::Outside]
+            );
+        }
     }
 }

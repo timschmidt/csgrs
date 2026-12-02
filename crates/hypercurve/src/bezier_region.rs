@@ -3081,6 +3081,11 @@ impl CurveRegion2 {
         self
     }
 
+    /// Borrows one material-side decision per retained boundary loop, in loop order.
+    /// A true entry places material to the left when following that loop. An exact
+    /// empty region returns an empty slice. The query checks inherited topology
+    /// qualification before reusing cached sides and can return a blocker if
+    /// orientation or nesting cannot be decided under the active policy.
     pub fn filled_side_is_left(&self) -> crate::ExactCurveResult<&[bool]> {
         crate::ExactCurveError::principal_query(
             crate::CurveOperation2::Classification,
@@ -3096,6 +3101,7 @@ impl CurveRegion2 {
         resolve_certified_operation(policy, |attempt| self.filled_side_is_left_raw(attempt))
     }
 
+    /// Start a side query with an operation-local cache for rational quadratic area integrals.
     pub(crate) fn filled_side_is_left_raw(
         &self,
         policy: &CurveContext,
@@ -3104,6 +3110,8 @@ impl CurveRegion2 {
         self.filled_side_is_left_with_area_cache(policy, &mut rational_quadratic_cache)
     }
 
+    /// Validate the retained normalization policy before looking up the side
+    /// slice. On a miss, reuse the caller's area integrals while deciding sides.
     pub(crate) fn filled_side_is_left_with_area_cache(
         &self,
         policy: &CurveContext,
@@ -3116,6 +3124,8 @@ impl CurveRegion2 {
         .map(|classification| classification.map(AsRef::as_ref))
     }
 
+    /// Use known roles and signed areas where available, then the single-loop
+    /// area sign, native nesting or certified line-image contours.
     fn compute_filled_side_is_left_with_area_cache(
         &self,
         policy: &CurveContext,
@@ -5868,8 +5878,10 @@ impl CurveRegion2 {
             .any(CurveRegionBoundaryLoop2::has_algebraic_fragments)
     }
 
-    /// Returns exact signed area only when all retained loops have implemented
-    /// Green integrals or a policy-certified line image.
+    /// Sums the oriented loop areas when their Green integrals or line images
+    /// are available. An exact empty region returns `Ok(Some(0))`. An
+    /// unavailable integral can yield `Ok(None)`. An unresolved predicate can
+    /// block the query. Cached areas retain the boundary's normalization qualification.
     pub fn signed_area(&self) -> crate::ExactCurveResult<Option<Real>> {
         crate::ExactCurveError::principal_query(
             crate::CurveOperation2::Classification,
@@ -5909,7 +5921,8 @@ impl CurveRegion2 {
     /// area while owned holes subtract it.
     /// Per-loop fill rules are applied to repeated windings before role
     /// accumulation. A retained algebraic or otherwise unsupported integral
-    /// returns `Decided(None)` rather than approximating the boundary. If exact
+    /// returns `Ok(None)`. An exact empty region returns `Ok(Some(0))`.
+    /// The active policy must admit the retained normalization evidence. If exact
     /// self-contact analysis cannot certify a non-repeated loop as simple, the
     /// query remains explicitly uncertain instead of treating traversal
     /// multiplicity as filled-set area.
@@ -5985,6 +5998,8 @@ impl CurveRegion2 {
         Ok(Classification::Decided(Some(total)))
     }
 
+    /// Accumulate signed areas in traversal order, starting at zero. Propagate
+    /// the first unavailable integral, uncertain classification or domain error.
     fn compute_signed_area(
         &self,
         policy: &CurveContext,

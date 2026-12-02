@@ -137,8 +137,10 @@ fn csgrs_empty_bounds_preserve_inherited_topology_receipt() {
 /// strict queries remain undecided while the independent original square stays queryable.
 fn csgrs_region_query_controls_preserve_exact_and_inherited_certainty() {
     let square = exact_square_region();
-    for region in [CurveRegion2::empty(), square.clone()] {
-        let expected = Some(!region.is_empty());
+    for (region, expected, expected_bounds) in [
+        (CurveRegion2::empty(), Some(false), None),
+        (square.clone(), Some(true), Some([4, 4, 0, 6, 6, 0])),
+    ] {
         for context in [
             csgrs::GeometryContext::STRICT,
             csgrs::GeometryContext::APPROXIMATE_512,
@@ -151,7 +153,12 @@ fn csgrs_region_query_controls_preserve_exact_and_inherited_certainty() {
             assert_eq!(query.certainty, csgrs::GeometryCertainty::Certified);
             assert_eq!(csgrs::curve::contains_xy(&region, 5, 5).unwrap(), expected);
             let bounds = csgrs::curve::bounding_box_with_context(&region, context).unwrap();
-            assert_eq!(bounds.value.is_none(), region.is_empty());
+            assert_eq!(
+                bounds
+                    .value
+                    .map(|b| [b.mins.x, b.mins.y, b.mins.z, b.maxs.x, b.maxs.y, b.maxs.z]),
+                expected_bounds.map(|coordinates| coordinates.map(Real::from)),
+            );
             assert_eq!(bounds.certainty, csgrs::GeometryCertainty::Certified);
         }
     }
@@ -197,8 +204,15 @@ fn csgrs_region_query_controls_preserve_exact_and_inherited_certainty() {
             );
             let bounds = bounds.value.unwrap();
             assert_eq!(
-                [bounds.mins.x, bounds.mins.y, bounds.maxs.x, bounds.maxs.y],
-                [Real::from(4), Real::from(4), Real::from(6), Real::from(6)]
+                [
+                    bounds.mins.x,
+                    bounds.mins.y,
+                    bounds.mins.z,
+                    bounds.maxs.x,
+                    bounds.maxs.y,
+                    bounds.maxs.z
+                ],
+                [4, 4, 0, 6, 6, 0].map(Real::from)
             );
         }
         assert_eq!(csgrs::curve::contains_xy(&square, 5, 5).unwrap(), Some(true));

@@ -439,6 +439,11 @@ impl CurveRegion2 {
     /// Native line/arc regions with no algebraic fragments transform their
     /// contours and re-enter region admission. Other carriers use their
     /// retained affine definitions, preserving selected endpoints and roles.
+    /// If the source boundary depends on approximate normalization, strict
+    /// transformation can return a predicate blocker. An authorized approximate
+    /// transform retains that dependency on the returned region, including when
+    /// its native contours are empty. Later queries observe it after the source
+    /// region has been dropped.
     pub fn transform_similarity(&self, transform: &Similarity2) -> crate::ExactCurveResult<Self> {
         self.transform_similarity_with_policy(transform, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)

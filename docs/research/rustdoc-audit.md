@@ -36333,10 +36333,56 @@ their expanded libtest registrations and doc comments on all 55 authored
 functions. The library's rendered branch page describes the map order and
 the meaning of its stored endpoints.
 
+## Qualified region queries and adapter controls (2 December 2026)
+
+Reviewed all of `crates/hypercurve/tests/qualified_region_queries.rs` and
+rechecked the previously reviewed `tests/qualified_region_queries.rs` against
+the CSGRS membership and bounds adapters. The source cap has control height
+h > 0, area 2h/3 and interior point (1,h/4). Its approximate normalization
+has an empty boundary. Strict queries on that carrier return a typed predicate
+blocker. Authorized queries return the value for the retained boundary and
+record consumption of the earlier approximation. The translated nonempty
+union still carries this dependency after the original region is dropped.
+
+The exact square controls in both packages previously derived their expected
+answers from the tested region's emptiness. Substituting a second empty region
+passed both tests on the parent revision. Both substitutions now fail. The
+kernel test specifies which operand is empty. The adapter independently checks
+membership and all six extrema of the planar box. The empty carrier has absent
+bounds. The square bounds are (4,4,0) and (6,6,0).
+
+Recomputed both archive-index digests from the published query and adapter
+records (900 files, 43,595,026 bytes and 220 files, 17,313,387 bytes
+respectively). Ran the archived zero-budget test and the separate nonempty
+similarity probe against the current implementation. The maintained query
+suite now bounds the measured refinement and promotion counters on the
+canonical inputs and the qualified empty queries. It checks the translated
+cap-interior and square-center witnesses and repeats the strict request after
+an authorized read. The query record's historical CSGRS membership failure
+and passing bounds control precede the fix recorded in the adapter increment.
+
+Partial source review in `crates/hypercurve/src/bezier_region.rs` covered
+policy validation before cache reuse, the material-side query and its local
+integral cache, signed and filled area results, and their consumers.
+Reviewed native similarity lowering and qualification transport in
+`crates/hypercurve/src/transform.rs`. The public area docs distinguish a
+missing integral, zero area and a blocked query. The Rust tests exercise the
+symbolic qualification witness. The existing Node cases for canonical empty
+and square self-difference were inspected as exact controls.
+
+All 11 owning-crate cases passed in all-feature and minimal native release
+builds and on WASI Preview 1. All 11 release capability rows passed within
+their individual limits with stable evidence inputs. The three CSGRS
+query tests and five receipt-composition tests passed with the curve feature.
+Private harness rendering and libtest expansion covered all 16 authored
+functions and 11 registrations in the kernel suite and all six functions
+and three registrations in the adapter suite. Checked the rendered public
+material-side, area and similarity contracts against their implementations.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the qualified region queries increment
+Hypercurve future-work ledger at the retained-field polynomial substitution increment
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Review the PCB consumers of

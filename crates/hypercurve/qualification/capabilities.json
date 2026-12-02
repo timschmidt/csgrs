@@ -12301,15 +12301,55 @@
       "id": "exact_region_queries_remain_certified_across_policy_changes",
       "target": "qualified_region_queries",
       "test": "exact_region_queries_remain_certified_across_policy_changes",
-      "domain": "Exact canonical empty and rational square controls. Canonical empty and rational square queries and similarity remain certified under all three requested policies.",
+      "domain": "Canonical empty and the independently specified square [4,6]² queried under strict, approximate and renewed strict requests with zero refinement and promotion budgets.",
       "claims": [
         {
           "stage": "classification",
           "outcome": "exact_success",
-          "assertion": "Canonical empty and rational square queries and similarity remain certified under all three requested policies."
+          "assertion": "Both controls retain certified membership, area, topology, bounds and translated-center membership with zero instrumented usage."
         }
       ],
-      "oracle": "The source quadratic cap has x=2t, y=2*h*t*(1-t), h=2^-1024 by the sine-addition identity, area 2*h/3>0 and interior point (1,h/4). The independent positive sign is checked after construction. Exact square controls have bounds [4,6]^2 and area4."
+      "oracle": "The empty region has no bounds and zero area. The square has bounds [4,6]², area four, one material component and center (5,5). Translation carries the center to (8,3)."
+    },
+    {
+      "owner": "CurveRegion2 query policy validation and native cache/similarity consumers",
+      "properties": [
+        "P9",
+        "P12",
+        "P14",
+        "P19"
+      ],
+      "origins": [
+        "authored",
+        "generated"
+      ],
+      "families": [
+        "Line",
+        "QuadraticBezier"
+      ],
+      "policies": [
+        "STRICT",
+        "APPROXIMATE_512"
+      ],
+      "semantics": "Strict/approximate/strict policy replay; no geometric approximation is introduced by a query.",
+      "timeout_seconds": 120,
+      "id": "qualified_nonempty_similarity_output_retains_source_topology_receipt",
+      "target": "qualified_region_queries",
+      "test": "qualified_nonempty_similarity_output_retains_source_topology_receipt",
+      "domain": "The union of an approximately collapsed positive-height cap and a disjoint exact square, translated by (3,−2) and consumed after dropping the source.",
+      "claims": [
+        {
+          "stage": "transforms",
+          "outcome": "qualified_approximation",
+          "assertion": "Native lowering retains the source qualification. Authorized readback classifies the translated square center as inside and the original cap interior after translation as outside."
+        },
+        {
+          "stage": "classification",
+          "outcome": "undecided",
+          "assertion": "Strict regularization and membership return typed predicate blockers on the translated result, including membership after cache warming."
+        }
+      ],
+      "oracle": "The source cap interior (1,h/4) maps to (4,h/4−2). The independent square center (5,5) maps to (8,3). Read both points from the returned region."
     },
     {
       "id": "polynomial_query_composition",
