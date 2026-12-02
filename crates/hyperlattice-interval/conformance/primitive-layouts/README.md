@@ -22,6 +22,12 @@ cargo +1.88.0 run --locked --release --bin soa-probe -- 7
 cargo +1.88.0 build --locked --release --manifest-path wasm/Cargo.toml --target wasm32-unknown-unknown
 ```
 
+On WASI Preview 1, the layout tests exercise finite IEEE arithmetic with
+`--features float-enclosure-wasip1`. Without the opt-in they check that
+finite endpoint restoration and the zero-dimensional dot product return
+`UnqualifiedEnvironment`. Both configurations reconstruct the unit vector
+and run the fixed-grid oracle. The repository's WASI driver runs both.
+
 The cost probe emits sizes and alternating samples for operations 0–7:
 round trip/copy, add, subtract, hull, intersection, dot, imported chain, and
 retained chain. Operations 0–6 include SoA ingress; vector outputs also include

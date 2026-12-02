@@ -35745,11 +35745,70 @@ midpoint/radius library modules. Sixteen derived trait members had no separate
 documentation. Native libtest expansion registered 16 documented cases across
 the two scalar and two companion harnesses in the table.
 
+## Unit-bearing measurements and experimental Cartesian layouts (2 December 2026)
+
+Reviewed the measurement and layout sections of `INTERVAL_REFACTOR_PROGRESS.md`
+on base `ce9ee6063`. The regenerated archive digests matched 214 measurement
+files and 79 layout files. The historical adoption timings and footprint figures
+refer to the builds recorded there.
+
+**Measurement construction.** Reviewed the rational constructor in
+`crates/hyperinterval/src/rational.rs`, its Interface caller, and the complete
+standalone measurement client's fixture library, two probe binaries, two
+integration harnesses, Wasm export and Node oracle. The constructor returns
+the exact nonempty closed interval for every nonnegative rational radius.
+The Interface wrapper carries millimetres or seconds as a type parameter.
+The scalar serializer carries the endpoints. The grid test now checks both
+units on all 660 negative-radius inputs as well as all 1,485 valid inputs.
+The Rustdoc example crosses zero using unrelated input denominators.
+
+The five trace-enabled host cases passed on Rust 1.95 with Interface
+`ef5061183` and firmware `2d68e82b7` in a temporary sibling layout. They
+cover fresh-process allocation and dispatch comparisons, exact policy receipts,
+endpoint replay and the nested diagnostic source. The Wasm client checked
+4,369 digest/error results against BigInt expectations in each of two fresh
+instances. The native grid also checks the full endpoint values. The
+release value probe matched independent Python Fraction endpoint text or
+the rejection message for all eight fixtures. Reusing a target directory with
+the layout package initially selected its identically named cost binary.
+The rerun used the measurement artifact identified by Cargo's dependency
+file. All 160 CSV rows matched the expected fixture, sample and call counts. The
+measurement library and probe binaries rendered private HTML. Nightly JSON
+showed attached documentation on all 18 named items across the two binaries.
+The external firmware emitted its existing nightly atomic-method deprecation.
+
+**Layout qualification and allocation scopes.** On unqualified WASI Preview 1,
+`crates/hyperlattice-interval/conformance/primitive-layouts/tests/layouts.rs`
+and `crates/hyperlattice-interval/tests/no_alloc.rs` panicked on finite IEEE
+ingress. The driver now requires the named tests in both configurations. The
+unqualified layout reconstructs the unit vector and reports the scalar failure
+when its dot product requests zero. The allocation sentinel verifies exact
+rejection and empty-vector queries for both widths. The qualified tests retain
+the subnormal, ordering, arithmetic and reconstruction cases.
+
+A caught panic left recording enabled in
+`crates/hyperlattice-interval/conformance/allocations.rs`. The new unwind
+guard stops the counter as the measured scope exits.
+`crates/hyperlattice-interval/tests/allocation_scope.rs` checks the original
+panic payload, the disabled state and one eight-byte request in a fresh scope.
+The shared counter still requires isolated, nonnested measurements and reports
+requested allocation bytes. Both native allocation tests passed on Rust 1.88
+and stable. Nightly expansion registered seven documented test functions across
+these two harnesses and the measurement client's two harnesses.
+
+The Preview 1 driver passed 95 guest tests, including six layout tests in
+each configuration, and checked 612 fixed and 612 floating layout chains.
+The native layout suite passed all six tests on Rust 1.88. Both probe
+executables agreed on all 136 family/dimension/seed outputs. The layout
+cost probe completed 6,912 samples. Nightly private
+JSON documented all named authored layout library items. Its derived
+`Clone::clone` has no separately attached documentation.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the selected chord replay increment
-and the interval progress ledger at unit-bearing measurement construction.
+and the interval progress ledger at independently authored center/radius definitions.
 The remaining
 straight-skeleton implementation review is tracked separately in that
 register.

@@ -8,11 +8,18 @@ publish = false
 
 [workspace]
 
+[features]
+float-enclosure-wasip1 = ["hyperlattice-interval/float-enclosure-wasip1"]
+float-enclosure-aarch64-linux-gnu = ["hyperlattice-interval/float-enclosure-aarch64-linux-gnu"]
+
 [dependencies]
 hyperlattice-interval = { path = "../..", default-features = false, features = ["fixed", "float-enclosure", "serde"] }
 
 [dev-dependencies]
 serde_json = "1.0"
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dev-dependencies]
+target-tuple = "1"
 
 [profile.release]
 overflow-checks = true

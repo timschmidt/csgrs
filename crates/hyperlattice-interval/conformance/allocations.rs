@@ -13,16 +13,31 @@ struct Allocator;
 #[global_allocator]
 /// Allocator installed for each test/probe executable that includes this module.
 static ALLOCATOR: Allocator = Allocator;
-/// Process-global switch; a panicking measured closure leaves it enabled.
+/// Process-global switch enabled for the duration of the measured closure.
 static ENABLED: AtomicBool = AtomicBool::new(false);
 /// Number of alloc/realloc requests since the last reset, wrapping at usize capacity.
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 /// Sum of requested allocation/reallocation sizes, without subtraction on deallocation.
 static BYTES: AtomicUsize = AtomicUsize::new(0);
 
+/// End the recording scope on return or unwind, before unrelated allocations occur.
+struct RecordingScope;
+
+impl Drop for RecordingScope {
+    /// Stop counting requests without allocating or changing either counter.
+    fn drop(&mut self) {
+        ENABLED.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Whether the process-global counter is currently recording allocation requests.
+pub(crate) fn is_recording() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
 /// Record one request when enabled; relaxed atomic additions wrap on overflow.
 fn record(bytes: usize) {
-    if ENABLED.load(Ordering::Relaxed) {
+    if is_recording() {
         COUNT.fetch_add(1, Ordering::Relaxed);
         BYTES.fetch_add(bytes, Ordering::Relaxed);
     }
@@ -61,14 +76,16 @@ unsafe impl GlobalAlloc for Allocator {
 /// Reset counters, enable recording, run the closure once, then disable and read.
 /// Destruction inside the closure occurs during the scope; destruction of the
 /// returned value occurs later and is not measured. Nesting/concurrent calls are
-/// unsupported. There is no unwind guard: panic propagates with recording still
-/// enabled. This is an observation helper, not a memory budget or peak-memory meter.
+/// unsupported. If the closure unwinds, recording stops and the original panic
+/// propagates. A later measurement resets both counters before recording.
 pub fn measure<T>(operation: impl FnOnce() -> T) -> (T, usize, usize) {
     COUNT.store(0, Ordering::Relaxed);
     BYTES.store(0, Ordering::Relaxed);
     ENABLED.store(true, Ordering::Relaxed);
-    let output = operation();
-    ENABLED.store(false, Ordering::Relaxed);
+    let output = {
+        let _scope = RecordingScope;
+        operation()
+    };
     (
         output,
         COUNT.load(Ordering::Relaxed),

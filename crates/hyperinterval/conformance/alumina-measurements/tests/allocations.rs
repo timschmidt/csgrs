@@ -1,3 +1,5 @@
+//! Compare allocation requests from two measurement constructors in fresh processes.
+
 use alumina_interface_core::{BoundaryError, BoundedMeasurement, Millimetres};
 use hyperreal::Rational;
 use interval_measurement_conformance::sample;
@@ -5,9 +7,15 @@ use interval_measurement_conformance::sample;
 mod allocations;
 
 #[test]
+/// Isolate each side, fixture and warmup choice, then require equal request counts,
+/// requested bytes and endpoint/error output. The negative radius must reject with
+/// zero requests. Printing and fixture preparation are outside the measured closure.
 fn cold_and_warm_allocations_match_in_fresh_processes() {
+    /// Child selector for the original formula or the public measurement constructor.
     const SIDE: &str = "MEASUREMENT_ALLOC_SIDE";
+    /// Decimal fixture index supplied to the child.
     const INDEX: &str = "MEASUREMENT_ALLOC_INDEX";
+    /// A value of `true` warms the input once before counting allocations.
     const WARM: &str = "MEASUREMENT_ALLOC_WARM";
     if let Ok(side) = std::env::var(SIDE) {
         let index = std::env::var(INDEX).unwrap().parse::<usize>().unwrap();

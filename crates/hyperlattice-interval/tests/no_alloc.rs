@@ -11,6 +11,10 @@ use hyperlattice_interval::{AffineChain, AffineMap, IntervalMatrix, IntervalVect
 /// Shared process-global counter; this executable runs one isolated measurement.
 mod allocations;
 
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
+
 #[test]
 /// Require zero allocation requests/bytes across fixed Cartesian and retained operations.
 ///
@@ -114,46 +118,54 @@ fn primitive_construction_composition_and_errors_do_not_allocate() {
         std::hint::black_box(form.radius_enclosure(&mut ()).unwrap());
         assert_eq!(form.into_intervals(), m);
         #[cfg(feature = "float-enclosure")]
-        {
-            use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
-            /// Run a small IEEE identity-remainder and norm-margin workload in the measured scope.
-            /// The matching interval family supplies quarter/half endpoints; results are
-            /// consumed by black_box without interpreting them as solver decisions.
-            macro_rules! contraction {
-                ($i:ty) => {{
-                    let m = IntervalMatrix::new([[<$i>::new(-0.25, 0.5).unwrap(); 2]; 2]).unwrap();
-                    let r = m.identity_minus(&mut ()).unwrap();
-                    std::hint::black_box(r.contraction_margin_one(&mut ()).unwrap());
-                    std::hint::black_box(r.contraction_margin_infinity(&mut ()).unwrap());
-                }};
-            }
-            contraction!(F32Enclosure);
-            contraction!(F64Enclosure);
-            let f = IntervalVector::new([
-                F64Enclosure::new(f64::from_bits(2), 1.).unwrap(),
-                F64Enclosure::new(f64::from_bits(1), 1.).unwrap(),
-            ])
-            .unwrap();
-            assert_eq!(f.widest_axis(&mut ()).unwrap(), Some(1));
-            std::hint::black_box(f.widths(&mut ()).unwrap());
-            let form = f.midpoint_radius();
-            std::hint::black_box(form.midpoint_enclosure(&mut ()).unwrap());
-            std::hint::black_box(form.radius_enclosure(&mut ()).unwrap());
-            assert_eq!(form.into_intervals(), f);
-            let f = IntervalVector::new([
-                F32Enclosure::new(f32::from_bits(2), 1.).unwrap(),
-                F32Enclosure::new(f32::from_bits(1), 1.).unwrap(),
-            ])
-            .unwrap();
-            assert_eq!(f.widest_axis(&mut ()).unwrap(), Some(1));
-            std::hint::black_box(f.widths(&mut ()).unwrap());
-            let form = f.midpoint_radius();
-            std::hint::black_box(form.midpoint_enclosure(&mut ()).unwrap());
-            std::hint::black_box(form.radius_enclosure(&mut ()).unwrap());
-            assert_eq!(form.into_intervals(), f);
-        }
+        ieee_allocations();
         (subset, interior)
     });
     assert!(subset && !interior);
     assert_eq!((count, bytes), (0, 0));
+}
+
+/// Exercise both IEEE widths within the caller's allocation scope. Qualified
+/// families compute contraction margins, order exact widths and project retained
+/// halves. Unqualified families reject finite ingress and preserve empty products.
+#[cfg(feature = "float-enclosure")]
+fn ieee_allocations() {
+    use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
+    let qualified = ieee::qualified();
+    /// Run the same arithmetic or rejection checks for one scalar width.
+    macro_rules! check {
+        ($interval:ty, $float:ty) => {{
+            if qualified {
+                let matrix =
+                    IntervalMatrix::new([[<$interval>::new(-0.25, 0.5).unwrap(); 2]; 2]).unwrap();
+                let remainder = matrix.identity_minus(&mut ()).unwrap();
+                std::hint::black_box(remainder.contraction_margin_one(&mut ()).unwrap());
+                std::hint::black_box(remainder.contraction_margin_infinity(&mut ()).unwrap());
+                let vector = IntervalVector::new([
+                    <$interval>::new(<$float>::from_bits(2), 1.).unwrap(),
+                    <$interval>::new(<$float>::from_bits(1), 1.).unwrap(),
+                ])
+                .unwrap();
+                assert_eq!(vector.widest_axis(&mut ()).unwrap(), Some(1));
+                std::hint::black_box(vector.widths(&mut ()).unwrap());
+                let form = vector.midpoint_radius();
+                std::hint::black_box(form.midpoint_enclosure(&mut ()).unwrap());
+                std::hint::black_box(form.radius_enclosure(&mut ()).unwrap());
+                assert_eq!(form.into_intervals(), vector);
+            } else {
+                assert_eq!(
+                    <$interval>::point(<$float>::from_bits(1)),
+                    Err(IntervalError::UnqualifiedEnvironment)
+                );
+                let empty = IntervalVector::<$interval, 2>::empty().unwrap();
+                assert_eq!(empty.widest_axis(&mut ()).unwrap(), None);
+                assert_eq!(
+                    empty.midpoint_radius().radius_enclosure(&mut ()).unwrap(),
+                    empty
+                );
+            }
+        }};
+    }
+    check!(F32Enclosure, f32);
+    check!(F64Enclosure, f64);
 }

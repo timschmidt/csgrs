@@ -1,3 +1,5 @@
+//! Exact bounds, unit tags, error chains and isolated predicate traces for measured rational input.
+
 use alumina_interface_core::{BoundaryError, BoundedMeasurement, Millimetres, Seconds};
 use hyperinterval::{IntervalError, RationalInterval};
 use hyperlimit::{PredicatePolicy, compare_reals};
@@ -5,6 +7,9 @@ use hyperreal::{Rational, Real};
 use interval_measurement_conformance::sample;
 
 #[test]
+/// Check all 2,145 triples by adding and subtracting the integer numerators first.
+/// Check both unit wrappers on acceptance and rejection. Replay the scalar endpoints
+/// through JSON and add exact one to the reconstructed interval.
 fn independent_fraction_grid_preserves_units_bounds_and_replay() {
     for nominal in -16_i64..=16 {
         for uncertainty in -4_i64..=8 {
@@ -16,7 +21,9 @@ fn independent_fraction_grid_preserves_units_bounds_and_replay() {
                     u.clone(),
                 );
                 let shared = RationalInterval::from_nominal_uncertainty(&n, &u);
+                let seconds = BoundedMeasurement::<Seconds>::from_nominal_uncertainty(n, u);
                 if uncertainty < 0 {
+                    assert_eq!(seconds, Err(BoundaryError::NegativeUncertainty));
                     assert_eq!(actual, Err(BoundaryError::NegativeUncertainty));
                     assert_eq!(shared, Err(IntervalError::NegativeRadius));
                     continue;
@@ -39,8 +46,7 @@ fn independent_fraction_grid_preserves_units_bounds_and_replay() {
                     Some((&(&lo + Rational::from(1)), &(&hi + Rational::from(1))))
                 );
                 assert_eq!(BoundedMeasurement::<Millimetres>::unit_symbol(), "mm");
-                let seconds =
-                    BoundedMeasurement::<Seconds>::from_nominal_uncertainty(n, u).unwrap();
+                let seconds = seconds.unwrap();
                 assert_eq!((seconds.lower(), seconds.upper()), (&lo, &hi));
                 assert_eq!(BoundedMeasurement::<Seconds>::unit_symbol(), "s");
             }
@@ -49,6 +55,8 @@ fn independent_fraction_grid_preserves_units_bounds_and_replay() {
 }
 
 #[test]
+/// Consume the seven valid fixtures under both policies and require exact order
+/// receipts bracketing the original nominal. The eighth fixture must reject its radius.
 fn large_representations_and_policy_consumption_match() {
     for index in 0..8 {
         let (n, u) = sample(index);
@@ -88,6 +96,8 @@ fn large_representations_and_policy_consumption_match() {
 }
 
 #[test]
+/// Check the public negative-radius message and the nested source of an explicitly
+/// constructed kernel exhaustion error.
 fn domain_error_and_kernel_source_remain_distinct() {
     use std::error::Error;
     assert_eq!(
@@ -111,10 +121,16 @@ fn domain_error_and_kernel_source_remain_distinct() {
 
 #[cfg(feature = "trace")]
 #[test]
+/// Compare the original formula with the public constructor on each fixture before
+/// and after one warmup. One child owns each side and cache state. Children print
+/// full bounds or rejection and, on success, both policies' receipts and trace counts.
 fn construction_dispatch_counts_match_the_original_formula() {
     use hyperreal::dispatch_trace::{self, with_recording};
+    /// Child selector for the original formula or the public measurement constructor.
     const SIDE: &str = "MEASUREMENT_TRACE_SIDE";
+    /// Decimal fixture index supplied to the child.
     const INDEX: &str = "MEASUREMENT_TRACE_INDEX";
+    /// A value of `true` requests one construction before resetting the trace.
     const WARM: &str = "MEASUREMENT_TRACE_WARM";
     if let Ok(side) = std::env::var(SIDE) {
         let index = std::env::var(INDEX).unwrap().parse::<usize>().unwrap();

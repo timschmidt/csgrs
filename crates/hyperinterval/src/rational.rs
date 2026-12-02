@@ -55,7 +55,24 @@ impl RationalInterval {
         }
     }
 
-    /// The set `nominal ± uncertainty`; negative uncertainty is invalid.
+    /// Construct the closed rational interval from `nominal - uncertainty` to
+    /// `nominal + uncertainty`. Zero uncertainty gives a singleton. A negative
+    /// uncertainty returns [`IntervalError::NegativeRadius`] before endpoint arithmetic.
+    ///
+    /// Both arguments use the caller's unit. The result stores the two exact
+    /// endpoints. Physical units and measurement provenance belong to the caller.
+    /// This constructor has no work or allocation budget.
+    ///
+    /// ```
+    /// use hyperinterval::{IntervalError, RationalInterval};
+    /// use hyperreal::Rational;
+    ///
+    /// let nominal = Rational::fraction(-1, 3).unwrap();
+    /// let radius = Rational::fraction(1, 2).unwrap();
+    /// let bounds = RationalInterval::from_nominal_uncertainty(&nominal, &radius)?.into_bounds();
+    /// assert_eq!(bounds, Some((Rational::fraction(-5, 6).unwrap(), Rational::fraction(1, 6).unwrap())));
+    /// # Ok::<(), IntervalError>(())
+    /// ```
     pub fn from_nominal_uncertainty(
         nominal: &Rational,
         uncertainty: &Rational,

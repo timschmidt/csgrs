@@ -10,6 +10,9 @@ use hyperlattice_interval::{IntervalLatticeError, IntervalVector};
 use interval_layout_conformance::{Primitive, Soa};
 use std::fmt::Debug;
 
+#[path = "../../../tests/support/ieee.rs"]
+mod ieee;
+
 /// Compare round trips and five operations, then consume intersection/hull in a dot.
 /// Arithmetic Result equality includes scalar errors; composition's set operations
 /// are expected to succeed on the validated fixtures and are unwrapped separately.
@@ -131,6 +134,22 @@ fn all_families_and_dimensions() {
         FixedInterval::<i64, 32>::new(-1 << 28, 2 << 28).unwrap(),
         FixedInterval::new(0, 1 << 28).unwrap(),
     );
+    if !ieee::qualified() {
+        /// Unit reconstruction needs no finite ingress. Its dot product requires zero.
+        fn check_unit<I: Primitive + Debug + PartialEq>() {
+            let unit = IntervalVector::<I, 0>::new([]).unwrap();
+            let separate = Soa::from_vector(&unit);
+            assert_eq!(separate.to_vector().unwrap(), unit);
+            let unavailable = Err(IntervalLatticeError::Scalar(
+                IntervalError::UnqualifiedEnvironment,
+            ));
+            assert_eq!(separate.dot(&separate), unavailable);
+            assert_eq!(unit.dot(&unit, &mut ()), unavailable);
+        }
+        check_unit::<F32Enclosure>();
+        check_unit::<F64Enclosure>();
+        return;
+    }
     dimensions(
         F32Enclosure::new(-0.0625, 0.125).unwrap(),
         F32Enclosure::new(0.0, 0.0625).unwrap(),
@@ -206,7 +225,8 @@ fn full_domain_extremes_and_failure_order() {
 
 #[test]
 /// Check subnormal outward rounding, overflow, signed-zero normalization and invalid ingress.
-/// Each IEEE family also gets 2,000 deterministic finite-bit fixtures, full native
+/// On an unqualified receiver both widths must reject finite endpoint restoration.
+/// Each qualified IEEE family also gets 2,000 deterministic finite-bit fixtures, full native
 /// comparisons and canonical JSON replay. Random filtering has no internal retry
 /// budget; these fixed-seed runs are finite evidence, not exhaustive IEEE coverage.
 fn ieee_bits_subnormals_rounding_and_overflow() {
@@ -263,6 +283,17 @@ fn ieee_bits_subnormals_rounding_and_overflow() {
                 );
             }
         }};
+    }
+    if !ieee::qualified() {
+        assert_eq!(
+            F32Enclosure::restore(0., f32::from_bits(1)),
+            Err(IntervalError::UnqualifiedEnvironment)
+        );
+        assert_eq!(
+            F64Enclosure::restore(0., f64::from_bits(1)),
+            Err(IntervalError::UnqualifiedEnvironment)
+        );
+        return;
     }
     floats!(F32Enclosure, f32, u32);
     floats!(F64Enclosure, f64, u64);

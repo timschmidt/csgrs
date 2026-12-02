@@ -21,7 +21,9 @@ node crates/hyperinterval/conformance/alumina-measurements/wasm/check.mjs
 ```
 
 The tests retain independent common-denominator expectations, both physical unit
-types, negative-radius rejection, exact replay and subsequent arithmetic. Large
+types on acceptance and rejection, scalar endpoint replay and subsequent
+arithmetic. The millimetre and second unit tags belong to the Interface types.
+They are outside the scalar JSON payload. Large
 rational fixtures supplement the small grid. Original-formula and public-wrapper
 trace counts, certainty receipts and allocations are compared in separate fresh
 processes, with cold and explicitly warmed inputs. Recreating an equal small
@@ -34,6 +36,9 @@ whereas the application probes abort. `cost` times
 complete repeated construction and destruction with prepared inputs and reports
 allocation calls/bytes. `probe` prints full exact endpoint text for a runtime
 fixture index. Use matching source and build settings for before/after comparisons.
+When overriding `CARGO_TARGET_DIR`, give this manifest a separate destination
+from the primitive layout experiment. Both publish a native executable named
+`cost` under the profile directory.
 
 The Wasm export hashes complete exact endpoint text. Zero denotes negative
 uncertainty, `u64::MAX` denotes an invalid denominator, and `u64::MAX - 1` denotes

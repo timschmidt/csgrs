@@ -1,7 +1,10 @@
 //! Differential inputs for the unit-bearing measurement arithmetic migration.
 use hyperreal::Rational;
 
-/// Independently reconstructed inputs, including large exact rational data.
+/// Return the exact nominal and radius for fixture `index % 8`. Cases include
+/// zero, fractions on a binary grid, unrelated denominators, signed word limits
+/// and a 1,202-digit numerator. Case seven deliberately has a negative radius.
+/// Construction can allocate. Equal inputs may share interned arithmetic facts.
 pub fn sample(index: usize) -> (Rational, Rational) {
     let ratio = |a, b| Rational::fraction(a, b).unwrap();
     match index % 8 {

@@ -157,7 +157,7 @@ def main():
     if runtime:
         runner = root / "crates/hyperlattice-interval/conformance/run-wasi-test.mjs"
         test_command = ["cargo", f"+{args.toolchain}", "test", "--locked", "--release",
-                        "-p", "hyperlattice-interval", "--no-default-features", "--target", target,
+                        "--no-default-features", "--target", target,
                         "--config", f"target.{target}.runner={json.dumps(['node', str(runner)])}"]
         passed = {}
         affine_cases = {"exhaustive_strict_float_affine_chains", "float_runtime_words",
@@ -166,22 +166,31 @@ def main():
                            "float_widths_and_ties", "float_decomposition_and_reconstruction",
                            "subnormal_tails_and_boundary_margins_are_not_rounded_to_proofs"}
         midpoint_replay = "binary64_replay_checks_the_receiving_environment"
+        lattice_package = ["-p", "hyperlattice-interval"]
+        layout_package = ["--manifest-path", str(root / "crates/hyperlattice-interval/conformance/primitive-layouts/Cargo.toml")]
+        layout_cases = {"all_families_and_dimensions", "ieee_bits_subnormals_rounding_and_overflow"}
+        allocation_case = "primitive_construction_composition_and_errors_do_not_allocate"
         required = {"qualified_midpoint_replay": {midpoint_replay}, "unqualified_midpoint_replay": {midpoint_replay},
-                    "arithmetic": affine_cases | reduction_cases,
+                    "arithmetic": affine_cases | reduction_cases | {allocation_case},
+                    "unqualified_allocation": {allocation_case},
+                    "qualified_layout": layout_cases, "unqualified_layout": layout_cases,
                     "unqualified_affine": affine_cases, "unqualified_reductions": reduction_cases}
-        for name, features, selection in [
-            ("arithmetic", "fixed,dyadic,float-enclosure-wasip1", ["--lib", "--tests"]),
-            ("unqualified_affine", "float-enclosure", ["--test", "affine", "--test", "affine_chain"]),
-            ("unqualified_reductions", "float-enclosure",
+        for name, package, features, selection in [
+            ("arithmetic", lattice_package, "fixed,dyadic,float-enclosure-wasip1", ["--lib", "--tests"]),
+            ("unqualified_allocation", lattice_package, "fixed,float-enclosure", ["--test", "no_alloc"]),
+            ("unqualified_affine", lattice_package, "float-enclosure", ["--test", "affine", "--test", "affine_chain"]),
+            ("unqualified_reductions", lattice_package, "float-enclosure",
              ["--test", "norms", "--test", "widths", "--test", "midpoint_radius", "--test", "contraction"]),
-            ("replay", "fixed,serde", ["--test", "replay"]),
-            ("qualified_midpoint_replay", "fixed,serde,float-enclosure-wasip1", ["--test", "midpoint_radius_replay", midpoint_replay]),
-            ("unqualified_midpoint_replay", "fixed,serde,float-enclosure", ["--test", "midpoint_radius_replay", midpoint_replay]),
-            ("shape_replay", "fixed,serde", ["--test", "shape_replay"]),
+            ("replay", lattice_package, "fixed,serde", ["--test", "replay"]),
+            ("qualified_midpoint_replay", lattice_package, "fixed,serde,float-enclosure-wasip1", ["--test", "midpoint_radius_replay", midpoint_replay]),
+            ("unqualified_midpoint_replay", lattice_package, "fixed,serde,float-enclosure", ["--test", "midpoint_radius_replay", midpoint_replay]),
+            ("shape_replay", lattice_package, "fixed,serde", ["--test", "shape_replay"]),
+            ("qualified_layout", layout_package, "float-enclosure-wasip1", ["--lib", "--test", "layouts"]),
+            ("unqualified_layout", layout_package, "", ["--lib", "--test", "layouts"]),
         ]:
             log = f"wasi-lattice-{name}"
             # A guest panic can trap before libtest flushes its captured diagnostics.
-            run(log, [*test_command, "--features", features, *selection,
+            run(log, [*test_command, *package, "--features", features, *selection,
                       "--", "--test-threads=1", "--nocapture"])
             transcript = (output / f"{log}.log").read_text()
             completed = set(re.findall(r"^test (\S+) \.\.\. ok$", transcript, re.MULTILINE))
