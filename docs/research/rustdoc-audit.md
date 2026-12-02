@@ -35838,6 +35838,42 @@ translated modules. Twenty derived trait members lacked separately attached
 documentation. The five expanded native harnesses registered 22 documented
 cases. These results cover the reviewed configurations.
 
+## Hypercurve future contacts of parallel wavefront carriers (2 December 2026)
+
+On `626dcffcf`, the three-support scheduler returned
+`UncertainWavefrontRelation` at time two for the lines `x = t` and
+`x = 4 - t` with a third line of undecidable coincidence. The first two
+equations have the unique common time two, so their open future intersection
+is already empty. The same inference applies to concentric carriers with
+squared radii `(1 - t)²` and `(3 - t)²`. This check belongs to Hypercurve's
+space-time intersection solver, before finite-edge and branch selection
+(P6, P14 and P19).
+
+The solver now uses a pair that excludes contact at all future times, including
+the pair omitted from the initial elimination when necessary. The regression
+exercises two line triples and one circle triple in all six input orders at
+times zero, two and three. At zero it checks the specific diagnostic for each
+pivot, distinguishing an undecided coincidence from undecided ordering of
+two unique times. At and after two it requires an empty event list.
+
+Reviewed the parent module's contour dispatch, smooth-circle and chord
+termination, mixed-arc scheduler selection, simultaneous-event relocation,
+component completion, finite split/splice/squeeze searches and final support
+filters. The public contour documentation now describes the empty graph and
+the circle's terminal time. The private contact query documents the incident
+branch and the finite-target test its caller still owes.
+
+The default and all-feature native unit runs each passed 70 skeleton tests.
+The expanded all-feature test harness registered all 70 and retained the new
+fixture's explanation. The warning-denied private HTML build rendered the
+public contour and stage contracts and the two private contact queries.
+All 31 all-feature dispatch, native-image, circular-pair and radical
+integration cases passed. Clippy passed for the library and tests with
+warnings denied. Seven benchmark groups completed one smoke iteration each.
+Nightly all-feature library JSON contained 400 documented named items in
+`straight_skeleton.rs` and 13 in `support_events.rs`. The remaining 97 and
+two named items respectively were derived methods without individual prose.
+
 ## Next work
 
 The integration register still has three partial files. Resume the

@@ -1,12 +1,12 @@
 //! Exact straight skeletons for line contours and native shape-preserving
 //! wavefront trajectories for line/circular-arc contours.
 //!
-//! The implementation is a genuine inward wavefront construction. Every
-//! source edge advances along its exact unit inward normal, adjacent moving
-//! support lines define wavefront-vertex trajectories, and exact edge-collapse
-//! times drive topology changes. Simultaneous collapses are handled as one
-//! event. Reflex vertices are scheduled against nonincident moving edges and
-//! split the active wavefront into independently propagating cycles.
+//! A line support advances at unit speed along its inward normal. A circular
+//! support keeps its center and changes its signed radius at unit speed.
+//! Adjacent moving supports trace wavefront vertices until an edge collapses
+//! or a contact changes the active cycle. A split requires a reflex vertex
+//! to hit the interior of a nonincident finite edge. Events at the same time
+//! can occupy different graph nodes.
 //!
 //! The construction follows the wavefront definition introduced by Aichholzer,
 //! Aurenhammer, Alberts, and Gärtner and the edge/split event model documented
@@ -89,9 +89,9 @@ impl CurveFamily2 {
 pub enum StraightSkeletonStage2 {
     /// Source topology and orientation were being checked.
     InputValidation,
-    /// Exact moving support lines and vertex trajectories were being constructed.
+    /// Moving supports, vertex trajectories or their graph incidences were being constructed.
     WavefrontPreparation,
-    /// Exact wavefront collapse events were being scheduled.
+    /// Wavefront event times, contacts or simultaneous transitions were being resolved.
     EventScheduling,
     /// The complete supported straight-skeleton graph was materialized.
     Complete,
@@ -2161,8 +2161,9 @@ impl Contour2 {
     /// when both finite arcs vanish. A semicircular cap can collapse at its
     /// center while the two parallel sides meet along a terminal ridge.
     /// A neck closure that leaves circular components needs a further topology
-    /// transition. Either builder can stop with a topology or predicate blocker inside [`StraightSkeletonResult2`]. Inspect
-    /// [`StraightSkeletonResult2::skeleton`] for the completed graph.
+    /// transition. Inspect [`StraightSkeletonResult2::blocker`] when topology
+    /// or predicate decisions prevent completion. A smooth circle has a
+    /// completed graph with no nodes or arcs and a final time equal to its radius.
     pub fn straight_skeleton(&self) -> crate::ExactCurveResult<StraightSkeletonResult2> {
         self.straight_skeleton_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -6544,8 +6545,10 @@ fn next_shape_preserving_cycle_squeeze_before_or_at(
     Ok(Ok(earliest))
 }
 
-/// Filter future common intersections of an incident pair and a target by circular lifetimes
-/// and the selected moving vertex branch.
+/// Find common carrier intersections strictly after `current_time`. Reject expired
+/// circles, including a zero-radius apex, and keep the incident pair's branch
+/// traced from `start` at `start_time`. The caller tests whether the point lies
+/// inside the finite target edge and within its scheduling window.
 fn tracked_vertex_target_events(
     records: [&ShapePreservingSupportRecord2; 3],
     start: &Point2,

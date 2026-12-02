@@ -3657,6 +3657,72 @@ fn nonisolated_parallel_contacts_expire_at_the_current_wavefront() {
     }
 }
 
+/// The lines x = t and x = 4 - t can meet only at time two, as can concentric
+/// carriers with squared radii (1 - t)² and (3 - t)². An undecidable third
+/// carrier leaves future contact open before two. At or after two every
+/// permutation must exclude a common future event.
+#[test]
+fn an_expired_pair_excludes_uncertain_parallel_triple_contacts() {
+    let line = |nx, constant| ShapePreservingSupport2::Line {
+        normal_x: r(nx),
+        normal_y: r(0),
+        constant,
+    };
+    let hidden = crate::test_support::terminally_unresolved_zero();
+    let pivot = line(1, r(0));
+    let opposite = line(-1, r(-4));
+    let circle = |signed_radius| ShapePreservingSupport2::Circle {
+        center: Point2::new(r(0), r(0)),
+        signed_radius,
+    };
+    // From the indicated carrier both pair equations have unique times.
+    // The other pivots leave one pair's coincidence undecided.
+    for (supports, two_unique_times_from) in [
+        (
+            [pivot.clone(), opposite.clone(), line(1, hidden.clone())],
+            1,
+        ),
+        ([pivot, opposite, line(-1, r(-4) + &hidden)], 0),
+        ([circle(r(1)), circle(r(3)), circle(r(1) + hidden)], 1),
+    ] {
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let triple = order.map(|i| supports[i].clone());
+            for current in [0, 2, 3] {
+                let events = three_support_events(
+                    &triple,
+                    RealSign::Positive,
+                    &r(current),
+                    &CurveContext::STRICT,
+                )
+                .unwrap();
+                if current < 2 {
+                    let expected = if order[0] == two_unique_times_from {
+                        StraightSkeletonBlocker2::UncertainEventOrdering
+                    } else {
+                        StraightSkeletonBlocker2::UncertainWavefrontRelation
+                    };
+                    assert_eq!(events.unwrap_err(), expected, "{triple:?}");
+                } else {
+                    assert!(
+                        events
+                            .unwrap_or_else(|blocker| panic!(
+                                "{triple:?} at {current}: {blocker:?}"
+                            ))
+                            .is_empty()
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// A fixed-time contact with unresolved separation from the current time
 /// cannot be published or certified as a historical event.
 #[test]

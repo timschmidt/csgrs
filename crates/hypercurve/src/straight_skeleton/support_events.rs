@@ -430,34 +430,59 @@ fn parallel_time_constraint(
 }
 
 /// Intersect two constraints on time when every common future time would
-/// carry a whole line or circle. Disjoint or expired constraints have no event.
+/// carry a whole line or circle. Any pair that cannot meet in the open future
+/// excludes a triple event. Form the remaining pair's constraint only if the
+/// first two leave the common time undecided.
 fn nonisolated_future_contacts(
     first: (Real, Real),
     second: (Real, Real),
+    remaining_pair: impl FnOnce() -> (Real, Real),
     current_time: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Result<Vec<(Real, Point2)>, StraightSkeletonBlocker2>> {
     use CollisionCoordinate::*;
     let a = solve_collision_coordinate(&first.0, &first.1, policy)?;
     let b = solve_collision_coordinate(&second.0, &second.1, policy)?;
-    let time = match (a, b) {
+    let common_time = match (&a, &b) {
         (Never, _) | (_, Never) => return Ok(Ok(Vec::new())),
-        (Time(a), Time(b)) => match compare_reals(&a, &b, policy) {
-            Some(Ordering::Equal) => a,
+        (Time(a), Time(b)) => match compare_reals(a, b, policy) {
+            Some(Ordering::Equal) => Ok(a),
             Some(_) => return Ok(Ok(Vec::new())),
-            None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
+            None => Err(StraightSkeletonBlocker2::UncertainEventOrdering),
         },
-        (Time(t), Coincident) | (Coincident, Time(t)) => t,
+        (Time(t), Coincident) | (Coincident, Time(t)) => Ok(t),
         (Coincident, Coincident) => {
             return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
         }
-        _ => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
+        _ => Err(StraightSkeletonBlocker2::UncertainWavefrontRelation),
     };
-    Ok(match compare_reals(&time, current_time, policy) {
-        Some(Ordering::Greater) => Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents),
-        Some(_) => Ok(Vec::new()),
-        None => Err(StraightSkeletonBlocker2::UncertainEventOrdering),
-    })
+    let blocker = match common_time {
+        Ok(time) => match compare_reals(time, current_time, policy) {
+            Some(Ordering::Greater) => {
+                return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
+            }
+            Some(_) => return Ok(Ok(Vec::new())),
+            None => StraightSkeletonBlocker2::UncertainEventOrdering,
+        },
+        Err(blocker) => blocker,
+    };
+    let excludes_future = |constraint: &CollisionCoordinate| match constraint {
+        Time(t) => matches!(
+            compare_reals(t, current_time, policy),
+            Some(Ordering::Less | Ordering::Equal)
+        ),
+        Never => true,
+        Coincident | Uncertain => false,
+    };
+    if excludes_future(&a) || excludes_future(&b) {
+        return Ok(Ok(Vec::new()));
+    }
+    let (origin, velocity) = remaining_pair();
+    let remaining = solve_collision_coordinate(&origin, &velocity, policy)?;
+    if excludes_future(&remaining) {
+        return Ok(Ok(Vec::new()));
+    }
+    Ok(Err(blocker))
 }
 
 /// Resolve a vanishing spatial determinant for three lines, a line with two
@@ -482,6 +507,7 @@ fn parallel_support_events(
                     return nonisolated_future_contacts(
                         constraint,
                         parallel_time_constraint(first, third),
+                        || parallel_time_constraint(second, third),
                         current_time,
                         policy,
                     );
@@ -512,6 +538,12 @@ fn parallel_support_events(
                         return nonisolated_future_contacts(
                             (-&first.constant, first.time.clone()),
                             (-&second.constant, second.time.clone()),
+                            || {
+                                (
+                                    &first.constant - &second.constant,
+                                    &second.time - &first.time,
+                                )
+                            },
                             current_time,
                             policy,
                         );
