@@ -1,10 +1,15 @@
 //! Pair incidence preserves independent polynomial source charts.
+#[cfg(all(feature = "svg", not(target_arch = "wasm32")))]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::{Point2, PolynomialCurveSet2, Real};
 use hypersolve::{
     BivariatePolynomial,
     bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve},
 };
 
+/// Maps row i, column j to the integer coefficient of xⁱyʲ.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -12,6 +17,7 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Decomposes the selected real branches on [−2, 2] × [−2, 4] with default limits.
 fn curves(equation: &BivariatePolynomial) -> PolynomialCurveSet2 {
     PolynomialCurveSet2::from_topology(
         decompose_bivariate_curve(
@@ -27,6 +33,7 @@ fn curves(equation: &BivariatePolynomial) -> PolynomialCurveSet2 {
     )
     .unwrap()
 }
+/// Intersects the selected axes of xy = 0 and reuses the transverse origin contact after splitting.
 #[test]
 fn whole_axes_contact_consumes_the_exchanged_native_chart() {
     let set = curves(&polynomial(&[&[], &[0, 1]]));
@@ -52,10 +59,12 @@ fn whole_axes_contact_consumes_the_exchanged_native_chart() {
     }
 }
 
+/// Uses the four linear coefficients followed by the translation of a fixture similarity.
 fn similarity(values: [i32; 6]) -> hypercurve::Similarity2 {
     let [a, b, c, d, x, y] = values.map(Real::from);
     hypercurve::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap()
 }
+/// Checks the two crossings of exchanged parabolas and the signed tangent order under operand exchange.
 #[test]
 fn exchanged_nonlinear_graphs_keep_both_contact_parameters_and_orientation() {
     use hyperreal::RealSign;
@@ -108,6 +117,7 @@ fn exchanged_nonlinear_graphs_keep_both_contact_parameters_and_orientation() {
         }
     }
 }
+/// Verifies that a horizontal translation shifts only the second source parameter at each crossing.
 #[test]
 fn translated_graphs_use_independent_domains_and_parameters() {
     let parabola = curves(&polynomial(&[&[0, 1], &[], &[-1]]));
@@ -145,6 +155,7 @@ fn translated_graphs_use_independent_domains_and_parameters() {
     assert!(empty.is_complete() && empty.contacts().is_empty() && empty.overlaps().is_empty());
 }
 
+/// Restricts a parabolic overlap in both charts and checks the maximal image interval under reversal.
 #[test]
 fn nonlinear_overlap_retains_bidirectional_parameter_transport() {
     use hypercurve::{CurveOverlapOrientation2, CurveParameterRange2};
@@ -252,6 +263,7 @@ fn nonlinear_overlap_retains_bidirectional_parameter_transport() {
     }
 }
 
+/// Locates the half-parameter point in the exchanged chart at one quarter and splits there.
 #[test]
 fn point_incidence_keeps_the_selected_fiber_affine_abscissa() {
     let source = curves(&polynomial(&[&[0, 1], &[], &[-1]]));
@@ -289,6 +301,7 @@ fn point_incidence_keeps_the_selected_fiber_affine_abscissa() {
     }
 }
 
+/// Decomposes a fixture on its supplied coordinate intervals with an axis-degree limit of sixteen.
 fn curves_in(
     equation: &BivariatePolynomial,
     first: [i32; 2],
@@ -311,6 +324,7 @@ fn curves_in(
     )
     .unwrap()
 }
+/// Checks both polynomial equations, source parameters and transverse signs at the two rotated-parabola crossings.
 #[test]
 fn rotated_nonlinear_charts_select_the_nonrational_contact_and_requery() {
     use hyperreal::RealSign;
@@ -387,6 +401,7 @@ fn rotated_nonlinear_charts_select_the_nonrational_contact_and_requery() {
         assert!(piece.intersect_curve(&b).unwrap().is_complete());
     }
 }
+/// Cuts the column defined by a cubed quintic at y = 1/2 and checks both pieces retain exponent three.
 #[test]
 fn generated_quintic_column_pair_preserves_defining_power_and_selected_contact() {
     use hypersolve::bivariate_arithmetic::bivariate_multiply;
@@ -421,6 +436,7 @@ fn generated_quintic_column_pair_preserves_defining_power_and_selected_contact()
     }
 }
 
+/// Compares each selected pair of linear components to independent line segments in both traversals.
 #[test]
 fn mixed_common_components_keep_other_crossings_and_endpoint_contacts() {
     use hypercurve::{Curve2, LineSeg2};
@@ -505,6 +521,7 @@ fn mixed_common_components_keep_other_crossings_and_endpoint_contacts() {
     }
 }
 
+/// Clips the exchanged graph of y = x¹⁷ at two negative dyadics and queries both cut points.
 #[test]
 fn degree_seventeen_overlap_keeps_nonmaterialized_inverse_cuts() {
     let mut rows = vec![vec![]; 18];
@@ -579,6 +596,7 @@ fn degree_seventeen_overlap_keeps_nonmaterialized_inverse_cuts() {
     }
 }
 
+/// Checks the two independent irreducible equations at their joint contact and reuses the selected cuts.
 #[test]
 fn independent_quintic_and_septic_supports_keep_the_joint_selected_system() {
     let horizontal = curves(&polynomial(&[&[5, 5, 0, 0, 0, 1]]));
@@ -635,6 +653,7 @@ fn independent_quintic_and_septic_supports_keep_the_joint_selected_system() {
     );
 }
 
+/// Checks the rotated semicircle overlap intervals and four Boolean identities for the two disks.
 #[test]
 fn rotated_circle_overlaps_feed_the_same_filled_set_arrangement() {
     use hypercurve::{BooleanOp, CurvePath2, CurveRegion2, FillRule};
@@ -734,6 +753,7 @@ fn rotated_circle_overlaps_feed_the_same_filled_set_arrangement() {
     }
 }
 
+/// Pairs reflected quartic roots in reverse order and checks disjointness after a 2⁻⁸⁰ translation.
 #[test]
 fn opposite_reducible_roots_and_tiny_distinct_translations_stay_separate() {
     use hypercurve::CurveOverlapOrientation2;
@@ -771,6 +791,7 @@ fn opposite_reducible_roots_and_tiny_distinct_translations_stay_separate() {
     }
 }
 
+/// Checks typed budget and cancellation outcomes before retrying the same intersection and switching policies.
 #[test]
 fn separate_chart_resource_denial_cancellation_and_policy_retry() {
     use hypercurve::{PredicatePolicy, evaluate_under};
@@ -838,18 +859,24 @@ fn separate_chart_resource_denial_cancellation_and_policy_retry() {
     }
 }
 
+/// Replays the reversed quintic and forward septic cuts and rechecks their shared endpoint in a fresh process.
 #[cfg(all(feature = "svg", not(target_arch = "wasm32")))]
 #[test]
 fn selected_chart_pair_cuts_replay_cold_and_feed_another_intersection() {
     use hypercurve::{
         CurvePath2, CurveRegion2, SvgGeometry2, export_svg_document, import_svg_document,
     };
+    /// Optional document supplied for direct verification of a saved fixture.
     const INPUT: &str = "HYPERCURVE_PAIR_CHART_REPLAY";
+    /// Checks both defining equations and inverse charts before rebuilding the endpoint-only intersection.
     fn verify(text: &str) {
         let geometry = import_svg_document(text).unwrap();
-        assert_eq!(geometry.paths().len(), 2);
-        let a = &geometry.paths()[0].curves()[0];
-        let b = &geometry.paths()[1].curves()[0];
+        let [first, second] = geometry.paths() else {
+            panic!("expected both chart paths")
+        };
+        let ([a], [b]) = (first.curves(), second.curves()) else {
+            panic!("expected one cut on each support")
+        };
         let result = a.intersect_curve(b).unwrap();
         assert!(result.is_complete() && result.overlaps().is_empty());
         assert_eq!(result.contacts().len(), 1);
@@ -885,45 +912,47 @@ fn selected_chart_pair_cuts_replay_cold_and_feed_another_intersection() {
                     .unwrap()
             );
         }
-        assert!(a.intersection_topology(b).unwrap().result().is_complete());
+        let topology = a.intersection_topology(b).unwrap();
+        assert!(topology.result().is_complete());
+        assert!(topology.result().overlaps().is_empty());
+        let [contact] = topology.result().contacts() else {
+            panic!("one endpoint contact after reconstruction")
+        };
+        assert!(contact.point().coincides_with(point).unwrap());
+        assert!(contact.is_certified_transverse());
+        let ([first], [second]) = (topology.first(), topology.second()) else {
+            panic!("a shared endpoint must leave one piece per input")
+        };
+        for (piece, original) in [(first, a), (second, b)] {
+            assert!(piece.start().coincides_with(&original.start()).unwrap());
+            assert!(piece.end().coincides_with(&original.end()).unwrap());
+        }
         assert_eq!(export_svg_document(&geometry).unwrap(), text);
     }
     if let Some(path) = std::env::var_os(INPUT) {
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    let horizontal = curves(&polynomial(&[&[5, 5, 0, 0, 0, 1]]));
-    let vertical = curves(&polynomial(&[&[7], &[7], &[], &[], &[], &[], &[], &[1]]));
-    let topology = horizontal.curves()[0]
-        .intersection_topology(&vertical.curves()[0])
-        .unwrap();
-    let geometry = SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![
-            CurvePath2::try_new(vec![topology.first()[0].reversed().unwrap()]).unwrap(),
-            CurvePath2::try_new(vec![topology.second()[0].clone()]).unwrap(),
-        ],
-    );
-    let text = export_svg_document(&geometry).unwrap();
-    verify(&text);
-    let path =
-        std::env::temp_dir().join(format!("hypercurve-pair-chart-{}.svg", std::process::id()));
-    std::fs::write(&path, &text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "selected_chart_pair_cuts_replay_cold_and_feed_another_intersection",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "selected_chart_pair_cuts_replay_cold_and_feed_another_intersection",
+        || {
+            let horizontal = curves(&polynomial(&[&[5, 5, 0, 0, 0, 1]]));
+            let vertical = curves(&polynomial(&[&[7], &[7], &[], &[], &[], &[], &[], &[1]]));
+            let topology = horizontal.curves()[0]
+                .intersection_topology(&vertical.curves()[0])
+                .unwrap();
+            let geometry = SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![
+                    CurvePath2::try_new(vec![topology.first()[0].reversed().unwrap()]).unwrap(),
+                    CurvePath2::try_new(vec![topology.second()[0].clone()]).unwrap(),
+                ],
+            );
+            let text = export_svg_document(&geometry).unwrap();
+            verify(&text);
+            text
+        },
+        verify,
     );
 }

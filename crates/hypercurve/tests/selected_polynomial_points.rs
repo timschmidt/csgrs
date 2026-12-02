@@ -1,7 +1,17 @@
+//! Field operations, restrictions and native replay on independently selected polynomial roots.
+
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
+#[path = "support/cube_point.rs"]
+mod cube_point;
+use cube_point::cube_point;
 use hypercurve::*;
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 use std::cmp::Ordering;
 
+/// Converts integer coefficient rows indexed by the ascending powers of x and y.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -9,30 +19,19 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
-fn cube_point(n: i32) -> CurvePoint2 {
-    CurvePointDefinition2::PolynomialFiber {
-        equation: polynomial(&[&[0, 0, 0, 1], &[-1]]),
-        parameter: BezierParameter2::Exact(Real::from(n)).into(),
-        root: IsolatedRootInterval {
-            lower: 1.into(),
-            upper: 2.into(),
-            exact_root: None,
-            distinct_root_count: 1,
-        },
-    }
-    .into_point()
-    .unwrap()
-}
+/// Queries the ordinate in the field carried by the selected point.
 fn y(point: &CurvePoint2) -> CurvePointRationalForm2 {
     point
         .rational_form(polynomial(&[&[0, 1]]), polynomial(&[&[1]]))
         .unwrap()
 }
+/// Embeds an integer as a rational function on the given point source.
 fn constant(point: &CurvePoint2, n: i32) -> CurvePointRationalForm2 {
     point
         .rational_form(polynomial(&[&[n]]), polynomial(&[&[1]]))
         .unwrap()
 }
+/// Substitutes both selected cube roots into their defining equations and checks their positive branch.
 #[test]
 fn independent_polynomial_point_sources_satisfy_original_equations() {
     for n in [2, 3] {
@@ -58,6 +57,7 @@ fn independent_polynomial_point_sources_satisfy_original_equations() {
         );
     }
 }
+/// Checks the degree-nine relation for the cube-root sum and rebuilds the sum from its source definition.
 #[test]
 fn independent_polynomial_point_queries_compose_and_replay() {
     let first = cube_point(2);
@@ -88,6 +88,7 @@ fn independent_polynomial_point_queries_compose_and_replay() {
         .unwrap();
     assert_eq!(sum.compare(&replayed).unwrap(), Ordering::Equal);
 }
+/// Divides across two fields by a denominator that vanishes only after applying the second cubic relation.
 #[test]
 fn independent_polynomial_point_zero_divisor_stays_invalid() {
     let first = cube_point(2);
@@ -104,9 +105,11 @@ fn independent_polynomial_point_zero_divisor_stays_invalid() {
     ));
 }
 
+/// Builds an exact fixture ratio with nonzero denominator.
 fn q(a: i32, b: i32) -> Real {
     (Real::from(a) / Real::from(b)).unwrap()
 }
+/// Retains the two selected cube roots as coordinates of the source of their sum.
 fn joint() -> CurvePoint2 {
     y(&cube_point(2))
         .add(&y(&cube_point(3)))
@@ -114,6 +117,7 @@ fn joint() -> CurvePoint2 {
         .source()
         .clone()
 }
+/// Evaluates a polynomial on the selected coordinates and requires exact equality to zero.
 fn assert_relation(point: &CurvePoint2, relation: BivariatePolynomial) {
     assert_eq!(
         point
@@ -125,6 +129,7 @@ fn assert_relation(point: &CurvePoint2, relation: BivariatePolynomial) {
     );
 }
 
+/// Cancels independent equal root selections and verifies the retained reciprocal guard on the second source.
 #[test]
 fn independent_equal_selections_and_original_denominators_compose() {
     let a = y(&cube_point(2));
@@ -166,6 +171,7 @@ fn independent_equal_selections_and_original_denominators_compose() {
     assert_eq!(denominators[1], polynomial(&[&[-1, 1]]));
 }
 
+/// Uses the scaled cube-root sum as a parameter on a line and parabola and rechecks their equations.
 #[test]
 fn selected_query_parameters_feed_affine_and_rational_evaluation() {
     let point = joint();
@@ -224,6 +230,7 @@ fn selected_query_parameters_feed_affine_and_rational_evaluation() {
     assert!(replay.coincides_with(&evaluated).unwrap());
 }
 
+/// Checks the degree-21 dependency and independent cubic after a joint field operation and definition replay.
 #[test]
 fn mixed_algebraic_base_and_independent_fiber_keep_original_relations() {
     let base = BezierParameter2::Algebraic(
@@ -273,6 +280,7 @@ fn mixed_algebraic_base_and_independent_fiber_keep_original_relations() {
     );
 }
 
+/// Replaces a retained denominator with the source equation and requires typed rejection during replay.
 #[test]
 fn joint_query_replay_rejects_a_zero_original_guard() {
     let point = joint();
@@ -299,6 +307,7 @@ fn joint_query_replay_rejects_a_zero_original_guard() {
     ));
 }
 
+/// Forbids algebraic promotion on the first join and checks a subsequent ordinary join on the same operands.
 #[test]
 fn independent_query_budget_refusal_does_not_poison_retry() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
@@ -323,79 +332,13 @@ fn independent_query_budget_refusal_does_not_poison_retry() {
     );
 }
 
+/// Encodes a line from the joint cube roots to their translate by (1, y_offset).
 #[cfg(feature = "svg")]
-fn fresh_process_replay(text: &str, test: &str, input: &str) {
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-selected-query-{}-{}.svg",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::write(&path, text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--nocapture"])
-        .env(input, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
-}
-
-#[cfg(feature = "svg")]
-#[test]
-fn joint_point_native_replay_in_fresh_process_then_further_queries() {
-    const INPUT: &str = "HYPERCURVE_JOINT_QUERY_REPLAY";
-    fn verify(text: &str) {
-        let replay = import_svg_document(text).unwrap();
-        let line = &replay.paths()[0].curves()[0];
-        let point = line.start();
-        assert_relation(&point, polynomial(&[&[-2], &[], &[], &[1]]));
-        assert_relation(&point, polynomial(&[&[-3, 0, 0, 1]]));
-        let sum = point
-            .rational_form(polynomial(&[&[0, 1], &[1]]), polynomial(&[&[1]]))
-            .unwrap();
-        assert_eq!(sum.compare_to_real(&2.into()).unwrap(), Ordering::Greater);
-        assert_eq!(sum.compare_to_real(&3.into()).unwrap(), Ordering::Less);
-        assert_eq!(
-            sum.add(&y(&cube_point(2)))
-                .unwrap()
-                .subtract(&sum)
-                .unwrap()
-                .compare(&y(&cube_point(2)))
-                .unwrap(),
-            Ordering::Equal
-        );
-        let end = line.end();
-        assert_eq!(
-            end.affine_form(1.into(), 0.into(), (-1).into())
-                .parameter()
-                .unwrap()
-                .compare(
-                    &point
-                        .affine_form(1.into(), 0.into(), 0.into())
-                        .parameter()
-                        .unwrap()
-                )
-                .unwrap(),
-            Ordering::Equal
-        );
-        assert_eq!(export_svg_document(&replay).unwrap(), text);
-    }
-    if let Some(path) = std::env::var_os(INPUT) {
-        verify(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
+fn joint_line_document(y_offset: i32) -> String {
     let point = joint();
     let end = point
         .rational_image(&RationalMap2::new(
-            [polynomial(&[&[1], &[1]]), polynomial(&[&[0, 1]])],
+            [polynomial(&[&[1], &[1]]), polynomial(&[&[y_offset, 1]])],
             polynomial(&[&[1]]),
         ))
         .unwrap();
@@ -405,15 +348,90 @@ fn joint_point_native_replay_in_fresh_process_then_further_queries() {
         vec![],
         vec![CurvePath2::try_new(vec![line]).unwrap()],
     );
-    let text = export_svg_document(&geometry).unwrap();
-    verify(&text);
-    fresh_process_replay(
-        &text,
+    export_svg_document(&geometry).unwrap()
+}
+
+/// Checks the two defining cubics, further field arithmetic and the selected line endpoint.
+#[cfg(feature = "svg")]
+fn verify_joint_line(text: &str) {
+    let replay = import_svg_document(text).unwrap();
+    assert!(replay.region().is_empty() && replay.wires().is_empty());
+    let [path] = replay.paths() else {
+        panic!("expected the joint line path")
+    };
+    let [line] = path.curves() else {
+        panic!("expected exactly one joint line")
+    };
+    assert_eq!(line.family(), CurveFamily2::Line);
+    let point = line.start();
+    assert_relation(&point, polynomial(&[&[-2], &[], &[], &[1]]));
+    assert_relation(&point, polynomial(&[&[-3, 0, 0, 1]]));
+    let sum = point
+        .rational_form(polynomial(&[&[0, 1], &[1]]), polynomial(&[&[1]]))
+        .unwrap();
+    assert_eq!(sum.compare_to_real(&2.into()).unwrap(), Ordering::Greater);
+    assert_eq!(sum.compare_to_real(&3.into()).unwrap(), Ordering::Less);
+    assert_eq!(
+        sum.add(&y(&cube_point(2)))
+            .unwrap()
+            .subtract(&sum)
+            .unwrap()
+            .compare(&y(&cube_point(2)))
+            .unwrap(),
+        Ordering::Equal
+    );
+    let end = line.end();
+    assert_eq!(
+        end.affine_form(1.into(), 0.into(), (-1).into())
+            .parameter()
+            .unwrap()
+            .compare(
+                &point
+                    .affine_form(1.into(), 0.into(), 0.into())
+                    .parameter()
+                    .unwrap()
+            )
+            .unwrap(),
+        Ordering::Equal
+    );
+    assert_eq!(
+        y(&end).compare(&y(&point)).unwrap(),
+        Ordering::Equal,
+        "replayed endpoint y must equal the selected ordinate"
+    );
+    assert_eq!(export_svg_document(&replay).unwrap(), text);
+}
+
+/// A valid document with the same x translation can still represent a different line.
+#[cfg(feature = "svg")]
+#[test]
+#[should_panic(expected = "replayed endpoint y must equal the selected ordinate")]
+fn joint_line_replay_rejects_a_shifted_ordinate() {
+    verify_joint_line(&joint_line_document(1));
+}
+
+/// Validates the line translated by (1, 0) before and after transmission to a fresh receiver.
+#[cfg(feature = "svg")]
+#[test]
+fn joint_point_native_replay_in_fresh_process_then_further_queries() {
+    /// Optional saved fixture for directly exercising the receiver.
+    const INPUT: &str = "HYPERCURVE_JOINT_QUERY_REPLAY";
+    if let Some(path) = std::env::var_os(INPUT) {
+        verify_joint_line(&std::fs::read_to_string(path).unwrap());
+        return;
+    }
+    svg_replay::in_fresh_process(
         "joint_point_native_replay_in_fresh_process_then_further_queries",
-        INPUT,
+        || {
+            let text = joint_line_document(0);
+            verify_joint_line(&text);
+            text
+        },
+        verify_joint_line,
     );
 }
 
+/// Recovers both selected coordinates through an inverse similarity under strict, approximate and strict requests.
 #[test]
 fn joint_queries_keep_certainty_across_policy_transitions_and_transforms() {
     let point = joint();
@@ -474,13 +492,24 @@ fn joint_queries_keep_certainty_across_policy_transitions_and_transforms() {
     }
 }
 
+/// Checks depth exhaustion, then splits and rebuilds a parabola restricted at the selected cube-root sum divided by four.
 #[cfg(feature = "svg")]
 #[test]
 fn selected_query_restriction_reconstruction_and_native_replay() {
+    /// Optional saved fixture for directly exercising the receiver.
     const INPUT: &str = "HYPERCURVE_SELECTED_QUERY_RESTRICTION_REPLAY";
+    /// Checks the selected trim and both halves against independently evaluated source points.
     fn verify(text: &str, source: &Curve2, end: &CurveParameter2) {
         let replay = import_svg_document(text).unwrap();
-        let curve = &replay.paths()[0].curves()[0];
+        assert!(replay.region().is_empty() && replay.wires().is_empty());
+        let [path] = replay.paths() else {
+            panic!("expected one restricted path")
+        };
+        let [curve] = path.curves() else {
+            panic!("expected one restricted parabola")
+        };
+        let start = source.point_at(&Real::zero().into()).unwrap();
+        assert!(curve.start().coincides_with(&start).unwrap());
         assert_eq!(
             curve.parameter_domain().end().compare(end).unwrap(),
             Ordering::Equal
@@ -509,8 +538,22 @@ fn selected_query_restriction_reconstruction_and_native_replay() {
         ))
         .unwrap();
         let replay = import_svg_document(&text).unwrap();
+        let [path] = replay.paths() else {
+            panic!("expected one reconstructed path")
+        };
+        let [first, second] = path.curves() else {
+            panic!("expected both split pieces")
+        };
+        assert!(first.start().coincides_with(&start).unwrap());
         assert!(
-            replay.paths()[0]
+            first
+                .end()
+                .coincides_with(&source.point_at(&halfway).unwrap())
+                .unwrap()
+        );
+        assert!(second.start().coincides_with(&first.end()).unwrap());
+        assert!(
+            second
                 .end()
                 .coincides_with(&source.point_at(end).unwrap())
                 .unwrap()
@@ -536,43 +579,47 @@ fn selected_query_restriction_reconstruction_and_native_replay() {
         verify(&std::fs::read_to_string(path).unwrap(), &source, &end);
         return;
     }
-    let range =
-        CurveParameterRange2::try_new(CurveParameter2::from(Real::zero()), end.clone()).unwrap();
-    let restriction = source.restrict_source(range).unwrap();
-    assert_relation(&restriction.end(), polynomial(&[&[0, -1], &[], &[1]]));
-    assert!(
-        restriction
-            .end()
-            .coincides_with(&source.point_at(&end).unwrap())
-            .unwrap()
-    );
-    let path = CurvePath2::try_new(vec![restriction]).unwrap();
-    let geometry = SvgGeometry2::new(CurveRegion2::empty(), vec![], vec![path]);
-    let small = SvgOptions {
-        max_point_definition_depth: 1,
-        ..SvgOptions::default()
-    };
-    assert!(matches!(
-        export_svg_document_with_options(&geometry, small),
-        Err(SvgError::SizeOverflow {
-            limit: "configured exact point-definition depth"
-        })
-    ));
-    let text = export_svg_document(&geometry).unwrap();
-    assert!(matches!(
-        import_svg_document_with_options(&text, small),
-        Err(SvgError::SizeOverflow {
-            limit: "configured exact point-definition depth"
-        })
-    ));
-    verify(&text, &source, &end);
-    fresh_process_replay(
-        &text,
+    svg_replay::in_fresh_process(
         "selected_query_restriction_reconstruction_and_native_replay",
-        INPUT,
+        || {
+            let range =
+                CurveParameterRange2::try_new(CurveParameter2::from(Real::zero()), end.clone())
+                    .unwrap();
+            let restriction = source.restrict_source(range).unwrap();
+            assert_relation(&restriction.end(), polynomial(&[&[0, -1], &[], &[1]]));
+            assert!(
+                restriction
+                    .end()
+                    .coincides_with(&source.point_at(&end).unwrap())
+                    .unwrap()
+            );
+            let path = CurvePath2::try_new(vec![restriction]).unwrap();
+            let geometry = SvgGeometry2::new(CurveRegion2::empty(), vec![], vec![path]);
+            let small = SvgOptions {
+                max_point_definition_depth: 1,
+                ..SvgOptions::default()
+            };
+            assert!(matches!(
+                export_svg_document_with_options(&geometry, small),
+                Err(SvgError::SizeOverflow {
+                    limit: "configured exact point-definition depth"
+                })
+            ));
+            let text = export_svg_document(&geometry).unwrap();
+            assert!(matches!(
+                import_svg_document_with_options(&text, small),
+                Err(SvgError::SizeOverflow {
+                    limit: "configured exact point-definition depth"
+                })
+            ));
+            verify(&text, &source, &end);
+            text
+        },
+        |text| verify(text, &source, &end),
     );
 }
 
+/// Orders cube roots whose radicands differ by 2⁻¹⁶⁰ and verifies the difference again after source replay.
 #[test]
 fn nearby_polynomial_queries_remain_distinct_after_join_and_replay() {
     let tiny = (0..160).fold(Real::one(), |value, _| (value / Real::from(2)).unwrap());

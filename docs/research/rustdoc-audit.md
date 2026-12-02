@@ -36207,17 +36207,92 @@ The existing ignored case compares the distance to a segment inside a disk
 with intersection of its circular boundary. The historical comparison
 checkout has no recorded revision.
 
+## Cold native replay of selected points, chart cuts, NURBS and emptiness (2 December 2026)
+
+On `49c8889a4`, the polynomial chart, selected point and open-path libtest
+executables each reported success with zero tests for an absent receiver.
+Six native replay cases now send the document on standard input and require
+the named child's completion receipt. Direct verification of a supplied
+fixture and explicit capture of the full NURBS document remain available.
+
+| Whole file reviewed | Geometry and acceptance evidence |
+| --- | --- |
+| `crates/hypercurve/tests/polynomial_pair_charts.rs` | Independent chart equations, signed contacts, partial overlaps and parameter transport, selected coefficients, clipping, budgets and policy transitions. Cold replay reconstructs one transverse endpoint contact and one directed piece per operand. |
+| `crates/hypercurve/tests/selected_polynomial_points.rs` | Cube-root field joins, original denominator guards, the degree-21 fiber, budget retry and native replay. The cold restricted-parabola fixture checks both reimported pieces at the start, split and end. |
+| `crates/hypercurve/tests/support/cube_point.rs` | Shared positive fiber of y³ = x over x = 2 or 3 in the isolator [1, 2]. |
+| `crates/hypercurve/tests/hypercurve_open_path_compositions.rs` | Generated edits and queries, fixed stress cases, cancellation, coefficient limits, fillet contact locations and native interchange. Trim and stroke steps query the current path. The separate boundary-refillet tests use the stroke outline as the next operand. All original hard cases and their ignore status are retained. |
+| `crates/hypercurve/tests/support/svg_replay.rs` | Standard-input transfer, child exit, named receipt and executable identity. Linux launches the running image via procfs. |
+
+The original selected-point receiver accepted a generated line from (a,b)
+to (a+1,b+1) for a fixture requiring (a+1,b), where a³ = 2 and b³ = 3.
+The document passed both the existing field assertions and byte-for-byte
+re-export. The receiver now checks both translated coordinates. The
+open-path translation oracle also checks selected endpoints whose coordinates
+cannot be materialized. Its negative control preserves the translated x and
+supplies the wrong y displacement. A truncated authored NURBS path now
+fails before a pairwise loop can skip the second fillet contact.
+
+The seed integer scales the inner rational weight by one third. The two
+NURBS supports have weights [1, 2, 2, 1]. The two conic supports in the
+stalled bevel stroke have weights [1, 2/3, 1], giving discriminant −5/9.
+A regression checks the stored weights and the conic classifier. The current
+fixture names and capability domains identify the elliptic arcs. Historical
+timing and cancellation observations retain their original workload.
+
+Review of the empty native replay increment in `crates/hypercurve/FUTURE_WORK.md`
+reproduced the archived SHA-256
+`6b577979c9cbf9bbcc76d32a9fccc5622233d308c790a98788c8ef970478c346`
+from 1,175 files (46,419,497 bytes). The original cold receiver imported
+its input and generated a fresh canonical document before checking the
+native bytes. A plain empty SVG passed that check. The receiver now checks
+the transmitted version-five header, both zero counts, unit viewport and
+deterministic bytes, then consumes the imported geometry in all four
+Booleans and an offset. The archived zero-work probe now runs for canonical
+emptiness and square self-difference through signed offsets, shear,
+both finite projections, native replay and further Booleans. It measures
+refinements and promotions. The square self-difference precedes the budget.
+The root adapter additionally exercises strict refusal of qualified empty
+geometry. These checks concern P5, P8, P9, P12, P17–P20 and P26.
+
+A concurrent rebuild unlinked a running test executable. Its next child
+launch failed before reading the geometry. A Linux regression reproduces
+the failure by unlinking a disposable copy before signaling it to start
+its receiver. The copied executable must receive completion from its own
+image. The temporary directory belongs to the outer test.
+
+All 232 active release tests in the 16 replay-helper suites passed. The
+three expensive NURBS receiver cases ran through the capability driver.
+Thirteen existing stress cases remain ignored. All ten selected capability
+rows passed with stable evidence inputs, including the coefficient-growth
+blocker and both complete NURBS fillets under their 900-second timeouts.
+The two polynomial suites passed 23 minimal-feature tests. All eight CSGRS
+SVG adapter tests passed. WASI Preview 1 passed 25 in-process cases across
+four targets. The guest libtest ignored one panic-expecting case and the
+native-only process checks ran on Linux. A mutation restoring the truncating
+zip and skipped selected translation independently failed both new controls.
+
+The denied-warning Clippy and private library Rustdoc checks passed.
+Private HTML for all five test harnesses used the externs from their actual
+Cargo builds after bare Cargo Rustdoc omitted the package's own extern.
+Inspected the rendered seed fields, operation payloads, fiber and receiver
+helpers. Nightly test expansion registered 94 cases and retained documentation
+on all 162 authored function declarations in the five harness sources,
+including nested verifiers. The shared fixture and replay helpers were
+checked separately. The integration register remains at 112 whole files
+out of 115. The workspace lockfile adds one Linux-only test dependency edge
+to the already resolved tempfile 3.27.0.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the empty native replay increment
+Hypercurve future-work ledger at the qualified region queries increment
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Review the PCB consumers of
 `real_sign_with_policy` where a sign is retained without its certainty.
 
 Review remaining fresh-process tests that invoke libtest directly, including
-the polynomial chart, selected polynomial point and open-path composition suites.
+the polynomial multiplicity, vertical-component and selected-coefficient suites.
 Check what the receiver actually verifies and how it reports completion.
 
 Continue with owning-crate implementations and remaining build/support files.

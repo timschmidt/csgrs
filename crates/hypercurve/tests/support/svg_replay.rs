@@ -30,7 +30,12 @@ pub(super) fn in_fresh_process(
 /// can call this for additional documents that each require an independent process.
 pub(super) fn verify_in_child(test: &str, document: &str) {
     let receipt = format!("verified SVG replay {test}");
-    let mut child = Command::new(std::env::current_exe().unwrap())
+    // Procfs names the running image even if a concurrent build replaces its directory entry.
+    #[cfg(target_os = "linux")]
+    let executable = "/proc/self/exe";
+    #[cfg(not(target_os = "linux"))]
+    let executable = std::env::current_exe().unwrap();
+    let mut child = Command::new(executable)
         .args(["--exact", test, "--nocapture"])
         .env(CASE, test)
         .stdin(Stdio::piped())

@@ -2550,6 +2550,7 @@ dependencies = [
  "proptest",
  "svg",
  "svgtypes",
+ "tempfile",
  "toml 0.8.23",
 ]
 

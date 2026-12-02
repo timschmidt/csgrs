@@ -774,3 +774,58 @@ fn unused_child_filter_cannot_pass_a_replay() {
         |_| unreachable!(),
     );
 }
+
+/// A concurrent relink can remove the parent's executable pathname before it starts a receiver.
+#[cfg(target_os = "linux")]
+#[test]
+fn unlinked_test_binary_can_still_launch_its_own_replay_case() {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+
+    /// Selects the unlinked copy and its replay worker inside this three-process fixture.
+    const COPY: &str = "HYPERCURVE_UNLINKED_TEST_COPY";
+    /// Libtest name shared by the launcher, the copied binary and its receiver.
+    const TEST: &str = "unlinked_test_binary_can_still_launch_its_own_replay_case";
+
+    if std::env::var_os(COPY).is_some() {
+        svg_replay::in_fresh_process(
+            TEST,
+            || {
+                let mut signal = [0];
+                std::io::stdin().read_exact(&mut signal).unwrap();
+                assert_eq!(signal, [1]);
+                "<svg/>".to_owned()
+            },
+            |text| {
+                assert_eq!(text, "<svg/>");
+                assert!(import_svg_document(text).unwrap().is_empty());
+            },
+        );
+        println!("\nunlinked replay completed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("replay-test");
+    std::fs::copy("/proc/self/exe", &path).unwrap();
+    let mut child = Command::new(&path)
+        .args(["--exact", TEST, "--nocapture"])
+        .env(COPY, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    child.stdin.take().unwrap().write_all(&[1]).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|line| line == "unlinked replay completed")
+    );
+}

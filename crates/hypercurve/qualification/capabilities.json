@@ -11461,19 +11461,16 @@
         "P29"
       ],
       "origins": [
-        "authored",
-        "generated"
+        "authored"
       ],
       "families": [
-        "Line",
-        "CircularArc",
-        "QuadraticBezier"
+        "Line"
       ],
       "policies": [
         "STRICT",
         "APPROXIMATE_512"
       ],
-      "semantics": "Empty geometry and inherited topology qualification are separate. Canonical exact empty results retain shared storage. Actual terminal consumption is retained before boundary removal, validated before shortcuts and observed during authorized replay. Native empty graphs and a unit display viewport do not add material.",
+      "semantics": "The native graph carries the empty set. The replayed square operand has four authored line edges.",
       "timeout_seconds": 300,
       "id": "canonical_empty_document_replays_before_further_operations",
       "target": "svg_region_replay",
@@ -11486,7 +11483,47 @@
           "assertion": "A unit viewport adds no geometry; exact graph bytes, deterministic replay, Boolean identities and further empty offsets survive a fresh process."
         }
       ],
-      "oracle": "Independent empty-set identities, zero graph cardinalities, fresh-process replay, exact policy receipts and typed Predicate blockers; viewport and serialization equality are checked separately from set semantics."
+      "oracle": "The receiver checks the transmitted graph bytes, both zero counts, the viewport, strict and approximate-requested certainty, deterministic re-export and the four empty-set Boolean identities."
+    },
+    {
+      "id": "empty_native_chain_zero_instrumented_work",
+      "target": "svg_region_replay",
+      "test": "exact_empty_native_chain_with_zero_instrumented_work_budget",
+      "owner": "Hypercurve region normalization, projection and native SVG replay",
+      "properties": [
+        "P5",
+        "P12",
+        "P18",
+        "P19",
+        "P20"
+      ],
+      "domain": "Canonical empty region and self-difference of a rational square constructed before entering the zero-budget scope.",
+      "origins": [
+        "authored",
+        "generated"
+      ],
+      "families": [
+        "Line"
+      ],
+      "policies": [
+        "STRICT",
+        "APPROXIMATE_512"
+      ],
+      "semantics": "Reuse each empty result through zero and signed round offsets, a shear with translation, both finite profile projections, native interchange and all four Boolean operations.",
+      "claims": [
+        {
+          "stage": "exact_replay",
+          "outcome": "successful_empty",
+          "assertion": "The imported graph has no geometry and each subsequent Boolean result is empty. The final native bytes equal the original."
+        },
+        {
+          "stage": "resource_recovery",
+          "outcome": "exact_success",
+          "assertion": "The entire chain completes with certified certainty, zero refinements and zero promotions in each policy scope."
+        }
+      ],
+      "oracle": "Empty-set identities, exact zero usage of the two instrumented units, policy receipt and deterministic native bytes.",
+      "timeout_seconds": 300
     },
     {
       "owner": "CurveRegion2 topology publication and replay; finite projection and native SVG consumers",
@@ -12553,12 +12590,12 @@
         {
           "stage": "exact_replay",
           "outcome": "exact_success",
-          "assertion": "Both defining cubic relations, source guards and subsequent arithmetic survive cold replay."
+          "assertion": "The receiver checks both defining cubics and performs field arithmetic with the replayed source."
         },
         {
           "stage": "restriction_reconstruction",
           "outcome": "exact_success",
-          "assertion": "The line endpoint retains its exact translated relation."
+          "assertion": "The line translates the selected start by exactly (1, 0), with both endpoint components checked."
         }
       ],
       "oracle": "Independent equations x^3=2 and y^3=3, translated endpoint equality, subsequent query cancellation and deterministic re-encoding.",
@@ -16859,13 +16896,13 @@
     {
       "id": "coefficient_limit_stalled_stroke",
       "target": "hypercurve_open_path_compositions",
-      "test": "coefficient_bit_limit_stops_the_stalled_filleted_hyperbola_bevel_stroke",
+      "test": "coefficient_bit_limit_stops_the_stalled_filleted_ellipse_bevel_stroke",
       "owner": "Hypersolve work scopes with Bareiss, pseudo-quotient and dense tensor constructions",
       "properties": [
         "P19",
         "P20"
       ],
-      "domain": "The fillet and bevel stroke of two weight-2/3 hyperbolas that otherwise stalls in dense two-radical signs, under a 1,024-bit coefficient limit.",
+      "domain": "The fillet and bevel stroke of two elliptic arcs with inner weight 2/3 that otherwise stalls in dense two-radical signs, under a 1,024-bit coefficient limit.",
       "origins": [
         "authored",
         "generated"
@@ -17752,7 +17789,7 @@
         {
           "stage": "exact_replay",
           "outcome": "exact_success",
-          "assertion": "Cold replay retains both equations, endpoint identity and source locations, then completes another pair intersection and split. Deterministic bytes checked separately."
+          "assertion": "Cold replay retains both defining equations and one transverse contact. Reconstructing topology at that shared endpoint preserves the traversal endpoints of the single piece on each support."
         }
       ],
       "oracle": "Independent original equations and unique selected-root contact; fresh-process replay.",
@@ -20518,7 +20555,7 @@
         "P20",
         "P27"
       ],
-      "domain": "The weight-six two-span NURBS corner at (-3,4), with the independently selected radius-1/2 trim-only fillet. The archive contains the authored path and its two generated rational trims, including one reversed trim.",
+      "domain": "The two-span NURBS corner with span weights [1, 2, 2, 1] at (-3,4), with the independently selected radius-1/2 trim-only fillet. The archive contains the authored path and its two generated rational trims, including one reversed trim.",
       "origins": [
         "authored",
         "generated"
@@ -20569,7 +20606,7 @@
         "P20",
         "P27"
       ],
-      "domain": "The original weight-six two-span NURBS corner at (-3,4), its unique radius-1/2 trim-only fillet, and the complete authored and generated paths including the retained normal-frame circle.",
+      "domain": "The original two-span NURBS corner with span weights [1, 2, 2, 1] at (-3,4), its unique radius-1/2 trim-only fillet, and the complete authored and generated paths including the retained normal-frame circle.",
       "origins": [
         "authored",
         "generated"
@@ -20625,7 +20662,7 @@
         "P20",
         "P27"
       ],
-      "domain": "The original weight-six two-span NURBS corner at (-3,4), its unique radius-1/2 trim-only fillet, and the complete authored and generated paths including the retained normal-frame circle.",
+      "domain": "The original two-span NURBS corner with span weights [1, 2, 2, 1] at (-3,4), its unique radius-1/2 trim-only fillet, and the complete authored and generated paths including the retained normal-frame circle.",
       "origins": [
         "authored",
         "generated"

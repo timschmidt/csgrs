@@ -508,26 +508,31 @@ fn qualified_empty_region() -> CurveRegion2 {
     qualified.into_unverified()
 }
 
-/// Checks canonical empty bytes, viewBox, idempotent replay and subsequent Boolean and offset results.
-fn verify_empty_geometry(source: &SvgGeometry2) -> String {
-    let text =
-        export_svg_document(source).expect("canonical empty geometry has an exact SVG document");
+/// Checks the transmitted native graph, display viewport, set identities and exact replay.
+fn verify_received_empty_document(text: &str) {
+    assert_eq!(
+        text.matches("data-hypercurve-path=\"5:").count(),
+        1,
+        "expected one native empty graph"
+    );
     let mut expected = b"HCP5".to_vec();
     expected.extend_from_slice(&0_u32.to_be_bytes());
     expected.extend_from_slice(&0_u32.to_be_bytes());
-    assert_eq!(decoded(&text), expected);
+    assert_eq!(decoded(text), expected);
     assert!(text.contains("viewBox=\"0.00000000000000000 0.00000000000000000 1.00000000000000000 1.00000000000000000\""));
-    let restored = import_svg_document(&text).unwrap();
+    let restored = import_svg_document(text).unwrap();
     assert!(restored.is_empty());
     assert_eq!(export_svg_document(&restored).unwrap(), text);
     let square = geometry(&[rectangle(-1, -1, 2, 2)]);
-    assert_same_set(
-        &restored
-            .region()
-            .boolean_region(square.region(), BooleanOp::Union)
-            .unwrap(),
-        square.region(),
-    );
+    for operation in [BooleanOp::Union, BooleanOp::Xor] {
+        assert_same_set(
+            &restored
+                .region()
+                .boolean_region(square.region(), operation)
+                .unwrap(),
+            square.region(),
+        );
+    }
     for operation in [BooleanOp::Intersection, BooleanOp::Difference] {
         assert!(
             restored
@@ -547,7 +552,6 @@ fn verify_empty_geometry(source: &SvgGeometry2) -> String {
     let changed_display = text.replace("d=\"\"", "d=\"M0 0 L4 0 L4 4 Z\"");
     assert_ne!(changed_display, text);
     assert!(import_svg_document(&changed_display).unwrap().is_empty());
-    text
 }
 
 /// Consumes canonical empty native bytes in a fresh process before set and offset operations.
@@ -555,11 +559,106 @@ fn verify_empty_geometry(source: &SvgGeometry2) -> String {
 fn canonical_empty_document_replays_before_further_operations() {
     svg_replay::in_fresh_process(
         "canonical_empty_document_replays_before_further_operations",
-        || verify_empty_geometry(&SvgGeometry2::empty()),
+        || {
+            let text = export_svg_document(&SvgGeometry2::empty()).unwrap();
+            verify_received_empty_document(&text);
+            text
+        },
         |text| {
-            verify_empty_geometry(&import_svg_document(text).unwrap());
+            for policy in [
+                PredicatePolicy::STRICT,
+                PredicatePolicy::APPROXIMATE_512,
+                PredicatePolicy::STRICT,
+            ] {
+                hypercurve::evaluate_under(policy, || verify_received_empty_document(text))
+                    .certified()
+                    .unwrap();
+            }
         },
     );
+}
+
+/// An ordinary empty SVG cannot stand in for the emitted native zero-root graph.
+#[test]
+#[should_panic(expected = "expected one native empty graph")]
+fn cold_empty_replay_requires_the_transmitted_native_graph() {
+    verify_received_empty_document("<svg/>");
+}
+
+/// Reuses the native empty graph through signed offsets, shear, both finite projections and
+/// all four Booleans under a zero refinement and promotion allowance in each policy.
+#[test]
+fn exact_empty_native_chain_with_zero_instrumented_work_budget() {
+    let square = geometry(&[rectangle(0, 0, 2, 2)]);
+    let erased = square
+        .region()
+        .boolean_region(square.region(), BooleanOp::Difference)
+        .unwrap();
+    for empty in [CurveRegion2::empty(), erased] {
+        assert!(empty.is_empty());
+        for policy in [
+            PredicatePolicy::STRICT,
+            PredicatePolicy::APPROXIMATE_512,
+            PredicatePolicy::STRICT,
+        ] {
+            let attempt =
+                hypercurve::evaluate_with_budget(policy, hypercurve::WorkBudget::ZERO, || {
+                    let mut region = empty.clone();
+                    for distance in [0, 1, -1] {
+                        region = region
+                            .offset(Real::from(distance), &OffsetCornerStyle2::Round)
+                            .unwrap();
+                    }
+                    region = region
+                        .transform_affine(
+                            &Real::one(),
+                            &Real::one(),
+                            &Real::zero(),
+                            &Real::one(),
+                            &Real::from(3),
+                            &Real::from(-2),
+                        )
+                        .unwrap();
+                    let options = hypercurve::FiniteProjectionOptions::try_new(0.1).unwrap();
+                    assert!(
+                        region
+                            .project_to_finite_profiles(&options)
+                            .unwrap()
+                            .is_empty()
+                    );
+                    assert!(
+                        region
+                            .project_to_finite_profiles_exact(&options)
+                            .unwrap()
+                            .is_empty()
+                    );
+                    let text =
+                        export_svg_document(&SvgGeometry2::new(region.clone(), vec![], vec![]))
+                            .unwrap();
+                    let restored = import_svg_document(&text).unwrap();
+                    assert!(restored.is_empty());
+                    for operation in [
+                        BooleanOp::Union,
+                        BooleanOp::Intersection,
+                        BooleanOp::Difference,
+                        BooleanOp::Xor,
+                    ] {
+                        region = region.boolean_region(restored.region(), operation).unwrap();
+                        assert!(region.is_empty());
+                    }
+                    assert_eq!(
+                        export_svg_document(&SvgGeometry2::new(region, vec![], vec![])).unwrap(),
+                        text
+                    );
+                });
+            assert_eq!(attempt.usage.refinements, 0);
+            assert_eq!(attempt.usage.promotions, 0);
+            assert_eq!(
+                attempt.result.unwrap().certainty(),
+                CurveCertainty::Certified
+            );
+        }
+    }
 }
 
 /// Checks exact replay of self-difference and validates export options even on the empty result.

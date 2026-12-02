@@ -5,12 +5,18 @@
 //! region trims and strokes. Each result is checked against oracles that do
 //! not trust its construction: preserved path endpoints and connectivity,
 //! exact translation of endpoints, trimmed pieces inside the trimming region,
-//! every path vertex strictly inside its round stroke, and reconstruction of
+//! every path vertex strictly inside its round-capped stroke, and reconstruction of
 //! each stroke from its exported boundary. Required exact operations must
 //! complete; a blocked operation is a failure, while a corner request with no
 //! admissible exact solution is a legitimate outcome.
 
+#[path = "support/cube_point.rs"]
+mod cube_point;
 mod support;
+
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
 use hypercurve::{
     BooleanOp, CircularArc2, Classification, CubicBezier2, Curve2, CurveCornerMode2, CurveFillet2,
     CurvePath2, CurvePoint2, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg2, OffsetCap,
@@ -20,20 +26,25 @@ use hypercurve::{
 use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestCaseError};
 
+/// Requires certified predicates for the stateful modeling and verification steps.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
 
+/// Embeds a signed generator coordinate as an exact scalar.
 fn integer(value: i16) -> Real {
     Real::from(value)
 }
 
+/// Scales a fixture integer by a positive denominator without binary rounding.
 fn fraction(numerator: i16, denominator: i16) -> Real {
     (integer(numerator) / integer(denominator)).expect("generated denominator is positive")
 }
 
+/// Constructs an authored point from signed integer coordinates.
 fn point(x: i16, y: i16) -> Point2 {
     Point2::new(integer(x), integer(y))
 }
 
+/// Places a control at numerator/6 along the chord, then adds a signed vertical bow.
 fn affine_control(start: &Point2, end: &Point2, numerator: i16, outward: i16) -> Point2 {
     let parameter = fraction(numerator, 6);
     Point2::new(
@@ -42,6 +53,7 @@ fn affine_control(start: &Point2, end: &Point2, numerator: i16, outward: i16) ->
     )
 }
 
+/// Returns the two knots of a single cubic span, each repeated four times.
 fn clamped_cubic_knots() -> Vec<Real> {
     [0, 0, 0, 0, 1, 1, 1, 1]
         .into_iter()
@@ -93,26 +105,36 @@ fn family_edge(family: u8, start: Point2, end: Point2, outward: i16, weight: &Re
     }
 }
 
+/// One authored piece specified relative to the preceding vertex.
 #[derive(Clone, Debug)]
 struct Edge {
+    /// Curve constructor index, interpreted modulo eight.
     family: u8,
+    /// Horizontal endpoint displacement.
     dx: i16,
+    /// Vertical endpoint displacement.
     dy: i16,
+    /// Signed vertical control displacement, or four times the circular bulge.
     outward: i16,
 }
 
+/// Starting vertex, directed edges and shared rational weight for one generated path.
 #[derive(Clone, Debug)]
 struct Seed {
+    /// Initial abscissa.
     x: i16,
+    /// Initial ordinate.
     y: i16,
+    /// Path pieces in traversal order.
     edges: Vec<Edge>,
-    weight: i16,
+    /// Three times the inner control weight for rational spans.
+    weight_numerator: i16,
 }
 
-/// A zigzag open path: x strictly increases, so distinct edges cannot
-/// overlap, while every family and bow direction is exercised.
+/// Accumulates displacement from the start vertex. Generated vertices advance
+/// in x and adjacent pieces receive the same authored endpoint.
 fn seed_path(seed: &Seed) -> CurvePath2 {
-    let weight = fraction(seed.weight, 3);
+    let weight = fraction(seed.weight_numerator, 3);
     let (mut x, mut y) = (seed.x, seed.y);
     let curves = seed
         .edges
@@ -152,21 +174,59 @@ fn trim_region(x: i16, y: i16, width: i16, height: i16) -> CurveRegion2 {
     .unwrap()
 }
 
+/// A generated operation on the current open path or a query of its region geometry.
 #[derive(Clone, Debug)]
 enum Step {
-    Fillet(usize, i16),
-    Chamfer(usize, i16),
+    /// Applies the first available trim-only circular fillet.
+    Fillet(
+        /// Interior vertex selector.
+        usize,
+        /// Radius in quarter units.
+        i16,
+    ),
+    /// Applies the first available trim-only chord-setback chamfer.
+    Chamfer(
+        /// Interior vertex selector.
+        usize,
+        /// Setback on each incident edge in quarter units.
+        i16,
+    ),
+    /// Reverses the traversal and checks the original endpoints.
     Reverse,
-    Translate(i16, i16),
-    Trim(i16, i16, i16, i16),
-    Stroke(i16, u8),
+    /// Translates the current path without changing its traversal.
+    Translate(
+        /// Horizontal shift in half units.
+        i16,
+        /// Vertical shift in half units.
+        i16,
+    ),
+    /// Checks endpoints of fragments inside a rectangular region.
+    Trim(
+        /// Left x coordinate.
+        i16,
+        /// Bottom y coordinate.
+        i16,
+        /// Width.
+        i16,
+        /// Height.
+        i16,
+    ),
+    /// Checks a round-capped stroke of the current path.
+    Stroke(
+        /// Half-width in quarter units.
+        i16,
+        /// Join selector modulo three for round, bevel or miter.
+        u8,
+    ),
 }
 
+/// Preserves the operation label and typed error text when an exact fixture operation fails.
 fn required<T>(label: &str, result: hypercurve::ExactCurveResult<T>) -> Result<T, TestCaseError> {
     result
         .map_err(|error| TestCaseError::fail(format!("{label}: required exact operation: {error}")))
 }
 
+/// Requires a decided coincidence under strict predicates, including for points with selected coordinates.
 fn same_point(
     label: &str,
     actual: &CurvePoint2,
@@ -188,6 +248,60 @@ fn same_point(
     Ok(())
 }
 
+/// Checks both translation components, including when a selected endpoint has no scalar coordinates.
+fn check_translation(
+    label: &str,
+    before: &CurvePoint2,
+    after: &CurvePoint2,
+    dx: &Real,
+    dy: &Real,
+) -> Result<(), TestCaseError> {
+    if let Some(point) = before.coordinates() {
+        let expected = Point2::new(point.x() + dx, point.y() + dy);
+        return same_point(label, after, &expected.into());
+    }
+    for (a, b, shift) in [(1, 0, dx), (0, 1, dy)] {
+        let expected = before.affine_form(a.into(), b.into(), shift.clone());
+        let actual = after.affine_form(a.into(), b.into(), Real::zero());
+        let order = required(
+            label,
+            support::under_value(&STRICT, || actual.compare(&expected)),
+        )?;
+        prop_assert_eq!(
+            order,
+            std::cmp::Ordering::Equal,
+            "{}: translated coordinate",
+            label
+        );
+    }
+    Ok(())
+}
+
+/// A selected ordinate must move even when the abscissa was translated correctly.
+#[test]
+fn translation_checks_both_coordinates_of_a_selected_endpoint() {
+    use hypercurve::CurvePointDefinition2;
+    let point = cube_point::cube_point(2);
+    assert!(point.coordinates().is_none());
+    let translated = CurvePointDefinition2::Similarity {
+        source: point.clone(),
+        transform: hypercurve::Similarity2::try_from_real_affine(
+            1.into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            3.into(),
+            (-2).into(),
+        )
+        .unwrap(),
+    }
+    .into_point()
+    .unwrap();
+    check_translation("translated", &point, &translated, &3.into(), &(-2).into()).unwrap();
+    assert!(check_translation("wrong y", &point, &translated, &3.into(), &Real::zero()).is_err());
+}
+
+/// Classifies a selected point in the current region and attaches the step label on failure.
 fn region_location(
     label: &str,
     region: &CurveRegion2,
@@ -199,6 +313,7 @@ fn region_location(
     Ok(location)
 }
 
+/// Rebuilds nonempty regions from oriented boundary paths and checks their XOR with the original is empty.
 fn assert_round_trip(label: &str, region: &CurveRegion2) -> Result<(), TestCaseError> {
     if region.is_empty() {
         return Ok(());
@@ -226,12 +341,14 @@ fn assert_round_trip(label: &str, region: &CurveRegion2) -> Result<(), TestCaseE
     Ok(())
 }
 
+/// Lists the initial endpoint followed by each oriented piece end in traversal order.
 fn path_vertices(path: &CurvePath2) -> Vec<CurvePoint2> {
     let mut vertices = vec![path.start()];
     vertices.extend(path.curves().iter().map(Curve2::end));
     vertices
 }
 
+/// Carries corner edits, reversal and translation forward. Trim and stroke queries check the current path.
 fn run_sequence(seed: &Seed, steps: &[Step]) -> Result<(), TestCaseError> {
     let mut path = seed_path(seed);
     if std::env::var_os("HYPERCURVE_OPEN_PATH_TRACE").is_some() {
@@ -319,11 +436,7 @@ fn run_sequence(seed: &Seed, steps: &[Step]) -> Result<(), TestCaseError> {
                 )?
                 .into_value();
                 for (before, after) in [(&start, translated.start()), (&end, translated.end())] {
-                    let Some(before) = before.coordinates() else {
-                        continue;
-                    };
-                    let expected = Point2::new(before.x() + &dx, before.y() + &dy);
-                    same_point(&label, &after, &expected.into())?;
+                    check_translation(&label, before, &after, &dx, &dy)?;
                 }
                 path = translated;
             }
@@ -385,6 +498,7 @@ fn run_sequence(seed: &Seed, steps: &[Step]) -> Result<(), TestCaseError> {
     Ok(())
 }
 
+/// Generates one of eight curve families with positive horizontal reach and a nonzero bow.
 fn edge() -> impl Strategy<Value = Edge> {
     (0_u8..8, 3_i16..9, -6_i16..=6, -2_i16..=2)
         .prop_filter("an edge bows by a nonzero amount", |(_, _, _, outward)| {
@@ -398,6 +512,7 @@ fn edge() -> impl Strategy<Value = Edge> {
         })
 }
 
+/// Generates two to four edges, an integer start and a shared positive rational weight.
 fn seed() -> impl Strategy<Value = Seed> {
     (
         -8_i16..=8,
@@ -405,14 +520,15 @@ fn seed() -> impl Strategy<Value = Seed> {
         prop::collection::vec(edge(), 2..=4),
         1_i16..=6,
     )
-        .prop_map(|(x, y, edges, weight)| Seed {
+        .prop_map(|(x, y, edges, weight_numerator)| Seed {
             x,
             y,
             edges,
-            weight,
+            weight_numerator,
         })
 }
 
+/// Chooses a corner edit, rigid motion, trim query or stroke query with bounded integer arguments.
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         (0_usize..4, 1_i16..=4).prop_map(|(vertex, radius)| Step::Fillet(vertex, radius)),
@@ -498,7 +614,7 @@ fn refilleting_a_filleted_vertex_completes() {
                 outward: -1,
             },
         ],
-        weight: 1,
+        weight_numerator: 1,
     };
     run_sequence(&seed, &[Step::Fillet(0, 4), Step::Fillet(0, 4)]).unwrap();
 }
@@ -527,7 +643,7 @@ fn stroke_keeps_the_outer_join_at_a_high_curvature_vertex() {
                 outward: -1,
             },
         ],
-        weight: 1,
+        weight_numerator: 1,
     };
     for corner in 0..3 {
         run_sequence(&seed, &[Step::Stroke(2, corner)]).unwrap();
@@ -559,7 +675,7 @@ fn stroke_of_a_fillet_at_its_radius_completes() {
                 outward: -1,
             },
         ],
-        weight: 1,
+        weight_numerator: 1,
     };
     run_sequence(&seed, &[Step::Fillet(0, 1), Step::Stroke(1, 0)]).unwrap();
 }
@@ -601,7 +717,7 @@ fn mixed_family_miter_stroke_round_trips() {
                 outward: 1,
             },
         ],
-        weight: 5,
+        weight_numerator: 5,
     };
     run_sequence(&seed, &[Step::Stroke(2, 2)]).unwrap();
 }
@@ -629,7 +745,7 @@ fn stroke_of_a_generated_fillet_arc_completes() {
                 outward: 1,
             },
         ],
-        weight: 1,
+        weight_numerator: 1,
     };
     run_sequence(&seed, &[Step::Fillet(0, 1), Step::Stroke(1, 0)]).unwrap();
 }
@@ -659,22 +775,14 @@ fn chamfered_line_arc_stroke_round_trips() {
                 outward: -1,
             },
         ],
-        weight: 1,
+        weight_numerator: 1,
     };
     run_sequence(&seed, &[Step::Chamfer(0, 1), Step::Stroke(1, 0)]).unwrap();
 }
 
-/// A bevel stroke of a filleted hyperbola/hyperbola path (two weight-2
-/// rational quadratics). The stroke alone completes in about 24 s. After the
-/// fillet trims both hyperbolas at algebraic tangency parameters, the
-/// stroke's tangent junctions and its join chord/parallel pairs are
-/// certified, but regularizing its bands then isolates a selected
-/// cusp-semicircle/parallel fiber through a local Sturm sequence that did
-/// not finish within fifteen minutes.
-#[test]
-#[ignore = "open: selected cusp-semicircle/parallel fiber isolation is too slow for fillet-trimmed hyperbolas"]
-fn bevel_stroke_of_a_filleted_hyperbola_pair_completes() {
-    let seed = Seed {
+/// The two rational quadratic arcs of the original cancellation and coefficient-growth workload.
+fn filleted_ellipse_seed() -> Seed {
+    Seed {
         x: 3,
         y: 8,
         edges: vec![
@@ -691,8 +799,51 @@ fn bevel_stroke_of_a_filleted_hyperbola_pair_completes() {
                 outward: -2,
             },
         ],
-        weight: 2,
-    };
+        weight_numerator: 2,
+    }
+}
+
+/// Checks the conic discriminant and the control weights of both authored NURBS sources.
+#[test]
+fn hard_corner_seeds_retain_their_authored_weights_and_conic_kind() {
+    use hypercurve::{CurveGeometry2, RationalQuadraticConicKind};
+    let ellipses = seed_path(&filleted_ellipse_seed());
+    assert_eq!(ellipses.curves().len(), 2);
+    for curve in ellipses.curves() {
+        let Some(CurveGeometry2::RationalQuadraticBezier(conic)) = curve.geometry() else {
+            panic!("expected an authored rational quadratic")
+        };
+        let [start, middle, end] = conic.weights();
+        assert_eq!(start, &Real::one());
+        assert_eq!(end, &Real::one());
+        assert_eq!(middle, &fraction(2, 3));
+        assert_eq!(middle * middle - start * end, fraction(-5, 9));
+        assert_eq!(
+            conic.conic_kind().unwrap(),
+            RationalQuadraticConicKind::EllipseLike
+        );
+    }
+    let nurbs = seed_path(&filleted_nurbs_seed());
+    assert_eq!(nurbs.curves().len(), 2);
+    for curve in nurbs.curves() {
+        let Some(CurveGeometry2::Nurbs(spline)) = curve.geometry() else {
+            panic!("expected an authored NURBS")
+        };
+        assert_eq!(spline.weights(), [1, 2, 2, 1].map(Real::from));
+    }
+}
+
+/// A bevel stroke of a filleted pair of elliptic arcs (two weight-2/3
+/// rational quadratics). The stroke alone completes in about 24 s. After the
+/// fillet trims both arcs at algebraic tangency parameters, the
+/// stroke's tangent junctions and its join chord/parallel pairs are
+/// certified, but regularizing its bands then isolates a selected
+/// cusp-semicircle/parallel fiber through a local Sturm sequence that did
+/// not finish within fifteen minutes.
+#[test]
+#[ignore = "open: selected cusp-semicircle/parallel fiber isolation is too slow for fillet-trimmed elliptic arcs"]
+fn bevel_stroke_of_a_filleted_ellipse_pair_completes() {
+    let seed = filleted_ellipse_seed();
     run_sequence(&seed, &[Step::Fillet(2, 2), Step::Stroke(3, 1)]).unwrap();
 }
 
@@ -719,7 +870,7 @@ fn arc_line_round_stroke_round_trips() {
                 outward: 1,
             },
         ],
-        weight: 1,
+        weight_numerator: 1,
     };
     run_sequence(&seed, &[Step::Stroke(1, 0)]).unwrap();
 }
@@ -763,7 +914,7 @@ fn mixed_cubic_arc_miter_stroke_completes() {
                 outward: 1,
             },
         ],
-        weight: 5,
+        weight_numerator: 5,
     };
     run_sequence(&seed, &[Step::Stroke(3, 2)]).unwrap();
 }
@@ -806,12 +957,12 @@ fn chamfered_spline_bevel_stroke_round_trips() {
                 outward: 2,
             },
         ],
-        weight: 2,
+        weight_numerator: 2,
     };
     run_sequence(&seed, &[Step::Chamfer(2, 2), Step::Stroke(2, 1)]).unwrap();
 }
 
-/// A miter stroke of a filleted rational-cubic/arc path (weight 6). The
+/// A miter stroke of a filleted rational-cubic/arc path (inner weight 2). The
 /// offset spans meet the fillet's tangency at a selected-fiber parameter.
 /// Promoting it to a Bezier parameter (endpoint tangents, span fragments,
 /// recursive support lines) forms a high-degree bivariate resultant, and its
@@ -838,7 +989,7 @@ fn miter_stroke_of_a_filleted_heavy_rational_cubic_completes() {
                 outward: 1,
             },
         ],
-        weight: 6,
+        weight_numerator: 6,
     };
     run_sequence(
         &seed,
@@ -847,6 +998,7 @@ fn miter_stroke_of_a_filleted_heavy_rational_cubic_completes() {
     .unwrap();
 }
 
+/// Reuses the four-piece fixture whose selected cubic chamfer vertex must lie inside the bevel stroke.
 fn chamfered_cubic_line_seed() -> Seed {
     Seed {
         x: 0,
@@ -877,7 +1029,7 @@ fn chamfered_cubic_line_seed() -> Seed {
                 outward: 2,
             },
         ],
-        weight: 2,
+        weight_numerator: 2,
     }
 }
 
@@ -931,7 +1083,7 @@ fn chamfered_cubic_line_bevel_stroke_round_trips() {
     .unwrap();
 }
 
-/// A round stroke of a filleted rational-cubic/NURBS/NURBS path (weight 5).
+/// A round stroke of a filleted rational-cubic/NURBS/NURBS path (inner weight 5/3).
 /// The fillet itself takes about five minutes. The stroke's tangent
 /// junctions and join chord/parallel endpoints are certified, but the stroke
 /// then did not finish within twenty-five minutes.
@@ -961,13 +1113,13 @@ fn round_stroke_of_a_filleted_heavy_nurbs_path_completes() {
                 outward: -1,
             },
         ],
-        weight: 5,
+        weight_numerator: 5,
     };
     run_sequence(&seed, &[Step::Fillet(3, 2), Step::Stroke(3, 0)]).unwrap();
 }
 
 /// A bevel stroke of a chamfered quadratic/quadratic/rational-quadratic path
-/// (weight 1, so all low-degree). Rebuilding its exported boundary runs the
+/// (inner weight 1/3). Rebuilding its exported boundary runs the
 /// recursive chord/parallel system, whose local candidates are filtered by
 /// `parameter_is_in_ordered_range`. A candidate equal to a range endpoint
 /// was once compared by refining both recursive projective parameters, and
@@ -1002,7 +1154,7 @@ fn chamfered_quadratic_bevel_stroke_round_trips() {
                 outward: -1,
             },
         ],
-        weight: 1,
+        weight_numerator: 1,
     };
     run_sequence(
         &seed,
@@ -1016,7 +1168,7 @@ fn chamfered_quadratic_bevel_stroke_round_trips() {
     .unwrap();
 }
 
-/// A miter stroke of a chamfered rational-quadratic/NURBS path (weight 4).
+/// A miter stroke of a chamfered rational-quadratic/NURBS path (inner weight 4/3).
 /// Regularizing the stroke's bands pairs a join chord with a parallel; the
 /// recursive chord/parallel kernel projects its selected dense system onto
 /// the last axis through quotient-ring fiber resultants (Bareiss
@@ -1042,13 +1194,13 @@ fn chamfered_rational_nurbs_miter_stroke_completes() {
                 outward: -1,
             },
         ],
-        weight: 4,
+        weight_numerator: 4,
     };
     run_sequence(&seed, &[Step::Chamfer(2, 3), Step::Stroke(2, 2)]).unwrap();
 }
 
 /// A bevel stroke of a trimmed, chamfered arc/cubic/rational-cubic path
-/// (weight 5). A bevel triangle edge overlaps half of a segment band's end
+/// (inner weight 5/3). A bevel triangle edge overlaps half of a segment band's end
 /// cap in reverse; ordering a cap point along that edge must relate two
 /// collinear chords with different monotone parameter axes, which once
 /// misordered the point and left a dangling cap edge. Band regularization
@@ -1080,7 +1232,7 @@ fn trimmed_chamfered_arc_cubic_bevel_stroke_completes() {
                 outward: 1,
             },
         ],
-        weight: 5,
+        weight_numerator: 5,
     };
     run_sequence(
         &seed,
@@ -1093,8 +1245,8 @@ fn trimmed_chamfered_arc_cubic_bevel_stroke_completes() {
     .unwrap();
 }
 
-/// A round stroke, a fillet of the stroked boundary path and a bevel stroke
-/// of a cubic/arc path (weight 5). The second stroke proves analytic
+/// Checks a round stroke, fillets the original path,
+/// then checks a bevel stroke of that fillet. The second stroke proves analytic
 /// parallel points equal through recursive quadratic field signs and
 /// algebraic tensor images; it did not finish within fourteen minutes.
 #[test]
@@ -1117,7 +1269,7 @@ fn stroke_fillet_stroke_of_a_cubic_arc_path_completes() {
                 outward: -1,
             },
         ],
-        weight: 5,
+        weight_numerator: 5,
     };
     run_sequence(
         &seed,
@@ -1126,15 +1278,9 @@ fn stroke_fillet_stroke_of_a_cubic_arc_path_completes() {
     .unwrap();
 }
 
-/// A round stroke of a filleted NURBS/NURBS path (weight 6). Regularizing
-/// the stroke bands isolates the round join's selected-fiber intersections
-/// with the neighbouring parallel; the fillet's tangent junction leaves a
-/// double root that Bernstein subdivision cannot separate, and the local
-/// Sturm fallback did not finish within fourteen minutes.
-#[test]
-#[ignore = "open: tangent-junction double root in selected cusp-semicircle/parallel isolation"]
-fn round_stroke_of_a_filleted_nurbs_pair_completes() {
-    let seed = Seed {
+/// Authored clamped cubic NURBS pair with inner weight two and opposite vertical bows.
+fn filleted_nurbs_seed() -> Seed {
+    Seed {
         x: -3,
         y: 4,
         edges: vec![
@@ -1151,8 +1297,19 @@ fn round_stroke_of_a_filleted_nurbs_pair_completes() {
                 outward: 1,
             },
         ],
-        weight: 6,
-    };
+        weight_numerator: 6,
+    }
+}
+
+/// A round stroke of a filleted NURBS/NURBS path (inner weight 2). Regularizing
+/// the stroke bands isolates the round join's selected-fiber intersections
+/// with the neighbouring parallel; the fillet's tangent junction leaves a
+/// double root that Bernstein subdivision cannot separate, and the local
+/// Sturm fallback did not finish within fourteen minutes.
+#[test]
+#[ignore = "open: tangent-junction double root in selected cusp-semicircle/parallel isolation"]
+fn round_stroke_of_a_filleted_nurbs_pair_completes() {
+    let seed = filleted_nurbs_seed();
     run_sequence(&seed, &[Step::Fillet(1, 2), Step::Stroke(1, 0)]).unwrap();
 }
 
@@ -1166,25 +1323,7 @@ fn nurbs_fillet_contacts_reuse_the_exact_authored_inverse() {
     };
     use std::cmp::Ordering;
 
-    let seed = Seed {
-        x: -3,
-        y: 4,
-        edges: vec![
-            Edge {
-                family: 7,
-                dx: 5,
-                dy: 3,
-                outward: -2,
-            },
-            Edge {
-                family: 7,
-                dx: 8,
-                dy: -2,
-                outward: 1,
-            },
-        ],
-        weight: 6,
-    };
+    let seed = filleted_nurbs_seed();
     let generated = support::under(&STRICT, || {
         let path = seed_path(&seed);
         let solutions = path.fillet_vertex(
@@ -1209,6 +1348,7 @@ fn nurbs_fillet_contacts_reuse_the_exact_authored_inverse() {
 
     // Independent rational enclosures of the original selected parameters.
     let bounds = [[987_178_i64, 987_181_i64], [16_792, 16_795]];
+    assert_eq!(path.curves().len(), contacts.len());
     for ((source, contact), [lower, upper]) in path.curves().iter().zip(contacts).zip(bounds) {
         let [span] = source.native_bezier_fragments().unwrap() else {
             panic!("this authored NURBS curve has one span");
@@ -1433,18 +1573,18 @@ fn corner_seed(first: u8) -> Seed {
                 outward: 1,
             },
         ],
-        weight: 1,
+        weight_numerator: 1,
     }
 }
 
 /// Cooperative cancellation reaches the stalled bevel stroke of a filleted
-/// hyperbola pair above. Its band regularization spends minutes in dense
+/// elliptic arcs above. Its band regularization spends minutes in dense
 /// two-radical signs: tensor products, pseudo-quotient matrices and Bareiss
 /// determinants that admit no counted work units. Those loops observe the
 /// request between steps, so the operation reports `Cancellation` promptly
 /// instead of finishing its current sign.
 #[test]
-fn cancellation_stops_the_stalled_filleted_hyperbola_bevel_stroke() {
+fn cancellation_stops_the_stalled_filleted_ellipse_bevel_stroke() {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -1455,25 +1595,7 @@ fn cancellation_stops_the_stalled_filleted_hyperbola_bevel_stroke() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
             .spawn(move || {
-                let seed = Seed {
-                    x: 3,
-                    y: 8,
-                    edges: vec![
-                        Edge {
-                            family: 4,
-                            dx: 6,
-                            dy: -1,
-                            outward: -1,
-                        },
-                        Edge {
-                            family: 4,
-                            dx: 6,
-                            dy: 0,
-                            outward: -2,
-                        },
-                    ],
-                    weight: 2,
-                };
+                let seed = filleted_ellipse_seed();
                 let outcome = hypercurve::evaluate_with_cancellable_budget(
                     STRICT,
                     hypercurve::WorkBudget::UNLIMITED,
@@ -1512,26 +1634,8 @@ fn cancellation_stops_the_stalled_filleted_hyperbola_bevel_stroke() {
 /// thousands of bits, and the first one above 1,024 bits fails the scope with
 /// `CoefficientGrowth` instead of being used.
 #[test]
-fn coefficient_bit_limit_stops_the_stalled_filleted_hyperbola_bevel_stroke() {
-    let seed = Seed {
-        x: 3,
-        y: 8,
-        edges: vec![
-            Edge {
-                family: 4,
-                dx: 6,
-                dy: -1,
-                outward: -1,
-            },
-            Edge {
-                family: 4,
-                dx: 6,
-                dy: 0,
-                outward: -2,
-            },
-        ],
-        weight: 2,
-    };
+fn coefficient_bit_limit_stops_the_stalled_filleted_ellipse_bevel_stroke() {
+    let seed = filleted_ellipse_seed();
     let outcome = hypersolve::work_budget::with_coefficient_bit_limit(1024, || {
         hypercurve::evaluate_under(STRICT, || {
             run_sequence(&seed, &[Step::Fillet(2, 2), Step::Stroke(3, 1)]).is_ok()
@@ -1543,23 +1647,98 @@ fn coefficient_bit_limit_stops_the_stalled_filleted_hyperbola_bevel_stroke() {
     assert!(exceeded.requested() > 1024);
 }
 
+/// Constructs the authored pair and its unique trim-only radius-1/2 fillet under the requested policy.
+#[cfg(feature = "svg")]
+fn nurbs_replay_paths(requested_policy: PredicatePolicy) -> (CurvePath2, CurvePath2) {
+    use hypercurve::{CurveCertainty, CurveCornerSolutions2};
+    let constructed = support::under(&requested_policy, || {
+        let path = seed_path(&filleted_nurbs_seed());
+        let CurveCornerSolutions2::Unique(fillet) = path.fillet_vertex(
+            1,
+            &CurveFillet2::new(fraction(1, 2)),
+            CurveCornerMode2::TrimOnly,
+        )?
+        else {
+            panic!("one independently proved exact fillet");
+        };
+        Ok::<_, hypercurve::ExactCurveError>((path, fillet))
+    })
+    .unwrap();
+    assert_eq!(constructed.certainty, CurveCertainty::Certified);
+    constructed.into_value()
+}
+
+/// Recovers both fillet contacts on the two authored NURBS, within the original rational
+/// isolators and with no algebraic promotion under either requested policy.
+#[cfg(feature = "svg")]
+fn verify_replayed_nurbs_contacts(path: &CurvePath2, contacts: [CurvePoint2; 2]) {
+    use hypercurve::{CurveCertainty, CurvePointLocations2, WorkBudget, evaluate_with_budget};
+    use std::cmp::Ordering;
+    let [previous, next] = path.curves() else {
+        panic!("expected both authored NURBS spans")
+    };
+    assert_eq!(previous.family(), hypercurve::CurveFamily2::Nurbs);
+    assert_eq!(next.family(), hypercurve::CurveFamily2::Nurbs);
+    let bounds = [[987_178_i64, 987_181_i64], [16_792, 16_795]];
+    for ((source, contact), [lower, upper]) in
+        [previous, next].into_iter().zip(contacts).zip(bounds)
+    {
+        for policy in [STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let result = evaluate_with_budget(
+                policy,
+                WorkBudget {
+                    refinements: 64,
+                    promotions: 0,
+                },
+                || source.point_locations(&contact),
+            );
+            assert_eq!(result.usage.promotions, 0);
+            let value = result.result.expect("replayed retained contact inverse");
+            assert_eq!(value.certainty(), CurveCertainty::Certified);
+            let CurvePointLocations2::Locations(locations) = value.certified().unwrap().unwrap()
+            else {
+                panic!("an injective authored source has a finite replayed contact");
+            };
+            let [location] = locations.as_slice() else {
+                panic!("exactly one authored inverse");
+            };
+            let parameter = location.parameter().unwrap();
+            for (bound, order) in [(lower, Ordering::Greater), (upper, Ordering::Less)] {
+                let bound = (Real::from(bound) / Real::from(1_000_000)).unwrap();
+                assert_eq!(parameter.compare(&bound.into()).unwrap(), order);
+            }
+            assert!(
+                source
+                    .point_at(&parameter)
+                    .unwrap()
+                    .coincides_with(&contact)
+                    .unwrap()
+            );
+        }
+    }
+}
+
+/// A path missing the outgoing span cannot establish the inverse of its contact.
+#[cfg(feature = "svg")]
+#[test]
+#[should_panic(expected = "expected both authored NURBS spans")]
+fn fillet_contact_replay_rejects_a_missing_authored_span() {
+    let path = seed_path(&filleted_nurbs_seed());
+    let first = &path.curves()[0];
+    let parameter = (Real::from(987_180) / Real::from(1_000_000)).unwrap();
+    let contact = first.point_at(&parameter.into()).unwrap();
+    let truncated = CurvePath2::try_new(vec![first.clone()]).unwrap();
+    verify_replayed_nurbs_contacts(&truncated, [contact, path.end()]);
+}
+
 /// Replays both generated NURBS trims, including a reversed source chart,
 /// before recovering their contacts on the authored spans in a fresh process.
 #[cfg(feature = "svg")]
 #[test]
 fn generated_nurbs_rational_trims_replay_before_exact_inverse_location() {
-    use hypercurve::{
-        CurveCertainty, CurveCornerSolutions2, CurvePointLocations2, SvgGeometry2, WorkBudget,
-        evaluate_with_budget, export_svg_document, import_svg_document,
-    };
-    use std::cmp::Ordering;
-    use std::path::PathBuf;
-
-    const INPUT: &str = "HYPERCURVE_SELECTED_RATIONAL_NURBS_REPLAY_INPUT";
-    if let Some(file) = std::env::var_os(INPUT) {
-        let file = PathBuf::from(file);
-        let text = std::fs::read_to_string(&file).unwrap();
-        let imported = support::under(&STRICT, || import_svg_document(&text))
+    use hypercurve::{CurveCertainty, SvgGeometry2, export_svg_document, import_svg_document};
+    let verify = |text: &str| {
+        let imported = support::under(&STRICT, || import_svg_document(text))
             .expect("replay the retained authored and generated paths");
         assert_eq!(imported.certainty, CurveCertainty::Certified);
         let replayed = imported.into_value();
@@ -1575,115 +1754,34 @@ fn generated_nurbs_rational_trims_replay_before_exact_inverse_location() {
         assert!(previous.start().coincides_with(&path.start()).unwrap());
         assert!(next_reversed.start().coincides_with(&path.end()).unwrap());
         let contacts = [previous.end(), next_reversed.end()];
-        let bounds = [[987_178_i64, 987_181_i64], [16_792, 16_795]];
-        for ((source, contact), [lower, upper]) in path.curves().iter().zip(contacts).zip(bounds) {
-            for policy in [STRICT, PredicatePolicy::APPROXIMATE_512] {
-                let result = evaluate_with_budget(
-                    policy,
-                    WorkBudget {
-                        refinements: 64,
-                        promotions: 0,
-                    },
-                    || source.point_locations(&contact),
-                );
-                assert_eq!(result.usage.promotions, 0);
-                let value = result.result.expect("replayed retained contact inverse");
-                assert_eq!(value.certainty(), CurveCertainty::Certified);
-                let CurvePointLocations2::Locations(locations) =
-                    value.certified().unwrap().unwrap()
-                else {
-                    panic!("an injective authored source has a finite replayed contact");
-                };
-                let [location] = locations.as_slice() else {
-                    panic!("exactly one authored inverse");
-                };
-                let parameter = location.parameter().unwrap();
-                for (bound, order) in [(lower, Ordering::Greater), (upper, Ordering::Less)] {
-                    let bound = (Real::from(bound) / Real::from(1_000_000)).unwrap();
-                    assert_eq!(parameter.compare(&bound.into()).unwrap(), order);
-                }
-                assert!(
-                    source
-                        .point_at(&parameter)
-                        .unwrap()
-                        .coincides_with(&contact)
-                        .unwrap()
-                );
-            }
-        }
+        verify_replayed_nurbs_contacts(path, contacts);
         assert_eq!(export_svg_document(&replayed).unwrap(), text);
+    };
+    if let Some(path) = std::env::var_os("HYPERCURVE_SELECTED_RATIONAL_NURBS_REPLAY_INPUT") {
+        verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-
-    let seed = Seed {
-        x: -3,
-        y: 4,
-        edges: vec![
-            Edge {
-                family: 7,
-                dx: 5,
-                dy: 3,
-                outward: -2,
-            },
-            Edge {
-                family: 7,
-                dx: 8,
-                dy: -2,
-                outward: 1,
-            },
-        ],
-        weight: 6,
-    };
-    let constructed = support::under(&STRICT, || {
-        let path = seed_path(&seed);
-        let CurveCornerSolutions2::Unique(fillet) = path.fillet_vertex(
-            1,
-            &CurveFillet2::new(fraction(1, 2)),
-            CurveCornerMode2::TrimOnly,
-        )?
-        else {
-            panic!("one independently proved exact fillet");
-        };
-        Ok::<_, hypercurve::ExactCurveError>((path, fillet))
-    })
-    .unwrap();
-    assert_eq!(constructed.certainty, CurveCertainty::Certified);
-    let (path, fillet) = constructed.into_value();
-    let first = fillet.curves().first().unwrap().clone();
-    let last = fillet.curves().last().unwrap().reversed().unwrap();
-    let previous = CurvePath2::try_new(vec![first]).unwrap();
-    let next_reversed = CurvePath2::try_new(vec![last]).unwrap();
-    let geometry = SvgGeometry2::new(
-        CurveRegion2::empty(),
-        Vec::new(),
-        vec![path, previous, next_reversed],
-    );
-    let text = export_svg_document(&geometry)
-        .expect("native export of the exact generated rational trims");
-    let file = std::env::temp_dir().join(format!(
-        "hypercurve-selected-rational-nurbs-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&file, text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "generated_nurbs_rational_trims_replay_before_exact_inverse_location",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(INPUT, &file)
-        .output()
-        .unwrap();
-    std::fs::remove_file(file).unwrap();
-    assert!(
-        child.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "generated_nurbs_rational_trims_replay_before_exact_inverse_location",
+        || {
+            let (path, fillet) = nurbs_replay_paths(STRICT);
+            let first = fillet.curves().first().unwrap().clone();
+            let last = fillet.curves().last().unwrap().reversed().unwrap();
+            let previous = CurvePath2::try_new(vec![first]).unwrap();
+            let next_reversed = CurvePath2::try_new(vec![last]).unwrap();
+            let geometry = SvgGeometry2::new(
+                CurveRegion2::empty(),
+                Vec::new(),
+                vec![path, previous, next_reversed],
+            );
+            export_svg_document(&geometry)
+                .expect("native export of the exact generated rational trims")
+        },
+        verify,
     );
 }
 
+/// Rechecks the strict native fillet, both inverse locations and hidden native paths after replay.
 #[cfg(feature = "svg")]
 #[test]
 fn generated_nurbs_fillet_replays_before_exact_inverse_location() {
@@ -1695,6 +1793,7 @@ fn generated_nurbs_fillet_replays_before_exact_inverse_location() {
     );
 }
 
+/// Requires certified geometry when the parent and receiver request the approximate policy.
 #[cfg(feature = "svg")]
 #[test]
 fn generated_nurbs_fillet_replays_under_requested_approximate_policy() {
@@ -1706,6 +1805,7 @@ fn generated_nurbs_fillet_replays_under_requested_approximate_policy() {
     );
 }
 
+/// Streams normal replays and preserves explicit file capture and direct receiver modes.
 #[cfg(feature = "svg")]
 fn generated_nurbs_fillet_replay_under(
     requested_policy: PredicatePolicy,
@@ -1714,22 +1814,10 @@ fn generated_nurbs_fillet_replay_under(
     child_key: &str,
 ) {
     use hypercurve::{
-        CurveCertainty, CurveCornerSolutions2, CurveFamily2, CurvePointLocations2, SvgGeometry2,
-        WorkBudget, evaluate_with_budget, export_svg_document, import_svg_document,
+        CurveCertainty, CurveFamily2, SvgGeometry2, export_svg_document, import_svg_document,
     };
-    use std::cmp::Ordering;
-    use std::path::PathBuf;
-
-    let supplied_file = std::env::var_os(file_key);
-    let file = supplied_file.clone().map(PathBuf::from).unwrap_or_else(|| {
-        std::env::temp_dir().join(format!(
-            "hypercurve-{replay_test}-{}.svg",
-            std::process::id()
-        ))
-    });
-    if std::env::var_os(child_key).is_some() {
-        let text = std::fs::read_to_string(&file).unwrap();
-        let imported = support::under(&requested_policy, || import_svg_document(&text))
+    let verify = |text: &str| {
+        let imported = support::under(&requested_policy, || import_svg_document(text))
             .expect("replay the retained authored and generated paths");
         assert_eq!(imported.certainty, CurveCertainty::Certified);
         let replayed = imported.into_value();
@@ -1744,42 +1832,7 @@ fn generated_nurbs_fillet_replay_under(
         let last = arcs.next_back().unwrap_or(first);
         let contacts = [first.start(), last.end()];
         eprintln!("REPLAYED_PATHS");
-        let bounds = [[987_178_i64, 987_181_i64], [16_792, 16_795]];
-        for ((source, contact), [lower, upper]) in path.curves().iter().zip(contacts).zip(bounds) {
-            for policy in [STRICT, PredicatePolicy::APPROXIMATE_512] {
-                let result = evaluate_with_budget(
-                    policy,
-                    WorkBudget {
-                        refinements: 64,
-                        promotions: 0,
-                    },
-                    || source.point_locations(&contact),
-                );
-                assert_eq!(result.usage.promotions, 0);
-                let value = result.result.expect("replayed retained contact inverse");
-                assert_eq!(value.certainty(), CurveCertainty::Certified);
-                let CurvePointLocations2::Locations(locations) =
-                    value.certified().unwrap().unwrap()
-                else {
-                    panic!("an injective authored source has a finite replayed contact");
-                };
-                let [location] = locations.as_slice() else {
-                    panic!("exactly one authored inverse");
-                };
-                let parameter = location.parameter().unwrap();
-                for (bound, order) in [(lower, Ordering::Greater), (upper, Ordering::Less)] {
-                    let bound = (Real::from(bound) / Real::from(1_000_000)).unwrap();
-                    assert_eq!(parameter.compare(&bound.into()).unwrap(), order);
-                }
-                assert!(
-                    source
-                        .point_at(&parameter)
-                        .unwrap()
-                        .coincides_with(&contact)
-                        .unwrap()
-                );
-            }
-        }
+        verify_replayed_nurbs_contacts(path, contacts);
         eprintln!("REPLAYED_INVERSES");
         assert_eq!(export_svg_document(&replayed).unwrap(), text);
         eprintln!("REPLAYED_BYTES");
@@ -1797,62 +1850,31 @@ fn generated_nurbs_fillet_replay_under(
         }
         assert_eq!(native_count, 2);
         eprintln!("VALIDATED_HIDDEN_NATIVE_PATHS");
+    };
+    let supplied = std::env::var_os(file_key);
+    if std::env::var_os(child_key).is_some() {
+        let file = supplied.map(std::path::PathBuf::from).unwrap_or_else(|| {
+            std::env::temp_dir().join(format!(
+                "hypercurve-{replay_test}-{}.svg",
+                std::process::id()
+            ))
+        });
+        verify(&std::fs::read_to_string(file).unwrap());
         return;
     }
-
-    let seed = Seed {
-        x: -3,
-        y: 4,
-        edges: vec![
-            Edge {
-                family: 7,
-                dx: 5,
-                dy: 3,
-                outward: -2,
-            },
-            Edge {
-                family: 7,
-                dx: 8,
-                dy: -2,
-                outward: 1,
-            },
-        ],
-        weight: 6,
-    };
-    let constructed = support::under(&requested_policy, || {
-        let path = seed_path(&seed);
-        let CurveCornerSolutions2::Unique(fillet) = path.fillet_vertex(
-            1,
-            &CurveFillet2::new(fraction(1, 2)),
-            CurveCornerMode2::TrimOnly,
-        )?
-        else {
-            panic!("one independently proved exact fillet");
-        };
-        Ok::<_, hypercurve::ExactCurveError>((path, fillet))
-    })
-    .unwrap();
-    assert_eq!(constructed.certainty, CurveCertainty::Certified);
-    let (path, fillet) = constructed.into_value();
-    eprintln!("GENERATED_FILLET");
-    let geometry = SvgGeometry2::new(CurveRegion2::empty(), Vec::new(), vec![path, fillet]);
-    let text = export_svg_document(&geometry).expect("native export of exact NURBS fillet");
-    std::fs::write(&file, text).unwrap();
-    eprintln!("EXPORTED_PATHS");
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", replay_test, "--nocapture", "--test-threads=1"])
-        .env(child_key, "1")
-        .env(file_key, &file)
-        .output()
-        .unwrap();
-    if supplied_file.is_none() {
-        std::fs::remove_file(file).unwrap();
-    }
-    eprint!("{}", String::from_utf8_lossy(&child.stderr));
-    assert!(
-        child.status.success(),
-        "fresh replay failed: {}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        replay_test,
+        || {
+            let (path, fillet) = nurbs_replay_paths(requested_policy);
+            eprintln!("GENERATED_FILLET");
+            let geometry = SvgGeometry2::new(CurveRegion2::empty(), Vec::new(), vec![path, fillet]);
+            let text = export_svg_document(&geometry).expect("native export of exact NURBS fillet");
+            if let Some(file) = supplied {
+                std::fs::write(file, &text).unwrap();
+            }
+            eprintln!("EXPORTED_PATHS");
+            text
+        },
+        verify,
     );
 }

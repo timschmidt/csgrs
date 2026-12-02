@@ -274,7 +274,7 @@ and process RSS include builds; no performance improvement is claimed.
 Closure-plan M4 requires cooperative cancellation that releases temporary
 state and does not poison a retry. Before this change, `work_budget` had no
 cancellation. A request could only take the form of a reached unit limit, and
-the stalled Hypercurve bevel stroke of a filleted hyperbola pair spends minutes
+the stalled Hypercurve bevel stroke of a filleted elliptic-arc pair spends minutes
 in loops that charge no units.
 
 `CancellationToken`, `with_cancellable_budget` and `WorkBudget::UNLIMITED`
@@ -298,7 +298,7 @@ Witnesses: five `work_budget` owner tests (pre-cancelled, mid-operation,
 nesting, another thread, cancelled native refinement then retry), the Bareiss
 unit test, `cancelled_intersections_publish_nothing_and_retry_with_a_new_token`,
 `concurrent_cancellation_never_publishes_a_partial_intersection`,
-`cancellation_stops_the_stalled_filleted_hyperbola_bevel_stroke` and
+`cancellation_stops_the_stalled_filleted_ellipse_bevel_stroke` and
 `cancelled_stalled_stroke_releases_its_temporary_heap`. The stalled-stroke
 witness fails its 10 s bound without the three checkpoint sites.
 
@@ -339,13 +339,13 @@ pseudo-quotient matrix entries and exact rational dense tensor product
 coefficients report their sizes only while a scope is active, and fail through
 their existing "unavailable" outcome.
 
-On the stalled hyperbola bevel stroke, limits of 1,024 and 4,096 bits both fail
+On the stalled elliptic-arc bevel stroke, limits of 1,024 and 4,096 bits both fail
 on a 7,950-bit coefficient and 16,384 bits on a 23,826-bit one, each after the
 same 24,238 refinements and 30 promotions (release, Rust 1.99.1; 9.7, 13.7 and
 55.6 s under concurrent load). Unlike cancellation the stopping point does not
 depend on timing. Witnesses: two `work_budget` owner tests, a Bareiss unit test
 (`t^2 - 2^80` fails at 64 bits and succeeds at 128) and
-`coefficient_bit_limit_stops_the_stalled_filleted_hyperbola_bevel_stroke`.
+`coefficient_bit_limit_stops_the_stalled_filleted_ellipse_bevel_stroke`.
 
 Open: subresultant and Sturm sequences, recursive field arithmetic and scalar
 approximations do not report sizes, so the limit does not bound all coefficient
