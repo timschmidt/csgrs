@@ -7,15 +7,24 @@ use crate::bezier_offset::{
     CircleChordNormalDefinition2, CircleParallelNormalDefinition2, CircleParameterDefinition2,
 };
 
+/// Wire tag for a center and directed chord defining a signed semicircle frame.
 pub(super) const CHORD_NORMAL_CIRCLE: u8 = 20;
+/// Wire tag for a unit-interval chart coordinate on an earlier circle.
 pub(super) const SCALAR_CIRCLE_PARAMETER: u8 = 21;
+/// Wire tag for a cut defined by a point and a signed chord-normal displacement.
 pub(super) const CHORD_NORMAL_CONTACT: u8 = 22;
+/// Wire tag for ascending cuts on one support and an independent traversal bit.
 pub(super) const CIRCLE_RANGE: u8 = 23;
+/// Wire tag for chart inversion of a separately defined point on the selected half.
 pub(super) const INCIDENT_CIRCLE_POINT: u8 = 24;
+/// Wire tag for a frame centered at a selected parameter of a parallel.
 pub(super) const PARALLEL_NORMAL_CIRCLE: u8 = 41;
+/// Wire tag for a second parallel whose source normal reaches the same center.
 pub(super) const PARALLEL_NORMAL_CONTACT: u8 = 42;
 
 impl GraphWriter {
+    /// Writes the strict-compatible frame after its dependencies, reusing shared supports.
+    /// A frame costs one depth level above its deepest dependency.
     pub(super) fn circle(&mut self, circle: &BezierAlgebraicCuspSemicircle2) -> SvgResult<u32> {
         let key = circle.replay_storage_key();
         if let Some((_, index)) = self.circles.get(&key) {
@@ -56,6 +65,8 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Emits the cut under its owning support and inherits the deepest referenced record.
+    /// Mapped cuts can share a record within one support. Missing definitions are unsupported.
     fn circle_parameter(
         &mut self,
         circle: &BezierAlgebraicCuspSemicircle2,
@@ -140,6 +151,8 @@ impl GraphWriter {
         Ok(index)
     }
 
+    /// Writes the two cuts and traversal of a strict-compatible fragment, retaining the
+    /// maximum dependency depth of the three referenced records.
     pub(super) fn circle_fragment(
         &mut self,
         fragment: &BezierAlgebraicCuspSemicircleFragment2,
@@ -166,6 +179,7 @@ impl GraphWriter {
     }
 }
 
+/// Resolves an earlier circle support or reports a malformed reference.
 fn circle_reference(
     definitions: &[Definition],
     index: usize,
@@ -176,6 +190,7 @@ fn circle_reference(
     }
 }
 
+/// Requires an earlier parallel record for a center frame or normal contact.
 fn parallel_reference(definitions: &[Definition], index: usize) -> SvgResult<&BezierParallel2> {
     match definitions.get(index) {
         Some(Definition::Parallel(parallel)) => Ok(parallel),
@@ -183,6 +198,7 @@ fn parallel_reference(definitions: &[Definition], index: usize) -> SvgResult<&Be
     }
 }
 
+/// Requires a retained algebraic chord among previously decoded curves.
 fn chord_reference(
     definitions: &[Definition],
     index: usize,
@@ -193,6 +209,7 @@ fn chord_reference(
     }
 }
 
+/// Resolves an angular cut only if its recorded support index matches the requested circle.
 fn parameter_reference(
     definitions: &[Definition],
     index: usize,
@@ -208,6 +225,9 @@ fn parameter_reference(
     }
 }
 
+/// Decodes a dispatched circle record against previously validated definitions.
+/// Checks reference types, ownership and depth, then re-establishes the geometry
+/// under strict policy before returning the definition and its dependency depth.
 pub(super) fn read_definition(
     tag: u8,
     reader: &mut ExactReader<'_>,

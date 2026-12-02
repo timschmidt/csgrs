@@ -149,6 +149,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         Ok(Classification::Decided(Some(contacts)))
     }
 
+    /// Returns Cartesian components when the frame can represent its unit left normal.
+    /// For a chord frame, rotates a certified unit tangent or directed coordinate axis.
     pub(super) fn represented_frame_unit_normal(&self) -> CurveResult<Option<(Real, Real)>> {
         Ok(match self.data.frame.chord_normal() {
             Some(frame) => frame
@@ -242,6 +244,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     }
 }
 
+/// Compares a linear projection of the two shared radial forms with zero using
+/// their checked rational denominator and the requested predicate policy.
 fn radial_order(
     radial: &[PointFormSource2; 2],
     a: &Real,
@@ -261,6 +265,9 @@ fn radial_order(
 }
 
 impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
+    /// Orders a retained interior point against a scalar chart cut. Values at or
+    /// beyond either endpoint are decided by the domain. Interior cuts require a
+    /// represented normal and a signed projection in the joint point field.
     pub(super) fn incident_point_order_to_real(
         &self,
         parameter: &Real,
@@ -309,6 +316,9 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
 }
 
 impl BezierAlgebraicCuspSemicircleParameter2 {
+    /// Orders two mapped cuts on the same half by projecting their retained points
+    /// onto the frame normal. Requires an incident-point carrier on at least one
+    /// side. Missing point or frame evidence leaves the comparison to the caller.
     pub(super) fn incident_points_order(
         &self,
         other: &Self,
@@ -349,14 +359,18 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
     }
 }
 
+/// Policy and incidence witnesses for angular cuts of a selected fiber circle.
 #[cfg(all(test, feature = "svg"))]
 mod tests {
     use super::*;
 
+    /// Constructs an exact signed ratio for the oblique-frame fixtures.
     fn q(n: i32, d: i32) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
 
+    /// Pairs the degree-seven/five fiber center with its rational image at a
+    /// nonconstant angular cut, retaining the dependence on the base parameter.
     fn selected_center_and_point() -> (CurvePoint2, CurvePoint2) {
         let mut coefficients = vec![Real::zero(); 8];
         coefficients[0] = (-1).into();
@@ -411,6 +425,7 @@ mod tests {
         (center, point)
     }
 
+    /// Builds a clockwise unit semicircle around the supplied center in a (3, 4) chord frame.
     fn circle(center: CurvePoint2, policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2 {
         let Classification::Decided(chord) = BezierAlgebraicChord2::try_new(
             Point2::from_values(0, 0).into(),
@@ -435,6 +450,8 @@ mod tests {
         circle
     }
 
+    /// Distinguishes consumed approximate frame evidence from an entirely exact
+    /// construction requested under the approximate policy.
     #[test]
     fn selected_point_angular_authority_keeps_inherited_frame_policy() {
         let (center, point) = selected_center_and_point();
@@ -490,6 +507,7 @@ mod tests {
             .unwrap();
     }
 
+    /// Accepts the incident cut and rejects the center, opposite half and qualified point evidence.
     #[test]
     fn selected_point_angular_replay_checks_incidence_half_and_point_policy() {
         let (center, point) = selected_center_and_point();
@@ -552,6 +570,8 @@ mod tests {
         ));
     }
 
+    /// Checks that removing a translated center from a derivative preserves its
+    /// frame qualification when the derivative is used as exact replay evidence.
     #[test]
     fn circle_derivatives_keep_frame_qualification_after_center_cancellation() {
         let (center, _) = selected_center_and_point();

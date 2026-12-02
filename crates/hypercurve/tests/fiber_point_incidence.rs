@@ -1,3 +1,5 @@
+//! Exact queries and subsequent operations on shared algebraic fibers and selected circles.
+
 #![cfg(feature = "svg")]
 
 use std::cmp::Ordering;
@@ -9,9 +11,11 @@ use hypercurve::{
 };
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 
+/// Returns an exact fixture ratio with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Builds a bivariate polynomial from rows indexed by powers of the first coordinate.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -19,6 +23,7 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Selects (β, γ) with 2β⁷ = 1 and γ⁵ = 2 − β from the positive isolating intervals.
 fn center() -> CurvePoint2 {
     CurvePointDefinition2::PolynomialFiber {
         equation: polynomial(&[&[-2, 0, 0, 0, 0, 1], &[1]]),
@@ -50,6 +55,7 @@ fn center() -> CurvePoint2 {
     .into_point()
     .unwrap()
 }
+/// Adds a Cartesian displacement by a rational image of the original selected point.
 fn translate(point: &CurvePoint2, x: Real, y: Real) -> CurvePoint2 {
     point
         .rational_image(&RationalMap2::new(
@@ -61,11 +67,13 @@ fn translate(point: &CurvePoint2, x: Real, y: Real) -> CurvePoint2 {
         ))
         .unwrap()
 }
+/// Appends one length-prefixed native scalar to a graph fixture.
 fn real(bytes: &mut Vec<u8>, value: Real) {
     let encoded = value.to_bytes();
     bytes.extend_from_slice(&u32::try_from(encoded.len()).unwrap().to_be_bytes());
     bytes.extend(encoded);
 }
+/// Begins a tagged record with big-endian dependency indices.
 fn record(tag: u8, references: &[u32]) -> Vec<u8> {
     let mut bytes = vec![tag];
     for reference in references {
@@ -73,18 +81,23 @@ fn record(tag: u8, references: &[u32]) -> Vec<u8> {
     }
     bytes
 }
+/// Encodes integer Cartesian coordinates as native exact scalars.
 fn point(x: i32, y: i32) -> Vec<u8> {
     let mut bytes = vec![7];
     real(&mut bytes, x.into());
     real(&mut bytes, y.into());
     bytes
 }
+/// Loads the clockwise unit semicircle in the oblique frame about the selected center.
 fn circle_path() -> hypercurve::CurvePath2 {
     circle_path_in_frame(1, true)
 }
+/// Uses the (3, 4) chord direction with the supplied signed radius and traversal.
 fn circle_path_in_frame(radius: i32, clockwise: bool) -> hypercurve::CurvePath2 {
     circle_path_with_anchor(radius, clockwise, 3, 4)
 }
+/// Builds and reads a version-four graph retaining the degree-seven/five center,
+/// directed chord and full chart interval.
 fn circle_path_with_anchor(
     radius: i32,
     clockwise: bool,
@@ -168,6 +181,7 @@ fn circle_path_with_anchor(
     import_svg_document(&svg).unwrap().paths()[0].clone()
 }
 
+/// Proves unit squared displacement from correlated coordinates without materializing the center.
 #[test]
 fn common_field_rational_queries_certify_the_independent_radius() {
     let center = center();
@@ -197,6 +211,7 @@ fn common_field_rational_queries_certify_the_independent_radius() {
     );
 }
 
+/// Checks cancellation and signed separation of oblique projections in both operand orders.
 #[test]
 fn oblique_linear_queries_retain_correlated_fiber_cancellation() {
     let center = center();
@@ -213,6 +228,7 @@ fn oblique_linear_queries_retain_correlated_fiber_cancellation() {
     }
 }
 
+/// Checks exact midpoint inversion, split and reversed replay of the oblique semicircle.
 #[test]
 fn correlated_fiber_circle_midpoint_reenters_native_replay() {
     let center = center();
@@ -281,6 +297,7 @@ fn correlated_fiber_circle_midpoint_reenters_native_replay() {
     );
 }
 
+/// Exercises both signs and traversals with chart cuts, the excluded half and a 2⁻⁸⁰ displacement.
 #[test]
 fn correlated_circle_queries_preserve_radius_sign_half_and_exact_separation() {
     let center = center();
@@ -325,6 +342,7 @@ fn correlated_circle_queries_preserve_radius_sign_half_and_exact_separation() {
     }
 }
 
+/// Transports an independent point through algebraic similarities and checks its replayed cut.
 #[test]
 fn correlated_circle_queries_survive_algebraic_similarity_and_replay() {
     let path = circle_path();
@@ -383,6 +401,7 @@ fn correlated_circle_queries_survive_algebraic_similarity_and_replay() {
     }
 }
 
+/// Accepts negative map denominators and rejects cancellation across a zero original denominator.
 #[test]
 fn common_field_circle_queries_keep_negative_denominators_and_original_poles() {
     let center = center();
@@ -424,6 +443,7 @@ fn common_field_circle_queries_keep_negative_denominators_and_original_poles() {
     ));
 }
 
+/// Checks actual zero-budget exhaustion, bounded retry and certified strict/approximate/strict queries.
 #[test]
 fn correlated_circle_queries_retry_after_counted_exhaustion_without_policy_upgrade() {
     let path = circle_path();

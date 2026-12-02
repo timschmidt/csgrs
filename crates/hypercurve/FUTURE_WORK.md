@@ -1640,9 +1640,10 @@ normal relation, radius, incident-point equation and selected half. Every unused
 record is checked, including typed references and cross-circle parameter owners.
 
 Transported oblique chord frames retain a represented unit-direction witness.
-The chord owner proves unit length, perpendicular equality and positive directed
-displacement before retaining it. Supports and finite chord ranges remain
-distinct. Represented endpoint directions already reconstructed by the ordinary
+The chord owner checks unit squared length. It can reuse a certified tangent
+with equal components. Otherwise it proves that the endpoints have equal normal
+projections and increasing tangent projections. Supports and finite chord
+ranges remain distinct. Represented endpoint directions already reconstructed by the ordinary
 constructor keep their existing wire form. This restores the construction fact
 needed for deterministic projection after algebraic similarities. Construction
 tangent flags are not serialized; the retained normal relations and existing
@@ -1678,12 +1679,14 @@ direction evidence, support/range reference distinction, unchanged older chart
 assertion and proved-invalid contact classification. No hard geometry assertion
 was replaced by a blocker expectation.
 
-Other generated circle frames, general mapped contacts, repeated-offset angular
-transport and filled-region native archives remain required work. A separate
-correlated degree-seven/five fiber-center probe imports and evaluates exact
-endpoints, but its independently mapped midpoint returns `Blocked(Ordering)`.
-That preserved positive failure is an implementation gap, not exhausted work or
-completed support. This finite corpus is not a universal algebraic closure proof.
+At this revision, other generated circle frames, general mapped contacts,
+repeated-offset angular transport and filled-region native archives remained open.
+The archived degree-seven/five fiber-center probe reached both exact endpoints
+and returned `Blocked(Ordering)` for its independently mapped midpoint. The
+next increment resolved that case. Its maintained regression,
+`correlated_fiber_circle_midpoint_reenters_native_replay`, locates the midpoint,
+splits there, reverses the two pieces and archives them again. This finite corpus is not a universal algebraic closure
+proof.
 Frame dependency depth and extension bytes do not bound total solver work,
 coefficient or scalar-expression growth, temporary/retained memory or cooperative
 cancellation. Full pre-push qualification and published-package delivery remain
@@ -1752,10 +1755,11 @@ source; the first nine complete source-attributed records remain intact.
 
 Original failures remain available, including the initial harness search-path
 error, the distinct angular-inversion blocker after incidence was fixed, and
-the reflected display assertion. General independent fields, nonconstant angular
-inversion, other generated circle frames, repeated-offset chart transport and
-filled-region native archives remain open. Counted refinements/promotions do
-not bound total arithmetic, coefficient growth, expression size, heap use or
+the reflected display assertion. At the close of this increment, general
+independent fields, nonconstant angular inversion, other generated circle
+frames, repeated-offset chart transport and filled-region native archives were
+open. The following increment covers selected nonconstant angular points.
+Counted refinements/promotions do not bound total arithmetic, coefficient growth, expression size, heap use or
 cancellation. A finite corpus does not prove universal closure or performance.
 Full repository pre-push qualification and published-package delivery remain
 pending for these bytes.

@@ -35900,10 +35900,49 @@ counted in the two reviewed implementation modules. The expanded chord, point
 and B-rep harnesses contained documentation on all 20, 40 and eight authored
 functions and registered ten, fifteen and five tests respectively.
 
+## Selected semicircle frames and incident cuts (2 December 2026)
+
+On `6037107c6`, the SVG reader reconstructed a parallel-normal quarter circle
+and located an independent point on it. Subdivision succeeded. A second export
+of the two pieces failed because the writer recognized a radial-chord endpoint
+as an angular cut only for chord-normal frames. The retained circle owns both
+kinds of center evidence under P15, P18–P20 and P29. The writer now compares
+the chord start with that center under strict policy. A certified match
+preserves the original endpoint for the existing incident-point record.
+The reader proves its radius equation and selects the half on import.
+
+| Reviewed file | Extent and acceptance evidence |
+| --- | --- |
+| `crates/hypercurve/src/bezier_offset/cusp_semicircle/replay.rs` | Entire file, including frame definitions, four angular encodings, selected center pairs on isolated and continuous intersections, tangent transport and policy checks. The split regression replays both pieces at the independent 3–4–5 point for both radius signs, traversals and policies. The filled-set regression compares the reconstructed quarter disk with a sector built directly from a native circular arc and two radii in output coordinates, including reflection and reversal. |
+| `crates/hypercurve/src/svg/exact/graph/circles.rs` | Entire writer and reader. Reviewed all seven tags, typed backward references, cut ownership, depth propagation, ascending range validation and the separate traversal bit. |
+| `crates/hypercurve/src/bezier_offset/cusp_semicircle/incident_point.rs` | Entire file. Reviewed factored line contacts, finite-chord clipping, denominator checks for the joint radial forms, signed half selection and angular order. A qualified source frame remains qualified when the center cancels from its derivative. |
+| `crates/hypercurve/tests/svg_circle_replay.rs` | Entire suite and handcrafted wire fixtures. Checked geometric invalidity separately from malformed references, the two changed-neighbor crossings, fresh-process subdivision and reversed replay. |
+| `crates/hypercurve/tests/fiber_point_incidence.rs` | Partial review through `correlated_circle_queries_retry_after_counted_exhaustion_without_policy_upgrade`. The degree-seven base and degree-five fiber retain their joint definition through the oblique midpoint query, split and reversed replay. Resume source review at `nonconstant_angular_point_reenters_selected_circle`. |
+
+The selected-circle and correlated-point archive digests matched the index
+when recomputed from all 590 and 503 historical files respectively. The
+Hypercurve future-work ledger now dates the original midpoint blocker to its
+source revision and names the maintained passing regression.
+
+Nightly all-feature private Rustdoc JSON contained documentation on all 58
+items counted in the three implementation modules. The expanded harnesses
+retained documentation on the 14 authored unit-test functions and helpers,
+all 29 circle integration functions and the first 17 correlated-fiber
+functions. They registered nine, eleven and seven tests in those respective
+groups. The all-feature private HTML build rendered the angular definitions,
+support-reference checks and joint-field ordering contracts.
+
+With the SVG feature, all six replay unit tests and 110 tests across the
+fiber-point, chord, circle, point and region integration suites passed.
+With all Hypercurve features, all nine affected unit tests and 65 circle
+and fiber integration tests passed. The root SVG adapter passed its split
+and reversed-replay test. Focused all-feature Clippy and private Rustdoc
+ran with warnings denied. The ten scope-inventory tests passed.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected circle frame replay increment
+Hypercurve future-work ledger at the selected circle-point angular authority increment
 and the interval progress ledger at the Hyperdynamics axis extraction candidate.
 The remaining
 straight-skeleton implementation review is tracked separately in that

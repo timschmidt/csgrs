@@ -1,3 +1,5 @@
+//! Native SVG replay of selected fillets, their angular cuts and filled boundaries.
+
 #![cfg(feature = "svg")]
 
 /// Runs this suite’s native document checks in a separate process.
@@ -13,9 +15,11 @@ use hypercurve::{
     import_svg_document, import_svg_document_with_options,
 };
 
+/// Builds a fixture ratio exactly from integers with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Isolates the positive root β of 2β⁷ = 1 in the interval [3/4, 1].
 fn selected() -> CurveParameter2 {
     let mut coefficients = vec![Real::zero(); 8];
     coefficients[0] = (-1).into();
@@ -29,9 +33,11 @@ fn selected() -> CurveParameter2 {
     )
     .into()
 }
+/// Constructs (β + x, y) while retaining the selected root in its definition.
 fn at(beta: &CurveParameter2, x: Real, y: Real) -> CurvePoint2 {
     beta.affine_point(1.into(), x, 0.into(), y).unwrap()
 }
+/// Archives a single exact path with empty filled geometry and no separate wires.
 fn encode(path: CurvePath2) -> String {
     export_svg_document(&SvgGeometry2::new(
         CurveRegion2::empty(),
@@ -40,6 +46,7 @@ fn encode(path: CurvePath2) -> String {
     ))
     .unwrap()
 }
+/// Trims a translated right angle by its unique radius-1/4 circular fillet.
 fn fillet() -> CurvePath2 {
     let beta = selected();
     let path = CurvePath2::try_new(vec![
@@ -54,6 +61,7 @@ fn fillet() -> CurvePath2 {
     assert_eq!(solutions.len(), 1);
     solutions.pop().unwrap()
 }
+/// Closes the translated unit-square boundary around the original filleted corner.
 fn closed_fillet() -> CurvePath2 {
     let beta = selected();
     let mut pieces = fillet().curves().to_vec();
@@ -63,6 +71,8 @@ fn closed_fillet() -> CurvePath2 {
     ]);
     CurvePath2::try_new(pieces).unwrap()
 }
+/// Checks the two contacts and an independent interior point, then splits, reverses
+/// and replays both pieces with byte-stable output.
 fn verify(text: &str) {
     let replay = import_svg_document(text).unwrap();
     let path = &replay.paths()[0];
@@ -122,6 +132,7 @@ fn verify(text: &str) {
     assert_eq!(encode(path.clone()), text);
 }
 
+/// Sends the selected fillet to a fresh process and checks continuation there.
 #[test]
 fn selected_circular_fillet_replays_in_a_fresh_process_before_split_and_reversal() {
     svg_replay::in_fresh_process(
@@ -135,6 +146,7 @@ fn selected_circular_fillet_replays_in_a_fresh_process_before_split_and_reversal
     );
 }
 
+/// Tests independent point classifications and empty-set identities through boundary reconstruction.
 #[test]
 fn replayed_fillet_reenters_region_boolean_and_boundary_reconstruction() {
     let beta = selected();
@@ -191,6 +203,7 @@ fn replayed_fillet_reenters_region_boolean_and_boundary_reconstruction() {
     );
 }
 
+/// Checks both transverse secant roots in both operand orders after replacing a fillet neighbor.
 #[test]
 fn changed_neighbors_replay_both_crossings_without_inheriting_tangency() {
     let replay = import_svg_document(&encode(fillet())).unwrap();
@@ -223,6 +236,7 @@ fn changed_neighbors_replay_both_crossings_without_inheriting_tangency() {
     }
 }
 
+/// Combines a filleted loop, reversed hole and separate disk and checks their filled topology.
 #[test]
 fn mixed_generated_circle_replay_preserves_holes_and_disconnected_material() {
     let beta = selected();
@@ -313,6 +327,7 @@ fn mixed_generated_circle_replay_preserves_holes_and_disconnected_material() {
     assert_eq!(rebuilt.loop_role_counts().unwrap(), (2, 1));
 }
 
+/// Checks transformed endpoints, an independently transported interior point and deterministic replay.
 #[test]
 fn algebraic_similarity_and_reflection_keep_selected_circle_replay() {
     let source = fillet();
@@ -362,11 +377,13 @@ fn algebraic_similarity_and_reflection_keep_selected_circle_replay() {
     }
 }
 
+/// Appends a length-prefixed native scalar in graph byte order.
 fn wire_real(bytes: &mut Vec<u8>, value: Real) {
     let value = value.to_bytes();
     bytes.extend_from_slice(&u32::try_from(value.len()).unwrap().to_be_bytes());
     bytes.extend(value);
 }
+/// Starts a tagged definition and appends its indices in big-endian order.
 fn record(tag: u8, references: &[u32]) -> Vec<u8> {
     let mut bytes = vec![tag];
     for reference in references {
@@ -374,39 +391,46 @@ fn record(tag: u8, references: &[u32]) -> Vec<u8> {
     }
     bytes
 }
+/// Builds a coordinate-point record from two integer scalars.
 fn point(x: i32, y: i32) -> Vec<u8> {
     let mut bytes = vec![7];
     wire_real(&mut bytes, x.into());
     wire_real(&mut bytes, y.into());
     bytes
 }
+/// Encodes a chord support or range with an increasing x chart by default.
 fn chord(tag: u8, references: &[u32]) -> Vec<u8> {
     let mut bytes = record(tag, references);
     bytes.extend([0, 1]);
     bytes
 }
+/// Encodes a signed semicircle traversed clockwise from its chord-normal start.
 fn circle(center: u32, anchor: u32, radius: i32) -> Vec<u8> {
     let mut bytes = record(20, &[center, anchor]);
     wire_real(&mut bytes, radius.into());
     bytes.push(1); // clockwise from the left normal, hence the right half circle
     bytes
 }
+/// References a circle by index and supplies a scalar chart cut.
 fn parameter(support: u32, value: Real) -> Vec<u8> {
     let mut bytes = record(21, &[support]);
     wire_real(&mut bytes, value);
     bytes
 }
+/// Builds a forward fragment from two cut indices on the specified circle.
 fn range(support: u32, start: u32, end: u32) -> Vec<u8> {
     let mut bytes = record(23, &[support, start, end]);
     bytes.push(0);
     bytes
 }
+/// Attaches explicit direction components to an earlier chord definition.
 fn unit_tangent(source: u32, x: Real, y: Real) -> Vec<u8> {
     let mut bytes = record(25, &[source]);
     wire_real(&mut bytes, x);
     wire_real(&mut bytes, y);
     bytes
 }
+/// Builds an eastbound unit chord and the clockwise unit semicircle centered at its start.
 fn base() -> Vec<Vec<u8>> {
     vec![
         point(0, 0),
@@ -416,6 +440,7 @@ fn base() -> Vec<Vec<u8>> {
         circle(0, 3, 1),
     ]
 }
+/// Wraps a handcrafted version-four graph in SVG metadata with an independent display path.
 fn wire(nodes: Vec<Vec<u8>>, paths: &[u32]) -> String {
     use std::fmt::Write;
     let mut bytes = b"HCP4".to_vec();
@@ -433,6 +458,7 @@ fn wire(nodes: Vec<Vec<u8>>, paths: &[u32]) -> String {
         r#"<svg xmlns="http://www.w3.org/2000/svg"><path fill="none" stroke="black" data-hypercurve-path="{metadata}" d="M0 0 L1 1"/></svg>"#
     )
 }
+/// Requires even an unreferenced definition to fail as a proved geometric invalidity.
 fn invalid(nodes: Vec<Vec<u8>>) {
     let error = import_svg_document(&wire(nodes, &[])).err();
     assert!(
@@ -444,6 +470,7 @@ fn invalid(nodes: Vec<Vec<u8>>) {
     );
 }
 
+/// Rejects forward references, wrong record kinds and cuts borrowed from a different support.
 #[test]
 fn unused_circle_records_reject_wrong_typed_forward_and_cross_circle_references() {
     for extra in [
@@ -479,6 +506,7 @@ fn unused_circle_records_reject_wrong_typed_forward_and_cross_circle_references(
     ));
 }
 
+/// Rejects invalid direction claims and checks the diameter endpoints of an oblique 3–4–5 frame.
 #[test]
 fn chord_unit_direction_replay_checks_length_parallelism_and_orientation() {
     for (x, y) in [(0, 0), (2, 0), (0, 1), (-1, 0)] {
@@ -517,6 +545,7 @@ fn chord_unit_direction_replay_checks_length_parallelism_and_orientation() {
     );
 }
 
+/// Validates the rightmost contact and rejects wrong supports, points, radii and sides.
 #[test]
 fn chord_normal_contact_records_reprove_the_displacement_relation() {
     let contact = |source, chord, point, distance| {
@@ -552,6 +581,7 @@ fn chord_normal_contact_records_reprove_the_displacement_relation() {
     );
 }
 
+/// Checks both closed endpoints and excludes out-of-range or off-circle points down to 2⁻⁸⁰.
 #[test]
 fn retained_circle_point_queries_clip_the_arc_and_distinguish_nearby_points() {
     let text = encode(fillet());
@@ -588,6 +618,7 @@ fn retained_circle_point_queries_clip_the_arc_and_distinguish_nearby_points() {
     }
 }
 
+/// Rejects zero radius, invalid cuts and complementary-half points, then reads a valid subarc.
 #[test]
 fn replay_reproves_radius_incidence_selected_half_and_ascending_domain() {
     let mut zero = base();
@@ -636,6 +667,7 @@ fn replay_reproves_radius_incidence_selected_half_and_ascending_domain() {
     );
 }
 
+/// Exercises reader and writer depth and byte limits, then repeats a successful larger-budget replay.
 #[test]
 fn circle_dependency_depth_is_reached_before_publication_and_retry_succeeds() {
     let mut nodes = base();

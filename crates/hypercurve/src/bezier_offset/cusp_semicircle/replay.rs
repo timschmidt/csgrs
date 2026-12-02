@@ -2,41 +2,71 @@
 
 use super::*;
 
+/// Defines the diameter and traversal of a semicircle from a retained chord frame.
 pub(crate) struct CircleChordNormalDefinition2 {
+    /// Center from which both diameter endpoints are displaced.
     pub(crate) center: CurvePoint2,
+    /// Directed chord whose unit left normal sets the reference radius.
     pub(crate) anchor: BezierAlgebraicChord2,
+    /// Nonzero signed displacement along the reference normal to the start.
     pub(crate) radial_distance: Real,
+    /// Selects clockwise traversal from that start to the opposite endpoint.
     pub(crate) clockwise: bool,
 }
 
+/// Defines a semicircle whose center lies on a selected source parallel.
 pub(crate) struct CircleParallelNormalDefinition2 {
+    /// Supplies the center locus and its original source tangent frame.
     pub(crate) center_support: BezierParallel2,
+    /// Selects the center and a regular tangent of the underlying source.
     pub(crate) center_parameter: CurveParameter2,
+    /// Nonzero displacement along the signed source normal to the start.
     pub(crate) radial_distance: Real,
+    /// Selects clockwise traversal from the signed start radius.
     pub(crate) clockwise: bool,
 }
 
+/// Inputs from which the owning semicircle can re-establish an angular cut.
 pub(crate) enum CircleParameterDefinition2 {
-    Exact(Real),
-    IncidentPoint(CurvePoint2),
+    /// Coordinate in the closed unit interval of the rational semicircle chart.
+    Exact(
+        /// Chart coordinate checked against both diameter endpoints on import.
+        Real,
+    ),
+    /// Point whose radius equation and membership on the selected half must hold.
+    IncidentPoint(
+        /// Source-preserving point used to invert the chart.
+        CurvePoint2,
+    ),
+    /// Displacement of the center along a second directed chord's normal.
     ChordNormal {
+        /// Chord whose unit left normal directs the displacement.
         chord: BezierAlgebraicChord2,
+        /// Claimed contact, compared with the reconstructed displacement.
         point: CurvePoint2,
+        /// Signed displacement with magnitude equal to the circle radius.
         radial_distance: Real,
     },
+    /// Contact with a second source parallel, selected by a common center.
     ParallelNormal {
+        /// Support on which the selected contact lies.
         parallel: BezierParallel2,
+        /// Source parameter shared by the contact and its reconstructed center.
         parameter: CurveParameter2,
+        /// Signed source-normal displacement from the common center to the contact.
         radial_distance: Real,
+        /// Claimed position on the half, independently checked from the source tangents.
         location: BezierAlgebraicCuspSemicircleContactLocation2,
     },
 }
 
 impl BezierAlgebraicCuspSemicircle2 {
+    /// Identifies a live shared circle allocation for deduplication within one writer.
     pub(crate) fn replay_storage_key(&self) -> *const () {
         Arc::as_ptr(&self.data).cast()
     }
 
+    /// Extracts the chord frame when its retained evidence is admissible for strict replay.
     pub(crate) fn native_chord_normal_definition(&self) -> Option<CircleChordNormalDefinition2> {
         let frame = self.data.frame.chord_normal()?;
         CurveContext::STRICT
@@ -49,6 +79,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             })
     }
 
+    /// Extracts the selected center and source frame when strict replay accepts their policy.
     pub(crate) fn native_parallel_normal_definition(
         &self,
     ) -> Option<CircleParallelNormalDefinition2> {
@@ -63,6 +94,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             })
     }
 
+    /// Reconstructs the frame at the selected parameter. A missing regular source normal
+    /// or zero radius invalidates the definition. Undecided construction propagates.
     pub(crate) fn replay_parallel_normal_definition(
         definition: CircleParallelNormalDefinition2,
         policy: &CurveContext,
@@ -82,6 +115,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
     }
 
+    /// Rebuilds the signed frame from its center and directed chord. A degenerate
+    /// construction is invalid and unresolved predicates retain their uncertainty.
     pub(crate) fn replay_chord_normal_definition(
         definition: CircleChordNormalDefinition2,
         policy: &CurveContext,
@@ -102,9 +137,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
     }
 
-    /// Replays an overlap boundary through its original endpoint authority.
-    /// Preserve classified failures from chart inversion instead of treating
-    /// an exhausted proof as an unsupported serialization variant.
+    /// Finds a strict replay definition for this cut. A finite radial chord from the
+    /// center retains its incident endpoint. An overlap boundary is inverted through
+    /// its original endpoint authority. Unresolved proofs propagate to the writer.
     pub(crate) fn native_parameter_definition(
         &self,
         parameter: &BezierAlgebraicCuspSemicircleParameter2,
@@ -117,6 +152,24 @@ impl BezierAlgebraicCuspSemicircle2 {
         let BezierAlgebraicCuspSemicircleParameter2::Mapped(data) = parameter else {
             return Ok(Classification::Decided(None));
         };
+        if let BezierAlgebraicCuspSemicircleMappedParameterData2::Chord { map, contact } =
+            data.as_ref()
+            && map.data.semicircle == *self
+            && map.data.finite_chord_domain
+            && contact.chord_location == BezierAlgebraicCuspSemicircleContactLocation2::End
+            && policy.accepts_retained_policy(map.data.policy)
+        {
+            // Point inversion uses a radial chord from the frame's center to
+            // the supplied point. Retain that point and let replay check its
+            // incidence and selected half again.
+            let center = decided!(self.center_point_evidence(&policy)?, Ok);
+            let start = map.data.chord.start();
+            if start.shares_storage(&center) || decided!(start.same_point(&center, &policy), Ok) {
+                return Ok(Classification::Decided(Some(
+                    CircleParameterDefinition2::IncidentPoint(map.data.chord.end().clone()),
+                )));
+            }
+        }
         if data.semicircle_carrier() != self || data.coincident_pair_endpoint_source().is_none() {
             return Ok(Classification::Decided(None));
         }
@@ -148,6 +201,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         )))
     }
 
+    /// Extracts a chart scalar or a retained contact with a directly encodable definition.
+    /// Mapped contacts must belong to this frame and carry strict-compatible evidence.
     fn retained_parameter_definition(
         &self,
         parameter: &BezierAlgebraicCuspSemicircleParameter2,
@@ -193,28 +248,6 @@ impl BezierAlgebraicCuspSemicircle2 {
                 {
                     return Some(CircleParameterDefinition2::IncidentPoint(point.clone()));
                 }
-                if let BezierAlgebraicCuspSemicircleMappedParameterData2::Chord { map, contact } =
-                    parameter.as_ref()
-                    && map.data.semicircle == *self
-                    && map.data.finite_chord_domain
-                    && contact.chord_location == BezierAlgebraicCuspSemicircleContactLocation2::End
-                    && CurveContext::STRICT.accepts_retained_policy(map.data.policy)
-                    && let Some(frame) = self.data.frame.chord_normal()
-                    && (map.data.chord.start().shares_storage(&frame.center)
-                        || map
-                            .data
-                            .chord
-                            .start()
-                            .same_point(&frame.center, &CurveContext::STRICT)
-                            == Classification::Decided(true))
-                {
-                    // Point inversion introduced precisely C -> P. Preserve
-                    // P and its independent field, then re-prove incidence on
-                    // replay instead of persisting the derived root cache.
-                    return Some(CircleParameterDefinition2::IncidentPoint(
-                        map.data.chord.end().clone(),
-                    ));
-                }
                 let BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedChordNormalContact {
                     semicircle,
                     anchor_tangent: BezierSelectedChordNormalAnchor2::RetainedChord(anchor),
@@ -247,6 +280,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
     }
 
+    /// Validates a chart coordinate or reconstructs the selected contact on this half.
+    /// Point inversion requires a zero radius residual. Chord-normal contacts must
+    /// agree with the claimed signed displacement. Unresolved proofs propagate.
     pub(crate) fn replay_parameter_definition(
         &self,
         definition: CircleParameterDefinition2,
@@ -342,6 +378,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
     }
 
+    /// Proves that both center loci meet at the selected pair, including overlap components.
+    /// Nonzero derivative scales transport contact tangent signs to the source frames.
+    /// Otherwise the source tangents decide the half and endpoint directly when possible.
+    /// An incompatible policy, mismatched radius or false location cannot certify a cut.
     fn replay_parallel_normal_contact(
         &self,
         other: BezierParallel2,
@@ -536,6 +576,8 @@ impl BezierAlgebraicCuspSemicircle2 {
 }
 
 impl BezierAlgebraicCuspSemicircleParameter2 {
+    /// Identifies shared mapped evidence for writer reuse on the same support.
+    /// Scalar chart cuts have no shared allocation key.
     pub(crate) fn replay_storage_key(&self) -> Option<*const ()> {
         match self {
             Self::Exact(_) => None,
@@ -544,12 +586,14 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
     }
 }
 
+/// Exact replay witnesses for source-normal frames, angular cuts and region consumers.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::HomogeneousControl2;
     use crate::test_support::decided_ok;
 
+    /// Centers a semicircle at the midpoint of an eastbound zero-distance parallel.
     fn parallel_frame(
         radius: Real,
         clockwise: bool,
@@ -568,6 +612,7 @@ mod tests {
         .unwrap()
     }
 
+    /// Builds an upward zero-distance parallel crossing the horizontal axis at x.
     fn vertical_parallel(x: Real) -> BezierParallel2 {
         QuadraticBezier2::new(
             Point2::new(x.clone(), r!(-1)),
@@ -578,6 +623,8 @@ mod tests {
         .unwrap()
     }
 
+    /// Splits a reloaded quarter circle at an independently known point and archives
+    /// both pieces for every signed radius, traversal and requested policy in the fixture.
     #[test]
     fn replay_selected_normal_contact_proves_both_sides_and_native_continuation() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -661,12 +708,34 @@ mod tests {
                         second.start().same_point(&interior, &policy),
                         Classification::Decided(true)
                     );
+                    let split = crate::CurvePath2::try_new(vec![first, second]).unwrap();
+                    let split_text = crate::export_svg_document(&crate::SvgGeometry2::new(
+                        crate::CurveRegion2::empty(),
+                        Vec::new(),
+                        vec![split],
+                    ))
+                    .unwrap();
+                    let reloaded = crate::import_svg_document(&split_text).unwrap();
+                    let pieces = reloaded.paths()[0].curves();
+                    assert_eq!(pieces.len(), 2);
+                    for actual in [pieces[0].end(), pieces[1].start()] {
+                        assert_eq!(
+                            actual.same_point(&interior, &policy),
+                            Classification::Decided(true)
+                        );
+                    }
+                    assert_eq!(
+                        pieces[1].end().same_point(&expected, &policy),
+                        Classification::Decided(true)
+                    );
+                    assert_eq!(crate::export_svg_document(&reloaded).unwrap(), split_text);
                     assert_eq!(crate::export_svg_document(&restored).unwrap(), text);
                 }
             }
         }
     }
 
+    /// Changes one claimed normal-contact relation at a time and requires rejection.
     #[test]
     fn replay_selected_normal_contact_rejects_forged_location_radius_side_and_parameter() {
         let circle = parallel_frame(r!(1), false, &CurveContext::STRICT);
@@ -722,6 +791,7 @@ mod tests {
         assert!(matches!(outside, Err(CurveError::InvalidBezierRange)));
     }
 
+    /// Checks the selected parameter pair on a coincident center locus.
     #[test]
     fn replay_selected_normal_contact_retains_continuous_center_correspondence() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -777,6 +847,7 @@ mod tests {
         }
     }
 
+    /// Uses the source tangent to locate a contact when the displaced center locus collapses.
     #[test]
     fn replay_selected_normal_contact_consumes_collapsed_center_locus() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -843,6 +914,7 @@ mod tests {
         }
     }
 
+    /// Rebuilds and combines a quarter disk after reflection, reversal and native replay.
     #[test]
     fn replay_selected_normal_circle_retains_filled_set_through_composition() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -890,6 +962,32 @@ mod tests {
             )
             .unwrap();
             for reflected in [false, true] {
+                // Construct the expected sector directly in output coordinates.
+                let (center, start, end) = if reflected {
+                    (pt!(3, -4), pt!(3, -2), pt!(5, -4))
+                } else {
+                    (pt!(0, 0), pt!(0, 1), pt!(-1, 0))
+                };
+                let sector = crate::CurvePath2::try_new(vec![
+                    crate::CircularArc2::try_from_center(
+                        start.clone(),
+                        end.clone(),
+                        center.clone(),
+                        reflected,
+                    )
+                    .unwrap()
+                    .into(),
+                    crate::LineSeg2::try_new(end, center.clone())
+                        .unwrap()
+                        .into(),
+                    crate::LineSeg2::try_new(center, start).unwrap().into(),
+                ])
+                .unwrap();
+                let expected_sector = crate::CurveRegion2::try_from_boundary_paths(
+                    &[sector],
+                    crate::FillRule::NonZero,
+                )
+                .unwrap();
                 for reversed in [false, true] {
                     let boundary = if reflected {
                         boundary.transform_similarity(&reflection).unwrap()
@@ -945,6 +1043,14 @@ mod tests {
                     )
                     .unwrap();
                     assert_eq!(rebuilt.certainty, crate::CurveCertainty::Certified);
+                    let analytic_difference = expected_sector
+                        .boolean_region_with_policy(&rebuilt.value, crate::BooleanOp::Xor, &policy)
+                        .unwrap();
+                    assert_eq!(
+                        analytic_difference.certainty,
+                        crate::CurveCertainty::Certified
+                    );
+                    assert!(analytic_difference.value.is_empty());
                     for candidate in [replayed.region(), &rebuilt.value] {
                         let difference = region
                             .boolean_region_with_policy(candidate, crate::BooleanOp::Xor, &policy)
@@ -964,6 +1070,7 @@ mod tests {
         }
     }
 
+    /// Exercises policy compatibility after a frame consumes approximate evidence.
     #[test]
     fn circle_replay_and_point_queries_preserve_consumed_policy() {
         let build = |policy: &CurveContext| {
