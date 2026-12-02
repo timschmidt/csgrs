@@ -68,6 +68,8 @@ REPLAYS = {
 
 # Retain complete model, scalar, diagnostic and trace rows, including work counters.
 RECORDS = {
+    "HYPERSOLVE_JOIN_CORRESPONDENCE_INPUT": ("JOIN_REPLAY ",),
+    "HYPERSOLVE_EQUAL_GENERATOR_REPLAY_INPUT": ("JOIN_REPLAY ",),
     "HYPERSOLVE_FIELD_INVERSE_REPLAY": ("INVERSE_REPLAY ",),
     "HYPERSOLVE_PROGRAM_REPLAY": ("REPLAY=", "INTERVAL_REPLAY=", "INVALID_REFERENCE"),
     "HYPERSOLVE_PROGRAM_TRACE_CHILD": ("polynomial trace: ",),

@@ -36437,10 +36437,44 @@ and all eight codec functions. Both harnesses registered every expected test
 (23 total). Focused
 Clippy, formatting, diff, repository budget and the ten audit-scope tests passed.
 
+## Selected polynomial field joins and original operand replay (2 December 2026)
+
+Reviewed the join increment in `crates/hypercurve/FUTURE_WORK.md` against
+the archived admission record. Its 13 command groups and five join witnesses
+apply to the archived revision. Recomputed the indexed digest
+`f6d1431299629a7604de444a7c4433db2d5faf3f886db8e45c75817bbe0890ff`
+from the modes, relative paths and contents of all 105 files (6,495,209
+bytes). The current Hypercurve point query consumer joins two cubic roots,
+checks the degree-nine equation of their sum, replays that sum, and rejects
+a divisor that vanishes at its original selected root.
+
+| File | Whole-file review |
+| --- | --- |
+| `crates/hypersolve/src/selected_polynomial_field/join.rs` | Ancestor inclusions, retained origins, proof of existing generator correspondence, native reindexing and foreign radicals, local embedding memo and positive-denominator transport. |
+| `crates/hypersolve/tests/selected_polynomial_joins.rs` | Divergent and equal selections, strict positive radical signs, dependent quotients, nearby roots, replay and promotion accounting. |
+| `crates/hypersolve/tests/selected_polynomial_join_retention.rs` | Ancestry, repeated and diamond joins, foreign maps, signed divisors, deterministic replay, invalid graphs, budget retry and shallow diagnostics. |
+| `crates/hypercurve/src/selected_field.rs` | Conversion of field uncertainty and errors into curve outcomes, exact polynomial evaluation, original denominator guards, ordered join operands and enclosure refinement. |
+
+At `4b14d0f44`, both fresh-process tests passed when the producer replaced
+its fourth output (the original right generator) with its image in the join.
+The revised assertions failed on those same graphs. The receiver checks that
+the images share the joined field and that the original outputs reference the
+distinct left and right fields named in its recipe, in order. A regression
+substitutes the image and swaps the two equal-valued sources. Every cube
+still equals two in both altered graphs. Neither preserves output provenance.
+
+All 13 retention cases and six join cases passed in native minimal and
+all-feature release builds. The separate nine-case solver replay suite and
+all 13 Hypercurve selected-point cases passed. WASI ran 17 direct cases
+and both fresh guest receivers. The replay dispatch in
+`crates/hyperinterval/conformance/wasi-solver.py` checks each guest's
+completion record against a native receiver. Focused Clippy and private
+Rustdoc builds with warnings denied covered the audited APIs.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected polynomial field join increment
+Hypercurve future-work ledger at the selected polynomial enclosure increment
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Review the PCB consumers of

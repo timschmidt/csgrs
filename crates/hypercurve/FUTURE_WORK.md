@@ -2265,8 +2265,9 @@ All 13 qualification groups pass: full/all-target Hypersolve release tests
 (160 passed), CSGRS consumers
 (13 passed), strict MSRV lint for solver and
 curve, denied-warning solver docs, allocation lifetime profiling and hygiene.
-The additive API is not called by existing geometry paths. The parent separately
-qualifies its shared root-sign changes across the full downstream stack.
+At that revision the geometry paths had yet to call the join API.
+The parent separately qualified its shared root-sign changes across the full
+downstream stack.
 
 The evidence record `docs/evidence/2026-10-28-hypercurve-closure-selected-polynomial-joins` has SHA-256 `f6d1431299629a7604de444a7c4433db2d5faf3f886db8e45c75817bbe0890ff` and retains commands,
 logs, source attribution, the missing-API witness and parent-alignment proof.
@@ -2276,12 +2277,15 @@ memory or cancellation. Equal independent generators may retain separate
 representations while exact predicates prove equality. No performance or
 universal completeness claim is made.
 
-Seven geometric operations still return `Unsupported` on this source, with
-three exact source controls passing. A separate point witness confirms that
-adding coordinate queries from independently selected cubic-root points remains
-`Unsupported`, while both source equations and zero-divisor rejection pass.
-Point/parameter integration, constructed contact carriers, trimming, arrangement
-and exact native replay remain open.
+Seven geometric operations returned `Unsupported` on the archived source,
+with three exact source controls passing. Adding coordinate queries from
+independently selected cubic-root points also returned `Unsupported` there,
+while both source equations and zero-divisor rejection passed. The later
+point and parameter increment integrates joins into the query path. Its
+[current witnesses](tests/selected_polynomial_points.rs) check the two cubic
+relations, their sum after replay, and the original zero-divisor guard.
+Constructed contact carriers, trimming, arrangement and exact native replay
+were outside the qualification of this join increment.
 Full pre-push verification for this changed implementation remains pending.
 
 **Selected polynomial enclosure increment (2026-10-28).**

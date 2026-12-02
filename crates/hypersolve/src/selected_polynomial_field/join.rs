@@ -13,19 +13,25 @@ use crate::tensor_support::{dense_reduce_selected_tuple_relations, dense_tensor_
 
 /// A common selected field and validated embeddings of its operand fields.
 ///
-/// Original generator relations are replayed over embedded parent values in
-/// their original singleton selectors. A correspondence therefore denotes the
+/// Original generator relations are transported over embedded parent values.
+/// Joins reuse an established correspondence, prove an existing generator is the
+/// selected root, or replay the equation within the original singleton selector.
+/// A correspondence therefore denotes the
 /// same selected real value, including for reducible or repeated equations.
-/// Ancestor fields retain their authority. Divergent polynomial generators
-/// are appended without projection; algebraically equal selections need not
-/// have the same allocation or polynomial presentation.
+/// Joining an ancestor and its descendant returns the descendant field.
+/// When the native base must grow, polynomial selections can be rebuilt in
+/// the new tower. Use [`Self::embed`] to transport values from either operand.
 pub struct SelectedPolynomialJoin {
+    /// Field in which the caller can combine both operands' images.
     field: SelectedPolynomialField,
+    /// Transports for native coefficients that cannot lift along parent links.
     native: Vec<NativeEmbedding>,
+    /// Original polynomial selections and their images in the common tower.
     generators: Vec<GeneratorEmbedding>,
 }
 
 impl std::fmt::Debug for SelectedPolynomialJoin {
+    /// Report field and map counts without traversing the coefficient graphs.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SelectedPolynomialJoin")
             .field("field", &self.field)
@@ -35,29 +41,52 @@ impl std::fmt::Debug for SelectedPolynomialJoin {
     }
 }
 
+/// Image of a named polynomial generator with its original selection authority.
 struct GeneratorEmbedding {
+    /// Field that selected this generator before transport.
     source: SelectedPolynomialField,
+    /// Certified image, liftable into subsequent extensions of the common field.
     image: SelectedPolynomialValue,
 }
 
+/// Transport values from the source native tower or one of its ancestors.
 struct NativeEmbedding {
+    /// Admitted tower used to check the domain of the map.
     source: RecursiveQuadraticField,
+    /// Destination after adjoining all necessary native radicals.
     target: RecursiveQuadraticField,
+    /// Coordinate transformation selected when constructing the common base.
     map: NativeMap,
 }
 
+/// Native embeddings depend on which selected source axes and radical definitions are shared.
 enum NativeMap {
-    Extensions(Vec<RecursiveQuadraticExtensionEmbedding>),
+    /// Keep the shared base and embed the source's adjoined radicals.
+    Extensions(
+        /// Image of each transported native extension.
+        Vec<RecursiveQuadraticExtensionEmbedding>,
+    ),
+    /// Reindex the first operand over a larger source tuple, preserving its two base radicals.
     Rebased {
+        /// Original native tensor coordinate system.
         source: Arc<RecursiveQuadraticBaseField>,
+        /// Native base over the union of selected root axes.
         target: Arc<RecursiveQuadraticBaseField>,
+        /// Destination axis for each original tensor coordinate.
         axes: Vec<usize>,
+        /// Transport of the radical extensions above the reindexed base.
         extensions: Vec<RecursiveQuadraticExtensionEmbedding>,
     },
-    Foreign(RecursiveQuadraticForeignBaseEmbedding),
+    /// Transport the second operand's native base and extensions into the chosen tower.
+    Foreign(
+        /// Validated axis and radical images for the independently constructed source.
+        RecursiveQuadraticForeignBaseEmbedding,
+    ),
 }
 
 impl NativeEmbedding {
+    /// Map an admitted native value into the target, returning None for an unrelated source or
+    /// unavailable arithmetic.
     fn value(&self, value: &RecursiveQuadraticValue) -> Option<RecursiveQuadraticValue> {
         if !recursive_ancestor(&self.source, &value.field()) {
             return None;
@@ -85,9 +114,11 @@ impl SelectedPolynomialField {
     /// can prove the original equation and singleton selection. That relation
     /// permits linear internal reduction while retaining the original source
     /// and multiplicity. Other generators replay their singleton normally.
-    /// Both routes consume the same shared promotion unit as `select`; no
-    /// total work or memory bound follows from that counter. An unavailable
-    /// correspondence keeps the complete selection route.
+    /// Appending a polynomial selection consumes one shared promotion. An ancestor
+    /// inclusion or a previously validated polynomial correspondence needs no
+    /// new polynomial promotion. The counter bounds neither total work nor memory.
+    /// Uncertain predicates and reached budgets propagate through the classification.
+    /// Missing native constructions or incompatible arithmetic can return errors.
     pub fn joined_with<C: SelectedAlgebraContext>(
         &self,
         other: &Self,
@@ -193,6 +224,7 @@ impl SelectedPolynomialField {
         Ok(None)
     }
 
+    /// Check whether ancestor inclusion alone embeds the source into this polynomial or native tower.
     fn contains_field(&self, source: &Self) -> bool {
         if self.shares_authority(source) {
             return true;
@@ -206,6 +238,7 @@ impl SelectedPolynomialField {
         }
     }
 
+    /// Follow the retained source selection of a transported polynomial extension when one exists.
     fn generator_origin(&self) -> Option<&Self> {
         match self.0.as_ref() {
             FieldData::Extension {
@@ -245,6 +278,8 @@ impl SelectedPolynomialField {
         Ok(None)
     }
 
+    /// Return the native coefficient field and polynomial extensions in parent-first
+    /// construction order.
     fn native_and_path(&self) -> (&RecursiveQuadraticField, Vec<Self>) {
         let mut current = self;
         let mut path = Vec::new();
@@ -264,6 +299,7 @@ impl SelectedPolynomialField {
 }
 
 impl SelectedPolynomialJoin {
+    /// Construct an ancestor join for which ordinary lifts transport both operands.
     fn retained(field: SelectedPolynomialField) -> Self {
         Self {
             field,
@@ -282,8 +318,9 @@ impl SelectedPolynomialJoin {
     /// preserved by these exact real-field embeddings; they are not inferred
     /// from approximate coordinates or a new independent selection.
     ///
-    /// A call-local memo retains shared input values during traversal. It has
-    /// no cross-call or policy lifetime, and stores no failed decisions.
+    /// A call-local memo reuses completed images of shared source nodes.
+    /// An unrelated value without a retained lift or map gives
+    /// [`SelectedPolynomialArithmeticError::IncompatibleField`].
     pub fn embed(
         &self,
         value: &SelectedPolynomialValue,
@@ -291,6 +328,8 @@ impl SelectedPolynomialJoin {
         self.embed_inner(value, &mut HashMap::new())
     }
 
+    /// Lift directly when possible, otherwise transport numerator and denominator through the
+    /// recorded maps. Memoize completed transports.
     fn embed_inner(
         &self,
         value: &SelectedPolynomialValue,
@@ -341,6 +380,8 @@ impl SelectedPolynomialJoin {
         Ok(mapped)
     }
 
+    /// Evaluate ascending source coefficients at the mapped generator by Horner steps, sharing
+    /// coefficient transports.
     fn evaluate_embedded(
         &self,
         coefficients: &[SelectedPolynomialValue],
@@ -356,6 +397,8 @@ impl SelectedPolynomialJoin {
         Ok(result)
     }
 
+    /// Reuse a known correspondence or append a certified root after transporting its defining
+    /// coefficients.
     fn append<C: SelectedAlgebraContext>(
         &mut self,
         source: SelectedPolynomialField,
@@ -425,8 +468,8 @@ impl SelectedPolynomialJoin {
 }
 
 impl SelectedPolynomialValue {
-    // Only called after exact embedding has transported an existing strict
-    // positivity proof. The public reciprocal path still performs its sign test.
+    /// Swap coordinates after an exact embedding transported a proof that the value is positive.
+    /// This internal operation relies on the caller's denominator proof.
     fn positive_reciprocal(&self) -> ArithmeticResult<Self> {
         match &self.0.coordinates {
             Coordinates::Recursive(scalar) => self
@@ -442,6 +485,7 @@ impl SelectedPolynomialValue {
     }
 }
 
+/// Translate native absence into a construction error and preserve undecided predicate reasons.
 fn require_native<T, E>(value: Classification<Option<T>>) -> Result<T, SelectedPolynomialError<E>> {
     match value {
         Classification::Decided(value) => Ok(unavailable(value)?),
@@ -449,6 +493,8 @@ fn require_native<T, E>(value: Classification<Option<T>>) -> Result<T, SelectedP
     }
 }
 
+/// Join native radical towers over their shared base or the union of their selected root axes.
+/// Return the maps needed beyond ancestor lifting.
 fn join_native<C: SelectedAlgebraContext>(
     first: &RecursiveQuadraticField,
     second: &RecursiveQuadraticField,

@@ -1,16 +1,21 @@
+//! Regression witnesses for retained join origins, shared fields and exact replay.
+
 #[path = "support/recursive_quadratic.rs"]
 #[allow(dead_code)]
+/// Native radical fixtures and policy accounting for join construction.
 mod support;
 use hypersolve::classification::Classification;
 use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
 use hypersolve::selected_polynomial_field::*;
 use support::*;
+/// Extract a decided classification, failing the witness on uncertainty.
 fn value<T>(v: Classification<T>) -> T {
     match v {
         Classification::Decided(v) => v,
         _ => panic!("exact"),
     }
 }
+/// Independently select the real cube root of the integer in (1, 2).
 fn root(n: i64) -> SelectedPolynomialField {
     let field = SelectedPolynomialField::from_recursive(
         RecursiveQuadraticField::base(
@@ -30,6 +35,7 @@ fn root(n: i64) -> SelectedPolynomialField {
             .unwrap(),
     )
 }
+/// Count polynomial extensions from this field to its native base.
 fn depth(field: &SelectedPolynomialField) -> usize {
     let mut f = field;
     let mut n = 0;
@@ -39,6 +45,7 @@ fn depth(field: &SelectedPolynomialField) -> usize {
     }
     n
 }
+/// Join three independent cubic selections, then reuse their retained common ancestor.
 #[test]
 fn a_native_base_already_containing_all_sources_keeps_polynomial_ancestry() {
     let a = root(2);
@@ -65,6 +72,8 @@ fn a_native_base_already_containing_all_sources_keeps_polynomial_ancestry() {
     assert!(reused.field().shares_authority(abc.field()));
 }
 
+/// Embed a shared cubic axis from a smaller native base while keeping the original tower and
+/// generator relation.
 #[test]
 fn a_contained_native_axis_retains_its_original_polynomial_tower() {
     use hyperreal::RealSign;
@@ -140,6 +149,7 @@ fn a_contained_native_axis_retains_its_original_polynomial_tower() {
     assert_eq!(value(replay.replay(1000, &context).unwrap()).len(), 1);
 }
 
+/// Recover the second generator under a repeated join without increasing tower depth.
 #[test]
 fn consuming_the_original_second_operand_keeps_its_certified_generator() {
     let context = TestContext::strict();
@@ -169,8 +179,10 @@ fn consuming_the_original_second_operand_keeps_its_certified_generator() {
 }
 
 #[path = "support/selected_polynomial_replay.rs"]
+/// Test wire format shared by the graph producer and fresh receiver.
 mod codec;
 
+/// Require the strict cube residual to vanish against an independently supplied integer.
 fn cube_is(value: &SelectedPolynomialValue, expected: i64) {
     assert_eq!(
         value
@@ -186,6 +198,7 @@ fn cube_is(value: &SelectedPolynomialValue, expected: i64) {
     );
 }
 
+/// Reconsume each original operand under both policies with zero promotion allowance.
 #[test]
 fn repeated_joins_reuse_both_original_operands_without_promotion() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
@@ -225,6 +238,8 @@ fn repeated_joins_reuse_both_original_operands_without_promotion() {
     }
 }
 
+/// Rejoin overlapping towers without duplicate generators and preserve a newly selected equal
+/// root as independent.
 #[test]
 fn diamond_joins_share_transported_generators_and_keep_independent_selections() {
     let context = TestContext::strict();
@@ -264,6 +279,7 @@ fn diamond_joins_share_transported_generators_and_keep_independent_selections() 
     );
 }
 
+/// Encode both joined images followed by the two original cube roots of two and three.
 fn join_graph() -> SelectedPolynomialDefinition {
     let a = root(2);
     let b = root(3);
@@ -277,30 +293,122 @@ fn join_graph() -> SelectedPolynomialDefinition {
     SelectedPolynomialDefinition::from_values(&outputs, 10000).unwrap()
 }
 
+/// Run the named libtest against the encoded graph, remove the fixture and
+/// require one completed receiver record. A successful zero-test filter produces none.
+fn replay_in_child(case: &str, input: &str, wire: &str, receipt: &str) {
+    let path = std::env::temp_dir().join(format!(
+        "hypersolve-{case}-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::write(&path, wire).unwrap();
+    let child = std::process::Command::new(replay_binary::path().unwrap())
+        .args(["--exact", case, "--nocapture"])
+        .env(input, &path)
+        .output();
+    std::fs::remove_file(path).unwrap();
+    let child = child.unwrap();
+    let stdout = String::from_utf8(child.stdout).unwrap();
+    assert!(
+        child.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let prefix = format!("test {case} ... ");
+    let records: Vec<_> = stdout
+        .lines()
+        .map(|line| line.strip_prefix(&prefix).unwrap_or(line))
+        .filter(|line| line.starts_with("JOIN_REPLAY "))
+        .collect();
+    assert_eq!(records, [receipt]);
+}
+
+/// Both images must reference the same join and the last two values must
+/// reference its two original field records in operand order.
+fn has_original_join_operands(graph: &SelectedPolynomialDefinition) -> bool {
+    use SelectedPolynomialDefinitionNode as Node;
+    let field = |index: usize| match graph.nodes.get(index) {
+        Some(Node::PolynomialValue { field, .. }) => Some(*field),
+        _ => None,
+    };
+    let &[left, right, original_left, original_right] = graph.roots.as_slice() else {
+        return false;
+    };
+    let Some(join) = field(left) else {
+        return false;
+    };
+    matches!(graph.nodes.get(join), Some(Node::JoinedField { first, second })
+        if field(right) == Some(join) && first != second
+            && field(original_left) == Some(*first) && field(original_right) == Some(*second))
+}
+
+/// Check that cold reconstruction preserves both shared images and distinct operand authorities.
+fn assert_join_fields(values: &[SelectedPolynomialValue]) {
+    let [left, right, first, second] = values else {
+        panic!("four join outputs")
+    };
+    assert!(left.field().shares_authority(right.field()));
+    assert!(
+        left.field()
+            .parent()
+            .unwrap()
+            .shares_authority(first.field())
+    );
+    assert!(!first.field().shares_authority(second.field()));
+    assert_eq!(depth(second.field()), 1);
+}
+
+/// Substituting a joined image or exchanging equal source roots preserves scalar values
+/// while losing the requested output provenance.
+#[test]
+fn join_output_provenance_distinguishes_equal_source_values() {
+    let graph = equal_generator_graph();
+    assert!(has_original_join_operands(&graph));
+    for roots in [
+        [
+            graph.roots[0],
+            graph.roots[1],
+            graph.roots[2],
+            graph.roots[1],
+        ],
+        [
+            graph.roots[0],
+            graph.roots[1],
+            graph.roots[3],
+            graph.roots[2],
+        ],
+    ] {
+        let mut changed = graph.clone();
+        changed.roots = roots.to_vec();
+        for value in value(changed.replay(10000, &TestContext::strict()).unwrap()) {
+            cube_is(&value, 2);
+        }
+        assert!(!has_original_join_operands(&changed));
+    }
+}
+
+/// Check output fields and cubics, then reconsume each original and compare it with its
+/// corresponding image.
 fn verify_replayed_join(graph: &SelectedPolynomialDefinition) -> Vec<SelectedPolynomialValue> {
     let context = TestContext::strict();
     let values = value(graph.replay(graph.nodes.len(), &context).unwrap());
-    assert_eq!(values.len(), 4);
+    assert!(has_original_join_operands(graph));
+    assert_join_fields(&values);
     for (v, expected) in values.iter().zip([2, 3, 2, 3]) {
         cube_is(v, expected);
     }
     let mut field = values[0].field().clone();
-    for original in [&values[2], &values[3]] {
+    for (original, image) in values[2..].iter().zip(&values[..2]) {
         let joined = value(field.joined_with(original.field(), &context).unwrap());
         assert_eq!(depth(joined.field()), 2);
         assert_eq!(
             joined
                 .embed(original)
                 .unwrap()
-                .subtract(
-                    &joined
-                        .embed(if original.field().shares_authority(values[2].field()) {
-                            &values[0]
-                        } else {
-                            &values[1]
-                        })
-                        .unwrap()
-                )
+                .subtract(&joined.embed(image).unwrap())
                 .unwrap()
                 .sign(&context)
                 .unwrap(),
@@ -311,15 +419,21 @@ fn verify_replayed_join(graph: &SelectedPolynomialDefinition) -> Vec<SelectedPol
     values
 }
 
+/// Reconstruct a join in a fresh receiver, rejoin both sources, and repeat after deterministic
+/// re-encoding.
 #[test]
 fn join_correspondences_survive_fresh_process_replay_and_further_joins() {
+    /// Location of the graph supplied to the fresh receiver.
     const INPUT: &str = "HYPERSOLVE_JOIN_CORRESPONDENCE_INPUT";
+    /// Emitted after both generations of this fixture pass all relation checks.
+    const RECEIPT: &str = "JOIN_REPLAY distinct generators";
     if let Some(path) = std::env::var_os(INPUT) {
         let graph = codec::decode(&std::fs::read_to_string(path).unwrap());
         let values = verify_replayed_join(&graph);
         let next = SelectedPolynomialDefinition::from_values(&values, 10000).unwrap();
         assert_eq!(codec::encode(&next), codec::encode(&graph));
         verify_replayed_join(&next);
+        println!("{RECEIPT}");
         return;
     }
     let graph = join_graph();
@@ -331,33 +445,16 @@ fn join_correspondences_survive_fresh_process_replay_and_further_joins() {
     );
     let wire = codec::encode(&graph);
     assert_eq!(wire, codec::encode(&codec::decode(&wire)));
-    let path = std::env::temp_dir().join(format!(
-        "hypersolve-join-correspondence-{}-{}.json",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::write(&path, wire).unwrap();
-    let child = std::process::Command::new(replay_binary::path().unwrap())
-        .args([
-            "--exact",
-            "join_correspondences_survive_fresh_process_replay_and_further_joins",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output();
-    std::fs::remove_file(path).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "cold replay failed: {}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    replay_in_child(
+        "join_correspondences_survive_fresh_process_replay_and_further_joins",
+        INPUT,
+        &wire,
+        RECEIPT,
     );
 }
 
+/// Reject invalid join edges and selectors and distinguish graph-size refusal from a retryable
+/// promotion limit.
 #[test]
 fn join_recipes_validate_original_selectors_references_and_resource_retries() {
     use SelectedPolynomialDefinitionNode as Node;
@@ -444,6 +541,8 @@ fn join_recipes_validate_original_selectors_references_and_resource_retries() {
     }
 }
 
+/// Reconsume a generator over a foreign radical base after reconstruction without growing the
+/// joined tower.
 #[test]
 fn foreign_native_coefficient_maps_survive_generator_reuse_and_replay() {
     let context = TestContext::strict();
@@ -529,6 +628,7 @@ fn foreign_native_coefficient_maps_survive_generator_reuse_and_replay() {
     );
 }
 
+/// Require one strict root in the open interval (1, 2) over the supplied parent.
 fn value_from_selection(
     parent: &SelectedPolynomialField,
     coefficients: Vec<SelectedPolynomialValue>,
@@ -541,6 +641,8 @@ fn value_from_selection(
     )
 }
 
+/// Inject negative divisors into both representations and verify the resulting signed values
+/// after replay.
 #[test]
 fn replay_preserves_valid_negative_native_and_polynomial_denominators() {
     use SelectedPolynomialDefinitionNode as Node;
@@ -590,11 +692,15 @@ fn replay_preserves_valid_negative_native_and_polynomial_denominators() {
     cube_is(&again[2], -2);
 }
 
+/// Count diagnostic bytes and interrupt formatting on crossing the fixture limit.
 struct BoundedDebug {
+    /// Total bytes offered, including the chunk that crossed the limit.
     bytes: usize,
+    /// Largest accepted byte count for one rendering.
     limit: usize,
 }
 impl std::fmt::Write for BoundedDebug {
+    /// Accumulate the UTF-8 byte length before deciding whether formatting may continue.
     fn write_str(&mut self, text: &str) -> std::fmt::Result {
         self.bytes += text.len();
         if self.bytes > self.limit {
@@ -604,6 +710,7 @@ impl std::fmt::Write for BoundedDebug {
         }
     }
 }
+/// Return the number of diagnostic bytes offered and whether formatting completed within 2048 bytes.
 fn diagnostic_size(value: &impl std::fmt::Debug) -> (usize, bool) {
     let mut writer = BoundedDebug {
         bytes: 0,
@@ -612,6 +719,7 @@ fn diagnostic_size(value: &impl std::fmt::Debug) -> (usize, bool) {
     let completed = std::fmt::write(&mut writer, format_args!("{value:?}")).is_ok();
     (writer.bytes, completed)
 }
+/// Bound diagnostic size at four tower depths while independently checking each square-root relation.
 #[test]
 fn shared_selected_field_and_value_diagnostics_are_shallow() {
     let context = TestContext::strict();
@@ -652,6 +760,8 @@ fn shared_selected_field_and_value_diagnostics_are_shallow() {
     );
 }
 
+/// Replay a divisor invertible only at the selected root, use its quotient in a new selection
+/// and reject a zero divisor.
 #[test]
 fn joined_nonunit_quotient_replays_before_dependent_selection() {
     let context = TestContext::strict();
@@ -792,6 +902,7 @@ fn joined_nonunit_quotient_replays_before_dependent_selection() {
     assert_eq!(context.approximations(), 0);
 }
 
+/// Encode two independently constructed equal roots together with their two joined images.
 fn equal_generator_graph() -> SelectedPolynomialDefinition {
     let a = root(2);
     let b = root(2);
@@ -809,12 +920,14 @@ fn equal_generator_graph() -> SelectedPolynomialDefinition {
     .unwrap()
 }
 
+/// Check source identity, constant coordinates and zero-promotion reuse across policy transitions.
 fn verify_equal_generator_graph(
     graph: &SelectedPolynomialDefinition,
 ) -> Vec<SelectedPolynomialValue> {
     use SelectedPolynomialDefinitionNode as Node;
     let values = value(graph.replay(10000, &TestContext::strict()).unwrap());
-    assert_eq!(values.len(), 4);
+    assert!(has_original_join_operands(graph));
+    assert_join_fields(&values);
     for v in &values {
         cube_is(v, 2);
     }
@@ -851,15 +964,20 @@ fn verify_equal_generator_graph(
     values
 }
 
+/// Replay equal roots with distinct sources, verify a failed selector, and retry a refused join.
 #[test]
 fn equal_generator_reduction_replays_fresh_with_original_selections_and_retries() {
+    /// Location of the graph supplied to the fresh receiver.
     const INPUT: &str = "HYPERSOLVE_EQUAL_GENERATOR_REPLAY_INPUT";
+    /// Emitted after both generations of this fixture pass all relation checks.
+    const RECEIPT: &str = "JOIN_REPLAY equal generators";
     if let Some(path) = std::env::var_os(INPUT) {
         let graph = codec::decode(&std::fs::read_to_string(path).unwrap());
         let values = verify_equal_generator_graph(&graph);
         let next = SelectedPolynomialDefinition::from_values(&values, 10000).unwrap();
         assert_eq!(codec::encode(&next), codec::encode(&graph));
         verify_equal_generator_graph(&next);
+        println!("{RECEIPT}");
         return;
     }
     let a = root(2);
@@ -910,32 +1028,14 @@ fn equal_generator_reduction_replays_fresh_with_original_selections_and_retries(
             SelectedPolynomialError::NoRoot
         ))
     ));
-    let path = std::env::temp_dir().join(format!(
-        "hypersolve-equal-generator-{}-{}.json",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::write(&path, codec::encode(&graph)).unwrap();
-    let child = std::process::Command::new(replay_binary::path().unwrap())
-        .args([
-            "--exact",
-            "equal_generator_reduction_replays_fresh_with_original_selections_and_retries",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output();
-    std::fs::remove_file(path).unwrap();
-    let child = child.unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    replay_in_child(
+        "equal_generator_reduction_replays_fresh_with_original_selections_and_retries",
+        INPUT,
+        &codec::encode(&graph),
+        RECEIPT,
     );
 }
 
 #[path = "support/replay_binary.rs"]
+/// Locate the native libtest or its configured WASI replay driver.
 mod replay_binary;

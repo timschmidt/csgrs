@@ -1,6 +1,7 @@
 //! A common field preserves each source selection and its dependent values.
 #[path = "support/recursive_quadratic.rs"]
 #[allow(dead_code)]
+/// Shared selected native roots and exact predicate policies.
 mod support;
 
 use hyperreal::{Real, RealSign};
@@ -10,12 +11,14 @@ use hypersolve::selected_polynomial_field::{SelectedPolynomialField, SelectedPol
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use support::*;
 
+/// Require a completed classification before using a selected field or quotient.
 fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
     match value {
         Classification::Decided(value) => value,
         other => panic!("expected exact completion, got {other:?}"),
     }
 }
+/// Create an independent native coefficient field with unit squared speeds and no selected axes.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
         RecursiveQuadraticField::base(
@@ -26,12 +29,14 @@ fn base() -> SelectedPolynomialField {
         .unwrap(),
     )
 }
+/// Embed ascending integer coefficients into the field used to select the next generator.
 fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<SelectedPolynomialValue> {
     values
         .iter()
         .map(|v| field.constant(Real::from(*v)).unwrap())
         .collect()
 }
+/// Require a single distinct root in the open integer interval under the strict policy.
 fn select(
     field: &SelectedPolynomialField,
     values: Vec<SelectedPolynomialValue>,
@@ -49,6 +54,7 @@ fn select(
             .unwrap(),
     )
 }
+/// Select the root of t raised to the given positive degree minus the retained radicand in (1, 2).
 fn root(
     parent: &SelectedPolynomialField,
     radicand: &SelectedPolynomialValue,
@@ -59,11 +65,13 @@ fn root(
     p[degree] = parent.constant(real(1)).unwrap();
     select(parent, p, 1, 2)
 }
+/// Multiply within the retained field, using its unit for exponent zero.
 fn power(value: &SelectedPolynomialValue, exponent: usize) -> SelectedPolynomialValue {
     (0..exponent).fold(value.field().constant(real(1)).unwrap(), |result, _| {
         result.multiply(value).unwrap()
     })
 }
+/// Require a strict zero sign on the selected roots.
 fn is_zero(value: &SelectedPolynomialValue) {
     assert_eq!(
         value.sign(&TestContext::strict()).unwrap(),
@@ -71,6 +79,7 @@ fn is_zero(value: &SelectedPolynomialValue) {
     );
 }
 
+/// Embed both divergent roots and a guarded quotient, then select a square root of their sum.
 #[test]
 fn divergent_generators_embed_quotients_and_feed_a_further_selection() {
     let q = base();
@@ -126,6 +135,8 @@ fn divergent_generators_embed_quotients_and_feed_a_further_selection() {
     assert!(join.field().parent().unwrap().shares_authority(&b_field));
 }
 
+/// Check equal cubic selections with different multiplicities and distinguish opposite
+/// quadratic roots.
 #[test]
 fn independently_selected_equal_values_and_opposite_roots_are_distinguished() {
     let q = base();
@@ -159,6 +170,8 @@ fn independently_selected_equal_values_and_opposite_roots_are_distinguished() {
     );
 }
 
+/// Check both positive branches and their defining powers after transport across unrelated
+/// native bases.
 #[test]
 fn foreign_native_roots_and_radicals_keep_their_relations() {
     let first_native = RecursiveQuadraticField::base(
@@ -195,6 +208,9 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
     let y = join.embed(&c.generator().unwrap()).unwrap();
     let mapped_s = join.embed(&s).unwrap();
     let mapped_r = join.embed(&r).unwrap();
+    for positive in [&mapped_s, &mapped_r] {
+        assert_sign(positive.sign(&TestContext::strict()), RealSign::Positive);
+    }
     is_zero(
         &power(&x, 9)
             .subtract(&join.field().constant(real(2)).unwrap())
@@ -217,6 +233,7 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
     is_zero(&quotient.multiply(&y).unwrap().subtract(&x).unwrap());
 }
 
+/// Prove the joined difference equals the positive rational gap of 2⁻¹⁶⁰.
 #[test]
 fn joining_preserves_nearby_distinct_selected_roots() {
     let q = base();
@@ -262,6 +279,7 @@ fn joining_preserves_nearby_distinct_selected_roots() {
     );
 }
 
+/// Refuse a new promotion at zero budget, retry once, and reuse an ancestor with zero promotions.
 #[test]
 fn join_budget_refusal_retries_and_ancestor_join_reuses_authority() {
     let q = base();
@@ -305,6 +323,8 @@ fn join_budget_refusal_retries_and_ancestor_join_reuses_authority() {
     assert_eq!(policy.approximations(), 0);
 }
 
+/// Check linear internal coordinates, the retained repeated equation, replay and a dependent
+/// cube root.
 #[test]
 fn equal_join_generators_retain_original_relations_with_linear_coordinates() {
     use hypersolve::selected_polynomial_field::{
