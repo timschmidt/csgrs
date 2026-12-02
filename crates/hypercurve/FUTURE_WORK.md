@@ -2487,7 +2487,8 @@ save/reload, reversal, split and another save/reload in a fresh process.
 Malformed references, original guards, depth/promotion/refinement refusal and
 larger retries remain explicit. Complementary enclosures preserve exact bounds.
 
-All 24 affected qualification groups pass: full solver release
+The archived point-increment run passed all 24 affected qualification groups.
+These included full solver release
 (1,269 passed, 0 ignored),
 minimal solver tests (1,266 passed), full
 Hypercurve (2,950 passed,
@@ -2503,13 +2504,15 @@ readers reject new variants while existing record encodings remain unchanged.
 
 Shared promotion/refinement counts and native byte/depth limits do not bound
 total arithmetic, coefficient growth, memory, elapsed time or cancellation.
-Seven original polynomial region offset/corner operations still return
-Unsupported, with all three controls passing on this revision. Three original
-derivative success expectations also return Unsupported at generated query
-parameters; the represented-parameter and evaluation control passes. General
-query parameter derivatives and region/offset/corner closure remain open. No universal
-closure or performance claim is made; full pre-push qualification of this
-increment remains required. This entry supersedes earlier point-query and
+At that checkpoint seven polynomial region offset/corner operations returned
+Unsupported and all three controls passed. The native parabola, retained
+parabola and rational quotient also returned Unsupported for derivatives
+at a generated query parameter. The represented-parameter and evaluation
+control passed. The later selected query derivative increment below covers
+those three rational-source cases. General query derivatives and
+region/offset/corner closure require separate evidence. The 24 groups record
+the focused qualification available at that checkpoint. Full pre-push
+qualification was still pending then. This entry supersedes earlier point-query and
 native-parameter gaps only for its demonstrated domain.
 
 **2026-10-28 selected-field root-discovery increment:**

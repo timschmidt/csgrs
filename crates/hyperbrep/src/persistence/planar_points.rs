@@ -5,20 +5,26 @@ use super::selection::RawSelection;
 use super::*;
 use hypercurve::{CurvePointDefinition2, HomogeneousControl2, Similarity2};
 
+/// Bivariate quotient defining two output coordinates over one source point.
+/// Coefficient rows index powers of x, and entries in each row index powers of y.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawRationalMap {
+    /// Horizontal and vertical numerator coefficients in source coordinates.
     numerators: [Vec<Vec<Real>>; 2],
+    /// Common denominator whose original nonzero condition must hold at the source.
     denominator: Vec<Vec<Real>>,
 }
 
 impl RawRationalMap {
+    /// Copy the three original coefficient tables into the archive.
     pub(super) fn from_map(map: &hypercurve::RationalMap2) -> Self {
         Self {
             numerators: map.numerators().clone().map(|p| p.coefficients),
             denominator: map.denominator().coefficients.clone(),
         }
     }
+    /// Rebuild the map for evaluation and pole checking on its decoded source.
     pub(super) fn into_map(self) -> hypercurve::RationalMap2 {
         hypercurve::RationalMap2::new(
             self.numerators.map(hypersolve::BivariatePolynomial::new),
@@ -27,64 +33,116 @@ impl RawRationalMap {
     }
 }
 
+/// A planar point recipe or an index into the shared selection graph.
+/// Replay delegates incidence, pole and root-selection checks to Hypercurve.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) enum RawPlanarPoint {
-    Reference(usize),
-    Coordinates([Real; 2]),
+    /// Index of a previously decoded planar-point node.
+    Reference(
+        /// Selection table slot with planar-point type.
+        usize,
+    ),
+    /// Authored affine coordinates of a point.
+    Coordinates(
+        /// Exact x and y in model order.
+        [Real; 2],
+    ),
+    /// Point (r, 0) for one real root of a polynomial with selected coefficients.
     SelectedPolynomialRoot {
+        /// Parameter recipes for the coefficients in ascending power order.
         coefficients: Vec<RawParameter>,
+        /// Lower and upper endpoints of the root selector.
         interval: [Real; 2],
+        /// Optional singleton value to validate against the interval and equation.
         exact_root: Option<Real>,
     },
+    /// Image of one retained planar point under a guarded rational map.
     RationalImage {
+        /// Input point shared by both coordinate quotients.
         source: Box<RawPlanarPoint>,
+        /// Coordinate polynomials and common denominator.
         map: RawRationalMap,
     },
+    /// Point assembled from two independently sourced rational coordinates.
     RationalQueryPair {
+        /// Source point for each coordinate, in x and y order.
         sources: Box<[RawPlanarPoint; 2]>,
+        /// Numerator tables evaluated on the corresponding source.
         numerators: [Vec<Vec<Real>>; 2],
+        /// Original denominator guards for the two source queries.
         denominators: [Vec<Vec<Real>>; 2],
     },
+    /// Point (t, y) on one selected ordinate of the fiber equation.
     PolynomialFiber {
+        /// Coefficient table for the equation in t and y.
         equation: Vec<Vec<Real>>,
+        /// Selected abscissa specializing the fiber.
         parameter: RawParameter,
+        /// Ordinate bounds identifying the intended root.
         interval: [Real; 2],
+        /// Optional exact ordinate rechecked on the selected fiber.
         exact_root: Option<Real>,
     },
+    /// Evaluation of a rational Bézier curve at a retained parameter.
     Rational {
+        /// Weighted x, weighted y and weight of each control in traversal order.
         homogeneous_controls: Vec<[Real; 3]>,
+        /// Source parameter at which to evaluate the homogeneous controls.
         parameter: RawParameter,
     },
+    /// Two univariate rational functions evaluated at the same Bézier parameter.
     RationalExpression {
+        /// Shared parameter in the Bézier source chart.
         parameter: RawParameter,
+        /// Ascending coefficients of the horizontal numerator.
         x_numerator: Vec<Real>,
+        /// Ascending coefficients of the vertical numerator.
         y_numerator: Vec<Real>,
+        /// Shared polynomial whose value must be nonzero.
         denominator: Vec<Real>,
     },
+    /// Point on a signed normal parallel of a retained Bézier source.
     Parallel {
+        /// Bézier source supporting the parallel.
         source: RawParallelSource,
+        /// Signed normal offset from that source.
         distance: Real,
+        /// Parameter of the source at the evaluation point.
         parameter: RawParameter,
     },
+    /// Affine similarity applied to a selected point.
     Similarity {
+        /// Point before the transform.
         source: Box<RawPlanarPoint>,
+        /// Linear matrix entries in row order followed by x and y translations.
         coefficients: [Real; 6],
     },
+    /// Intersection of the two infinite lines through the given endpoint pairs.
     SupportingLineIntersection {
+        /// Points defining the first supporting line.
         first: Box<[RawPlanarPoint; 2]>,
+        /// Points defining the second supporting line.
         second: Box<[RawPlanarPoint; 2]>,
     },
+    /// Point offset from a chord origin along its unit tangent or left normal.
     ChordDisplacement {
+        /// Curve defining the straight displacement frame.
         source: Box<RawPcurve>,
+        /// Explicit origin when the displacement starts away from the selected endpoint.
         origin: Option<Box<RawPlanarPoint>>,
+        /// Select the final endpoint as the implicit origin.
         at_end: bool,
+        /// Signed distance in the chosen unit direction.
         distance: Real,
+        /// Final x and y translation after the displacement.
         translation: [Real; 2],
+        /// Choose the left normal when true and the forward tangent otherwise.
         left_normal: bool,
     },
 }
 
 impl GraphEncoder {
+    /// Encode a planar point as a shared selection reference on the archive traversal stack.
     pub(super) fn planar_point(
         &mut self,
         point: &hypercurve::CurvePoint2,
@@ -92,6 +150,8 @@ impl GraphEncoder {
         super::grow_stack(|| self.planar_point_unbounded(point))
     }
 
+    /// Reuse a previously encoded point or emit its dependencies before its recipe.
+    /// The caller provides stack growth for recursive point traversal.
     fn planar_point_unbounded(
         &mut self,
         point: &hypercurve::CurvePoint2,
@@ -176,6 +236,7 @@ impl GraphEncoder {
         self.selection(RawSelection::PlanarPoint(Box::new(raw)))
     }
 
+    /// Register the source point before storing its map with the original denominator.
     #[inline(never)]
     fn encode_rational_image(
         &mut self,
@@ -189,6 +250,7 @@ impl GraphEncoder {
         self.planar_selection(raw)
     }
 
+    /// Register both source points and store their coordinate-specific pole guards.
     #[inline(never)]
     fn encode_rational_query_pair(
         &mut self,
@@ -207,6 +269,7 @@ impl GraphEncoder {
         self.planar_selection(raw)
     }
 
+    /// Encode ascending coefficients as shared parameter recipes and retain the root selector.
     #[inline(never)]
     fn encode_selected_polynomial_root(
         &mut self,
@@ -229,6 +292,7 @@ impl GraphEncoder {
         self.planar_selection(raw)
     }
 
+    /// Store the equation with its selected abscissa and ordinate isolator.
     #[inline(never)]
     fn encode_polynomial_fiber(
         &mut self,
@@ -245,6 +309,7 @@ impl GraphEncoder {
         self.planar_selection(raw)
     }
 
+    /// Store homogeneous Bézier controls and the selected evaluation parameter.
     #[inline(never)]
     fn encode_rational(
         &mut self,
@@ -262,6 +327,7 @@ impl GraphEncoder {
         self.planar_selection(raw)
     }
 
+    /// Store both power-basis numerators, the denominator and their common parameter.
     #[inline(never)]
     fn encode_rational_expression(
         &mut self,
@@ -279,6 +345,7 @@ impl GraphEncoder {
         self.planar_selection(raw)
     }
 
+    /// Record the source, signed normal distance and evaluation parameter.
     #[inline(never)]
     fn encode_parallel(
         &mut self,
@@ -293,6 +360,7 @@ impl GraphEncoder {
         self.planar_selection(raw)
     }
 
+    /// Register the source point and store the exact affine coefficients for replay validation.
     #[inline(never)]
     fn encode_similarity(
         &mut self,
@@ -314,6 +382,7 @@ impl GraphEncoder {
         self.planar_selection(raw)
     }
 
+    /// Register both pairs of defining points before serializing their intersection.
     #[inline(never)]
     fn encode_supporting_line_intersection(
         &mut self,
@@ -330,6 +399,7 @@ impl GraphEncoder {
         self.planar_selection(raw)
     }
 
+    /// Encode the chord, optional origin, directed step and translation as one point recipe.
     #[inline(never)]
     fn encode_chord_displacement(
         &mut self,
@@ -355,6 +425,7 @@ impl GraphEncoder {
 }
 
 impl SelectionGraph {
+    /// Reconstruct a planar point in the validated selection table, allowing stack growth.
     pub(super) fn planar_point(
         &self,
         raw: RawPlanarPoint,
@@ -362,6 +433,8 @@ impl SelectionGraph {
         super::grow_stack(|| self.planar_point_unbounded(raw))
     }
 
+    /// Resolve typed references and rebuild the original Hypercurve point definition.
+    /// Selectors, map denominators and geometric preconditions are checked on reconstruction.
     fn planar_point_unbounded(
         &self,
         raw: RawPlanarPoint,
@@ -505,10 +578,12 @@ impl SelectionGraph {
 }
 
 #[cfg(test)]
+/// Local admission witnesses for selected polynomial fibers.
 mod tests {
     use super::*;
 
     #[test]
+    /// Round-trip the positive cube root over √2 and reject an invalid exact ordinate or disjoint selector.
     fn polynomial_fiber_archive_replays_and_rejects_forged_witnesses() {
         let base = hypercurve::BezierParameter2::Algebraic(
             hypercurve::BezierAlgebraicParameter2::try_isolate(

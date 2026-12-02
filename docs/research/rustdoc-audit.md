@@ -36788,10 +36788,59 @@ adapter suites passed 11. Focused release Clippy passed with warnings denied.
 The signed arc, paint replay, dimension underflow and corner underflow
 capability fixtures all passed with stable inputs.
 
+## Selected polynomial points and parameters in model archives (2 December 2026)
+
+| Whole file reviewed | Scope |
+| --- | --- |
+| `crates/hyperbrep/src/persistence/planar_points.rs` | Twelve point record variants, coefficient and denominator tables, selected references, encoder memoization, recursive replay and the forged-fiber unit test. |
+| `crates/hyperbrep/tests/selected_query_archive.rs` | Independent cubic roots, source-bound parabola restriction, dependent fibers, nonlinear line contacts, typed admission failures and continuation after subdivision. |
+| `crates/hyperbrep/tests/selected_coefficient_roots.rs` | Positive sixth-root selection, original coefficient guards, invalid references and selectors, linear table size, logical dependency depth, 256 KiB worker and larger-limit retry. |
+| `crates/hyperbrep/tests/support/archive_graph.rs` | JSON fixture traversal through typed planar point and chord references, numeric endpoint indices, bounded indirection and mutable access to the resolved definition. |
+| `crates/hyperbrep/tests/support/model_replay.rs` | Producer and receiver assertions, stdin transfer, external archive path support, child exit and fixture-specific completion after verification. |
+
+The model archive owns graph references and admission. Hypercurve checks
+the selected geometry (P6, P15, P18–P20, P27, P35, P37). On `07f1e15a8`
+the three query receivers could run zero tests and both coefficient receivers
+could do the same. All eleven tests passed in isolated builds with those
+filters and altered geometry. The query fixture translated chords by two
+units and the coefficient fixture doubled the displacement along its affine
+image line. The checks now compare both chord endpoint coordinates and
+recover the position on the affine line from the selected input. They also
+check each endpoint of both reloaded parabola pieces against its parameter
+and equation. Each parent rejects substitution of an unrelated passing
+receiver. Both original geometry mutations fail the strengthened assertions.
+
+Current archive tests distinguish a zero original denominator, a wrong root
+interval, a missing coefficient reference and a coefficient of the wrong
+type. A separately supplied archive file passed the small-stack receiver.
+Ordinary fresh-process fixtures now use stdin, including the 256 KiB test
+whose worker decodes, re-encodes, validates and drops the model.
+
+Private Rustdoc rendered the library and both harnesses with warnings denied.
+Compiler JSON reports all 35 fields and tuple payloads and all 67 authored
+named items documented in the planar-point module. Eight derived members
+have no attached prose. Inspected rendered selector fields, map coefficient
+order, the replay helper and the fixture selector. Rustc expansion registered
+five query and six coefficient tests.
+
+The October point-and-parameter record matched its index digest across
+1,576 files and 91,256,621 bytes. Its admission report records 24 successful
+source-stable groups at the qualified snapshot based on `c57653e996`.
+A separate focused run lists 30 groups. The archived boundary includes
+three unsupported rational derivatives and seven unsupported region edits
+at that checkpoint. The later derivative increment covers the two parabola
+cases and the rational quotient.
+
+On this revision, the 13 selected polynomial point tests and 12 derivative
+tests passed. All eleven model fixtures and the encoder’s forged-fiber unit
+test passed. The metadata fixture also checks that a malformed scalar reaches
+the JSON decoding error when the exact size limits admit it. Focused release
+Clippy and private Rustdoc passed with warnings denied.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the selected polynomial point and parameter increment
+Hypercurve future-work ledger at the selected-field root-discovery increment
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
