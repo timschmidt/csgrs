@@ -13,6 +13,9 @@
     feature = "float-enclosure"
 ))]
 use hyperlattice_interval::{IntervalArithmetic, IntervalMatrix, IntervalVector};
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
 
 /// Enumerate independent endpoint choices to bound a sum of products with i64 arithmetic.
 ///
@@ -246,10 +249,19 @@ fn exhaustive_dyadic_exact_oracles() {
 #[cfg(feature = "float-enclosure")]
 #[test]
 /// Run the finite integer corpus for f32 and f64 certified enclosures without slack.
-/// These small integer values/results are exactly representable. This test requires a
-/// qualified floating backend and has no skip branch for unsupported environments.
+/// All small integer values and results are exactly representable. Off the qualified
+/// targets, a zero-dimensional unit exists but its dot product requires a scalar zero.
 fn exhaustive_strict_float_exact_oracles() {
-    use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
+    use hyperlattice_interval::IntervalLatticeError;
+    use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
+    if !ieee::qualified() {
+        let f = IntervalVector::<F32Enclosure, 0>::new([]).unwrap();
+        let d = IntervalVector::<F64Enclosure, 0>::new([]).unwrap();
+        let error = IntervalLatticeError::Scalar(IntervalError::UnqualifiedEnvironment);
+        assert_eq!(f.dot(&f, &mut ()), Err(error));
+        assert_eq!(d.dot(&d, &mut ()), Err(error));
+        return;
+    }
     exact_products(|a, b| F32Enclosure::new(a as f32, b as f32).unwrap(), || ());
     exact_products(|a, b| F64Enclosure::new(a.into(), b.into()).unwrap(), || ());
 }
@@ -290,6 +302,12 @@ mod fixed {
                         assert!(lo * 4 <= oracle.0 && hi * 4 >= oracle.1);
                         // Two separately rounded products: at most two grid units of slack.
                         assert!(oracle.0 - lo * 4 < 8 && hi * 4 - oracle.1 < 8);
+                        let first = dot_bounds(&[*a], &[*c]);
+                        let second = dot_bounds(&[*b], &[*d]);
+                        // Each raw product is on the sixteenth grid. Round each
+                        // independently to quarters before summing, as the public dot does.
+                        assert_eq!(lo, first.0.div_euclid(4) + second.0.div_euclid(4));
+                        assert_eq!(hi, -(-first.1).div_euclid(4) - (-second.1).div_euclid(4));
                     }
                 }
             }
@@ -506,10 +524,11 @@ fn shared_budget_copies_exhaustion_and_retry() {
 #[test]
 /// Check exact work-boundary behavior for a two-coordinate dyadic scaling fixture.
 /// Measured work completes with zero remaining; one fewer unit fails and a fresh larger
-/// budget reproduces the result. Expected geometry here comes from the initial run;
-/// independent scaling bounds are supplied by the separate exact-product corpus.
+/// budget reproduces the result. Extreme endpoint products give the independent
+/// lane bounds [-9/4, 3/2] and [-21/8, 7/4].
 fn vector_scale_shares_work_across_coordinates_and_retries() {
-    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I};
+    use hyperlattice_interval::IntervalLatticeError;
+    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
     let x = IntervalVector::new([
         I::new((-2).into(), 3.into(), -1).unwrap(),
         I::new(4.into(), 7.into(), -2).unwrap(),
@@ -518,13 +537,20 @@ fn vector_scale_shares_work_across_coordinates_and_retries() {
     let scalar = I::new((-3).into(), 2.into(), -1).unwrap();
     let mut measured = DyadicBudget::new(256, 1_000_000);
     let expected = x.scale(&scalar, &mut measured).unwrap();
+    assert_eq!(
+        expected.lanes(),
+        Some(&[
+            I::new((-9).into(), 6.into(), -2).unwrap(),
+            I::new((-21).into(), 14.into(), -3).unwrap(),
+        ])
+    );
     let work = 1_000_000 - measured.remaining_work();
     let mut exact = DyadicBudget::new(256, work);
     assert_eq!(x.scale(&scalar, &mut exact).unwrap(), expected);
     assert_eq!(exact.remaining_work(), 0);
-    assert!(
-        x.scale(&scalar, &mut DyadicBudget::new(256, work - 1))
-            .is_err()
+    assert_eq!(
+        x.scale(&scalar, &mut DyadicBudget::new(256, work - 1)),
+        Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
     );
     assert_eq!(
         x.scale(&scalar, &mut DyadicBudget::new(256, 1_000_000))
@@ -639,12 +665,12 @@ fn rectangular_fixed_products() {
 }
 #[cfg(feature = "float-enclosure")]
 #[test]
-/// Run both IEEE rectangular corpora when the f32 backend reports support.
-/// Otherwise the test body skips both precisions; a passed test alone on that target
-/// would not establish that either corpus executed.
+/// Check both rectangular corpora on qualified targets. Otherwise a 2×0 by 0×3
+/// product must report the scalar environment failure for its first output zero.
 fn rectangular_ieee_products() {
-    use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
-    if F32Enclosure::backend_supported() {
+    use hyperlattice_interval::IntervalLatticeError;
+    use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
+    if ieee::qualified() {
         rectangular_products_and_composition(
             |a, b| F32Enclosure::new(a as f32, b as f32).unwrap(),
             || (),
@@ -652,6 +678,18 @@ fn rectangular_ieee_products() {
         rectangular_products_and_composition(
             |a, b| F64Enclosure::new(f64::from(a), f64::from(b)).unwrap(),
             || (),
+        );
+    } else {
+        let error = IntervalLatticeError::Scalar(IntervalError::UnqualifiedEnvironment);
+        let f = IntervalMatrix::<F32Enclosure, 2, 0>::new([[], []]).unwrap();
+        let d = IntervalMatrix::<F64Enclosure, 2, 0>::new([[], []]).unwrap();
+        assert_eq!(
+            f.mul_matrix::<3>(&IntervalMatrix::new([]).unwrap(), &mut ()),
+            Err(error)
+        );
+        assert_eq!(
+            d.mul_matrix::<3>(&IntervalMatrix::new([]).unwrap(), &mut ()),
+            Err(error)
         );
     }
 }

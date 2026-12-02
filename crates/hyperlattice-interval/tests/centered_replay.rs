@@ -4,6 +4,8 @@
 //! Optional rational promotion and IEEE projections exercise reuse after decoding.
 
 #![cfg(all(feature = "fixed", feature = "serde"))]
+#[path = "support/replay.rs"]
+mod replay;
 use hyperlattice_interval::{
     CenteredMatrix, CenteredVector, IntervalLatticeError, IntervalVector,
     hyperinterval::{FixedInterval, IntervalError},
@@ -15,14 +17,16 @@ type I = FixedInterval<i64, 0>;
 /// Check exact source encoding identity and retain components after projection overflow.
 /// The child optionally promotes fixed components to rational endpoints and checks
 /// intersection, and replays an IEEE matrix with subnormal radii before transpose.
-/// The parent invokes this exact test and checks captured status without an internal
-/// timeout. Clear the marker and companion float payload to exercise parent setup.
+/// The parent invokes this exact test and requires success and a receipt for each source. Clear
+/// the marker and companion float payload to exercise parent setup.
 fn authored_definition_replays_in_fresh_process() {
+    /// Fully qualified child test filter used in the completion receipt.
+    const CASE: &str = "authored_definition_replays_in_fresh_process";
     /// Mandatory fixed-source JSON payload and child selector; readable values bypass spawn.
     const KEY: &str = "HYPERLATTICE_AUTHORED_CENTER_RADIUS";
-    if let Ok(text) = std::env::var(KEY) {
-        let form: CenteredVector<I, 2> = serde_json::from_str(&text).unwrap();
-        assert_eq!(serde_json::to_string(&form).unwrap(), text);
+    if let Ok(payload) = std::env::var(KEY) {
+        let form: CenteredVector<I, 2> = serde_json::from_str(&payload).unwrap();
+        assert_eq!(serde_json::to_string(&form).unwrap(), payload);
         assert_eq!(
             form.enclosure(&mut ()),
             Err(IntervalLatticeError::Scalar(IntervalError::Overflow))
@@ -59,9 +63,9 @@ fn authored_definition_replays_in_fresh_process() {
         #[cfg(feature = "float-enclosure")]
         {
             use hyperlattice_interval::hyperinterval::F64Enclosure as F;
-            let text = std::env::var("HYPERLATTICE_AUTHORED_CENTER_RADIUS_FLOAT").unwrap();
-            let form: CenteredMatrix<F, 1, 2> = serde_json::from_str(&text).unwrap();
-            assert_eq!(serde_json::to_string(&form).unwrap(), text);
+            let payload = std::env::var("HYPERLATTICE_AUTHORED_CENTER_RADIUS_FLOAT").unwrap();
+            let form: CenteredMatrix<F, 1, 2> = serde_json::from_str(&payload).unwrap();
+            assert_eq!(serde_json::to_string(&form).unwrap(), payload);
             let result = form.enclosure(&mut ()).unwrap();
             assert_eq!(
                 result.rows().unwrap()[0][0].bounds(),
@@ -82,7 +86,9 @@ fn authored_definition_replays_in_fresh_process() {
                     .unwrap(),
                 result
             );
+            replay::confirm(CASE, "HYPERLATTICE_AUTHORED_CENTER_RADIUS_FLOAT", &payload);
         }
+        replay::confirm(CASE, KEY, &payload);
         return;
     }
     let form = CenteredVector::new(
@@ -90,34 +96,22 @@ fn authored_definition_replays_in_fresh_process() {
         IntervalVector::new([I::point(1).unwrap(), I::point(2).unwrap()]).unwrap(),
     )
     .unwrap();
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-    child
-        .args([
-            "--exact",
-            "authored_definition_replays_in_fresh_process",
-            "--nocapture",
-        ])
-        .env(KEY, serde_json::to_string(&form).unwrap());
-    #[cfg(feature = "float-enclosure")]
-    {
-        use hyperlattice_interval::{IntervalMatrix, hyperinterval::F64Enclosure as F};
-        let tiny = F::point(f64::from_bits(1)).unwrap();
-        let form = CenteredMatrix::new(
-            IntervalMatrix::new([[F::point(1.0).unwrap(), tiny]]).unwrap(),
-            IntervalMatrix::new([[tiny, tiny]]).unwrap(),
-        )
-        .unwrap();
-        child.env(
-            "HYPERLATTICE_AUTHORED_CENTER_RADIUS_FLOAT",
-            serde_json::to_string(&form).unwrap(),
-        );
-    }
-    let output = child.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    replay::run(
+        CASE,
+        &[
+            (KEY, serde_json::to_string(&form).unwrap()),
+            #[cfg(feature = "float-enclosure")]
+            ("HYPERLATTICE_AUTHORED_CENTER_RADIUS_FLOAT", {
+                use hyperlattice_interval::{IntervalMatrix, hyperinterval::F64Enclosure as F};
+                let tiny = F::point(f64::from_bits(1)).unwrap();
+                let form = CenteredMatrix::new(
+                    IntervalMatrix::new([[F::point(1.0).unwrap(), tiny]]).unwrap(),
+                    IntervalMatrix::new([[tiny, tiny]]).unwrap(),
+                )
+                .unwrap();
+                serde_json::to_string(&form).unwrap()
+            }),
+        ],
     );
 }
 

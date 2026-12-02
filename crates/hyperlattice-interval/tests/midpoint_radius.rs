@@ -14,6 +14,9 @@
 use hyperlattice_interval::{
     IntervalArithmetic, IntervalMatrix, IntervalVector, MidpointRadiusMatrix, MidpointRadiusVector,
 };
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
 
 /// Check all 15^3 three-interval combinations with a backend-specific half oracle.
 ///
@@ -284,14 +287,12 @@ fn dyadic_decomposition_and_reconstruction() {
     );
 }
 
-#[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+#[cfg(feature = "float-enclosure")]
 #[test]
-/// On x86_64, check both IEEE families using exactly representable small half-integers.
-/// Additional lanes require an enclosure for half a subnormal and preserve the maximum
-/// finite radius of the full symmetric span. Reconstruction retains the original bounds.
-/// This cfg-gated test supplies no execution evidence for other qualified architectures.
+/// Check both IEEE widths on qualified targets, including half a subnormal and
+/// the full symmetric span. Elsewhere, unit projections need no scalar ingress.
 fn float_decomposition_and_reconstruction() {
-    use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
+    use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
     /// Instantiate one IEEE precision's half-integer corpus and subnormal/extreme-span checks.
     /// The small n*0.5 oracle is exactly representable; the tiny case intentionally is not a point.
     macro_rules! family {
@@ -308,16 +309,37 @@ fn float_decomposition_and_reconstruction() {
             ])
             .unwrap();
             let form = source.midpoint_radius();
-            assert!(!form.midpoint_enclosure(&mut ()).unwrap().is_singleton());
             assert_eq!(
-                form.radius_enclosure(&mut ()).unwrap().lanes().unwrap()[1],
-                <$i>::point(<$f>::MAX).unwrap()
+                form.midpoint_enclosure(&mut ()).unwrap().lanes().unwrap(),
+                &[<$i>::new(0., tiny).unwrap(), <$i>::point(0.).unwrap()]
+            );
+            assert_eq!(
+                form.radius_enclosure(&mut ()).unwrap().lanes().unwrap(),
+                &[
+                    <$i>::new(0., tiny).unwrap(),
+                    <$i>::point(<$f>::MAX).unwrap()
+                ]
             );
             assert_eq!(form.into_intervals(), source);
         }};
     }
-    family!(F32Enclosure, f32);
-    family!(F64Enclosure, f64);
+    if ieee::qualified() {
+        family!(F32Enclosure, f32);
+        family!(F64Enclosure, f64);
+    } else {
+        let f = IntervalVector::<F32Enclosure, 0>::new([]).unwrap();
+        let d = IntervalVector::<F64Enclosure, 0>::new([]).unwrap();
+        assert_eq!(f.midpoint_radius().midpoint_enclosure(&mut ()).unwrap(), f);
+        assert_eq!(d.midpoint_radius().radius_enclosure(&mut ()).unwrap(), d);
+        assert_eq!(
+            F32Enclosure::point(0.),
+            Err(IntervalError::UnqualifiedEnvironment)
+        );
+        assert_eq!(
+            F64Enclosure::point(0.),
+            Err(IntervalError::UnqualifiedEnvironment)
+        );
+    }
 }
 
 #[cfg(all(feature = "fixed", feature = "serde"))]

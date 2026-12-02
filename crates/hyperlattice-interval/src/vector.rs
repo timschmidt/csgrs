@@ -179,11 +179,28 @@ impl<I: IntervalArithmetic, const N: usize> IntervalVector<I, N> {
         Self::new(array_result(|i| lanes[i].mul(scalar, context))?)
     }
 
-    /// Dot-product enclosure with left-to-right multiplication then addition.
-    /// The same caller budget is used for every scalar operation. The empty
-    /// Cartesian set has empty image; a zero-dimensional unit dot product is zero.
-    /// Repeated references do not turn this into a dependency-aware quadratic form:
-    /// each interval pair is treated independently, including when self == other.
+    /// Enclose the dot product by multiplying independent pairs and accumulating
+    /// from left to right. Each scalar operation rounds on its own backend and
+    /// shares the caller's context. Passing the same box twice still permits
+    /// independent choices from its lanes.
+    ///
+    /// An empty operand has empty image. Two zero-dimensional units require
+    /// the backend to construct the scalar zero. An unqualified IEEE target
+    /// can represent the units but returns the scalar environment error here.
+    ///
+    /// On a quarter grid, each product of two quarters rounds outward to
+    /// `[0, 1/4]`. Adding two such products encloses the exact sum 1/8 in
+    /// `[0, 1/2]`.
+    ///
+    /// ```
+    /// # #[cfg(feature = "fixed")] {
+    /// use hyperlattice_interval::{IntervalVector, hyperinterval::FixedInterval};
+    /// type Quarter = FixedInterval<i32, 2>;
+    /// let v = IntervalVector::new([Quarter::point(1)?; 2])?;
+    /// assert_eq!(v.dot(&v, &mut ())?.bounds(), Some((0, 2)));
+    /// # }
+    /// # Ok::<(), hyperlattice_interval::IntervalLatticeError>(())
+    /// ```
     pub fn dot(&self, other: &Self, context: &mut I::Context) -> Result<I, IntervalLatticeError> {
         match (&self.lanes, &other.lanes) {
             (Some(a), Some(b)) => Ok(crate::dot(a.iter().zip(b), context)?),

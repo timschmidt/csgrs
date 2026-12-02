@@ -2668,6 +2668,7 @@ dependencies = [
  "perf-atlas",
  "serde",
  "serde_json",
+ "target-tuple",
 ]
 
 [[package]]

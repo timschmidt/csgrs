@@ -16,6 +16,9 @@
 ))]
 include!("support/native_float_oracles.rs");
 
+#[path = "support/float_target.rs"]
+mod float_target;
+
 use hyperinterval::{F32Enclosure, F64Enclosure, IntervalError, SignSet};
 
 /// Instantiate the same endpoint and arithmetic contracts with binary32 and binary64 oracles.
@@ -28,30 +31,7 @@ macro_rules! cases {
             /// Check the published target and feature combination against actual ingress and canonical empty behavior.
             #[test]
             fn target_gate_and_empty_are_explicit() {
-                #[cfg(all(
-                    target_arch = "wasm32",
-                    target_os = "wasi",
-                    feature = "float-enclosure-wasip1"
-                ))]
-                let expected = target_tuple::TARGET == "wasm32-wasip1";
-                #[cfg(not(all(
-                    target_arch = "wasm32",
-                    target_os = "wasi",
-                    feature = "float-enclosure-wasip1"
-                )))]
-                let expected = cfg!(any(
-                    target_arch = "x86_64",
-                    all(
-                        feature = "float-enclosure-aarch64-linux-gnu",
-                        target_arch = "aarch64",
-                        target_os = "linux",
-                        target_env = "gnu",
-                        target_endian = "little",
-                        target_pointer_width = "64"
-                    ),
-                    all(target_arch = "wasm32", target_os = "unknown")
-                ));
-                assert_eq!($interval::backend_supported(), expected);
+                assert_eq!($interval::backend_supported(), float_target::required());
                 assert!($interval::empty().is_empty());
                 let root = $interval::empty().sqrt().unwrap();
                 assert!(root.range.is_empty());

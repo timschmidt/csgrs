@@ -5,6 +5,9 @@
 //! The caller retains responsibility for all analytic hypotheses.
 
 #![cfg(any(feature = "rational", feature = "dyadic"))]
+#[cfg(all(feature = "rational", feature = "serde"))]
+#[path = "support/replay.rs"]
+mod replay;
 use hyperlattice_interval::{
     IntervalArithmetic, IntervalLatticeError, IntervalMatrix, IntervalVector,
 };
@@ -159,33 +162,22 @@ mod rational {
     #[cfg(feature = "serde")]
     #[test]
     /// Decode and re-encode the five source inputs, then rerun exact qualification.
-    /// The parent selects this exact test in a child executable and checks captured
-    /// exit status without an internal timeout. Clear the marker before running:
+    /// The parent selects this exact test in a child executable and requires success and a
+    /// receipt for the five inputs without an internal timeout. Clear the marker before running:
     /// a preexisting readable payload takes the child branch directly.
     fn replay_recomputes_arithmetic_in_a_fresh_process() {
+        /// Fully qualified child test filter used in the completion receipt.
+        const CASE: &str = "rational::replay_recomputes_arithmetic_in_a_fresh_process";
         /// JSON source tuple and child marker; derived remainders are recomputed.
         const KEY: &str = "HYPERLATTICE_CONTRACTION_REPLAY";
-        if let Ok(text) = std::env::var(KEY) {
-            let values: Inputs = serde_json::from_str(&text).unwrap();
-            assert_eq!(serde_json::to_string(&values).unwrap(), text);
+        if let Ok(payload) = std::env::var(KEY) {
+            let values: Inputs = serde_json::from_str(&payload).unwrap();
+            assert_eq!(serde_json::to_string(&values).unwrap(), payload);
             qualify(&values);
+            replay::confirm(CASE, KEY, &payload);
             return;
         }
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "rational::replay_recomputes_arithmetic_in_a_fresh_process",
-                "--nocapture",
-            ])
-            .env(KEY, serde_json::to_string(&inputs()).unwrap())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+        replay::run(CASE, &[(KEY, serde_json::to_string(&inputs()).unwrap())]);
     }
 }
 

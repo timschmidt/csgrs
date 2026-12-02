@@ -156,12 +156,14 @@ impl<I: IntervalArithmetic, const R: usize, const C: usize> IntervalMatrix<I, R,
 
     /// Matrix-vector product enclosure. Singleton coefficients or lanes support
     /// point-matrix or point-vector products without a separate arithmetic path.
-    /// Rows are evaluated in order, each dot product from column zero upward.
+    /// Rows are evaluated in order. Each [dot product](IntervalVector::dot)
+    /// accumulates separately enclosed products from column zero upward.
     ///
     /// Output lanes can share input variables, but their correlations are discarded.
     /// An empty operand gives empty even with a zero output dimension. For nonempty
-    /// inputs, C=0 gives R scalar zeros; R=0 invokes no dot products and gives the
-    /// unit vector. All products and sums share context and preserve the first error.
+    /// inputs with C=0, constructing each output zero requires backend support.
+    /// R=0 gives the unit vector without scalar arithmetic. All products and sums
+    /// share context and preserve the first error.
     pub fn mul_vector(
         &self,
         vector: &IntervalVector<I, C>,
@@ -178,10 +180,11 @@ impl<I: IntervalArithmetic, const R: usize, const C: usize> IntervalMatrix<I, R,
     /// Matrix product enclosure. Entries are evaluated in row-major order and
     /// each dot product in increasing shared index. No budget is reset per row.
     ///
-    /// The result has shape R by K; shared input entries may correlate its entries,
-    /// but those relations are not retained. Empty operands give empty. Nonempty
-    /// inputs with C=0 produce scalar zeros; a zero output dimension produces the
-    /// unit matrix without dot products. Partial rows are discarded on scalar failure.
+    /// The R by K result retains coordinate enclosures. Entries that share
+    /// input variables can be correlated. Empty operands give empty. For nonempty
+    /// inputs with C=0, each output entry requires the backend's scalar zero.
+    /// A zero output dimension gives a unit matrix without dot products. A scalar
+    /// failure discards the partial rows.
     pub fn mul_matrix<const K: usize>(
         &self,
         other: &IntervalMatrix<I, C, K>,

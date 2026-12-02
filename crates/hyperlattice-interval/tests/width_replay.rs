@@ -3,9 +3,11 @@
 //! The parent sends JSON source vectors to a child running this same test. Width arrays
 //! are then serialized/reloaded within the child; they are not the process payload.
 //! A readable preexisting marker selects child assertions directly. The harness captures
-//! child output and checks exit success, with no internal timeout or sandbox.
+//! child output and requires success and a receipt for each original source.
 
 #![cfg(all(feature = "fixed", feature = "serde"))]
+#[path = "support/replay.rs"]
+mod replay;
 use hyperlattice_interval::{
     IntervalVector,
     hyperinterval::{FixedInterval, FixedWidth},
@@ -21,11 +23,13 @@ type I = FixedInterval<i64, 63>;
 /// encoding byte identity is not asserted. The parent reports captured output on failure;
 /// external environment setup determines whether a new process is actually launched.
 fn fresh_process_replay_preserves_exact_widths_and_selection() {
+    /// Fully qualified child test filter used in the completion receipt.
+    const CASE: &str = "fresh_process_replay_preserves_exact_widths_and_selection";
     /// Environment marker and exact fixed-vector payload selecting the child branch.
     const KEY: &str = "HYPERLATTICE_WIDTH_REPLAY";
-    if let Ok(text) = std::env::var(KEY) {
-        let source: IntervalVector<I, 2> = serde_json::from_str(&text).unwrap();
-        assert_eq!(serde_json::to_string(&source).unwrap(), text);
+    if let Ok(payload) = std::env::var(KEY) {
+        let source: IntervalVector<I, 2> = serde_json::from_str(&payload).unwrap();
+        assert_eq!(serde_json::to_string(&source).unwrap(), payload);
         assert_eq!(source.widest_axis(&mut ()).unwrap(), Some(1));
         let widths = source.widths(&mut ()).unwrap().unwrap();
         let text = serde_json::to_string(&widths).unwrap();
@@ -37,8 +41,8 @@ fn fresh_process_replay_preserves_exact_widths_and_selection() {
         #[cfg(feature = "float-enclosure")]
         {
             use hyperlattice_interval::hyperinterval::{F64Enclosure as F, F64Width};
-            let text = std::env::var("HYPERLATTICE_FLOAT_WIDTH_REPLAY").unwrap();
-            let replay: IntervalVector<F, 2> = serde_json::from_str(&text).unwrap();
+            let payload = std::env::var("HYPERLATTICE_FLOAT_WIDTH_REPLAY").unwrap();
+            let replay: IntervalVector<F, 2> = serde_json::from_str(&payload).unwrap();
             assert_eq!(replay.widest_axis(&mut ()).unwrap(), Some(1));
             let text = serde_json::to_string(&replay.widths(&mut ()).unwrap().unwrap()).unwrap();
             let widths: [F64Width; 2] = serde_json::from_str(&text).unwrap();
@@ -47,37 +51,27 @@ fn fresh_process_replay_preserves_exact_widths_and_selection() {
                 widths[0].enclosure().unwrap(),
                 widths[1].enclosure().unwrap()
             );
+            replay::confirm(CASE, "HYPERLATTICE_FLOAT_WIDTH_REPLAY", &payload);
         }
+        replay::confirm(CASE, KEY, &payload);
         return;
     }
     let source =
         IntervalVector::new([I::new(-1, 1).unwrap(), I::new(i64::MIN, i64::MAX).unwrap()]).unwrap();
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command
-        .args([
-            "--exact",
-            "fresh_process_replay_preserves_exact_widths_and_selection",
-            "--nocapture",
-        ])
-        .env(KEY, serde_json::to_string(&source).unwrap());
-    #[cfg(feature = "float-enclosure")]
-    {
-        use hyperlattice_interval::hyperinterval::F64Enclosure as F;
-        let source = IntervalVector::new([
-            F::new(f64::from_bits(2), 1.).unwrap(),
-            F::new(f64::from_bits(1), 1.).unwrap(),
-        ])
-        .unwrap();
-        command.env(
-            "HYPERLATTICE_FLOAT_WIDTH_REPLAY",
-            serde_json::to_string(&source).unwrap(),
-        );
-    }
-    let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    replay::run(
+        CASE,
+        &[
+            (KEY, serde_json::to_string(&source).unwrap()),
+            #[cfg(feature = "float-enclosure")]
+            ("HYPERLATTICE_FLOAT_WIDTH_REPLAY", {
+                use hyperlattice_interval::hyperinterval::F64Enclosure as F;
+                let source = IntervalVector::new([
+                    F::new(f64::from_bits(2), 1.).unwrap(),
+                    F::new(f64::from_bits(1), 1.).unwrap(),
+                ])
+                .unwrap();
+                serde_json::to_string(&source).unwrap()
+            }),
+        ],
     );
 }

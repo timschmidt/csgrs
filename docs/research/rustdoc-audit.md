@@ -35551,12 +35551,67 @@ six fixed inputs and a 200-run native smoke without coverage
 instrumentation. The release probe completed 1,560 samples of 16 images
 across all 78 groups.
 
+## Cartesian products, IEEE qualification and process replay (2 December 2026)
+
+Reviewed the Cartesian admission and foundation qualification sections of
+`INTERVAL_REFACTOR_PROGRESS.md`. The archived foundation record reproduces
+all 189 files, 42,314,675 bytes and the registered SHA-256 digest.
+Hyperlattice still re-exports the companion carriers. With only the fixed
+feature, the normal dependency tree contains the companion and Hyperinterval.
+The new WASI test dependency resolves to the already locked target-tuple
+1.0.2. The Rust 1.88 fixed library built for Thumb hard-float. The
+allocator-free fixed WebAssembly guest passed 172,284 host-checked calls
+across two instances with zero imports.
+
+| Files and review scope | Acceptance evidence |
+| --- | --- |
+| `crates/hyperlattice-interval/src/vector.rs`, `crates/hyperlattice-interval/src/matrix.rs`, `crates/hyperlattice-interval/tests/cartesian.rs` | Checked empty and unit products, independent operands, per-term rounding, index and resource failures, row/column order and reuse. The new quarter-grid doctest shows the accumulated enclosure. The 50,625 fractional dot cases now also check both endpoints after rounding each term independently. The dyadic scaling case checks the literal signed bounds and exact work error. |
+| `crates/hyperlattice-interval/tests/midpoint_radius.rs`, `crates/hyperlattice-interval/tests/support/ieee.rs`, `crates/hyperinterval/tests/support/float_target.rs` | Checked backend qualification, exact reconstruction, the two outward bounds of half a subnormal, maximum finite radius, zero-dimensional units and typed environment refusal. The scalar float tests use the same independent target expectation. |
+| `crates/hyperlattice-interval/tests/support/replay.rs`, `crates/hyperinterval/tests/support/replay_receipt.rs`, `crates/hyperinterval/tests/support/replay_binary.rs` | Reviewed the full child filter, key, payload and exit-status checks. Existing Hyperinterval replay payloads and driver selection still use their original protocol. |
+| `crates/hyperlattice-interval/tests/affine_replay.rs`, `crates/hyperlattice-interval/tests/affine_chain_replay.rs`, `crates/hyperlattice-interval/tests/centered_affine.rs`, `crates/hyperlattice-interval/tests/centered_replay.rs` | Reviewed the process paths for an off-grid point, restricted runtime chain, translated source and authored centers/radii. Child receipts follow local geometry checks. |
+| `crates/hyperlattice-interval/tests/midpoint_radius_replay.rs`, `crates/hyperlattice-interval/tests/width_replay.rs`, `crates/hyperlattice-interval/tests/norm_replay.rs`, `crates/hyperlattice-interval/tests/krawczyk_arithmetic.rs` | Reviewed source transport and subsequent projection, width selection, norm and matrix arithmetic. Every enabled companion payload requires its own receipt. The midpoint child checks the literal source lanes as well as the projected cells. |
+
+On `fae96255c`, the qualified IEEE-only midpoint/radius guest listed zero
+tests on WASI Preview 1. Without the opt-in, the Cartesian exhaustive test
+trapped on scalar ingress and the rectangular test skipped arithmetic.
+With the repaired cases, the two Cartesian tests and the midpoint/radius
+test executed under both feature selections. With fixed and dyadic
+support added, 14 qualified guest tests passed. The matched stable
+release midpoint/radius test executable grew from 666,658 to 735,988
+bytes. The November decision recorded a development-artifact size limit.
+The current admission protocol measures hosted test size separately from
+shipped artifacts. The new test exercises both IEEE widths.
+
+A fresh-process affine parent passed after changing its child filter to
+a nonexistent name. Libtest reported success for zero child tests. Two
+native regressions now require rejection of a missing filter and of a
+child that consumed the main definition but omitted a companion payload.
+All 40 tests in the ten changed Cartesian harnesses passed in release
+mode, including the eight process-replay cases. The 14 fixed/Serde replay
+and composition cases also passed with single-thread libtest output.
+Hyperinterval passed 25 scalar float tests and 32 split-division,
+fractional-power and tangent tests. Hyperlattice passed its two selected
+interval tests and Hypersolve passed four scalar value/dispatch comparisons.
+The six companion doctests, Rust 1.88 native subset and focused native/WASI
+warning-denied Clippy passed. The five-case paired matrix probe completed
+200 batches of 128 products with zero allocation requests for both
+primitive cases. Historical latency and coverage figures belong to their
+original qualification run.
+
+Private library JSON attached prose to all 42 authored declarations in
+the vector and matrix modules. Eight further items came from derived
+traits. Across the ten selected harnesses, private test JSON covered 48
+distinct named declarations in their fixture and helper sources. Expanded
+libtest registered all 40 cases, including the nested rational replay
+filter. The private HTML renders the fixed-grid example on the public
+dot method.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the selected chord replay increment
-and the interval progress ledger at Cartesian interval algebra and dependency
-boundary admission. The remaining
+and the interval progress ledger at exact affine definitions and composition
+admission. The remaining
 straight-skeleton implementation review is tracked separately in that
 register.
 

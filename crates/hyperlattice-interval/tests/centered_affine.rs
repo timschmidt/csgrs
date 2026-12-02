@@ -9,6 +9,9 @@
     feature = "dyadic",
     feature = "float-enclosure"
 ))]
+#[cfg(all(feature = "fixed", feature = "serde"))]
+#[path = "support/replay.rs"]
+mod replay;
 #[cfg(any(feature = "fixed", feature = "dyadic"))]
 use hyperlattice_interval::IntervalLatticeError;
 use hyperlattice_interval::{
@@ -22,18 +25,20 @@ use hyperlattice_interval::{
 /// The child checks source encoding identity, builds duplicate/difference maps and
 /// round-trips that nested image locally before projecting exact zero. The parent
 /// checks malformed center/domain encodings, both empty representations and units.
-/// A readable marker bypasses spawn; clear it for a parent run. Captured exit status
-/// is checked, but this harness has no internal child timeout.
+/// A readable marker bypasses spawn; clear it for a parent run. The parent requires a successful
+/// child and a receipt for the original translated source.
 fn translated_replay_revalidates_and_preserves_cancellation() {
     use hyperlattice_interval::{TranslatedBox, hyperinterval::FixedInterval};
     /// Whole-unit i64 backend whose maximum-centered radius-one source cannot project.
     type I = FixedInterval<i64, 0>;
+    /// Fully qualified child test filter used in the completion receipt.
+    const CASE: &str = "translated_replay_revalidates_and_preserves_cancellation";
     /// Translated-source JSON payload and child-branch marker, not cached projection data.
     const KEY: &str = "HYPERLATTICE_TRANSLATED_REPLAY";
     let p = |v| I::point(v).unwrap();
-    if let Ok(text) = std::env::var(KEY) {
-        let source: TranslatedBox<I, 1> = serde_json::from_str(&text).unwrap();
-        assert_eq!(serde_json::to_string(&source).unwrap(), text);
+    if let Ok(payload) = std::env::var(KEY) {
+        let source: TranslatedBox<I, 1> = serde_json::from_str(&payload).unwrap();
+        assert_eq!(serde_json::to_string(&source).unwrap(), payload);
         assert!(source.enclosure(&mut ()).is_err());
         let image = AffineMap::new(
             IntervalMatrix::new([[p(1)], [p(1)]]).unwrap(),
@@ -58,6 +63,7 @@ fn translated_replay_revalidates_and_preserves_cancellation() {
             replayed.enclosure(&mut ()).unwrap(),
             IntervalVector::new([p(0)]).unwrap()
         );
+        replay::confirm(CASE, KEY, &payload);
         return;
     }
     let source = CenteredVector::new(
@@ -67,20 +73,7 @@ fn translated_replay_revalidates_and_preserves_cancellation() {
     .unwrap()
     .affine_source(&mut ())
     .unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "translated_replay_revalidates_and_preserves_cancellation",
-            "--nocapture",
-        ])
-        .env(KEY, serde_json::to_string(&source).unwrap())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    replay::run(CASE, &[(KEY, serde_json::to_string(&source).unwrap())]);
     for text in [
         "[null,[[0,0]]]",
         "[[[0,1]],null]",

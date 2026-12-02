@@ -4,6 +4,8 @@
 //! margins also round-trip within the child before a further vector norm query.
 
 #![cfg(all(feature = "fixed", feature = "serde"))]
+#[path = "support/replay.rs"]
+mod replay;
 use hyperlattice_interval::hyperinterval::FixedInterval;
 use hyperlattice_interval::{IntervalMatrix, IntervalVector};
 /// i32 fixed intervals at scale four, allowing exact small integer fixtures.
@@ -17,17 +19,19 @@ fn scalar(a: i32, b: i32) -> I {
 #[test]
 /// Replay source bounds, verify encoding identity and recompute exact expectations.
 ///
-/// The parent invokes this exact test in the same executable and checks captured
-/// exit status. A readable marker selects the child branch, so external runs must
+/// The parent invokes this exact test in the same executable and requires success and a
+/// receipt for the original matrix bytes. A readable marker selects the child branch, so external runs must
 /// clear it to exercise process creation. There is no internal timeout. Derived
 /// norm ranges are later treated as independent vector lanes; their original
 /// joint correlations are not asserted to survive that construction.
 fn fresh_process_replay_recomputes_and_consumes_ranges() {
+    /// Fully qualified child test filter used in the completion receipt.
+    const CASE: &str = "fresh_process_replay_recomputes_and_consumes_ranges";
     /// Source-matrix JSON payload and child-branch marker; unset for a parent run.
     const KEY: &str = "HYPERLATTICE_NORM_REPLAY";
-    if let Ok(text) = std::env::var(KEY) {
-        let matrix: IntervalMatrix<I, 2, 2> = serde_json::from_str(&text).unwrap();
-        assert_eq!(serde_json::to_string(&matrix).unwrap(), text);
+    if let Ok(payload) = std::env::var(KEY) {
+        let matrix: IntervalMatrix<I, 2, 2> = serde_json::from_str(&payload).unwrap();
+        assert_eq!(serde_json::to_string(&matrix).unwrap(), payload);
         assert_eq!(matrix.norm_one(&mut ()).unwrap(), scalar(4, 5));
         assert_eq!(matrix.norm_infinity(&mut ()).unwrap(), scalar(5, 6));
         assert_eq!(matrix.measure_one(&mut ()).unwrap(), scalar(-2, -1));
@@ -43,6 +47,7 @@ fn fresh_process_replay_recomputes_and_consumes_ranges() {
         ])
         .unwrap();
         assert_eq!(norms.norm_one(&mut ()).unwrap(), scalar(9, 11));
+        replay::confirm(CASE, KEY, &payload);
         return;
     }
     let matrix = IntervalMatrix::new([
@@ -51,19 +56,5 @@ fn fresh_process_replay_recomputes_and_consumes_ranges() {
     ])
     .unwrap();
     let text = serde_json::to_string(&matrix).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_replay_recomputes_and_consumes_ranges",
-            "--nocapture",
-        ])
-        .env(KEY, text)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    replay::run(CASE, &[(KEY, text)]);
 }

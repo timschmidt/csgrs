@@ -13,19 +13,9 @@ fn path() -> std::io::Result<std::path::PathBuf> {
     }
 }
 
-/// Report the original single-line JSON payload after reconstruction and all downstream checks pass.
-pub(super) fn confirm(case: &str, payload: &str) {
-    println!("HYPERINTERVAL_REPLAYED {case} {payload}");
-}
-
-/// Recognize a receipt with or without the inline test label emitted by single-thread libtest.
-pub(super) fn confirmed(stdout: &str, case: &str, payload: &str) -> bool {
-    let prefix = format!("test {case} ... ");
-    let receipt = format!("HYPERINTERVAL_REPLAYED {case} {payload}");
-    stdout
-        .lines()
-        .any(|line| line.strip_prefix(&prefix).unwrap_or(line) == receipt)
-}
+#[path = "replay_receipt.rs"]
+mod receipt;
+pub(super) use receipt::{confirm, confirmed};
 
 /// Execute the named child with the parent's bytes. Both process success and a payload receipt
 /// are required. Attribute unavailable OS process services to the calling replay test.

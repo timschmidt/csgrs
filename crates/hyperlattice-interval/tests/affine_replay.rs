@@ -4,6 +4,8 @@
 //! validation despite empty sources, parameter restrictions and structural identity.
 
 #![cfg(all(feature = "fixed", feature = "serde"))]
+#[path = "support/replay.rs"]
+mod replay;
 use hyperlattice_interval::hyperinterval::FixedInterval;
 use hyperlattice_interval::{AffineBox, AffineImage, AffineMap, IntervalMatrix, IntervalVector};
 /// Half-unit fixed grid used to distinguish an exact quarter from its enclosure.
@@ -27,15 +29,17 @@ fn scale(numerator: i32) -> AffineMap<I, 1, 1> {
 #[test]
 /// Replay an exact quarter in a child, double it, then replay and double again locally.
 /// The child verifies original encoding identity and independent projected half/one
-/// values. The parent selects this exact test in the same executable and checks
-/// captured exit status without an internal timeout. A readable marker bypasses
+/// values. The parent selects this exact test in the same executable and requires a receipt
+/// for the original bytes after successful exit. A readable marker bypasses
 /// spawning, so clear it before exercising the parent path.
 fn fresh_process_replay_retains_off_grid_point_and_next_operation() {
+    /// Fully qualified child test filter used in the completion receipt.
+    const CASE: &str = "fresh_process_replay_retains_off_grid_point_and_next_operation";
     /// Off-grid source-image JSON payload and child selector; no projection cache is sent.
     const KEY: &str = "HYPERLATTICE_AFFINE_REPLAY";
-    if let Ok(text) = std::env::var(KEY) {
-        let image: First = serde_json::from_str(&text).unwrap();
-        assert_eq!(serde_json::to_string(&image).unwrap(), text);
+    if let Ok(payload) = std::env::var(KEY) {
+        let image: First = serde_json::from_str(&payload).unwrap();
+        assert_eq!(serde_json::to_string(&image).unwrap(), payload);
         assert_eq!(
             image.enclosure(&mut ()).unwrap().lanes(),
             Some(&[I::new(0, 1).unwrap()])
@@ -52,25 +56,41 @@ fn fresh_process_replay_retains_off_grid_point_and_next_operation() {
             scale(4).image(again).enclosure(&mut ()).unwrap().lanes(),
             Some(&[I::point(2).unwrap()])
         );
+        replay::confirm(CASE, KEY, &payload);
         return;
     }
     // The first image is the exact point 1/4, absent from this backend's grid.
     let image = scale(1).image(IntervalVector::new([I::point(1).unwrap()]).unwrap());
     let text = serde_json::to_string(&image).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_replay_retains_off_grid_point_and_next_operation",
-            "--nocapture",
-        ])
-        .env(KEY, text)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    replay::run(CASE, &[(KEY, text)]);
+}
+
+/// Libtest exits successfully for a missing exact filter. That child supplied no evidence.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[should_panic(expected = "child did not confirm its replay payloads")]
+fn replay_rejects_a_successful_child_that_ran_zero_tests() {
+    replay::run(
+        "absent_replay_filter",
+        &[("HYPERLATTICE_AFFINE_REPLAY", "null".into())],
+    );
+}
+
+/// A child that validated the main fixture must also account for every additional payload.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[should_panic(expected = "child did not confirm its replay payloads")]
+fn replay_rejects_an_unconsumed_companion_payload() {
+    let image = scale(1).image(IntervalVector::new([I::point(1).unwrap()]).unwrap());
+    replay::run(
+        "fresh_process_replay_retains_off_grid_point_and_next_operation",
+        &[
+            (
+                "HYPERLATTICE_AFFINE_REPLAY",
+                serde_json::to_string(&image).unwrap(),
+            ),
+            ("HYPERLATTICE_UNCONSUMED", "null".into()),
+        ],
     );
 }
 
