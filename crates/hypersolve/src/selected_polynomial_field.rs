@@ -60,9 +60,15 @@ pub enum SelectedPolynomialArithmeticError {
 #[derive(Debug)]
 pub enum SelectedPolynomialError<E> {
     /// Failure from the caller's selected-algebra authority.
-    Context(E),
+    Context(
+        /// Original error from the supplied decision context.
+        E,
+    ),
     /// A field or storage construction could not be completed.
-    Arithmetic(SelectedPolynomialArithmeticError),
+    Arithmetic(
+        /// Underlying field construction or arithmetic failure.
+        SelectedPolynomialArithmeticError,
+    ),
     /// The open selector is reversed, empty, or has a defining root at an endpoint.
     InvalidSelector,
     /// Supplied closed bounds are reversed or do not contain the retained value.
@@ -72,28 +78,41 @@ pub enum SelectedPolynomialError<E> {
     /// The selector contains no real root of the defining equation.
     NoRoot,
     /// The selector contains this many distinct roots and selects none uniquely.
-    MultipleRoots(usize),
+    MultipleRoots(
+        /// Strict distinct-root count in the open selector.
+        usize,
+    ),
     /// A rational value's denominator vanishes at the selected root.
     ZeroDenominator,
     /// Internal ordered-field contexts propagate an undecided predicate.
     /// Public selection and value predicates return this as `Classification`.
-    Uncertain(UncertaintyReason),
+    Uncertain(
+        /// Reason the underlying decision did not complete.
+        UncertaintyReason,
+    ),
 }
 
 impl<E> From<SelectedPolynomialArithmeticError> for SelectedPolynomialError<E> {
+    /// Wrap a representation failure while retaining its arithmetic cause.
     fn from(error: SelectedPolynomialArithmeticError) -> Self {
         Self::Arithmetic(error)
     }
 }
 
+/// Unclassified failures of representation or arithmetic before a predicate is requested.
 type ArithmeticResult<T> = Result<T, SelectedPolynomialArithmeticError>;
+/// Carry predicate certainty separately from invalid input and construction errors.
 type ExactResult<T, E> = Result<Classification<T>, SelectedPolynomialError<E>>;
 
 /// An admitted coefficient field or one selected polynomial extension.
 #[derive(Clone)]
-pub struct SelectedPolynomialField(Arc<FieldData>);
+pub struct SelectedPolynomialField(
+    /// Shared construction authority for values and dependent selections.
+    Arc<FieldData>,
+);
 
 impl std::fmt::Debug for SelectedPolynomialField {
+    /// Report storage size and selection flags without traversing parent fields.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut debug = f.debug_struct("SelectedPolynomialField");
         match self.0.as_ref() {
@@ -108,7 +127,7 @@ impl std::fmt::Debug for SelectedPolynomialField {
             } => {
                 debug
                     .field("kind", &"extension")
-                    .field("degree", &defining.len().saturating_sub(1))
+                    .field("defining_coefficients", &defining.len())
                     .field("exact_root", &interval.exact_root.is_some())
                     .field("has_origin", &origin.is_some());
             }
@@ -119,23 +138,36 @@ impl std::fmt::Debug for SelectedPolynomialField {
 }
 
 #[derive(Debug)]
+/// Coefficient authority for a native field or a single certified real-root extension.
 enum FieldData {
-    Recursive(RecursiveQuadraticField),
+    /// Reuse a native recursive field and its existing selected sources.
+    Recursive(
+        /// Native construction authority for this coefficient field.
+        RecursiveQuadraticField,
+    ),
+    /// One root selected by an original equation over its parent.
     Extension {
+        /// Shared field in which the defining coefficients are interpreted.
         parent: SelectedPolynomialField,
+        /// Original ascending coefficients lifted into the parent, including trailing zeros.
         defining: Vec<SelectedPolynomialValue>,
+        /// Relation for arithmetic reduction, possibly linear after proving a parent image.
         monic: Vec<SelectedPolynomialValue>,
+        /// Open interval containing precisely the selected distinct root of the original equation.
         interval: IsolatedRootInterval,
-        // A join transported this original selection and proved its image,
-        // either by replaying the singleton or by validating an existing
-        // parent generator. This is a construction relation, not a cache.
+        /// Source selection whose image a join proved by replay or by checking a parent generator.
         origin: Option<GeneratorOrigin>,
     },
 }
 
-struct GeneratorOrigin(SelectedPolynomialField);
+/// Retain a join's source selection for subsequent embeddings and replay.
+struct GeneratorOrigin(
+    /// Original field whose generator maps to this extension's generator.
+    SelectedPolynomialField,
+);
 
 impl std::fmt::Debug for GeneratorOrigin {
+    /// Omit the recursive source graph when formatting origin diagnostics.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Do not expand a shared proof graph into a diagnostic tree.
         f.debug_struct("GeneratorOrigin").finish_non_exhaustive()
@@ -144,9 +176,13 @@ impl std::fmt::Debug for GeneratorOrigin {
 
 /// A finite rational value retaining its selected field and denominator proof.
 #[derive(Clone)]
-pub struct SelectedPolynomialValue(Arc<ValueData>);
+pub struct SelectedPolynomialValue(
+    /// Shared coordinates and the field in which their denominator was certified.
+    Arc<ValueData>,
+);
 
 impl std::fmt::Debug for SelectedPolynomialValue {
+    /// Report coordinate kind and stored term counts without expanding shared coefficients.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut debug = f.debug_struct("SelectedPolynomialValue");
         debug.field("field", &self.0.field);
@@ -169,21 +205,32 @@ impl std::fmt::Debug for SelectedPolynomialValue {
 }
 
 #[derive(Debug)]
+/// Bind projective coordinates to the construction that gives them meaning.
 struct ValueData {
+    /// Native or polynomial coefficient authority shared with other operands.
     field: SelectedPolynomialField,
+    /// Quotient evaluated in this particular field.
     coordinates: Coordinates,
 }
 
 #[derive(Debug)]
+/// Native scalar quotient or two polynomials evaluated at one selected generator.
 enum Coordinates {
-    Recursive(RecursiveQuadraticProjectiveScalar),
+    /// Projective numerator and certified positive denominator in the native field.
+    Recursive(
+        /// Selected native numerator and its positive denominator.
+        RecursiveQuadraticProjectiveScalar,
+    ),
+    /// Reduced polynomials with coefficients in the immediate parent.
     Extension {
+        /// Ascending coefficients of the dividend.
         numerator: Vec<SelectedPolynomialValue>,
-        // Strictly positive at this selected generator, by construction.
+        /// Ascending coefficients of a divisor proved positive at the selected generator.
         denominator: Vec<SelectedPolynomialValue>,
     },
 }
 
+/// Publish a decision or propagate uncertainty, giving reached shared budget limits precedence.
 fn finish<T, E>(result: Result<T, SelectedPolynomialError<E>>) -> ExactResult<T, E> {
     if crate::work_budget::exhaustion().is_some() {
         return Ok(Classification::Uncertain(
@@ -197,10 +244,12 @@ fn finish<T, E>(result: Result<T, SelectedPolynomialError<E>>) -> ExactResult<T,
     }
 }
 
+/// Map absent native arithmetic to a construction error without inferring budget exhaustion.
 fn unavailable<T>(value: Option<T>) -> ArithmeticResult<T> {
     value.ok_or(SelectedPolynomialArithmeticError::ConstructionUnavailable)
 }
 
+/// Walk native parent links looking for shared authority with the requested ancestor.
 fn recursive_ancestor(field: &RecursiveQuadraticField, ancestor: &RecursiveQuadraticField) -> bool {
     if field.same_field(ancestor) {
         return true;
@@ -237,7 +286,9 @@ impl SelectedPolynomialField {
         }
     }
 
-    /// Original ascending coefficients, including repeated factors.
+    /// Original coefficients lifted into the parent, in ascending powers.
+    /// Preserves repeated factors and authored trailing zeros, even if arithmetic
+    /// can reduce by a lower-degree relation. Returns `None` for a native field.
     pub fn defining_polynomial(&self) -> Option<&[SelectedPolynomialValue]> {
         match self.0.as_ref() {
             FieldData::Extension { defining, .. } => Some(defining),
@@ -356,6 +407,7 @@ impl SelectedPolynomialField {
         )
     }
 
+    /// Select in the current coefficient field without attaching a join origin.
     fn select_strict<C: SelectedAlgebraContext>(
         &self,
         coefficients: Vec<SelectedPolynomialValue>,
@@ -366,8 +418,9 @@ impl SelectedPolynomialField {
         self.select_strict_with_origin(coefficients, lower, upper, None, policy)
     }
 
-    // Only a join supplies an origin, after embedding that source's original
-    // coefficients. The same open singleton below then proves correspondence.
+    /// Validate the bounds, lift the original coefficients, charge the promotion, then
+    /// prove a singleton by strict root counting. A join can retain the source whose
+    /// coefficients it transported. A proved parent image permits linear reduction.
     fn select_strict_with_origin<C: SelectedAlgebraContext>(
         &self,
         coefficients: Vec<SelectedPolynomialValue>,
@@ -449,8 +502,8 @@ impl SelectedPolynomialField {
         })))
     }
 
-    // Both constructors below are private. Positivity follows from constants,
-    // multiplication, ancestor lifting, or a strict reciprocal sign proof.
+    /// Construct a native quotient from a denominator the caller has proved positive.
+    /// Normalize its positive scale and compact a rational quotient when available.
     fn recursive_value(
         &self,
         numerator: RecursiveQuadraticValue,
@@ -470,6 +523,7 @@ impl SelectedPolynomialField {
         })))
     }
 
+    /// Reduce numerator and denominator independently. Callers supply a proof of positivity at this root.
     fn extension_value(
         &self,
         numerator: Vec<SelectedPolynomialValue>,
@@ -484,6 +538,7 @@ impl SelectedPolynomialField {
         })))
     }
 
+    /// Eliminate high powers with the stored monic relation, trim known zero terms, and retain a constant for zero.
     fn reduce(
         &self,
         mut polynomial: Vec<SelectedPolynomialValue>,
@@ -523,6 +578,7 @@ impl SelectedPolynomialValue {
         &self.0.field
     }
 
+    /// Recognize structurally zero numerators, recursing through parent coefficients without a sign decision.
     fn stored_zero(&self) -> bool {
         match &self.0.coordinates {
             Coordinates::Recursive(scalar) => scalar.numerator.is_structurally_zero(),
@@ -530,6 +586,7 @@ impl SelectedPolynomialValue {
         }
     }
 
+    /// Recognize a stored unit numerator and unit denominator, including constant parent polynomials.
     fn stored_one(&self) -> bool {
         match &self.0.coordinates {
             Coordinates::Recursive(scalar) => {
@@ -546,6 +603,7 @@ impl SelectedPolynomialValue {
         }
     }
 
+    /// Lift the ancestor operand into the descendant field, trying the opposite direction on an incompatible lift.
     fn align(&self, other: &Self) -> ArithmeticResult<(SelectedPolynomialField, Self, Self)> {
         match self.field().lift(other) {
             Ok(other) => Ok((self.field().clone(), self.clone(), other)),
@@ -668,6 +726,7 @@ impl SelectedPolynomialValue {
         }))
     }
 
+    /// Prove a nonzero sign, try a compact inverse, and otherwise swap the local quotient with a positive denominator.
     fn reciprocal_strict<C: SelectedAlgebraContext>(
         &self,
         policy: &C,
@@ -715,6 +774,7 @@ impl SelectedPolynomialValue {
         finish(policy.strict_predicate_pass(|| self.sign_strict(policy)))
     }
 
+    /// Retry a declined whole-value predicate in the strict counterpart of an unbounded approximate policy.
     fn sign_strict<C: SelectedAlgebraContext>(
         &self,
         policy: &C,
@@ -739,6 +799,7 @@ impl SelectedPolynomialValue {
         }
     }
 
+    /// Check exhaustion, structural and enclosure witnesses, then resolve the numerator sign at the retained selection.
     fn sign_strict_once<C: SelectedAlgebraContext>(
         &self,
         policy: &C,
@@ -827,10 +888,13 @@ pub struct SelectedPolynomialContext<'a, C> {
 impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomialValue>
     for SelectedPolynomialContext<'_, C>
 {
+    /// Preserve coefficient construction failures, predicate uncertainty and errors from the caller’s policy.
     type Error = SelectedPolynomialError<C::Error>;
+    /// Embed a scalar into the current ordered coefficient field.
     fn constant(&mut self, value: &Real) -> Result<SelectedPolynomialValue, Self::Error> {
         Ok(self.field.constant(value.clone())?)
     }
+    /// Lift both coefficients into this context before adding them.
     fn add(
         &mut self,
         a: &SelectedPolynomialValue,
@@ -838,6 +902,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomial
     ) -> Result<SelectedPolynomialValue, Self::Error> {
         Ok(self.field.lift(a)?.add(&self.field.lift(b)?)?)
     }
+    /// Lift both coefficients into this context before multiplying them.
     fn multiply(
         &mut self,
         a: &SelectedPolynomialValue,
@@ -845,6 +910,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomial
     ) -> Result<SelectedPolynomialValue, Self::Error> {
         Ok(self.field.lift(a)?.multiply(&self.field.lift(b)?)?)
     }
+    /// Lift the coefficient into this field before applying a scalar factor.
     fn scale(
         &mut self,
         value: &SelectedPolynomialValue,
@@ -852,6 +918,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomial
     ) -> Result<SelectedPolynomialValue, Self::Error> {
         Ok(self.field.lift(value)?.scale(scale)?)
     }
+    /// Replace the entire slice only after positive rescaling succeeds for every coefficient.
     fn normalize_positive_scale(&mut self, values: &mut [SelectedPolynomialValue]) {
         // Optional normalization is atomic. A failed storage construction
         // leaves the original coefficients and all their proofs unchanged.
@@ -859,11 +926,13 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomial
             values.clone_from_slice(&normalized);
         }
     }
+    /// Decide the ordering relative to zero inside a strict predicate pass.
     fn sign(&mut self, value: &SelectedPolynomialValue) -> Result<Ordering, Self::Error> {
         self.policy
             .strict_predicate_pass(|| self.field.lift(value)?.sign_strict(self.policy))
             .map(sign_order)
     }
+    /// Try stored zero, a native sign witness or the selected interval bounds. Return None when they do not decide.
     fn sign_if_separated(
         &mut self,
         value: &SelectedPolynomialValue,
@@ -880,6 +949,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomial
             Coordinates::Extension { .. } => value.sign_from_selection_bounds().map(sign_order),
         })
     }
+    /// Allow ten leading eliminations in bounded speculative passes and the full chain otherwise.
     fn remainder_elimination_budget(&self) -> Option<usize> {
         // A speculative bounded pass declines after ten leading eliminations;
         // an unbounded strict pass retains the complete finite remainder chain.
@@ -889,6 +959,7 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomial
     }
 }
 
+/// Translate an exact real sign to comparison with zero.
 fn sign_order(sign: RealSign) -> Ordering {
     match sign {
         RealSign::Negative => Ordering::Less,
@@ -897,6 +968,7 @@ fn sign_order(sign: RealSign) -> Ordering {
     }
 }
 
+/// Evaluate by descending Horner steps from field zero. Coefficients must align through ancestor lifts.
 fn evaluate(
     polynomial: &[SelectedPolynomialValue],
     point: &Real,
@@ -909,6 +981,7 @@ fn evaluate(
     Ok(result)
 }
 
+/// Add ascending parent-field coefficient vectors, padding the shorter one with zero.
 fn add(
     a: &[SelectedPolynomialValue],
     b: &[SelectedPolynomialValue],
@@ -920,6 +993,7 @@ fn add(
         .collect()
 }
 
+/// Convolve the nonempty parent-field numerator or denominator vectors with checked result storage.
 fn multiply(
     a: &[SelectedPolynomialValue],
     b: &[SelectedPolynomialValue],

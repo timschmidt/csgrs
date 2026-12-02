@@ -58,10 +58,11 @@ pub fn evaluate_bivariate_homogeneous_polynomial(
 
 /// Substitutes polynomial homogeneous coordinates into a bivariate equation.
 ///
-/// The returned ascending coefficients represent
-/// `W(t)^degree * P(X(t)/W(t), Y(t)/W(t))`. Every coefficient retains the same
-/// selected field as the input coordinates; no global algebraic projection or
-/// independently selected coordinate is constructed. `degree` may exceed the
+/// A term `c x^i y^j` contributes `c X(t)^i Y(t)^j W(t)^(degree-i-j)`
+/// to the returned ascending coefficients. At zero weight only terms with
+/// `i + j == degree` survive. Wherever `W(t)` is nonzero, the result equals
+/// `W(t)^degree * P(X(t)/W(t), Y(t)/W(t))`. Each coefficient retains the input
+/// field and its joint selections. `degree` may exceed the
 /// active total degree of `P` when several equations need a common degree.
 ///
 /// All three coordinate polynomials must be nonempty and use one field.

@@ -2,6 +2,7 @@
 
 #[path = "support/recursive_quadratic.rs"]
 #[allow(dead_code)]
+/// Exact root fixtures, integer literals and predicate policies used by the selections.
 mod support;
 
 use hyperreal::{Real, RealSign};
@@ -15,6 +16,7 @@ use hypersolve::selected_polynomial_field::{
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use support::*;
 
+/// Create a fresh native coefficient field with no selected sources and both squared speeds equal to one.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
         RecursiveQuadraticField::base(
@@ -26,6 +28,7 @@ fn base() -> SelectedPolynomialField {
     )
 }
 
+/// Extract an exact result, failing the witness if the predicate remains uncertain.
 fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
     match value {
         Classification::Decided(value) => value,
@@ -33,6 +36,7 @@ fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
     }
 }
 
+/// Lift integer coefficients in ascending power order into the supplied field.
 fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<SelectedPolynomialValue> {
     values
         .iter()
@@ -40,6 +44,7 @@ fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<Selected
         .collect()
 }
 
+/// Require exactly one distinct root between the two integer bounds under the strict policy.
 fn select(
     field: &SelectedPolynomialField,
     values: Vec<SelectedPolynomialValue>,
@@ -58,6 +63,7 @@ fn select(
     )
 }
 
+/// Raise a retained value to a nonnegative integer power by squaring within its field.
 fn power(value: &SelectedPolynomialValue, mut exponent: usize) -> SelectedPolynomialValue {
     let mut result = value.field().constant(real(1)).unwrap();
     let mut factor = value.clone();
@@ -73,6 +79,7 @@ fn power(value: &SelectedPolynomialValue, mut exponent: usize) -> SelectedPolyno
     result
 }
 
+/// Require a strict proof that a retained expression vanishes at its selected roots.
 fn is_zero(value: &SelectedPolynomialValue) {
     assert_eq!(
         value.sign(&TestContext::strict()).unwrap(),
@@ -80,6 +87,7 @@ fn is_zero(value: &SelectedPolynomialValue) {
     );
 }
 
+/// Check an independently selected quintic relation and its signed perturbations under both policies.
 #[test]
 fn exact_selected_sign_completes_beyond_the_requested_approximate_terminal() {
     use hypersolve::DenseTensorPolynomial;
@@ -141,6 +149,7 @@ fn exact_selected_sign_completes_beyond_the_requested_approximate_terminal() {
     }
 }
 
+/// Follow the three parent selections through a degree-45 identity and a division in the deepest field.
 #[test]
 fn dependent_nonradical_generators_preserve_joint_relations() {
     let q = base();
@@ -190,6 +199,7 @@ fn dependent_nonradical_generators_preserve_joint_relations() {
     is_zero(&image.multiply(&denominator).unwrap().subtract(&c).unwrap());
 }
 
+/// Select the positive cube root from a repeated nonmonic equation and reselect it from the retained coefficients.
 #[test]
 fn repeated_nonmonic_relation_selects_one_distinct_root() {
     let q = base();
@@ -216,6 +226,7 @@ fn repeated_nonmonic_relation_selects_one_distinct_root() {
     );
 }
 
+/// Divide on the selected component of a reducible equation and reject a divisor that vanishes there.
 #[test]
 fn local_denominator_guards_do_not_require_global_invertibility() {
     let q = base();
@@ -249,6 +260,7 @@ fn local_denominator_guards_do_not_require_global_invertibility() {
     ));
 }
 
+/// Distinguish an empty or ambiguous root set from a zero equation, reversed interval, or endpoint root.
 #[test]
 fn selectors_distinguish_no_root_ambiguity_and_invalid_evidence() {
     let q = base();
@@ -278,6 +290,7 @@ fn selectors_distinguish_no_root_ambiguity_and_invalid_evidence() {
     ));
 }
 
+/// Refuse the initial promotion at zero budget, then certify the same cube root with one promotion.
 #[test]
 fn selection_budget_refusal_does_not_poison_retry_or_permit_approximation() {
     let q = base();
@@ -306,6 +319,7 @@ fn selection_budget_refusal_does_not_poison_retry_or_permit_approximation() {
     assert_eq!(policy.approximations(), 0);
 }
 
+/// Count distinct roots of a factored quintic under rescaling and reject endpoint and zero-polynomial cases.
 #[test]
 fn exact_root_count_preserves_repeated_and_negative_factors() {
     let field = RecursiveQuadraticField::base(
@@ -335,6 +349,7 @@ fn exact_root_count_preserves_repeated_and_negative_factors() {
     assert_eq!(count(&[0], -1, 1), None);
 }
 
+/// Recover the left/down chord contact and verify its radius and original elliptic cubic in one field.
 #[test]
 fn elliptic_corner_contact_keeps_original_curve_distance_and_selected_side() {
     use hypersolve::BivariatePolynomial;
@@ -435,6 +450,7 @@ fn elliptic_corner_contact_keeps_original_curve_distance_and_selected_side() {
     assert_sign(y.sign(&TestContext::strict()), RealSign::Positive);
 }
 
+/// Recover both rational roots separated by 2⁻¹⁶⁰ from their disjoint exact selectors.
 #[test]
 fn nearby_exact_selectors_remain_distinct() {
     let q = base();
@@ -470,6 +486,7 @@ fn nearby_exact_selectors_remain_distinct() {
     }
 }
 
+/// Combine ancestor units and zeros with a descendant generator, checking field, value and division guards.
 #[test]
 fn selected_field_unit_arithmetic_retains_ancestor_authority_and_guards() {
     let base = base();
@@ -521,6 +538,7 @@ fn selected_field_unit_arithmetic_retains_ancestor_authority_and_guards() {
     assert!(base.evaluate_polynomial(&[a], &real(1)).is_err());
 }
 
+/// Distinguish a repeated-root residual from its signed perturbations and retry after budget exhaustion.
 #[test]
 fn selector_enclosures_preserve_exact_zero_nearby_signs_and_budget_retry() {
     let q = base();
@@ -577,8 +595,10 @@ fn selector_enclosures_preserve_exact_zero_nearby_signs_and_budget_retry() {
 }
 
 #[path = "support/selected_polynomial_replay.rs"]
+/// JSON transport of the defining graph between independent test processes.
 mod inverse_codec;
 
+/// Send both signed reciprocals for the simple and repeated equations to an independent process.
 #[test]
 fn polynomial_inverse_over_selected_coefficients_keeps_replay() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialDefinition;
@@ -654,16 +674,28 @@ fn polynomial_inverse_over_selected_coefficients_keeps_replay() {
                 .output();
             std::fs::remove_file(path).unwrap();
             let child = child.unwrap();
+            let stdout = String::from_utf8(child.stdout).unwrap();
+            let expected = format!("INVERSE_REPLAY degree={degree} sign={sign}");
+            let receipts: Vec<_> = stdout
+                .lines()
+                .map(|line| {
+                    line.strip_prefix("test selected_polynomial_inverse_replay_child ... ")
+                        .unwrap_or(line)
+                })
+                .filter(|line| line.starts_with("INVERSE_REPLAY "))
+                .collect();
             assert!(
                 child.status.success(),
                 "{}{}",
-                String::from_utf8_lossy(&child.stdout),
+                stdout,
                 String::from_utf8_lossy(&child.stderr)
             );
+            assert_eq!(receipts, [expected]);
         }
     }
 }
 
+/// Read the supplied graph, verify its selected equation and signed reciprocal, then use the inverse in a new division.
 #[test]
 fn selected_polynomial_inverse_replay_child() {
     let Some(path) = std::env::var_os("HYPERSOLVE_FIELD_INVERSE_REPLAY") else {
@@ -674,7 +706,41 @@ fn selected_polynomial_inverse_replay_child() {
     let [t, denominator, inverse, a] = values.as_slice() else {
         panic!("four retained values");
     };
-    let one = t.field().constant(real(1)).unwrap();
+    let field = t.field();
+    let one = field.constant(real(1)).unwrap();
+    let parent = field.parent().unwrap();
+    let parent_generator = parent.generator().unwrap();
+    is_zero(&a.subtract(&field.lift(&parent_generator).unwrap()).unwrap());
+    is_zero(&t.subtract(&field.generator().unwrap()).unwrap());
+    for selected in [field, parent] {
+        assert_eq!(selected.isolating_bounds(), Some([&real(1), &real(2)]));
+    }
+    let relation = field.defining_polynomial().unwrap();
+    let degree = relation.len() - 1;
+    let expected = match degree {
+        3 => {
+            let mut coefficients = coefficients(parent, &[0, 0, 0, 1]);
+            coefficients[0] = parent_generator.scale(&real(-1)).unwrap();
+            coefficients
+        }
+        6 => {
+            let mut coefficients = coefficients(parent, &[0, 0, 0, 0, 0, 0, 1]);
+            coefficients[0] = power(&parent_generator, 2);
+            coefficients[3] = parent_generator.scale(&real(-2)).unwrap();
+            coefficients
+        }
+        _ => panic!("unexpected defining degree {degree}"),
+    };
+    for (actual, expected) in relation.iter().zip(expected) {
+        is_zero(&actual.subtract(&expected).unwrap());
+    }
+    let sign = match decided(denominator.sign(&TestContext::strict()).unwrap()) {
+        RealSign::Positive => 1,
+        RealSign::Negative => -1,
+        RealSign::Zero => panic!("replayed a zero denominator"),
+    };
+    let expected = power(t, 2).add(&one).unwrap().scale(&real(sign)).unwrap();
+    is_zero(&denominator.subtract(&expected).unwrap());
     is_zero(&power(t, 3).subtract(a).unwrap());
     is_zero(
         &power(a, 3)
@@ -691,8 +757,10 @@ fn selected_polynomial_inverse_replay_child() {
     let divisor = inverse.add(&one).unwrap();
     let next = decided(one.divide(&divisor, &TestContext::strict()).unwrap());
     is_zero(&next.multiply(&divisor).unwrap().subtract(&one).unwrap());
+    println!("INVERSE_REPLAY degree={degree} sign={sign}");
 }
 
+/// Check eight iterated reciprocals against their Fibonacci numerator and denominator in the original field.
 #[test]
 fn polynomial_reciprocal_composition_retains_its_original_field() {
     let q = base();
@@ -734,4 +802,18 @@ fn polynomial_reciprocal_composition_retains_its_original_field() {
 }
 
 #[path = "support/replay_binary.rs"]
+/// Resolve the native test executable or its configured WASI replay driver.
 mod replay_binary;
+
+/// Preserve authored trailing zeros while reporting only stored coefficient count in diagnostics.
+#[test]
+fn retained_coefficient_count_includes_trailing_zeros() {
+    let q = base();
+    let field = select(&q, coefficients(&q, &[-2, 0, 0, 1, 0, 0]), 1, 2);
+    let retained = field.defining_polynomial().unwrap();
+    assert_eq!(retained.len(), 6);
+    for (actual, expected) in retained.iter().zip(coefficients(&q, &[-2, 0, 0, 1, 0, 0])) {
+        is_zero(&actual.subtract(&expected).unwrap());
+    }
+    assert!(format!("{field:?}").contains("defining_coefficients: 6"));
+}

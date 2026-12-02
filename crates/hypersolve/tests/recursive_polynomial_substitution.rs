@@ -123,6 +123,7 @@ fn recursive_field_circle_substitution_keeps_cubic_center_relation() {
     let reversed_y = vec![y[0].clone(), y[1].scale(&real(-1)).unwrap(), y[2].clone()];
     let reversed =
         compose_bivariate_homogeneous_polynomial(&equation, &x, &reversed_y, &w, 3).unwrap();
+    assert_eq!(reversed.len(), actual.len());
     for (index, (forward, backward)) in actual.iter().zip(&reversed).enumerate() {
         assert_same(
             backward,
@@ -331,4 +332,59 @@ fn substitution_retains_nested_radical_relations() {
     assert_same(&coefficients[0], &field.constant(real(0)).unwrap());
     assert_same(&coefficients[1], &b.scale(&real(2)).unwrap());
     assert_same(&coefficients[2], &one);
+}
+
+/// Matching fields at each power still need to agree across the whole polynomial.
+#[test]
+fn combined_coefficients_must_share_one_retained_field() {
+    let field = cubic_field();
+    let one = field.constant(real(1)).unwrap();
+    let zero = field.constant(real(0)).unwrap();
+    let foreign = cubic_field();
+    for subtract in [false, true] {
+        for value in [real(0), real(1)] {
+            let mixed = [one.clone(), foreign.constant(value).unwrap()];
+            assert!(recursive_quadratic_polynomial_combine(&mixed, &mixed, subtract).is_none());
+        }
+        let long = [one.clone(), one.clone(), zero.clone()];
+        let short = std::slice::from_ref(&one);
+        for (lhs, rhs, tail) in [
+            (long.as_slice(), short, 1),
+            (short, long.as_slice(), if subtract { -1 } else { 1 }),
+        ] {
+            let sum = recursive_quadratic_polynomial_combine(lhs, rhs, subtract).unwrap();
+            let product = recursive_quadratic_polynomial_multiply(&sum, short).unwrap();
+            assert_eq!(product.len(), 3);
+            for (actual, expected) in product.iter().zip([if subtract { 0 } else { 2 }, tail, 0]) {
+                assert_same(actual, &field.constant(real(expected)).unwrap());
+            }
+        }
+    }
+}
+
+/// At zero weight only terms of the requested total degree survive homogenization.
+#[test]
+fn substitution_at_zero_weight_retains_the_highest_form() {
+    let field = cubic_field();
+    let zero = field.constant(real(0)).unwrap();
+    let one = field.constant(real(1)).unwrap();
+    let x = [zero.clone(), one.clone()];
+    let y = std::slice::from_ref(&one);
+    let w = std::slice::from_ref(&zero);
+    // P = 7 - 3x + x² + xy + y², evaluated on (t,1,0).
+    let equation = BivariatePolynomial::new(vec![
+        vec![real(7), real(0), real(1)],
+        vec![real(-3), real(1)],
+        vec![real(1)],
+    ]);
+    let result = compose_bivariate_homogeneous_polynomial(&equation, &x, y, w, 2).unwrap();
+    assert_eq!(result.len(), 3);
+    for coefficient in &result {
+        assert_same(coefficient, &one);
+    }
+    let elevated = compose_bivariate_homogeneous_polynomial(&equation, &x, y, w, 3).unwrap();
+    assert!(!elevated.is_empty());
+    for coefficient in &elevated {
+        assert_same(coefficient, &zero);
+    }
 }

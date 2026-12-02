@@ -10,6 +10,7 @@ use hypersolve::selected_polynomial_field::{
 use hypersolve::{DenseTensorPolynomial, SymbolId};
 use serde_json::{Value, json};
 
+/// Encode tensor dimensions and every exact coefficient in storage order.
 fn tensor(p: &DenseTensorPolynomial) -> Value {
     json!([
         p.dimensions(),
@@ -20,22 +21,32 @@ fn tensor(p: &DenseTensorPolynomial) -> Value {
     ])
 }
 
+/// Reconstruct one scalar from its native JSON string, failing on invalid fixture data.
 fn read_real(v: &Value) -> Real {
     Real::from_json(v.as_str().unwrap()).unwrap()
 }
+
+/// Decode the ordered scalar entries of a fixture array.
 fn read_reals(v: &Value) -> Vec<Real> {
     v.as_array().unwrap().iter().map(read_real).collect()
 }
+
+/// Require an unsigned fixture index representable on the current target.
 fn index(v: &Value) -> usize {
     v.as_u64().unwrap().try_into().unwrap()
 }
+
+/// Decode an ordered vector of graph references or tensor dimensions.
 fn indices(v: &Value) -> Vec<usize> {
     v.as_array().unwrap().iter().map(index).collect()
 }
+
+/// Check the decoded dimensions against the stored coefficient vector when rebuilding a tensor.
 fn read_tensor(v: &Value) -> DenseTensorPolynomial {
     DenseTensorPolynomial::try_new(indices(&v[0]), read_reals(&v[1])).unwrap()
 }
 
+/// Serialize tagged construction nodes in dependency order and preserve the requested root indices.
 pub fn encode(graph: &SelectedPolynomialDefinition) -> String {
     let nodes: Vec<_> = graph
         .nodes
@@ -108,6 +119,7 @@ pub fn encode(graph: &SelectedPolynomialDefinition) -> String {
     json!([nodes, graph.roots]).to_string()
 }
 
+/// Rebuild tagged definitions and root references from test JSON. Malformed data can panic. Replay checks field relations and selections.
 pub fn decode(text: &str) -> SelectedPolynomialDefinition {
     let data: Value = serde_json::from_str(text).unwrap();
     let nodes = data[0]

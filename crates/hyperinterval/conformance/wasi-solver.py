@@ -68,6 +68,7 @@ REPLAYS = {
 
 # Retain complete model, scalar, diagnostic and trace rows, including work counters.
 RECORDS = {
+    "HYPERSOLVE_FIELD_INVERSE_REPLAY": ("INVERSE_REPLAY ",),
     "HYPERSOLVE_PROGRAM_REPLAY": ("REPLAY=", "INTERVAL_REPLAY=", "INVALID_REFERENCE"),
     "HYPERSOLVE_PROGRAM_TRACE_CHILD": ("polynomial trace: ",),
     "HYPERSOLVE_COORDINATE_REPLAY": ("CHART ",),

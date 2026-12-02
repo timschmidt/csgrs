@@ -2968,12 +2968,27 @@ pub fn recursive_quadratic_polynomial_projection(
     }
 }
 
+/// Add ascending coefficient vectors, or subtract the second from the first
+/// when `subtract` is set. Missing high powers contribute zero. The result
+/// retains the longer input length, including trailing coefficients that cancel.
+///
+/// At least one operand must supply the retained field. Returns `None` for
+/// two empty inputs, incompatible coefficient fields, or failed field arithmetic.
 pub fn recursive_quadratic_polynomial_combine(
     first: &[RecursiveQuadraticValue],
     second: &[RecursiveQuadraticValue],
     subtract: bool,
 ) -> Option<Vec<RecursiveQuadraticValue>> {
     let field = first.first().or_else(|| second.first())?.field();
+    // Scalar addition and subtraction check each pair. Anchor the left operand
+    // to one field across powers as well. Its padding already uses that field.
+    if first
+        .iter()
+        .skip(1)
+        .any(|value| !field.same_field(&value.field()))
+    {
+        return None;
+    }
     let mut result = Vec::with_capacity(first.len().max(second.len()));
     for index in 0..first.len().max(second.len()) {
         let first = first
@@ -2993,6 +3008,9 @@ pub fn recursive_quadratic_polynomial_combine(
     Some(result)
 }
 
+/// Multiply each ascending coefficient by a value in its retained field.
+/// Preserves the vector length, including empty input and trailing zeros.
+/// Returns `None` if a coefficient uses another field or multiplication fails.
 pub fn recursive_quadratic_polynomial_scale(
     polynomial: &[RecursiveQuadraticValue],
     scale: &RecursiveQuadraticValue,
@@ -3003,6 +3021,10 @@ pub fn recursive_quadratic_polynomial_scale(
         .collect()
 }
 
+/// Convolve two nonempty vectors of ascending coefficients in one retained field.
+/// The product has `first.len() + second.len() - 1` coefficients, including
+/// trailing zeros. Returns `None` for an empty operand, incompatible fields,
+/// checked length overflow, or failed field arithmetic.
 pub fn recursive_quadratic_polynomial_multiply(
     first: &[RecursiveQuadraticValue],
     second: &[RecursiveQuadraticValue],

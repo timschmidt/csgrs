@@ -36379,10 +36379,68 @@ functions and 11 registrations in the kernel suite and all six functions
 and three registrations in the adapter suite. Checked the rendered public
 material-side, area and similarity contracts against their implementations.
 
+## Retained-field polynomial arithmetic and inverse replay (2 December 2026)
+
+Reviewed the substitution and selected polynomial field increments in
+`crates/hypercurve/FUTURE_WORK.md` against the two October 28 admission
+records. Recomputed both indexed SHA-256 digests from the contents, paths
+and file modes of all 127 and 466 archived files. Their 13 and 23 successful
+command groups describe the archived revisions. The archived elliptic corner
+satisfies `4a³ + 3 = 0` at `y = 1/2`. The present solver fixture checks the
+cubic, squared distance, branch and side at the selected contact. The later
+repeated chamfer witness consumes the generated chord of an edited path.
+
+| File | Source review |
+| --- | --- |
+| `crates/hypersolve/src/selected_polynomial_field.rs` | Whole file, including selection, original and monic relations, parent-image reduction, quotient guards, ancestor alignment, strict and bounded predicate paths, ordered-field context and polynomial helpers. |
+| `crates/hypersolve/tests/selected_polynomial_fields.rs` | Whole file, including the 45th-power identity, distinct and repeated selectors, near-zero and promotion controls, elliptic contact and the receiving process for signed inverses. |
+| `crates/hypersolve/tests/support/selected_polynomial_replay.rs` | Whole file, including exact scalar JSON, tensor shape, graph node tags, ordered references and roots, and the boundary between decoding and replay validation. |
+| `crates/hypersolve/src/recursive_quadratic_field/polynomial.rs` and `crates/hypersolve/tests/recursive_polynomial_substitution.rs` | Rechecked earlier whole-file reviews. At zero weight the degree-two highest form survives, and raising the homogenizing degree makes it vanish. The reversed circle chart must preserve the coefficient count. |
+
+In `crates/hypersolve/src/recursive_quadratic_field.rs`, reviewed coefficient
+addition, subtraction, scaling and convolution, including same-field checks and
+zero padding. At `9c03b427e`, addition accepted two identical mixed-field
+vectors. Pairwise compatibility left the overall result without a common
+coefficient field. The regression uses explicit zeros and units at the foreign
+power and consumes valid padded results by multiplication in the original field.
+The owning file still has unaudited sections.
+
+A padded cubic retains its original six coefficients. The field diagnostic
+previously reported degree five from that storage length. Its regression now
+checks both the retained vector and the reported coefficient count. A second
+probe substituted the constant denominator 2 and its inverse 1/2 into all four
+fresh-process fixtures. The old test passed. The receiving process now checks
+the generators, selectors, original simple or repeated defining coefficients,
+signed denominator and reciprocal product before another exact division.
+The constant substitution failed that assertion. The parent requires the
+receiver's exact degree/sign record for each case. The replay dispatch in
+`crates/hyperinterval/conformance/wasi-solver.py` compares all four records
+with those obtained by the native receiver.
+
+The two suites passed in all-feature and minimal native release builds
+(8 substitution and 15 selected-field cases). On WASI Preview 1 the
+driver ran 8 and 14 direct cases, including the receiver's empty-input
+entry, and drove the parent through four separate guest replays. Each guest
+and native child emitted the same checked degree/sign pair. Another 64
+solver tests covered recursive arithmetic, root discovery and graph replay.
+All 17 Hypercurve selected-chord and zero-displacement tests passed.
+The release capability runner also passed `polynomial_chamfer_repeat`
+within its published 180-second limit (117.08 seconds in libtest).
+
+Private library HTML built with warnings denied. Inspected the rendered
+field, origin, defining coefficients, polynomial combination and homogeneous
+substitution. The private JSON contained attached prose on all 97 named
+authored items in the selected polynomial field source. Nine derived
+`Clone`, `Debug` and equality methods inherited their trait contracts.
+Expanded harnesses retained docs on all 11 and 21 authored suite functions
+and all eight codec functions. Both harnesses registered every expected test
+(23 total). Focused
+Clippy, formatting, diff, repository budget and the ten audit-scope tests passed.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the retained-field polynomial substitution increment
+Hypercurve future-work ledger at the selected polynomial field join increment
 and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Review the PCB consumers of

@@ -2153,10 +2153,11 @@ This closes the reproduced CSGRS membership shortcut, not arbitrary algebraic op
 
 **Retained-field polynomial substitution increment (2026-10-28).**
 Hypersolve owns this arithmetic extension under P1, P7, P18 and P19.
-`compose_bivariate_homogeneous_polynomial` constructs
-`W(t)^d P(X(t)/W(t), Y(t)/W(t))` with coefficients in the same selected
-recursive field. The domain is finite bivariate equations with supported exact
-`Real` coefficients and nonempty coordinate polynomials at a sufficient degree.
+`compose_bivariate_homogeneous_polynomial` homogenizes each
+term `c x^i y^j` to `c X(t)^i Y(t)^j W(t)^(d-i-j)` in the selected recursive
+field. Where `W(t)` is nonzero the sum equals `W(t)^d P(X(t)/W(t), Y(t)/W(t))`.
+A zero weight still gives the polynomial's homogeneous value. The domain is
+finite bivariate equations with supported exact `Real` coefficients and nonempty coordinate polynomials at a sufficient degree.
 The implementation uses existing field arithmetic, retains denominator factors
 and rejects incompatible fields or invalid degrees. It creates no independent
 coordinate roots, cancels no guards and selects no geometric branch.
@@ -2227,12 +2228,14 @@ match the qualified source. One promotion unit admits a new extension proof;
 this counter does not bound arithmetic work, coefficient growth, expression
 size, memory or cancellation. No performance or universal closure claim follows.
 
-Seven public geometric operations still return `Unsupported` on this exact
-source: offset, chamfer and fillet on the parabola and elliptic caps, plus the
-chamfer at the generated algebraic elliptic corner. All three source controls
-pass. General independent-field joins, Hypercurve point/parameter integration,
-trimming, reconstructed boundaries and exact native replay remain open.
-Full pre-push verification for this changed implementation remains pending.
+On the October 28 qualification revision, offset, chamfer and fillet returned
+`Unsupported` on both the parabola and elliptic caps. The chamfer at the
+generated algebraic elliptic corner also returned `Unsupported`. All three
+source controls passed. General independent-field joins, Hypercurve point/parameter integration,
+trimming, reconstructed boundaries and exact native replay were still open at that
+revision. The later [repeated chamfer qualification](#repeated-selected-polynomial-chamfer-2026-10-29)
+exercises the generated chord in a second elliptic-path edit.
+Full pre-push verification for this changed implementation remained pending.
 
 **Selected polynomial field join increment (2026-10-28).**
 Hypersolve owns these scalar embeddings under P1, P7, P18, P19 and P20.
