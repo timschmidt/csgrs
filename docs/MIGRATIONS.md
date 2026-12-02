@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Cartesian reduction and single-axis selection budgets (2026-12-02)
+
+Dyadic one-norms start with the first absolute coordinate or matrix entry
+in each sum. Both induced norms of a nonempty matrix with zero rows or
+columns now return zero without spending scalar work. In one dimension,
+a logarithmic measure copies the signed diagonal and a dominance margin
+takes its absolute image. For example, the measure of the one-entry matrix
+`[-127, 3] × 2^-100` now fits a seven-bit budget with fourteen work units.
+
+`IntervalVector::widest_axis` returns index zero for a nonempty one-lane
+box without measuring its width. Callers that also need the exact distance
+can request `widths` with the budget needed to construct it. Empty boxes
+still have no selected axis.
+
 ## Affine projection from a zero-dimensional box (2026-12-02)
 
 For a nonempty matrix with zero columns and the unit parameter box,

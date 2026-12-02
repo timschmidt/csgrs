@@ -6,11 +6,14 @@
 //! child output and requires success and a receipt for each original source.
 
 #![cfg(all(feature = "fixed", feature = "serde"))]
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
 #[path = "support/replay.rs"]
 mod replay;
 use hyperlattice_interval::{
     IntervalVector,
-    hyperinterval::{FixedInterval, FixedWidth},
+    hyperinterval::{FixedInterval, FixedWidth, IntervalError},
 };
 /// Signed 64-bit endpoints at 63 fractional bits for the process payload.
 type I = FixedInterval<i64, 63>;
@@ -19,8 +22,9 @@ type I = FixedInterval<i64, 63>;
 /// The fixed source must re-encode identically and select its full-range second lane;
 /// reloaded unsigned widths preserve order and fail signed projection when too large.
 /// With float-enclosure, a second environment payload supplies f64 endpoint definitions:
-/// exact widths remain ordered even though their rounded enclosures are equal. Float
-/// encoding byte identity is not asserted. The parent reports captured output on failure;
+/// exact widths remain ordered even though their rounded enclosures are equal.
+/// An unqualified receiver must reject those same finite endpoint encodings.
+/// The parent reports captured output on failure;
 /// external environment setup determines whether a new process is actually launched.
 fn fresh_process_replay_preserves_exact_widths_and_selection() {
     /// Fully qualified child test filter used in the completion receipt.
@@ -37,20 +41,35 @@ fn fresh_process_replay_preserves_exact_widths_and_selection() {
         assert_eq!(replay, widths);
         assert_eq!(replay[1].numerator(), u64::MAX);
         assert!(replay[1] > replay[0]);
-        assert!(replay[1].to_interval().is_err());
+        assert_eq!(replay[1].to_interval(), Err(IntervalError::Overflow));
         #[cfg(feature = "float-enclosure")]
         {
             use hyperlattice_interval::hyperinterval::{F64Enclosure as F, F64Width};
             let payload = std::env::var("HYPERLATTICE_FLOAT_WIDTH_REPLAY").unwrap();
-            let replay: IntervalVector<F, 2> = serde_json::from_str(&payload).unwrap();
-            assert_eq!(replay.widest_axis(&mut ()).unwrap(), Some(1));
-            let text = serde_json::to_string(&replay.widths(&mut ()).unwrap().unwrap()).unwrap();
-            let widths: [F64Width; 2] = serde_json::from_str(&text).unwrap();
-            assert!(widths[1] > widths[0]);
             assert_eq!(
-                widths[0].enclosure().unwrap(),
-                widths[1].enclosure().unwrap()
+                serde_json::from_str::<[(u64, u64); 2]>(&payload).unwrap(),
+                [(2, 1_f64.to_bits()), (1, 1_f64.to_bits())]
             );
+            let replay = serde_json::from_str::<IntervalVector<F, 2>>(&payload);
+            if ieee::qualified() {
+                let replay = replay.unwrap();
+                assert_eq!(replay.widest_axis(&mut ()).unwrap(), Some(1));
+                let text =
+                    serde_json::to_string(&replay.widths(&mut ()).unwrap().unwrap()).unwrap();
+                let widths: [F64Width; 2] = serde_json::from_str(&text).unwrap();
+                assert!(widths[1] > widths[0]);
+                assert_eq!(
+                    widths[0].enclosure().unwrap(),
+                    widths[1].enclosure().unwrap()
+                );
+            } else {
+                assert!(
+                    replay
+                        .unwrap_err()
+                        .to_string()
+                        .contains(&IntervalError::UnqualifiedEnvironment.to_string())
+                );
+            }
             replay::confirm(CASE, "HYPERLATTICE_FLOAT_WIDTH_REPLAY", &payload);
         }
         replay::confirm(CASE, KEY, &payload);
@@ -65,12 +84,17 @@ fn fresh_process_replay_preserves_exact_widths_and_selection() {
             #[cfg(feature = "float-enclosure")]
             ("HYPERLATTICE_FLOAT_WIDTH_REPLAY", {
                 use hyperlattice_interval::hyperinterval::F64Enclosure as F;
-                let source = IntervalVector::new([
-                    F::new(f64::from_bits(2), 1.).unwrap(),
-                    F::new(f64::from_bits(1), 1.).unwrap(),
-                ])
-                .unwrap();
-                serde_json::to_string(&source).unwrap()
+                if ieee::qualified() {
+                    let source = IntervalVector::new([
+                        F::new(f64::from_bits(2), 1.).unwrap(),
+                        F::new(f64::from_bits(1), 1.).unwrap(),
+                    ])
+                    .unwrap();
+                    serde_json::to_string(&source).unwrap()
+                } else {
+                    serde_json::to_string(&[(2_u64, 1_f64.to_bits()), (1, 1_f64.to_bits())])
+                        .unwrap()
+                }
             }),
         ],
     );

@@ -35658,12 +35658,68 @@ and the matrix module account for 108 of the authored items. Private
 test JSON covered the emitted harness and support declarations. Expanded
 libtest registered all 19 tests from the three modified harnesses.
 
+## Norm reductions, exact widths and oracle thread exit (2 December 2026)
+
+Read the norm, width and MPFR lifecycle admission and qualification sections
+of `INTERVAL_REFACTOR_PROGRESS.md`. Recomputed the three SHA-256 listings
+from the external evidence blobs. All 122 norm files, 284 width files and
+508 lifecycle files match their archive records. The historical width
+checkpoint's leak and the subsequent lifecycle repair have separate records.
+
+The Cartesian layer owns row/column orientation, independence of coordinates
+and axis selection. Hyperinterval owns absolute images, signed arithmetic,
+exact width ordering and the cost of retaining endpoints. Checked
+`crates/hyperlattice-interval/src/norms.rs` and
+`crates/hyperlattice-interval/src/widths.rs` against their scalar operations,
+the reachability caller and the P18/P20/P37 acceptance contracts. The scalar
+width representation carries its input format or depends on its receiving
+scale. A new `FixedWidth` doctest reads the same JSON numerator at two
+scales and compares the resulting values on a common grid.
+
+On `33e82a730` a one-entry matrix exhausted the work needed to retain
+its two endpoints, a zero-entry matrix spent work reducing identical zero
+sums, and selecting the sole coordinate could fail while computing its
+width. The repaired reductions avoid identity arithmetic. A seven-bit
+dyadic interval now supplies its signed measure or its absolute norm in
+fourteen work units. The maintained cases cover lower budgets, retry, both
+matrix orientations, consuming a dominance margin as a norm operand and
+bisecting the selected one-lane box at its exact midpoint.
+
+The previous scalar width harness registered zero tests on qualified WASI.
+Both generated format cases now run there. Each checks 10,000 seeded and
+2,025 edge comparisons against GMP rational differences. The unqualified
+cases check rejected finite inputs and the empty width. The Cartesian driver
+requires the relevant IEEE cases by name in both configurations. A separate
+unqualified WASI width-replay child consumed the fixed source and rejected
+the finite binary64 encoding, confirming both original payloads.
+
+Reviewed the thread-local guard and
+`crates/hyperinterval/tests/mpfr_cache_lifecycle.rs`. Eight workers register
+the guard twice. Four unwind and four return a rational used after join.
+LeakSanitizer passed the lifecycle fixture and four dyadic arctangent tests
+on the native host with leak detection enabled. The updated Rustdoc identifies
+which assertions run in an ordinary process and which observation requires
+the sanitizer.
+
+The native companion library and integration suites passed 107 tests and
+seven doctests. The Preview 1 Cartesian driver passed 77 tests, including
+the three unqualified norm and width cases. The native scalar width cases,
+seven Hyperlattice surface tests, eleven Hyperdynamics reachability cases
+and 15 Rust 1.88 companion cases passed. The current norm cost probe includes
+contraction operations, giving 880 samples. The width probe completed 160.
+Both checked zero allocations for fixed and strict binary64 inputs.
+
+Private library HTML rendered the scale example and the updated reduction
+contracts. All 17 named items emitted for the Cartesian norm and width
+source modules had documentation. Expanded native libtest registered 24
+documented test functions across the two scalar and three companion harnesses.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
 Hypercurve future-work ledger at the selected chord replay increment
-and the interval progress ledger at norms, matrix measures and dominance
-margins. The remaining
+and the interval progress ledger at retained midpoint/radius decomposition.
+The remaining
 straight-skeleton implementation review is tracked separately in that
 register.
 

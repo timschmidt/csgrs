@@ -64,8 +64,8 @@ Cartesian floating-point enclosures on little-endian LP64 AArch64 GNU/Linux.
 Run `python3 scripts/check_interval_wasm.py --target wasm32-wasip1 --output DIR`
 from the workspace root with a new output directory. Alongside the linked
 WASM clients, Node executes the crate's Rust tests with fixed, dyadic and
-Preview 1 floating-point intervals. A second affine run omits the Preview 1
-opt-in and checks subnormal rejection and zero-dimensional maps. The fixed-point
+Preview 1 floating-point intervals. Runs without the Preview 1 opt-in check
+subnormal rejection and zero-dimensional maps, norms, measures and widths. The fixed-point
 JSON and rectangular shape replay suites also run in the guest. The guest test
 counts are recorded in `report.json`.
 

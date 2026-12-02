@@ -149,11 +149,29 @@ impl<'de, I: FixedEndpoint + serde::Deserialize<'de>, const FRAC: u32> serde::De
 /// Unlike a signed interval endpoint, this stores every u64 lattice distance.
 /// Equality and ordering compare mathematical values within the fixed scale.
 /// Serialization stores the numerator; the receiving type supplies the scale.
+/// Reading a numerator at a different scale can succeed and change the distance.
+/// Carry the source scale in the enclosing schema when exchanging widths.
+///
+/// ```
+/// # #[cfg(feature = "serde")] {
+/// use hyperinterval::FixedWidth;
+/// let half = FixedWidth::<1>::new(1)?;
+/// let wire = serde_json::to_string(&half)?;
+/// assert_eq!(wire, "1");
+/// let restored: FixedWidth<1> = serde_json::from_str(&wire)?;
+/// assert_eq!(restored, half);
+/// let whole: FixedWidth<0> = serde_json::from_str(&wire)?;
+/// assert_eq!(whole.to_interval()?.rescale::<1>()?.bounds(), Some((2, 2)));
+/// assert_eq!(half.to_interval()?.bounds(), Some((1, 1)));
+/// # }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct FixedWidth<const FRAC: u32> {
     /// Distance between endpoints in units of the type’s binary grid.
     numerator: u64,
 }
+/// Construct a scale-checked unsigned distance and project it onto the signed grid.
 impl<const FRAC: u32> FixedWidth<FRAC> {
     /// Constructs a width, requiring the shared fixed families' `FRAC < 64`.
     pub fn new(numerator: u64) -> Result<Self, IntervalError> {

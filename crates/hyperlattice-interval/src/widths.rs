@@ -49,9 +49,10 @@ impl<I: IntervalArithmetic, const N: usize> IntervalVector<I, N> {
     /// Index of a maximum exact coordinate width, breaking ties by lowest index.
     ///
     /// Empty and zero-dimensional boxes return `None`. A nonempty box whose
-    /// widths are all zero selects index zero. Successful evaluation constructs each
-    /// width once and retains the current maximum alongside the candidate being
-    /// compared. All dyadic work shares the context.
+    /// widths are all zero selects index zero. A nonempty one-lane box selects
+    /// zero without constructing its width. For two or more lanes, successful
+    /// evaluation constructs each width once and retains the current maximum
+    /// alongside the candidate being compared. All dyadic work shares the context.
     /// Exhaustion publishes no provisional axis and does not mutate the source.
     /// This schedules a coordinate; it does not certify a solver decision.
     ///
@@ -67,6 +68,9 @@ impl<I: IntervalArithmetic, const N: usize> IntervalVector<I, N> {
         let Some(lanes) = self.lanes() else {
             return Ok(None);
         };
+        if N == 1 {
+            return Ok(Some(0));
+        }
         let mut widest: Option<(usize, I::Width)> = None;
         for (index, lane) in lanes.iter().enumerate() {
             let width = lane.width(context)?.expect("nonempty coordinate");

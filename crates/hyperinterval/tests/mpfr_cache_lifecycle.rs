@@ -1,3 +1,8 @@
+//! Thread-exit coverage for the MPFR caches used by independent interval oracles.
+//!
+//! LeakSanitizer observes surviving allocations when this process exits. The
+//! assertions in the test also run without instrumentation and exercise access
+//! to values returned from workers after thread-local destruction.
 #![cfg(not(target_env = "msvc"))]
 
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
@@ -6,9 +11,11 @@ mod mpfr_cache;
 use rug::{Float, Rational, float::Constant};
 use std::{sync::Arc, sync::Barrier, thread};
 
-// Under LeakSanitizer this process fails if an oracle thread leaves its MPFR
-// caches behind. Exercise both exits and repeated registration while other
-// threads still use their own caches; no global cache clearing is permitted.
+/// Eight workers register cleanup twice and populate their local pi caches
+/// before any worker exits. Four unwind with an intentional panic and four
+/// compare 512-bit arctan(1) to the rounded pi divided by four. The parent
+/// validates the panic payloads and reads the returned rationals after join.
+/// This fixture requires native thread creation and unwinding.
 #[test]
 fn mpfr_oracle_caches_release_on_normal_and_unwinding_thread_exit() {
     let barrier = Arc::new(Barrier::new(8));

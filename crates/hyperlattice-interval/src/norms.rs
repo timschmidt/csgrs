@@ -13,17 +13,20 @@ use hyperinterval::IntervalError;
 
 // No scalar formulas live here: each absolute image, sum, maximum and difference
 // delegates to Hyperinterval through the narrow backend adapter.
-/// Sum absolute images in iterator order, starting from the backend's exact zero.
+/// Sum absolute images in iterator order, retaining the first image directly.
 ///
-/// Each absolute image precedes its addition. An empty iterator returns zero;
+/// Each later absolute image precedes its addition. An empty iterator returns zero;
 /// constant construction is outside context accounting. Scalar errors stop the
 /// traversal immediately. Callers provide finite iterators; this helper imposes
 /// no independent length or work limit and leaves rounding to the backend.
 fn sum_abs<'a, I: IntervalArithmetic + 'a>(
-    values: impl Iterator<Item = &'a I>,
+    mut values: impl Iterator<Item = &'a I>,
     context: &mut I::Context,
 ) -> Result<I, IntervalError> {
-    let mut sum = I::zero()?;
+    let Some(first) = values.next() else {
+        return I::zero();
+    };
+    let mut sum = first.abs(context)?;
     for value in values {
         let absolute = value.abs(context)?;
         sum = sum.add(&absolute, context)?;
@@ -103,13 +106,15 @@ impl<I: IntervalArithmetic, const R: usize, const C: usize> IntervalMatrix<I, R,
     /// sums round outward or fail with typed overflow. Empty has empty image;
     /// a nonempty matrix set with either dimension zero has norm zero.
     ///
-    /// Columns, then their entries, are processed in increasing order. Even a
-    /// 0-by-C unit product reduces C zero column sums: when C exceeds one, the
-    /// maximum operations can exhaust a dyadic context before returning zero.
+    /// Columns, then their entries, are processed in increasing order. With
+    /// either dimension zero, only the backend's scalar zero is required.
     pub fn norm_one(&self, context: &mut I::Context) -> Result<I, IntervalLatticeError> {
         let Some(rows) = self.rows() else {
             return Ok(I::empty()?);
         };
+        if R == 0 {
+            return Ok(I::zero()?);
+        }
         let mut maximum = None;
         for column in 0..C {
             let sum = sum_abs(rows.iter().map(|row| &row[column]), context)?;
@@ -125,13 +130,15 @@ impl<I: IntervalArithmetic, const R: usize, const C: usize> IntervalMatrix<I, R,
     /// Rows and their entries are processed in increasing order. One context
     /// covers all operations, including maximum reduction; failures leave the
     /// source reusable. Empty and zero-dimension behavior matches `norm_one`.
-    /// The R-by-0 unit product still reduces R zero row sums; with more than one
-    /// row its maxima require dyadic work. Rational/dyadic success is exact;
-    /// primitive scalar arithmetic can widen the enclosure or overflow.
+    /// With either dimension zero only scalar zero is required. Rational/dyadic
+    /// success is exact. Primitive arithmetic can widen the enclosure or overflow.
     pub fn norm_infinity(&self, context: &mut I::Context) -> Result<I, IntervalLatticeError> {
         let Some(rows) = self.rows() else {
             return Ok(I::empty()?);
         };
+        if C == 0 {
+            return Ok(I::zero()?);
+        }
         let mut maximum = None;
         for row in rows {
             let sum = sum_abs(row.iter(), context)?;
@@ -155,7 +162,8 @@ impl<I: IntervalArithmetic, const N: usize> IntervalMatrix<I, N, N> {
     /// infinity under the zero-dimensional induced-norm convention. This finite
     /// scalar API reports [`IntervalError::UnboundedImage`] rather than zero.
     ///
-    /// This is numerical evidence, not a solver uniqueness/contraction status.
+    /// In one dimension the result is an accounted copy of the signed diagonal.
+    /// Consumers establish any additional hypotheses for a contraction proof.
     pub fn measure_one(&self, context: &mut I::Context) -> Result<I, IntervalLatticeError> {
         self.measure::<true>(context)
     }
@@ -174,8 +182,9 @@ impl<I: IntervalArithmetic, const N: usize> IntervalMatrix<I, N, N> {
     /// synthesized here. Empty input yields an empty vector; a nonempty 0×0
     /// matrix yields the unit vector product. Scalar failures propagate.
     /// Rational/dyadic success gives each exact marginal range; primitive
-    /// arithmetic may widen it or overflow. Each row's off-diagonal sum is
-    /// evaluated before its absolute diagonal and final subtraction.
+    /// arithmetic may widen it or overflow. A single diagonal requires only its
+    /// absolute image. For larger matrices each row's off-diagonal sum precedes
+    /// its absolute diagonal and final subtraction.
     pub fn row_dominance_margins(
         &self,
         context: &mut I::Context,
@@ -218,10 +227,10 @@ impl<I: IntervalArithmetic, const N: usize> IntervalMatrix<I, N, N> {
     /// Shared signed-diagonal reduction, selecting columns with `COLUMN = true`.
     ///
     /// Empty is handled before the nonempty zero-dimensional unbounded case.
-    /// For each increasing line, first sum off-diagonal absolute images, then
-    /// add its signed diagonal, then update the maximum. No absolute diagonal
-    /// or initial zero is substituted. Positive N guarantees the final maximum
-    /// exists; any earlier failure returns without publishing an accumulator.
+    /// Copy the sole diagonal for N=1. Otherwise, for each increasing line, sum
+    /// off-diagonal absolute images, add its signed diagonal, then update the
+    /// maximum. The first line supplies the initial maximum, including when it
+    /// is negative. Any failure returns before publishing an accumulator.
     fn measure<const COLUMN: bool>(
         &self,
         context: &mut I::Context,
@@ -231,6 +240,9 @@ impl<I: IntervalArithmetic, const N: usize> IntervalMatrix<I, N, N> {
         };
         if N == 0 {
             return Err(IntervalError::UnboundedImage.into());
+        }
+        if N == 1 {
+            return Ok(rows[0][0].copy(context)?);
         }
         let mut maximum = None;
         for line in 0..N {
@@ -243,7 +255,8 @@ impl<I: IntervalArithmetic, const N: usize> IntervalMatrix<I, N, N> {
 
     /// Build column margins when `COLUMN` is true, otherwise row margins.
     ///
-    /// In increasing line order, evaluate the off-diagonal sum, absolute
+    /// For a single entry, take its absolute image directly. Otherwise,
+    /// in increasing line order, evaluate the off-diagonal sum, absolute
     /// diagonal and difference. The vector is constructed only after all lines
     /// succeed; failed prefixes are dropped without refunding scalar work.
     /// Empty stays empty, while a nonempty 0-by-0 source invokes no callback
@@ -255,6 +268,9 @@ impl<I: IntervalArithmetic, const N: usize> IntervalMatrix<I, N, N> {
         match self.rows() {
             None => IntervalVector::empty(),
             Some(rows) => IntervalVector::new(array_result(|line| {
+                if N == 1 {
+                    return rows[line][line].abs(context);
+                }
                 let sum = Self::off_diagonal_sum::<COLUMN>(rows, line, context)?;
                 let diagonal = rows[line][line].abs(context)?;
                 diagonal.sub(&sum, context)

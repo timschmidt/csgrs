@@ -160,9 +160,16 @@ def main():
                         "-p", "hyperlattice-interval", "--no-default-features", "--target", target,
                         "--config", f"target.{target}.runner={json.dumps(['node', str(runner)])}"]
         passed = {}
+        affine_cases = {"exhaustive_strict_float_affine_chains", "float_runtime_words",
+                        "exact_subnormal_definitions_survive_projection_underflow"}
+        reduction_cases = {"float_norms_measures_and_margins", "ieee_subnormals_and_nonrepresentable_sums_remain_enclosed",
+                           "float_widths_and_ties"}
+        required = {"arithmetic": affine_cases | reduction_cases,
+                    "unqualified_affine": affine_cases, "unqualified_reductions": reduction_cases}
         for name, features, selection in [
             ("arithmetic", "fixed,dyadic,float-enclosure-wasip1", ["--lib", "--tests"]),
             ("unqualified_affine", "float-enclosure", ["--test", "affine", "--test", "affine_chain"]),
+            ("unqualified_reductions", "float-enclosure", ["--test", "norms", "--test", "widths"]),
             ("replay", "fixed,serde", ["--test", "replay"]),
             ("shape_replay", "fixed,serde", ["--test", "shape_replay"]),
         ]:
@@ -171,12 +178,10 @@ def main():
             run(log, [*test_command, "--features", features, *selection,
                       "--", "--test-threads=1", "--nocapture"])
             transcript = (output / f"{log}.log").read_text()
-            if name in {"arithmetic", "unqualified_affine"}:
-                affine_cases = {"exhaustive_strict_float_affine_chains", "float_runtime_words",
-                                "exact_subnormal_definitions_survive_projection_underflow"}
-                missing = affine_cases - set(re.findall(r"^test (\S+) \.\.\. ok$", transcript, re.MULTILINE))
-                if missing:
-                    raise SystemExit(f"Missing affine guest tests in {log}: {sorted(missing)}")
+            completed = set(re.findall(r"^test (\S+) \.\.\. ok$", transcript, re.MULTILINE))
+            missing = required.get(name, set()) - completed
+            if missing:
+                raise SystemExit(f"Missing required guest tests in {log}: {sorted(missing)}")
             passed[name] = sum(map(int, re.findall(r"^test result: ok\. (\d+) passed;", transcript, re.MULTILINE)))
             if not passed[name]:
                 raise SystemExit(f"No passing guest tests in {log}")

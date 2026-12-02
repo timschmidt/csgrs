@@ -11,6 +11,10 @@
     feature = "dyadic",
     feature = "float-enclosure"
 ))]
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
+
 use hyperlattice_interval::{IntervalArithmetic, IntervalVector};
 
 /// Enumerate all 15^3 three-lane boxes with integer endpoints in -2..=2.
@@ -127,11 +131,25 @@ fn dyadic_widths_and_ties() {
 #[cfg(feature = "float-enclosure")]
 #[test]
 /// Check both IEEE width families on exact small integers and nonprojectable differences.
-/// Requires qualified floating backends. The local macro checks ordering that rounded
+/// Empty and unit widths remain available on unqualified targets. The local macro checks ordering that rounded
 /// width enclosures cannot distinguish, and a width exceeding the largest finite float.
 /// Those retained exact values must remain usable even when interval projection fails.
 fn float_widths_and_ties() {
     use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
+    if !ieee::qualified() {
+        /// Measure both admissible zero-dimensional sets without a finite scalar.
+        fn check<I: IntervalArithmetic<Context = ()>>() {
+            let unit = IntervalVector::<I, 0>::new([]).unwrap();
+            let empty = IntervalVector::<I, 0>::empty().unwrap();
+            assert!(unit.widths(&mut ()).unwrap().unwrap().is_empty());
+            assert!(empty.widths(&mut ()).unwrap().is_none());
+            assert_eq!(unit.widest_axis(&mut ()).unwrap(), None);
+            assert_eq!(empty.widest_axis(&mut ()).unwrap(), None);
+        }
+        check::<F32Enclosure>();
+        check::<F64Enclosure>();
+        return;
+    }
     qualify(
         |a, b| F32Enclosure::new(a as f32, b as f32).unwrap(),
         |w, x| {
@@ -171,10 +189,9 @@ fn float_widths_and_ties() {
             ])
             .unwrap();
             assert_eq!(source.widest_axis(&mut ()).unwrap(), Some(1));
-            assert!(
-                source.widths(&mut ()).unwrap().unwrap()[1]
-                    .enclosure()
-                    .is_err()
+            assert_eq!(
+                source.widths(&mut ()).unwrap().unwrap()[1].enclosure(),
+                Err(hyperlattice_interval::hyperinterval::IntervalError::Overflow)
             );
         }};
     }
@@ -195,7 +212,10 @@ fn full_range_widths_remain_ordered() {
     assert_eq!(x.widest_axis(&mut ()).unwrap(), Some(0));
     let widths = x.widths(&mut ()).unwrap().unwrap();
     assert_eq!(widths[0].numerator(), u64::MAX);
-    assert!(widths[0].to_interval().is_err());
+    assert_eq!(
+        widths[0].to_interval(),
+        Err(hyperlattice_interval::hyperinterval::IntervalError::Overflow)
+    );
     let restricted = x
         .intersection(
             &IntervalVector::new([I::point(0).unwrap(), I::new(0, 1).unwrap()]).unwrap(),
@@ -216,6 +236,33 @@ fn full_range_widths_remain_ordered() {
 fn widths_and_selection_share_budget_and_retry() {
     use hyperlattice_interval::IntervalLatticeError;
     use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
+    let only = IntervalVector::new([I::new((-127).into(), 127.into(), i32::MAX).unwrap()]).unwrap();
+    let mut zero_budget = DyadicBudget::new(0, 0);
+    let axis = only.widest_axis(&mut zero_budget).unwrap().unwrap();
+    assert_eq!(axis, 0);
+    assert_eq!(
+        IntervalVector::<I, 1>::empty()
+            .unwrap()
+            .widest_axis(&mut zero_budget)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        only.widths(&mut zero_budget),
+        Err(IntervalLatticeError::Scalar(IntervalError::SizeExhausted))
+    );
+    let [left, right] = only
+        .bisect_axis(axis, &mut DyadicBudget::new(16, 256))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        left.lanes(),
+        Some(&[I::new((-127).into(), 0.into(), i32::MAX).unwrap()])
+    );
+    assert_eq!(
+        right.lanes(),
+        Some(&[I::new(0.into(), 127.into(), i32::MAX).unwrap()])
+    );
     let source = IntervalVector::new([
         I::new((-3).into(), 7.into(), 0).unwrap(),
         I::new(0.into(), 5.into(), 2).unwrap(),

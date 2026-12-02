@@ -12,6 +12,10 @@
     feature = "dyadic",
     feature = "float-enclosure"
 ))]
+#[cfg(feature = "float-enclosure")]
+#[path = "support/ieee.rs"]
+mod ieee;
+
 use hyperlattice_interval::hyperinterval::IntervalError;
 use hyperlattice_interval::{
     IntervalArithmetic, IntervalLatticeError, IntervalMatrix, IntervalVector,
@@ -375,10 +379,48 @@ fn dyadic_norms_measures_and_margins() {
 #[cfg(feature = "float-enclosure")]
 #[test]
 /// Run both IEEE backends on integer fixtures whose expected extrema are exact.
-/// The feature-enabled test requires a supported floating environment; it does
-/// not treat an unsupported-environment error as a successful enclosure.
+/// On unqualified targets, distinguish empty images, finite zero requiring
+/// backend qualification, and the unbounded logarithmic measure in dimension zero.
 fn float_norms_measures_and_margins() {
     use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
+    if !ieee::qualified() {
+        /// The unit matrix has an empty list of dominance margins and an unbounded
+        /// measure. A nonempty scalar norm requires a qualified zero.
+        fn check<I: IntervalArithmetic<Context = ()> + core::fmt::Debug + PartialEq>() {
+            let unit = IntervalMatrix::<I, 0, 0>::new([]).unwrap();
+            let empty = IntervalMatrix::<I, 0, 0>::empty().unwrap();
+            for norm in [IntervalMatrix::norm_one, IntervalMatrix::norm_infinity] {
+                assert_eq!(
+                    norm(&unit, &mut ()),
+                    Err(IntervalError::UnqualifiedEnvironment.into())
+                );
+                assert!(norm(&empty, &mut ()).unwrap().is_empty());
+            }
+            for measure in [
+                IntervalMatrix::measure_one,
+                IntervalMatrix::measure_infinity,
+            ] {
+                assert_eq!(
+                    measure(&unit, &mut ()),
+                    Err(IntervalError::UnboundedImage.into())
+                );
+                assert!(measure(&empty, &mut ()).unwrap().is_empty());
+            }
+            for margins in [
+                IntervalMatrix::row_dominance_margins,
+                IntervalMatrix::column_dominance_margins,
+            ] {
+                assert_eq!(
+                    margins(&unit, &mut ()).unwrap(),
+                    IntervalVector::new([]).unwrap()
+                );
+                assert!(margins(&empty, &mut ()).unwrap().is_empty());
+            }
+        }
+        check::<F32Enclosure>();
+        check::<F64Enclosure>();
+        return;
+    }
     qualify(|a, b| F32Enclosure::new(a as f32, b as f32).unwrap(), || ());
     qualify(|a, b| F64Enclosure::new(a.into(), b.into()).unwrap(), || ());
 }
@@ -427,8 +469,20 @@ fn primitive_extremes_and_overflow_are_explicit() {
 #[test]
 /// Check subnormal absolute images, outward half-ulp sums and typed overflow.
 /// Both IEEE precisions retain tiny terms; a maximum can fit when a sum cannot.
+/// Unqualified targets reject the nonempty subnormal input before reduction.
 fn ieee_subnormals_and_nonrepresentable_sums_remain_enclosed() {
     use hyperlattice_interval::hyperinterval::{F32Enclosure, F64Enclosure};
+    if !ieee::qualified() {
+        assert_eq!(
+            F32Enclosure::point(f32::from_bits(1)),
+            Err(IntervalError::UnqualifiedEnvironment)
+        );
+        assert_eq!(
+            F64Enclosure::point(f64::from_bits(1)),
+            Err(IntervalError::UnqualifiedEnvironment)
+        );
+        return;
+    }
     /// Instantiate the same endpoint assertions with matching interval and float types.
     /// `$half_ulp` is half the gap above one for that precision; expected bounds use
     /// adjacent representable values rather than rounding the exact sum to one.
@@ -490,6 +544,70 @@ fn fractional_ranges_preserve_exact_lower_and_upper_bounds() {
         matrix.column_dominance_margins(&mut ()).unwrap().lanes(),
         Some(&[scalar("41/33", "5/3"), scalar("27/28", "19/14")])
     );
+}
+
+#[cfg(feature = "dyadic")]
+#[test]
+/// A single seven-bit dyadic coordinate needs one owned result for each scalar
+/// reduction. Signed measures preserve its sign and absolute margins include zero.
+fn one_coordinate_reductions_fit_the_endpoint_budget() {
+    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I};
+
+    let entry = I::new((-127).into(), 3.into(), -100).unwrap();
+    let absolute = I::new(0.into(), 127.into(), -100).unwrap();
+    let vector = IntervalVector::new([entry.clone()]).unwrap();
+    let matrix = IntervalMatrix::new([[entry.clone()]]).unwrap();
+    for (query, expected) in [
+        (IntervalMatrix::norm_one as fn(&_, &mut _) -> _, &absolute),
+        (IntervalMatrix::norm_infinity, &absolute),
+        (IntervalMatrix::measure_one, &entry),
+        (IntervalMatrix::measure_infinity, &entry),
+    ] {
+        assert_eq!(
+            query(&matrix, &mut DyadicBudget::new(7, 13)),
+            Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))
+        );
+        assert_eq!(
+            query(&matrix, &mut DyadicBudget::new(6, 100)),
+            Err(IntervalLatticeError::Scalar(IntervalError::SizeExhausted))
+        );
+        let mut exact = DyadicBudget::new(7, 14);
+        assert_eq!(&query(&matrix, &mut exact).unwrap(), expected);
+        assert_eq!(exact.remaining_work(), 0);
+    }
+    assert_eq!(
+        vector.norm_one(&mut DyadicBudget::new(7, 14)).unwrap(),
+        absolute
+    );
+    for margin in [
+        IntervalMatrix::row_dominance_margins,
+        IntervalMatrix::column_dominance_margins,
+    ] {
+        let mut budget = DyadicBudget::new(7, 28);
+        let result = margin(&matrix, &mut budget).unwrap();
+        assert_eq!(result.lanes().unwrap()[0], absolute);
+        assert_eq!(result.norm_one(&mut budget).unwrap(), absolute);
+        assert_eq!(budget.remaining_work(), 0);
+    }
+}
+
+#[cfg(feature = "dyadic")]
+#[test]
+/// Both orientations of the zero map have induced norm zero. Repeated zero
+/// line sums need no dyadic work, even when the other dimension is positive.
+fn zero_dimensional_matrix_norms_need_no_reduction_work() {
+    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I};
+    let rows = IntervalMatrix::<I, 3, 0>::new([[], [], []]).unwrap();
+    let columns = IntervalMatrix::<I, 0, 3>::new([]).unwrap();
+    let mut budget = DyadicBudget::new(0, 0);
+    for norm in [
+        rows.norm_one(&mut budget),
+        rows.norm_infinity(&mut budget),
+        columns.norm_one(&mut budget),
+        columns.norm_infinity(&mut budget),
+    ] {
+        assert_eq!(norm.unwrap(), I::point(0.into(), 0).unwrap());
+    }
 }
 
 #[cfg(feature = "dyadic")]

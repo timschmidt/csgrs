@@ -1,4 +1,8 @@
 //! Exact widths and point ordering across fixed, IEEE and dyadic representations.
+#[cfg(feature = "float-enclosure")]
+#[path = "support/float_target.rs"]
+mod float_target;
+
 #[cfg(feature = "fixed")]
 #[test]
 /// Check unsigned full-span widths, fixed scale identity and serialization validation.
@@ -44,7 +48,7 @@ fn fixed_widths_preserve_unsigned_range_and_scale() {
     }
 }
 
-#[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+#[cfg(feature = "float-enclosure")]
 /// Generate the width-order oracle and boundary tests for one IEEE binary format.
 macro_rules! float_cases {
     ($test:ident,$i:ty,$w:ty,$f:ty,$bits:ty,$infinity:expr,$fraction:expr,$from:ident) => {
@@ -53,6 +57,24 @@ macro_rules! float_cases {
         fn $test() {
             use core::cmp::Ordering;
             use hyperinterval::IntervalError;
+            assert_eq!(<$i>::backend_supported(), float_target::required());
+            if !float_target::required() {
+                assert_eq!(
+                    <$i>::point(<$f>::from_bits(1)),
+                    Err(IntervalError::UnqualifiedEnvironment)
+                );
+                assert!(<$i>::empty().width().is_none());
+                #[cfg(feature = "serde")]
+                {
+                    let error = serde_json::from_str::<$w>("[0,1]").unwrap_err();
+                    assert!(
+                        error
+                            .to_string()
+                            .contains(&IntervalError::UnqualifiedEnvironment.to_string())
+                    );
+                }
+                return;
+            }
             let width = |a, b| <$i>::new(a, b).unwrap().width().unwrap();
             let tiny = <$f>::from_bits(1);
             let full = width(-<$f>::MAX, <$f>::MAX);
@@ -154,7 +176,7 @@ macro_rules! float_cases {
         }
     };
 }
-#[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+#[cfg(feature = "float-enclosure")]
 float_cases!(
     binary32_exact_width_order,
     hyperinterval::F32Enclosure,
@@ -165,7 +187,7 @@ float_cases!(
     23,
     from_f32
 );
-#[cfg(all(feature = "float-enclosure", target_arch = "x86_64"))]
+#[cfg(feature = "float-enclosure")]
 float_cases!(
     binary64_exact_width_order,
     hyperinterval::F64Enclosure,
