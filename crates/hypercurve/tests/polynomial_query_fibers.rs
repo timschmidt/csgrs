@@ -1,3 +1,9 @@
+//! Polynomial fibers consume selected abscissas while preserving root identity, budgets and replay.
+
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::*;
 use hypersolve::bivariate_topology::{
     BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
@@ -5,9 +11,11 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial, IsolatedRootInterval};
 use std::cmp::Ordering;
 
+/// Build a rational coefficient or bound from an integer ratio.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Convert ascending x rows of ascending y coefficients into a bivariate polynomial.
 fn p(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -15,15 +23,19 @@ fn p(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Project the first coordinate of a selected point.
 fn x() -> BivariatePolynomial {
     p(&[&[], &[1]])
 }
+/// Project the second coordinate of a selected point.
 fn y() -> BivariatePolynomial {
     p(&[&[0, 1]])
 }
+/// Evaluate a polynomial as a guarded point query with unit denominator.
 fn form(point: &CurvePoint2, numerator: BivariatePolynomial) -> CurvePointRationalForm2 {
     point.rational_form(numerator, p(&[&[1]])).unwrap()
 }
+/// Require the original polynomial to vanish at the selected point under exact comparison.
 fn zero(point: &CurvePoint2, equation: BivariatePolynomial) {
     assert_eq!(
         form(point, equation)
@@ -32,6 +44,7 @@ fn zero(point: &CurvePoint2, equation: BivariatePolynomial) {
         Ordering::Equal
     );
 }
+/// Select the positive solution of 8x² = 1 and 16y³ = x using independent rational bounds.
 fn source() -> CurvePoint2 {
     let parameter = BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -54,9 +67,11 @@ fn source() -> CurvePoint2 {
     .into_point()
     .unwrap()
 }
+/// Construct all admitted branches over the common test domain with default fiber isolation.
 fn curves(equation: BivariatePolynomial) -> PolynomialCurveSet2 {
     curves_with_config(equation, AlgebraicFiberRootIsolationConfig::default())
 }
+/// Decompose the source in the fixture rectangle and attach the requested fiber isolation limits.
 fn curves_with_config(
     equation: BivariatePolynomial,
     config: AlgebraicFiberRootIsolationConfig,
@@ -73,6 +88,7 @@ fn curves_with_config(
     PolynomialCurveSet2::from_topology(topology, config).unwrap()
 }
 
+/// Check both source equations and isolating bounds before using the ordinate as a parameter.
 #[test]
 fn selected_fiber_abscissa_has_independent_exact_relations() {
     let source = source();
@@ -86,6 +102,7 @@ fn selected_fiber_abscissa_has_independent_exact_relations() {
     assert!(parameter.rational_form_source().is_some());
 }
 
+/// Take the positive square root of a selected ordinate, recover its preimage and feed it into a second graph.
 #[test]
 fn polynomial_branch_consumes_a_nested_selected_fiber_query() {
     let source = source();
@@ -128,6 +145,7 @@ fn polynomial_branch_consumes_a_nested_selected_fiber_query() {
     zero(&next_point, p(&[&[0, 1], &[], &[-1]]));
 }
 
+/// Require typed exhaustion at depth zero and exact completion under the default limit.
 #[test]
 fn selected_query_fiber_respects_the_configured_subdivision_limit() {
     let parameter = form(&source(), y()).parameter().unwrap();
@@ -149,6 +167,7 @@ fn selected_query_fiber_respects_the_configured_subdivision_limit() {
     zero(&retry.curves()[1].point_at(&parameter).unwrap(), equation);
 }
 
+/// Distinguish opposite roots of a repeated equation and reject inconsistent or ambiguous selectors.
 #[test]
 fn selected_query_fibers_keep_opposite_roots_repeated_equations_and_exact_events() {
     let parameter = form(&source(), y()).parameter().unwrap();
@@ -198,6 +217,7 @@ fn selected_query_fibers_keep_opposite_roots_repeated_equations_and_exact_events
     }
 }
 
+/// Transport a selected seventeenth root through an affine map and recover it from the output coordinates.
 #[test]
 fn selected_query_fibers_admit_degree_seventeen_and_feed_rational_geometry() {
     let parameter = form(&source(), y()).parameter().unwrap();
@@ -242,6 +262,7 @@ fn selected_query_fibers_admit_degree_seventeen_and_feed_rational_geometry() {
     );
 }
 
+/// Reuse a guarded abscissa across trimming, reversal, transformed points and a distinct nearby fiber.
 #[test]
 fn selected_query_fibers_preserve_trim_reversal_transform_and_certainty() {
     let source = source();
@@ -333,6 +354,7 @@ fn selected_query_fibers_preserve_trim_reversal_transform_and_certainty() {
     }
 }
 
+/// Reuse the same branch after a zero-budget query and check the retried point against its equation.
 #[test]
 fn selected_query_fibers_share_work_limits_and_retry_after_exhaustion() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
@@ -350,6 +372,7 @@ fn selected_query_fibers_share_work_limits_and_retry_after_exhaustion() {
     zero(&retry, equation);
 }
 
+/// Check the generated branch at a sum of a selected ordinate and an independently authored radical.
 #[test]
 fn selected_query_fibers_consume_mixed_authored_and_generated_sources() {
     let generated = form(&source(), y());
@@ -382,14 +405,38 @@ fn selected_query_fibers_consume_mixed_authored_and_generated_sources() {
     );
 }
 
+/// Verify the two endpoints encode the directed unit translation carried by the saved line.
+#[cfg(feature = "svg")]
+fn translated_line_start(line: &Curve2) -> CurvePoint2 {
+    assert_eq!(line.family(), CurveFamily2::Line);
+    let start = line.start();
+    let end = line.end();
+    assert_eq!(
+        form(&end, x())
+            .subtract(&form(&start, x()))
+            .unwrap()
+            .compare_to_real(&Real::one())
+            .unwrap(),
+        Ordering::Equal
+    );
+    assert_eq!(
+        form(&end, y()).compare(&form(&start, y())).unwrap(),
+        Ordering::Equal
+    );
+    start
+}
+
+/// Reuse a saved positive root in a second polynomial and check both endpoints of its translated line.
 #[cfg(feature = "svg")]
 #[test]
 fn selected_query_fibers_replay_in_a_fresh_process_and_remain_consumable() {
+    /// Optional saved fixture path for diagnostic replay outside the parent harness.
     const INPUT: &str = "HYPERCURVE_SELECTED_QUERY_FIBER_REPLAY";
+    /// Check root selection, the saved line and its next polynomial evaluation after import.
     fn verify(text: &str) {
         let geometry = import_svg_document(text).unwrap();
         let line = &geometry.paths()[0].curves()[0];
-        let point = line.start();
+        let point = translated_line_start(line);
         zero(&point, p(&[&[0, 0, 1], &[-1]]));
         zero(&point, p(&[&[-1], &[], &[], &[], &[], &[], &[2048]]));
         assert_eq!(
@@ -409,53 +456,42 @@ fn selected_query_fibers_replay_in_a_fresh_process_and_remain_consumable() {
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    let parameter = form(&source(), y()).parameter().unwrap();
-    let set = curves(p(&[&[0, 0, 1], &[-1]]));
-    let point = set.curves()[1].point_at(&parameter).unwrap();
-    let end = point
-        .rational_image(&RationalMap2::new([p(&[&[1], &[1]]), y()], p(&[&[1]])))
-        .unwrap();
-    let line = Curve2::try_line(point, end).unwrap();
-    let geometry = SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![CurvePath2::try_new(vec![line]).unwrap()],
-    );
-    let text = export_svg_document(&geometry).unwrap();
-    verify(&text);
-    let limited = SvgOptions {
-        max_point_definition_depth: 0,
-        ..SvgOptions::default()
-    };
-    assert!(matches!(
-        import_svg_document_with_options(&text, limited),
-        Err(SvgError::SizeOverflow { .. })
-    ));
-    assert!(matches!(
-        export_svg_document_with_options(&geometry, limited),
-        Err(SvgError::SizeOverflow { .. })
-    ));
-    let path =
-        std::env::temp_dir().join(format!("hypercurve-query-fiber-{}.svg", std::process::id()));
-    std::fs::write(&path, &text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "selected_query_fibers_replay_in_a_fresh_process_and_remain_consumable",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "selected_query_fibers_replay_in_a_fresh_process_and_remain_consumable",
+        || {
+            let parameter = form(&source(), y()).parameter().unwrap();
+            let set = curves(p(&[&[0, 0, 1], &[-1]]));
+            let point = set.curves()[1].point_at(&parameter).unwrap();
+            let end = point
+                .rational_image(&RationalMap2::new([p(&[&[1], &[1]]), y()], p(&[&[1]])))
+                .unwrap();
+            let line = Curve2::try_line(point, end).unwrap();
+            let geometry = SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![CurvePath2::try_new(vec![line]).unwrap()],
+            );
+            let text = export_svg_document(&geometry).unwrap();
+            verify(&text);
+            let limited = SvgOptions {
+                max_point_definition_depth: 0,
+                ..SvgOptions::default()
+            };
+            assert!(matches!(
+                import_svg_document_with_options(&text, limited),
+                Err(SvgError::SizeOverflow { .. })
+            ));
+            assert!(matches!(
+                export_svg_document_with_options(&geometry, limited),
+                Err(SvgError::SizeOverflow { .. })
+            ));
+            text
+        },
+        verify,
     );
 }
 
+/// Require a typed construction error when the specialized polynomial has no real roots.
 #[test]
 fn invalid_query_fiber_preserves_construction_operation() {
     let parameter = form(&source(), y()).parameter().unwrap();
@@ -475,6 +511,7 @@ fn invalid_query_fiber_preserves_construction_operation() {
     assert_eq!(error.operation(), CurveOperation2::Construction);
 }
 
+/// Select the positive square-root branch above the source point's cubic ordinate.
 fn integration_dependent_fiber() -> CurvePoint2 {
     let parameter = form(&source(), y()).parameter().unwrap();
     curves(p(&[&[0, 0, 1], &[-1]])).curves()[1]
@@ -482,6 +519,7 @@ fn integration_dependent_fiber() -> CurvePoint2 {
         .unwrap()
 }
 
+/// Check the dependent point against both its curve and eliminated equation, then select the positive ordinate.
 #[test]
 fn integration_dependent_fiber_source_control() {
     let point = integration_dependent_fiber();
@@ -493,6 +531,7 @@ fn integration_dependent_fiber_source_control() {
     );
 }
 
+/// Evaluate three derivatives of (t,t²) at a dependent parameter and use its first derivative in another graph.
 #[test]
 fn integration_dependent_fiber_feeds_derivatives_and_another_polynomial() {
     let point = integration_dependent_fiber();
@@ -554,6 +593,7 @@ fn integration_dependent_fiber_feeds_derivatives_and_another_polynomial() {
     zero(&next, p(&[&[0, 1], &[], &[-1]]));
 }
 
+/// Rebind a reduced quotient to the removed pole and require the original denominator error.
 #[test]
 fn integration_dependent_fiber_quotient_replay_retains_the_original_pole() {
     let point = integration_dependent_fiber();
@@ -593,10 +633,13 @@ fn integration_dependent_fiber_quotient_replay_retains_the_original_pole() {
     );
 }
 
+/// Rebuild a selected derivative and verify its defining twelfth power and subsequent evaluation.
 #[cfg(feature = "svg")]
 #[test]
 fn integration_dependent_fiber_derivative_replays_cold_and_feeds_geometry() {
+    /// Optional saved fixture path for diagnostic replay outside the parent harness.
     const INPUT: &str = "HYPERCURVE_INTEGRATED_FIBER_DERIVATIVE_REPLAY";
+    /// Construct the degree-two unit-weight rational Bézier representing (t,t²).
     fn rational() -> Curve2 {
         RationalBezier2::try_new(
             vec![
@@ -609,9 +652,10 @@ fn integration_dependent_fiber_derivative_replays_cold_and_feeds_geometry() {
         .unwrap()
         .into()
     }
+    /// Check root selection, the saved line and its next polynomial evaluation after import.
     fn verify(text: &str) {
         let geometry = import_svg_document(text).unwrap();
-        let first = geometry.paths()[0].curves()[0].start();
+        let first = translated_line_start(&geometry.paths()[0].curves()[0]);
         assert_eq!(
             form(&first, x()).compare_to_real(&Real::one()).unwrap(),
             Ordering::Equal
@@ -647,43 +691,29 @@ fn integration_dependent_fiber_derivative_replays_cold_and_feeds_geometry() {
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    let point = integration_dependent_fiber();
-    let parameter = form(&point, y()).parameter().unwrap();
-    let first = rational()
-        .derivative_at(&parameter)
-        .unwrap()
-        .coordinate_image()
-        .unwrap();
-    let end = first
-        .rational_image(&RationalMap2::new([p(&[&[1], &[1]]), y()], p(&[&[1]])))
-        .unwrap();
-    let curve = Curve2::try_line(first, end).unwrap();
-    let geometry = SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![CurvePath2::try_new(vec![curve]).unwrap()],
-    );
-    let text = export_svg_document(&geometry).unwrap();
-    verify(&text);
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-integrated-fiber-derivative-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&path, &text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "integration_dependent_fiber_derivative_replays_cold_and_feeds_geometry",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "integration_dependent_fiber_derivative_replays_cold_and_feeds_geometry",
+        || {
+            let point = integration_dependent_fiber();
+            let parameter = form(&point, y()).parameter().unwrap();
+            let first = rational()
+                .derivative_at(&parameter)
+                .unwrap()
+                .coordinate_image()
+                .unwrap();
+            let end = first
+                .rational_image(&RationalMap2::new([p(&[&[1], &[1]]), y()], p(&[&[1]])))
+                .unwrap();
+            let curve = Curve2::try_line(first, end).unwrap();
+            let geometry = SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![CurvePath2::try_new(vec![curve]).unwrap()],
+            );
+            let text = export_svg_document(&geometry).unwrap();
+            verify(&text);
+            text
+        },
+        verify,
     );
 }

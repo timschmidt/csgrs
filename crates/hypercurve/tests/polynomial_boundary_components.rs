@@ -522,17 +522,41 @@ fn boundary_graph_replays_source_in_fresh_process() {
                 .intersect_curve(&line(0.into(), (-3).into(), 0.into(), 3.into()))
                 .unwrap();
             assert_eq!(contact.contacts().len(), 1);
-            located(
-                curve,
-                &Point2::from_values(0, y).into(),
-                &Real::zero().into(),
+            let expected = Point2::from_values(0, y).into();
+            assert!(
+                contact.contacts()[0]
+                    .point()
+                    .coincides_with(&expected)
+                    .unwrap()
             );
+            located(curve, &expected, &Real::zero().into());
             let trim = curve
                 .restrict_source(
                     CurveParameterRange2::try_new(alpha(), Real::one().into()).unwrap(),
                 )
                 .unwrap();
-            assert!(trim.point_at(trim.parameter_domain().start()).is_ok());
+            let start = alpha();
+            assert_eq!(
+                trim.parameter_domain().start().compare(&start).unwrap(),
+                Ordering::Equal
+            );
+            assert_eq!(
+                trim.parameter_domain()
+                    .end()
+                    .compare(&Real::one().into())
+                    .unwrap(),
+                Ordering::Equal
+            );
+            assert!(
+                trim.start()
+                    .coincides_with(&curve.point_at(&start).unwrap())
+                    .unwrap()
+            );
+            assert!(
+                trim.end()
+                    .coincides_with(&Point2::from_values(1, y).into())
+                    .unwrap()
+            );
         }
         println!("{REPLAYED}");
         return;

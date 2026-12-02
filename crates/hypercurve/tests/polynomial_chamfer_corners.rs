@@ -1,5 +1,9 @@
 //! Exact chord setbacks retain selected implicit supports and their point evidence.
 
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, Curve2, CurveCornerMode2, CurveCornerNoSolution2,
@@ -13,9 +17,11 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 use std::cmp::Ordering;
 
+/// Build an exact rational setback or coordinate from an integer ratio.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Interpret integer rows as ascending y coefficients grouped by ascending x degree.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -23,9 +29,11 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Evaluate a polynomial on the correlated coordinates of a point, retaining its field.
 fn form(point: &CurvePoint2, numerator: BivariatePolynomial) -> CurvePointRationalForm2 {
     point.rational_form(numerator, polynomial(&[&[1]])).unwrap()
 }
+/// Compute squared chord length from exact coordinate differences in the selected fields.
 fn distance_squared(first: &CurvePoint2, second: &CurvePoint2) -> CurvePointRationalForm2 {
     let dx = form(first, polynomial(&[&[], &[1]]))
         .subtract(&form(second, polynomial(&[&[], &[1]])))
@@ -38,6 +46,7 @@ fn distance_squared(first: &CurvePoint2, second: &CurvePoint2) -> CurvePointRati
         .add(&dy.multiply(&dy).unwrap())
         .unwrap()
 }
+/// Attach a horizontal outgoing line to the upper branch of y² = 1 + x³ at a rational or selected cubic endpoint.
 fn source(algebraic: bool) -> CurvePath2 {
     let equation = polynomial(&[&[-1, 0, 1], &[], &[], &[-1]]);
     let topology = decompose_bivariate_curve(
@@ -80,6 +89,7 @@ fn source(algebraic: bool) -> CurvePath2 {
     .unwrap();
     CurvePath2::try_new(vec![branch, line]).unwrap()
 }
+/// Require the trim-only corner edit to yield exactly one path for the two chord setbacks.
 fn unique(source: &CurvePath2, first: Real, second: Real) -> CurvePath2 {
     match source
         .chamfer_vertex_by_setbacks(1, first, second, CurveCornerMode2::TrimOnly)
@@ -89,6 +99,7 @@ fn unique(source: &CurvePath2, first: Real, second: Real) -> CurvePath2 {
         other => panic!("one finite chord-setback solution expected: {other:?}"),
     }
 }
+/// Check traversal, original support, both setbacks, cut incidence and connectivity of the three retained pieces.
 fn verify(source: &CurvePath2, result: &CurvePath2, reversed: bool, setback: &Real) {
     assert_eq!(result.curves().len(), 3);
     let index = if reversed { 2 } else { 0 };
@@ -138,6 +149,18 @@ fn verify(source: &CurvePath2, result: &CurvePath2, reversed: bool, setback: &Re
             .coincides_with(&cut)
             .unwrap()
     );
+    assert_eq!(result.curves()[1].family(), hypercurve::CurveFamily2::Line);
+    let line_cut = if reversed {
+        result.curves()[0].end()
+    } else {
+        result.curves()[2].start()
+    };
+    assert_eq!(
+        distance_squared(&line_cut, &corner)
+            .compare_to_real(&(setback * setback))
+            .unwrap(),
+        Ordering::Equal
+    );
     for pair in result.curves().windows(2) {
         assert!(pair[0].end().coincides_with(&pair[1].start()).unwrap());
     }
@@ -145,6 +168,7 @@ fn verify(source: &CurvePath2, result: &CurvePath2, reversed: bool, setback: &Re
     assert!(result.end().coincides_with(&source.end()).unwrap());
 }
 
+/// Check both source corner types under reversal and a rotated, scaled translation.
 #[test]
 fn polynomial_chamfer_retains_algebraic_cuts_through_reversal_and_similarity() {
     let transform = Similarity2::try_from_real_affine(
@@ -191,6 +215,7 @@ fn polynomial_chamfer_retains_algebraic_cuts_through_reversal_and_similarity() {
     }
 }
 
+/// Distinguish a one-sided zero setback, two zero setbacks, an out-of-domain cut, negative input and unsupported extension.
 #[test]
 fn polynomial_chamfer_preserves_zero_invalid_empty_and_extension_outcomes() {
     let original = source(true);
@@ -224,11 +249,14 @@ fn polynomial_chamfer_preserves_zero_invalid_empty_and_extension_outcomes() {
     );
 }
 
+/// Check the reimported source and trimmed path together, including the implicit cut relation.
 #[cfg(feature = "svg")]
 #[test]
 fn polynomial_chamfer_replays_in_a_fresh_process_and_reuses_selected_cuts() {
     use hypercurve::{CurveRegion2, SvgGeometry2, export_svg_document, import_svg_document};
+    /// Optional saved fixture path for diagnostic replay outside the parent harness.
     const INPUT: &str = "HYPERCURVE_POLYNOMIAL_CHAMFER_REPLAY";
+    /// Verify the geometric relations and deterministic re-export of this saved document.
     fn replay(text: &str) {
         let geometry = import_svg_document(text).unwrap();
         verify(&geometry.paths()[0], &geometry.paths()[1], false, &q(1, 64));
@@ -245,38 +273,25 @@ fn polynomial_chamfer_replays_in_a_fresh_process_and_reuses_selected_cuts() {
         replay(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    let original = source(true);
-    let result = unique(&original, q(1, 64), q(1, 64));
-    let text = export_svg_document(&SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![original, result],
-    ))
-    .unwrap();
-    replay(&text);
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-polynomial-chamfer-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&path, &text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "polynomial_chamfer_replays_in_a_fresh_process_and_reuses_selected_cuts",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "polynomial_chamfer_replays_in_a_fresh_process_and_reuses_selected_cuts",
+        || {
+            let original = source(true);
+            let result = unique(&original, q(1, 64), q(1, 64));
+            let text = export_svg_document(&SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![original, result],
+            ))
+            .unwrap();
+            replay(&text);
+            text
+        },
+        replay,
     );
 }
 
+/// Isolate three distinct setback solutions on a cubic graph and check each against its defining circle.
 #[test]
 fn polynomial_chamfer_enumerates_multiple_finite_cuts() {
     // y=8x(2x+1)(x+1) leaves and re-enters the radius-3/4 disk.
@@ -339,6 +354,7 @@ fn polynomial_chamfer_enumerates_multiple_finite_cuts() {
     assert_eq!(counts, [1, 1, 1]);
 }
 
+/// Recut the first edit and check support, setback and forward progress along its generated chord.
 #[test]
 fn polynomial_chamfer_consumes_its_generated_chord_in_a_second_edit() {
     let first = unique(&source(true), q(1, 64), q(1, 64));
@@ -414,11 +430,14 @@ fn polynomial_chamfer_consumes_its_generated_chord_in_a_second_edit() {
     );
 }
 
+/// Check the algebraic corner and its cut as endpoints of a separately serialized line.
 #[cfg(feature = "svg")]
 #[test]
 fn polynomial_chamfer_cut_points_replay_in_a_fresh_process() {
     use hypercurve::{CurveRegion2, SvgGeometry2, export_svg_document, import_svg_document};
+    /// Optional saved fixture path for diagnostic replay outside the parent harness.
     const INPUT: &str = "HYPERCURVE_POLYNOMIAL_CHAMFER_POINT_REPLAY";
+    /// Verify the geometric relations and deterministic re-export of this saved document.
     fn replay(text: &str) {
         let geometry = import_svg_document(text).unwrap();
         let line = &geometry.paths()[0].curves()[0];
@@ -481,39 +500,27 @@ fn polynomial_chamfer_cut_points_replay_in_a_fresh_process() {
         replay(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    let original = source(true);
-    let result = unique(&original, q(1, 64), q(1, 64));
-    let chord = Curve2::try_line(original.curves()[0].end(), result.curves()[0].end()).unwrap();
-    let text = export_svg_document(&SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![CurvePath2::try_new(vec![chord]).unwrap()],
-    ))
-    .unwrap();
-    replay(&text);
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-polynomial-chamfer-points-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&path, &text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "polynomial_chamfer_cut_points_replay_in_a_fresh_process",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "polynomial_chamfer_cut_points_replay_in_a_fresh_process",
+        || {
+            let original = source(true);
+            let result = unique(&original, q(1, 64), q(1, 64));
+            let chord =
+                Curve2::try_line(original.curves()[0].end(), result.curves()[0].end()).unwrap();
+            let text = export_svg_document(&SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![CurvePath2::try_new(vec![chord]).unwrap()],
+            ))
+            .unwrap();
+            replay(&text);
+            text
+        },
+        replay,
     );
 }
 
+/// Check the shared vertical tangent against an independently rebuilt lower branch under both traversals and reflection.
 #[test]
 fn generated_polynomial_trim_reuses_independent_slab_incidence() {
     let edited = unique(&source(true), q(1, 64), q(1, 64));
@@ -592,15 +599,43 @@ fn generated_polynomial_trim_reuses_independent_slab_incidence() {
     }
 }
 
+/// Read back the isolated trimmed span and verify its endpoints on the original directed branch.
 #[cfg(feature = "svg")]
 #[test]
 fn trimmed_polynomial_svg_replays_without_an_untrimmed_viewport() {
     use hypercurve::{CurveRegion2, SvgGeometry2, export_svg_document, import_svg_document};
+    /// Optional saved fixture path for diagnostic replay outside the parent harness.
     const INPUT: &str = "HYPERCURVE_TRIMMED_POLYNOMIAL_SVG_REPLAY";
+    /// Verify the geometric relations and deterministic re-export of this saved document.
     fn replay(text: &str) {
         let geometry = import_svg_document(text).unwrap();
         let curve = &geometry.paths()[0].curves()[0];
         assert!(curve.polynomial_branch().is_some());
+        let original = source(true);
+        let branch = &original.curves()[0];
+        assert!(curve.start().coincides_with(&branch.start()).unwrap());
+        assert_eq!(
+            distance_squared(&curve.end(), &branch.end())
+                .compare_to_real(&q(1, 4096))
+                .unwrap(),
+            Ordering::Equal
+        );
+        let cut = curve.parameter_endpoints().1;
+        assert_eq!(
+            cut.compare(branch.parameter_domain().start()).unwrap(),
+            Ordering::Greater
+        );
+        assert_eq!(
+            cut.compare(branch.parameter_domain().end()).unwrap(),
+            Ordering::Less
+        );
+        assert!(
+            branch
+                .point_at(cut)
+                .unwrap()
+                .coincides_with(&curve.end())
+                .unwrap()
+        );
         assert_eq!(
             form(&curve.end(), polynomial(&[&[-1, 0, 1], &[], &[], &[-1]]))
                 .compare_to_real(&Real::zero())
@@ -613,34 +648,20 @@ fn trimmed_polynomial_svg_replays_without_an_untrimmed_viewport() {
         replay(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    let chamfer = unique(&source(true), q(1, 64), q(1, 64));
-    let path = CurvePath2::try_new(vec![chamfer.curves()[0].clone()]).unwrap();
-    let text = export_svg_document(&SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![path],
-    ))
-    .unwrap();
-    replay(&text);
-    let file = std::env::temp_dir().join(format!(
-        "hypercurve-trimmed-polynomial-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&file, &text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "trimmed_polynomial_svg_replays_without_an_untrimmed_viewport",
-            "--nocapture",
-        ])
-        .env(INPUT, &file)
-        .output()
-        .unwrap();
-    std::fs::remove_file(file).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "trimmed_polynomial_svg_replays_without_an_untrimmed_viewport",
+        || {
+            let chamfer = unique(&source(true), q(1, 64), q(1, 64));
+            let path = CurvePath2::try_new(vec![chamfer.curves()[0].clone()]).unwrap();
+            let text = export_svg_document(&SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![path],
+            ))
+            .unwrap();
+            replay(&text);
+            text
+        },
+        replay,
     );
 }

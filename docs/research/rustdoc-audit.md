@@ -36614,6 +36614,36 @@ release and WASI certainty suites passed all eleven cases. The 444 path
 primitives and clearance dispatch case also passed, as did focused Clippy
 and private Rustdoc with warnings denied.
 
+## Cold polynomial chamfer, fiber and boundary witnesses (2026-12-02)
+
+Reviewed the complete `crates/hypercurve/tests/polynomial_chamfer_corners.rs`
+and `crates/hypercurve/tests/polynomial_query_fibers.rs` suites and revisited
+the process receiver in `crates/hypercurve/tests/polynomial_boundary_components.rs`.
+The chamfer cases check setback distances, source parameters, the generated
+chord, multiple solutions and subsequent editing. The fiber cases check the
+positive selected ordinate, degree growth, repeated roots, original denominator
+guards, budget refusal and reuse in derivatives and a second polynomial.
+
+Two deliberate producer substitutions passed the previous replay assertions.
+Doubling the incoming chamfer setback from 1/64 to 1/32 preserved the cubic
+support. Translating the line endpoint by two units preserved the selected
+starting point. The revised assertions rejected both altered documents. The
+isolated trimmed span now has to keep its start, satisfy the squared setback
+1/4096, and end at an interior parameter of the authored branch. Both fiber
+line receivers require a straight segment with displacement (1,0). All five
+native SVG cases use the shared stdin receiver and require its case-specific
+completion record. Saved-document diagnostic entry points still work.
+The separate equation/domain receiver checks the actual intersection point
+and the endpoints of the quintic trim on both horizontal branches.
+
+Private harness HTML rendered the 24 top-level helpers. The expanded harnesses
+registered the 28 tests omitted from those HTML indices. All 28 tests passed in
+the native all-feature release build. Focused Clippy passed with warnings denied.
+
+The capability driver replayed the six catalog rows covering these receiver
+changes and the traversal/setback witness. Every row passed within its
+published timeout, with stable source and binary digests.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
@@ -36622,9 +36652,10 @@ and the interval progress ledger at the symbolic derivative prerequisites
 for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 
-Review remaining fresh-process tests that invoke libtest directly, including
-the polynomial chamfer, query-fiber and boundary-component suites.
-Check what the receiver actually verifies and how it reports completion.
+Review the remaining direct libtest receivers in
+`crates/hypercurve/tests/support/implicit_map_components.rs` and the SVG
+ingress suites. Check what each receiver verifies and what the parent
+requires as evidence of completion.
 
 Continue with owning-crate implementations and remaining build/support files.
 Consult existing whole-file records before selecting the next batch, and maintain
