@@ -415,13 +415,17 @@ impl<'a> ExactReader<'a> {
         Ok(self.read_u32()? as usize)
     }
 
-    /// Check the count against the byte limit and the remaining minimum encoded size.
+    /// Checks the declared minimum against the remaining byte budget before reading elements.
+    /// A declaration that fits the budget but lacks input bytes indicates a truncated record.
     fn check_collection_len(&self, count: usize, minimum_bytes: usize) -> SvgResult<()> {
-        if count > self.max_bytes || count.saturating_mul(minimum_bytes) > self.remaining() {
-            Err(extension_overflow())
-        } else {
-            Ok(())
+        let required = count
+            .checked_mul(minimum_bytes)
+            .filter(|bytes| *bytes <= self.max_bytes.saturating_sub(self.position))
+            .ok_or_else(extension_overflow)?;
+        if required > self.remaining() {
+            return Err(malformed("exact path extension is truncated"));
         }
+        Ok(())
     }
 
     /// Decode the two canonical flag values and reject any other byte.
@@ -433,14 +437,18 @@ impl<'a> ExactReader<'a> {
         }
     }
 
+    /// Borrows one length-prefixed scalar payload after checking its declared end.
+    /// The fidelity inspector uses the same byte admission without decoding the scalar.
+    fn read_scalar_bytes(&mut self) -> SvgResult<&'a [u8]> {
+        let count = self.read_len()?;
+        self.check_collection_len(count, 1)?;
+        self.take(count)
+    }
+
     /// Restore a length-prefixed Hyperreal. Undecided certificates and exhaustion retain
     /// their scalar error. Invalid scalar encodings report malformed metadata.
     fn read_real(&mut self) -> SvgResult<Real> {
-        let count = self.read_len()?;
-        if count > self.max_bytes || count > self.remaining() {
-            return Err(extension_overflow());
-        }
-        Real::from_bytes(self.take(count)?).map_err(|error| match error {
+        Real::from_bytes(self.read_scalar_bytes()?).map_err(|error| match error {
             hyperreal::Problem::UnknownCertificate | hyperreal::Problem::Exhausted => {
                 SvgError::Scalar(error)
             }

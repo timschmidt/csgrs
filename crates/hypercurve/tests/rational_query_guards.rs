@@ -1,3 +1,10 @@
+//! Pole guards of composed rational queries through arithmetic, scalar charts and native replay.
+
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
+/// Provides exact rational literals for the replay fixture.
 #[macro_use]
 #[path = "../src/test_macros.rs"]
 mod test_macros;
@@ -6,6 +13,7 @@ use hypercurve::*;
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 use std::cmp::Ordering;
 
+/// Builds a polynomial from rows in ascending x power, each in ascending y power.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -14,6 +22,7 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     )
 }
 
+/// Selects (value, ∛value) with the positive root isolated between one and two.
 fn cube_point(value: i32) -> CurvePoint2 {
     CurvePointDefinition2::PolynomialFiber {
         equation: polynomial(&[&[0, 0, 0, 1], &[-1]]),
@@ -29,6 +38,7 @@ fn cube_point(value: i32) -> CurvePoint2 {
     .unwrap()
 }
 
+/// Divides 1/(1+y) by 1/(y³−3) at y³ = 2, retaining both original guards.
 fn quotient() -> CurvePointRationalForm2 {
     let source = cube_point(2);
     let first = source
@@ -40,6 +50,7 @@ fn quotient() -> CurvePointRationalForm2 {
     first.divide(&second).unwrap()
 }
 
+/// Checks the quotient times 1+y equals −1 and survives conversion to a parameter recipe.
 #[test]
 fn rational_quotient_preserves_its_exact_value() {
     let quotient = quotient();
@@ -67,6 +78,7 @@ fn rational_quotient_preserves_its_exact_value() {
     );
 }
 
+/// Rebinds the recipe at y³ = 3, where the original divisor was undefined.
 #[test]
 fn rational_quotient_recipe_rejects_the_original_divisor_pole() {
     let quotient = quotient();
@@ -96,6 +108,7 @@ fn rational_quotient_recipe_rejects_the_original_divisor_pole() {
     );
 }
 
+/// Evaluates a stored recipe at a replacement source as the first coordinate of a new point.
 fn rebound(recipe: &CurvePointRationalForm2, source: CurvePoint2) -> ExactCurveResult<CurvePoint2> {
     CurvePointDefinition2::RationalQueryPair {
         sources: [source, Point2::from_values(0, 0).into()],
@@ -105,6 +118,7 @@ fn rebound(recipe: &CurvePointRationalForm2, source: CurvePoint2) -> ExactCurveR
     .into_point()
 }
 
+/// Requires replay on the excluded source to identify a zero denominator.
 fn assert_pole(recipe: &CurvePointRationalForm2, source: CurvePoint2) {
     assert!(matches!(
         rebound(recipe, source),
@@ -115,6 +129,7 @@ fn assert_pole(recipe: &CurvePointRationalForm2, source: CurvePoint2) {
     ));
 }
 
+/// Checks shared and distinct pole factors at excluded and admissible replacement points under both policies.
 #[test]
 fn rational_quotients_keep_both_guards_and_shared_denominators() {
     for policy in [
@@ -165,6 +180,7 @@ fn rational_quotients_keep_both_guards_and_shared_denominators() {
     }
 }
 
+/// Distinguishes division by zero from exhausted parameter conversion and repeats the latter with more work.
 #[test]
 fn rational_quotient_zero_divisor_and_exhaustion_do_not_become_success() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
@@ -210,9 +226,10 @@ fn rational_quotient_zero_divisor_and_exhaustion_do_not_become_success() {
 }
 
 #[cfg(feature = "svg")]
+/// Checks a restricted parabola endpoint and its excluded divisor source after cold replay and subdivision.
 #[test]
 fn rational_quotient_guards_survive_cold_native_replay_and_subdivision() {
-    const INPUT: &str = "HYPERCURVE_RATIONAL_QUOTIENT_GUARD_REPLAY";
+    /// Checks the endpoint equations, subdivision, stable bytes and retained exclusion.
     fn verify(text: &str) {
         let geometry = import_svg_document(text).unwrap();
         let curve = &geometry.paths()[0].curves()[0];
@@ -262,63 +279,42 @@ fn rational_quotient_guards_survive_cold_native_replay_and_subdivision() {
                 .unwrap()
         );
     }
-    if let Some(path) = std::env::var_os(INPUT) {
-        verify(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
-    let quotient = quotient();
-    let one = quotient
-        .source()
-        .rational_form(polynomial(&[&[1]]), polynomial(&[&[1]]))
-        .unwrap();
-    let end = quotient.add(&one).unwrap().parameter().unwrap();
-    let source: Curve2 = RationalBezier2::try_new(
-        vec![
-            Point2::from_values(0, 0),
-            Point2::new(r!(1 / 2), 0.into()),
-            Point2::from_values(1, 1),
-        ],
-        vec![Real::one(); 3],
-    )
-    .unwrap()
-    .into();
-    let curve = source
-        .restrict_source(CurveParameterRange2::try_new(Real::zero().into(), end).unwrap())
-        .unwrap();
-    let geometry = SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![CurvePath2::try_new(vec![curve]).unwrap()],
-    );
-    let text = export_svg_document(&geometry).unwrap();
-    verify(&text);
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-query-guard-{}-{}.svg",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+    svg_replay::in_fresh_process(
+        "rational_quotient_guards_survive_cold_native_replay_and_subdivision",
+        || {
+            let quotient = quotient();
+            let one = quotient
+                .source()
+                .rational_form(polynomial(&[&[1]]), polynomial(&[&[1]]))
+                .unwrap();
+            let end = quotient.add(&one).unwrap().parameter().unwrap();
+            let source: Curve2 = RationalBezier2::try_new(
+                vec![
+                    Point2::from_values(0, 0),
+                    Point2::new(r!(1 / 2), 0.into()),
+                    Point2::from_values(1, 1),
+                ],
+                vec![Real::one(); 3],
+            )
             .unwrap()
-            .as_nanos()
-    ));
-    std::fs::write(&path, text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "rational_quotient_guards_survive_cold_native_replay_and_subdivision",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+            .into();
+            let curve = source
+                .restrict_source(CurveParameterRange2::try_new(Real::zero().into(), end).unwrap())
+                .unwrap();
+            let geometry = SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![CurvePath2::try_new(vec![curve]).unwrap()],
+            );
+            let text = export_svg_document(&geometry).unwrap();
+            verify(&text);
+            text
+        },
+        verify,
     );
 }
 
+/// Pairs an authored zero with the selected cube root of two in a joint coordinate recipe.
 fn joint_cube_point() -> CurvePoint2 {
     CurvePointDefinition2::RationalQueryPair {
         sources: [Point2::from_values(0, 0).into(), cube_point(2)],
@@ -329,6 +325,7 @@ fn joint_cube_point() -> CurvePoint2 {
     .unwrap()
 }
 
+/// Checks 32 affine images and a constant image against independent numerators and the original pole.
 #[test]
 fn affine_selected_queries_keep_denominator_degree_values_and_poles() {
     for policy in [

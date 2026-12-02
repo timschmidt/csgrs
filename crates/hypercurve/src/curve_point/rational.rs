@@ -10,6 +10,7 @@ use crate::{
     ExactCurveResult, Real,
 };
 
+/// Performs binary operations after expressing both operands over a shared point.
 mod arithmetic;
 
 /// The source-bound rational query `numerator(x,y) / denominator(x,y)`.
@@ -20,16 +21,18 @@ mod arithmetic;
 /// This query view does not reconstruct independent coordinate roots.
 #[derive(Clone)]
 pub struct CurvePointRationalForm2 {
+    /// Point at which this quotient is evaluated, including any selected roots.
     source: CurvePoint2,
+    /// Polynomial above the fraction bar in the coordinates of `source`.
     numerator: BivariatePolynomial,
+    /// Polynomial required to be nonzero at `source`, including retained pole factors.
     denominator: BivariatePolynomial,
-    // A derived common-field query keeps both original source/denominator
-    // authorities. Their checked immutable guards must not disappear when a
-    // coordinate map is pulled back or a constant operand is embedded.
+    /// Original binary operands, shared across copies so their checked guards remain inspectable.
     operands: Option<std::sync::Arc<[Self; 2]>>,
 }
 
 impl std::fmt::Debug for CurvePointRationalForm2 {
+    /// Prints the quotient and presence of operand history without recursively expanding the operand graph.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // The operand DAG can share the same child many times. A diagnostic
         // must not recursively expand it into an exponentially larger tree.
@@ -83,12 +86,13 @@ impl CurvePointRationalForm2 {
         &self.source
     }
 
-    /// Borrows the original numerator, before any field reduction.
+    /// Borrows the numerator in the coordinates of the retained source.
+    /// Arithmetic can pull the input polynomials back into that common field.
     pub const fn numerator(&self) -> &BivariatePolynomial {
         &self.numerator
     }
 
-    /// Borrows the original denominator whose nonzero value is required.
+    /// Borrows the denominator in the retained chart, including pole factors kept by arithmetic.
     pub const fn denominator(&self) -> &BivariatePolynomial {
         &self.denominator
     }
@@ -151,6 +155,8 @@ impl CurvePointRationalForm2 {
         })
     }
 
+    /// Exposes the polynomial recipe of a retained scalar. The scalar stores the
+    /// checked point and polynomials, so this view has no binary operand history.
     pub(crate) fn retained_query(source: crate::bezier_offset::PointFormSource2) -> Self {
         Self {
             source: source.source,
@@ -176,6 +182,7 @@ impl CurvePointRationalForm2 {
         })
     }
 
+    /// Resolves the quotient for comparison or enclosure under the current operation policy.
     fn parameter_with_policy(
         &self,
         policy: &CurveContext,
@@ -189,6 +196,7 @@ impl CurvePointRationalForm2 {
     }
 }
 
+/// Orders the first value against the second from the sign of their difference.
 fn sign_order(sign: hyperreal::RealSign) -> Ordering {
     match sign {
         hyperreal::RealSign::Negative => Ordering::Less,
@@ -197,6 +205,8 @@ fn sign_order(sign: hyperreal::RealSign) -> Ordering {
     }
 }
 
+/// Runs a classified query in the principal context and attaches the operation
+/// to any kernel error or undecided predicate.
 fn resolve<T>(
     kind: CurveOperation2,
     operation: impl Fn(&CurveContext) -> CurveResult<Classification<T>>,

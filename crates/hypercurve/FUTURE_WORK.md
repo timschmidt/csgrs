@@ -1906,7 +1906,7 @@ required. Qualification survives identity and constant queries, and native
 replay remains strict inside a provisional scope. Actual work exhaustion is
 reported before a point is published.
 
-Eight public cases use an independent rational Bernstein unit-circle point,
+The eight public cases in this increment use an independent rational Bernstein unit-circle point,
 its defining equation and an exact rational inverse. They cover repeated maps,
 negative denominators, nearby distinct points, bounds, similarities, original
 and downstream removable poles, and a generated line whose fresh-process
@@ -1916,10 +1916,10 @@ corpus, with actual reached counters and larger retries. Three private policy
 cases preserve qualification. A request for approximate policy alone does not
 weaken certified evidence.
 
-All 18 final groups pass: 2,870 Hypercurve tests in 93 suites with34 existing ignored
+All 18 final groups pass: 2,870 Hypercurve tests in 93 suites with 34 existing ignored
 cases, 64 affected root tests in 11 suites, 3,012 tests across six consumer packages,
 strict MSRV all-target/all-feature Clippy, core builds, denied-warning docs and
-fuzz Clippy, formatting,16 matrix guards, 213 capability fixtures, typos, repository
+fuzz Clippy, formatting, 16 matrix guards, 213 capability fixtures, typos, repository
 budget and diff checks. Evidence `docs/evidence/2026-10-27-hypercurve-closure-rational-point-images` has SHA-256 `79bf8acccb4cf36a8782e5288fa411c360f85b4d2c65a7d2777e5aead3a88c01`. Final source
 snapshots match; importing only the three parent receipts changes no other
 qualified byte. Original programs, compile failures, resource observations and
@@ -1936,7 +1936,7 @@ delivery remain open. Full pre-push qualification is pending for this increment.
 
 **Selected circle regions increment (2026-10-28).** The owning layer is Hypercurve common point-field predicates, retained line representatives, circle endpoint contacts, minor-arc and line winding, and the existing CurveRegion2 arrangement,
 under P12, P15 and P17–P20, with native adapter obligations under P26.
-The measured domain is The named degree-seven/five joint-field circle centers, represented unit frames, exact angular restrictions, retained generated lines, holes and disconnected components.
+The measured domain includes the named degree-seven/five joint-field circle centers, represented unit frames, exact angular restrictions, retained generated lines, holes and disconnected components.
 
 Point-backed circle rays share native minor-arc crossing and endpoint ownership. Common-field determinants and transverse-coordinate line representatives preserve coordinate correlation and original guards. Two distinct endpoints on a nonzero circle exhaust its line contacts; selected halves and transverse signs are still checked. The existing arrangement consumes these relations for material, hole and Boolean fragment classification. Candidate ray searches suppress approximate terminals while seeking an exact answer. Native independent-field contact and endpoint-winding proofs retain priority.
 
@@ -1955,14 +1955,14 @@ removed earlier temporary runs; recovery provenance and the fresh runs are
 archived, and lost attempts are not credited. The interrupted nested-workspace
 attempt is retained, followed by a complete rerun outside the outer workspace.
 
-The full radius-one erosion by two and fresh-process filled-region replay chains remain separate implementation gaps on this increment. Exact path replay before region admission is a different demonstrated stage. General independent circle/line fields and arbitrary algebraic regions remain open. Shared refinement counters, external timeouts and process peak
+This increment demonstrated exact path replay before region admission. The following region replay increment covers fresh-process filled-region replay, and the circle line contacts increment covers erosion of the unit disk by two. General independent circle/line fields and arbitrary algebraic regions remain open. Shared refinement counters, external timeouts and process peak
 RSS do not establish total-work, expression-growth, retained-memory or
 cancellation bounds. No comparative performance or universal closure claim is
 made. Full pre-push validation and delivery remain pending for this increment.
 
 **Region replay increment (2026-10-28).** The owning layer is Hypercurve native SVG graph interchange, CurveRegion2 regularization-policy replay, and the CSGRS SVG adapter,
 under P12, P15 and P17–P20, with native adapter obligations under P26.
-The measured domain is Finite exact boundary graphs admitted by the existing native path graph format, including joint-field selected circles, holes, islands, disconnected components, canonical empty regions and supported SVG transforms.
+This increment covers finite exact boundary graphs admitted by the existing native path graph format, including joint-field selected circles, holes, islands, disconnected components, canonical empty regions and supported SVG transforms.
 
 Native v5 stores multiple path roots in one checked definition graph, preserving shared source, selected-root and fiber identities. Every definition, including unused definitions, is validated; typed prior references, selectors, denominator guards, closed boundaries, and trailing bytes are checked. Filled export obtains exact regularized boundary paths from CurveRegion2. Display path data remains a separate projection. Import uses the existing arrangement, fill semantics and transform handling. Retained regularized topology is revalidated under the requested policy before cached or empty shortcuts, because retained boundaries cannot reprove removed topology.
 

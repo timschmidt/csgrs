@@ -1,3 +1,5 @@
+//! Native filled-region replay, display independence and inherited topology certainty through subsequent operations.
+
 #![cfg(feature = "svg")]
 
 /// Runs this suite’s native document checks in a separate process.
@@ -12,12 +14,15 @@ use hypercurve::{
 };
 use std::fmt::Write;
 
+/// Constructs an exact rational coordinate or offset distance for the fixtures.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Embeds integer display or model coordinates as an exact point.
 fn point(x: i32, y: i32) -> Point2 {
     Point2::new(x.into(), y.into())
 }
+/// Builds a counterclockwise four-line boundary with positive fixture dimensions.
 fn rectangle(x: i32, y: i32, width: i32, height: i32) -> CurvePath2 {
     let p = [
         point(x, y),
@@ -32,6 +37,7 @@ fn rectangle(x: i32, y: i32, width: i32, height: i32) -> CurvePath2 {
     )
     .unwrap()
 }
+/// Regularizes the supplied boundaries under nonzero winding and stores the filled region in an SVG model.
 fn geometry(paths: &[CurvePath2]) -> SvgGeometry2 {
     SvgGeometry2::new(
         CurveRegion2::try_from_boundary_paths(paths, FillRule::NonZero).unwrap(),
@@ -39,6 +45,7 @@ fn geometry(paths: &[CurvePath2]) -> SvgGeometry2 {
         vec![],
     )
 }
+/// Borrows the first native path attribute emitted by the fixture exporter.
 fn extension(text: &str) -> &str {
     text.split("data-hypercurve-path=\"")
         .nth(1)
@@ -47,6 +54,7 @@ fn extension(text: &str) -> &str {
         .next()
         .unwrap()
 }
+/// Formats compound graph bytes as a version-five hexadecimal attribute.
 fn encoded(bytes: &[u8]) -> String {
     let mut result = String::from("5:");
     for byte in bytes {
@@ -54,6 +62,7 @@ fn encoded(bytes: &[u8]) -> String {
     }
     result
 }
+/// Recovers the bytes from a version-five fixture attribute for wire-level assertions.
 fn decoded(text: &str) -> Vec<u8> {
     let hex = extension(text).strip_prefix("5:").unwrap();
     (0..hex.len())
@@ -61,12 +70,14 @@ fn decoded(text: &str) -> Vec<u8> {
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
         .collect()
 }
+/// Wraps supplied graph bytes in a filled SVG element with an independent display triangle.
 fn document(bytes: &[u8]) -> String {
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\"><path fill=\"black\" stroke=\"none\" data-hypercurve-path=\"{}\" d=\"M0 0 L20 0 L20 20 Z\"/></svg>",
         encoded(bytes)
     )
 }
+/// Checks exact regularized set equality by requiring empty symmetric difference.
 fn assert_same_set(first: &CurveRegion2, second: &CurveRegion2) {
     assert!(
         first
@@ -76,6 +87,7 @@ fn assert_same_set(first: &CurveRegion2, second: &CurveRegion2) {
     );
 }
 
+/// Checks shell and hole counts, six exact locations, native bytes and paired miter offsets.
 #[test]
 fn compound_region_replay_retains_holes_islands_and_disconnected_material() {
     let source = geometry(&[
@@ -124,6 +136,7 @@ fn compound_region_replay_retains_holes_islands_and_disconnected_material() {
     assert_same_set(&again, source.region());
 }
 
+/// Checks a radical-centered unit circle against a replacement display triangle at three export settings.
 #[test]
 fn filled_circle_metadata_preserves_exact_boundary_across_display_tolerances() {
     let x = Real::from(2).sqrt().unwrap();
@@ -148,14 +161,24 @@ fn filled_circle_metadata_preserves_exact_boundary_across_display_tolerances() {
         )
         .unwrap();
         extensions.push(extension(&text).to_owned());
-        let before = text.find(" d=\"").unwrap() + 5;
-        let after = before + text[before..].find('"').unwrap();
-        let altered = format!(
-            "{}M100 100 L101 100 L101 101 Z{}",
-            &text[..before],
-            &text[after..]
+        let (prefix, path_and_tail) = text.split_once(" d=\"").unwrap();
+        let (_, tail) = path_and_tail.split_once('"').unwrap();
+        let altered = format!("{prefix} d=\"M100 100 L101 100 L101 101 Z\"{tail}");
+        let display = altered.replacen("data-hypercurve-path=", "data-test-path=", 1);
+        let display = import_svg_document(&display).unwrap();
+        let triangle_interior = Point2::new(q(302, 3), q(301, 3)).into();
+        assert_eq!(
+            display.region().classify_point(&triangle_interior).unwrap(),
+            RegionPointLocation::Inside
         );
         let restored = import_svg_document(&altered).unwrap();
+        assert_eq!(
+            restored
+                .region()
+                .classify_point(&triangle_interior)
+                .unwrap(),
+            RegionPointLocation::Outside
+        );
         assert_eq!(
             restored
                 .region()
@@ -182,6 +205,7 @@ fn filled_circle_metadata_preserves_exact_boundary_across_display_tolerances() {
     assert!(extensions.windows(2).all(|pair| pair[0] == pair[1]));
 }
 
+/// Mutates the compound graph and requires the expected failure class under both policy requests.
 #[test]
 fn compound_region_replay_rejects_invalid_roots_counts_headers_and_open_paths() {
     let text = export_svg_document(&geometry(&[rectangle(0, 0, 2, 2)])).unwrap();
@@ -242,6 +266,44 @@ fn compound_region_replay_rejects_invalid_roots_counts_headers_and_open_paths() 
     }
 }
 
+/// Distinguishes a truncated compound path table or scalar from a declared size over budget.
+#[test]
+fn truncated_graph_lengths_report_the_limit_only_when_the_declared_bytes_exceed_it() {
+    let options = |limit| SvgOptions {
+        max_extension_bytes: limit,
+        ..SvgOptions::default()
+    };
+    // Fourteen paths need at least 56 bytes of counts after the 12-byte header.
+    // One scalar with 55 content bytes reaches the same byte position including its length and tag.
+    let mut paths = b"HCP5".to_vec();
+    paths.extend_from_slice(&0_u32.to_be_bytes());
+    paths.extend_from_slice(&14_u32.to_be_bytes());
+    let mut scalar = b"HCP5".to_vec();
+    scalar.extend_from_slice(&1_u32.to_be_bytes());
+    scalar.push(1);
+    scalar.extend_from_slice(&55_u32.to_be_bytes());
+    for bytes in [paths, scalar] {
+        let svg = document(&bytes);
+        for limit in [68, 67, 69, 68] {
+            let result = import_svg_document_with_options(&svg, options(limit));
+            if limit < 68 {
+                assert!(matches!(
+                    result,
+                    Err(SvgError::SizeOverflow {
+                        limit: "configured exact-extension byte count"
+                    })
+                ));
+            } else {
+                assert!(
+                    matches!(result, Err(SvgError::MalformedInput(_))),
+                    "{result:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Loads a graph with zero definitions and roots and consumes the empty region in a union and offset.
 #[test]
 fn empty_compound_metadata_is_a_valid_further_operand() {
     let mut bytes = b"HCP5".to_vec();
@@ -268,6 +330,7 @@ fn empty_compound_metadata_is_a_valid_further_operand() {
     assert_eq!(export_svg_document(&replay).unwrap(), exported);
 }
 
+/// Checks the byte limit for a two-root document on both export and import at the exact threshold.
 #[test]
 fn compound_extension_byte_limits_cover_all_paths_and_allow_retry() {
     let source = geometry(&[rectangle(0, 0, 2, 2), rectangle(4, 0, 2, 2)]);
@@ -302,6 +365,7 @@ fn compound_extension_byte_limits_cover_all_paths_and_allow_retry() {
     );
 }
 
+/// Checks the reflected and scaled hole against independently transformed rectangle coordinates.
 #[test]
 fn compound_fill_replay_applies_svg_transforms_to_exact_boundaries() {
     let source = geometry(&[
@@ -330,6 +394,7 @@ fn compound_fill_replay_applies_svg_transforms_to_exact_boundaries() {
     assert_same_set(replay.region(), expected.region());
 }
 
+/// Loads legacy stroke and compound fill records together across policy transitions.
 #[test]
 fn compound_fill_and_legacy_strokes_replay_without_consuming_approximation() {
     let filled = geometry(&[rectangle(0, 0, 2, 2)]);
@@ -357,6 +422,7 @@ fn compound_fill_and_legacy_strokes_replay_without_consuming_approximation() {
     }
 }
 
+/// Checks symbolic join qualification during regularization and strict native export.
 #[test]
 fn filled_region_export_revalidates_qualified_connectivity() {
     // This pre-existing policy control is outside the algebraic envelope.
@@ -423,6 +489,7 @@ fn filled_region_export_revalidates_qualified_connectivity() {
     }
 }
 
+/// Builds a symbolic closed-boundary fixture whose empty result depends on a consumed approximate predicate.
 fn qualified_empty_region() -> CurveRegion2 {
     let zero = (Real::e() + Real::one()).sin()
         - Real::e().sin() * Real::one().cos()
@@ -478,10 +545,12 @@ fn verify_empty_geometry(source: &SvgGeometry2) -> String {
             .is_empty()
     );
     let changed_display = text.replace("d=\"\"", "d=\"M0 0 L4 0 L4 4 Z\"");
+    assert_ne!(changed_display, text);
     assert!(import_svg_document(&changed_display).unwrap().is_empty());
     text
 }
 
+/// Consumes canonical empty native bytes in a fresh process before set and offset operations.
 #[test]
 fn canonical_empty_document_replays_before_further_operations() {
     svg_replay::in_fresh_process(
@@ -493,6 +562,7 @@ fn canonical_empty_document_replays_before_further_operations() {
     );
 }
 
+/// Checks exact replay of self-difference and validates export options even on the empty result.
 #[test]
 fn generated_empty_document_replays_with_valid_options_and_policy() {
     let square = geometry(&[rectangle(0, 0, 2, 2)]);
@@ -544,6 +614,7 @@ fn generated_empty_document_replays_with_valid_options_and_policy() {
     }
 }
 
+/// Requires strict native export to reject qualified emptiness with or without an additional stroke.
 #[test]
 fn empty_region_export_keeps_inherited_topology_qualification_with_a_stroke() {
     // This symbolic control preserves behavior outside the algebraic envelope.
@@ -570,6 +641,7 @@ fn empty_region_export_keeps_inherited_topology_qualification_with_a_stroke() {
     }
 }
 
+/// Checks finite-profile projection of a qualified empty region under strict and provisional requests.
 #[test]
 fn empty_region_projection_keeps_inherited_topology_qualification() {
     let region = qualified_empty_region();
@@ -594,6 +666,7 @@ fn empty_region_projection_keeps_inherited_topology_qualification() {
     }
 }
 
+/// Checks region normalization and boundary reconstruction retain the original empty-set qualification.
 #[test]
 fn empty_region_topology_replay_observes_inherited_approximation() {
     let region = qualified_empty_region();
@@ -623,6 +696,7 @@ fn empty_region_topology_replay_observes_inherited_approximation() {
     }
 }
 
+/// Checks the exact-profile projection entry point retains the qualification of an empty boundary.
 #[test]
 fn empty_region_exact_projection_keeps_inherited_topology_qualification() {
     let region = qualified_empty_region();
@@ -648,9 +722,11 @@ fn empty_region_exact_projection_keeps_inherited_topology_qualification() {
     }
 }
 
+/// Checks strict refusal or the inherited qualification and expected emptiness of a provisional successor.
 fn assert_qualified_empty_successor(
     outcome: hypercurve::Provisional<hypercurve::ExactCurveResult<CurveRegion2>>,
     policy: PredicatePolicy,
+    expected_empty: bool,
     context: &str,
 ) {
     if policy == PredicatePolicy::STRICT {
@@ -666,13 +742,26 @@ fn assert_qualified_empty_successor(
             "{context}"
         );
         let result = outcome.into_unverified().unwrap();
+        assert_eq!(result.is_empty(), expected_empty, "{context}");
         assert!(
             matches!(result.regularized_region(), Err(hypercurve::ExactCurveError::Blocked(reason)) if reason.reason() == hypercurve::UncertaintyReason::Predicate),
             "{context}: returned region lost its dependency"
         );
+        let replay = hypercurve::evaluate_under(policy, || result.regularized_region());
+        assert_eq!(
+            replay.certainty(),
+            CurveCertainty::Approximate512Consumed,
+            "{context}"
+        );
+        assert_eq!(
+            replay.into_unverified().unwrap().is_empty(),
+            expected_empty,
+            "{context}"
+        );
     }
 }
 
+/// Checks emptiness and inherited qualification for individual Boolean operations in both operand orders.
 #[test]
 fn qualified_empty_boolean_inputs_and_results_keep_topology_receipt() {
     let qualified = qualified_empty_region();
@@ -698,18 +787,17 @@ fn qualified_empty_boolean_inputs_and_results_keep_topology_receipt() {
             ] {
                 let result =
                     hypercurve::evaluate_under(policy, || first.boolean_region(second, operation));
-                if policy == PredicatePolicy::APPROXIMATE_512 {
-                    let expected_empty = match operation {
-                        BooleanOp::Union | BooleanOp::Xor => first.is_empty() && second.is_empty(),
-                        BooleanOp::Intersection => true,
-                        BooleanOp::Difference => first.is_empty(),
-                    };
-                    assert_eq!(
-                        result.as_unverified().as_ref().unwrap().is_empty(),
-                        expected_empty
-                    );
-                }
-                assert_qualified_empty_successor(result, policy, &format!("Boolean {operation:?}"));
+                let expected_empty = match operation {
+                    BooleanOp::Union | BooleanOp::Xor => first.is_empty() && second.is_empty(),
+                    BooleanOp::Intersection => true,
+                    BooleanOp::Difference => first.is_empty(),
+                };
+                assert_qualified_empty_successor(
+                    result,
+                    policy,
+                    expected_empty,
+                    &format!("Boolean {operation:?}"),
+                );
             }
         }
         // Sharing the unchanged boundary must not mutate the exact operand's receipt.
@@ -725,6 +813,7 @@ fn qualified_empty_boolean_inputs_and_results_keep_topology_receipt() {
     }
 }
 
+/// Consumes the qualified empty region under identity, translation, reflection and shear.
 #[test]
 fn qualified_empty_affine_images_keep_topology_receipt() {
     let qualified = qualified_empty_region();
@@ -743,11 +832,12 @@ fn qualified_empty_affine_images_keep_topology_receipt() {
             let result = hypercurve::evaluate_under(policy, || {
                 qualified.transform_affine(&m00, &m01, &m10, &m11, &tx, &ty)
             });
-            assert_qualified_empty_successor(result, policy, &format!("Affine {matrix:?}"));
+            assert_qualified_empty_successor(result, policy, true, &format!("Affine {matrix:?}"));
         }
     }
 }
 
+/// Checks zero and signed round offsets preserve the empty set and its qualification.
 #[test]
 fn qualified_empty_offsets_keep_topology_receipt() {
     let qualified = qualified_empty_region();
@@ -760,11 +850,18 @@ fn qualified_empty_offsets_keep_topology_receipt() {
             let result = hypercurve::evaluate_under(policy, || {
                 qualified.offset(Real::from(distance), &OffsetCornerStyle2::Round)
             });
-            assert_qualified_empty_successor(result, policy, &format!("Offset {distance}"));
+            if let Ok(first) = result.as_unverified() {
+                let second = hypercurve::evaluate_under(policy, || {
+                    first.offset(Real::from(-distance), &OffsetCornerStyle2::Round)
+                });
+                assert_qualified_empty_successor(second, policy, true, "opposite second offset");
+            }
+            assert_qualified_empty_successor(result, policy, true, &format!("Offset {distance}"));
         }
     }
 }
 
+/// Checks emptiness and qualification on all four batched results, including a second regularization.
 #[test]
 fn qualified_empty_boolean_batches_keep_each_result_receipt() {
     let qualified = qualified_empty_region();

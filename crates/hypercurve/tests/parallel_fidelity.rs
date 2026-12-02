@@ -1,10 +1,19 @@
+//! Source correspondence and fidelity receipts for generated parallels through editing, projection and native replay.
+
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
+/// Runs fallible fixture operations under the declared predicate policy.
 mod support;
 use hypercurve::*;
 
+/// Makes an exact rational coordinate or tolerance from the fixture integers.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Offsets a joined line and quadratic by 1/10 with a requested 1/20 verification bound.
 fn mixed() -> (CurvePath2, CertifiedCurvePathParallel2) {
     let source = CurvePath2::try_new(vec![
         LineSeg2::try_new(Point2::from_values(-1, 0), Point2::from_values(0, 0))
@@ -25,6 +34,7 @@ fn mixed() -> (CurvePath2, CertifiedCurvePathParallel2) {
     (source, output)
 }
 
+/// Checks the source parameter recorded for the point one quarter along the current chart.
 fn check_mapping(curve: &Curve2, expected: Real) {
     let receipt = curve.parallel_fidelity().unwrap();
     let mapped = receipt
@@ -37,6 +47,7 @@ fn check_mapping(curve: &Curve2, expected: Real) {
     );
 }
 
+/// Checks the parameter transport and distance bound through subdivision, reversal, a reflected similarity and native extraction.
 #[test]
 fn restriction_reversal_and_scale_preserve_the_pointwise_source_map() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -99,6 +110,7 @@ fn restriction_reversal_and_scale_preserve_the_pointwise_source_map() {
     }
 }
 
+/// Splits at the positive root of 2t²=1 and checks that both pieces and the reversal retain the same selected source parameter.
 #[test]
 fn selected_restrictions_keep_the_selected_parameter_without_projection() {
     support::under_value(&PredicatePolicy::STRICT, || -> ExactCurveResult<()> {
@@ -156,6 +168,7 @@ fn selected_restrictions_keep_the_selected_parameter_without_projection() {
     .unwrap();
 }
 
+/// Checks inherited bounds on successive parallels and the difference between image equality and pointwise error on a cubic.
 #[test]
 fn zero_distance_keeps_inherited_fidelity_and_unverified_geometry_stays_unverified() {
     support::under_value(&PredicatePolicy::STRICT, || -> ExactCurveResult<()> {
@@ -164,6 +177,7 @@ fn zero_distance_keeps_inherited_fidelity_and_unverified_geometry_stays_unverifi
         let options = BezierParallelVerificationOptions::try_new(q(1, 20), 16)?;
         let unchanged = path.approximate_parallel_blend2d_certified(Real::zero(), &options)?;
         assert_eq!(unchanged.exact_source_curve_count(), path.curves().len());
+        assert_eq!(unchanged.path().curves().len(), path.curves().len());
         for (a, b) in path.curves().iter().zip(unchanged.path().curves()) {
             assert_eq!(
                 a.parallel_fidelity().unwrap().metric(),
@@ -211,6 +225,7 @@ fn zero_distance_keeps_inherited_fidelity_and_unverified_geometry_stays_unverifi
 }
 
 #[cfg(feature = "svg")]
+/// Archives each edited piece as its own path and checks endpoints, bound, metric and stable bytes.
 fn replay(curves: &[Curve2]) -> Vec<Curve2> {
     // Disjoint edited pieces are separate paths; preserve each original chart.
     let geometry = SvgGeometry2::new(
@@ -246,6 +261,7 @@ fn replay(curves: &[Curve2]) -> Vec<Curve2> {
 }
 
 #[cfg(feature = "svg")]
+/// Checks an affine shear of each generated piece against its transformed midpoint and transported error bound.
 #[test]
 fn shear_transports_the_reference_image_and_uses_a_proved_operator_bound() {
     support::under_value(&PredicatePolicy::STRICT, || -> ExactCurveResult<()> {
@@ -258,6 +274,7 @@ fn shear_transports_the_reference_image_and_uses_a_proved_operator_bound() {
             1,
         );
         let image = import_svg_document(&document).unwrap();
+        assert_eq!(image.paths()[0].curves().len(), path.curves().len());
         for (source, current) in path.curves().iter().zip(image.paths()[0].curves()) {
             let receipt = current.parallel_fidelity().unwrap();
             assert_eq!(
@@ -300,6 +317,7 @@ fn shear_transports_the_reference_image_and_uses_a_proved_operator_bound() {
 }
 
 #[cfg(feature = "svg")]
+/// Checks exact-image evidence for a trimmed reversed circular parallel and each extracted native span.
 #[test]
 fn exact_arc_edits_replay_their_actual_charts_and_native_spans() {
     support::under_value(&PredicatePolicy::STRICT, || -> ExactCurveResult<()> {
@@ -355,6 +373,7 @@ fn exact_arc_edits_replay_their_actual_charts_and_native_spans() {
     .unwrap();
 }
 
+/// Checks each extracted curve against its original source index and the metric applicable to that source.
 #[test]
 fn extracted_parallel_curves_keep_their_individual_source_and_metric() {
     support::under_value(&PredicatePolicy::STRICT, || -> ExactCurveResult<()> {
@@ -411,6 +430,45 @@ fn extracted_parallel_curves_keep_their_individual_source_and_metric() {
 }
 
 #[cfg(feature = "svg")]
+/// The scalar-free fidelity inspector and checked decoder enforce the same scalar byte limit.
+#[test]
+fn native_fidelity_scalar_lengths_distinguish_truncation_from_the_byte_limit() {
+    // The first line coordinate claims bytes [14,68). Supply enough bytes for
+    // the minimum four scalar prefixes so inspection reaches that length.
+    let definition = concat!(
+        "4:48435034", // HCP4
+        "00000001",   // one definition
+        "0000",       // native curve, line
+        "00000036",   // 54 bytes in the first scalar
+        "000000000000000000000000",
+    );
+    for limit in [68, 67, 69] {
+        let options = SvgOptions {
+            max_extension_bytes: limit,
+            ..SvgOptions::default()
+        };
+        let inspect = Curve2::inspect_native_parallel_fidelity_definition(definition, limit);
+        let decode = Curve2::from_native_parallel_fidelity_definition(definition, options);
+        for error in [inspect.unwrap_err(), decode.unwrap_err()] {
+            if limit == 67 {
+                assert!(
+                    matches!(
+                        error,
+                        SvgError::SizeOverflow {
+                            limit: "configured exact-extension byte count"
+                        }
+                    ),
+                    "{error:?}"
+                );
+            } else {
+                assert!(matches!(error, SvgError::MalformedInput(_)), "{error:?}");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "svg")]
+/// Checks admission counts, corrupted scalar and reference handling, a rational PH offset and algebraic primitives.
 #[test]
 fn native_fidelity_admission_counts_syntax_without_certifying_scalars() {
     let (_, output) = mixed();
@@ -539,6 +597,7 @@ fn native_fidelity_admission_counts_syntax_without_certifying_scalars() {
     }
 }
 
+/// Checks that 128 inverse edit pairs preserve native bytes and the bound against the independent offset formula.
 #[test]
 fn repeated_exact_edits_keep_a_compact_replay_and_the_pointwise_bound() {
     support::under_value(&PredicatePolicy::STRICT, || -> ExactCurveResult<()> {
@@ -639,55 +698,42 @@ fn repeated_exact_edits_keep_a_compact_replay_and_the_pointwise_bound() {
 }
 
 #[cfg(feature = "svg")]
+/// Checks both metrics in a fresh receiver and replays each piece after restriction and reversal.
 #[test]
 fn cold_process_rechecks_fidelity_before_further_editing() {
-    const KEY: &str = "CSGRS_R24_COLD_DOCUMENT";
-    if let Some(path) = std::env::var_os(KEY) {
-        let geometry = import_svg_document(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let curves = geometry.paths()[0].curves();
-        assert!(
-            curves
+    svg_replay::in_fresh_process(
+        "cold_process_rechecks_fidelity_before_further_editing",
+        || {
+            let (_, output) = mixed();
+            let geometry =
+                SvgGeometry2::new(CurveRegion2::empty(), vec![], vec![output.into_path()]);
+            export_svg_document(&geometry).unwrap()
+        },
+        |text| {
+            let geometry = import_svg_document(text).unwrap();
+            let curves = geometry.paths()[0].curves();
+            assert!(
+                curves
+                    .iter()
+                    .any(|c| c.parallel_fidelity().unwrap().metric()
+                        == CurveParallelFidelityMetric2::ExactImage)
+            );
+            assert!(
+                curves
+                    .iter()
+                    .any(|c| c.parallel_fidelity().unwrap().metric()
+                        == CurveParallelFidelityMetric2::SameParameterEuclidean)
+            );
+            let edited = curves
                 .iter()
-                .any(|c| c.parallel_fidelity().unwrap().metric()
-                    == CurveParallelFidelityMetric2::ExactImage)
-        );
-        assert!(
-            curves
-                .iter()
-                .any(|c| c.parallel_fidelity().unwrap().metric()
-                    == CurveParallelFidelityMetric2::SameParameterEuclidean)
-        );
-        let edited = curves
-            .iter()
-            .map(|c| {
-                c.subcurve(q(1, 4).into(), q(3, 4).into())
-                    .unwrap()
-                    .reversed()
-                    .unwrap()
-            })
-            .collect::<Vec<_>>();
-        replay(&edited);
-        return;
-    }
-    let (_, output) = mixed();
-    let geometry = SvgGeometry2::new(CurveRegion2::empty(), vec![], vec![output.into_path()]);
-    let document = export_svg_document(&geometry).unwrap();
-    let path = std::env::temp_dir().join(format!("csgrs-r24-cold-{}.svg", std::process::id()));
-    std::fs::write(&path, document).unwrap();
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "cold_process_rechecks_fidelity_before_further_editing",
-            "--nocapture",
-        ])
-        .env(KEY, &path)
-        .output();
-    std::fs::remove_file(path).unwrap();
-    let result = result.unwrap();
-    assert!(
-        result.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
+                .map(|c| {
+                    c.subcurve(q(1, 4).into(), q(3, 4).into())
+                        .unwrap()
+                        .reversed()
+                        .unwrap()
+                })
+                .collect::<Vec<_>>();
+            replay(&edited);
+        },
     );
 }

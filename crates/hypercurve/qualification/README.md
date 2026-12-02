@@ -491,6 +491,11 @@ and a generated line whose fresh-process native replay precedes another exact
 midpoint split and rational map. Geometric identities and deterministic native
 serialization are checked separately.
 
+The `selected_circle_endpoint_guarded_image` fixture maps both endpoints of
+the selected oblique diameter by `(x,y) ↦ (1/x,y/x)`. It checks both coordinates
+against the translated center, archives each image as a line endpoint, and maps
+the reloaded point back to its unique parameter on the original circle.
+
 A source-attributed positive witness requires map construction and independent
 point comparison with 4,096 refinements and zero coordinate promotions. Actual
 ZERO exhaustion is separately checked both inside the constructor and at the

@@ -8,15 +8,22 @@ use hypersolve::bivariate_arithmetic::{bivariate_add, bivariate_scale, bivariate
 use hypersolve::{BivariatePolynomial, RealInterval};
 use std::{cmp::Ordering, sync::Arc};
 
+/// A rational value in the selected field of one correlated source point.
+/// Replaying the retained recipe requires no prior promotion to a standalone Bézier parameter.
 #[derive(Clone)]
 pub(crate) struct SelectedQueryScalar2 {
+    /// Shared source and guarded quotient before any unit complement.
     source: Arc<PointFormSource2>,
+    /// Field element and certified enclosure of the original quotient.
     enclosure: Enclosure,
+    /// Selects one minus the original quotient when the parameter chart is reversed.
     complement: bool,
+    /// Closed bounds in the current chart, with endpoints reversed and subtracted from one for a complement.
     bounds: RealInterval,
 }
 
 impl std::fmt::Debug for SelectedQueryScalar2 {
+    /// Shows the current interval and chart orientation without traversing the source graph.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SelectedQueryScalar2")
             .field("bounds", &self.bounds)
@@ -26,12 +33,14 @@ impl std::fmt::Debug for SelectedQueryScalar2 {
 }
 
 impl PartialEq for SelectedQueryScalar2 {
+    /// Recognizes the same stored recipe in the same orientation. Independent recipes require field comparison.
     fn eq(&self, other: &Self) -> bool {
         self.complement == other.complement && Arc::ptr_eq(&self.source, &other.source)
     }
 }
 
 impl SelectedQueryScalar2 {
+    /// Retains a recipe alongside its caller-supplied field value after obtaining an enclosure under the given policy.
     pub(crate) fn new(
         source: PointFormSource2,
         value: Value,
@@ -46,6 +55,7 @@ impl SelectedQueryScalar2 {
         })
     }
 
+    /// Recomputes the guarded quotient and enclosure in the strict counterpart of the requested policy.
     pub(crate) fn replay(
         source: PointFormSource2,
         policy: &CurveContext,
@@ -58,10 +68,12 @@ impl SelectedQueryScalar2 {
     }
 
     #[cfg(feature = "svg")]
+    /// Identifies shared recipe storage and complement state while writing the native definition graph.
     pub(crate) fn replay_storage_key(&self) -> (bool, *const ()) {
         (self.complement, Arc::as_ptr(&self.source).cast())
     }
 
+    /// Returns the selected field element in the current chart, subtracting it from one for a complement.
     pub(crate) fn value(&self) -> field::Result<Value> {
         let value = self.enclosure.value();
         Ok(if self.complement {
@@ -71,6 +83,7 @@ impl SelectedQueryScalar2 {
         })
     }
 
+    /// Expresses the current value on its original source. A complement replaces N by D−N and preserves D.
     pub(crate) fn query(&self) -> PointFormSource2 {
         let mut query = self.source.as_ref().clone();
         if self.complement {
@@ -79,6 +92,7 @@ impl SelectedQueryScalar2 {
         query
     }
 
+    /// Evaluates an ascending-power polynomial at the selected value and asks its field for the sign.
     pub(crate) fn polynomial_sign(
         &self,
         coefficients: &[Real],
@@ -89,6 +103,7 @@ impl SelectedQueryScalar2 {
         })
     }
 
+    /// Joins both selected fields and signs their difference, propagating an unavailable join or undecided sign.
     pub(crate) fn compare(
         &self,
         other: &SelectedScalar2,
@@ -110,10 +125,12 @@ impl SelectedQueryScalar2 {
         })
     }
 
+    /// Borrows the current enclosure endpoints, including the effect of a chart reversal.
     pub(crate) fn isolating_bounds(&self) -> (&Real, &Real) {
         (&self.bounds.lower, &self.bounds.upper)
     }
 
+    /// Shares the same recipe and enclosure and transports `[a,b]` to `[1−b,1−a]`.
     pub(crate) fn unit_complement(&self) -> Self {
         Self {
             complement: !self.complement,
@@ -125,6 +142,7 @@ impl SelectedQueryScalar2 {
         }
     }
 
+    /// Refines the stored field enclosure for the requested steps, then restores the original orientation.
     pub(crate) fn refined(
         &self,
         steps: usize,
@@ -147,6 +165,7 @@ impl SelectedQueryScalar2 {
         })
     }
 
+    /// Maps N/D to (scale·N + offset·D)/D over the same source, preserving the original pole even at zero scale.
     pub(crate) fn affine_image_unbounded(
         &self,
         scale: &Real,
@@ -167,6 +186,7 @@ impl SelectedQueryScalar2 {
         })
     }
 
+    /// Applies a ratio of two linear polynomials in the selected value, checking the new divisor and retaining the original pole in the recipe.
     pub(crate) fn projective_image_unbounded(
         &self,
         numerator: &[Real; 2],
@@ -198,6 +218,7 @@ impl SelectedQueryScalar2 {
         })
     }
 
+    /// Returns an exact Bézier scalar for a singleton enclosure. Wider bounds yield an unsupported classification.
     pub(crate) fn promoted_bezier_parameter_complete(
         &self,
         _policy: &CurveContext,
@@ -267,6 +288,7 @@ impl SelectedQueryScalar2 {
         crate::ExactCurveError::decided(crate::CurveOperation2::Evaluation, images)
     }
 
+    /// Pulls both coordinate quotients back through the selected scalar and uses a common denominator carrying its original guard.
     fn rational_image(
         &self,
         x_numerator: &[Real],

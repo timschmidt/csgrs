@@ -35986,14 +35986,71 @@ derived Clone and Debug methods. The expanded harnesses retained prose for
 all 75 selected-fiber functions and all nine support tests. Formatting, ten
 scope checks, 17 capability-matrix checks and the repository budget passed.
 
+## Guarded point images and native byte limits (2 December 2026)
+
+The audit on `c114f95f1` covered selected point maps and rational queries
+under P15, P18–P20 and P29, native interchange and typed errors under P6,
+P26 and P30, and the scope of the evidence under P37.
+
+| Reviewed file | Extent and acceptance evidence |
+| --- | --- |
+| `crates/hypercurve/src/curve_point/rational.rs` | Entire file. Checked source identity, arithmetic operand history, original pole guards, comparison on shared and distinct sources, parameter reconstruction and enclosure. |
+| `crates/hypercurve/src/curve_point/rational/arithmetic.rs` | Entire file. Traced common-field pullback, shared denominators, division at zero, the retained divisor pole and scaling of derived queries. |
+| `crates/hypercurve/src/selected_query_scalar.rs` | Entire file. Checked strict reconstruction, shared recipe identity, complementary bounds, affine and projective guards, singleton promotion, rational evaluation and derivative chart scaling. |
+| `crates/hypercurve/src/svg/exact/native_fidelity.rs` | Entire file. Traced the syntax counts and prior references into B-rep admission and the separate strict replay into native geometry. Both readers now share scalar byte admission. |
+| `crates/hypercurve/tests/rational_point_images.rs` | Entire file. The mapped Bernstein point and inverse check exact coordinates. The monotone residual for the scalar query at nested identity images checks both enclosure endpoints independently of the dispatch count. |
+| `crates/hypercurve/tests/rational_query_guards.rs` | Entire file. Rebound cube-root recipes exercise original and derived poles, budget retry and 32 affine iterations including a separate zero-scale case. Native subdivision retains the excluded divisor. |
+| `crates/hypercurve/tests/selected_query_derivatives.rs` | Entire file. Checked the quotient rule, polynomial and rational derivative orders, one-sided spline knots, transforms, reached work limits and replay. The closed-form rational test now requires all six derivative vectors. |
+| `crates/hypercurve/tests/parallel_fidelity.rs` | Entire file. Checked exact-image and pointwise metrics, chart transport, the source-distance bound through 128 inverse edit pairs, the PH cubic control and replay of mixed metrics. |
+| `crates/hypercurve/tests/svg_region_replay.rs` | Entire file. Checked winding, transformed holes, altered display paths, canonical and qualified empty operands, repeated offsets, malformed records, byte-limit retry and replay of retained conic arcs. |
+| `crates/hypercurve/tests/fiber_point_incidence.rs` | Additional test on the previously reviewed file. Both endpoints of the selected oblique diameter complete the projective involution, native line replay, inverse map and location on the original circle. The chain passed on the base revision. |
+| `crates/hypercurve/src/svg/exact.rs` | Rechecked the byte reader in the previously reviewed codec. Native scalar decoding and collection admission use the declared minimum size and current cursor position. |
+| `crates/hypercurve/FUTURE_WORK.md` | Reviewed the rational point image, selected circle region and region replay increments. Recomputed all three archive digests over 772, 362 and 373 files respectively. The historical unit-disk erosion and filled-region replay gaps have subsequent witnesses. |
+
+A 12-byte compound path header declared a table through byte 68. The original
+reader reported size overflow under a 68-byte allowance. A partial scalar had
+the same failure. The scalar-free native fidelity inspector showed the reverse
+error at a 67-byte allowance. Public regressions now require the configured
+size error at 67 and malformed input at 68 and 69. The declared extent includes
+the bytes already consumed.
+
+An unmatched libtest filter exited successfully after running zero tests.
+Four further fresh-process cases now require a receipt after the receiver’s
+geometry assertions. The region display override previously retained the old
+move command in front of its replacement, yielding an invalid drawing.
+The regression imports the triangle independently and classifies an interior
+point on both the drawing and the exact circle. Qualified empty affine images
+and successive opposite offsets now check emptiness and retained certainty
+on the returned regions.
+
+The all-feature release integration runs passed 165 cases in 11 affected
+Hypercurve suites, and all 28 selected native codec unit cases passed.
+The minimal-feature runs passed 28 cases, the root point
+and region adapters passed nine, and the three affected B-rep archive suites
+passed 17. The final release capability run passed 14 fixtures with stable
+source, catalog and binary inputs. An earlier run overlapped a test relocation
+and received no qualification credit.
+
+All-feature private HTML and affected Clippy checks passed with warnings
+denied. The four fully reviewed implementation files had attached Rustdoc
+on all 69 authored items in nightly private JSON. Six derived trait methods
+had no separately attached prose. The five expanded integration harnesses
+retained prose on all 102 authored functions and registered 61 tests.
+Formatting, the ten scope-tool tests, 17 capability-driver checks and the
+repository budget passed. The file inventory observed all 4,596 tracked paths.
+
 ## Next work
 
 The integration register still has three partial files. Resume the
-Hypercurve future-work ledger at the retained rational point-image increment
+Hypercurve future-work ledger at the circle line contacts increment
 and the interval progress ledger at the Hyperdynamics axis extraction candidate.
 The remaining
 straight-skeleton implementation review is tracked separately in that
 register.
+
+Review remaining fresh-process tests that invoke libtest directly, including
+the polynomial chart, selected displacement and open-path composition suites.
+Check what the receiver actually verifies and how it reports completion.
 
 Continue with owning-crate implementations and remaining build/support files.
 Consult existing whole-file records before selecting the next batch, and maintain

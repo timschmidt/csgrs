@@ -8,11 +8,11 @@ use super::*;
 pub struct NativeParallelFidelityShape2 {
     /// Definitions and explicit backwards graph-reference occurrences.
     pub records: usize,
-    /// Largest polynomial/spline degree in a native support.
+    /// Largest degree charged for polynomial, rational or spline controls. Fixed lines and circles add zero.
     pub degree: usize,
-    /// Variable controls, weights and knots; fixed analytic coordinates excluded.
+    /// Control entries, weights and knots charged by the support encoding. Fixed line and circle coordinates are excluded.
     pub geometry_elements: usize,
-    /// Longest backwards dependency chain; leaves have depth zero.
+    /// Maximum recorded depth over definitions. Native supports have depth zero.
     pub dependency_depth: usize,
 }
 
@@ -153,6 +153,7 @@ impl Curve2 {
     }
 }
 
+/// Counts a backward reference and retrieves the depth of its previously scanned definition.
 fn reference(
     reader: &mut ExactReader<'_>,
     depths: &[usize],
@@ -165,14 +166,15 @@ fn reference(
         .copied()
         .ok_or_else(|| malformed("native fidelity reference is missing or forward"))
 }
+/// Skips counted scalar payloads within both the byte budget and the supplied record. Scalar values are decoded during replay.
 fn reals(reader: &mut ExactReader<'_>, count: usize) -> SvgResult<()> {
     reader.check_collection_len(count, 4)?;
     for _ in 0..count {
-        let len = reader.read_len()?;
-        reader.take(len)?;
+        reader.read_scalar_bytes()?;
     }
     Ok(())
 }
+/// Counts fixed-width control, weight or knot entries after validating the minimum bytes and each scalar payload.
 fn array(
     reader: &mut ExactReader<'_>,
     width: usize,
@@ -184,6 +186,7 @@ fn array(
     shape.geometry_elements += count;
     Ok(count)
 }
+/// Scans the support tag, charges its degree and control or knot counts, and checks optional fields without reconstructing geometry.
 fn native(reader: &mut ExactReader<'_>, shape: &mut NativeParallelFidelityShape2) -> SvgResult<()> {
     match reader.read_u8()? {
         0 => reals(reader, 4)?,

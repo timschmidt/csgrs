@@ -1,7 +1,14 @@
+//! Exact derivatives on selected scalar charts, including retained restrictions, spline knots and native replay.
+
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::*;
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
 use std::cmp::Ordering;
 
+/// Builds coefficient rows indexed by ascending x power with ascending y powers within each row.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -9,6 +16,7 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Selects (n, ∛n) for the fixture radicands whose cube roots lie between one and two.
 fn cube_point(n: i32) -> CurvePoint2 {
     CurvePointDefinition2::PolynomialFiber {
         equation: polynomial(&[&[0, 0, 0, 1], &[-1]]),
@@ -23,19 +31,23 @@ fn cube_point(n: i32) -> CurvePoint2 {
     .into_point()
     .unwrap()
 }
+/// Retains the ordinate as a guarded scalar query on the supplied point.
 fn y(point: &CurvePoint2) -> CurvePointRationalForm2 {
     point
         .rational_form(polynomial(&[&[0, 1]]), polynomial(&[&[1]]))
         .unwrap()
 }
+/// Embeds an integer in the same source field as the other vector expectations.
 fn constant(point: &CurvePoint2, n: i32) -> CurvePointRationalForm2 {
     point
         .rational_form(polynomial(&[&[n]]), polynomial(&[&[1]]))
         .unwrap()
 }
+/// Constructs an exact ratio from small fixture integers with a nonzero denominator.
 fn q(a: i32, b: i32) -> Real {
     (Real::from(a) / Real::from(b)).unwrap()
 }
+/// Obtains the shared source for the positive cube roots of two and three through scalar addition.
 fn joint() -> CurvePoint2 {
     y(&cube_point(2))
         .add(&y(&cube_point(3)))
@@ -43,6 +55,7 @@ fn joint() -> CurvePoint2 {
         .source()
         .clone()
 }
+/// Requires the supplied bivariate polynomial to vanish at the selected point.
 fn assert_relation(point: &CurvePoint2, relation: BivariatePolynomial) {
     assert_eq!(
         point
@@ -54,6 +67,7 @@ fn assert_relation(point: &CurvePoint2, relation: BivariatePolynomial) {
     );
 }
 
+/// Pairs the unit parabola (t,t²) with the selected parameter (∛2+∛3)/4.
 fn selected_query_derivative_source() -> (Curve2, CurveParameter2) {
     let point = joint();
     let parameter = point
@@ -72,6 +86,7 @@ fn selected_query_derivative_source() -> (Curve2, CurveParameter2) {
     .into();
     (curve, parameter)
 }
+/// Requires the first three derivatives to be (1,2t), (0,2) and (0,0), and replays the first.
 fn verify_selected_query_parabola_derivatives(curve: &Curve2, parameter: &CurveParameter2) {
     let jet = curve
         .derivatives_at(parameter, 3)
@@ -111,6 +126,7 @@ fn verify_selected_query_parabola_derivatives(curve: &Curve2, parameter: &CurveP
     let replay = first.definition().unwrap().into_point().unwrap();
     assert!(replay.coincides_with(&first).unwrap());
 }
+/// Checks the parabola equation, an authored control parameter, and rejection outside the domain.
 #[test]
 fn selected_query_derivative_native_control() {
     let (curve, parameter) = selected_query_derivative_source();
@@ -125,11 +141,13 @@ fn selected_query_derivative_native_control() {
         Err(ExactCurveError::Invalid { .. })
     ));
 }
+/// Checks the three derivative orders at a selected parameter of the native parabola.
 #[test]
 fn selected_query_derivative_native_parabola() {
     let (curve, parameter) = selected_query_derivative_source();
     verify_selected_query_parabola_derivatives(&curve, &parameter);
 }
+/// Repeats the derivative oracle at the retained endpoint of a restricted parabola.
 #[test]
 fn selected_query_derivative_retained_parabola() {
     let (curve, parameter) = selected_query_derivative_source();
@@ -141,6 +159,7 @@ fn selected_query_derivative_retained_parabola() {
         .unwrap();
     verify_selected_query_parabola_derivatives(&curve, &parameter);
 }
+/// Checks both derivative components of (t,t²)/(1+t²) against independent quotient-rule expressions.
 #[test]
 fn selected_query_derivative_rational_quotient() {
     let point = joint();
@@ -188,6 +207,7 @@ fn selected_query_derivative_rational_quotient() {
     }
 }
 
+/// Checks each retained component against its expected scalar in the selected field.
 fn assert_vector(
     vector: &CurveVector2,
     dx: &CurvePointRationalForm2,
@@ -208,17 +228,20 @@ fn assert_vector(
         );
     }
 }
+/// Computes a small nonnegative integer power in the original field by repeated multiplication.
 fn power(value: &CurvePointRationalForm2, exponent: usize) -> CurvePointRationalForm2 {
     (0..exponent).fold(constant(value.source(), 1), |result, _| {
         result.multiply(value).unwrap()
     })
 }
+/// Computes small binomial coefficients for the degree-seven Bernstein net, including zero for k > n.
 fn choose(n: usize, k: usize) -> i32 {
     if n < k {
         return 0;
     }
     (1..=k).fold(1, |result, i| result * (n + 1 - i) / i) as i32
 }
+/// Checks orders one through nine of (t³,t⁷) at two selected parameters using falling factorials.
 #[test]
 fn selected_query_high_polynomial_jets_differentiate_original_source() {
     let point = cube_point(2);
@@ -256,6 +279,7 @@ fn selected_query_high_polynomial_jets_differentiate_original_source() {
         }
     }
 }
+/// Checks all six requested orders of (t,2t)/(1+t) against the signed factorial formula.
 #[test]
 fn selected_query_rational_jets_match_closed_form() {
     let point = joint();
@@ -271,12 +295,9 @@ fn selected_query_rational_jets_match_closed_form() {
     .into();
     let denominator = constant(&point, 1).add(&t).unwrap();
     let mut factorial = 1;
-    for (i, derivative) in source
-        .derivatives_at(&t.parameter().unwrap(), 6)
-        .unwrap()
-        .iter()
-        .enumerate()
-    {
+    let jet = source.derivatives_at(&t.parameter().unwrap(), 6).unwrap();
+    assert_eq!(jet.len(), 6);
+    for (i, derivative) in jet.iter().enumerate() {
         let k = i + 1;
         factorial *= k as i32;
         let dx = constant(&point, if k % 2 == 0 { -factorial } else { factorial })
@@ -285,6 +306,7 @@ fn selected_query_rational_jets_match_closed_form() {
         assert_vector(derivative, &dx, &dx.scaled(&2.into()).unwrap());
     }
 }
+/// Checks source-chart scale factors on a quadratic spline before restriction and traversal reversal.
 #[test]
 fn selected_query_spline_jets_keep_source_scale_and_reversal() {
     let point = joint();
@@ -330,6 +352,7 @@ fn selected_query_spline_jets_keep_source_scale_and_reversal() {
         assert_vector(&jet[2], &constant(&point, 0), &constant(&point, 0));
     }
 }
+/// Distinguishes the two one-sided tangents at the selected interior knot and the unsided boundary blocker.
 #[test]
 fn selected_query_equal_knot_uses_requested_side() {
     let point = joint();
@@ -370,6 +393,7 @@ fn selected_query_equal_knot_uses_requested_side() {
         matches!(spline.derivative_at(&knot), Err(ExactCurveError::Blocked(ref blocker)) if blocker.reason() == UncertaintyReason::Boundary)
     );
 }
+/// Exercises poles and invalid domains even at order zero, reached refinement limits, retry and output size.
 #[test]
 fn selected_query_jets_validate_domains_and_retry_budgets() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
@@ -444,6 +468,7 @@ fn selected_query_jets_validate_domains_and_retry_budgets() {
         matches!(curve.derivatives_at(&parameter,usize::MAX),Err(ExactCurveError::Blocked(ref blocker)) if blocker.reason()==UncertaintyReason::Unsupported)
     );
 }
+/// Rebuilds the parameter from its source after a denied promotion and checks the resulting three derivatives.
 #[test]
 fn selected_query_derivative_replay_budget_does_not_poison_retry() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
@@ -509,9 +534,10 @@ fn selected_query_derivative_replay_budget_does_not_poison_retry() {
     }
 }
 #[cfg(feature = "svg")]
+/// Replays a derivative vector as a line endpoint and uses its ordinate to recover a curve parameter.
 #[test]
 fn selected_query_derivatives_replay_cold_and_feed_another_operation() {
-    const INPUT: &str = "HYPERCURVE_SELECTED_QUERY_DERIVATIVE_REPLAY";
+    /// Recovers the selected cut from the replayed vector and differentiates again after a second import.
     fn verify(text: &str) {
         let replay = import_svg_document(text).unwrap();
         let curve = &replay.paths()[0].curves()[0];
@@ -536,73 +562,53 @@ fn selected_query_derivatives_replay_cold_and_feed_another_operation() {
         let again = import_svg_document(&text2).unwrap();
         verify_selected_query_parabola_derivatives(&again.paths()[0].curves()[0], &next_parameter);
     }
-    if let Some(path) = std::env::var_os(INPUT) {
-        verify(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
-    let (curve, parameter) = selected_query_derivative_source();
-    let vector = curve
-        .derivative_at(&parameter)
-        .unwrap()
-        .coordinate_image()
-        .unwrap();
-    let end = CurvePointDefinition2::Similarity {
-        source: vector.clone(),
-        transform: Similarity2::try_from_real_affine(
-            1.into(),
-            0.into(),
-            0.into(),
-            1.into(),
-            1.into(),
-            0.into(),
-        )
-        .unwrap(),
-    }
-    .into_point()
-    .unwrap();
-    let line = Curve2::try_line(vector, end).unwrap();
-    let restricted = curve
-        .restrict_source(
-            CurveParameterRange2::try_new(CurveParameter2::from(Real::zero()), parameter).unwrap(),
-        )
-        .unwrap();
-    let geometry = SvgGeometry2::new(
-        CurveRegion2::empty(),
-        vec![],
-        vec![
-            CurvePath2::try_new(vec![restricted]).unwrap(),
-            CurvePath2::try_new(vec![line]).unwrap(),
-        ],
-    );
-    let text = export_svg_document(&geometry).unwrap();
-    verify(&text);
-    let path = std::env::temp_dir().join(format!(
-        "query-derivative-{}-{}.svg",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::write(&path, text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "selected_query_derivatives_replay_cold_and_feed_another_operation",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+    svg_replay::in_fresh_process(
+        "selected_query_derivatives_replay_cold_and_feed_another_operation",
+        || {
+            let (curve, parameter) = selected_query_derivative_source();
+            let vector = curve
+                .derivative_at(&parameter)
+                .unwrap()
+                .coordinate_image()
+                .unwrap();
+            let end = CurvePointDefinition2::Similarity {
+                source: vector.clone(),
+                transform: Similarity2::try_from_real_affine(
+                    1.into(),
+                    0.into(),
+                    0.into(),
+                    1.into(),
+                    1.into(),
+                    0.into(),
+                )
+                .unwrap(),
+            }
+            .into_point()
+            .unwrap();
+            let line = Curve2::try_line(vector, end).unwrap();
+            let restricted = curve
+                .restrict_source(
+                    CurveParameterRange2::try_new(CurveParameter2::from(Real::zero()), parameter)
+                        .unwrap(),
+                )
+                .unwrap();
+            let geometry = SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![
+                    CurvePath2::try_new(vec![restricted]).unwrap(),
+                    CurvePath2::try_new(vec![line]).unwrap(),
+                ],
+            );
+            let text = export_svg_document(&geometry).unwrap();
+            verify(&text);
+            text
+        },
+        verify,
     );
 }
 
+/// Checks the linear part of a translated quarter-turn and scale on the original and reversed restricted charts.
 #[test]
 fn selected_query_derivatives_keep_similarity_and_retained_chart() {
     let (source, parameter) = selected_query_derivative_source();

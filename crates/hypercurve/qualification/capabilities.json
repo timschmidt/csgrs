@@ -9228,6 +9228,51 @@
       "oracle": "Shared beta defining relation, gamma_2^5-gamma_1^5=1 and strict monotonicity on the positive branch; original and translated points are checked separately."
     },
     {
+      "id": "selected_circle_endpoint_guarded_image",
+      "target": "fiber_point_incidence",
+      "test": "generated_circle_endpoint_reenters_a_guarded_rational_map",
+      "owner": "Hypercurve selected circle endpoints, rational point maps and native path replay",
+      "properties": [
+        "P15",
+        "P18",
+        "P19",
+        "P26",
+        "P29"
+      ],
+      "domain": "Both diameter endpoints of the clockwise unit semicircle in the (3,4) frame about the positive center (β,γ) with 2β⁷=1 and γ⁵=2−β.",
+      "origins": [
+        "generated",
+        "selected_implicit"
+      ],
+      "families": [
+        "CircularArc",
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Apply (x,y) ↦ (1/x,y/x), use the image as a generated line endpoint, replay it, then apply the same map again.",
+      "claims": [
+        {
+          "stage": "evaluation",
+          "outcome": "exact_success",
+          "assertion": "Both image coordinates equal the guarded quotients on the independently translated center."
+        },
+        {
+          "stage": "exact_replay",
+          "outcome": "exact_success",
+          "assertion": "Native line replay retains the image and re-exports identical bytes."
+        },
+        {
+          "stage": "incidence_order",
+          "outcome": "exact_success",
+          "assertion": "The recovered point coincides with the expected diameter endpoint and has its unique original circle parameter."
+        }
+      ],
+      "oracle": "The diameter endpoints are the center plus or minus (−4/5,3/5). The map is its own inverse where x is nonzero.",
+      "timeout_seconds": 60
+    },
+    {
       "target": "rational_point_images",
       "owner": "Hypercurve retained point images, rational query pullbacks and native selected-parameter predicates",
       "properties": [
@@ -10092,12 +10137,84 @@
         {
           "stage": "classification",
           "outcome": "exact_success",
-          "assertion": "The independent 3/5,4/5 radial point remains on the exact circle, the center is inside and the replacement drawing is outside."
+          "assertion": "The unit-circle radial point stays on the boundary. A point inside the independently imported display triangle lies outside the restored circle."
         }
       ],
       "oracle": "Exact unit-circle identity, source XOR replay and distinct display geometry; metadata equality alone is not the set oracle."
     },
     {
+      "id": "native_region_truncated_lengths",
+      "target": "svg_region_replay",
+      "test": "truncated_graph_lengths_report_the_limit_only_when_the_declared_bytes_exceed_it",
+      "owner": "Hypercurve native SVG graph reader",
+      "properties": [
+        "P6",
+        "P26",
+        "P30"
+      ],
+      "domain": "A v5 path table and scalar payload each declaring data through byte 68 while supplying only their count or length prefix.",
+      "origins": [
+        "authored"
+      ],
+      "families": [
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Validate the declared byte requirement against the remaining extension budget, then check available input before reading the elements.",
+      "claims": [
+        {
+          "stage": "exact_replay",
+          "outcome": "invalid",
+          "assertion": "With a 68- or 69-byte limit both incomplete records report malformed input."
+        },
+        {
+          "stage": "resource_recovery",
+          "outcome": "exhausted",
+          "assertion": "With a 67-byte limit both declarations exceed the configured extension byte count and report SizeOverflow."
+        }
+      ],
+      "oracle": "For the path table the minimum is 12+14×4 bytes. The scalar reaches byte 13+55. The same input is tested across repeated limit changes.",
+      "timeout_seconds": 60
+    },
+
+    {
+      "id": "native_fidelity_declared_scalar_length",
+      "target": "parallel_fidelity",
+      "test": "native_fidelity_scalar_lengths_distinguish_truncation_from_the_byte_limit",
+      "owner": "Hypercurve native fidelity inspection and exact graph reader",
+      "properties": [
+        "P6",
+        "P26",
+        "P30"
+      ],
+      "domain": "A v4 native line with a partial first coordinate whose declared scalar ends at byte 68.",
+      "origins": [
+        "authored"
+      ],
+      "families": [
+        "Line"
+      ],
+      "policies": [
+        "STRICT"
+      ],
+      "semantics": "Inspect scalar lengths without decoding their values. Checked replay applies the same byte admission.",
+      "claims": [
+        {
+          "stage": "exact_replay",
+          "outcome": "invalid",
+          "assertion": "Both entry points report truncation under 68- and 69-byte limits."
+        },
+        {
+          "stage": "resource_recovery",
+          "outcome": "exhausted",
+          "assertion": "The 67-byte limit rejects the declared scalar end with the configured extension byte-count diagnostic."
+        }
+      ],
+      "oracle": "The 54-byte coordinate payload starts at byte 14. The fixture supplies the minimum space for all four line coordinate length prefixes.",
+      "timeout_seconds": 60
+    },    {
       "owner": "Hypercurve native SVG graph codec and existing CurveRegion2 boundary reconstruction and arrangement",
       "properties": [
         "P12",
@@ -10181,8 +10298,13 @@
         },
         {
           "stage": "booleans",
+          "outcome": "exact_success",
+          "assertion": "Union of the empty operand and the nonempty rectangle equals the rectangle."
+        },
+        {
+          "stage": "offsets",
           "outcome": "successful_empty",
-          "assertion": "Union with a rectangle preserves the rectangle; an empty round offset stays empty."
+          "assertion": "A positive round offset of the imported empty region stays empty."
         }
       ],
       "oracle": "Canonical emptiness, exact union identity, further round offset and deterministic whole-empty-document native replay."
@@ -11601,17 +11723,17 @@
       "domain": "Identity, translation, reflection and nonsingular shear of qualified empty topology.",
       "claims": [
         {
-          "stage": "restriction_reconstruction",
+          "stage": "transforms",
           "outcome": "qualified_approximation",
           "assertion": "Every transform observes admissibility before shortcuts and retains its source topology receipt."
         },
         {
-          "stage": "restriction_reconstruction",
+          "stage": "transforms",
           "outcome": "undecided",
           "assertion": "STRICT preserves the inherited Predicate blocker before and after authorized consumption."
         }
       ],
-      "oracle": "Independent empty/square Boolean expectations, every returned carrier reconsumed under STRICT and APPROXIMATE_512, unchanged exact source, and the separate positive-height symbolic collapse regression."
+      "oracle": "The image of the empty set under each of the four maps is empty. Strict and provisional regularization of each returned region check its inherited qualification."
     },
     {
       "owner": "CurveRegion2 topology dependencies and Boolean/affine/offset consumers",
@@ -11647,7 +11769,7 @@
         {
           "stage": "repeated_offsets",
           "outcome": "qualified_approximation",
-          "assertion": "Existing empty offset behavior preserves strict blockers and authorized receipts through repeated replay."
+          "assertion": "The empty region stays empty through each signed offset and its opposite, and each provisional result retains the consumed topology receipt."
         },
         {
           "stage": "repeated_offsets",
@@ -11655,7 +11777,7 @@
           "assertion": "STRICT preserves the inherited Predicate blocker before and after authorized consumption."
         }
       ],
-      "oracle": "Independent empty/square Boolean expectations, every returned carrier reconsumed under STRICT and APPROXIMATE_512, unchanged exact source, and the separate positive-height symbolic collapse regression."
+      "oracle": "Both offsets of empty geometry remain empty. Strict regularization of each returned carrier refuses the inherited predicate, and provisional regularization retains its qualification."
     },
     {
       "owner": "CurveRegion2 topology dependencies and Boolean/affine/offset consumers",

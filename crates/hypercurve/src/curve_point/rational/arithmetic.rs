@@ -3,11 +3,16 @@
 use super::*;
 use hypersolve::bivariate_arithmetic::bivariate_add;
 
+/// Selects the polynomial numerator and guarded denominator to build in the common field.
 #[derive(Clone, Copy)]
 enum Operation {
+    /// Sum with a shared denominator when both denominator polynomials already match.
     Add,
+    /// Ordered difference with the same shared-denominator shortcut as addition.
     Subtract,
+    /// Product of the numerators over the product of the denominators.
     Multiply,
+    /// Quotient retaining the divisor’s original pole guard after inversion.
     Divide,
 }
 
@@ -54,6 +59,8 @@ impl CurvePointRationalForm2 {
         Ok(form)
     }
 
+    /// Pulls both forms back, builds the requested quotient and validates its denominator
+    /// before attaching the two original operands. Division requires a checked nonzero divisor.
     fn combine(&self, other: &Self, operation: Operation) -> ExactCurveResult<Self> {
         let (source, numerator, denominator) = resolve(CurveOperation2::Construction, |policy| {
             use crate::bezier_offset::{PointFormSource2, common_point_form_sources};

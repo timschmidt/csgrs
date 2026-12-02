@@ -2575,6 +2575,48 @@ fn selected_circle_shared_center_generated_endpoint_queries_keep_the_original_fi
     }
 }
 
+/// Applies the projective involution (1/x, y/x) to a generated diameter endpoint.
+/// Both mapped coordinates and the recovered endpoint must survive native replay.
+#[test]
+fn generated_circle_endpoint_reenters_a_guarded_rational_map() {
+    let curve = circle_path().curves()[0].clone();
+    let map = RationalMap2::new(
+        [polynomial(&[&[1]]), polynomial(&[&[0, 1]])],
+        polynomial(&[&[0], &[1]]),
+    );
+    for (point, sign) in [(curve.start(), 1), (curve.end(), -1)] {
+        let expected = translate(&center(), q(-4 * sign, 5), q(3 * sign, 5));
+        let image = point.rational_image(&map).unwrap();
+        let x = polynomial(&[&[0], &[1]]);
+        let y = polynomial(&[&[0, 1]]);
+        for (axis, numerator) in [(x.clone(), polynomial(&[&[1]])), (y.clone(), y)] {
+            let actual = image.rational_form(axis, polynomial(&[&[1]])).unwrap();
+            let independent = expected.rational_form(numerator, x.clone()).unwrap();
+            assert_eq!(actual.compare(&independent).unwrap(), Ordering::Equal);
+        }
+        let line =
+            hypercurve::Curve2::try_line(image.clone(), translate(&expected, 1.into(), 0.into()))
+                .unwrap();
+        let svg = encode_path(hypercurve::CurvePath2::try_new(vec![line]).unwrap());
+        let replay = import_svg_document(&svg).unwrap();
+        let restored = replay.paths()[0].start();
+        assert!(restored.coincides_with(&image).unwrap());
+        let recovered = restored.rational_image(&map).unwrap();
+        assert!(recovered.coincides_with(&expected).unwrap());
+        assert_eq!(
+            unique_parameter_at(&curve, &recovered)
+                .compare(if sign == 1 {
+                    curve.parameter_domain().start()
+                } else {
+                    curve.parameter_domain().end()
+                })
+                .unwrap(),
+            Ordering::Equal
+        );
+        assert_eq!(export_svg_document(&replay).unwrap(), svg);
+    }
+}
+
 /// Checks both circle contacts after a bounded retry, allowing zero-charge completion when evidence suffices.
 #[test]
 fn selected_circle_shared_center_contacts_retry_and_keep_certainty() {

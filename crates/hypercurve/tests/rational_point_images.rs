@@ -1,11 +1,19 @@
+//! Rational images of selected parameter points through native replay, exact queries and bounded work.
+
+#[cfg(feature = "svg")]
+#[path = "support/svg_replay.rs"]
+mod svg_replay;
+
 use hypercurve::*;
 use hypersolve::BivariatePolynomial;
 use std::cmp::Ordering;
 
+/// Constructs a rational fixture coordinate with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Builds a bivariate polynomial whose row i stores the coefficients of xⁱ in ascending y powers.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -14,6 +22,7 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     )
 }
 
+/// Evaluates separate Bernstein nets for the parabola and its circle image at the positive root of 2t⁷ = 1.
 fn source_and_independent_circle_point() -> (CurvePoint2, CurvePoint2) {
     let parameter = BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
@@ -61,6 +70,7 @@ fn source_and_independent_circle_point() -> (CurvePoint2, CurvePoint2) {
     )
 }
 
+/// Maps (t,t²) to the unit circle using the common denominator 1+t².
 fn circle_map() -> RationalMap2 {
     RationalMap2::new(
         [polynomial(&[&[0], &[2]]), polynomial(&[&[1, -1]])],
@@ -68,6 +78,7 @@ fn circle_map() -> RationalMap2 {
     )
 }
 
+/// Checks each mapped coordinate against its independently evaluated circle coordinate.
 #[test]
 fn native_scalar_image_rational_query_control() {
     let (source, expected) = source_and_independent_circle_point();
@@ -86,6 +97,7 @@ fn native_scalar_image_rational_query_control() {
     }
 }
 
+/// Checks circle incidence and recovers the original parabola point from a replayed image.
 #[test]
 fn native_scalar_point_image_replays_and_reenters_another_rational_map() {
     let (source, expected) = source_and_independent_circle_point();
@@ -114,6 +126,7 @@ fn native_scalar_point_image_replays_and_reenters_another_rational_map() {
     );
 }
 
+/// Uses the selecting polynomial as a common factor to keep the original 0/0 invalid.
 #[test]
 fn native_scalar_point_map_rejects_the_original_pole() {
     let (source, _) = source_and_independent_circle_point();
@@ -128,6 +141,7 @@ fn native_scalar_point_map_rejects_the_original_pole() {
     ));
 }
 
+/// Replays a translation of a retained source to make independently located comparison points.
 fn shifted(point: CurvePoint2, dx: Real, dy: Real) -> CurvePoint2 {
     CurvePointDefinition2::Similarity {
         source: point,
@@ -145,6 +159,7 @@ fn shifted(point: CurvePoint2, dx: Real, dy: Real) -> CurvePoint2 {
     .unwrap()
 }
 
+/// Checks order, enclosure and guarded replay after changing the sign of all map coefficients.
 #[test]
 fn native_scalar_point_images_preserve_negative_denominators_and_order() {
     let (source, expected) = source_and_independent_circle_point();
@@ -206,10 +221,10 @@ fn native_scalar_point_images_preserve_negative_denominators_and_order() {
     assert!(mapped.coincides_with(&expected).unwrap());
 }
 
+/// Loads a generated line in a fresh process, locates and splits its midpoint, and maps its endpoint again.
 #[test]
 #[cfg(feature = "svg")]
 fn native_scalar_point_images_replay_in_a_fresh_process_before_exact_split() {
-    const INPUT: &str = "HYPERCURVE_RATIONAL_POINT_IMAGE_REPLAY_INPUT";
     let document = |path| {
         export_svg_document(&SvgGeometry2::new(
             CurveRegion2::empty(),
@@ -256,38 +271,22 @@ fn native_scalar_point_images_replay_in_a_fresh_process_before_exact_split() {
                 .unwrap()
         );
     };
-    if let Some(file) = std::env::var_os(INPUT) {
-        verify(&std::fs::read_to_string(file).unwrap());
-        return;
-    }
-    let (source, _) = source_and_independent_circle_point();
-    let mapped = source.rational_image(&circle_map()).unwrap();
-    let line = Curve2::try_line(mapped.clone(), shifted(mapped, 1.into(), 0.into())).unwrap();
-    let text = document(CurvePath2::try_new(vec![line]).unwrap());
-    verify(&text);
-    let file = std::env::temp_dir().join(format!(
-        "hypercurve-rational-point-image-{}.svg",
-        std::process::id()
-    ));
-    std::fs::write(&file, &text).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "native_scalar_point_images_replay_in_a_fresh_process_before_exact_split",
-            "--nocapture",
-        ])
-        .env(INPUT, &file)
-        .output()
-        .unwrap();
-    std::fs::remove_file(file).unwrap();
-    assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    svg_replay::in_fresh_process(
+        "native_scalar_point_images_replay_in_a_fresh_process_before_exact_split",
+        || {
+            let (source, _) = source_and_independent_circle_point();
+            let mapped = source.rational_image(&circle_map()).unwrap();
+            let line =
+                Curve2::try_line(mapped.clone(), shifted(mapped, 1.into(), 0.into())).unwrap();
+            let text = document(CurvePath2::try_new(vec![line]).unwrap());
+            verify(&text);
+            text
+        },
+        verify,
     );
 }
 
+/// Requires the retained construction and independent incidence proof to complete with zero promotions.
 #[test]
 fn native_scalar_point_map_uses_no_independent_coordinate_promotion() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
@@ -306,6 +305,7 @@ fn native_scalar_point_map_uses_no_independent_coordinate_promotion() {
     assert_eq!(attempt.usage.promotions, 0);
 }
 
+/// Checks the inner construction reports the same reached budget that the enclosing scope observes.
 #[test]
 fn native_scalar_point_image_does_not_publish_after_reached_exhaustion() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
@@ -322,6 +322,7 @@ fn native_scalar_point_image_does_not_publish_after_reached_exhaustion() {
     assert!(reached.requested() > 0);
 }
 
+/// Reuses the denied source with more work and checks its certainty through policy transitions.
 #[test]
 fn native_scalar_point_images_retry_after_actual_exhaustion() {
     use hypersolve::work_budget::{WorkBudget, with_budget};
@@ -361,6 +362,7 @@ fn native_scalar_point_images_retry_after_actual_exhaustion() {
     }
 }
 
+/// Measures guard dispatch during query construction down a chain of at most eight identity images.
 #[test]
 #[cfg(feature = "dispatch-trace")]
 fn nested_identity_images_use_linear_successful_sign_dispatch() {
@@ -422,6 +424,12 @@ fn nested_identity_image_bounds_and_comparisons_use_linear_sign_dispatch() {
         .rational_form(polynomial(&[&[0], &[1]]), polynomial(&[&[2], &[1]]))
         .unwrap();
     let expected_bounds = expected.bounds().unwrap();
+    // For u = t/(2+t), 2(2u)⁷ − (1−u)⁷ vanishes. This polynomial is strictly
+    // increasing on the real line, so its sign certifies either enclosure end.
+    let residual = |u: &Real| {
+        Real::from(2) * (Real::from(2) * u.clone()).powi(7.into()).unwrap()
+            - (Real::one() - u.clone()).powi(7.into()).unwrap()
+    };
     let count = |operation: &dyn Fn()| {
         hyperreal::dispatch_trace::reset();
         hyperreal::dispatch_trace::with_recording(operation);
@@ -444,6 +452,8 @@ fn nested_identity_image_bounds_and_comparisons_use_linear_sign_dispatch() {
             let bounds = count(&|| {
                 let (lower, upper) = query.bounds().unwrap();
                 assert!(lower <= expected_bounds.1 && expected_bounds.0 <= upper);
+                assert!(residual(&lower) <= Real::zero());
+                assert!(residual(&upper) >= Real::zero());
             });
             let comparison = count(&|| {
                 assert_eq!(query.compare(&expected).unwrap(), Ordering::Equal);
