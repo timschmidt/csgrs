@@ -38705,10 +38705,131 @@ Largest declaration gaps in those inventories include
 `crates/hyperdynamics/src/field/coordinates/evolution.rs` (14).
 Derived members can inherit text from their traits.
 
+## Sketch preflight certainty, expression composition and fixed-chart transport (3 December 2026)
+
+### Sketch certificates
+
+On the integrated revision, the sine addition identity plus 2⁻²⁰⁴⁸ has a
+strictly positive mathematical value. A warmed `APPROXIMATE_512` comparison
+with zero reports approximate equality. Five independent regressions failed
+on that revision. The parameter checks reported a false lock, the entity check
+rejected a positive radius, the degeneracy check called the corresponding
+circle degenerate, the unit audit accepted a negative tolerance and the
+workplane report certified a nonunit quaternion.
+
+Read the parameter-domain, entity-domain, degeneracy, unit/tolerance and
+workplane modules through their public and private implementations. Each proof
+entry now selects the caller's certified-only subpolicy. Exact and filtered
+proofs remain admissible. An unresolved comparison retains its domain-specific
+status and available witness. Lift and projection withhold coordinates for an
+uncertified frame. The seven cases in
+`crates/hypersolve/tests/sketch_preflight_certainty.rs` exercise both policies
+after warming the terminal, including the permissive-to-strict-to-permissive
+transition. The existing exact and invalid controls continue to pass.
+
+Followed these reports into `sketch_certificates.rs` and the residual-index
+join in `sketch_failed_constraints.rs`. A proved violation or stale reference
+takes precedence over an undecided precondition. The aggregate previously
+called both invalid. Its new `UnresolvedPreflight` status preserves the
+distinction. A separate regression reproduced `LoweringIncomplete` for a
+satisfied active constraint accompanied by an editor reference. The manifest
+and failed-row diagnostics now use the same distinction between failed
+lowering and an intentional reference row. A reference alone supplies no
+active residual proof. The public enum change and replay implications are in
+`docs/MIGRATIONS.md`.
+
+Reviewed the opening of `sketch.rs` through `SketchEntity` and traced handle
+lookup, radius and workplane references, and signed arc selectors to their
+consumers. Circle and arc radius fields require a distance entity. Workplane
+frame construction requires a spatial origin and a 3D quaternion normal.
+The degeneracy scan can also inspect a 2D normal and has a narrower purpose.
+The opening section's 19 missing field and method docs now describe their
+roles. Resume the continuous source review at `SketchConstraintKind`.
+
+| All-feature private compiler inventory | Authored declarations with docs |
+| --- | ---: |
+| Hypersolve sketch parameter domains | 37 / 37 |
+| Sketch entity domains | 63 / 63 |
+| Sketch degeneracy | 55 / 55 |
+| Sketch unit and tolerance audit | 34 / 34 |
+| Sketch workplanes | 53 / 53 |
+| Sketch construction certificates | 32 / 32 |
+| Sketch failed constraints | 29 / 29 |
+| Sketch modeling file, partial semantic review | 903 / 1,157 |
+
+The selected singleton integration test had a separate stale premise. It
+assumed structural validation accepted every collapsed isolator. Validation
+already rejects a proved nonroot at coincident bounds. The regression now
+checks that diagnostic and supplies a stale success report to field admission
+and fiber projection. Rational, radical and symbolic cases all retain their
+original positive and negative controls.
+
+### Composition and enclosures
+
+Reviewed `expression_program/composition.rs` and `tests/program_composition.rs`
+through source remapping, independent input scopes, partial-function guards,
+differentiation, replay and downstream Taylor reuse. The child checks invalid
+output indices in each original graph, an invalid second binding and the
+independent valid output vector. Requiring its final confirmation catches an
+exact libtest filter that runs zero tests and exits successfully.
+
+Reviewed Hypersdf's `enclosure.rs`, the `enclosure_program` and
+`affine_lipschitz` test roots, their affine, primitive, subdivision and replay
+helpers, and the standalone primitive and subdivision entry points. Documented
+the exact-zero Taylor image separately from a mixed zero-containing range.
+The regression consumes both classifications. Other assertions pin the node
+and cause of a failed evaluation, a tangent pole, a regularity failure at
+zero, rejected subdomains, unsupported source forms, a malformed binding
+count and the eight/nine entry boundary on a constant field. Affine Lipschitz
+admission now requires a decided comparison against the exact difference
+quotient. Five SDF child recipes and the Hyperlimit orientation frontier
+require positive completion from their own child. In scratch mutations,
+removing that check made the unmatched-filter regression fail, and changing
+the Hypersolve child filter to a nonexistent name made the parent reject the
+successful process.
+
+Reviewed Hyperdynamics' `field/coordinates/evolution.rs` and the whole-horizon
+fixture under `tests/field_coordinates/`. The native chart retains its prefix
+and independent failure state. Original-coordinate boxes are published only
+after all transport succeeds. The identity regression requires the analytic
+initial box before comparing it with the endpoint. Private compiler inventories
+show 34/34 declarations in the evolution module, 23/23 declarations and 3/3
+handwritten trait members in expression composition, and 54/54 declarations
+and 6/6 handwritten trait members in SDF enclosure. Derived members inherit
+trait contracts and are counted separately.
+
+### Historical evidence and validation
+
+Read the nine stages of `INTERVAL_REFACTOR_PROGRESS.md` from source-bound
+nonlinear composition through whole-horizon coordinate evolution. Recomputed
+each archived manifest and compared its file count, byte length and SHA-256
+digest to `docs/evidence-archive.tsv`. These cover composition, SDF
+enclosures, primitives, affine maps, subdivision, Lipschitz certificates, the
+rejected predicate filters, the invalid inline experiment and coordinate
+evolution. The timing and allocation figures belong to those archived runs.
+
+The locked all-feature Hypersolve and Hypersdf owner test invocations passed,
+as did the focused Hyperdynamics coordinate and Hyperlimit frontier suites
+(28 and 4 tests). Focused minimal-feature tests covered solver composition,
+the sketch regressions, SDF enclosure and affine Lipschitz checks, coordinates
+and the frontier. The coordinate example completed and the Hypersolve
+certification benchmark ran 137 sketch-filtered smoke cases. These runs
+establish behavior on the exercised host fixtures. They provide no timing or
+heap-use comparison.
+
+Warning-denied private library Rustdoc, focused Clippy and the selected compiler
+JSON inventories passed. To inspect integration test functions that Rustdoc
+normally strips, rendered scratch copies with only the test and expected-panic
+attributes removed, using Cargo's actual native target dependencies and feature
+flags. Checked the authored function pages in the selected roots and support
+modules. Executable tests used the original attributes and sources. The owner
+waived the full workflow matrix for this session. The broader all-file audit,
+additional configurations and generated-item review remain open.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Retain source-bound nonlinear program composition”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “exact clock arithmetic migration”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
