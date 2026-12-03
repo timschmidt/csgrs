@@ -12,7 +12,7 @@
 
 use hyperreal::{Real, RealSign};
 
-use crate::model::{Constraint, ConstraintKind, Problem, VariableId};
+use crate::model::{Constraint, ConstraintKind, HandleCapacityError, Problem, VariableId};
 use crate::sketch_arc_incidence::{
     ArcPointBranchPredicate, ArcPointIncidenceExprs, arc_point_incidence_exprs,
 };
@@ -2197,9 +2197,9 @@ impl SketchLoweringReport {
 /// Authored parameters, entities and constraints in insertion order. Handles
 /// are indices relative to this sketch. A handle from another sketch can name
 /// an unrelated item at the same position. Names serve as labels. Each table’s
-/// highest representable index is `u32::MAX`. Insertion currently casts the
-/// table length to `u32`; exceeding that index can reuse an earlier handle on
-/// a 64-bit host. Compound constructors can append several parameters.
+/// highest representable index is `u32::MAX`. Insertion methods panic before
+/// changing a table if any required handle would overflow. Use
+/// [`Self::check_capacity`] to handle this limit as a typed error before insertion.
 ///
 /// Entity constructors retain their supplied handles. Lowering resolves the
 /// references needed for each constraint and records failures in the report.
@@ -2236,6 +2236,37 @@ impl SketchSolveProblem {
         &self.constraints
     }
 
+    /// Check proposed additions to the parameter, entity and constraint tables, in that order.
+    ///
+    /// Each resulting length must fit `usize` and each occupied index must fit `u32`.
+    /// The first table that fails supplies the error. This check allocates nothing and
+    /// applies to the current lengths. Compound constructors consume one entity and
+    /// one parameter for a distance, two for a planar point or normal, three for a
+    /// spatial point and four for a spatial quaternion normal. Other entity constructors
+    /// reference existing definitions. Each constraint builder consumes one constraint.
+    ///
+    /// ```
+    /// use hypersolve::{HandleCapacityError, SketchSolveProblem};
+    /// let mut sketch = SketchSolveProblem::new();
+    /// sketch.check_capacity(4, 2, 1)?;
+    /// let a = sketch.add_point2d("a", 0.into(), 0.into());
+    /// let b = sketch.add_point2d("b", 0.into(), 0.into());
+    /// sketch.add_points_coincident("join", a, b);
+    /// # Ok::<(), HandleCapacityError>(())
+    /// ```
+    pub fn check_capacity(
+        &self,
+        additional_parameters: usize,
+        additional_entities: usize,
+        additional_constraints: usize,
+    ) -> Result<(), HandleCapacityError> {
+        HandleCapacityError::Parameters
+            .check_growth(self.parameters.len(), additional_parameters)?;
+        HandleCapacityError::Entities.check_growth(self.entities.len(), additional_entities)?;
+        HandleCapacityError::Constraints
+            .check_growth(self.constraints.len(), additional_constraints)
+    }
+
     /// Append an unfixed scalar parameter outside any group and retain its exact initial value.
     pub fn add_parameter(&mut self, name: impl Into<String>, value: Real) -> SketchParameterHandle {
         self.add_parameter_in_group(name, value, None)
@@ -2248,7 +2279,11 @@ impl SketchSolveProblem {
         value: Real,
         group: Option<SketchGroupHandle>,
     ) -> SketchParameterHandle {
-        let handle = SketchParameterHandle(self.parameters.len() as u32);
+        let handle = SketchParameterHandle(
+            HandleCapacityError::Parameters
+                .index(self.parameters.len())
+                .expect("sketch parameter handle space exhausted"),
+        );
         self.parameters.push(SketchParameter {
             handle,
             group,
@@ -2312,11 +2347,22 @@ impl SketchSolveProblem {
         true
     }
 
+    /// Admit every component and the entity that will own them before appending the first
+    /// parameter. Component order sets both the parameter indices and the returned handle order.
+    fn add_entity_parameters<const N: usize>(
+        &mut self,
+        name: &str,
+        components: [(&str, Real); N],
+    ) -> [SketchParameterHandle; N] {
+        self.check_capacity(N, 1, 0)
+            .expect("insufficient sketch handle space for entity");
+        components.map(|(axis, value)| self.add_parameter(format!("{name}.{axis}"), value))
+    }
+
     /// Append x and y parameters, in that order, and a planar point referring to both.
     pub fn add_point2d(&mut self, name: impl Into<String>, x: Real, y: Real) -> SketchEntityHandle {
         let name = name.into();
-        let x = self.add_parameter(format!("{name}.x"), x);
-        let y = self.add_parameter(format!("{name}.y"), y);
+        let [x, y] = self.add_entity_parameters(&name, [("x", x), ("y", y)]);
         self.add_entity(name, SketchEntityKind::Point2D(SketchPoint2 { x, y }))
     }
 
@@ -2329,16 +2375,14 @@ impl SketchSolveProblem {
         z: Real,
     ) -> SketchEntityHandle {
         let name = name.into();
-        let x = self.add_parameter(format!("{name}.x"), x);
-        let y = self.add_parameter(format!("{name}.y"), y);
-        let z = self.add_parameter(format!("{name}.z"), z);
+        let [x, y, z] = self.add_entity_parameters(&name, [("x", x), ("y", y), ("z", z)]);
         self.add_entity(name, SketchEntityKind::Point3D(SketchPoint3 { x, y, z }))
     }
 
     /// Wrap a new scalar parameter named `<name>.value` in a distance entity. Its sign is unrestricted at construction.
     pub fn add_distance(&mut self, name: impl Into<String>, value: Real) -> SketchEntityHandle {
         let name = name.into();
-        let value = self.add_parameter(format!("{name}.value"), value);
+        let [value] = self.add_entity_parameters(&name, [("value", value)]);
         self.add_entity(name, SketchEntityKind::Distance(SketchDistance { value }))
     }
 
@@ -2350,8 +2394,7 @@ impl SketchSolveProblem {
         y: Real,
     ) -> SketchEntityHandle {
         let name = name.into();
-        let x = self.add_parameter(format!("{name}.x"), x);
-        let y = self.add_parameter(format!("{name}.y"), y);
+        let [x, y] = self.add_entity_parameters(&name, [("x", x), ("y", y)]);
         self.add_entity(name, SketchEntityKind::Normal2D(SketchNormal2 { x, y }))
     }
 
@@ -2368,10 +2411,8 @@ impl SketchSolveProblem {
         z: Real,
     ) -> SketchEntityHandle {
         let name = name.into();
-        let w = self.add_parameter(format!("{name}.w"), w);
-        let x = self.add_parameter(format!("{name}.x"), x);
-        let y = self.add_parameter(format!("{name}.y"), y);
-        let z = self.add_parameter(format!("{name}.z"), z);
+        let [w, x, y, z] =
+            self.add_entity_parameters(&name, [("w", w), ("x", x), ("y", y), ("z", z)]);
         self.add_entity(
             name,
             SketchEntityKind::Normal3D(SketchNormal3 { w, x, y, z }),
@@ -2486,7 +2527,11 @@ impl SketchSolveProblem {
         name: impl Into<String>,
         kind: SketchEntityKind,
     ) -> SketchEntityHandle {
-        let handle = SketchEntityHandle(self.entities.len() as u32);
+        let handle = SketchEntityHandle(
+            HandleCapacityError::Entities
+                .index(self.entities.len())
+                .expect("sketch entity handle space exhausted"),
+        );
         self.entities.push(SketchEntity {
             handle,
             group: None,
@@ -2751,10 +2796,8 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a retained 2D line equal-length relation.
-    ///
-    /// The proof row compares squared lengths exactly, so candidate replay does
-    /// not depend on a lossy square-root length computation.
+    /// Equate the squared endpoint displacements of two planar segments. Two zero-length segments
+    /// satisfy this metric row.
     pub fn add_equal_length_lines2(
         &mut self,
         name: impl Into<String>,
@@ -2867,7 +2910,8 @@ impl SketchSolveProblem {
         distance::equal_point_line_distances2(self, name, a_point, a_line, b_point, b_line).handle
     }
 
-    /// Add a retained 2D equal-radius relation for circles or circular arcs.
+    /// Equate the signed radius parameters of two planar circles or arcs. The row subtracts the
+    /// parameters directly. Radius domains and arc endpoint incidence are separate obligations.
     pub fn add_equal_radius2(
         &mut self,
         name: impl Into<String>,
@@ -2877,7 +2921,8 @@ impl SketchSolveProblem {
         distance::equal_radius2(self, name, a, b).handle
     }
 
-    /// Add a retained 2D concentricity relation for circles or circular arcs.
+    /// Equate the two center coordinates of planar circles or arcs. Each coordinate has its own row.
+    /// The radii and selected arcs are unconstrained by this relation.
     pub fn add_concentric2(
         &mut self,
         name: impl Into<String>,
@@ -2887,7 +2932,8 @@ impl SketchSolveProblem {
         distance::concentric2(self, name, a, b).handle
     }
 
-    /// Add a retained projected 3D point-to-circle/arc center relation.
+    /// Equate the UV projection of a spatial point to a planar circle or arc center. Replay checks
+    /// the unit workplane and each projected coordinate. The point may lie off the workplane.
     pub fn add_projected_point_concentric3(
         &mut self,
         name: impl Into<String>,
@@ -2898,7 +2944,8 @@ impl SketchSolveProblem {
         distance::projected_point_concentric3(self, name, workplane, point, curve).handle
     }
 
-    /// Add a horizontal 2D line constraint.
+    /// Equate the y coordinates of a planar segment’s endpoints. Collapsed segments satisfy the
+    /// coordinate equation. Construction preflight checks degeneracy separately.
     pub fn add_horizontal(
         &mut self,
         name: impl Into<String>,
@@ -2907,7 +2954,8 @@ impl SketchSolveProblem {
         orientation::horizontal(self, name, line).handle
     }
 
-    /// Add a vertical 2D line constraint.
+    /// Equate the x coordinates of a planar segment’s endpoints. Collapsed segments satisfy the
+    /// coordinate equation. Construction preflight checks degeneracy separately.
     pub fn add_vertical(
         &mut self,
         name: impl Into<String>,
@@ -3749,7 +3797,11 @@ impl SketchSolveProblem {
         reference: bool,
         active: bool,
     ) -> SketchConstraintHandle {
-        let handle = SketchConstraintHandle(self.constraints.len() as u32);
+        let handle = SketchConstraintHandle(
+            HandleCapacityError::Constraints
+                .index(self.constraints.len())
+                .expect("sketch constraint handle space exhausted"),
+        );
         self.constraints.push(SketchConstraint {
             handle,
             group: None,

@@ -5,6 +5,53 @@ use hyperreal::Real;
 use crate::analysis::ProblemAnalysis;
 use crate::symbolic::{Expr, SymbolId};
 
+/// Table whose proposed length exceeds the host length or 32-bit handle space.
+///
+/// Capacity checks concern insertion-order identifiers only. Vector allocation,
+/// heap limits and the validity of hand-authored references are separate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HandleCapacityError {
+    /// A generic solver variable would lack a distinct table index and expression symbol.
+    Variables,
+    /// A sketch parameter would lack a distinct handle for its solver binding.
+    Parameters,
+    /// A sketch entity would lack a distinct handle for its definition.
+    Entities,
+    /// A sketch constraint would lack a distinct handle for row attribution.
+    Constraints,
+}
+
+impl std::fmt::Display for HandleCapacityError {
+    /// Identify the table whose proposed growth cannot be represented.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let table = match self {
+            Self::Variables => "variable",
+            Self::Parameters => "sketch parameter",
+            Self::Entities => "sketch entity",
+            Self::Constraints => "sketch constraint",
+        };
+        write!(f, "{table} table exceeds handle capacity")
+    }
+}
+
+impl std::error::Error for HandleCapacityError {}
+
+impl HandleCapacityError {
+    /// Convert an actual or prospective table index without truncating its high bits.
+    pub(crate) fn index(self, index: usize) -> Result<u32, Self> {
+        u32::try_from(index).map_err(|_| self)
+    }
+
+    /// Check the resulting length and highest occupied index without allocating.
+    pub(crate) fn check_growth(self, len: usize, additional: usize) -> Result<(), Self> {
+        let end = len.checked_add(additional).ok_or(self)?;
+        if let Some(last) = end.checked_sub(1) {
+            self.index(last)?;
+        }
+        Ok(())
+    }
+}
+
 /// Model-local identifier. Variables appended by the builder use their zero-based table index.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct VariableId(
@@ -120,10 +167,24 @@ impl Problem {
         ProblemAnalysis::new(self)
     }
 
+    /// Check whether appending `additional` variables would fit the table length and identifier width.
+    /// This reads the current length without reserving storage or inspecting existing bindings.
+    pub fn check_variable_capacity(&self, additional: usize) -> Result<(), HandleCapacityError> {
+        HandleCapacityError::Variables.check_growth(self.variables.len(), additional)
+    }
+
     /// Append an unbounded variable and return its zero-based index as a 32-bit identifier.
-    /// The index must fit in `u32` to identify the new variable uniquely.
+    ///
+    /// # Panics
+    ///
+    /// Panics before insertion if the next index exceeds `u32::MAX`. Use
+    /// [`Self::check_variable_capacity`] to admit an input-dependent number of variables.
     pub fn add_variable(&mut self, name: impl Into<String>, value: Real) -> VariableId {
-        let id = VariableId(self.variables.len() as u32);
+        let id = VariableId(
+            HandleCapacityError::Variables
+                .index(self.variables.len())
+                .expect("variable handle space exhausted"),
+        );
         self.variables.push(Variable::new(id, name, value));
         id
     }
@@ -131,5 +192,36 @@ impl Problem {
     /// Append the supplied row in source order. Expression evaluation and sign decisions occur during replay.
     pub fn add_constraint(&mut self, constraint: Constraint) {
         self.constraints.push(constraint);
+    }
+}
+
+/// Synthetic table lengths exercise boundaries that would require billions of stored variables.
+#[cfg(test)]
+mod tests {
+    use super::HandleCapacityError;
+
+    /// Exercise the exact narrowing and length checks used by insertion without allocating the table.
+    #[test]
+    fn handle_indices_include_the_last_u32_and_never_wrap() {
+        for table in [
+            HandleCapacityError::Variables,
+            HandleCapacityError::Parameters,
+            HandleCapacityError::Entities,
+            HandleCapacityError::Constraints,
+        ] {
+            let last = u32::MAX as usize;
+            assert_eq!(table.index(last), Ok(u32::MAX));
+            assert_eq!(table.check_growth(last - 1, 1), Ok(()));
+            assert_eq!(table.check_growth(usize::MAX, 1), Err(table));
+            if let Some(full) = last.checked_add(1) {
+                assert_eq!(table.check_growth(last - 1, 2), Ok(()));
+                assert_eq!(table.check_growth(last - 1, 3), Err(table));
+                assert_eq!(table.check_growth(full, 0), Ok(()));
+                assert_eq!(table.check_growth(full, 1), Err(table));
+                assert_eq!(table.index(full), Err(table));
+            } else {
+                assert_eq!(table.check_growth(last, 1), Err(table));
+            }
+        }
     }
 }

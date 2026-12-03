@@ -1,5 +1,8 @@
 //! Typed sketch constraint builders grouped by geometric relation family.
 //!
+//! Each builder appends one constraint and requires an available 32-bit constraint handle.
+//! [`SketchSolveProblem::check_capacity`] checks a batch size before construction.
+//!
 //! These builders are a semantic layer over [`SketchSolveProblem`]. They record
 //! whether a relation is incidence, distance, or orientation before lowering to
 //! generic residuals, so exact replay can later choose the correct proof
@@ -1123,11 +1126,9 @@ pub mod distance {
         }
     }
 
-    /// Add a 2D line equal-length relation.
-    ///
-    /// Lowering compares squared segment lengths exactly. This is the
-    /// polynomial proof form preferred by the exact-geometric-computation model; true-length proposal forms can be retained
-    /// separately when a caller needs SolveSpace-style UI behavior.
+    /// Record [`SketchSolveProblem::add_equal_length_lines2`] as an active distance constraint. The
+    /// report retains its operands, source handle and
+    /// [`SketchResidualStrategy::SquaredLineLengthEquality`] strategy.
     pub fn equal_length_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1327,11 +1328,8 @@ pub mod distance {
         }
     }
 
-    /// Add an exact equal-radius relation for 2D circles or circular arcs.
-    ///
-    /// The relation lowers to direct equality of retained radius carriers.
-    /// Radius positivity is deliberately a separate entity-domain obligation,
-    /// not an implicit solver tolerance.
+    /// Record [`SketchSolveProblem::add_equal_radius2`] as an active distance constraint. The report
+    /// retains its operands, source handle and [`SketchResidualStrategy::RadiusEquality`] strategy.
     pub fn equal_radius2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1348,13 +1346,8 @@ pub mod distance {
         }
     }
 
-    /// Add an exact concentricity relation for 2D circles or circular arcs.
-    ///
-    /// Lowering replays equality between retained center coordinates. It does
-    /// not imply equal radii and it does not derive topology from a rounded
-    /// center-distance tolerance. This retained-object
-    /// boundary applied to the SolveSpace-style concentric constraint
-    /// vocabulary remains visible in diagnostics.
+    /// Record [`SketchSolveProblem::add_concentric2`] as an active distance constraint. The report
+    /// retains its operands, source handle and [`SketchResidualStrategy::Concentricity`] strategy.
     pub fn concentric2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1371,15 +1364,9 @@ pub mod distance {
         }
     }
 
-    /// Add a projected 3D point-to-circle/arc center relation.
-    ///
-    /// The 3D point is projected through a retained workplane and replayed
-    /// against the exact retained center coordinates of a circle or circular
-    /// arc. The workplane unit guard is part of the generated proof package,
-    /// under the exact-decision discipline, and the U/V frame uses the unit-quaternion construction's quaternion
-    /// rotation matrix. The relation is kept distinct from point-on-circle and
-    /// radius equality so the SolveSpace-style concentric intent described by
-    /// the geometric-constraint vocabulary remains visible in diagnostics.
+    /// Record [`SketchSolveProblem::add_projected_point_concentric3`] as an active distance
+    /// constraint. The report retains its operands, source handle and
+    /// [`SketchResidualStrategy::ProjectedConcentricity`] strategy.
     pub fn projected_point_concentric3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1667,7 +1654,9 @@ pub mod distance {
 pub mod orientation {
     use super::*;
 
-    /// Add a horizontal 2D line relation.
+    /// Record [`SketchSolveProblem::add_horizontal`] as an active orientation constraint. The report
+    /// retains its operands, source handle and [`SketchResidualStrategy::CoordinateEquality`]
+    /// strategy.
     pub fn horizontal(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1683,7 +1672,9 @@ pub mod orientation {
         }
     }
 
-    /// Add a vertical 2D line relation.
+    /// Record [`SketchSolveProblem::add_vertical`] as an active orientation constraint. The report
+    /// retains its operands, source handle and [`SketchResidualStrategy::CoordinateEquality`]
+    /// strategy.
     pub fn vertical(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

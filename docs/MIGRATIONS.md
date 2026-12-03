@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Solver and sketch handle capacity (2026-12-03)
+
+Solver variable identifiers and sketch parameter, entity and constraint handles
+use zero-based 32-bit indices. On a wider host, inserting at index 2³² used to
+reuse handle zero. Direct insertion now panics before assigning an overflowing
+handle. Compound point, normal and distance builders check all their component
+parameters and the new entity before appending anything.
+
+Call `Problem::check_variable_capacity` or `SketchSolveProblem::check_capacity`
+before inserting an input-dependent batch to recover a `HandleCapacityError`
+identifying the first full table. Pass the number of **additional** slots in
+each table. Index `u32::MAX` is available when the resulting count fits the
+host's `usize`. These checks do not reserve memory. Existing handles, symbol
+bindings and serialized representations keep their original numbering.
+
 ## Empty native range boxes (2026-12-03)
 
 Projecting an already-certified empty rational Bézier curve or tensor-surface

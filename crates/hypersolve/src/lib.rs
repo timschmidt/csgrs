@@ -294,7 +294,7 @@ pub use linalg::{
     DenseLinearBackend, LinearAdapterKind, LinearAdapterPrecision, LinearBackend, LinearSolveError,
     LinearSolveReport,
 };
-pub use model::{Constraint, ConstraintKind, Problem, Variable, VariableId};
+pub use model::{Constraint, ConstraintKind, HandleCapacityError, Problem, Variable, VariableId};
 pub use modular_gcd::{ModularCoprimality, univariate_polynomials_modular_coprimality};
 pub use ordered_field_resultant::{OrderedFieldResultantError, ordered_field_resultant_bivariate};
 pub use ordered_field_roots::{

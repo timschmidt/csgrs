@@ -39970,11 +39970,66 @@ Test-registration removal exposed the integration fixture bodies for inspection.
 Focused warnings-denied private HTML, Clippy, and the strict pedantic workflow
 audit passed.
 
+## Solver handle identity and packaged curve consumer (3 December 2026)
+
+Rechecked the four table-index conversions in `crates/hypersolve/src/model.rs`
+and `crates/hypersolve/src/sketch.rs` against `3dd8b129b`. Evaluating each
+original cast with a zero-sized stand-in table of length 2³² on the native
+host produced handle zero. A solver variable's index also sets its expression
+symbol. Sketch parameters supply solver bindings, entities supply operand
+references, and constraints identify the source of lowered rows (P6/P19/P20).
+
+Reviewed the new `HandleCapacityError` export in `crates/hypersolve/src/lib.rs`,
+its model implementation, and every sketch insertion that assigns one of these
+handles. Batch admission checks host length and the last occupied index. Each
+compound builder admits every component parameter and one entity before its
+first write. Existing single-handle return types assert the insertion
+precondition. The typed public checks permit a caller to reject a batch or
+retry a smaller one. They neither reserve storage nor validate imported IDs.
+
+The owner unit case and `crates/hypersolve/tests/handle_capacity.rs` cover
+the last index, host length overflow, independent and simultaneous table
+exhaustion, smaller retries, component order, symbol bindings, row provenance
+and exact coincidence replay. All three passed on native and WASI Preview 1.
+A supplemental native run narrowed just the checked conversion in a temporary
+package copy to eight bits. Each of the five compound builders failed without
+appending anything on both parameter and entity exhaustion. The final legal
+handle was 255. Generic variable and sketch constraint insertion also stopped
+at the boundary. The maintained width tests use synthetic counts for large
+requests and ordinary allocated tables for insertion and replay.
+
+Reviewed sketch constructors from `add_projected_length_ratio_lines3` through
+`add_vertical`, their reports in `crates/hypersolve/src/sketch_builders.rs`,
+and the corresponding lowering paths. The equal-length row compares squared
+segment lengths. Equal radius compares the signed scalar parameters directly.
+Concentricity compares center coordinates independently of radius. A projected
+point may have a nonzero workplane-normal displacement. Horizontal and vertical
+rows each equate just one coordinate. The 217 smoke tests, 131 generated
+residual properties and ten focused arc-length, metric-domain and circle
+tangency cases passed with all features.
+
+Minimal and all-feature private Rustdoc each found attached prose on every
+one of the model's 41 declarations and its hand-written trait method. Each
+also emitted 19 derived members. Checked presence of the changed sketch
+methods and builder reports in both inventories and rendered the two new
+integration functions with test registration removed. The capacity doctest,
+warnings-denied all-feature private HTML and affected Clippy checks passed.
+
+Verified the 112-file archive digest for the maintained curve-range consumer
+in `INTERVAL_REFACTOR_PROGRESS.md` and its focused feature controls. Both
+historical toolchain logs record 21 packages, 21 documentation builds and
+27 successful clients. An isolated current client using eight unpacked crate
+archives reproduced the missing Hypercurve feature error and then ran the
+shipped example with the feature enabled. Its four parameter-cell lines matched
+both archived transcripts byte for byte. A second client used the public
+capacity diagnostic and lowered the admitted sketch. Current release evidence
+here covers those clients.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Maintained packaged curve-range consumer”.
-Continue the sketch source review at `SketchSolveProblem::add_projected_length_ratio_lines3`.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Correlated trajectory endpoints: opt-in flow-noise retained”.
+Continue the sketch source review at `SketchSolveProblem::add_parallel_lines2`.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
