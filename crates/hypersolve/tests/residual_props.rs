@@ -636,6 +636,7 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Scaling preserves zero determinant at every scale. A zero scale removes the second direction.
     #[test]
     fn sketch_line_parallel_rows_match_generated_integer_directions(
         ax in -8_i16..=8,
@@ -669,7 +670,7 @@ proptest! {
             &context_from_problem(&lowered.problem),
         );
 
-        prop_assert_eq!(lowered.rows.len(), 1);
+        prop_assert_eq!(lowered.rows.len(), 3);
         prop_assert_eq!(
             lowered.rows[0].strategy,
             Some(SketchResidualStrategy::DirectionCrossProduct)
@@ -679,8 +680,10 @@ proptest! {
             CertifiedCandidateStatus::CertifiedZero { .. }
         );
         prop_assert!(certified_parallel);
+        prop_assert_eq!(certification.all_satisfied(), scale != 0);
     }
 
+    /// A quarter turn gives two nonzero directions with zero dot product for every generated displacement.
     #[test]
     fn sketch_line_perpendicular_rows_match_generated_integer_directions(
         ax in -8_i16..=8,
@@ -708,7 +711,7 @@ proptest! {
             &context_from_problem(&lowered.problem),
         );
 
-        prop_assert_eq!(lowered.rows.len(), 1);
+        prop_assert_eq!(lowered.rows.len(), 3);
         prop_assert_eq!(
             lowered.rows[0].strategy,
             Some(SketchResidualStrategy::DirectionDotProduct)
@@ -718,8 +721,10 @@ proptest! {
             CertifiedCandidateStatus::CertifiedZero { .. }
         );
         prop_assert!(certified_perpendicular);
+        prop_assert!(certification.all_satisfied());
     }
 
+    /// Positive integral multiples of a nonzero direction preserve its orientation under translation.
     #[test]
     fn sketch_same_direction_rows_match_generated_positive_scaled_directions(
         ax in -8_i16..=8,
@@ -762,6 +767,7 @@ proptest! {
         prop_assert!(certification.all_satisfied());
     }
 
+    /// Translated and positively scaled tangent carriers satisfy both orientation predicates.
     #[test]
     fn sketch_tangent_same_direction_rows_match_generated_positive_scaled_directions(
         ax in -8_i16..=8,
@@ -5097,6 +5103,7 @@ proptest! {
         );
     }
 
+    /// Vary spatial heights independently while preserving exact planar direction relations.
     #[test]
     fn sketch_projected_line_orientation_identity_workplane_matches_direction_predicates(
         ox in -8_i16..=8,
@@ -5157,7 +5164,7 @@ proptest! {
         let perpendicular_forms = sketch.residual_forms_for_constraint(perpendicular);
         let same_direction_forms = sketch.residual_forms_for_constraint(same_direction);
 
-        prop_assert_eq!(lowered.problem.constraints.len(), 7);
+        prop_assert_eq!(lowered.problem.constraints.len(), 11);
         prop_assert!(lowered.all_generated());
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(
@@ -5165,15 +5172,15 @@ proptest! {
             Some(SketchResidualStrategy::ProjectedDirectionCrossProduct)
         );
         prop_assert_eq!(
-            lowered.rows[3].strategy,
+            lowered.rows[5].strategy,
             Some(SketchResidualStrategy::ProjectedDirectionDotProduct)
         );
         prop_assert_eq!(
-            lowered.rows[5].strategy,
+            lowered.rows[9].strategy,
             Some(SketchResidualStrategy::ProjectedDirectionSameOrientation)
         );
         prop_assert_eq!(
-            lowered.rows[6].strategy,
+            lowered.rows[10].strategy,
             Some(SketchResidualStrategy::ProjectedDirectionSameOrientation)
         );
         prop_assert_eq!(parallel_forms.status, SketchResidualFormsStatus::Generated);

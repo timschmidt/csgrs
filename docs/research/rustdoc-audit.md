@@ -39027,10 +39027,64 @@ and six derived trait members respectively lacking local docs. Whole-file
 semantic review and the wider configuration audit remain in progress. The
 owner waived the full workflow matrix for this session.
 
+## Nonzero sketch directions and retained Taylor products (2026-12-03)
+
+Continued the public constraint review from `ParallelLines2` through
+`TangentSameDirectionLines2` and followed their three projected counterparts
+through construction, generic lowering and retained proof forms. Hypersolve
+owns the line domain under candidate rebinding (P6, P11, P19). On
+`9ef053f4c` a collapsed first operand passed all four planar relations.
+A regular segment normal to the workplane received a successful construction
+certificate alongside all three projected direction constraints.
+
+Parallel and perpendicular constraints now replay the squared length of
+each operand after their original equality. The workplane versions measure
+each projection and retain the unit-frame guard. For common orientation,
+a strictly positive dot product proves both directions exist, so the
+original two direction rows suffice. Tangent carriers compare orientations.
+Coincidence requires its own constraint. A rotated unit frame can annihilate
+both projections while preserving the zero determinant.
+
+| Reviewed scope | Evidence |
+| --- | --- |
+| `crates/hypersolve/tests/sketch_direction_domains.rs` | Whole file. Rebind each operand, reverse traversal, rotate only the frame, retry the original candidate and check source-attributed violations. Compare projected proof expressions, roles and strategies with generic rows. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_orientation.rs` | Whole file. The byte decoder generates translated and scaled directions with independent spatial heights. Inspected all row and form assertions and executed two signed input records. |
+| `crates/hypersolve/tests/residual_props.rs` and `crates/hypersolve/tests/smoke.rs` | Direction fixtures only. The parallel generator retains scale zero and checks both the vanishing determinant and the invalid direction. Regular, reversed, slanted and wrong-kind controls remain. |
+| `crates/hypersolve/tests/program_taylor_polynomial.rs` | Whole file. Documented budgets, dyadic fixtures, the shared reciprocal model, ten tests, the child environment key and module. Checked the two remainder cross terms, truncation, stage/node lookup, signed algebraic coefficients, empty/unit domains, final work cutoffs, retry, access counters and process reconstruction. |
+| `crates/hyperdynamics/tests/field_taylor_polynomial.rs` | Whole file. Verified the field's reordered slots, shared source, exact maximum of x(1−x) on the unit interval, independent interval product and subsequent square. |
+
+Focused native validation covered 215 smoke tests, 131 properties, the three
+supporting-line metric tests, the new direction fixture under minimal and all
+features, ten Taylor-model tests and the downstream field fixture. The 137
+sketch benchmark callbacks completed in test mode. Private library Rustdoc
+passed with warnings denied under minimal and all features. Focused Clippy
+and the standalone fuzz target's build, execution and private Rustdoc passed.
+The all-feature JSON inventory including hidden items reports 1,166/1,166
+documented declarations in `sketch.rs` and 104/104 in `sketch_builders.rs`.
+It lists 239 and six derived trait members without local prose. The scratch
+test-document render removed test attributes and used the Cargo-provided
+dependencies and feature flags. Reviewed the emitted function pages for all
+three whole-file integration fixtures. The three direction regressions, eight
+Taylor polynomial tests and the field test also passed on WASI Preview 1.
+Native all-feature testing covers the additional child-process and dispatch
+fixtures. The full workflow matrix remains waived for this session.
+
+Reviewed two further entries in `INTERVAL_REFACTOR_PROGRESS.md`. Recomputed
+the dynamics archive digest (6,714 files, 50,033,990 bytes) at `26216ee28`
+and the Taylor archive digest (351 files, 2,782,312 bytes) at `06d80b74a`.
+All 194 broad-screen cases and six longer repeats reproduced the archived
+adverse counts from their individual mean confidence intervals. The six
+provider/baseline repeat ratios matched the ledger to four decimal places.
+Checked the instruction direction counts and the six repeated cases' matching
+instruction totals and attribution records. Recomputed the Taylor median
+ranges from 18 Criterion estimates and inspected the allocation report.
+The timings describe the archived workloads. The next continuous sketch
+constraint is `ArcLineTangent2`.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Reproduce dynamics costs across the complete owner workload”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Retain validated trajectory Taylor enclosures”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

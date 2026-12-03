@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Sketch line direction replay (2026-12-03)
+
+Regenerate certificates and resolve row indices from the current sketch lowering.
+Planar and workplane-projected parallelism and perpendicularity each append a
+strict positivity check on each operand's squared direction length. For a
+spatial segment the measured direction is its workplane projection. Retained
+projected forms expose the two new rows as
+`SketchResidualFormKind::PositiveDirectionLengthSquared`. Include this variant
+when matching form kinds exhaustively.
+
+Planar same-direction lines, same-direction tangent carriers and projected
+same-direction lines still use two direction predicates. The orientation row
+now requires a strictly positive dot product. Collapsing either direction
+violates that row. Reversing one regular segment preserves parallelism and
+perpendicularity and reverses its orientation relative to the other.
+
 ## Unsigned supporting-line distance replay (2026-12-03)
 
 Regenerate lowered sketch rows and certificates for planar and workplane

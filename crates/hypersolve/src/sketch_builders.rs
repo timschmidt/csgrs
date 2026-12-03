@@ -147,13 +147,8 @@ pub mod angle {
 pub mod tangency {
     use super::*;
 
-    /// Add a 2D same-direction tangent-carrier relation.
-    ///
-    /// Lowering emits exact unnormalized G1 tangent predicates: a cross-product
-    /// equality for common tangent support and a dot-product inequality for the
-    /// same orientation branch. Degenerate tangent carriers remain explicit
-    /// entity-domain obligations. This follows the exact-geometric-computation model: tangent construction may be a proposal step, but
-    /// candidate acceptance is exact predicate replay.
+    /// Compare two oriented tangent carriers by zero cross product and strictly positive dot
+    /// product. Endpoint coincidence requires a separate constraint.
     pub fn tangent_same_direction_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1896,11 +1891,8 @@ pub mod orientation {
         }
     }
 
-    /// Add a 2D line parallelism relation.
-    ///
-    /// The lowered row is the exact direction cross product. This is the same
-    /// algebraic predicate package used for G1 tangent parallelism; see the exact-geometric-computation model, for the separation
-    /// between constructing this proof obligation and certifying a candidate.
+    /// Parallel planar lines have zero direction cross product. Each candidate must also
+    /// prove that both segment directions have positive squared length.
     pub fn parallel_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1917,11 +1909,8 @@ pub mod orientation {
         }
     }
 
-    /// Add a 2D line perpendicularity relation.
-    ///
-    /// The lowered row is the exact direction dot product. Degenerate line
-    /// carriers should be reported by retained-entity preflight rather than by
-    /// an epsilon-based normalization step.
+    /// Perpendicular planar lines have zero direction dot product. Each candidate must also
+    /// prove that both segment directions have positive squared length.
     pub fn perpendicular_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1938,12 +1927,8 @@ pub mod orientation {
         }
     }
 
-    /// Add a retained workplane-projected 3D line parallelism relation.
-    ///
-    /// Lowering projects both 3D line directions into the certified workplane
-    /// frame and replays the exact 2D direction cross product beside the
-    /// unit-quaternion guard. This is the projected analogue of
-    /// [`parallel_lines2`], following the exact-geometric-computation model, with the retained frame polynomial from the unit-quaternion construction.
+    /// Parallelism in the workplane requires a unit frame, zero projected cross product and
+    /// positive squared length for each projected direction. A segment normal to the plane fails.
     pub fn projected_parallel_lines3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1961,13 +1946,8 @@ pub mod orientation {
         }
     }
 
-    /// Add a retained workplane-projected 3D line perpendicularity relation.
-    ///
-    /// Lowering projects both 3D line directions into the certified workplane
-    /// frame and replays the exact 2D direction dot product beside the
-    /// unit-quaternion guard. This avoids normalizing projected directions or
-    /// evaluating primitive-float angles, following the exact predicate
-    /// boundary and the unit-quaternion frame.
+    /// Perpendicularity in the workplane requires a unit frame, zero projected dot product and
+    /// positive squared length for each projected direction. A segment normal to the plane fails.
     pub fn projected_perpendicular_lines3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1985,13 +1965,8 @@ pub mod orientation {
         }
     }
 
-    /// Add a retained workplane-projected 3D line same-direction relation.
-    ///
-    /// Lowering projects both 3D line directions into the certified workplane
-    /// frame and replays exact unnormalized predicates: cross product equality
-    /// for common support and dot product nonnegativity for the same branch.
-    /// This follows the exact-geometric-computation boundary; the unit-quaternion construction's
-    /// unit-quaternion frame supplies the projection polynomial.
+    /// Require a unit workplane frame, zero projected cross product and strictly positive
+    /// projected dot product. A vanished or oppositely oriented projection fails.
     pub fn projected_same_direction_lines3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -2009,13 +1984,8 @@ pub mod orientation {
         }
     }
 
-    /// Add a 2D line same-orientation relation.
-    ///
-    /// The lowered package uses exact unnormalized predicates: cross product
-    /// equality for parallel support and dot product nonnegativity for shared
-    /// orientation. This keeps the orientation decision report-bearing, as
-    /// required by the exact-geometric-computation model, and
-    /// avoids importing any SolveSpace implementation code.
+    /// Equally oriented planar lines have zero direction cross product and strictly positive
+    /// dot product. Either collapsed segment fails the orientation test.
     pub fn same_direction_lines2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

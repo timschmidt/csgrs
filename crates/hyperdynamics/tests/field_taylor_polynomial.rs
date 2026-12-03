@@ -1,3 +1,5 @@
+//! Polynomial maps over a Taylor enclosure of a vector field with reordered program bindings.
+
 #![cfg(feature = "taylor-polynomial")]
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
@@ -10,12 +12,19 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram, TaylorPolynomialModel},
 };
 use std::sync::Arc;
-fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
+
+/// Construct the closed dyadic interval whose integer endpoints are scaled by two to the given exponent.
+fn dyadic(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+
+/// Start a fresh field enclosure budget with the default policy.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+
+/// Multiply the dependent outputs x and 1−x on the unit interval. Check field identity,
+/// source slot order, the exact maximum at x = 1/2 and the range of the generated square.
 #[test]
 fn field_output_products_retain_correlation_and_original_time_state_binding() {
     let (t, x, y) = (SymbolId(10), SymbolId(20), SymbolId(30));
@@ -38,8 +47,8 @@ fn field_output_products_retain_correlation_and_original_time_state_binding() {
     let model = field
         .taylor_model(
             FieldTaylorRequest {
-                time: d(0, 1, 0),
-                state: BoxN::new([d(0, 1, 0), d(-2, 2, 0)]).unwrap(),
+                time: dyadic(0, 1, 0),
+                state: BoxN::new([dyadic(0, 1, 0), dyadic(-2, 2, 0)]).unwrap(),
                 order: 2,
             },
             &mut budget(),
@@ -62,25 +71,25 @@ fn field_output_products_retain_correlation_and_original_time_state_binding() {
     );
     assert_eq!(
         product.source().request().domain,
-        vec![d(-2, 2, 0), d(0, 1, 0), d(0, 1, 0)]
+        vec![dyadic(-2, 2, 0), dyadic(0, 1, 0), dyadic(0, 1, 0)]
     );
-    assert_eq!(product.range(), &[d(0, 1, -2)]);
+    assert_eq!(product.range(), &[dyadic(0, 1, -2)]);
     let independent = model.image().lanes().unwrap()[0]
         .mul(&model.image().lanes().unwrap()[1], &mut arithmetic)
         .unwrap();
-    assert_eq!(independent, d(0, 1, 0));
+    assert_eq!(independent, dyadic(0, 1, 0));
     let point = product
         .enclose_on(
-            &[d(0, 0, 0), d(1, 1, -1), d(1, 1, -1)],
+            &[dyadic(0, 0, 0), dyadic(1, 1, -1), dyadic(1, 1, -1)],
             &mut graph,
             &mut arithmetic,
         )
         .unwrap();
-    assert_eq!(point.bounds(), &[d(1, 1, -2)]);
+    assert_eq!(point.bounds(), &[dyadic(1, 1, -2)]);
     let u = Expr::anonymous_symbol(SymbolId(1));
     let square = ExpressionProgram::compile(&[u.clone() * u], &[SymbolId(1)], &mut graph).unwrap();
     let squared = product
         .transform(square, &mut graph, &mut arithmetic)
         .unwrap();
-    assert_eq!(squared.range(), &[d(0, 1, -4)]);
+    assert_eq!(squared.range(), &[dyadic(0, 1, -4)]);
 }

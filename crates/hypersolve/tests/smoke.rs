@@ -3028,6 +3028,7 @@ fn sketch_parameter_ranges_report_empty_ranges_and_stale_parameters_explicitly()
     );
 }
 
+/// Check source strategies and exact decisions for parallel, perpendicular and slanted segments.
 #[test]
 fn sketch_line_orientation_relations_lower_to_exact_dot_and_cross_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -3074,14 +3075,14 @@ fn sketch_line_orientation_relations_lower_to_exact_dot_and_cross_rows() {
         &context_from_problem(&lowered.problem),
     );
 
-    assert_eq!(lowered.problem.constraints.len(), 3);
-    assert_eq!(lowered.rows.len(), 3);
+    assert_eq!(lowered.problem.constraints.len(), 9);
+    assert_eq!(lowered.rows.len(), 9);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::DirectionCrossProduct)
     );
     assert_eq!(
-        lowered.rows[1].strategy,
+        lowered.rows[3].strategy,
         Some(SketchResidualStrategy::DirectionDotProduct)
     );
     assert!(matches!(
@@ -3089,11 +3090,11 @@ fn sketch_line_orientation_relations_lower_to_exact_dot_and_cross_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[1].status,
+        certification.rows[3].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[2].status,
+        certification.rows[6].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 }
@@ -3124,6 +3125,7 @@ fn sketch_line_orientation_relations_report_stale_and_wrong_inputs() {
     );
 }
 
+/// Check that reversing a parallel segment violates the planar orientation row.
 #[test]
 fn sketch_same_direction_relations_lower_to_parallel_and_orientation_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -3208,6 +3210,7 @@ fn sketch_same_direction_relations_report_stale_and_wrong_inputs() {
     );
 }
 
+/// Replay the support and orientation rows for equally oriented and reversed tangent carriers.
 #[test]
 fn sketch_tangent_same_direction_relations_lower_to_g1_predicate_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -7244,6 +7247,7 @@ fn sketch_projected_oriented_angle_lowers_exact_workplane_branch_rows() {
     assert!(!bad_forms.diagnostics.is_empty());
 }
 
+/// Check source strategies, strict orientation and retained projected forms in the identity frame.
 #[test]
 fn sketch_projected_line_orientation_lowers_exact_workplane_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -7316,7 +7320,7 @@ fn sketch_projected_line_orientation_lowers_exact_workplane_rows() {
         SketchResidualStrategy::ProjectedDirectionSameOrientation
     );
     assert!(report.all_generated());
-    assert_eq!(report.problem.constraints.len(), 14);
+    assert_eq!(report.problem.constraints.len(), 22);
     assert_eq!(
         report.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -7326,16 +7330,16 @@ fn sketch_projected_line_orientation_lowers_exact_workplane_rows() {
         Some(SketchResidualStrategy::ProjectedDirectionCrossProduct)
     );
     assert_eq!(
-        report.rows[5].strategy,
+        report.rows[9].strategy,
         Some(SketchResidualStrategy::ProjectedDirectionDotProduct)
     );
     assert_eq!(
-        report.rows[9].strategy,
+        report.rows[17].strategy,
         Some(SketchResidualStrategy::ProjectedDirectionSameOrientation)
     );
     assert_eq!(
-        report.problem.constraints[10].kind,
-        ConstraintKind::GreaterOrEqual
+        report.problem.constraints[18].kind,
+        ConstraintKind::GreaterThan
     );
 
     let certification = certify_candidate(
@@ -7347,15 +7351,7 @@ fn sketch_projected_line_orientation_lowers_exact_workplane_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[3].status,
-        CertifiedCandidateStatus::CertifiedViolation { .. }
-    ));
-    assert!(matches!(
         certification.rows[5].status,
-        CertifiedCandidateStatus::CertifiedZero { .. }
-    ));
-    assert!(matches!(
-        certification.rows[7].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert!(matches!(
@@ -7363,21 +7359,29 @@ fn sketch_projected_line_orientation_lowers_exact_workplane_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[10].status,
-        CertifiedCandidateStatus::CertifiedSatisfiedInequality { .. }
+        certification.rows[13].status,
+        CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert!(matches!(
-        certification.rows[12].status,
+        certification.rows[17].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[13].status,
+        certification.rows[18].status,
+        CertifiedCandidateStatus::CertifiedSatisfiedInequality { .. }
+    ));
+    assert!(matches!(
+        certification.rows[20].status,
+        CertifiedCandidateStatus::CertifiedZero { .. }
+    ));
+    assert!(matches!(
+        certification.rows[21].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let parallel_forms = sketch.residual_forms_for_constraint(parallel.handle);
     assert_eq!(parallel_forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(parallel_forms.forms.len(), 2);
+    assert_eq!(parallel_forms.forms.len(), 4);
     assert_eq!(
         parallel_forms.forms[1].kind,
         SketchResidualFormKind::ProjectedDirectionCrossProductPolynomial

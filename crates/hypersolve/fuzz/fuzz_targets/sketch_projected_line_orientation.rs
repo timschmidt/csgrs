@@ -1,3 +1,5 @@
+//! Replay projected direction relations in an XY frame over generated integer endpoints.
+
 #![no_main]
 
 use hyperreal::Real;
@@ -65,21 +67,21 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 7);
+    assert_eq!(lowered.problem.constraints.len(), 11);
     assert_eq!(
         lowered.rows[1].strategy,
         Some(SketchResidualStrategy::ProjectedDirectionCrossProduct)
     );
     assert_eq!(
-        lowered.rows[3].strategy,
+        lowered.rows[5].strategy,
         Some(SketchResidualStrategy::ProjectedDirectionDotProduct)
     );
     assert_eq!(
-        lowered.rows[5].strategy,
+        lowered.rows[9].strategy,
         Some(SketchResidualStrategy::ProjectedDirectionSameOrientation)
     );
     assert_eq!(
-        lowered.rows[6].strategy,
+        lowered.rows[10].strategy,
         Some(SketchResidualStrategy::ProjectedDirectionSameOrientation)
     );
 

@@ -1044,47 +1044,32 @@ pub enum SketchConstraintKind {
         /// Line entity.
         line: SketchEntityHandle,
     },
-    /// 2D line parallelism constraint.
-    ///
-    /// Lowering emits the exact 2D direction cross product. The retained
-    /// source relation stays visible for failed-constraint diagnostics, while
-    /// ordinary exact replay remains the trust boundary; see the exact-geometric-computation model.
+    /// Parallel planar lines have zero direction cross product. Each candidate must also
+    /// prove that both segment directions have positive squared length.
     ParallelLines2 {
         /// First line entity.
         a: SketchEntityHandle,
         /// Second line entity.
         b: SketchEntityHandle,
     },
-    /// 2D line perpendicularity constraint.
-    ///
-    /// Lowering emits the exact 2D direction dot product. Degenerate line
-    /// carriers are represented by explicit entity-domain/degen preflight
-    /// reports rather than hidden normalization tolerances.
+    /// Perpendicular planar lines have zero direction dot product. Each candidate must also
+    /// prove that both segment directions have positive squared length.
     PerpendicularLines2 {
         /// First line entity.
         a: SketchEntityHandle,
         /// Second line entity.
         b: SketchEntityHandle,
     },
-    /// 2D line same-orientation relation.
-    ///
-    /// Lowering emits exact, unnormalized direction predicates: cross product
-    /// equality for parallel support and dot product nonnegativity for common
-    /// orientation. This mirrors the exact predicate style advocated by the exact-geometric-computation model, while leaving degenerate
-    /// line carriers to explicit entity-domain preflight reports.
+    /// Equally oriented planar lines have zero direction cross product and strictly positive
+    /// dot product. Either collapsed segment fails the orientation test.
     SameDirectionLines2 {
         /// First line entity.
         a: SketchEntityHandle,
         /// Second line entity.
         b: SketchEntityHandle,
     },
-    /// 2D same-direction G1 tangent-carrier relation.
-    ///
-    /// Lowering emits exact, unnormalized tangent predicates: cross-product
-    /// equality for common tangent support and dot-product nonnegativity for
-    /// the same-direction branch. Tangent construction and smoothing may be
-    /// proposal behavior, but accepted candidates must pass exact replay in
-    /// the style of the exact-geometric-computation model.
+    /// Compare two oriented tangent carriers by zero cross product and strictly positive dot
+    /// product. Endpoint coincidence requires a separate constraint.
     TangentSameDirectionLines2 {
         /// Candidate tangent-carrier line entity.
         candidate: SketchEntityHandle,
@@ -1522,15 +1507,8 @@ pub enum SketchConstraintKind {
         /// Second 3D line in the second oriented angle.
         d: SketchEntityHandle,
     },
-    /// Parallelism between two 3D line segments after workplane projection.
-    ///
-    /// Lowering emits the retained workplane unit-quaternion guard and the
-    /// exact projected direction cross product `a_u*b_v - a_v*b_u == 0`.
-    /// This is the 3D/workplane counterpart of
-    /// [`SketchConstraintKind::ParallelLines2`]. It follows the exact-geometric-computation model by replaying the predicate in
-    /// exact polynomial form rather than trusting rounded projected
-    /// coordinates; the frame polynomial is the unit-quaternion
-    /// rotation matrix from the unit-quaternion construction.
+    /// Parallelism in the workplane requires a unit frame, zero projected cross product and
+    /// positive squared length for each projected direction. A segment normal to the plane fails.
     ProjectedParallelLines3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1539,13 +1517,8 @@ pub enum SketchConstraintKind {
         /// Second 3D line segment.
         b: SketchEntityHandle,
     },
-    /// Perpendicularity between two 3D line segments after workplane projection.
-    ///
-    /// Lowering emits the retained workplane unit-quaternion guard and the
-    /// exact projected direction dot product `a_u*b_u + a_v*b_v == 0`. This
-    /// keeps perpendicularity as an exact 3D/workplane predicate, not an angle
-    /// measured through primitive floats. The proof boundary follows the exact-geometric-computation model; the retained workplane
-    /// frame follows the unit-quaternion construction.
+    /// Perpendicularity in the workplane requires a unit frame, zero projected dot product and
+    /// positive squared length for each projected direction. A segment normal to the plane fails.
     ProjectedPerpendicularLines3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1554,16 +1527,8 @@ pub enum SketchConstraintKind {
         /// Second 3D line segment.
         b: SketchEntityHandle,
     },
-    /// Same-direction relation between two 3D line segments after workplane projection.
-    ///
-    /// Lowering emits the retained workplane unit-quaternion guard, the exact
-    /// projected direction cross product `a_u*b_v - a_v*b_u == 0`, and the
-    /// same-orientation branch predicate `a_u*b_u + a_v*b_v >= 0`. This is
-    /// the 3D/workplane counterpart of
-    /// [`SketchConstraintKind::SameDirectionLines2`]. The branch predicate is
-    /// retained exact evidence, not a normalized floating-angle comparison,
-    /// following the exact-geometric-computation model, with
-    /// the unit-quaternion frame.
+    /// Require a unit workplane frame, zero projected cross product and strictly positive
+    /// projected dot product. A vanished or oppositely oriented projection fails.
     ProjectedSameDirectionLines3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1914,9 +1879,9 @@ pub enum SketchResidualStrategy {
     ParameterOrdering,
     /// Scalar ordered relation with an exact nonnegative margin.
     ParameterMargin,
-    /// 2D direction cross-product equality.
+    /// 2D direction cross-product equality and positive squared lengths.
     DirectionCrossProduct,
-    /// 2D direction dot-product equality.
+    /// 2D direction dot-product equality and positive squared lengths.
     DirectionDotProduct,
     /// Exact same-orientation relation for two retained 2D directions.
     DirectionSameOrientation,
@@ -1960,9 +1925,9 @@ pub enum SketchResidualStrategy {
     OrientedAngleEquality,
     /// Exact workplane-projected oriented angle package for 3D line-pair angles.
     ProjectedOrientedAngleEquality,
-    /// Exact projected 3D direction cross-product equality.
+    /// Projected cross-product equality and positive squared lengths in the workplane.
     ProjectedDirectionCrossProduct,
-    /// Exact projected 3D direction dot-product equality.
+    /// Projected dot-product equality and positive squared lengths in the workplane.
     ProjectedDirectionDotProduct,
     /// Exact projected 3D same-direction predicate package.
     ProjectedDirectionSameOrientation,
@@ -2153,11 +2118,11 @@ pub enum SketchResidualFormKind {
     ProjectedDirectionCrossProductPolynomial,
     /// Exact projected direction dot-product proof row.
     ProjectedDirectionDotProductPolynomial,
-    /// Exact projected same-orientation branch predicate.
+    /// Projected dot product required to be strictly positive for the same orientation.
     ProjectedDirectionSameOrientationPredicate,
     /// Exact cross-product equality for a G1 tangent support proof row.
     TangentCrossProductPredicate,
-    /// Exact dot-product inequality for a same-direction tangent proof row.
+    /// Tangent dot product required to be strictly positive for the same orientation.
     TangentDotProductPredicate,
     /// Exact selected arc endpoint-on-radius proof row for arc-line tangency.
     ArcLineTangentEndpointRadiusPolynomial,
@@ -2304,6 +2269,8 @@ pub enum SketchResidualFormKind {
     /// Unsquared target of an unsigned point-to-line distance. Replay requires this parameter
     /// to be nonnegative, including when the query lies on the support.
     NonnegativePointLineDistance,
+    /// Squared length of one projected operand. A direction relation requires it to be positive.
+    PositiveDirectionLengthSquared,
 }
 
 /// Proof role for a retained residual form.
@@ -3104,9 +3071,8 @@ impl SketchSolveProblem {
         orientation::vertical(self, name, line).handle
     }
 
-    /// Add a retained 2D line parallelism constraint.
-    ///
-    /// Lowering emits `dir(a) x dir(b) == 0` as an exact polynomial row.
+    /// Parallel planar lines have zero direction cross product. Each candidate must also
+    /// prove that both segment directions have positive squared length.
     pub fn add_parallel_lines2(
         &mut self,
         name: impl Into<String>,
@@ -3116,9 +3082,8 @@ impl SketchSolveProblem {
         orientation::parallel_lines2(self, name, a, b).handle
     }
 
-    /// Add a retained 2D line perpendicularity constraint.
-    ///
-    /// Lowering emits `dir(a) . dir(b) == 0` without normalizing either vector.
+    /// Perpendicular planar lines have zero direction dot product. Each candidate must also
+    /// prove that both segment directions have positive squared length.
     pub fn add_perpendicular_lines2(
         &mut self,
         name: impl Into<String>,
@@ -3128,11 +3093,8 @@ impl SketchSolveProblem {
         orientation::perpendicular_lines2(self, name, a, b).handle
     }
 
-    /// Add a retained 2D line same-orientation constraint.
-    ///
-    /// Lowering emits exact cross-product and dot-product rows without
-    /// direction normalization. Degenerate line detection stays in explicit
-    /// sketch-domain preflight rather than a hidden epsilon.
+    /// Equally oriented planar lines have zero direction cross product and strictly positive
+    /// dot product. Either collapsed segment fails the orientation test.
     pub fn add_same_direction_lines2(
         &mut self,
         name: impl Into<String>,
@@ -3142,11 +3104,8 @@ impl SketchSolveProblem {
         orientation::same_direction_lines2(self, name, a, b).handle
     }
 
-    /// Add a retained 2D same-direction tangent-carrier relation.
-    ///
-    /// Lowering emits a G1 tangent package: exact cross-product equality and
-    /// exact dot-product nonnegativity, with degenerate tangent carriers left
-    /// to explicit entity-domain preflight.
+    /// Compare two oriented tangent carriers by zero cross product and strictly positive dot
+    /// product. Endpoint coincidence requires a separate constraint.
     pub fn add_tangent_same_direction_lines2(
         &mut self,
         name: impl Into<String>,
@@ -3560,10 +3519,8 @@ impl SketchSolveProblem {
         angle::projected_equal_oriented_angle_lines3(self, name, workplane, a, b, c, d).handle
     }
 
-    /// Add retained parallelism between two 3D lines projected into a workplane.
-    ///
-    /// Lowering emits the workplane unit guard and exact projected direction
-    /// cross-product row.
+    /// Parallelism in the workplane requires a unit frame, zero projected cross product and
+    /// positive squared length for each projected direction. A segment normal to the plane fails.
     pub fn add_projected_parallel_lines3(
         &mut self,
         name: impl Into<String>,
@@ -3574,10 +3531,8 @@ impl SketchSolveProblem {
         orientation::projected_parallel_lines3(self, name, workplane, a, b).handle
     }
 
-    /// Add retained perpendicularity between two 3D lines projected into a workplane.
-    ///
-    /// Lowering emits the workplane unit guard and exact projected direction
-    /// dot-product row.
+    /// Perpendicularity in the workplane requires a unit frame, zero projected dot product and
+    /// positive squared length for each projected direction. A segment normal to the plane fails.
     pub fn add_projected_perpendicular_lines3(
         &mut self,
         name: impl Into<String>,
@@ -3588,10 +3543,8 @@ impl SketchSolveProblem {
         orientation::projected_perpendicular_lines3(self, name, workplane, a, b).handle
     }
 
-    /// Add retained same-direction between two 3D lines projected into a workplane.
-    ///
-    /// Lowering emits the workplane unit guard, exact projected cross-product
-    /// support row, and exact projected dot-product branch inequality.
+    /// Require a unit workplane frame, zero projected cross product and strictly positive
+    /// projected dot product. A vanished or oppositely oriented projection fails.
     pub fn add_projected_same_direction_lines3(
         &mut self,
         name: impl Into<String>,
@@ -6172,8 +6125,16 @@ impl SketchSolveProblem {
                             kind: SketchResidualFormKind::ProjectedDirectionCrossProductPolynomial,
                             role: SketchResidualFormRole::ExactProof,
                             strategy: Some(SketchResidualStrategy::ProjectedDirectionCrossProduct),
-                            residual: parts.cross,
+                            residual: direction_cross2(&parts.a, &parts.b),
                         },
+                        direction_guard_form(
+                            &parts.a,
+                            SketchResidualStrategy::ProjectedDirectionCrossProduct,
+                        ),
+                        direction_guard_form(
+                            &parts.b,
+                            SketchResidualStrategy::ProjectedDirectionCrossProduct,
+                        ),
                     ],
                     diagnostics,
                 }
@@ -6208,8 +6169,16 @@ impl SketchSolveProblem {
                             kind: SketchResidualFormKind::ProjectedDirectionDotProductPolynomial,
                             role: SketchResidualFormRole::ExactProof,
                             strategy: Some(SketchResidualStrategy::ProjectedDirectionDotProduct),
-                            residual: parts.dot,
+                            residual: direction_dot2(&parts.a, &parts.b),
                         },
+                        direction_guard_form(
+                            &parts.a,
+                            SketchResidualStrategy::ProjectedDirectionDotProduct,
+                        ),
+                        direction_guard_form(
+                            &parts.b,
+                            SketchResidualStrategy::ProjectedDirectionDotProduct,
+                        ),
                     ],
                     diagnostics,
                 }
@@ -6246,7 +6215,7 @@ impl SketchSolveProblem {
                             strategy: Some(
                                 SketchResidualStrategy::ProjectedDirectionSameOrientation,
                             ),
-                            residual: parts.cross,
+                            residual: direction_cross2(&parts.a, &parts.b),
                         },
                         SketchResidualForm {
                             kind:
@@ -6255,7 +6224,7 @@ impl SketchSolveProblem {
                             strategy: Some(
                                 SketchResidualStrategy::ProjectedDirectionSameOrientation,
                             ),
-                            residual: parts.dot,
+                            residual: direction_dot2(&parts.a, &parts.b),
                         },
                     ],
                     diagnostics,
@@ -8981,6 +8950,13 @@ impl SketchSolveProblem {
                     direction_cross2(&a, &b),
                     SketchResidualStrategy::DirectionCrossProduct,
                 );
+                self.push_direction_guards(
+                    problem,
+                    rows,
+                    constraint,
+                    [&a, &b],
+                    SketchResidualStrategy::DirectionCrossProduct,
+                );
             }
             SketchConstraintKind::PerpendicularLines2 { a, b } => {
                 let (Some(a), Some(b)) = (
@@ -8997,12 +8973,15 @@ impl SketchSolveProblem {
                     direction_dot2(&a, &b),
                     SketchResidualStrategy::DirectionDotProduct,
                 );
+                self.push_direction_guards(
+                    problem,
+                    rows,
+                    constraint,
+                    [&a, &b],
+                    SketchResidualStrategy::DirectionDotProduct,
+                );
             }
             SketchConstraintKind::SameDirectionLines2 { a, b } => {
-                // the exact-geometric-computation model keeps
-                // the exact predicate package explicit. Same-direction support
-                // is certified by cross == 0, while orientation is certified
-                // by dot >= 0 without lossy normalization.
                 let (Some(a), Some(b)) = (
                     self.line2_direction(a, constraint, rows),
                     self.line2_direction(b, constraint, rows),
@@ -9024,15 +9003,11 @@ impl SketchSolveProblem {
                     format!("{} orientation", constraint.name),
                     direction_dot2(&a, &b),
                     SketchResidualStrategy::DirectionSameOrientation,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }
             SketchConstraintKind::TangentSameDirectionLines2 { candidate, target } => {
-                // This is the retained G1 tangent-carrier package. the exact-geometric-computation model puts trust in
-                // exact predicates, so the tangent branch is certified by
-                // cross == 0 and dot >= 0 without normalizing or dividing by
-                // tangent length.
                 let (Some(candidate), Some(target)) = (
                     self.line2_direction(candidate, constraint, rows),
                     self.line2_direction(target, constraint, rows),
@@ -9054,7 +9029,7 @@ impl SketchSolveProblem {
                     format!("{} tangent orientation", constraint.name),
                     direction_dot2(&candidate, &target),
                     SketchResidualStrategy::TangentSameDirection,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }
@@ -10189,11 +10164,6 @@ impl SketchSolveProblem {
                 );
             }
             SketchConstraintKind::ProjectedParallelLines3 { workplane, a, b } => {
-                // Projected parallelism is certified by the exact U/V
-                // direction cross product after replaying the retained
-                // workplane unit guard. The exact-decision discipline keeps the projected
-                // predicate as the acceptance boundary; the unit-quaternion construction
-                // quaternion frame supplies the polynomial projection.
                 let Some(parts) =
                     self.projected_direction_relation_exprs(workplane, a, b, constraint, rows)
                 else {
@@ -10212,15 +10182,18 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} projected parallel", constraint.name),
-                    parts.cross,
+                    direction_cross2(&parts.a, &parts.b),
+                    SketchResidualStrategy::ProjectedDirectionCrossProduct,
+                );
+                self.push_direction_guards(
+                    problem,
+                    rows,
+                    constraint,
+                    [&parts.a, &parts.b],
                     SketchResidualStrategy::ProjectedDirectionCrossProduct,
                 );
             }
             SketchConstraintKind::ProjectedPerpendicularLines3 { workplane, a, b } => {
-                // Projected perpendicularity replays the exact U/V direction
-                // dot product under the same retained workplane guard. No
-                // normalized projected directions or primitive-float angles
-                // are trusted as proof.
                 let Some(parts) =
                     self.projected_direction_relation_exprs(workplane, a, b, constraint, rows)
                 else {
@@ -10239,16 +10212,18 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} projected perpendicular", constraint.name),
-                    parts.dot,
+                    direction_dot2(&parts.a, &parts.b),
+                    SketchResidualStrategy::ProjectedDirectionDotProduct,
+                );
+                self.push_direction_guards(
+                    problem,
+                    rows,
+                    constraint,
+                    [&parts.a, &parts.b],
                     SketchResidualStrategy::ProjectedDirectionDotProduct,
                 );
             }
             SketchConstraintKind::ProjectedSameDirectionLines3 { workplane, a, b } => {
-                // This is the branch-sensitive projected counterpart of
-                // `SameDirectionLines2`: cross == 0 proves common projected
-                // support, and dot >= 0 certifies the same orientation branch.
-                // Both predicates are exact polynomial replay rows under the
-                // retained workplane unit guard, under the exact-decision discipline.
                 let Some(parts) =
                     self.projected_direction_relation_exprs(workplane, a, b, constraint, rows)
                 else {
@@ -10267,7 +10242,7 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} projected parallel support", constraint.name),
-                    parts.cross,
+                    direction_cross2(&parts.a, &parts.b),
                     SketchResidualStrategy::ProjectedDirectionSameOrientation,
                 );
                 self.push_residual_with_kind(
@@ -10275,9 +10250,9 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} projected orientation", constraint.name),
-                    parts.dot,
+                    direction_dot2(&parts.a, &parts.b),
                     SketchResidualStrategy::ProjectedDirectionSameOrientation,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }
@@ -10785,8 +10760,32 @@ impl SketchSolveProblem {
         }
     }
 
+    /// Preserve one source-attributed strict positivity row for each direction of a line pair.
+    fn push_direction_guards(
+        &self,
+        problem: &mut Problem,
+        rows: &mut Vec<SketchGeneratedRow>,
+        constraint: &SketchConstraint,
+        directions: [&[Expr; 2]; 2],
+        strategy: SketchResidualStrategy,
+    ) {
+        for (label, direction) in ["nonzero first direction", "nonzero second direction"]
+            .into_iter()
+            .zip(directions)
+        {
+            self.push_support_guard(
+                problem,
+                rows,
+                constraint,
+                label,
+                squared_norm2(direction),
+                strategy,
+            );
+        }
+    }
+
     /// Require the direction named by this operand label to have positive squared length at
-    /// the candidate, preserving its source constraint and metric strategy in the generic row.
+    /// the candidate, preserving its source constraint and strategy in the generic row.
     fn push_support_guard(
         &self,
         problem: &mut Problem,
@@ -12178,8 +12177,7 @@ impl SketchSolveProblem {
         })
     }
 
-    /// Return the planar determinant and dot product for two spatial segment directions in a
-    /// common frame.
+    /// Resolve both spatial segment directions in the same workplane for exact relation replay.
     fn projected_direction_relation_exprs(
         &self,
         workplane: SketchEntityHandle,
@@ -12191,11 +12189,7 @@ impl SketchSolveProblem {
         let quaternion = self.workplane_quaternion(workplane, constraint, rows)?;
         let a = projected_direction2(&self.line3_direction(a, constraint, rows)?, &quaternion);
         let b = projected_direction2(&self.line3_direction(b, constraint, rows)?, &quaternion);
-        Some(ProjectedDirectionRelationExprs {
-            cross: direction_cross2(&a, &b),
-            dot: direction_dot2(&a, &b),
-            quaternion,
-        })
+        Some(ProjectedDirectionRelationExprs { quaternion, a, b })
     }
 
     /// Resolve the start and end of a planar segment in traversal order. Invalid segment or point
@@ -13079,6 +13073,19 @@ impl SketchSolveProblem {
     }
 }
 
+/// Record strict positivity in projected coordinates for one operand of a direction relation.
+fn direction_guard_form(
+    direction: &[Expr; 2],
+    strategy: SketchResidualStrategy,
+) -> SketchResidualForm {
+    SketchResidualForm {
+        kind: SketchResidualFormKind::PositiveDirectionLengthSquared,
+        role: SketchResidualFormRole::ExactProof,
+        strategy: Some(strategy),
+        residual: squared_norm2(direction),
+    }
+}
+
 /// Retain the denominator expression as a strict positivity obligation for the metric strategy.
 fn support_guard_form(
     squared_length: Expr,
@@ -13574,10 +13581,10 @@ struct ProjectedOrientedAngleExprs {
 struct ProjectedDirectionRelationExprs {
     /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
-    /// Signed planar determinant of the directions.
-    cross: Expr,
-    /// Planar inner product of the directions.
-    dot: Expr,
+    /// First segment direction in workplane coordinates.
+    a: [Expr; 2],
+    /// Second segment direction in workplane coordinates.
+    b: [Expr; 2],
 }
 
 /// Attach a missing entity handle to its source constraint without allocating a residual index.
