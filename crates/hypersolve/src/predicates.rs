@@ -1,29 +1,57 @@
+//! Structural sign classification for solver clients that can proceed with an unknown sign.
+
 use hyperreal::Real;
 
+/// Outcome vocabulary for predicate backends. The structural sign backend reports boundary, satisfied, violated or unknown.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Classification {
+    /// A backend has classified membership in the interior of its set.
     Inside,
+    /// A backend has classified the query outside its set.
     Outside,
+    /// A boundary case, used for a structurally zero scalar.
     Boundary,
+    /// The structural sign backend has a positive sign witness.
     Satisfied,
+    /// The structural sign backend has a negative sign witness.
     Violated,
+    /// The available facts do not decide the classification.
     Unknown,
 }
 
+/// Backend classification together with its diagnostic explanation.
 #[derive(Clone, Debug)]
 pub struct PredicateReport {
+    /// Outcome returned by the selected backend.
     pub classification: Classification,
+    /// Human-readable explanation supplied by that backend.
     pub reason: String,
 }
 
+/// A backend that classifies a scalar sign using its own decision procedure.
 pub trait PredicateBackend {
+    /// Classify the supplied exact scalar and report the basis for the decision.
     fn classify_sign(&self, value: &Real) -> PredicateReport;
 }
 
+/// Read Hyperreal’s structural sign fact without requesting a refined sign decision.
+/// The report's reason names this source for every outcome, including an unknown sign.
+///
+/// ```
+/// use hyperreal::Real;
+/// use hypersolve::{Classification, PredicateBackend, predicates::StructuralPredicateBackend};
+///
+/// let backend = StructuralPredicateBackend;
+/// for (value, expected) in [(1, Classification::Satisfied), (0, Classification::Boundary),
+///                           (-1, Classification::Violated)] {
+///     assert_eq!(backend.classify_sign(&Real::from(value)).classification, expected);
+/// }
+/// ```
 #[derive(Clone, Debug, Default)]
 pub struct StructuralPredicateBackend;
 
 impl PredicateBackend for StructuralPredicateBackend {
+    /// Map positive, negative and zero facts directly and preserve an absent sign as unknown.
     fn classify_sign(&self, value: &Real) -> PredicateReport {
         let facts = value.structural_facts();
         let classification = match facts.sign {

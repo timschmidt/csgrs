@@ -39529,10 +39529,85 @@ for ten direct cases and one native-parent/WASI-child replay. The ten separate
 physics property tests also passed on WASI. Focused Clippy, private Rustdoc and
 formatting passed. The offline zizmor workflow scan reported no findings.
 
+## Point membership on circular arcs and publication under a work budget (3 December 2026)
+
+On `66568e7e9`, two new arc tests reproduced false acceptance. Squaring
+the radius admitted −5 on a radius-five support. For coincident endpoints,
+both minor-sweep determinants admitted the antipode. Hypersolve owns the
+selected planar and projected constraints (P3, P6, P11, P19).
+Replay now checks the unsquared radius strictly positive. On a minor sweep
+it also checks `s · (p − e) ≥ 0`, where `s` is the start radius vector and
+`p` and `e` are the query and end positions. At fixed positive radius,
+cosine decreases over the minor angular interval. The bound excludes the
+antipode when the endpoints agree. A major half keeps its own inclusive
+determinant. The construction-level degeneracy check still records coincident
+endpoints independently of these candidate rows.
+
+Read all of `crates/hypersolve/src/sketch_arc_incidence.rs` and traced the
+planar and projected builders through handle resolution, quaternion validation,
+proof-form generation and lowering in `sketch.rs` and `sketch_builders.rs`.
+Reviewed all of `tests/sketch_arc_incidence_domains.rs`, the corresponding
+two smoke and two property cases and both point-on-arc fuzz targets. The new
+suite covers all six selections, acute and obtuse minor arcs, semicircles,
+coincident endpoints, changed bindings, zero radius, retry and radius √2 in
+a rotated workplane. Existing proof rows retain their relative order.
+
+The resource review covered all of `crates/hypersolve/src/work_budget.rs`,
+its `work_budget/tests.rs` module and `tests/coefficient_bit_budget.rs`
+(P5, P6, P37). Three new cases reproduced a cancellation receipt without
+a token, a coefficient observation misreported as cancellation, and an
+ordinary nested scope publishing after its enclosing token had been cancelled.
+Unit kinds now charge their counters. Cancellation and bit-size observations
+consult their corresponding resources. A nested callback checks enclosing
+tokens before returning its value, including when it spent no units. Read
+the receipt packing, checked unit admission, thread-local scope guard,
+unwind cleanup, first-denial precedence and larger-budget retry. Traced the
+tensor product and fused sum to their final coefficient observation and
+corrected the module documentation. Reviewed all of `predicates.rs`,
+including the structural sign mapping and its representation-suite consumer.
+
+Minimal and all-feature private Rustdoc inventories found attached prose on
+16/16 arc-package, 57/57 work-budget and 14/14 predicate declarations. The
+three authored trait methods in these modules have docs. The compiler-derived
+members without directly attached prose total 6, 18 and 8 respectively.
+Private fixture renders include the four arc regression functions and their
+builder, six coefficient-budget tests and all 26 work-budget unit tests.
+The scope guard and destructor-local fields were reviewed in source. The fuzz
+macro emits its initializer, input trampoline and callback inside an anonymous
+constant. Its generated functions are absent from the fixture Rustdoc inventory.
+
+Native checks passed the 26 budget cases, 217 smoke and 131 property tests,
+the four new arc cases, twelve neighboring arc and circle domain cases, six
+coefficient cases, four scalar representation cases and six doctests. All seven
+Hypercurve downstream budget tests passed. Rust 1.95.0 and stable each ran the
+four arc cases, six coefficient cases and 21 portable budget unit cases on
+WASI Preview 1. The other five budget cases exercise native threads or panic
+unwinding. The four point-on-arc benchmark callbacks ran in test mode, and
+both fuzz entry points executed a fixed input. These checks give no timing
+or fuzz-coverage estimate.
+
+### Historical Interface validation and packaging
+
+Verified all 152 archived files (3,501,621 bytes) at
+`11a05b8237190b4570e60089ee510eda6786a285` against the tracked record
+digest. Independently extracted the semantic transcript from both logs.
+Their 1,425,659 bytes match, including 4,536 snapshot rows and the full scan,
+event and wire records. Recomputed baseline/candidate medians in ns/op
+from the twelve trial logs: status 170/147, status clone 27/14, scan 884/931
+and scan clone 49/61. The candidate resource rows return to zero after drop.
+
+Compared all nine fixture assets from the two packaging runs and decompressed
+each of the six compressed assets against its archived original. Checked the
+archived five production qualification commands and the separate recorded
+production sizes. Reran the three current `validation_contracts` tests in the
+sibling Interface checkout at `ef5061183`. The original production Trunk
+build and historical timing campaign were not rerun.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Interface validation and production packaging”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-14 automatic QR evolution: bounded selection retained with explicit costs”.
+Continue the sketch constraint review at `PointOnCubic2`.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

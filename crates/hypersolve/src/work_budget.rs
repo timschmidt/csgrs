@@ -110,10 +110,10 @@
 //! never a zero or partial value. Other uninstrumented arithmetic, such as one
 //! large integer product or a scalar refinement, still runs to completion.
 //!
-//! [`with_coefficient_bit_limit`] bounds the size of exact coefficients that
-//! produced by Bareiss entries, pseudo-quotient matrix entries and [`crate::DenseTensorPolynomial::multiply`].
-//! For [`crate::DenseTensorPolynomial::sum_products`], the caller must observe the largest stored rational
-//! coefficient through [`observe_coefficient_bits`] before using the result. An oversized coefficient fails
+//! [`with_coefficient_bit_limit`] bounds instrumented Bareiss and pseudo-quotient
+//! matrix entries. [`crate::DenseTensorPolynomial::multiply`] and
+//! [`crate::DenseTensorPolynomial::sum_products`] observe the final stored rational
+//! coefficients before returning the tensor. An oversized observation fails
 //! with [`WorkKind::CoefficientGrowth`] before it is used. Unlike cancellation
 //! the bound is deterministic. It covers only these constructions: other
 //! coefficient arithmetic, such as subresultant and Sturm sequences or scalar
@@ -141,7 +141,7 @@ impl WorkBudget {
         promotions: 0,
     };
 
-    /// Admit any number of instrumented units, for scopes that are limited only
+    /// Admit up to `usize::MAX` units of each kind, for scopes limited primarily
     /// by a [`CancellationToken`].
     pub const UNLIMITED: Self = Self {
         refinements: usize::MAX,
@@ -154,7 +154,10 @@ impl WorkBudget {
 /// Clones share the request. See the [module documentation](self) for when
 /// cancellation is observed and how it nests.
 #[derive(Clone, Debug, Default)]
-pub struct CancellationToken(Arc<AtomicBool>);
+pub struct CancellationToken(
+    /// Shared one-way flag. Cancelling any clone releases a request visible to all acquire loads.
+    Arc<AtomicBool>,
+);
 
 impl CancellationToken {
     /// A token that has not been cancelled.
@@ -207,25 +210,27 @@ pub enum WorkKind {
 /// of the receipt.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct BudgetExceeded {
-    // A unit kind's tag is its index plus one, with its counts stored as
-    // words. A coefficient-growth tag sets `GROWTH` and carries the high bits
-    // of a folded limit/observation pair; see `growth`.
+    /// A nonzero unit/cancellation tag, or the growth flag and high bits of the folded first count.
     tag: NonZeroU32,
+    /// Limit, usage and request for unit denials, or three 32-bit limbs for a coefficient denial.
     words: [usize; 3],
 }
 
+/// High tag bit marking a packed coefficient-size receipt.
 const GROWTH: u32 = 1 << 31;
+/// Mask for the low 32 bits of each packed count.
 const LOW: u64 = 0xffff_ffff;
+/// Threshold at which both ordered 64-bit counts are shifted down and swapped.
 const FOLD: u64 = 1 << 63;
 
 impl BudgetExceeded {
+    /// Encode a denied unit request or a cancellation poll in native-word counts.
     const fn units(kind: WorkKind, limit: usize, used: usize, requested: usize) -> Self {
         let tag = match kind {
             WorkKind::RootRefinement => NonZeroU32::MIN,
             WorkKind::AlgebraicPromotion => NonZeroU32::MIN.saturating_add(1),
-            WorkKind::Cancellation | WorkKind::CoefficientGrowth => {
-                NonZeroU32::MIN.saturating_add(2)
-            }
+            WorkKind::Cancellation => NonZeroU32::MIN.saturating_add(2),
+            WorkKind::CoefficientGrowth => unreachable!(),
         };
         Self {
             tag,
@@ -233,16 +238,17 @@ impl BudgetExceeded {
         }
     }
 
+    /// Record a cancellation with zero usage and limit, retaining the observing request size.
     const fn cancelled(requested: usize) -> Self {
         Self::units(WorkKind::Cancellation, 0, 0, requested)
     }
 
-    // A denied observation exceeds its limit, so the pair is strictly ordered
-    // and fits the 127 bits left beside the growth flag. A limit below 2^63 is
-    // stored as (limit, observation). Otherwise both values are at least
-    // 2^63 and are stored shifted down and swapped, so the stored second value
-    // is then below the first; the order of the stored pair selects the case.
-    // Only 32 bits of each word are used, keeping the layout target-neutral.
+    /// A denied observation exceeds its limit, so the pair is strictly ordered
+    /// and fits the 127 bits left beside the growth flag. A limit below 2^63 is
+    /// stored as (limit, observation). Otherwise both values are at least
+    /// 2^63 and are stored shifted down and swapped, so the stored second value
+    /// is then below the first; the order of the stored pair selects the case.
+    /// Only 32 bits of each word are used, keeping the layout target-neutral.
     const fn growth(limit: u64, observed: u64) -> Self {
         debug_assert!(limit < observed);
         let (first, second) = if limit < FOLD {
@@ -263,6 +269,7 @@ impl BudgetExceeded {
         }
     }
 
+    /// Recover the full-width limit and observation from the order of the two packed counts.
     const fn growth_pair(&self) -> (u64, u64) {
         let first = ((self.tag.get() & !GROWTH) as u64) << 32 | self.words[2] as u64;
         let second = (self.words[1] as u64) << 32 | self.words[0] as u64;
@@ -341,6 +348,7 @@ impl BudgetExceeded {
 }
 
 impl fmt::Debug for BudgetExceeded {
+    /// Show the decoded kind, limit, usage and request at their original widths.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("BudgetExceeded")
@@ -353,6 +361,7 @@ impl fmt::Debug for BudgetExceeded {
 }
 
 impl fmt::Display for BudgetExceeded {
+    /// Describe a unit denial, cancellation or coefficient observation in its own units.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = self.kind();
         if kind == WorkKind::CoefficientGrowth {
@@ -394,15 +403,22 @@ pub struct BudgetOutcome<T> {
     pub usage: WorkUsage,
 }
 
+/// One active scope on the current thread, with its charged work and first denial.
 struct Frame {
+    /// Inclusive unit limits for subdivisions and algebraic promotion.
     budget: WorkBudget,
+    /// Units admitted since entry, including work in nested callbacks.
     usage: WorkUsage,
+    /// First observed denial that applies to this scope, including an inherited denial.
     exhausted: Option<BudgetExceeded>,
+    /// Token introduced by this scope. Enclosing tokens remain on the stack.
     cancellation: Option<CancellationToken>,
+    /// Optional maximum observed coefficient bit length, inclusive.
     max_coefficient_bits: Option<u64>,
 }
 
 impl Frame {
+    /// Return the limit and previously admitted count for a work-unit request.
     const fn available(&self, kind: WorkKind) -> (usize, usize) {
         match kind {
             WorkKind::RootRefinement => (self.budget.refinements, self.usage.refinements),
@@ -411,6 +427,7 @@ impl Frame {
         }
     }
 
+    /// Add an already admitted charge after every enclosing frame has passed its limit check.
     fn spend(&mut self, kind: WorkKind, amount: usize) {
         match kind {
             WorkKind::RootRefinement => self.usage.refinements += amount,
@@ -420,8 +437,8 @@ impl Frame {
     }
 }
 
-// The outermost cancelled scope exhausts itself and every nested scope; its
-// parents are unaffected, as with a smaller inner budget.
+/// Observe the outermost cancelled token and propagate the receipt to its descendants,
+/// preserving any earlier denial already recorded in each frame.
 fn observe_cancellation(frames: &mut [Frame], requested: usize) -> Option<BudgetExceeded> {
     let index = frames.iter().position(|frame| {
         frame
@@ -437,8 +454,9 @@ fn observe_cancellation(frames: &mut [Frame], requested: usize) -> Option<Budget
 }
 
 std::thread_local! {
-    // The common unbudgeted path need not initialize or borrow the frame stack.
+    /// Whether this thread has a frame, readable without borrowing the stack.
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
+    /// Enclosing scopes in entry order. The last frame owns the current publication boundary.
     static FRAMES: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -451,6 +469,7 @@ pub fn is_active() -> bool {
     ACTIVE.with(Cell::get)
 }
 
+/// Return the innermost recorded denial or poll the active tokens with a zero-unit request.
 #[inline]
 fn exhaustion_in(frames: &mut [Frame]) -> Option<BudgetExceeded> {
     frames
@@ -475,10 +494,19 @@ pub fn exhaustion() -> Option<BudgetExceeded> {
 /// request leaves all counters unchanged and exhausts the limiting scope and
 /// its children. Larger subsequent scopes must retry the operation; they
 /// cannot clear an enclosing failure.
+///
+/// Refinements and promotions consume units. For [`WorkKind::Cancellation`], poll the
+/// active tokens and retain `amount` in a newly observed cancellation receipt.
+/// For [`WorkKind::CoefficientGrowth`], observe `amount` bits against the active
+/// coefficient limits. Use [`observe_coefficient_bits`] for full-width `u64` observations
+/// on 32-bit targets. Both observations leave unit counters unchanged.
 #[inline]
 pub fn consume(kind: WorkKind, amount: usize) -> Result<(), BudgetExceeded> {
     if !is_active() {
         return Ok(());
+    }
+    if kind == WorkKind::CoefficientGrowth {
+        return observe_coefficient_bits(amount as u64);
     }
     FRAMES.with_borrow_mut(|frames| {
         if let Some(error) = frames.last().and_then(|frame| frame.exhausted) {
@@ -486,6 +514,9 @@ pub fn consume(kind: WorkKind, amount: usize) -> Result<(), BudgetExceeded> {
         }
         if let Some(error) = observe_cancellation(frames, amount) {
             return Err(error);
+        }
+        if kind == WorkKind::Cancellation {
+            return Ok(());
         }
         for index in 0..frames.len() {
             let (limit, used) = frames[index].available(kind);
@@ -509,7 +540,8 @@ pub fn consume(kind: WorkKind, amount: usize) -> Result<(), BudgetExceeded> {
 /// A resource failure takes precedence over any value the callback returns.
 /// Domain errors and predicate uncertainty remain inside the callback's own
 /// return type. Panic unwinding restores the enclosing scope without refunding
-/// work already admitted by that scope.
+/// work already admitted by that scope. Publication observes enclosing cancellation tokens
+/// even when the callback performs no instrumented work.
 pub fn with_budget<T>(budget: WorkBudget, operation: impl FnOnce() -> T) -> BudgetOutcome<T> {
     enter::<false, T>(budget, None, None, operation)
 }
@@ -584,19 +616,26 @@ pub fn observe_coefficient_bits(bits: u64) -> Result<(), BudgetExceeded> {
     })
 }
 
+/// Run a callback under a fresh frame inheriting its parent’s denial. Restore the stack
+/// before publishing the value or dropping it after a resource failure.
 fn enter<const CHECK_CANCELLATION: bool, T>(
     budget: WorkBudget,
     cancellation: Option<CancellationToken>,
     max_coefficient_bits: Option<u64>,
     operation: impl FnOnce() -> T,
 ) -> BudgetOutcome<T> {
-    struct Scope(bool);
+    /// Removes this call’s frame if unwinding interrupts normal completion.
+    struct Scope(
+        /// True until the finishing path takes responsibility for popping the frame.
+        bool,
+    );
 
     impl Scope {
+        /// Poll applicable tokens and pop the frame, transferring its receipt and usage to the caller.
         fn finish<const CHECK_CANCELLATION: bool>(mut self) -> Frame {
             self.0 = false;
             FRAMES.with_borrow_mut(|frames| {
-                if CHECK_CANCELLATION {
+                if CHECK_CANCELLATION || frames.len() > 1 {
                     let _ = exhaustion_in(frames);
                 }
                 let frame = frames.pop().expect("a budget scope owns its frame");
@@ -607,6 +646,7 @@ fn enter<const CHECK_CANCELLATION: bool, T>(
     }
 
     impl Drop for Scope {
+        /// Restore the parent frame on unwind, retaining any charges already made against it.
         fn drop(&mut self) {
             if self.0 {
                 FRAMES.with_borrow_mut(|frames| {
@@ -640,5 +680,6 @@ fn enter<const CHECK_CANCELLATION: bool, T>(
     }
 }
 
+/// Check nested accounting, cancellation, unwind cleanup and publication at the work boundary.
 #[cfg(test)]
 mod tests;

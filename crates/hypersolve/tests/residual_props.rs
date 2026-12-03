@@ -4085,6 +4085,7 @@ proptest! {
         }
     }
 
+    /// Generate translated quarter circles and verify the inclusive start endpoint under all eight planar proof rows.
     #[test]
     fn sketch_point_on_arc_rows_replay_generated_ccw_minor_branches(
         cx in -4_i16..=4,
@@ -4115,7 +4116,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 6);
+        prop_assert_eq!(lowered.rows.len(), 8);
         let arc_rows = lowered
             .rows
             .iter()
@@ -4123,7 +4124,7 @@ proptest! {
         prop_assert!(arc_rows);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 6);
+        prop_assert_eq!(forms.forms.len(), 8);
         prop_assert_eq!(
             forms.forms[3].kind,
             SketchResidualFormKind::ArcIncidenceSweepBranchPredicate
@@ -4134,6 +4135,7 @@ proptest! {
         );
     }
 
+    /// Vary workplane origin, center, radius and normal displacement while retaining the projected start endpoint.
     #[test]
     fn sketch_projected_point_on_arc_rows_replay_identity_workplane_branches(
         ox in -4_i16..=4,
@@ -4187,7 +4189,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 7);
+        prop_assert_eq!(lowered.rows.len(), 9);
         prop_assert_eq!(lowered.rows[0].strategy, Some(SketchResidualStrategy::WorkplaneUnitQuaternion));
         let arc_rows = lowered.rows[1..]
             .iter()
@@ -4195,7 +4197,7 @@ proptest! {
         prop_assert!(arc_rows);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 7);
+        prop_assert_eq!(forms.forms.len(), 9);
         prop_assert_eq!(
             forms.forms[4].kind,
             SketchResidualFormKind::ProjectedArcIncidenceSweepBranchPredicate

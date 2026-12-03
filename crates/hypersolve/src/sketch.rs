@@ -461,11 +461,10 @@ impl SketchArcLengthSweep {
 
 /// Explicit retained branch for point-on-circular-arc incidence.
 ///
-/// A point on the parent circle can lie on either the minor sweep or the
-/// complementary major sweep. Major sweeps are unions of two half-plane
-/// regions, so the major variants carry an additional half-branch. This keeps
-/// the exact replay package conjunctive and report-bearing, following the exact-geometric-computation model, instead of hiding an
-/// angle-wrap disjunction in a floating proposal.
+/// Each selection includes its sector boundaries. At antipodal endpoints the
+/// direction selects a semicircle. At coincident endpoints the minor selection
+/// contains only that point, and the two complementary major halves together
+/// cover the circle. Construction preflight separately flags coincident arc endpoints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchArcPointSweep {
     /// Counterclockwise minor sweep from start radius to end radius.
@@ -495,17 +494,18 @@ impl SketchArcPointSweep {
         }
     }
 
-    /// Ordered radius-cross tests and their signs. A minor sweep needs both half-planes.
-    /// A major selection checks its specified half, including the zero boundary.
-    pub(crate) fn point_cross_signs(self) -> Vec<(ArcPointBranchPredicate, i8)> {
+    /// Ordered signed sector tests. A minor sweep also bounds angular travel from the start.
+    pub(crate) fn point_predicates(self) -> Vec<(ArcPointBranchPredicate, i8)> {
         match self {
             Self::CounterClockwiseMinor => vec![
                 (ArcPointBranchPredicate::StartToPoint, 1),
                 (ArcPointBranchPredicate::PointToEnd, 1),
+                (ArcPointBranchPredicate::MinorAngleBound, 1),
             ],
             Self::ClockwiseMinor => vec![
                 (ArcPointBranchPredicate::StartToPoint, -1),
                 (ArcPointBranchPredicate::PointToEnd, -1),
+                (ArcPointBranchPredicate::MinorAngleBound, 1),
             ],
             Self::CounterClockwiseMajorAfterStart => {
                 vec![(ArcPointBranchPredicate::StartToPoint, 1)]
@@ -698,7 +698,8 @@ pub enum SketchConstraintKind {
     /// Project the spatial point relative to the workplane origin. In addition to the unit-frame
     /// equality, lowering checks the start, end and projected point against the same squared
     /// radius. Signed cross-product inequalities select the requested sweep and, for a major arc,
-    /// its specified half. Equality at a sector boundary is admitted.
+    /// its specified half. The same positive-radius and minor-angle checks as
+    /// [`Self::PointOnArc2`] apply in the plane.
     ProjectedPointOnArc3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1497,14 +1498,10 @@ pub enum SketchConstraintKind {
         /// Circle entity.
         circle: SketchEntityHandle,
     },
-    /// Point-on-circular-arc incidence with retained sweep branch.
-    ///
-    /// Lowering proves both arc endpoints on the retained radius circle, the
-    /// point on that same radius circle, the selected sweep orientation, and
-    /// the selected point-sector branch. Major arcs carry an explicit
-    /// half-branch through [`SketchArcPointSweep`] so exact replay remains a
-    /// conjunction of reportable predicates. This follows the exact-geometric-computation model: arc membership is retained branch
-    /// evidence, not a rounded angle or tolerance check.
+    /// Require the point and both endpoints to lie on the circle of the retained
+    /// positive radius. Replay includes each closed sector boundary and checks
+    /// the angular extent of a minor arc. See [`SketchArcPointSweep`] for major
+    /// half selection and coincident or antipodal endpoints.
     PointOnArc2 {
         /// Point entity.
         point: SketchEntityHandle,
@@ -2130,7 +2127,7 @@ pub enum SketchResidualFormKind {
     NonnegativePointLineDistance,
     /// Squared length of one planar or projected direction. Replay requires it to be positive.
     PositiveDirectionLengthSquared,
-    /// Unsquared radius of an arc participating in oriented contact. Replay requires strict positivity.
+    /// Unsquared radius of an arc used for a sweep or oriented contact. Replay requires strict positivity.
     PositiveArcRadius,
     /// Product of the two line-pair dot products. Ordinary angle equality requires a nonnegative sign.
     NonnegativeAngleDotProduct,
@@ -4602,6 +4599,10 @@ impl SketchSolveProblem {
                         residual,
                     }
                 }));
+                forms.push(positive_arc_radius_form(
+                    parts.arc.radius,
+                    SketchResidualStrategy::ProjectedPointArcIncidence,
+                ));
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -5602,6 +5603,10 @@ impl SketchSolveProblem {
                             residual,
                         }),
                 );
+                forms.push(positive_arc_radius_form(
+                    parts.radius,
+                    SketchResidualStrategy::PointArcIncidence,
+                ));
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -7562,11 +7567,6 @@ impl SketchSolveProblem {
                 arc,
                 sweep,
             } => {
-                // A projected point-on-arc relation is more than circle
-                // incidence: it also replays the retained endpoint/radius
-                // facts and the selected sweep/point branch. This keeps
-                // the exact-decision discipline exact branch boundary explicit, while
-                // the unit-quaternion construction quaternion frame supplies exact U/V axes.
                 let Some(parts) = self.projected_point_arc_incidence_exprs(
                     workplane, point, arc, sweep, constraint, rows,
                 ) else {
@@ -7621,6 +7621,14 @@ impl SketchSolveProblem {
                         Real::one(),
                     );
                 }
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "positive arc radius",
+                    parts.arc.radius,
+                    SketchResidualStrategy::ProjectedPointArcIncidence,
+                );
             }
             SketchConstraintKind::ProjectedPointOnLine3 {
                 workplane,
@@ -10371,10 +10379,6 @@ impl SketchSolveProblem {
                 );
             }
             SketchConstraintKind::PointOnArc2 { point, arc, sweep } => {
-                // Point-on-arc incidence is a retained branch package, not a
-                // point-on-circle shortcut. The exact-decision discipline requires the endpoint
-                // radius facts, point radius fact, selected sweep predicate,
-                // and selected point-sector predicate to replay explicitly.
                 let Some(parts) =
                     self.point_arc_incidence_exprs(point, arc, sweep, constraint, rows)
                 else {
@@ -10421,6 +10425,14 @@ impl SketchSolveProblem {
                         Real::one(),
                     );
                 }
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "positive arc radius",
+                    parts.radius,
+                    SketchResidualStrategy::PointArcIncidence,
+                );
             }
             SketchConstraintKind::PointOnCubic2 {
                 point,

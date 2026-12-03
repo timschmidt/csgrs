@@ -711,12 +711,7 @@ pub mod incidence {
         }
     }
 
-    /// Add a 2D point-on-circular-arc incidence relation.
-    ///
-    /// This is stronger than point-on-circle: the point must satisfy the
-    /// retained radius equation and the selected arc-sector branch. Major arcs
-    /// carry an explicit point half-branch so exact replay stays conjunctive
-    /// and reportable, following the exact-geometric-computation boundary.
+    /// Require membership on a positive-radius planar arc with the closed sector selected by [`SketchArcPointSweep`].
     pub fn point_on_arc2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -760,12 +755,7 @@ pub mod incidence {
         }
     }
 
-    /// Add a projected 3D point-on-2D-circular-arc incidence relation.
-    ///
-    /// This is the retained arc counterpart of projected point-on-circle: the
-    /// projected point must lie on the parent circle and on the selected arc
-    /// sweep branch. Major arcs carry an explicit point half-branch so exact
-    /// replay remains a conjunction of reportable predicates, following the exactness boundary. The workplane axes use the unit-quaternion frame.
+    /// Project through the unit workplane frame and check the same radius and sector as [`point_on_arc2`].
     pub fn projected_point_on_arc3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

@@ -8253,6 +8253,7 @@ fn sketch_circle_circle_tangent_replays_internal_external_branch_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Check planar quarter-arc membership, rejection outside its sector and diagnostics for a distance used as an arc.
 #[test]
 fn sketch_point_on_arc_replays_radius_and_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -8287,14 +8288,14 @@ fn sketch_point_on_arc_replays_radius_and_branch_rows() {
     );
 
     let lowered = sketch.lower_to_problem();
-    assert_eq!(lowered.problem.constraints.len(), 12);
+    assert_eq!(lowered.problem.constraints.len(), 16);
     assert_eq!(
         lowered
             .rows
             .iter()
             .filter(|row| row.strategy == Some(SketchResidualStrategy::PointArcIncidence))
             .count(),
-        12
+        16
     );
     assert_eq!(
         lowered.rows.last().unwrap().status,
@@ -8313,13 +8314,13 @@ fn sketch_point_on_arc_replays_radius_and_branch_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[11].status,
+        certification.rows[13].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 6);
+    assert_eq!(forms.forms.len(), 8);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::ArcIncidenceEndpointRadiusPolynomial
@@ -8347,6 +8348,7 @@ fn sketch_point_on_arc_replays_radius_and_branch_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Project two spatial queries into a translated XY plane and check their branch rows and the malformed-arc diagnostic.
 #[test]
 fn sketch_projected_point_on_arc_replays_radius_and_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -8387,7 +8389,7 @@ fn sketch_projected_point_on_arc_replays_radius_and_branch_rows() {
     );
 
     let lowered = sketch.lower_to_problem();
-    assert_eq!(lowered.problem.constraints.len(), 14);
+    assert_eq!(lowered.problem.constraints.len(), 18);
     assert_eq!(
         lowered
             .rows
@@ -8397,7 +8399,7 @@ fn sketch_projected_point_on_arc_replays_radius_and_branch_rows() {
                     || row.strategy == Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
             })
             .count(),
-        14
+        18
     );
     assert_eq!(
         lowered.rows.last().unwrap().status,
@@ -8416,13 +8418,13 @@ fn sketch_projected_point_on_arc_replays_radius_and_branch_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[13].status,
+        certification.rows[15].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 7);
+    assert_eq!(forms.forms.len(), 9);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial

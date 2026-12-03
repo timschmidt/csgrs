@@ -1,9 +1,10 @@
+//! Translate a planar quarter circle and vary its positive radius and replay its closed start endpoint.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchArcPointSweep,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    SketchArcPointSweep, SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy,
+    SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -32,11 +33,13 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 6);
-    assert!(lowered
-        .rows
-        .iter()
-        .all(|row| { row.strategy == Some(SketchResidualStrategy::PointArcIncidence) }));
+    assert_eq!(lowered.problem.constraints.len(), 8);
+    assert!(
+        lowered
+            .rows
+            .iter()
+            .all(|row| { row.strategy == Some(SketchResidualStrategy::PointArcIncidence) })
+    );
 
     let certification = certify_candidate(
         &lowered.problem.analyze(),
@@ -53,5 +56,14 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(
         forms.forms[5].kind,
         SketchResidualFormKind::ArcIncidencePointBranchPredicate
+    );
+    assert_eq!(forms.forms.len(), 8);
+    assert_eq!(
+        forms.forms[6].kind,
+        SketchResidualFormKind::ArcIncidencePointBranchPredicate
+    );
+    assert_eq!(
+        forms.forms[7].kind,
+        SketchResidualFormKind::PositiveArcRadius
     );
 });

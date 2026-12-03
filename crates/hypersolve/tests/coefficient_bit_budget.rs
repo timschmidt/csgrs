@@ -5,6 +5,7 @@ use hypersolve::work_budget::{
     with_budget, with_coefficient_bit_limit,
 };
 
+/// Cross nested ceilings with observations around native-word and folding boundaries, then retry at the exact limit.
 #[test]
 fn outermost_exceeded_limit_owns_the_failure() {
     let word_boundary = 1_u64 << 32;
@@ -61,6 +62,7 @@ fn outermost_exceeded_limit_owns_the_failure() {
     }
 }
 
+/// Check which nested ceiling owns the first denial, including its reported text and unchanged counters.
 #[test]
 fn first_receipt_names_the_outermost_limit_that_denied_work() {
     for request in [23, usize::MAX as u64] {
@@ -98,6 +100,7 @@ fn first_receipt_names_the_outermost_limit_that_denied_work() {
     }
 }
 
+/// Round-trip full-width coefficient denials and check the storage size and optional-receipt niche.
 #[test]
 fn denial_above_the_word_ceiling_reports_exact_counts() {
     let ceiling = u64::from(u32::MAX);
@@ -146,6 +149,7 @@ fn denial_above_the_word_ceiling_reports_exact_counts() {
     );
 }
 
+/// Reconstruct valid unit, coefficient and cancellation receipts and reject impossible counter combinations.
 #[test]
 fn receipts_are_built_only_for_reportable_denials() {
     let word = u64::try_from(usize::MAX).unwrap();
@@ -184,6 +188,7 @@ fn receipts_are_built_only_for_reportable_denials() {
     }
 }
 
+/// Use the denominator of −1/256 to force a ten-bit materialized coefficient, then consume the retried product.
 #[test]
 fn materialized_product_counts_denominator_bits_and_recovers_after_denial() {
     use hyperreal::Real;
@@ -216,6 +221,7 @@ fn materialized_product_counts_denominator_bits_and_recovers_after_denial() {
     assert_eq!(completed.result, Ok(()));
 }
 
+/// Exercise addition, subtraction and exact cancellation under the bit ceiling on the final tensor.
 #[test]
 fn fused_tensor_products_check_the_materialized_coefficients() {
     use hyperreal::Real;

@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Selected sketch arcs and work-budget observations (2026-12-03)
+
+Regenerate planar and projected point-on-arc certificates. Both now append
+a check that the source radius is strictly positive. A minor sweep also appends
+the inclusive start-radius dot-product bound before that radius check.
+Existing determinant rows keep their order within the constraint. At coincident
+positive-radius endpoints, the zero-angle minor sweep admits only the endpoint.
+Each major selection still admits its named closed half. Construction preflight
+continues to flag coincident endpoints.
+
+In `work_budget::consume`, `Cancellation` polls active tokens and
+`CoefficientGrowth` observes the supplied bit count. Earlier versions could
+report cancellation for either request with no cancelled token. Use
+`observe_coefficient_bits` for observations wider than `usize` on 32-bit
+targets. Neither observation spends refinement or promotion units.
+
+A child `with_budget` or `with_coefficient_bit_limit` now checks enclosing
+cancellation before publishing a value. Handle its outer `BudgetOutcome` even
+when the callback completed without polling. An existing denial retains its
+original kind and counts.
+
 ## Structural degree and partial candidate bindings (2026-12-03)
 
 Rebuild cached solver classifications for positive integer powers above

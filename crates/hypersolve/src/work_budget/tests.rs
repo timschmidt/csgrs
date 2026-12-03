@@ -1,9 +1,12 @@
+//! Validate thread-local work ownership, coefficient receipts and cooperative cancellation.
+
 use super::{
     BudgetExceeded, CancellationToken, WorkBudget, WorkKind, WorkUsage, consume, exhaustion,
     is_active, observe_coefficient_bits, with_budget, with_cancellable_budget,
     with_coefficient_bit_limit,
 };
 
+/// Charge refinements and promotions to both scopes and expose each scope’s own totals.
 #[test]
 fn work_is_shared_across_kinds_and_nested_scopes() {
     let outcome = with_budget(
@@ -46,6 +49,7 @@ fn work_is_shared_across_kinds_and_nested_scopes() {
     assert!(!is_active());
 }
 
+/// Exhaust an enclosing counter and retain its first denial despite a larger inner allowance.
 #[test]
 fn ignored_failure_cannot_publish_success_or_replenish_a_parent() {
     let expected = BudgetExceeded::new(WorkKind::RootRefinement, 1, 1, 1).unwrap();
@@ -78,6 +82,7 @@ fn ignored_failure_cannot_publish_success_or_replenish_a_parent() {
     assert_eq!(exhaustion(), None);
 }
 
+/// Reject inner work without spending the independent remainder of the parent’s allowance.
 #[test]
 fn smaller_inner_budget_can_fail_without_poisoning_outer_work() {
     let outcome = with_budget(
@@ -96,6 +101,7 @@ fn smaller_inner_budget_can_fail_without_poisoning_outer_work() {
     assert_eq!(outcome.usage.refinements, 2);
 }
 
+/// Unwind a nested callback and check that the parent keeps its charged work and usable remainder.
 #[test]
 fn scopes_restore_after_unwinding_without_refunding_admitted_work() {
     let outer = with_budget(
@@ -126,6 +132,7 @@ fn scopes_restore_after_unwinding_without_refunding_admitted_work() {
     assert!(!is_active());
 }
 
+/// Check that a spawned worker starts outside the caller’s thread-local stack.
 #[test]
 fn threads_start_without_a_budget() {
     let outcome = with_budget(WorkBudget::ZERO, || {
@@ -139,6 +146,7 @@ fn threads_start_without_a_budget() {
     assert!(outcome.result.is_ok());
 }
 
+/// Spend a full native word of refinements and deny the next unit before overflow.
 #[test]
 fn work_counter_overflow_is_a_typed_failure() {
     let maximal = with_budget(
@@ -155,6 +163,7 @@ fn work_counter_overflow_is_a_typed_failure() {
     assert_eq!(maximal.usage.refinements, usize::MAX);
 }
 
+/// Refine a selected root of x² − 2 across two calls and compare a larger-budget retry to exact interval widths.
 #[test]
 fn native_root_refinements_share_the_outer_operation_budget() {
     use crate::{
@@ -226,6 +235,7 @@ fn native_root_refinements_share_the_outer_operation_budget() {
     }
 }
 
+/// Propagate the first cancellation receipt across work kinds and discard the callback result.
 #[test]
 fn cancelled_token_denies_work_and_publishes_no_value() {
     let token = CancellationToken::new();
@@ -252,6 +262,7 @@ fn cancelled_token_denies_work_and_publishes_no_value() {
     );
 }
 
+/// Poll a newly cancelled token after two charged units and retain those units in the receipt of usage.
 #[test]
 fn cancellation_during_an_operation_stops_its_next_check() {
     let token = CancellationToken::new();
@@ -283,6 +294,7 @@ fn cancellation_during_an_operation_stops_its_next_check() {
     );
 }
 
+/// Exercise both directions of nesting while charging continued work only to still-active scopes.
 #[test]
 fn outer_cancellation_stops_nested_scopes_but_inner_cancellation_does_not_poison_the_parent() {
     let outer = CancellationToken::new();
@@ -312,6 +324,7 @@ fn outer_cancellation_stops_nested_scopes_but_inner_cancellation_does_not_poison
     assert!(!is_active());
 }
 
+/// Coordinate a worker and cancelling thread with barriers and check the exact number of admitted units.
 #[test]
 fn cancellation_from_another_thread_reaches_a_running_operation() {
     use std::sync::{Arc, Barrier};
@@ -345,6 +358,7 @@ fn cancellation_from_another_thread_reaches_a_running_operation() {
     assert!(!is_active());
 }
 
+/// Retry native refinement with a fresh token and compare the enclosure to an unbudgeted reference.
 #[test]
 fn cancelled_root_refinement_retries_with_a_new_token() {
     use crate::{
@@ -388,6 +402,7 @@ fn cancelled_root_refinement_retries_with_a_new_token() {
     assert_eq!(report.refined_interval, baseline.refined_interval);
 }
 
+/// Accept a coefficient exactly at its ceiling and preserve the first larger observation across later requests.
 #[test]
 fn coefficient_bit_limit_denies_larger_coefficients_only() {
     let outcome = with_coefficient_bit_limit(64, || {
@@ -422,6 +437,7 @@ fn coefficient_bit_limit_denies_larger_coefficients_only() {
     );
 }
 
+/// Check local coefficient denial, then enforce the parent ceiling inside an ordinary budget.
 #[test]
 fn coefficient_bit_limits_nest_like_budgets() {
     let outcome = with_coefficient_bit_limit(100, || {
@@ -442,6 +458,7 @@ fn coefficient_bit_limits_nest_like_budgets() {
     assert!(!is_active());
 }
 
+/// Count retained references across an unpolled cancellation and a successful fresh-token retry.
 #[test]
 fn cancellation_publication_drops_unpolled_result_and_allows_fresh_retry() {
     let token = CancellationToken::new();
@@ -471,6 +488,7 @@ fn cancellation_publication_drops_unpolled_result_and_allows_fresh_retry() {
     assert!(!is_active());
 }
 
+/// Confirm that the callback executes on a pre-cancelled token while publication rejects its value.
 #[test]
 fn cancellation_publication_observes_precancelled_token_after_callback() {
     let token = CancellationToken::new();
@@ -489,6 +507,7 @@ fn cancellation_publication_observes_precancelled_token_after_callback() {
     assert!(!is_active());
 }
 
+/// Cancel a synchronized worker before its final publication and check destruction of the discarded value.
 #[test]
 fn cancellation_publication_observes_cross_thread_request() {
     use std::sync::{Arc, Barrier};
@@ -516,6 +535,7 @@ fn cancellation_publication_observes_cross_thread_request() {
     assert!(!is_active());
 }
 
+/// Observe parent cancellation during publication of a child with a different token.
 #[test]
 fn cancellation_publication_propagates_unpolled_parent_request() {
     let parent = CancellationToken::new();
@@ -534,6 +554,7 @@ fn cancellation_publication_propagates_unpolled_parent_request() {
     assert!(!is_active());
 }
 
+/// Cancel the child at publication and spend the parent’s exact remaining allowance.
 #[test]
 fn cancellation_publication_keeps_inner_request_local() {
     let child = CancellationToken::new();
@@ -560,6 +581,7 @@ fn cancellation_publication_keeps_inner_request_local() {
     assert!(!is_active());
 }
 
+/// Keep an earlier refinement denial when a token is cancelled before return.
 #[test]
 fn cancellation_publication_preserves_first_failure() {
     let token = CancellationToken::new();
@@ -574,6 +596,7 @@ fn cancellation_publication_preserves_first_failure() {
     assert!(!is_active());
 }
 
+/// Unwind a cancelled child and verify accounting and subsequent publication by its parent.
 #[test]
 fn cancellation_publication_unwinding_restores_parent() {
     let child = CancellationToken::new();
@@ -602,6 +625,7 @@ fn cancellation_publication_unwinding_restores_parent() {
     assert!(!is_active());
 }
 
+/// Return values from zero-work ordinary and uncancelled scopes with empty usage.
 #[test]
 fn cancellation_publication_ordinary_budget_and_uncancelled_scope_keep_values() {
     let plain = with_budget(WorkBudget::ZERO, || 47);
@@ -615,10 +639,16 @@ fn cancellation_publication_ordinary_budget_and_uncancelled_scope_keep_values() 
     assert!(!is_active());
 }
 
+/// Run the unpublished result’s destructor under the restored parent and charge its work there.
 #[test]
 fn cancellation_publication_drops_result_after_restoring_parent() {
-    struct Returned<'a>(&'a std::cell::Cell<bool>);
+    /// Mark and charge destruction of a value whose child scope lost publication.
+    struct Returned<'a>(
+        /// Becomes true once the destructor runs inside the restored parent scope.
+        &'a std::cell::Cell<bool>,
+    );
     impl Drop for Returned<'_> {
+        /// Charge one parent refinement and record that disposal happened before returning.
         fn drop(&mut self) {
             assert!(is_active(), "the enclosing budget must remain active");
             assert_eq!(exhaustion(), None, "the cancelled child must be removed");
@@ -661,4 +691,66 @@ fn cancellation_publication_drops_result_after_restoring_parent() {
     assert_eq!(outer.usage.promotions, 0);
     assert!(!is_active());
     assert_eq!(exhaustion(), None);
+}
+
+/// Coefficient observations spend no units and report the actual enclosing bit limit.
+#[test]
+fn consume_coefficient_growth_observes_the_supplied_bit_count() {
+    let expected = BudgetExceeded::new(WorkKind::CoefficientGrowth, 12, 0, 13).unwrap();
+    let outcome = with_budget(WorkBudget::ZERO, || {
+        assert_eq!(consume(WorkKind::CoefficientGrowth, usize::MAX), Ok(()));
+        let child = with_coefficient_bit_limit(12, || {
+            assert_eq!(consume(WorkKind::CoefficientGrowth, 12), Ok(()));
+            assert_eq!(consume(WorkKind::CoefficientGrowth, 13), Err(expected));
+        });
+        assert_eq!(child.result, Err(expected));
+        assert_eq!(child.usage, WorkUsage::default());
+        assert_eq!(exhaustion(), None);
+    });
+    assert_eq!(outcome.result, Ok(()));
+    assert_eq!(outcome.usage, WorkUsage::default());
+}
+/// A cancellation poll consumes no units, including with a zero budget and no token.
+#[test]
+fn consume_cancellation_reports_only_an_actual_request() {
+    let plain = with_budget(WorkBudget::ZERO, || consume(WorkKind::Cancellation, 7));
+    assert_eq!(plain.result, Ok(Ok(())));
+    assert_eq!(plain.usage, WorkUsage::default());
+    let token = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::ZERO, &token, || {
+        assert_eq!(consume(WorkKind::Cancellation, 7), Ok(()));
+        token.cancel();
+        consume(WorkKind::Cancellation, 7)
+    });
+    assert_eq!(
+        stopped.result,
+        Err(BudgetExceeded::new(WorkKind::Cancellation, 0, 0, 7).unwrap())
+    );
+    assert_eq!(stopped.usage, WorkUsage::default());
+}
+
+/// An ordinary or coefficient-limited child must observe cancellation of its parent
+/// before returning a value even when its callback spent no work units.
+#[test]
+fn plain_nested_publication_observes_its_enclosing_token() {
+    for coefficient_limit in [false, true] {
+        let token = CancellationToken::new();
+        let cancelled = BudgetExceeded::new(WorkKind::Cancellation, 0, 0, 0).unwrap();
+        let result = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            let operation = || {
+                token.cancel();
+                7
+            };
+            let inner = if coefficient_limit {
+                with_coefficient_bit_limit(8, operation)
+            } else {
+                with_budget(WorkBudget::ZERO, operation)
+            };
+            assert_eq!(inner.result, Err(cancelled));
+            assert_eq!(inner.usage, WorkUsage::default());
+        });
+        assert_eq!(result.result, Err(cancelled));
+        assert!(!is_active());
+        assert_eq!(with_budget(WorkBudget::ZERO, || 9).result, Ok(9));
+    }
 }

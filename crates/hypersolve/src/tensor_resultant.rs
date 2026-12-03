@@ -258,8 +258,9 @@ impl DenseTensorPolynomial {
         .then(|| flat_index(&self.dimensions, exponents))
     }
 
-    // Reports the largest exact rational coefficient to an active coefficient
-    // bit limit; an oversized product is unavailable, never truncated.
+    /// Check the largest stored rational numerator-plus-denominator bit count before publication.
+    /// An exhausted scope returns `None`. Other scalar representations supply no bit observation
+    /// of their own, and this check does not bound intermediate products.
     #[inline(always)]
     fn within_coefficient_bit_limit(self) -> Option<Self> {
         if !crate::work_budget::is_active() {

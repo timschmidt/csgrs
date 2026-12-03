@@ -1,9 +1,10 @@
+//! Translate a spatial query and XY workplane independently of its height and replay its closed start endpoint.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchArcPointSweep,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    SketchArcPointSweep, SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy,
+    SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -51,14 +52,16 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 7);
+    assert_eq!(lowered.problem.constraints.len(), 9);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
     );
-    assert!(lowered.rows[1..]
-        .iter()
-        .all(|row| { row.strategy == Some(SketchResidualStrategy::ProjectedPointArcIncidence) }));
+    assert!(
+        lowered.rows[1..].iter().all(|row| {
+            row.strategy == Some(SketchResidualStrategy::ProjectedPointArcIncidence)
+        })
+    );
 
     let certification = certify_candidate(
         &lowered.problem.analyze(),
@@ -75,5 +78,14 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(
         forms.forms[6].kind,
         SketchResidualFormKind::ProjectedArcIncidencePointBranchPredicate
+    );
+    assert_eq!(forms.forms.len(), 9);
+    assert_eq!(
+        forms.forms[7].kind,
+        SketchResidualFormKind::ProjectedArcIncidencePointBranchPredicate
+    );
+    assert_eq!(
+        forms.forms[8].kind,
+        SketchResidualFormKind::PositiveArcRadius
     );
 });

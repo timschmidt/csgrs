@@ -13,27 +13,25 @@ pub(crate) struct ArcPointIncidenceExprs {
     /// Signed orientation predicate certifying the retained arc sweep branch.
     /// Callers lower this as `>= 0`.
     pub(crate) sweep_branch: Expr,
-    /// Signed orientation predicates certifying the point's location on the
+    /// Inclusive sector predicates certifying the point's location on the
     /// selected sweep branch. Callers lower each as `>= 0`.
     pub(crate) point_branch: Vec<Expr>,
+    /// Unsquared source radius. A selected radial direction requires strict positivity.
+    pub(crate) radius: Expr,
 }
 
 /// Build exact rows for a retained point lying on a selected circular-arc
 /// sweep branch.
 ///
 /// Let `s = start - center`, `e = end - center`, and `p = point - center`.
-/// The package contains:
+/// Each radial vector must have squared length `radius²`, with `radius > 0`.
+/// Determinants select the sweep orientation and the closed half-planes
+/// containing the query. A major arc uses the half named by the caller.
 ///
-/// - `|s|^2 - radius^2 == 0`;
-/// - `|e|^2 - radius^2 == 0`;
-/// - `|p|^2 - radius^2 == 0`;
-/// - a signed `s x e` predicate proving the retained sweep direction/size;
-/// - one or two signed point-sector predicates.
-///
-/// Minor sweeps are a conjunction of two half-planes. Major sweeps are the
-/// union of two half-plane regions, so [`SketchArcPointSweep`] deliberately
-/// carries an additional half-branch (`AfterStart` or `BeforeEnd`) that makes
-/// replay a conjunction for the selected half.
+/// On a minor arc the angle from the start to the query is at most the angle
+/// from the start to the end. Cosine decreases on [0, π], so this requires
+/// `s · p ≥ s · e`. For coincident endpoints this admits only the start,
+/// even though the antipode also lies on both determinant boundaries.
 pub(crate) fn arc_point_incidence_exprs(
     center: &[Expr; 2],
     start: &[Expr; 2],
@@ -63,15 +61,23 @@ pub(crate) fn arc_point_incidence_exprs(
             squared_norm2(&start_radius) - radius.clone() * radius.clone(),
             squared_norm2(&end_radius) - radius.clone() * radius.clone(),
         ],
-        point_radius: squared_norm2(&point_radius) - radius.clone() * radius,
+        point_radius: squared_norm2(&point_radius) - radius.clone() * radius.clone(),
+        radius,
         sweep_branch: signed_for_nonnegative(start_cross_end, sweep.arc_cross_sign()),
         point_branch: sweep
-            .point_cross_signs()
+            .point_predicates()
             .into_iter()
             .map(|(kind, sign)| {
                 let predicate = match kind {
                     ArcPointBranchPredicate::StartToPoint => start_cross_point.clone(),
                     ArcPointBranchPredicate::PointToEnd => point_cross_end.clone(),
+                    ArcPointBranchPredicate::MinorAngleBound => dot2(
+                        &start_radius,
+                        &[
+                            point[0].clone() - end[0].clone(),
+                            point[1].clone() - end[1].clone(),
+                        ],
+                    ),
                 };
                 signed_for_nonnegative(predicate, sign)
             })
@@ -79,13 +85,15 @@ pub(crate) fn arc_point_incidence_exprs(
     }
 }
 
-/// Select which pair of radius vectors defines a point-sector half-plane.
+/// Select the determinant or scalar product that bounds the point on its retained sweep.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ArcPointBranchPredicate {
     /// Determinant from the start radius to the candidate radius.
     StartToPoint,
     /// Determinant from the candidate radius to the end radius.
     PointToEnd,
+    /// Start radius dotted with the displacement from the end to the query.
+    MinorAngleBound,
 }
 
 /// Negate a determinant for a negative branch sign so every sector test can use an inclusive
