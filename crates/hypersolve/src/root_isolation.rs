@@ -2535,8 +2535,10 @@ pub fn polynomial_has_one_distinct_root_in_open_interval(
     polynomial_has_one_distinct_root_with_ownership(polynomial, lower, upper, policy, false, false)
 }
 
-/// Test for a unique distinct root with the supplied endpoint inclusion flags. Definite endpoint roots
-/// are counted separately from open-cell roots.
+/// Decide uniqueness on an increasing interval with independently owned endpoints.
+///
+/// Count endpoint roots separately from interior roots. An identically zero
+/// polynomial has infinitely many roots for every ownership choice.
 pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
     polynomial: &[Real],
     lower: &Real,
@@ -2585,6 +2587,16 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
         Some((lower_sign, upper_sign)),
         policy,
     )?;
+    if variations == 0 && root_at_lower && root_at_upper && endpoint_roots == 1 {
+        // Zero variation bounds the open roots only for a nonzero polynomial.
+        // Both endpoints vanish, so neither can serve as a nonzero witness.
+        return crate::resultant::is_zero_polynomial(
+            polynomial,
+            PredicatePolicy::MAX_REFINEMENT_PRECISION,
+        )
+        .ok()
+        .map(|zero| !zero);
+    }
     if variations <= 1 {
         let root_count = variations.checked_add(endpoint_roots)?;
         return Some(root_count == 1);
@@ -4366,6 +4378,33 @@ mod tests {
             .is_none(),
             "a singleton missing either endpoint is empty"
         );
+    }
+
+    /// Every point of a nonempty open interval annihilates the zero polynomial.
+    /// Assigning either endpoint to a neighboring cell cannot yield an isolated root.
+    #[test]
+    fn zero_polynomial_has_no_unique_root_under_any_endpoint_ownership() {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for length in 1..=4 {
+                let coefficients = vec![Real::zero(); length];
+                for lower in [false, true] {
+                    for upper in [false, true] {
+                        assert_eq!(
+                            polynomial_has_one_distinct_root_with_ownership(
+                                &coefficients,
+                                &real(0),
+                                &real(1),
+                                policy,
+                                lower,
+                                upper,
+                            ),
+                            Some(false),
+                            "length {length}, endpoint ownership ({lower}, {upper})"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// Compare endpoint contributions under open, closed and half-open ownership.

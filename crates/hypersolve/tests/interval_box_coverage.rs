@@ -1,3 +1,5 @@
+//! Check when a point replay supplies enough evidence for an entire variable box.
+
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
 use hypersolve::{
@@ -6,6 +8,7 @@ use hypersolve::{
     certify_interval_box_candidate, context_from_problem,
 };
 
+/// Build x³ = 0 with a second variable independent of the residual.
 fn cubic_problem(center: i64) -> Problem {
     let mut problem = Problem::default();
     problem.add_variable("x", Real::from(center));
@@ -15,6 +18,7 @@ fn cubic_problem(center: i64) -> Problem {
     problem
 }
 
+/// Bind an integer radius to the supplied symbol, including invalid negative controls.
 fn ball(symbol: u32, radius: i64) -> VariableBall {
     VariableBall {
         symbol: SymbolId(symbol),
@@ -22,6 +26,7 @@ fn ball(symbol: u32, radius: i64) -> VariableBall {
     }
 }
 
+/// Retain the midpoint verdict as a point receipt when the cubic varies across its zero.
 #[test]
 fn cubic_center_cannot_certify_a_box_that_contains_both_outcomes() {
     // Both [-1,1] and [0,2] contain x=0 (satisfied) and x=1 (violated).
@@ -55,6 +60,7 @@ fn cubic_center_cannot_certify_a_box_that_contains_both_outcomes() {
     }
 }
 
+/// Changing only an unused variable preserves the midpoint verdict on the entire box.
 #[test]
 fn constant_dependencies_and_singleton_coordinates_transport_point_evidence() {
     for center in [0, 1] {
@@ -86,6 +92,7 @@ fn constant_dependencies_and_singleton_coordinates_transport_point_evidence() {
     }
 }
 
+/// Exercise both row orders with an inactive prefix and a fixed second coordinate.
 #[test]
 fn only_a_whole_box_violation_decides_a_mixed_report() {
     for center in [0, 1] {
@@ -121,13 +128,19 @@ fn only_a_whole_box_violation_decides_a_mixed_report() {
                             Status::Unknown
                         }
                     );
-                    assert_eq!(report.certification.unwrap().rows.len(), 2);
+                    let replay = report.certification.unwrap();
+                    assert_eq!(replay.rows.len(), 2);
+                    for (index, row) in replay.rows.iter().enumerate() {
+                        assert_eq!(row.constraint_index, index + 1);
+                        assert_eq!(row.name, problem.constraints[index + 1].name);
+                    }
                 }
             }
         }
     }
 }
 
+/// Use the final radius for a repeated external symbol while validating every input radius.
 #[test]
 fn external_context_symbols_and_repeated_ball_bindings_follow_replay() {
     let symbol = SymbolId(37);
@@ -159,8 +172,8 @@ fn external_context_symbols_and_repeated_ball_bindings_follow_replay() {
     }
 }
 
-// sin(e+1) - sin(e)cos(1) - cos(e)sin(1) = 0.
-// The shift survives exactly and lies below the terminal precision.
+/// Subtract 2⁻²⁰⁴⁸ from the sine addition identity to construct a strictly negative
+/// residual whose sign can reach the approximate terminal.
 fn hidden_negative() -> Real {
     (Real::e() + Real::one()).sin()
         - Real::e().sin() * Real::one().cos()
@@ -168,6 +181,7 @@ fn hidden_negative() -> Real {
         - Real::from(2).powi_i64(-2048).unwrap()
 }
 
+/// Keep the qualified sign receipt and account for it as uncertainty in the box verdict.
 #[test]
 fn approximate_ball_receipt_is_preserved_without_a_box_certificate() {
     let mut problem = Problem::default();
@@ -197,6 +211,7 @@ fn approximate_ball_receipt_is_preserved_without_a_box_certificate() {
     assert!(replay.has_only_uncertainty());
 }
 
+/// Classify every combination of ball certainty and satisfaction for the summary counters.
 #[test]
 fn satisfaction_and_violation_counts_require_certified_ball_receipts() {
     use hyperlimit::Certainty;

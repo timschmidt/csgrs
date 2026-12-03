@@ -7,11 +7,16 @@ use hypersolve::{
     SymbolId, VariableBall, certify_interval_box_candidate, context_from_problem,
 };
 
-// Returns den² times the polynomial evaluated at (x/den, y/den).
+/// Evaluate the conic at rational coordinates, scaled by the positive square of
+/// their common nonzero denominator so integer arithmetic preserves its sign.
 fn value([a, b, c, d, e, f]: [i64; 6], x: i64, y: i64, den: i64) -> i64 {
     a * x * x + b * x * y + c * y * y + (d * x + e * y) * den + f * den * den
 }
 
+/// Return the signs of the minimum and maximum over sorted closed integer bounds.
+/// Corners, edge stationary points and an isolated interior critical point suffice.
+/// A stationary line attains its value on the boundary as well. The packet bounds
+/// in `check` keep the scaled evaluations representable in `i64`.
 pub fn extrema_signs(coeffs: [i64; 6], xs: [i64; 2], ys: [i64; 2]) -> (i64, i64) {
     let [a, b, c, d, e, _] = coeffs;
     let mut signs = (1, -1);
@@ -41,6 +46,11 @@ pub fn extrema_signs(coeffs: [i64; 6], xs: [i64; 2], ys: [i64; 2]) -> (i64, i64)
     signs
 }
 
+/// Replay signed byte coefficients and two coordinate pairs reduced modulo nine.
+/// Mode bits 0–1 select the original row kind, 2–3 optionally override the
+/// constant and bit 4 selects a strict positive residual. Under both policies,
+/// compare whole-box receipts to exact extrema and require a decision whenever
+/// the midpoint Taylor bound certifies a sign.
 pub fn check(input: [u8; 11]) {
     let small = |v: u8| i64::from(v as i8 % 9);
     let [a, b, c, d, e] = std::array::from_fn(|i| i64::from(input[i] as i8));
@@ -56,12 +66,16 @@ pub fn check(input: [u8; 11]) {
     xs.sort();
     ys.sort();
     let extrema = extrema_signs(coeffs, xs, ys);
-    let kind = [
-        ConstraintKind::Equality,
-        ConstraintKind::LessOrEqual,
-        ConstraintKind::GreaterOrEqual,
-        ConstraintKind::Soft,
-    ][usize::from(mode & 3)];
+    let kind = if mode & 16 != 0 {
+        ConstraintKind::GreaterThan
+    } else {
+        [
+            ConstraintKind::Equality,
+            ConstraintKind::LessOrEqual,
+            ConstraintKind::GreaterOrEqual,
+            ConstraintKind::Soft,
+        ][usize::from(mode & 3)]
+    };
     let half = |n| Real::from(Rational::fraction(n, 2).unwrap());
     let mut problem = Problem::default();
     let x = Expr::anonymous_symbol(problem.add_variable("x", half(xs[0] + xs[1])).into());
@@ -93,11 +107,11 @@ pub fn check(input: [u8; 11]) {
     assert!(analysis.quadratic_residuals()[0].is_some(), "{coeffs:?}");
     let (sx, sy) = (xs[0] + xs[1], ys[0] + ys[1]);
     let center = value(coeffs, sx, sy, 2);
-    let signed = if kind == ConstraintKind::GreaterOrEqual {
-        -center
-    } else {
-        center
-    };
+    let reversed = matches!(
+        kind,
+        ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan
+    );
+    let signed = if reversed { -center } else { center };
     // In doubled coordinates the center residual and the specified Taylor
     // radius both have denominator four. A separated ball or singleton
     // forces a decision. The independent extrema above check its sign.
@@ -110,18 +124,20 @@ pub fn check(input: [u8; 11]) {
     let must_decide = radius == 0 || center.abs() > radius;
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let report = certify_interval_box_candidate(&analysis, &ctx, &balls, package, policy);
+        assert_eq!(report.package, package);
         assert_eq!(report.variable_balls, balls);
         let proof = report.certification.unwrap();
         let [row] = proof.rows.as_slice() else {
             panic!("expected one conic row")
         };
+        assert_eq!(row.kind, kind);
+        assert_eq!(row.constraint_index, 0);
         assert_eq!(
             row.signed_residual,
             Some(Real::from(Rational::fraction(signed, 4).unwrap()))
         );
         // Only a uniform sign at all global extrema can certify this row.
-        // Preserve the solver's orientation convention for greater-or-equal.
-        let normalized = if kind == ConstraintKind::GreaterOrEqual {
+        let normalized = if reversed {
             (-extrema.1, -extrema.0)
         } else {
             extrema
@@ -150,11 +166,12 @@ pub fn check(input: [u8; 11]) {
                     (s, s),
                     "invalid box sign for {coeffs:?} on {xs:?} × {ys:?}"
                 );
-                let inequality = matches!(
-                    kind,
-                    ConstraintKind::LessOrEqual | ConstraintKind::GreaterOrEqual
-                );
-                assert_eq!(satisfied, s == 0 || inequality && s < 0);
+                let expected_satisfied = match kind {
+                    ConstraintKind::LessOrEqual | ConstraintKind::GreaterOrEqual => s <= 0,
+                    ConstraintKind::GreaterThan => s < 0,
+                    ConstraintKind::Equality | ConstraintKind::Soft => s == 0,
+                };
+                assert_eq!(satisfied, expected_satisfied);
                 if satisfied {
                     Status::Certified
                 } else {

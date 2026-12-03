@@ -41964,16 +41964,85 @@ and all 38 expanded test registrations across the three suites, including
 the function-local cleanup guard in the expression harness. Workspace
 formatting, the 15 inventory tests and the repository budget passed.
 
+## Root ownership and whole-box certificates (3 December 2026)
+
+On `89bbaea90`, Hypersolve certified exactly one root of the constant zero
+polynomial in (0, 1]. Bernstein variation drops zero controls, so zero
+variation alone cannot distinguish an identically zero polynomial from a
+nonzero polynomial with no interior roots. The ownership predicate now calls
+the certified polynomial-zero decision when both endpoints vanish, one is
+owned and the variation is zero. An unresolved coefficient decision can leave
+uniqueness undecided. The regression covers one through four zero coefficients,
+both policies and all four endpoint choices. Neighboring tests retain polynomials
+with isolated endpoint roots and repeated factors. Reviewed the owned-root GCD,
+image certification and local algebraic-field replay consumers. The local
+field separately checks the defining polynomial's leading coefficient. The
+reproduced error was in the shared predicate (P6, P8, P19).
+
+Whole-file source and test reviews for P37 covered the following fixtures.
+
+| Source | Evidence |
+| --- | --- |
+| `crates/hypersolve/tests/exactcore_root_families.rs` | Read all nine families and controls, including the signed degree-five/degree-four resultant. Checked individual isolators with exact Horner evaluations, square-free factors for repeated roots, half-open ownership and exact witnesses. The Wilkinson derivative test clips each of its nineteen isolators to its own interlacing gap. The degree-fifty close-pair test also evaluates the original polynomial on both sides of 1/5 at distance 10⁻¹⁸. |
+| `crates/hypersolve/tests/conic_box_certificates.rs`, `crates/hypersolve/tests/support/conic_box.rs` and `crates/hyperinterval/fuzz/fuzz_targets/conic_box_certificates.rs` | Reviewed signed packet decoding, coordinate bounds, degenerate rectangles, scaled integer critical-point evaluations and both certificate policies. The strict-positive row now has positive, zero, negative and crossing controls. Verified source row identity, normalized midpoint, package, uniform extremal sign and the outer verdict. |
+| `crates/hypersolve/tests/interval_box_coverage.rs` | Reviewed when a cubic midpoint receipt transports across a box, inactive rows, external and repeated bindings, invalid radii and approximate counters. Checked the source index and name after reordering active rows behind an inactive prefix. |
+| `crates/hypersolve/tests/interval_quadratic_extrema.rs` | Reviewed the vertex and endpoint scaling and the four corner evaluations for a bilinear residual. Added strict positivity to both suites, including equality at the excluded boundary. Both quadratic packages check singleton and separated controls. |
+
+Rechecked the planar and projected arc-line branches of
+`SketchSolveProblem::lower_constraint` against their retained residual forms.
+The signed radial cross product uses the line direction toward the opposite
+endpoint. Projection translates the selected point into the workplane and
+applies its axes to the direction. A segment normal to the plane loses its
+direction and fails the strict orientation row. The selected radius also has
+its own strict guard. The earlier contact review retains the original
+failure witnesses. All four domain regressions, five filtered smoke cases
+and both 256-case arc-line properties passed.
+
+Reviewed the complete cancellation consumer cost section of
+`INTERVAL_REFACTOR_PROGRESS.md` against archive commit `20d859de2`.
+Verified the 14-file digest, both compressed parts, all 4,143 members,
+24 uncompressed native image hashes and 4,047 command log hashes. Of 4,032
+consumer processes, 3,906 succeeded and 126 had the expected publication
+failure. Recomputed the incremental checks from metric values and caps.
+Of 504 groups, 172 failed, including all 168 ordinary operation-stack
+comparisons with increases of 848–1,104 bytes. Those measurements describe
+the archived wrapper candidate.
+
+For the subsequent scope-local pilot, checked the callback/check/scope-pop
+order in the historical one-file diff. Verified the 968-file archive at
+`c89b8a4d1`, its six uncompressed images and the 442-command prefix retained
+after the storage guard stopped the first attempt. All 1,722 output/trace
+comparisons contain records and match the corresponding successful controls.
+Recomputed the 336 stack comparisons from both fill patterns for each
+configuration and the wrapper archive’s baseline and candidate measurements.
+All initial caps passed. This was a pilot qualification.
+
+All 698 native Hypersolve library tests and all 21 tests across the four
+integration suites passed. The 21 fixtures and 40 root-isolation unit tests
+also passed on WASI Preview 1. Private all-feature Hypersolve Rustdoc and
+focused Clippy passed with warnings denied. Checked the 21 macro-expanded
+registrations against the authored functions. Private HTML and JSON from
+scratch copies with the test attributes removed expose the test functions
+and helpers using Cargo's dependency and feature arguments. The ordinary
+test-target Rustdoc invocation omitted the Hypersolve self dependency. The
+scratch render explicitly supplies it from Cargo's compiled test target.
+The standalone conic fuzz binary replayed the six retained packets and rendered
+the private integer oracle. Downstream checks passed 55 Hypersolve selected-root,
+field and image cases, nine Hypercurve coefficient-root and fiber-image cases
+and all 56 Hypercurve SVG fiber-incidence cases, including fresh receivers.
+Workspace formatting, the 15 inventory regressions and the repository size
+budget passed.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “complete cancellation consumer cost”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ArcLineTangent2`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “full cancellation qualification and matching launch names”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedArcCubicCurveTangent3`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with the public Hypersolve integration fixtures, including
-`crates/hypersolve/tests/conic_box_certificates.rs` and
-`crates/hypersolve/tests/exactcore_root_families.rs`, and the remaining build and support files.
+`crates/hypersolve/tests/krawczyk_affine_rank.rs` and
+`crates/hypersolve/tests/retained_rational_images.rs`, and the remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

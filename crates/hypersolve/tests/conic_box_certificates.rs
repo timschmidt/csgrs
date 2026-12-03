@@ -1,12 +1,17 @@
+//! Check whole-box conic certificates against extrema derived directly from the coefficients.
+
+/// Share the integer oracle and packet format with the fuzz harness.
 #[path = "support/conic_box.rs"]
 mod oracle;
 
+/// Encode signed coefficients and rectangle endpoints exactly as corpus bytes.
 fn replay(coeffs: [i8; 6], rect: [i8; 4], mode: u8) {
     let [a, b, c, d, e, f] = coeffs.map(|n| n as u8);
     let [left, right, bottom, top] = rect.map(|n| n as u8);
     oracle::check([a, b, c, d, e, f, left, right, bottom, top, mode]);
 }
 
+/// Check analytic zero extrema on an edge, at an isolated minimum and along a stationary line.
 #[test]
 fn critical_points_include_isolated_interior_edge_and_singular_minima() {
     // (3x+y-1)² + (2y-1)² vanishes only at (1/6, 1/2).
@@ -32,6 +37,7 @@ fn critical_points_include_isolated_interior_edge_and_singular_minima() {
     }
 }
 
+/// Exercise full rectangles, segments and points with mixed Hessians and separated controls.
 #[test]
 fn full_quadratic_receipts_respect_exact_rectangle_extrema() {
     for [a, b, c] in [
@@ -51,11 +57,13 @@ fn full_quadratic_receipts_respect_exact_rectangle_extrema() {
         ] {
             for mode in 0..12 {
                 replay([a, b, c, -3, 5, -1], rect, mode);
+                replay([a, b, c, -3, 5, -1], rect, mode | 16);
             }
         }
     }
 }
 
+/// Replay the archived interior, edge, stationary-line, cross-term, point and constant cases.
 #[test]
 fn retained_fuzz_inputs_replay_under_both_policies() {
     for seed in [
@@ -68,4 +76,14 @@ fn retained_fuzz_inputs_replay_under_both_policies() {
     ] {
         oracle::check(*seed);
     }
+}
+
+/// Positive, zero and negative constants force a strict verdict on every point
+/// of the box. A residual crossing zero requires a whole-box unknown receipt.
+#[test]
+fn strict_conics_distinguish_zero_from_positive_and_crossing() {
+    for constant in [-1, 0, 1] {
+        replay([0, 0, 0, 0, 0, constant], [-1, 1, -1, 1], 16);
+    }
+    replay([0, 0, 0, 1, 0, 0], [-1, 1, -1, 1], 16);
 }

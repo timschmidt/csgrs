@@ -9,12 +9,14 @@ use hypersolve::{
     certify_interval_box_candidate, context_from_problem,
 };
 
+/// Convert a doubled integer coordinate or radius to an exact half-integer.
 fn half(n: i64) -> Real {
     (Real::from(n) / Real::from(2)).unwrap()
 }
 
-// The endpoints are lo/2 and hi/2. All three candidate extremal values
-// are represented using the same positive scale 4*|a|.
+/// Compute extrema of ax² + bx + c between lo/2 and hi/2 for the small
+/// integer fixtures with a ≠ 0. The endpoints and any enclosed vertex
+/// share the positive integer scale 4|a|.
 fn scaled_extrema(a: i64, b: i64, c: i64, lo: i64, hi: i64) -> (i64, i64) {
     let endpoint = |t| a.abs() * (a * t * t + 2 * b * t + 4 * c);
     let (left, right) = (endpoint(lo), endpoint(hi));
@@ -27,14 +29,19 @@ fn scaled_extrema(a: i64, b: i64, c: i64, lo: i64, hi: i64) -> (i64, i64) {
     (min, max)
 }
 
-const KINDS: [ConstraintKind; 4] = [
+/// Relations checked against the signed range, including the open boundary at zero.
+const KINDS: [ConstraintKind; 5] = [
     ConstraintKind::Equality,
     ConstraintKind::LessOrEqual,
     ConstraintKind::GreaterOrEqual,
     ConstraintKind::Soft,
+    ConstraintKind::GreaterThan,
 ];
+/// Replay each rational control under both terminal permissions.
 const POLICIES: [PredicatePolicy; 2] = [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512];
 
+/// Compare the certified sign and row satisfaction to extrema of the authored residual.
+/// Separated controls and singleton boxes must produce a definite answer.
 #[track_caller]
 fn check_receipt(
     result: IntervalBoxCertificationReport,
@@ -42,22 +49,21 @@ fn check_receipt(
     kind: ConstraintKind,
     must_decide: bool,
 ) {
-    // Hypersolve normalizes both inequalities to a nonpositive residual.
-    let (min, max) = if kind == ConstraintKind::GreaterOrEqual {
+    let (min, max) = if matches!(
+        kind,
+        ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan
+    ) {
         (-extrema.1, -extrema.0)
     } else {
         extrema
     };
-    let inequality = matches!(
-        kind,
-        ConstraintKind::LessOrEqual | ConstraintKind::GreaterOrEqual
-    );
-    let all = if inequality {
-        max <= 0
-    } else {
-        min == 0 && max == 0
+    let (all, none) = match kind {
+        ConstraintKind::LessOrEqual | ConstraintKind::GreaterOrEqual => (max <= 0, min > 0),
+        ConstraintKind::GreaterThan => (max < 0, min >= 0),
+        ConstraintKind::Equality | ConstraintKind::Soft => {
+            (min == 0 && max == 0, min > 0 || max < 0)
+        }
     };
-    let none = min > 0 || (!inequality && max < 0);
     let report = result.certification.expect("valid polynomial box");
     assert_eq!(report.rows.len(), 1);
     match report.rows[0].status {
@@ -96,6 +102,7 @@ fn check_receipt(
     }
 }
 
+/// Construct a ball whose radius is supplied in half units.
 fn ball(symbol: u32, doubled_radius: i64) -> VariableBall {
     VariableBall {
         symbol: SymbolId(symbol),
@@ -103,6 +110,7 @@ fn ball(symbol: u32, doubled_radius: i64) -> VariableBall {
     }
 }
 
+/// Compare both quadratic packages on three radii around the supplied half-integer center.
 fn check_quadratic(a: i64, b: i64, c: i64, kind: ConstraintKind, center: i64) {
     let mut problem = Problem::default();
     problem.add_variable("x", half(center));
@@ -128,6 +136,7 @@ fn check_quadratic(a: i64, b: i64, c: i64, kind: ConstraintKind, center: i64) {
     }
 }
 
+/// Check convex and concave quadratics, including a minimum between all dyadic grid points.
 #[test]
 fn quadratic_box_certificates_respect_endpoint_and_interior_extrema() {
     // On [0,1], 9x² - 6x + 1 is positive at both ends. Its only zero,
@@ -144,6 +153,7 @@ fn quadratic_box_certificates_respect_endpoint_and_interior_extrema() {
     }
 }
 
+/// Use the four exact corner values to check rectangles, line segments and singleton boxes.
 #[test]
 fn bilinear_box_certificates_respect_rectangular_corner_extrema() {
     for c in [-256, -1, 0, 1, 256] {
