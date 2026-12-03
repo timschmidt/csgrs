@@ -1,12 +1,15 @@
+//! Check exact chart construction, source guards, graph work and native replay.
 #![cfg(feature = "coordinate-program")]
 use hyperreal::Real;
 use hypersolve::{
     Expr, SymbolId,
     expression_program::{CoordinateChange, ExpressionBudget, ExpressionProgram},
 };
+/// Give each independent chart build or evaluation fresh structural limits.
 fn budget() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Compare transformed values and all four state derivatives on an integer grid.
 #[test]
 fn shear_translation_has_independent_polynomial_and_jacobian_oracles() {
     let x = Expr::anonymous_symbol(SymbolId(0));
@@ -58,6 +61,7 @@ fn shear_translation_has_independent_polynomial_and_jacobian_oracles() {
     }
 }
 
+/// Build an n-dimensional identity chart with zero origin in symbol order.
 fn identity_chart(n: usize) -> CoordinateChange {
     CoordinateChange {
         variables: (0..n)
@@ -72,6 +76,7 @@ fn identity_chart(n: usize) -> CoordinateChange {
         origin: vec![Real::zero(); n],
     }
 }
+/// Compile the identity vector field on the first n symbols.
 fn linear_source(n: usize) -> ExpressionProgram {
     let variables: Vec<_> = (0..n)
         .map(|i| SymbolId(u32::try_from(i).unwrap()))
@@ -86,6 +91,7 @@ fn linear_source(n: usize) -> ExpressionProgram {
     )
     .unwrap()
 }
+/// Exercise certified zero, nonzero and undecided inverse residuals under STRICT.
 #[test]
 fn inverse_admission_distinguishes_wrong_unknown_and_algebraic_certified() {
     use hyperlimit::{Certainty, PredicateOutcome, Sign};
@@ -140,6 +146,7 @@ fn inverse_admission_distinguishes_wrong_unknown_and_algebraic_certified() {
         })
     ));
 }
+/// Check matrix widths, variable identity and the zero-dimensional product.
 #[test]
 fn invalid_shapes_bindings_and_unit_chart_are_checked() {
     use hypersolve::expression_program::{CoordinateError, ExpressionError};
@@ -188,6 +195,7 @@ fn invalid_shapes_bindings_and_unit_chart_are_checked() {
         })
     ));
 }
+/// Preserve the source pole, shared variable nodes and identity after eight shear round trips.
 #[test]
 fn guards_sharing_and_finite_composition_survive_coordinate_changes() {
     use hypersolve::{
@@ -274,6 +282,7 @@ fn guards_sharing_and_finite_composition_survive_coordinate_changes() {
     );
     assert!(current.definition().nodes.len() < 600);
 }
+/// Measure the completion cutoff and retry the original program after typed failures.
 #[test]
 fn exact_work_cutoffs_cancellation_and_retry_preserve_original() {
     use hypersolve::{
@@ -319,8 +328,10 @@ fn exact_work_cutoffs_cancellation_and_retry_preserve_original() {
         .unwrap();
 }
 #[cfg(feature = "serde")]
+/// Reconstruct the graph and inverse proof independently and check the transformed value.
 #[test]
 fn fresh_process_replay_rebuilds_inverse_and_source_association() {
+    /// Environment key for the serialized source and chart passed to each child.
     const KEY: &str = "HYPERSOLVE_COORDINATE_REPLAY";
     if let Ok(data) = std::env::var(KEY) {
         let (definition, change): (
@@ -329,11 +340,28 @@ fn fresh_process_replay_rebuilds_inverse_and_source_association() {
         ) = serde_json::from_str(&data).unwrap();
         let mut bad = definition.clone();
         bad.outputs[0] = usize::MAX;
-        assert!(ExpressionProgram::from_definition(bad, &mut budget()).is_err());
+        assert!(matches!(
+            ExpressionProgram::from_definition(bad, &mut budget()),
+            Err(
+                hypersolve::expression_program::ExpressionError::InvalidOutput {
+                    output: 0,
+                    node: usize::MAX
+                }
+            )
+        ));
         let source = ExpressionProgram::from_definition(definition, &mut budget()).unwrap();
         let mut bad = change.clone();
         bad.from_source[0][0] = Real::from(7);
-        assert!(source.change_coordinates(bad, &mut budget()).is_err());
+        assert!(matches!(
+            source.change_coordinates(bad, &mut budget()),
+            Err(
+                hypersolve::expression_program::CoordinateError::NotInverse {
+                    row: 0,
+                    column: 0,
+                    ..
+                }
+            )
+        ));
         let mut work = budget();
         let chart = source.change_coordinates(change, &mut work).unwrap();
         let value = chart
@@ -384,6 +412,7 @@ fn fresh_process_replay_rebuilds_inverse_and_source_association() {
     }
 }
 
+/// Use Hadamard orthogonality to check all four outputs under permuted bindings.
 #[test]
 fn dense_four_dimensional_rational_chart_preserves_binding_order() {
     let ids = [SymbolId(0), SymbolId(1), SymbolId(2), SymbolId(3)];
@@ -425,6 +454,7 @@ fn dense_four_dimensional_rational_chart_preserves_binding_order() {
     );
 }
 
+/// Locate the running test executable for replay in a fresh process.
 #[cfg(feature = "serde")]
 #[path = "support/replay_binary.rs"]
 mod replay_binary;

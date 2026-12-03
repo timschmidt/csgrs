@@ -40,16 +40,24 @@ pub enum TaylorAffineError {
         actual: usize,
     },
     /// Original Taylor/domain/resource diagnostic.
-    Taylor(TaylorError),
+    Taylor(
+        /// Source-model, graph-budget or native interval diagnostic.
+        TaylorError,
+    ),
     /// Original exact aggregate diagnostic.
-    Scalar(hyperreal::Problem),
+    Scalar(
+        /// Exact dot-product diagnostic from combining coefficients or map rows.
+        hyperreal::Problem,
+    ),
 }
 impl fmt::Display for TaylorAffineError {
+    /// Format the failed map shape or the underlying diagnostic and its payload.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "affine Taylor form: {self:?}")
     }
 }
 impl std::error::Error for TaylorAffineError {
+    /// Expose a Taylor or scalar cause when the failure came from a lower layer.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Taylor(e) => Some(e),
@@ -59,16 +67,19 @@ impl std::error::Error for TaylorAffineError {
     }
 }
 impl From<TaylorError> for TaylorAffineError {
+    /// Preserve a source-model construction or reuse failure.
     fn from(e: TaylorError) -> Self {
         Self::Taylor(e)
     }
 }
 impl From<ExpressionError> for TaylorAffineError {
+    /// Preserve graph work, entry and cancellation diagnostics through the Taylor error.
     fn from(e: ExpressionError) -> Self {
         Self::Taylor(e.into())
     }
 }
 impl From<hyperinterval::IntervalError> for TaylorAffineError {
+    /// Retain the original interval arithmetic diagnostic through the Taylor error.
     fn from(e: hyperinterval::IntervalError) -> Self {
         Self::Taylor(e.into())
     }
@@ -150,7 +161,8 @@ impl TaylorAffineRange {
 /// Repeated transforms compose exact weights against the original source before
 /// projecting either polynomial or residual. Intermediate boxes are never adopted.
 ///
-/// Replay the source definition, request, `remainder_form()` and composed `map()`. This retains
+/// Replay the source definition and request with [`TaylorModel::remainder_form`],
+/// then apply [`Self::map`] to the rebuilt certificate. This retains
 /// the final exact transformation, not a history of authored transformation steps.
 /// No nonlinear model composition or ODE coordinate certificate is implied.
 /// Structural budgets cover new coefficient/map/scratch entries and loops;
@@ -281,7 +293,9 @@ impl TaylorAffineModel {
     pub fn remainder(&self) -> &[DyadicInterval] {
         &self.remainder
     }
-    /// Certified image on the original parameter domain.
+    /// Cached Cartesian enclosure on the original parameter domain. Each nonempty row
+    /// intersects its mapped polynomial-plus-remainder enclosure with the interval
+    /// projection of the source outputs.
     pub fn range(&self) -> &TaylorAffineRange {
         &self.range
     }

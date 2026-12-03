@@ -14,9 +14,11 @@ use hypersolve::{
     },
 };
 use std::sync::Arc;
+/// Construct a closed dyadic interval with integer endpoints.
 fn d(a: i64, b: i64) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), 0).unwrap()
 }
+/// Recover x² and y by combining field outputs and feed their projected bounds into the field again.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (time, x, y) = (SymbolId(1), SymbolId(2), SymbolId(3));
     let (u, v) = (Expr::anonymous_symbol(x), Expr::anonymous_symbol(y));

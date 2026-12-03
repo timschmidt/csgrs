@@ -22,34 +22,52 @@ pub struct CoordinateChange {
 pub enum CoordinateError {
     /// A vector, matrix or row has an incorrect dimension.
     Shape {
+        /// Name of the vector or matrix whose shape was checked.
         field: &'static str,
+        /// Zero-based matrix row for a width check, or None for a whole collection.
         row: Option<usize>,
+        /// Number of selected state coordinates required by this chart.
         expected: usize,
+        /// Observed length of the offending collection.
         actual: usize,
     },
     /// A product entry differs exactly from the identity entry.
     NotInverse {
+        /// Zero-based row of the proposed inverse.
         row: usize,
+        /// Zero-based column of the forward matrix.
         column: usize,
+        /// STRICT sign receipt for the corresponding entry of B*A minus the identity.
         outcome: PredicateOutcome<Sign>,
     },
     /// An identity entry could not be proved exactly; not evidence of singularity.
     InverseUndecided {
+        /// Zero-based row of the proposed inverse.
         row: usize,
+        /// Zero-based column of the forward matrix.
         column: usize,
+        /// STRICT sign receipt for the corresponding entry of B*A minus the identity.
         outcome: PredicateOutcome<Sign>,
     },
     /// Original binding, source or graph-budget diagnostic.
-    Expression(ExpressionError),
+    Expression(
+        /// Graph or binding failure from the expression owner.
+        ExpressionError,
+    ),
     /// Original exact product-sum diagnostic.
-    Scalar(Problem),
+    Scalar(
+        /// Product-sum failure from exact scalar arithmetic.
+        Problem,
+    ),
 }
 impl fmt::Display for CoordinateError {
+    /// Include the coordinate operation and its structured diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "coordinate change: {self:?}")
     }
 }
 impl std::error::Error for CoordinateError {
+    /// Expose the original scalar or expression failure for error traversal.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Expression(e) => Some(e),
@@ -59,6 +77,7 @@ impl std::error::Error for CoordinateError {
     }
 }
 impl From<ExpressionError> for CoordinateError {
+    /// Retain a graph or binding diagnostic while building a chart.
     fn from(e: ExpressionError) -> Self {
         Self::Expression(e)
     }
@@ -70,10 +89,15 @@ impl From<ExpressionError> for CoordinateError {
 /// This is an algebraic change of coordinates, not an ODE existence certificate.
 #[derive(Clone, Debug)]
 pub struct CoordinateProgram {
+    /// Original DAG supplying bindings and vector outputs.
     source: ExpressionProgram,
+    /// Certified chart shared across clones.
     change: Arc<CoordinateChange>,
+    /// DAG evaluating the transformed derivative in the original binding order.
     program: ExpressionProgram,
+    /// Transformed node index for each original node, before output mixing.
     mapping: Arc<[usize]>,
+    /// One certified zero residual for each row-major entry of B*A minus identity.
     inverse_evidence: Arc<[PredicateOutcome<Sign>]>,
 }
 impl CoordinateProgram {
@@ -98,6 +122,7 @@ impl CoordinateProgram {
         &self.inverse_evidence
     }
 }
+/// Report the observed length and location of a dimension mismatch.
 fn shape(
     field: &'static str,
     row: Option<usize>,
@@ -301,8 +326,9 @@ impl ExpressionProgram {
         Ok(result)
     }
 }
-// A graph row is not exact scalar arithmetic or a domain-simplifying polynomial
-// reducer: even zero weights preserve evaluation of the corresponding operand.
+/// Append the offset and each weighted input in order, returning the final sum node.
+/// Keeping zero-weight terms preserves the domain guards of their operands.
+/// A builder failure aborts construction of the surrounding program.
 fn affine_row(
     builder: &mut Builder<'_>,
     weights: &[Real],

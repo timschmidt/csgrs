@@ -23,16 +23,24 @@ pub enum CoordinateFieldError {
     /// The chart must name exactly the field's ordered state variables, excluding time.
     StateOrder,
     /// Original exact chart, inverse or graph diagnostic.
-    Coordinate(CoordinateError),
+    Coordinate(
+        /// Shape, proof, or graph error reported while constructing the chart.
+        CoordinateError,
+    ),
     /// Original field, native interval or carrier diagnostic.
-    Field(FieldError),
+    Field(
+        /// Diagnostic from field construction or interval projection.
+        FieldError,
+    ),
 }
 impl fmt::Display for CoordinateFieldError {
+    /// Identify the coordinate field operation and display the retained diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "coordinate field: {self:?}")
     }
 }
 impl std::error::Error for CoordinateFieldError {
+    /// Expose the chart or field error for callers traversing the failure chain.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Coordinate(e) => Some(e),
@@ -42,34 +50,43 @@ impl std::error::Error for CoordinateFieldError {
     }
 }
 impl From<CoordinateError> for CoordinateFieldError {
+    /// Carry the original chart diagnostic into field construction.
     fn from(e: CoordinateError) -> Self {
         Self::Coordinate(e)
     }
 }
 impl From<FieldError> for CoordinateFieldError {
+    /// Preserve the native field error during construction or transport.
     fn from(e: FieldError) -> Self {
         Self::Field(e)
     }
 }
 impl From<ExpressionError> for CoordinateFieldError {
+    /// Retain graph diagnostics through the field error chain.
     fn from(e: ExpressionError) -> Self {
         Self::Field(e.into())
     }
 }
 impl From<IntervalError> for CoordinateFieldError {
+    /// Retain the native arithmetic diagnostic through the field error chain.
     fn from(e: IntervalError) -> Self {
         Self::Field(e.into())
     }
 }
 impl From<IntervalLatticeError> for CoordinateFieldError {
+    /// Retain the enclosure carrier diagnostic through the field error chain.
     fn from(e: IntervalLatticeError) -> Self {
         Self::Field(e.into())
     }
 }
+/// Keep the original field and its certified change of variables alive with the derived field.
 #[derive(Debug)]
 struct CoordinateData<const N: usize> {
+    /// Original derivative field with its time and state bindings.
     original: ExpressionField<N>,
+    /// Forward chart, node correspondence and strict inverse evidence.
     transformation: CoordinateProgram,
+    /// Derivative field in the certified chart, with the original time binding.
     field: ExpressionField<N>,
 }
 /// Shared original field, exact state chart and transformed derivative field.
@@ -80,6 +97,7 @@ struct CoordinateData<const N: usize> {
 /// Time is unchanged. This carrier retains one chart; frame evolution is a separate operation.
 #[derive(Clone, Debug)]
 pub struct CoordinateField<const N: usize> {
+    /// One shared association across all field clones and step reports.
     data: Arc<CoordinateData<N>>,
 }
 impl<const N: usize> ExpressionField<N> {
@@ -252,16 +270,27 @@ pub enum CoordinateStatus {
     /// The original initial set is empty; no existence claim is made.
     Empty,
     /// Original native proposal failure, retained without relabeling.
-    Rejected(PicardFailure),
+    Rejected(
+        /// Reason the native verifier rejected the proposal.
+        PicardFailure,
+    ),
     /// Native proof exists, but final original-coordinate output could not be completed.
-    TransportFailed(CoordinateFieldError),
+    TransportFailed(
+        /// Error returned while materializing the source-coordinate enclosures.
+        CoordinateFieldError,
+    ),
 }
 /// Native Picard proof and exact chart association, with explicit outer projections.
 #[derive(Clone, Debug)]
 pub struct CoordinateStep<const N: usize> {
+    /// Chart used both for the native step and for its source projections.
     chart: CoordinateField<N>,
+    /// Full transformed-coordinate attempt, retained even when transport fails.
     native: PicardReport<N>,
+    /// Outcome after native verification and any required transport.
     status: CoordinateStatus,
+    /// Initial, tube and endpoint Cartesian envelopes in source coordinates.
+    /// Published together after all three projections and the final budget charge succeed.
     source_boxes: Option<(
         BoxN<DyadicInterval, N>,
         BoxN<DyadicInterval, N>,

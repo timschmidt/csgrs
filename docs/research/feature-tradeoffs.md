@@ -561,3 +561,31 @@ at the next release. Heap, stack and shipped binary sizes were unmeasured.
   default under the owner's fluid-API, CAD/CAM/Sim-first guidance; serialized
   options without the field keep `EveryWindow`.
 - **Reconsider:** with adaptive intervals or cost-predicted proposals.
+
+### Borrowed polynomial intervals at selected roots (3 December 2026)
+
+Hypersolve can enclose an existing scalar tensor when the allocator refuses a
+second coefficient buffer. The interval evaluator shares its row-major Horner
+kernel with the image-tensor API. That API still checks the trailing unit axis.
+The regression in `crates/hypersolve/tests/tensor_sign_storage.rs` refuses any
+allocation as large as the 258 stored coefficients after constructing the inputs.
+
+On this x86-64 host, the before/after release probe evaluated
+1 + 2x + 3y on the [1,2] isolators for √2 and √3 using a 2 × 129 tensor.
+The radical case added √4, √9 and their product. Measurements start after
+warming each query. The probe used the same checkout path, release profile,
+`serde,dispatch-trace` features and perf-atlas counting allocator on both builds.
+
+| Completed query | Allocations before → after | Allocated bytes before → after | Peak additional bytes before → after | Live delta after drop, both |
+| --- | ---: | ---: | ---: | ---: |
+| Polynomial | 9 → 7 | 12,840 → 432 | 12,840 → 432 | 0 |
+| Polynomial at coefficient precision −32 | 9 → 7 | 12,840 → 432 | 12,840 → 432 | 0 |
+| Two positive radicals at precision −32 | 54 → 42 | 15,440 → 2,672 | 12,840 → 1,120 | 768 |
+
+The radical query also made four reallocations in each build. Serialized
+endpoints, complete arithmetic dispatch counts and rational trace statistics
+matched for each query. The development probe executable shrank from
+3,460,712 to 3,458,072 bytes. Its text fell by 2,012 bytes, initialized data
+fell by 16 and BSS grew by 2,048. These are measurements of this fixture and
+executable. Revisit if tensor layout, selected-root validation or interval
+evaluation order changes.

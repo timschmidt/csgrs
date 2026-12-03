@@ -3377,8 +3377,28 @@ fn unused_positive_radicals_do_not_block_recursive_enclosures() {
     );
 }
 
+/// Check outward rounding for surds, point witnesses and interval-only selected axes.
 #[test]
 fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
+    /// Require dyadic endpoints and a decided containment comparison on each side.
+    fn enclose(interval: &RealInterval, lower: &Real, upper: &Real) {
+        assert!(interval.lower.exact_rational_ref().unwrap().is_dyadic());
+        assert!(interval.upper.exact_rational_ref().unwrap().is_dyadic());
+        let ordering = compare_reals(&interval.lower, lower, &CurveContext::STRICT);
+        assert!(
+            matches!(
+                ordering,
+                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+            ),
+            "lower bound {:?} compared with {lower:?} gave {ordering:?}",
+            interval.lower
+        );
+        assert!(matches!(
+            compare_reals(&interval.upper, upper, &CurveContext::STRICT),
+            Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
+        ));
+    }
+
     let coefficient = Real::from(2_i8).sqrt().unwrap();
     assert_eq!(coefficient.immediate_sign(), Some(RealSign::Positive));
     assert!(coefficient.exact_rational_normal_form().is_none());
@@ -3388,14 +3408,7 @@ fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
 
     assert!(interval.lower.exact_rational_normal_form().is_some());
     assert!(interval.upper.exact_rational_normal_form().is_some());
-    assert_ne!(
-        compare_reals(&interval.lower, &coefficient, &CurveContext::STRICT),
-        Some(std::cmp::Ordering::Greater),
-    );
-    assert_ne!(
-        compare_reals(&interval.upper, &coefficient, &CurveContext::STRICT),
-        Some(std::cmp::Ordering::Less),
-    );
+    enclose(&interval, &coefficient, &coefficient);
     assert_eq!(
         dense_strict_interval_sign(&interval),
         Some(RealSign::Positive)
@@ -3409,18 +3422,6 @@ fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
         DenseTensorPolynomial::try_new(vec![3, 1], vec![Real::one(), Real::one(), Real::one()])
             .unwrap();
     let third = r!(1 / 3);
-    let enclose = |interval: &RealInterval, lower: &Real, upper: &Real| {
-        assert!(interval.lower.exact_rational_ref().unwrap().is_dyadic());
-        assert!(interval.upper.exact_rational_ref().unwrap().is_dyadic());
-        assert!(matches!(
-            compare_reals(&interval.lower, lower, &CurveContext::STRICT),
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-        ));
-        assert!(matches!(
-            compare_reals(&interval.upper, upper, &CurveContext::STRICT),
-            Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
-        ));
-    };
     let expected = |value: &Real| Real::one() + value + value * value;
     for value in [third.clone(), -third.clone(), coefficient] {
         let source = bezier_parameter_root_representation(&BezierParameter2::Exact(value.clone()));
@@ -3458,6 +3459,21 @@ fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
     let mut source = bezier_parameter_root_representation(&BezierParameter2::Exact(r!(1 / 2)));
     source.interval.lower = third.clone();
     source.interval.upper = Real::from(2_i8) * third;
+    // The selected point survives widening its isolator.
+    assert!(source.has_valid_local_evidence());
+    let point_image = dense_tensor_interval_with_coefficient_precision(
+        &polynomial,
+        std::slice::from_ref(&source),
+        Some(-64),
+    )
+    .unwrap();
+    assert_eq!(point_image.lower, r!(7 / 4));
+    assert_eq!(point_image.upper, r!(7 / 4));
+
+    // The same linear polynomial still has one root in [1/3, 2/3] without
+    // the explicit point witness. Now Horner evaluates the whole isolator.
+    source.interval.exact_root = None;
+    assert!(source.has_valid_local_evidence());
     let interval = dense_tensor_interval_with_coefficient_precision(
         &polynomial,
         std::slice::from_ref(&source),

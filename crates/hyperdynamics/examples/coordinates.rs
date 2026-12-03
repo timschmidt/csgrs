@@ -12,9 +12,11 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{CoordinateChange, ExpressionBudget, ExpressionProgram},
 };
+/// Construct the closed interval with endpoints scaled by the given power of two.
 fn d(a: i64, b: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), exponent).unwrap()
 }
+/// Compare the original and scaled Picard proposals and transport the chart evolution to source coordinates.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (time, x, y) = (SymbolId(0), SymbolId(1), SymbolId(2));
     let source = ExpressionProgram::compile(

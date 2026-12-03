@@ -1,3 +1,4 @@
+//! Exact affine images, original residual identities, subdomain reuse and replay.
 #![cfg(feature = "taylor-affine")]
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::Real;
@@ -9,15 +10,19 @@ use hypersolve::{
     },
 };
 use std::sync::Arc;
+/// Give each unconstrained structural stage a fresh entry and graph-work allowance.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 10_000_000)
 }
+/// Allow exact dyadic arithmetic for construction and independent range checks.
 fn scalar() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Represent the inclusive interval `[a,b]` on the binary grid `2^e`.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Build an integer row map with zero offsets and an explicit input count for empty matrices.
 fn map(rows: &[&[i32]], inputs: usize) -> TaylorAffineMap {
     TaylorAffineMap {
         input_count: inputs,
@@ -30,6 +35,7 @@ fn map(rows: &[&[i32]], inputs: usize) -> TaylorAffineMap {
             .collect(),
     }
 }
+/// Round-trip shared monomials through eight more shear pairs and preserve the original bounds.
 #[test]
 fn shear_inverse_preserves_original_polynomial_correlation() {
     let x = Expr::anonymous_symbol(SymbolId(7));
@@ -81,6 +87,7 @@ fn shear_inverse_preserves_original_polynomial_correlation() {
     }
 }
 
+/// Model copies of 1/(1−x) at degree zero on [−1/4,1/4], retaining a nonzero remainder.
 fn reciprocal(outputs: usize) -> Arc<hypersolve::expression_program::TaylorModel> {
     let x = Expr::anonymous_symbol(SymbolId(7));
     let expression = Expr::int(1) / (Expr::int(1) - x);
@@ -102,6 +109,7 @@ fn reciprocal(outputs: usize) -> Arc<hypersolve::expression_program::TaylorModel
             .unwrap(),
     )
 }
+/// Cancel duplicate references to one residual and retain distinct residuals with equal bounds.
 #[test]
 fn original_remainder_coordinates_survive_duplication_and_cancellation() {
     let source = reciprocal(1);
@@ -194,6 +202,7 @@ fn original_remainder_coordinates_survive_duplication_and_cancellation() {
             .unwrap()
     );
 }
+/// Cancel an exact nonrational translation before final dyadic projection.
 #[test]
 fn nonrational_translation_cancels_before_interval_projection() {
     use hyperreal::Rational;
@@ -219,6 +228,7 @@ fn nonrational_translation_cancels_before_interval_projection() {
     assert_eq!(result.terms()[0].coefficients(), &[Real::zero()]);
     assert_eq!(result.range().bounds(), &[d(0, 0, 0)]);
 }
+/// Check composed offsets and source-domain validation even for a zero output map.
 #[test]
 fn affine_translation_composes_exactly_and_source_domain_stays_authoritative() {
     use hypersolve::expression_program::{TaylorAffineError, TaylorError};
@@ -259,6 +269,7 @@ fn affine_translation_composes_exactly_and_source_domain_stays_authoritative() {
             .is_empty()
     );
 }
+/// Distinguish zero rows, zero inputs and empty domains through further transforms and shape errors.
 #[test]
 fn empty_and_unit_products_and_invalid_shapes_stay_distinct() {
     use hypersolve::expression_program::{ExpressionError, TaylorAffineError, TaylorError};
@@ -349,6 +360,7 @@ fn empty_and_unit_products_and_invalid_shapes_stay_distinct() {
         )))
     ));
 }
+/// Exercise construction budgets, cancellation and retry against the original source.
 #[test]
 fn final_graph_and_scalar_work_cutoffs_cancel_cleanly_and_retry() {
     use hypersolve::{
@@ -422,6 +434,7 @@ fn final_graph_and_scalar_work_cutoffs_cancel_cleanly_and_retry() {
     assert!(Arc::ptr_eq(retried.source(), &source));
 }
 
+/// Check coefficients and point evaluations of the mapped form 7xy−y² independently.
 #[test]
 fn mixed_polynomial_coefficients_follow_independent_expansion() {
     let (x, y) = (
@@ -474,13 +487,30 @@ fn mixed_polynomial_coefficients_follow_independent_expansion() {
     }
 }
 #[cfg(feature = "serde")]
+/// Reconstruct each remainder form in fresh processes and compare evidence with the authored chain.
 #[test]
 fn fresh_process_replay_validates_source_and_composed_map() {
+    use hypersolve::expression_program::TaylorRemainder;
+
+    /// Evidence shared by the author's map chain and a rebuild from its composed map.
+    fn evidence(image: &TaylorAffineModel) -> serde_json::Value {
+        serde_json::json!({
+            "form": image.source().remainder_form(),
+            "source_remainder": image.source().remainder(),
+            "map": image.map(),
+            "terms": image.terms().iter().map(|t| (t.powers(), t.coefficients())).collect::<Vec<_>>(),
+            "remainder": image.remainder(),
+            "empty": image.range().is_empty(),
+            "bounds": image.range().bounds(),
+        })
+    }
+    /// Serialized definition, request, remainder choice and composed map for the child.
     const KEY: &str = "HYPERSOLVE_TAYLOR_AFFINE_REPLAY";
     if let Ok(data) = std::env::var(KEY) {
-        let (definition, request, map): (
+        let (definition, request, form, map): (
             hypersolve::expression_program::ExpressionDefinition,
             TaylorRequest,
+            TaylorRemainder,
             TaylorAffineMap,
         ) = serde_json::from_str(&data).unwrap();
         let mut corrupt = definition.clone();
@@ -489,7 +519,7 @@ fn fresh_process_replay_validates_source_and_composed_map() {
         let source = ExpressionProgram::from_definition(definition, &mut graph()).unwrap();
         let model = Arc::new(
             source
-                .taylor_model(request, &mut graph(), &mut scalar())
+                .taylor_model_with(request, form, &mut graph(), &mut scalar())
                 .unwrap(),
         );
         assert_ne!(model.remainder(), &[d(0, 0, 0)]);
@@ -504,57 +534,80 @@ fn fresh_process_replay_validates_source_and_composed_map() {
         let result = TaylorAffineModel::new(model, map, &mut g, &mut a).unwrap();
         assert_eq!(result.range().bounds(), &[d(0, 0, 0)]);
         println!(
-            "AFFINE {:?} {:?} {} {}",
-            result.map(),
-            result.range(),
-            g.remaining_work(),
-            a.remaining_work()
+            "AFFINE {}",
+            serde_json::json!([evidence(&result), g.remaining_work(), a.remaining_work()])
         );
         return;
     }
-    let source = reciprocal(1);
-    let result = TaylorAffineModel::new(
-        source.clone(),
-        map(&[&[1], &[1]], 1),
-        &mut graph(),
-        &mut scalar(),
-    )
-    .unwrap()
-    .transform(map(&[&[1, -1]], 2), &mut graph(), &mut scalar())
-    .unwrap();
-    let data =
-        serde_json::to_string(&(source.source().definition(), source.request(), result.map()))
-            .unwrap();
-    let mut previous = None;
-    for _ in 0..2 {
-        let child = std::process::Command::new(replay_binary::path().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_replay_validates_source_and_composed_map",
-                "--nocapture",
-            ])
-            .env(KEY, &data)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-        let text = String::from_utf8(child.stdout).unwrap();
-        let row = text
-            .lines()
-            .find(|s| s.starts_with("AFFINE "))
-            .unwrap()
-            .to_owned();
-        if let Some(expected) = &previous {
-            assert_eq!(expected, &row);
+    let lagrange = reciprocal(1);
+    for form in [
+        TaylorRemainder::Lagrange,
+        TaylorRemainder::MeanValue,
+        TaylorRemainder::Adaptive,
+    ] {
+        let source = if form == TaylorRemainder::Lagrange {
+            Arc::clone(&lagrange)
+        } else {
+            let mut request = lagrange.request().clone();
+            request.order = 1;
+            Arc::new(
+                lagrange
+                    .source()
+                    .taylor_model_with(request, form, &mut graph(), &mut scalar())
+                    .unwrap(),
+            )
+        };
+        let result = TaylorAffineModel::new(
+            source.clone(),
+            map(&[&[1], &[1]], 1),
+            &mut graph(),
+            &mut scalar(),
+        )
+        .unwrap()
+        .transform(map(&[&[1, -1]], 2), &mut graph(), &mut scalar())
+        .unwrap();
+        let data = serde_json::to_string(&(
+            source.source().definition(),
+            source.request(),
+            source.remainder_form(),
+            result.map(),
+        ))
+        .unwrap();
+        let mut previous = None;
+        for _ in 0..2 {
+            let child = std::process::Command::new(replay_binary::path().unwrap())
+                .args([
+                    "--exact",
+                    "fresh_process_replay_validates_source_and_composed_map",
+                    "--nocapture",
+                ])
+                .env(KEY, &data)
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "{} {}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
+            let text = String::from_utf8(child.stdout).unwrap();
+            let row = text
+                .lines()
+                .find(|s| s.starts_with("AFFINE "))
+                .unwrap()
+                .to_owned();
+            let observed: serde_json::Value =
+                serde_json::from_str(row.strip_prefix("AFFINE ").unwrap()).unwrap();
+            assert_eq!(observed[0], evidence(&result));
+            if let Some(expected) = &previous {
+                assert_eq!(expected, &row);
+            }
+            previous = Some(row);
         }
-        previous = Some(row);
     }
 }
 
+/// Exhaust a later transform, check its unchanged input and retry with exactly sufficient graph work.
 #[test]
 fn transform_budget_failure_does_not_replace_the_source_or_publish_a_partial_map() {
     use hypersolve::expression_program::{ExpressionError, TaylorAffineError, TaylorError};
@@ -596,6 +649,7 @@ fn transform_budget_failure_does_not_replace_the_source_or_publish_a_partial_map
     assert!(Arc::ptr_eq(image.source(), retry.source()));
 }
 
+/// Subtract source-query work to isolate the affine scan and shift costs across dimensions.
 #[test]
 fn query_accounts_for_its_domain_scan_and_shift_construction() {
     // Subtract the unchanged source-owner work to isolate affine transport.
@@ -641,5 +695,6 @@ fn query_accounts_for_its_domain_scan_and_shift_construction() {
 }
 
 #[cfg(feature = "serde")]
+/// Locate the native or configured WASI executable for source replay.
 #[path = "support/replay_binary.rs"]
 mod replay_binary;

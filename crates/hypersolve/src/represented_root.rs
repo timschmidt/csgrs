@@ -482,9 +482,30 @@ pub fn dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
     source_real_witnesses: Option<&[Option<Real>]>,
     coefficient_precision: Option<i32>,
 ) -> Option<RealInterval> {
-    let dimensions = polynomial.dimensions();
-    if dimensions.len() != sources.len() + 1
-        || dimensions.last() != Some(&1)
+    let (&1, axes) = polynomial.dimensions().split_last()? else {
+        return None;
+    };
+    dense_interval_over_axes(
+        polynomial,
+        axes,
+        sources,
+        source_real_witnesses,
+        coefficient_precision,
+    )
+}
+
+/// Evaluate the polynomial on its borrowed parameter dimensions in row-major order.
+/// A scalar tensor uses its full shape. An image tensor omits its checked trailing
+/// unit axis, which changes neither the flat coefficient indices nor their strides.
+/// Both paths validate each selected source and any supplied point witness.
+fn dense_interval_over_axes(
+    polynomial: &DenseTensorPolynomial,
+    dimensions: &[usize],
+    sources: &[AlgebraicRootRepresentation],
+    source_real_witnesses: Option<&[Option<Real>]>,
+    coefficient_precision: Option<i32>,
+) -> Option<RealInterval> {
+    if dimensions.len() != sources.len()
         || source_real_witnesses.is_some_and(|witnesses| witnesses.len() != sources.len())
         || !sources_replay_strictly(sources)
     {
@@ -1350,13 +1371,13 @@ pub fn dense_strict_interval_sign(value: &RealInterval) -> Option<RealSign> {
 }
 
 /// Enclose a polynomial with one tensor axis per selected root, using its isolator
-/// or exact point witness. A missing interval can reflect failed buffer reservation
-/// for the unit output axis, invalid rank or root evidence, or inconclusive arithmetic.
+/// or exact point witness. The evaluation borrows the stored coefficients. Invalid
+/// rank, unreplayable root evidence or inconclusive arithmetic can yield `None`.
 pub fn dense_polynomial_value_interval(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Option<RealInterval> {
-    dense_tensor_interval(&dense_tensor_with_output_axis(polynomial)?, sources)
+    dense_interval_over_axes(polynomial, polynomial.dimensions(), sources, None, None)
 }
 
 /// Enclose the polynomial with coefficients and active source axes rounded outward
@@ -1367,9 +1388,11 @@ pub fn dense_polynomial_value_interval_with_coefficient_precision(
     sources: &[AlgebraicRootRepresentation],
     coefficient_precision: i32,
 ) -> Option<RealInterval> {
-    dense_tensor_interval_with_coefficient_precision(
-        &dense_tensor_with_output_axis(polynomial)?,
+    dense_interval_over_axes(
+        polynomial,
+        polynomial.dimensions(),
         sources,
+        None,
         Some(coefficient_precision),
     )
 }
@@ -1381,8 +1404,8 @@ pub fn dense_polynomial_value_interval_with_coefficient_precision(
 /// the source count. Stored-zero terms need no generator enclosure, and
 /// a box straddling zero encloses the nonnegative part of a used radicand.
 /// A returned box alone therefore does not establish the radicands’ domain.
-/// A missing box can also reflect a failed unit-axis reservation for a used tensor,
-/// disagreement with a supplied root witness, or inconclusive interval arithmetic.
+/// Each used tensor is evaluated on its stored axes. Disagreement with a supplied
+/// root witness or inconclusive interval arithmetic can also yield a missing box.
 pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     first_speed_squared: &DenseTensorPolynomial,
@@ -1405,8 +1428,9 @@ pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
         return None;
     }
     let interval = |polynomial: &DenseTensorPolynomial| {
-        dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
-            &dense_tensor_with_output_axis(polynomial)?,
+        dense_interval_over_axes(
+            polynomial,
+            polynomial.dimensions(),
             sources,
             source_real_witnesses,
             coefficient_precision,

@@ -38530,17 +38530,80 @@ The inventory found 4,608 tracked paths and 3,016 Rust files. 1,105 paths have a
 exact ledger reference. The main-integration register remains at 114 whole-file
 reviews out of 115. Repository-wide semantic review remains open.
 
+## Affine Taylor replay, fixed state charts and selected-root interval storage (3 December 2026)
+
+| Authored file reviewed in full | Evidence checked against the implementation |
+| --- | --- |
+| `crates/hypersolve/src/expression_program/taylor/model/affine.rs` | Composed maps act on the original Taylor coefficients and residual coordinates. Subdomain projection checks the source domain and intersects independent enclosures. The dimension-sensitive regression charges the domain scan even when no rows survive. |
+| `crates/hypersolve/tests/program_taylor_affine.rs` | Checked polynomial and residual oracles, inverse shears, failed-budget retries, empty output and fresh-process replay. The children reconstruct each remainder form and compare its residuals, map, coefficients, projected remainders and range with the parent’s chain. A child forced to use the default form failed this comparison. |
+| `crates/hypersolve/src/expression_program/coordinates.rs` | Square matrices, binding identity, strict inverse residuals, shared graph construction and guarded operands. The formulas retain time and other unselected inputs. Checked the shape and inverse diagnostic payloads, original-node mapping and error sources. |
+| `crates/hypersolve/tests/program_coordinates.rs` | Independent Jacobians, permuted bindings, retained domain errors, zero dimension, cancellation and replay. Damaged output and inverse data must identify the precise bad entry. |
+| `crates/hyperdynamics/src/field/coordinates.rs` | Reviewed the fixed chart adapter, state ordering, native Picard status, graph charges and publication of the initial, tube and endpoint projections together. Exact initial-set semantics depend on the retained chart. |
+| `crates/hyperdynamics/tests/field_coordinates.rs` | Exact scaled flow, source versus chart identity, typed transport failure, fresh-process rejection of a corrupt inverse and graph charges at dimensions zero, one and three. Nested test modules have separate review scopes. |
+| `crates/hyperdynamics/examples/taylor_affine.rs` and `crates/hyperdynamics/examples/coordinates.rs` | Checked both complete examples against the exact sources, map direction, subsequent field operation and analytic trajectory bounds. Both examples ran. |
+| `crates/hypersolve/tests/tensor_sign_storage.rs` | Checked thread-local allocator controls and all three test cases. The scalar and two-radical interval paths complete when a second coefficient buffer cannot be reserved. The tuple-sign fallback retains its own typed refusal and retry coverage. |
+
+All-feature private Rustdoc JSON reported 47/47 declarations and 5/5 handwritten
+trait methods documented for the affine model, 38/38 and 3/3 for the coordinate
+program, and 41/41 and 7/7 for the fixed chart field. The three files also
+contributed 16, 8 and 13 derived trait members respectively without attached
+item-specific text. Clone shares the certified program or field where its members
+use shared owners. Serde rebuilds the recipe data where enabled. The validating
+constructors regenerate inverse evidence on replay. Whole-file rows above cover
+the named files only.
+
+Both crates built private HTML with warnings denied in all-feature and focused
+feature configurations. Rendering the three solver test roots, the dynamics
+test root and both examples as private binaries with their test attributes
+removed exposed a broken Rustdoc link in interval notation. After correction,
+all 45 top-level functions in those roots and examples rendered with a
+documentation block. Local items were inspected in source. Clippy passed with
+warnings denied for the affected solver and dynamics targets.
+
+In `crates/hypersolve/src/represented_root.rs`, a scalar tensor previously
+acquired a unit output axis by copying both dimensions and coefficients before
+Horner evaluation. The allocator regression failed on the previous revision.
+The shared evaluator now reads the parameter axes and original coefficients
+directly. Explicit image tensors still require the unit axis. Empty-tuple
+coverage in `crates/hypersolve/tests/represented_roots.rs` checks both shapes
+and the exact constant value. Root replay, witness checks and Horner order
+retain their original roles. The release cost comparison and complete trace
+result are recorded in `docs/research/feature-tradeoffs.md`. These measurements
+cover the three specified completed queries.
+
+The Hypercurve test in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+also failed at the starting revision. It widened the isolator for ½ while
+retaining the exact point. For 1 + x + x² the interval correctly returned 7/4
+at that point. The test compared it with 13/9 at the lower isolator endpoint.
+It now requires the exact point image, then validates the same linear source
+using the interval alone and checks both endpoint images. The containment
+checks require decided comparisons on both sides, including for the original
+√2 coefficient. This changed the downstream test fixture only.
+
+The all-feature owner runs passed 109 selected-root, sign and storage tests
+and 107 Taylor, coordinate and recursive quadratic tests. Hyperdynamics passed
+28 coordinate tests. Focused minimal builds passed 18 solver tests and 11
+dynamics tests. The corrected downstream dyadic enclosure case and the
+represented scalar image/quotient case passed on the final sources.
+
+The five historical records in `INTERVAL_REFACTOR_PROGRESS.md` beginning with
+retained affine outputs and ending with reducer linkage and interval-only ingress
+were reviewed. All five tree digests, file counts and byte totals matched
+`docs/evidence-archive.tsv` at the cited revisions. The inlining and ingress
+rejections are historical artifact and timing decisions. Current host runs
+exercised the affine and coordinate APIs and their consumers.
+
+The inventory contains 4,608 tracked paths, including 3,016 Rust files. The
+main-integration register has 114 whole-file reviews and one partial review.
+Repository-wide semantic and configuration coverage remains open.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Retain source-bound affine Taylor output forms”. Check correlated residual reuse,
-subdomain admission and budget accounting on repeated affine maps.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Retain source-bound fixed-size Jacobian matrix projections”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
-In Hypersolve, the interval filters still copy the tensor to append a unit output
-axis. Investigate whether the existing Horner evaluator can consume the original
-shape directly while preserving source-witness validation and evaluation order.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

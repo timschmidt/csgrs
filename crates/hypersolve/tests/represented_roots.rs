@@ -493,9 +493,23 @@ fn dense_tensor_intervals_reject_mismatched_shapes_and_keep_stored_zeroes() {
     assert_encloses(&interval, &(int(3) * sqrt(6)));
 }
 
-/// Bound x² − 3 at √2 from its input axes and reject a surplus axis.
+/// Check scalar and image shapes on the empty tuple, then bound x² − 3 at √2.
 #[test]
-fn dense_polynomial_value_intervals_append_the_output_axis() {
+fn dense_polynomial_value_intervals_require_one_axis_per_source() {
+    let scalar = tensor(&[], ints(&[7]));
+    let image = tensor(&[1], ints(&[7]));
+    for range in [
+        dense_polynomial_value_interval(&scalar, &[]),
+        dense_polynomial_value_interval_with_coefficient_precision(&scalar, &[], -32),
+        dense_tensor_interval(&image, &[]),
+    ] {
+        let range = range.unwrap();
+        assert_eq!(range.lower, int(7));
+        assert_eq!(range.upper, int(7));
+    }
+    assert!(dense_tensor_interval(&scalar, &[]).is_none());
+    assert!(dense_polynomial_value_interval(&image, &[]).is_none());
+
     let sources = [sqrt2()];
     // x^2 - 3 at sqrt(2) is -1.
     let polynomial = tensor(&[3], ints(&[-3, 0, 1]));

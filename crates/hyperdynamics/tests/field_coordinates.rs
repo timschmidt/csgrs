@@ -1,3 +1,4 @@
+//! Check fixed state charts against exact trajectories, transported bounds and graph charges.
 #![cfg(feature = "coordinates")]
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
@@ -10,18 +11,25 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{CoordinateChange, ExpressionBudget, ExpressionProgram},
 };
+/// Time binding, deliberately distinct from both state variables.
 const T: SymbolId = SymbolId(9);
+/// First original state coordinate.
 const X: SymbolId = SymbolId(0);
+/// Second original state coordinate.
 const Y: SymbolId = SymbolId(1);
 
+/// Repeated fixed-chart steps across a finite time horizon.
 #[path = "field_coordinates/whole_horizon.rs"]
 mod whole_horizon;
+/// Start each independent attempt with the default graph and arithmetic limits.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Closed interval with integer endpoints at grid exponent zero.
 fn d(a: i64, b: i64) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), 0).unwrap()
 }
+/// Compile with reversed state bindings to exercise the field’s declared state order.
 fn field<const N: usize>(outputs: &[Expr], state: Vec<SymbolId>) -> ExpressionField<N> {
     let mut bindings = state.clone();
     bindings.reverse();
@@ -42,6 +50,7 @@ fn field<const N: usize>(outputs: &[Expr], state: Vec<SymbolId>) -> ExpressionFi
     )
     .unwrap()
 }
+/// Translate a unit shear and supply its exact inverse in state order.
 fn change() -> CoordinateChange {
     CoordinateChange {
         variables: vec![X, Y],
@@ -50,11 +59,13 @@ fn change() -> CoordinateChange {
         origin: vec![10.into(), (-3).into()],
     }
 }
+/// Put the constant source velocity (2, 1) into the translated shear.
 fn chart() -> CoordinateField<2> {
     field(&[Expr::int(2), Expr::int(1)], vec![X, Y])
         .in_coordinates(change(), &mut budget())
         .unwrap()
 }
+/// One time unit from the chart unit box with a tube containing its translated flow.
 fn proposal() -> PicardProposal<2> {
     PicardProposal {
         start: d(0, 0),
@@ -63,6 +74,7 @@ fn proposal() -> PicardProposal<2> {
         candidate: BoxN::new([d(-1, 2), d(-1, 2)]).unwrap(),
     }
 }
+/// Compare all three source envelopes with the constant-field trajectory in the retained shear.
 #[test]
 fn correlated_initial_set_and_constant_flow_transport_keep_exact_chart() {
     let chart = chart();
@@ -120,6 +132,7 @@ fn correlated_initial_set_and_constant_flow_transport_keep_exact_chart() {
         Some(&[d(1, 9)])
     );
 }
+/// Check transformed derivatives and Jacobian entries against the affine chain rule.
 #[test]
 fn transformed_nonlinear_values_and_jacobians_follow_exact_chain_rule() {
     let x = Expr::anonymous_symbol(X);
@@ -176,6 +189,7 @@ fn transformed_nonlinear_values_and_jacobians_follow_exact_chain_rule() {
         Err(CoordinateFieldError::StateOrder)
     ));
 }
+/// Exhaust the graph allowance during transport and retry at the measured completion boundary.
 #[test]
 fn native_success_cannot_hide_final_transport_exhaustion() {
     use hyperdynamics::field::FieldError;
@@ -269,6 +283,7 @@ fn native_success_cannot_hide_final_transport_exhaustion() {
         CoordinateStatus::Certified
     ));
 }
+/// Distinguish empty and zero-dimensional initial sets and preserve invalid time diagnostics.
 #[test]
 fn empty_unit_and_invalid_time_keep_distinct_results() {
     let chart = chart();
@@ -319,14 +334,25 @@ fn empty_unit_and_invalid_time_keep_distinct_results() {
     assert!(!step.source_end_enclosure().unwrap().is_empty());
 }
 #[cfg(feature = "serde")]
+/// Rebuild the source and chart in two children and require the bad inverse entry to be identified.
 #[test]
 fn fresh_process_field_replay_preserves_chart_and_transported_step() {
+    /// Environment key carrying serialized chart and source data to the replay child.
     const KEY: &str = "HYPERDYNAMICS_COORDINATE_REPLAY";
     if let Ok(data) = std::env::var(KEY) {
         let definition: CoordinateFieldDefinition = serde_json::from_str(&data).unwrap();
         let mut invalid = definition.clone();
         invalid.change.from_source[0][0] = 7.into();
-        assert!(CoordinateField::<2>::from_definition(invalid, &mut budget()).is_err());
+        assert!(matches!(
+            CoordinateField::<2>::from_definition(invalid, &mut budget()),
+            Err(CoordinateFieldError::Coordinate(
+                hypersolve::expression_program::CoordinateError::NotInverse {
+                    row: 0,
+                    column: 0,
+                    ..
+                }
+            ))
+        ));
         let chart = CoordinateField::<2>::from_definition(definition, &mut budget()).unwrap();
         let result = chart.certify_step(proposal(), &mut budget());
         assert!(matches!(result.status(), CoordinateStatus::Certified));
@@ -382,6 +408,7 @@ fn fresh_process_field_replay_preserves_chart_and_transported_step() {
     }
 }
 
+/// Certify the half-unit step in scaled coordinates and recover the analytic source endpoint.
 #[test]
 fn exact_scaling_certifies_a_step_rejected_in_original_coordinates() {
     use hyperdynamics::field::picard::PicardFailure;
@@ -449,8 +476,10 @@ fn exact_scaling_certifies_a_step_rejected_in_original_coordinates() {
     );
 }
 
+/// Pin both matrix scans and the translation scans at dimensions zero, one and three.
 #[test]
 fn source_projection_charges_coefficient_and_carrier_validation_scans() {
+    /// Measure coefficient visits and carrier validation independently of chart construction.
     fn check<const N: usize>() {
         let variables: Vec<_> = (0..N)
             .map(|i| SymbolId(u32::try_from(i).unwrap()))
@@ -496,14 +525,17 @@ fn source_projection_charges_coefficient_and_carrier_validation_scans() {
 #[cfg(feature = "serde")]
 use hyperdynamics::field::coordinates::CoordinateFieldDefinition;
 
+/// Verified transport between two certified charts.
 #[cfg(feature = "coordinate-transition")]
 #[path = "field_coordinates/transition.rs"]
 mod transition;
 
+/// Frame proposals and their exact coordinate checks.
 #[cfg(feature = "qr-coordinates")]
 #[path = "field_coordinates/qr.rs"]
 mod qr;
 
+/// Resolve the running test binary for fresh-process replay.
 #[cfg(feature = "serde")]
 #[path = "support/replay.rs"]
 mod replay;

@@ -1,4 +1,4 @@
-//! Exercise actual allocation refusals in the two fallible copies used by tuple signs.
+//! Exercise tuple signs and interval evaluation with unavailable tensor storage.
 
 /// Selected √2 and a deferring one-root authority with a hook at the fallback boundary.
 #[path = "support/represented_roots.rs"]
@@ -13,11 +13,13 @@ use hypersolve::{dense_polynomial_tuple_sign, dense_polynomial_tuple_sign_owned}
 use support::{Context, ints, on_axis, sqrt2};
 
 thread_local! {
+    /// Smallest unavailable single allocation while evaluating a previously built polynomial.
+    static SIZE_LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
     /// Size and ordinal of the checked reservation to refuse on this test thread.
     static REFUSAL: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
-/// Delegate ordinary allocations to the system. Refuse the selected tensor buffer once.
+/// Delegate to the system except for the selected reservation or active size limit.
 struct TensorAllocator;
 
 /// The injection is private to this integration test binary and thread.
@@ -27,7 +29,7 @@ static ALLOCATOR: TensorAllocator = TensorAllocator;
 // SAFETY: Successful requests and all deallocations use System with their original layout.
 // The injected failure returns null before allocating, as permitted by GlobalAlloc.
 unsafe impl GlobalAlloc for TensorAllocator {
-    /// Count down to the requested allocation and verify its expected layout size.
+    /// Apply this thread’s ordinal and size limits before delegating the original layout.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let refuse = REFUSAL
             .try_with(|slot| match slot.get() {
@@ -42,7 +44,11 @@ unsafe impl GlobalAlloc for TensorAllocator {
                 None => false,
             })
             .unwrap_or(false);
-        if refuse {
+        if refuse
+            || SIZE_LIMIT
+                .try_with(|limit| limit.get().is_some_and(|n| layout.size() >= n))
+                .unwrap_or(false)
+        {
             std::ptr::null_mut()
         } else {
             unsafe { System.alloc(layout) }
@@ -100,4 +106,78 @@ fn output_axis_lift_reports_unavailable_storage_and_retries() {
         dense_polynomial_tuple_sign(&tensor, &sources, &Context::strict()).unwrap(),
         Classification::Decided(RealSign::Positive)
     );
+}
+
+/// Evaluate an already stored 2 × 129 polynomial while a second coefficient buffer
+/// is unavailable. Exercise row-major strides, coefficient rounding and both radical axes.
+#[test]
+fn intervals_consume_the_existing_tensor_when_a_second_copy_will_not_fit() {
+    use hypersolve::{
+        DenseTensorPolynomial, dense_polynomial_value_interval,
+        dense_polynomial_value_interval_with_coefficient_precision,
+        dense_two_positive_square_root_interval_with_coefficient_precision,
+        radical_expression::TwoSquareRootExpression,
+    };
+    use support::{constant, sqrt3};
+
+    // p(x,y) = 1 + 2x + 3y on the two supplied [1,2] isolators.
+    let mut coefficients = vec![Real::zero(); 2 * 129];
+    coefficients[0] = Real::one();
+    coefficients[1] = Real::from(3);
+    coefficients[129] = Real::from(2);
+    let polynomial = DenseTensorPolynomial::try_new(vec![2, 129], coefficients).unwrap();
+    let sources = [sqrt2(), sqrt3()];
+    let expression = TwoSquareRootExpression {
+        rational: polynomial,
+        first: constant(2, Real::one()),
+        second: constant(2, Real::one()),
+        product: constant(2, Real::one()),
+    };
+    let four = constant(2, Real::from(4));
+    let nine = constant(2, Real::from(9));
+    let witnesses = [None, None];
+    let bytes = size_of_val(expression.rational.coefficients());
+    let exact = || dense_polynomial_value_interval(&expression.rational, &sources);
+    let rounded = || {
+        dense_polynomial_value_interval_with_coefficient_precision(
+            &expression.rational,
+            &sources,
+            -32,
+        )
+    };
+    let radicals = || {
+        dense_two_positive_square_root_interval_with_coefficient_precision(
+            &expression,
+            &four,
+            &nine,
+            &sources,
+            Some(&witnesses),
+            Some(-32),
+        )
+    };
+    SIZE_LIMIT.set(Some(bytes));
+    let ranges = [exact(), rounded(), radicals()];
+    SIZE_LIMIT.set(None);
+
+    #[cfg(feature = "dispatch-trace")]
+    for (query, expected) in [
+        (&exact as &dyn Fn() -> _, 514),
+        (&rounded, 514),
+        (&radicals, 522),
+    ] {
+        use hyperreal::dispatch_trace;
+        dispatch_trace::reset();
+        drop(dispatch_trace::with_recording(query));
+        let counts = dispatch_trace::snapshot();
+        let products = counts.iter().find(|entry| {
+            entry.layer == "real" && entry.operation == "mul" && entry.path == "exact-rational"
+        });
+        assert_eq!(products.map(|entry| entry.count), Some(expected));
+    }
+    // The radical terms add 2 + 3 + 6 to the polynomial range.
+    for (range, (lower, upper)) in ranges.into_iter().zip([(6, 11), (6, 11), (17, 22)]) {
+        let range = range.expect("borrowed polynomial fits the per-allocation limit");
+        assert_eq!(range.lower, Real::from(lower));
+        assert_eq!(range.upper, Real::from(upper));
+    }
 }
