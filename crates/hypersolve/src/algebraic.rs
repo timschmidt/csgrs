@@ -527,6 +527,9 @@ pub fn represent_univariate_algebraic_roots_from_reports(
 /// supplies the root count, including when local replay cannot decide the
 /// residual of an unwitnessed endpoint. Rational-only construction
 /// packages may impose a narrower coefficient field at their own boundary.
+/// Validation uses only certified decisions for interval order, witness
+/// containment and polynomial replay, even if the supplied policy permits
+/// a terminal approximation.
 pub fn validate_algebraic_root_representation(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
@@ -3162,6 +3165,7 @@ fn validate_root_payload(
     interval: &IsolatedRootInterval,
     policy: PredicatePolicy,
 ) -> AlgebraicRootValidationReport {
+    let policy = policy.certified_only();
     if polynomial.len() <= 1 {
         return AlgebraicRootValidationReport::invalid(
             AlgebraicRootValidationStatus::InvalidPolynomial,
@@ -3229,11 +3233,20 @@ fn validate_root_payload(
         }
         return AlgebraicRootValidationReport::valid();
     };
-    if !point_lies_in_interval(root, &interval.lower, &interval.upper, policy) {
-        return AlgebraicRootValidationReport::invalid(
-            AlgebraicRootValidationStatus::WitnessOutsideInterval,
-            "exact point witness is outside its isolating interval",
-        );
+    match point_lies_in_interval(root, &interval.lower, &interval.upper, policy) {
+        Some(true) => {}
+        Some(false) => {
+            return AlgebraicRootValidationReport::invalid(
+                AlgebraicRootValidationStatus::WitnessOutsideInterval,
+                "exact point witness is outside its isolating interval",
+            );
+        }
+        None => {
+            return AlgebraicRootValidationReport::invalid(
+                AlgebraicRootValidationStatus::Undecided,
+                "could not certify witness containment in the isolating interval",
+            );
+        }
     }
     match compare_reals(
         &evaluate_polynomial(polynomial, root),
@@ -3254,21 +3267,21 @@ fn validate_root_payload(
     }
 }
 
-/// Test closed numerical bounds for an explicit point witness. Either
-/// undecided comparison prevents admission under the requested policy.
+/// Check the stored point witness against its inclusive outer bounds. Compare
+/// the lower bound first. An unresolved comparison cannot prove exclusion.
 fn point_lies_in_interval(
     point: &Real,
     lower: &Real,
     upper: &Real,
     policy: PredicatePolicy,
-) -> bool {
-    let Some(lower_cmp) = compare_reals(point, lower, policy).value() else {
-        return false;
-    };
-    let Some(upper_cmp) = compare_reals(point, upper, policy).value() else {
-        return false;
-    };
-    lower_cmp != Ordering::Less && upper_cmp != Ordering::Greater
+) -> Option<bool> {
+    let lower_cmp = compare_reals(point, lower, policy).value()?;
+    let upper_cmp = compare_reals(point, upper, policy).value();
+    if lower_cmp == Ordering::Less {
+        Some(false)
+    } else {
+        upper_cmp.map(|order| order != Ordering::Greater)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -4038,6 +4051,43 @@ mod tests {
             Rational::from_bigint_fraction(BigInt::from(1_u8), BigUint::from(1_u8) << exponent)
                 .unwrap(),
         )
+    }
+
+    /// A positive subterminal separation can reverse bounds, put a witness
+    /// outside its interval, or leave a nonzero polynomial residual at zero.
+    /// A warm approximate decision must never validate any of these payloads.
+    #[test]
+    fn root_validation_replays_bounds_and_witness_without_terminal_rounding() {
+        use AlgebraicRootValidationStatus as Status;
+        let tiny = crate::test_support::positive_below_terminal_precision();
+        let _warm = compare_reals(&tiny, &Real::zero(), PredicatePolicy::APPROXIMATE_512);
+        let mut reversed = exact_point_representation(0, Real::zero());
+        reversed.interval.lower = tiny.clone();
+        reversed.interval.exact_root = None;
+        let mut outside = exact_point_representation(1, tiny.clone());
+        outside.interval.lower = real(-1);
+        outside.interval.upper = real(0);
+        let mut nonroot = exact_point_representation(2, real(0));
+        nonroot.polynomial_coefficients[0] = tiny.clone();
+        // ε is genuinely inside [0, 1]. Lack of an endpoint comparison cannot
+        // prove that this valid exact witness is outside the interval.
+        let mut inside = exact_point_representation(3, tiny);
+        inside.interval.lower = real(0);
+        inside.interval.upper = real(1);
+        for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+            for (root, known) in [
+                (&reversed, Status::InvalidInterval),
+                (&outside, Status::WitnessOutsideInterval),
+                (&nonroot, Status::WitnessDoesNotSatisfyPolynomial),
+                (&inside, Status::Valid),
+            ] {
+                let report = validate_algebraic_root_representation(root, policy);
+                assert!(
+                    report.status == known || report.status == Status::Undecided,
+                    "expected {known:?} or undecided, got {report:?}"
+                );
+            }
+        }
     }
 
     /// Compare the exact points ε and zero after warming a terminal decision.
