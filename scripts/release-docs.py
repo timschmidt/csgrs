@@ -15,13 +15,20 @@ SUPPORTED = {"all-features", "no-default-features", "features", "rustdoc-args"}
 
 
 def documentation_plan(metadata, names):
+    """Validate each requested package and return its Cargo arguments and encoded flag elements."""
     packages = {package["name"]: package for package in metadata["packages"]}
     missing = set(names) - packages.keys()
     if missing:
         raise ValueError(f"documentation packages missing: {sorted(missing)}")
     plan = []
     for name in names:
-        docs = ((packages[name].get("metadata") or {}).get("docs") or {}).get("rs") or {}
+        metadata_table = packages[name].get("metadata") or {}
+        docs_table = metadata_table.get("docs", {})
+        if not isinstance(docs_table, dict):
+            raise ValueError(f"{name}: metadata.docs must be a table")
+        docs = docs_table.get("rs", {})
+        if not isinstance(docs, dict):
+            raise ValueError(f"{name}: metadata.docs.rs must be a table")
         unsupported = docs.keys() - SUPPORTED
         if unsupported:
             raise ValueError(f"{name}: unsupported docs.rs keys: {sorted(unsupported)}")
@@ -49,6 +56,7 @@ def documentation_plan(metadata, names):
 
 
 def main():
+    """Resolve locked workspace metadata once and document each package with its own flag environment."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", default="")
     parser.add_argument("--target-dir", required=True)

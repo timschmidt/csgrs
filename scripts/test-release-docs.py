@@ -55,6 +55,7 @@ pub fn second() {}
     names = ["docs-first-fixture", "docs-second-fixture"]
 
     def run(packages, success=True, diagnostic=None):
+        """Check the real release command, its exit status and any required diagnostic."""
         result = subprocess.run(command + packages, cwd=root, env=env,
                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if (result.returncode == 0) != success:
@@ -84,4 +85,16 @@ pub fn second() {}
     manifest.write_text(manifest.read_text() + 'rustc-args = ["--cfg", "unhandled"]\n')
     output = run(names, success=False, diagnostic="unsupported docs.rs keys")
     assert '"command":' not in output, "must not partly document an invalid selection"
+    # A package can legitimately use Cargo's defaults. Only absent or empty tables
+    # express those defaults. Malformed metadata must fail before the first build.
+    prefix = manifest.read_text().split("[package.metadata.docs.rs]", 1)[0]
+    (root / "second/src/lib.rs").write_text("/// Package using Cargo defaults.\npub fn second() {}\n")
+    for config in ("", "[package.metadata.docs.rs]\n"):
+        manifest.write_text(prefix + config)
+        run(names)
+    for table in ("docs", "docs.rs"):
+        for value in ("false", "[]", '""', '"broken"'):
+            manifest.write_text(prefix + f"[package.metadata]\n{table} = {value}\n")
+            output = run(names, success=False, diagnostic=f"metadata.{table} must be a table")
+            assert '"command":' not in output
     print("release documentation fixture passed: flags, HTML, isolation, features, failures")
