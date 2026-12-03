@@ -3140,48 +3140,57 @@ classification methods remain available. [Board boundary implementation](../hype
 
 ## Native circular endpoint projection follow-up (2026-10-09)
 
-The [retained circular-area record](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/docs/evidence/2026-10-09-hypercurve-retained-circular-area/manifest.json) certifies the original full
-CPArti A5/A6 overlap and adds shared native arc lowering for retained endpoints.
-The narrow quadratic view strictly replays its selected root and does not enter
-the general scalar-witness cache. General implicit projection was rejected after
-chord/offset field regressions; the failing sources and logs remain available.
-Similarity transforms also preserve original retained carriers after native-view
-projection, with the existing round-offset regression extended to cold/warm views.
-That checkpoint retained two restricted-fragment demo editability failures; an
-isolated committed baseline reproduced both with identical diagnostics. The
-subsequent demo-result record above repairs those gates. This does not close
-sections 1–7, public
-control-point access for general restricted fragments, retained higher moments,
-exterior traversal, or the ignored compositions.
+The full CPArti board replay certified the J1 A5/A6 overlap at copper indices
+1723 and 1724. The maintained pad fixture uses the original finite-input
+coordinates, checks the area bounds and rebuilds both boundary views as
+native contours. Each rebuilt region has empty symmetric difference with the
+overlap. A separate circular cap checks its signed area against π/6 − √3/4,
+including after degree elevation and reversal. [Retained circular-area record](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/docs/evidence/2026-10-09-hypercurve-retained-circular-area/manifest.json)
+[Maintained fixtures](src/bezier_region/retained_circular_tests.rs)
+
+Native line and arc lowering can request an exact quadratic endpoint. Strict
+branch selection and polynomial replay retain the original isolator. The owning
+contour caches the completed view, and subsequent chord queries use the
+original selected field. The archived
+global projection and shared witness-cache experiments regressed chord and
+offset workloads. Similarities preserve the selected source across cold and
+warm native views. [Quadratic projection tests](src/bezier_parameter/represented_roots.rs)
+
+The historical run retained two demo editability failures, also reproduced
+on its baseline. The later demo-result record above covers their repair.
+Sections 1–7, more general restricted fragment controls, higher retained
+moments, exterior traversal and the ignored compositions remain separate work.
 
 ## Downstream workload findings (2026-10-22)
 
-Found by `tests/downstream_profiles.rs` (repository root), which migrates
-SynapsCAD and exactcore-hyper-comparison workloads. Both are typed or
-documented outcomes, not wrong answers.
+The [downstream profile fixtures](../../tests/downstream_profiles.rs) exercise
+the SynapsCAD and exactcore-hyper-comparison workloads through csgrs.
 
 **Eroded polygons with normalized edge offsets.** `circle(15, 40)` from
 csgrs, offset by -1 with round corners (the inner half of SynapsCAD's
 `offset.scad` wall), is the regular 40-gon with every edge moved inward by 1.
 Its area agrees with `4500 sin(pi/20) (1 - sec(pi/40)/15)^2` to 10^-30, and
-every probe point away from its boundary classifies, but `bounds()` and the
-classification of its own vertex `(15 - sec(pi/40), 0)` end in
+the wall fixture checks seven selected locations. The eroded region's
+bounding box and the wall's classification of the inner vertex
+`(15 - sec(pi/40), 0)` end in
 `ExactCurveBlocker { reason: Ordering }`. The vertices are intersections of
 lines offset along unit normals, so they carry the square roots of the
 squared edge lengths `450 (1 - cos(pi/20))`. Coordinates equal by symmetry,
 or equal to an independently built `15 - sec(pi/40)`, are then not proved
 equal. This is the pattern of section 2 (line offsets by a unit normal):
 recognizing `sqrt(900 sin^2(pi/40)) = 30 sin(pi/40)`, or offsetting along an
-unnormalized normal, would keep the coordinates in Q(zeta_80). The erosion
-itself takes 12.9 s in a debug build; the outward offset takes 54 ms.
+unnormalized normal, would keep the coordinates in Q(zeta_80). The October
+debug run measured 12.9 s for erosion and 54 ms for the outward offset.
 
 **Bounds of regions with algebraic cut fragments are envelopes.** SynapsCAD's
 quadratic Bezier region `{x^2 <= y <= 4}` minus `[-3, 3] x [2, 5]` is
-`{x^2 <= y <= 2}`, with corners `(+-sqrt 2, 2)`. Its area, membership and
-transformed copies are exact, but `bounds()` reports x in `[-3/2, 3/2]`:
-each cut fragment ends at an algebraic parameter, and its envelope is the
-exact bound of the source curve over a rational parameter interval around
-that parameter (`bezier_retained_measure.rs`). The documented contract is an
+`{x^2 <= y <= 2}`, with corners `(+-sqrt 2, 2)`. Its area,
+selected memberships and transformed area have independent checks. The October
+run reported the X enclosure `[-3/2, 3/2]` for the unscaled cut. The maintained
+fixture checks enclosure of the scaled cut's X range `[-2 sqrt(2), 2 sqrt(2)]`
+and equality of both Y extrema, 0 and 6. Each cut fragment ends at an
+algebraic parameter. Its envelope bounds the source curve over a rational
+interval around that parameter (`bezier_retained_measure.rs`). The documented contract is an
 enclosure, so this is not wrong, but a consumer that centres a 2D region by
 its bounds, as OpenSCAD's `center = true` does, uses the envelope's midpoint,
 which for an asymmetric cut is not the set's. Tight bounds need the cut
@@ -3203,8 +3212,12 @@ coincident endpoints return it even for a constant point. Its description is
 corrected, and seven independent regression tests preserve circle restrictions,
 collapsed point fitting, retracing, singular/mixed-weight chart declines,
 similarities, tiny native arcs and policy qualification. No runtime shortcut is
-retained. General similarity currently drops circular provenance and therefore
-uses the generic path; the tests do not claim shortcut coverage there.
+retained. At the time of R28 the general similarity path dropped circular
+provenance. The current rational Bézier implementation transports the selected
+chart, circle definition and tangent contacts through certified similarities.
+The [circle incidence fixtures](src/rational_bezier_general/circle_incidence_tests.rs)
+check contact membership, signed parallel distance and multiplicity after
+scaling and reflection. The affine shear control clears circular evidence.
 
 Reopen optimization only with a changed premise, such as producer-owned proof
 or a dispatch shape that protects ordinary fit costs. The next candidate must

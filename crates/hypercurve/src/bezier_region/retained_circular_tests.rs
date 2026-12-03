@@ -1,11 +1,14 @@
+//! Exact retained circular areas, directed native contour replay and qualified junctions.
+
 use super::*;
 
+/// Convert a finite board fixture coordinate to its exact binary64 value.
 fn source(value: f64) -> Real {
     Real::try_from(value).unwrap()
 }
 
-// Reproduce the native finite-API inputs of CPArti J1 A5/A6 at their original
-// scale. The complete KiCad board remains part of the downstream replay.
+/// Construct a rotated and translated CPArti J1 pad from its four lines and
+/// four quarter circles at the original finite-input scale.
 fn cparti_pad(center: [f64; 2]) -> CurveRegion2 {
     let x = (source(0.3) / Real::from(2)).unwrap();
     let y = (source(1.15) / Real::from(2)).unwrap();
@@ -55,6 +58,9 @@ fn cparti_pad(center: [f64; 2]) -> CurveRegion2 {
         .unwrap()
 }
 
+/// Check positive bounded area for the original pad overlap, reconstruct both
+/// boundary views, and require their symmetric differences with the overlap to be
+/// empty.
 #[test]
 fn original_cparti_pad_overlap_has_an_exact_area() {
     let left = cparti_pad([141.995001, 98.5]);
@@ -136,10 +142,12 @@ fn original_cparti_pad_overlap_has_an_exact_area() {
     assert_eq!(overlap.clone().filled_area().unwrap(), Some(area));
 }
 
+/// Construct a signed exact ratio for the analytic circle expectations.
 fn rational(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Isolate the unique unit-chart root of the supplied integer quadratic.
 fn selected(coefficients: [i32; 3]) -> BezierParameter2 {
     BezierParameter2::Algebraic(
         crate::BezierAlgebraicParameter2::try_isolate(
@@ -153,6 +161,8 @@ fn selected(coefficients: [i32; 3]) -> BezierParameter2 {
     )
 }
 
+/// Elevate the homogeneous upper unit semicircle with a weight-zero middle control
+/// to the requested degree.
 fn semicircle_source(degree: usize) -> BezierSubcurve2 {
     // x=(1-2t)/(1-2t+2t²), y=2t(1-t)/(1-2t+2t²).
     // The middle homogeneous control is at infinity, while the curve is finite.
@@ -171,6 +181,8 @@ fn semicircle_source(degree: usize) -> BezierSubcurve2 {
     )
 }
 
+/// Join the directed retained arc back to its start by a linear quadratic and
+/// validate the loop under strict policy.
 fn close_with_chord(
     fragment: BezierSplitFragment2,
     start: Point2,
@@ -191,6 +203,8 @@ fn close_with_chord(
     CurveRegionBoundaryLoop2::new(vec![fragment, chord], &CurveContext::STRICT).unwrap()
 }
 
+/// Compare the signed cap area with π/6 − √3/4 across elevation, reversal, policy
+/// changes and native contour conversion.
 #[test]
 fn selected_circular_cap_has_closed_form_area_after_elevation_and_reversal() {
     let height = (Real::from(3).sqrt().unwrap() / Real::from(2)).unwrap();
@@ -256,6 +270,8 @@ fn selected_circular_cap_has_closed_form_area_after_elevation_and_reversal() {
     }
 }
 
+/// Check directed areas for the half circle and a three-quarter circle closed by
+/// their chords.
 #[test]
 fn retained_semicircle_and_major_arc_keep_their_sweep() {
     let half = rational(1, 2);
@@ -312,6 +328,8 @@ fn retained_semicircle_and_major_arc_keep_their_sweep() {
     }
 }
 
+/// Reject a circular continuation outside its certified unit chart and a quadratic
+/// with neither a line nor a circle certificate.
 #[test]
 fn native_fragment_view_rejects_unproved_exterior_traversal_and_general_curves() {
     let fragment = |source_curve, start, end| BezierSplitFragment2::RetainedBezier {

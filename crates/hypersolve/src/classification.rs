@@ -69,6 +69,42 @@ impl<T> Classification<T> {
         matches!(self, Self::Uncertain(_))
     }
 
+    /// Pair two completed classifications, keeping both values on success.
+    /// When either failed, work exhaustion takes priority, followed by
+    /// unavailable storage and unsupported input. Other failures retain the
+    /// first available reason in argument order.
+    ///
+    /// ```
+    /// use hypersolve::classification::{Classification::*, UncertaintyReason::*};
+    ///
+    /// assert_eq!(Decided(3).zip(Decided("root")), Decided((3, "root")));
+    /// let missing = Uncertain::<i32>(Unsupported);
+    /// let exhausted = Uncertain::<bool>(BudgetExhausted);
+    /// assert_eq!(missing.zip(exhausted), Uncertain(BudgetExhausted));
+    /// ```
+    pub fn zip<U>(self, other: Classification<U>) -> Classification<(T, U)> {
+        use UncertaintyReason::{BudgetExhausted, StorageUnavailable, Unsupported};
+        match (self, other) {
+            (Self::Decided(left), Classification::Decided(right)) => {
+                Classification::Decided((left, right))
+            }
+            (Self::Uncertain(BudgetExhausted), _)
+            | (_, Classification::Uncertain(BudgetExhausted)) => {
+                Classification::Uncertain(BudgetExhausted)
+            }
+            (Self::Uncertain(StorageUnavailable), _)
+            | (_, Classification::Uncertain(StorageUnavailable)) => {
+                Classification::Uncertain(StorageUnavailable)
+            }
+            (Self::Uncertain(Unsupported), _) | (_, Classification::Uncertain(Unsupported)) => {
+                Classification::Uncertain(Unsupported)
+            }
+            (Self::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => {
+                Classification::Uncertain(reason)
+            }
+        }
+    }
+
     /// Maps a decided value while preserving uncertainty unchanged.
     pub fn map<U, F>(self, f: F) -> Classification<U>
     where

@@ -2,11 +2,16 @@
 
 use super::*;
 
-/// Candidate construction shared with non-rational low-degree isolation.
-/// Every caller must certify polynomial replay and its own root domain.
+/// Generate sorted real candidates for a nonconstant linear or quadratic
+/// equation with ascending-power coefficients. A negative discriminant gives
+/// an empty list and a certified double root gives one candidate. A stored
+/// constant also gives an empty candidate list. Unsupported shapes and
+/// undecided leading or discriminant signs give `None`. Division and square
+/// root failures propagate. Each caller must check incidence and its domain.
 pub(super) fn exact_low_degree_root_candidates(
     coefficients: &[Real],
 ) -> CurveResult<Option<Vec<Real>>> {
+    /// Stop the candidate sign filters at this binary precision.
     const EXACT_REFINEMENT_PRECISION: i32 = -512;
 
     let candidates = match coefficients {
@@ -84,6 +89,8 @@ impl BezierAlgebraicParameter2 {
         self.represented_quadratic_root(&policy.strict_counterpart())
     }
 
+    /// Project the strictly interior selected branch from this polynomial and
+    /// isolator. An absent candidate and an undecided predicate stay distinct.
     fn represented_quadratic_root(
         &self,
         policy: &CurveContext,
@@ -99,6 +106,9 @@ impl BezierAlgebraicParameter2 {
 
 /// Optional exact scalar view of a validated singleton root, without changing
 /// its owning field or caches. The caller retains the source/selection proof.
+/// Require strict interior membership at both ends of this native chart,
+/// followed by polynomial replay. Native endpoint roots are handled separately.
+/// If candidate ordering or incidence remains undecided, return its blocker.
 pub(crate) fn selected_quadratic_scalar(
     coefficients: &[Real],
     lower: &Real,
@@ -138,14 +148,18 @@ pub(crate) fn selected_quadratic_scalar(
     })
 }
 
+/// Scalar reconstruction, shared-root identity and downstream chord regressions.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Build an exact fixture ratio from signed integers with a nonzero
+    /// denominator.
     fn rational(numerator: i32, denominator: i32) -> Real {
         (Real::from(numerator) / Real::from(denominator)).unwrap()
     }
 
+    /// Isolate one real branch on the supplied finite parameter interval.
     fn selected(coefficients: Vec<Real>, start: Real, end: Real) -> BezierAlgebraicParameter2 {
         BezierAlgebraicParameter2::try_isolate(
             BezierParameterPolynomial::try_new_power_basis(coefficients).unwrap(),
@@ -154,6 +168,8 @@ mod tests {
         .unwrap()
     }
 
+    /// Check both signs of √2, shared selection identity and repeated projection
+    /// under a zero operation-work budget.
     #[test]
     fn quadratic_scalar_view_selects_both_exterior_branches_without_mutating_field_authority() {
         let root = Real::from(2).sqrt().unwrap();
@@ -208,6 +224,8 @@ mod tests {
         }
     }
 
+    /// Reconstruct both roots of 8t² − 8t + 1 after rational reconstruction has
+    /// exhausted its search.
     #[test]
     fn failed_rational_search_during_isolation_does_not_poison_quadratic_projection() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -261,6 +279,8 @@ mod tests {
         }
     }
 
+    /// Project points at two independent quadratic parameters twice, then build the
+    /// selected chord ray evaluator.
     #[test]
     fn native_projection_does_not_change_independent_chord_field_queries() {
         use crate::{
@@ -327,6 +347,8 @@ mod tests {
         }
     }
 
+    /// Require strict interior incidence for a double root and for a quadratic over
+    /// a radical coefficient.
     #[test]
     fn repeated_and_nested_quadratic_roots_replay_exactly() {
         let alpha = Real::from(2).sqrt().unwrap();

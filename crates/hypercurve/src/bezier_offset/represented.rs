@@ -3,6 +3,8 @@
 
 use super::*;
 
+/// Apply both affine rows of the similarity to the selected point, including
+/// translation. Publish the pair only when both coordinate constructions decide.
 pub(super) fn represented_similarity_point(
     point: &[AlgebraicRootRepresentation; 2],
     transform: &Similarity2,
@@ -10,16 +12,11 @@ pub(super) fn represented_similarity_point(
     let (a, b, d, e, xoff, yoff) = transform.affine_components();
     let x = represented_affine_coordinate(&[(&point[0], a), (&point[1], b)], xoff);
     let y = represented_affine_coordinate(&[(&point[0], d), (&point[1], e)], yoff);
-    match (x, y) {
-        (Classification::Decided(x), Classification::Decided(y)) => Classification::Decided([x, y]),
-        (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-        | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-            Classification::Uncertain(UncertaintyReason::Unsupported)
-        }
-        _ => Classification::Uncertain(UncertaintyReason::Predicate),
-    }
+    x.zip(y).map(|(x, y)| [x, y])
 }
 
+/// Apply the linear part of the similarity to a vector, scaling both output
+/// components by the supplied exact factor. Translation has no effect here.
 pub(super) fn represented_similarity_vector(
     vector: &[AlgebraicRootRepresentation; 2],
     transform: &Similarity2,
@@ -29,22 +26,18 @@ pub(super) fn represented_similarity_vector(
     let [a, b, d, e] = [a, b, d, e].map(|coefficient| coefficient * output_scale);
     let x = represented_affine_coordinate(&[(&vector[0], &a), (&vector[1], &b)], &Real::zero());
     let y = represented_affine_coordinate(&[(&vector[0], &d), (&vector[1], &e)], &Real::zero());
-    match (x, y) {
-        (Classification::Decided(x), Classification::Decided(y)) => Classification::Decided([x, y]),
-        (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-        | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-            Classification::Uncertain(UncertaintyReason::Unsupported)
-        }
-        _ => Classification::Uncertain(UncertaintyReason::Predicate),
-    }
+    x.zip(y).map(|(x, y)| [x, y])
 }
 
+/// Enclose a point in the Cartesian product of its two coordinate isolators.
+/// Replay local evidence, then request optional strict refinement. The original
+/// certified bounds suffice when a refinement makes no progress.
 pub(super) fn represented_point_bounds_refined(
     x: &AlgebraicRootRepresentation,
     y: &AlgebraicRootRepresentation,
     refinement_steps: usize,
 ) -> Classification<Aabb2> {
-    if !x.is_valid() || !y.is_valid() {
+    if !x.has_valid_local_evidence() || !y.has_valid_local_evidence() {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
     let x = refined_represented_root(x, refinement_steps);
@@ -55,6 +48,11 @@ pub(super) fn represented_point_bounds_refined(
     ))
 }
 
+/// Classify an on-circle tensor contact against an oriented semicircle. The
+/// retained and signed radical terms share a denominator and source tuple.
+/// A negative oriented cross excludes the contact. At zero cross, the dot
+/// selects an endpoint. An interior contact uses cross / (r² + dot + cross).
+/// A zero diameter vector at a purported nonzero contact is a topology error.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn represented_tensor_circle_contact_location_parameter(
     unit_radial: &[DenseTensorPolynomial; 2],
@@ -119,11 +117,7 @@ pub(super) fn represented_tensor_circle_contact_location_parameter(
         sources,
         signed_radical,
     );
-    let (Classification::Decided(dot_value), Classification::Decided(cross_value)) =
-        (dot_value, cross_value)
-    else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-    };
+    let (dot_value, cross_value) = decided!(dot_value.zip(cross_value), Ok);
     let Some(cross_sign) = represented_strict_sign(&cross_value) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
     };
@@ -202,6 +196,9 @@ pub(super) fn represented_strict_interior_bezier_parameter(
             &CurveContext::STRICT,
         );
     }
+    if !representation.has_valid_local_evidence() {
+        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+    }
     let mut clipped = representation.clone();
     let zero = Real::zero();
     let one = Real::one();
@@ -215,14 +212,14 @@ pub(super) fn represented_strict_interior_bezier_parameter(
         Some(_) => {}
         None => return Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
     }
-    clipped.validation =
-        validate_algebraic_root_representation(&clipped, hypersolve::PredicatePolicy::STRICT);
-    if !clipped.is_valid() {
-        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-    }
     BezierParameter2::from_algebraic_root_representation(&clipped, &CurveContext::STRICT)
 }
 
+/// Recover the location and parameter of an on-circle point from scaled dot
+/// and oriented cross coordinates. Interior recovery certifies positive
+/// r² + dot and positive denominator before constructing the selected ratio.
+/// A negative cross lies outside this half. A zero cross uses the dot sign
+/// to select start or end, with two zero coordinates reported as inconsistent.
 pub(super) fn represented_circle_contact_location_parameter_from_dot_cross(
     dot: AlgebraicRootRepresentation,
     oriented_cross: AlgebraicRootRepresentation,
@@ -287,6 +284,10 @@ pub(super) fn represented_circle_contact_location_parameter_from_dot_cross(
     ))))
 }
 
+/// Sign denominator · signed_radius · dot − radial_coefficient · radius²,
+/// where dot projects the center-to-contact vector onto the frame’s unit
+/// radial. Reuse the owning cache’s coordinate for this parameter and policy,
+/// or construct it from the selected curve point. The final sign follows policy.
 pub(super) fn represented_circle_diameter_predicate_sign(
     frame: &BezierRepresentedSelectedRadialCircleFrame2,
     curve: &RationalBezier2,
@@ -313,12 +314,10 @@ pub(super) fn represented_circle_diameter_predicate_sign(
                 &Real::zero(),
             )
         };
-        let (Classification::Decided(dx), Classification::Decided(dy)) = (
-            difference(&point[0], &frame.center[0]),
-            difference(&point[1], &frame.center[1]),
-        ) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-        };
+        let (dx, dy) = decided!(
+            difference(&point[0], &frame.center[0]).zip(difference(&point[1], &frame.center[1])),
+            Ok
+        );
         let dot = match represented_vector_dot_cross(&frame.unit_radial, &[dx, dy]) {
             Classification::Decided([dot, _]) => dot,
             Classification::Uncertain(reason) => {
@@ -388,21 +387,15 @@ pub(super) fn represented_scaled_unit_radial_dot_cross(
         Classification::Decided([dot, cross]) => {
             let dot = represented_affine_coordinate(&[(&dot, scale_product)], &Real::zero());
             let cross = represented_affine_coordinate(&[(&cross, scale_product)], &Real::zero());
-            match (dot, cross) {
-                (Classification::Decided(dot), Classification::Decided(cross)) => {
-                    Classification::Decided([dot, cross])
-                }
-                (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-                | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                    Classification::Uncertain(UncertaintyReason::Unsupported)
-                }
-                _ => Classification::Uncertain(UncertaintyReason::Predicate),
-            }
+            dot.zip(cross).map(|(dot, cross)| [dot, cross])
         }
         Classification::Uncertain(reason) => Classification::Uncertain(reason),
     }
 }
 
+/// Project an exact contact radial onto the frame radial and its oriented
+/// perpendicular. Scale both products by the signed radius and the cross
+/// by the traversal turn. Retain both selected coordinates on success.
 pub(super) fn represented_circle_dot_cross_from_exact_radial(
     frame: &BezierRepresentedSelectedRadialCircleFrame2,
     contact_radial: &[Real; 2],
@@ -426,9 +419,7 @@ pub(super) fn represented_circle_dot_cross_from_exact_radial(
         ],
         &Real::zero(),
     );
-    let (Classification::Decided(dot), Classification::Decided(cross)) = (dot, cross) else {
-        return Classification::Uncertain(UncertaintyReason::Predicate);
-    };
+    let (dot, cross) = decided!(dot.zip(cross));
     let oriented_cross = decided!(represented_affine_coordinate(
         &[(&cross, turn)],
         &Real::zero()
@@ -436,12 +427,22 @@ pub(super) fn represented_circle_dot_cross_from_exact_radial(
     Classification::Decided([dot, oriented_cross])
 }
 
+/// Bound the linear expression in the signed radius times the two unit
+/// radial coordinates. Try 0, 2, 4 and 8 refinement steps. Return a strict
+/// sign from a one-sided enclosure or zero from an exact zero box.
 pub(super) fn represented_exact_radial_linear_sign(
     frame: &BezierRepresentedSelectedRadialCircleFrame2,
     x_scale: &Real,
     y_scale: &Real,
     offset: &Real,
 ) -> Option<RealSign> {
+    if !frame
+        .unit_radial
+        .iter()
+        .all(AlgebraicRootRepresentation::has_valid_local_evidence)
+    {
+        return None;
+    }
     let x_scale = x_scale * &frame.signed_radius;
     let y_scale = y_scale * &frame.signed_radius;
     for refinement_steps in [0, 2, 4, 8] {
@@ -480,6 +481,9 @@ pub(super) fn represented_exact_radial_linear_sign(
     None
 }
 
+/// Locate an on-circle radial by an inexpensive oriented-cross enclosure.
+/// If that filter cannot distinguish an endpoint, construct the two selected
+/// products and use their semicircle parameter proof before dropping the parameter.
 pub(super) fn represented_circle_contact_location_from_exact_radial(
     frame: &BezierRepresentedSelectedRadialCircleFrame2,
     contact_radial: &[Real; 2],

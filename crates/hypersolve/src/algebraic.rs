@@ -45,7 +45,7 @@ pub enum AlgebraicRootValidationStatus {
     NonUnitIsolation,
     /// The exact point witness is outside the interval.
     WitnessOutsideInterval,
-    /// The exact point witness does not satisfy the polynomial.
+    /// The explicit point or the sole endpoint of a collapsed interval has a nonzero residual.
     WitnessDoesNotSatisfyPolynomial,
     /// Exact comparisons did not decide.
     Undecided,
@@ -343,6 +343,7 @@ pub struct AlgebraicRootValidationReport {
 }
 
 impl AlgebraicRootValidationReport {
+    /// Record successful local validation without a failure diagnostic.
     fn valid() -> Self {
         Self {
             status: AlgebraicRootValidationStatus::Valid,
@@ -350,6 +351,7 @@ impl AlgebraicRootValidationReport {
         }
     }
 
+    /// Pair the first failed validation condition with its explanation.
     fn invalid(status: AlgebraicRootValidationStatus, message: impl Into<String>) -> Self {
         Self {
             status,
@@ -431,6 +433,18 @@ impl AlgebraicRootRepresentation {
         self.interval.exact_root.as_ref()
     }
 
+    /// Replay the local evidence of an already isolated root under strict policy.
+    /// Checks the saved status, degree, leading coefficient, interval order and
+    /// declared singleton count. An explicit point must also satisfy the
+    /// equation and lie in the bounds. An interval-only selection relies on
+    /// the caller’s upstream proof that it owns one root. For coincident
+    /// bounds, a strictly nonzero residual refutes that claim. Use
+    /// [`refine_isolated_univariate_polynomial_interval`] to recount an
+    /// untrusted interval before treating it as a selection.
+    pub fn has_valid_local_evidence(&self) -> bool {
+        self.is_valid() && algebraic_root_payload_replays_strictly(self)
+    }
+
     /// Returns whether this representation passed structural validation.
     pub fn is_valid(&self) -> bool {
         self.validation.status == AlgebraicRootValidationStatus::Valid
@@ -508,8 +522,10 @@ pub fn represent_univariate_algebraic_roots_from_reports(
 /// This checks the representation payload itself: a nonconstant polynomial
 /// over exact [`Real`] coefficients, an ordered interval, a unit distinct-root
 /// claim, and, when a point witness is present, exact polynomial replay at
-/// that witness. It does not re-run Sturm isolation; the upstream isolation
-/// report remains the proof of uniqueness. Rational-only construction
+/// that witness. Coincident bounds with a proved nonzero residual
+/// contradict an interval-only selection. The upstream isolation report
+/// supplies the root count, including when local replay cannot decide the
+/// residual of an unwitnessed endpoint. Rational-only construction
 /// packages may impose a narrower coefficient field at their own boundary.
 pub fn validate_algebraic_root_representation(
     root: &AlgebraicRootRepresentation,
@@ -1186,11 +1202,17 @@ fn admitted_represented_roots_share_isolated_common_root(
     )
 }
 
-fn admitted_exact_point_is_represented_root(
+/// Decide whether a proposed scalar is the value selected by an admitted
+/// root. A stored witness takes precedence. Otherwise require incidence in
+/// the owned interval, including its lower bound only for a singleton.
+pub(super) fn admitted_exact_point_is_represented_root(
     point: &Real,
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
 ) -> Option<bool> {
+    if let Some(witness) = root.exact_point_witness() {
+        return Some(compare_algebraic_values(point, witness, policy)? == Ordering::Equal);
+    }
     let lower_order = compare_algebraic_values(point, &root.interval.lower, policy)?;
     if lower_order == Ordering::Less
         || (lower_order == Ordering::Equal
@@ -1309,6 +1331,9 @@ pub fn arithmetic_algebraic_root_representations(
     )
 }
 
+/// Check the live fields independently of the saved report. Rational data
+/// and canonical linear point equations have direct exact checks. Other
+/// payloads use the strict structural validator.
 pub(super) fn algebraic_root_payload_replays_strictly(root: &AlgebraicRootRepresentation) -> bool {
     if let Some(valid) = replay_rational_arithmetic_input(root) {
         return valid;
@@ -1396,6 +1421,9 @@ fn stale_arithmetic_input_report(
     )
 }
 
+/// Replay rational bounds, the claimed root count and any rational point
+/// equation. A collapsed interval supplies its own candidate. Return
+/// `None` when nonrational data needs the general strict replay.
 fn replay_rational_arithmetic_input(root: &AlgebraicRootRepresentation) -> Option<bool> {
     if root.polynomial_coefficients.len() <= 1 {
         return Some(false);
@@ -1422,14 +1450,17 @@ fn replay_rational_arithmetic_input(root: &AlgebraicRootRepresentation) -> Optio
     if leading.is_zero() || lower > upper || root.interval.distinct_root_count != 1 {
         return Some(false);
     }
-    let Some(point) = root.interval.exact_root.as_ref() else {
-        return root
-            .polynomial_coefficients
-            .iter()
-            .all(|coefficient| coefficient.exact_rational_ref().is_some())
-            .then_some(true);
+    let point = match &root.interval.exact_root {
+        Some(point) => point.exact_rational_ref()?,
+        None if lower == upper => lower,
+        None => {
+            return root
+                .polynomial_coefficients
+                .iter()
+                .all(|coefficient| coefficient.exact_rational_ref().is_some())
+                .then_some(true);
+        }
     };
-    let point = point.exact_rational_ref()?;
     if point < lower || point > upper {
         return Some(false);
     }
@@ -2489,7 +2520,7 @@ pub fn evaluate_polynomial_at_algebraic_root(
     polynomial_coefficients: &[Real],
     policy: PredicatePolicy,
 ) -> AlgebraicRootPolynomialEvaluationReport {
-    if !root.is_valid() || !algebraic_root_payload_replays_strictly(root) {
+    if !root.has_valid_local_evidence() {
         return algebraic_polynomial_evaluation_report(
             AlgebraicRootPolynomialEvaluationStatus::InvalidEvidence,
             None,
@@ -2625,7 +2656,7 @@ pub fn evaluate_rational_expression_at_algebraic_root(
     denominator_coefficients: &[Real],
     policy: PredicatePolicy,
 ) -> AlgebraicRootRationalEvaluationReport {
-    if !root.is_valid() || !algebraic_root_payload_replays_strictly(root) {
+    if !root.has_valid_local_evidence() {
         let invalid = algebraic_polynomial_evaluation_report(
             AlgebraicRootPolynomialEvaluationStatus::InvalidEvidence,
             None,
@@ -3112,6 +3143,10 @@ fn represent_one_report(
     )
 }
 
+/// Check degree, ordered bounds, singleton count and point incidence. Strict
+/// nonzero leading coefficient evidence is required under either policy.
+/// A bare interval relies on upstream isolation, subject to any locally
+/// provable contradiction at coincident bounds.
 fn validate_root_payload(
     polynomial: &[Real],
     interval: &IsolatedRootInterval,
@@ -3168,6 +3203,20 @@ fn validate_root_payload(
         );
     }
     let Some(root) = &interval.exact_root else {
+        if interval.lower == interval.upper
+            && matches!(
+                algebraic_value_sign(
+                    &evaluate_polynomial(polynomial, &interval.lower),
+                    PredicatePolicy::STRICT
+                ),
+                Some(Ordering::Less | Ordering::Greater)
+            )
+        {
+            return AlgebraicRootValidationReport::invalid(
+                AlgebraicRootValidationStatus::WitnessDoesNotSatisfyPolynomial,
+                "collapsed isolating interval does not satisfy the represented polynomial",
+            );
+        }
         return AlgebraicRootValidationReport::valid();
     };
     if !point_lies_in_interval(root, &interval.lower, &interval.upper, policy) {
@@ -3195,6 +3244,8 @@ fn validate_root_payload(
     }
 }
 
+/// Test closed numerical bounds for an explicit point witness. Either
+/// undecided comparison prevents admission under the requested policy.
 fn point_lies_in_interval(
     point: &Real,
     lower: &Real,
@@ -3764,7 +3815,7 @@ pub fn represented_root_sign(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
 ) -> Option<Ordering> {
-    if !root.is_valid() || !algebraic_root_payload_replays_strictly(root) {
+    if !root.has_valid_local_evidence() {
         return None;
     }
     represented_root_sign_admitted(root, policy)

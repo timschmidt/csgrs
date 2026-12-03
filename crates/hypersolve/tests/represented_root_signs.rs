@@ -84,9 +84,10 @@ fn same_sheet_signs_add_like_signed_magnitudes() {
     }
 }
 
-/// Check which typed blocker survives when two sign queries are combined.
+/// Check how resource failures, unsupported inputs and predicate blockers
+/// survive composition in both operand orders.
 #[test]
-fn combined_uncertainty_prefers_budget_then_unsupported_then_the_first_reason() {
+fn combined_uncertainty_preserves_resource_failures_before_other_reasons() {
     use UncertaintyReason as R;
     let decided = Classification::Decided(RealSign::Positive);
     let u = Classification::<RealSign>::Uncertain;
@@ -94,6 +95,26 @@ fn combined_uncertainty_prefers_budget_then_unsupported_then_the_first_reason() 
         (u(R::BudgetExhausted), decided, R::BudgetExhausted),
         (decided, u(R::BudgetExhausted), R::BudgetExhausted),
         (u(R::Unsupported), u(R::BudgetExhausted), R::BudgetExhausted),
+        (
+            u(R::StorageUnavailable),
+            u(R::BudgetExhausted),
+            R::BudgetExhausted,
+        ),
+        (
+            u(R::Unsupported),
+            u(R::StorageUnavailable),
+            R::StorageUnavailable,
+        ),
+        (
+            u(R::StorageUnavailable),
+            u(R::Unsupported),
+            R::StorageUnavailable,
+        ),
+        (
+            u(R::RealSign),
+            u(R::StorageUnavailable),
+            R::StorageUnavailable,
+        ),
         (u(R::Unsupported), u(R::Predicate), R::Unsupported),
         (u(R::Predicate), u(R::Unsupported), R::Unsupported),
         (u(R::RealSign), u(R::Predicate), R::RealSign),

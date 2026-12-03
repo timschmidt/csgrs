@@ -37514,17 +37514,123 @@ descriptors separately from rendered helper pages. Focused Clippy with warnings
 denied, workspace formatting and all ten scope-tool tests passed. The full
 workflow matrix was waived for this session.
 
+## Affine root evidence, tensor bounds and circle contacts
+
+Reviewed all of `crates/hypersolve/src/classification.rs` and
+`crates/hypercurve/src/bezier_offset/represented.rs`, including the local
+tensor dot, cross, sign and interval calculations. Reviewed changed portions
+of `crates/hypersolve/src/algebraic.rs`,
+`crates/hypersolve/src/represented_root.rs` and
+`crates/hypercurve/src/bezier_parameter.rs`. The acceptance domains here
+are affine maps on upstream-isolated real roots, tensor evaluation on their
+selected tuple, exact unit-radial relations and the semicircle contact
+parameter. P4, P6, P8–P10, P17–P19 and P37 govern reuse of evidence,
+failure propagation, selection and the limits of this review.
+
+On `20e8e4541`, the unit-scale shortcut reported that the selected root of
+x(x+1) in (−1,0] was the negative of the root of x(x−1) in (0,1].
+Their values are zero and one. A decreasing map exchanges the numeric bounds
+and reverses which endpoint is included. The structural shortcut now defers
+to the ownership-aware affine transform when an endpoint can be a root.
+A zero selected by an asymmetric interval retains both legal unit scales.
+The downstream test checks both factored equations by passing their intervals
+to the strict refiner and requiring their known endpoint values. It then uses
+the original selections for two perpendicular circle radials.
+Their dot product previously came back as −1. The test requires dot zero,
+oriented cross one, an interior contact and exact semicircle parameter 1/2.
+
+Affine point folding, identity or cancellation, tensor axis substitution and
+exact-vector products now check current structural evidence before consuming
+it. A stored validation report can predate a change to the polynomial, count,
+bounds or point. A proper interval-only source still requires upstream root
+isolation. Replaying its local data does not independently count the roots
+throughout that interval. Tests cover both operand orders, three evaluation
+modes and a retry of the denied dot and cross products. Paired classifications
+retain budget exhaustion and unavailable storage before other reasons.
+
+The tensor enclosure used to accept −√2, 3/2 or an excluded endpoint as
+the value of a different selected root. An optional axis witness now has to
+match the stored point or satisfy the selected polynomial and its owned
+domain. A certified mismatch declines the enclosure. An undecided optional
+equality keeps the source bounds. Hypercurve now validates the current
+coordinate evidence before publishing a point box or bounding a radial sign.
+
+The native parameter importer previously returned 1/2 as an exact parameter
+for the mutated point equation t−1 = 0. Point witnesses now replay before
+import. A Hypersolve probe also reproduced acceptance of the bare singleton
+[3,3] for t−4 after dropping the stale witness. Its rational replay and
+general validation now reject a provably nonzero residual at coincident
+bounds. A bare singleton still relies on upstream isolation if that residual
+is undecided. The importer uses this shared check before materializing its
+endpoint. The regressions exercise rational and quadratic-surd contradictions and the legitimate
+cube root of 1/2 in unit and unbounded parameter domains under both policies.
+
+Reviewed the complete quadratic projection module
+`crates/hypercurve/src/bezier_parameter/represented_roots.rs` and retained
+circle fixtures in `crates/hypercurve/src/bezier_region/retained_circular_tests.rs`.
+The optional scalar projection certifies an interior candidate in the native
+chart and keeps the shared selected-field owner across subsequent chord
+queries. The original pad case verifies Boolean replay by symmetric
+difference. The separate cap fixture verifies the signed integral analytically
+after elevated-degree restriction and reversal. The historical full-board
+evidence is pinned in the Hypercurve future-work ledger.
+
+The downstream profile fixture now matches the native ordering blocker
+through the public csgrs error for both the eroded 40-gon bounds and the
+wall's inner vertex. Checked the parabola difference against its closed-form
+area, nine transformed membership expectations, both Y extrema and the X
+enclosure. The October timing and unscaled enclosure remain historical
+measurements in the Hypercurve ledger.
+
+Reviewed all of `crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs`
+and cross-checked the seven retained R28 primitive-fit controls. The former
+documents the rational chart oracle, degree elevation, repeated parameter
+visits, coincidence, denominator guards, and transport of line and parallel
+tangent contacts. The active similarity implementation carries the selected
+chart and circle definition. Corrected the historical R28 claim in the
+future-work ledger. Its original latency rejection still stands.
+
+### Validation
+
+The release Hypersolve runs with `dispatch-trace` passed all 67 represented-root
+tests, 19 represented-sign tests and 66 algebraic unit tests selected by
+`algebraic::`. Both classification doctests passed. Compared all 86 generated
+root and sign test descriptors with their documented source functions. Rendered private
+fixture pages for both integration suites from temporary copies with test
+attributes removed. These checks cover the selected harnesses and helpers.
+
+Hypercurve passed 20 selected tests covering the point and interval regressions,
+finite circle restrictions, quadratic projection, native contour replay and
+recursive circle consumers. The seven R28 fit tests and seven circle-incidence
+tests passed separately. The archived CPArti record matched the indexed digest
+across 135 files and 7,399,812 bytes. The archived run supplies the historical
+full-board figures. The maintained run exercised the pad and cap cases.
+
+The exact-similarity promotion test passed, as did the four csgrs downstream
+profile tests selected with `--no-default-features --features curve` and
+`--skip twist`. Release Clippy with warnings denied passed for the Hypersolve
+root and sign integration targets, the Hypercurve library and the csgrs
+downstream profile target. Workspace formatting and all ten file-scope
+tests passed under the owner's full-matrix waiver.
+
+Both libraries built private Rustdoc with `dispatch-trace` and warnings
+denied. Inspected seven rendered pages covering root replay, paired failures,
+parameter import, scalar projection, point bounds, circle contact and
+similarity transport. The file inventory read 4,606 paths, including 3,014
+Rust files and 76 Cargo manifests. Line-by-line review remains open.
+
 ## Next work
 
 The integration register still has three partial files. Resume the Hypercurve
-future-work ledger at “Native circular endpoint projection follow-up”.
+future-work ledger at “Selected-coefficient root points”.
 Resume the interval progress ledger
 at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
-In Hypersolve, trace the remaining affine, tensor and unit-scale shortcuts
-that consume point witnesses or structural identity, including mutated public payloads.
+In Hypersolve, continue the represented-root review at the multi-radical sign
+and quotient proofs, including agreement of supplied discriminants, signed
+radicals and tensor output relations. Trace failure reasons through their callers.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

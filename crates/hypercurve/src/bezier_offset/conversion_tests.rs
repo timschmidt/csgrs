@@ -32917,6 +32917,87 @@ fn independently_encoded_rotated_recursive_circles_intersect_exactly() {
     }
 }
 
+/// The first unit vector is (1,0) and the second (0,1). Their coordinate
+/// equations have a root at each bracket endpoint, so reversing only the
+/// numeric bounds would change the owned root and misclassify the contact.
+#[test]
+fn selected_partition_radials_preserve_a_quarter_turn() {
+    let selected = |linear: i8, lower: i8, upper: i8| {
+        let mut root = AlgebraicRootRepresentation::from_exact_value(&Real::from(upper));
+        root.polynomial_coefficients = vec![Real::zero(), Real::from(linear), Real::one()];
+        root.interval.lower = Real::from(lower);
+        root.interval.exact_root = None;
+        let report = hypersolve::refine_isolated_univariate_polynomial_interval(
+            &root.polynomial_coefficients,
+            &root.interval,
+            hypersolve::RootIsolationConfig {
+                policy: hypersolve::PredicatePolicy::STRICT,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            report.refined_interval.unwrap().exact_root,
+            Some(Real::from(upper))
+        );
+        root
+    };
+    let one = selected(-1, 0, 1);
+    let zero = selected(1, -1, 0);
+    let [dot, cross] = match represented_scaled_unit_radial_dot_cross(
+        &[one.clone(), zero.clone()],
+        &[zero, one],
+        &Real::one(),
+    ) {
+        Classification::Decided(pair) => pair,
+        other => panic!("the quarter turn must decide: {other:?}"),
+    };
+    assert_eq!(dot.exact_point_witness(), Some(&Real::zero()));
+    assert_eq!(cross.exact_point_witness(), Some(&Real::one()));
+    let contact =
+        represented_circle_contact_location_parameter_from_dot_cross(dot, cross, &Real::one())
+            .unwrap();
+    let Classification::Decided(Some((location, parameter))) = contact else {
+        panic!("the quarter turn must have an interior contact: {contact:?}");
+    };
+    assert_eq!(
+        location,
+        BezierAlgebraicCuspSemicircleContactLocation2::Interior
+    );
+    assert_eq!(
+        parameter
+            .cmp_by_refinement_with_policy(
+                &BezierParameter2::Exact(r!(1 / 2)),
+                &CurveContext::STRICT
+            )
+            .unwrap(),
+        Classification::Decided(std::cmp::Ordering::Equal)
+    );
+}
+
+/// A mutated root payload cannot contribute an inverted point box, even with
+/// zero refinement steps. The caller can reuse the other coordinate unchanged.
+#[test]
+fn selected_point_bounds_reject_a_stale_bracket() {
+    let mut stale = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    stale.interval.upper = Real::zero();
+    let good = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
+    for (x, y) in [(&stale, &good), (&good, &stale)] {
+        assert_eq!(
+            represented_point_bounds_refined(x, y, 0),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+    }
+    let frame = BezierRepresentedSelectedRadialCircleFrame2 {
+        center: [good.clone(), good.clone()],
+        unit_radial: [stale, good],
+        signed_radius: Real::one(),
+    };
+    assert_eq!(
+        represented_exact_radial_linear_sign(&frame, &Real::one(), &Real::zero(), &Real::one()),
+        None
+    );
+}
+
 #[test]
 fn independently_encoded_scaled_rotated_recursive_circles_intersect_exactly() {
     let fifth = r!(1 / 5);
@@ -33040,8 +33121,10 @@ fn differently_factored_selected_roots_share_frame_axes_and_translation() {
         &root.polynomial_coefficients,
         &[Real::one(), Real::zero(), Real::one()],
     );
-    factored.validation =
-        validate_algebraic_root_representation(&factored, hypersolve::PredicatePolicy::STRICT);
+    factored.validation = hypersolve::validate_algebraic_root_representation(
+        &factored,
+        hypersolve::PredicatePolicy::STRICT,
+    );
     assert!(factored.is_valid());
     assert_ne!(
         root.polynomial_coefficients.len(),

@@ -686,6 +686,247 @@ fn undecidable_exact_zeroes_have_no_strict_order_or_sign() {
     ));
 }
 
+/// A cached point with a different live equation cannot contribute either a
+/// translated scalar or an identity image. Invalid repeated axes cannot cancel.
+#[test]
+fn affine_replay_rejects_stale_points_and_identity_images() {
+    let mut stale = exact(&int(3));
+    stale.polynomial_coefficients[0] = int(-4);
+    for (source, scale, offset) in [(&stale, 2, 1), (&non_unit_root(), 1, 0), (&stale, 0, 1)] {
+        assert_eq!(
+            uncertain(represented_affine_coordinate(
+                &[(source, &int(scale))],
+                &int(offset)
+            )),
+            UncertaintyReason::Unsupported
+        );
+    }
+    for policy in [
+        Mode::Strict,
+        Mode::Approximate,
+        Mode::StrictPassOfApproximate,
+    ] {
+        let policy = Policy::new(policy);
+        assert_eq!(
+            represented_order_to_real(&stale, &int(3), &policy),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+        assert_eq!(policy.observed.get(), 0);
+    }
+    stale.interval.exact_root = None;
+    let mut stale_surd = point_isolator(&[-2, 0, 1], sqrt(2));
+    stale_surd.polynomial_coefficients[0] = int(-3);
+    for bare in [&stale, &stale_surd] {
+        assert!(!bare.has_valid_local_evidence());
+        assert_eq!(
+            validate_algebraic_root_representation(bare, PredicatePolicy::STRICT).status,
+            AlgebraicRootValidationStatus::WitnessDoesNotSatisfyPolynomial
+        );
+        assert_eq!(
+            uncertain(represented_affine_coordinate(&[(bare, &int(0))], &int(1))),
+            UncertaintyReason::Unsupported
+        );
+    }
+    let invalid = non_unit_root();
+    assert_eq!(
+        uncertain(represented_affine_coordinate(
+            &[(&invalid, &int(1)), (&invalid, &int(-1))],
+            &int(5)
+        )),
+        UncertaintyReason::Unsupported
+    );
+}
+
+/// Tensor constants and repeated axes both depend on the original selections.
+#[test]
+fn affine_replay_checks_sources_before_tensor_substitution() {
+    let mut stale = exact(&int(3));
+    stale.interval.exact_root = Some(int(4));
+    for source in [stale, non_unit_root()] {
+        let pair = [source.clone(), source];
+        assert!(represented_affine_tensor_basis(&pair).is_none());
+        assert!(
+            dense_substitute_affinely_related_sources(tensor(&[2, 2], ints(&[0, -1, 1, 0])), &pair)
+                .is_none()
+        );
+    }
+}
+
+/// Both exact-vector and mixed-vector paths must replay the components
+/// before using a stored point as a coefficient.
+#[test]
+fn affine_replay_checks_vector_coefficients_in_both_orders() {
+    let mut stale = exact(&int(3));
+    stale.interval.upper = int(2);
+    let vector = [stale, exact(&int(2))];
+    for other in [[exact(&int(1)), exact(&int(0))], [sqrt2(), sqrt3()]] {
+        for (a, b) in [(&vector, &other), (&other, &vector)] {
+            assert_eq!(
+                uncertain(represented_vector_dot_cross(a, b)),
+                UncertaintyReason::Unsupported
+            );
+        }
+    }
+}
+
+/// Both vector products need the independent √2 and ∛2 coordinates.
+/// Denying promotion preserves the resource reason, and retry proves the dot product.
+#[test]
+fn affine_replay_preserves_vector_resource_failures() {
+    let first = [sqrt2(), cbrt2()];
+    let second = [exact(&int(1)), exact(&int(1))];
+    let mut attempt = None;
+    let denied = work_budget::with_budget(WorkBudget::ZERO, || {
+        attempt = Some(represented_vector_dot_cross(&first, &second));
+    });
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        WorkKind::AlgebraicPromotion
+    );
+    assert_eq!(
+        attempt.unwrap(),
+        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+    );
+    let [dot, cross] = decided(represented_vector_dot_cross(&first, &second));
+    assert_selects_root_of(&dot, &(sqrt(2) + cbrt(2)), &[-4, -24, 12, -4, -6, 0, 1]);
+    assert_selects_root_of(&cross, &(sqrt(2) - cbrt(2)), &[-4, 24, 12, 4, -6, 0, 1]);
+}
+
+/// Equal or reflected bounds do not establish a unit relation for stale evidence.
+#[test]
+fn affine_replay_checks_both_operands_before_reporting_unit_scales() {
+    let mut stale = exact(&int(3));
+    stale.polynomial_coefficients[0] = int(-4);
+    for (a, b) in [
+        (&stale, &exact(&int(-3))),
+        (&exact(&int(3)), &stale),
+        (&non_unit_root(), &non_unit_root()),
+    ] {
+        assert_eq!(represented_zero_offset_unit_scales(a, b), 0);
+    }
+}
+
+/// The roots of x(x−1) in (0,1] and x(x+1) in (−1,0] are one and zero.
+/// Reflection exchanges numeric endpoints and reverses their ownership.
+#[test]
+fn affine_replay_reflection_preserves_partition_ownership() {
+    let one = root(&[0, -1, 1], int(0), int(1));
+    let zero = root(&[0, 1, 1], int(-1), int(0));
+    for (a, b) in [(&one, &zero), (&zero, &one)] {
+        assert_eq!(represented_zero_offset_unit_scales(a, b), 0);
+    }
+    let negative_one = root(&[0, 1, 1], int(-2), int(-1));
+    assert_eq!(
+        represented_zero_offset_unit_scales(&one, &negative_one),
+        NEGATIVE_UNIT_SCALE
+    );
+}
+
+/// A zero selected by a proper asymmetric interval admits both unit scales,
+/// including when the other zero has a different polynomial or a point witness.
+#[test]
+fn affine_replay_zero_unit_scales_preserve_axial_ambiguity() {
+    let zero = root(&[0, 1], int(-1), int(2));
+    for other in [
+        zero.clone(),
+        root(&[0, 1, 1], int(-1), int(0)),
+        exact(&int(0)),
+    ] {
+        for (a, b) in [(&zero, &other), (&other, &zero)] {
+            assert_eq!(
+                represented_zero_offset_unit_scales(a, b),
+                POSITIVE_UNIT_SCALE | NEGATIVE_UNIT_SCALE
+            );
+        }
+    }
+}
+
+/// Optional point substitutions must share the source equation and the
+/// owned root. A conjugate, an excluded endpoint and an interior nonroot
+/// each give a false singleton bound for the identity polynomial.
+#[test]
+fn affine_replay_tensor_witnesses_must_select_the_source() {
+    let identity = tensor(&[2, 1], ints(&[0, 1]));
+    for (source, candidate) in [
+        (sqrt2(), -sqrt(2)),
+        (sqrt2(), q(3, 2)),
+        (root(&[0, -1, 1], int(0), int(1)), int(0)),
+        (exact(&int(1)), int(2)),
+    ] {
+        for precision in [None, Some(-32)] {
+            assert!(
+                dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+                    &identity,
+                    std::slice::from_ref(&source),
+                    Some(&[Some(candidate.clone())]),
+                    precision
+                )
+                .is_none()
+            );
+        }
+    }
+    let irrational = sqrt2();
+    let unresolved = sqrt(2) + unknown_zero();
+    let fallback = dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+        &identity,
+        std::slice::from_ref(&irrational),
+        Some(&[Some(unresolved)]),
+        None,
+    )
+    .unwrap();
+    assert_eq!(fallback.lower, irrational.interval.lower);
+    assert_eq!(fallback.upper, irrational.interval.upper);
+    let selected = root(&[0, -1, 1], int(0), int(1));
+    let interval = dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+        &identity,
+        &[selected],
+        Some(&[Some(int(1))]),
+        None,
+    )
+    .unwrap();
+    assert_equal(&interval.lower, &int(1));
+    assert_equal(&interval.upper, &int(1));
+}
+
+/// A stale point box cannot prove a tensor sign, including on an approximate
+/// pass. No approximation receipt can turn an invalid selection into input.
+#[test]
+fn affine_replay_tensor_refinement_rejects_moved_point_bounds() {
+    let mut source = exact(&int(-1));
+    source.interval.lower = int(1);
+    source.interval.upper = int(2);
+    let polynomial = on_axis(1, 0, ints(&[0, 1]));
+    let value = tensor(&[2, 1], ints(&[0, 1]));
+    assert!(dense_tensor_interval(&value, std::slice::from_ref(&source)).is_none());
+    let zero_tensor = tensor(&[1, 1], vec![int(0)]);
+    assert!(dense_tensor_interval(&zero_tensor, std::slice::from_ref(&source)).is_none());
+    assert_eq!(
+        represented_tensor_ratio(
+            &zero_tensor,
+            &tensor(&[1, 1], vec![int(1)]),
+            std::slice::from_ref(&source)
+        ),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    );
+    for mode in [
+        Mode::Strict,
+        Mode::Approximate,
+        Mode::StrictPassOfApproximate,
+    ] {
+        let policy = Policy::new(mode);
+        assert_eq!(
+            dense_tuple_sign_by_refinement(
+                &polynomial,
+                &value,
+                std::slice::from_ref(&source),
+                &policy
+            ),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+        assert_eq!(policy.observed.get(), 0);
+    }
+}
+
 /// Check the ±1 scale masks across points, proportional equations, reflected roots
 /// and independent selections.
 #[test]

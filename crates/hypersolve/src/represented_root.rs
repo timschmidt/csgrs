@@ -18,6 +18,14 @@ use crate::real_interval::{RealInterval, strict_compare_reals, strict_real_sign}
 use crate::tensor_support::*;
 use crate::*;
 
+/// Check the current local evidence for each axis before evaluating or
+/// simplifying a polynomial on a tuple of upstream-isolated roots.
+fn sources_replay_strictly(sources: &[AlgebraicRootRepresentation]) -> bool {
+    sources
+        .iter()
+        .all(AlgebraicRootRepresentation::has_valid_local_evidence)
+}
+
 /// Build a candidate interval from strictly comparable closed coordinate bounds.
 /// Equal bounds supply a proposed point witness. The caller proves polynomial
 /// incidence and, for distinct bounds, uniqueness before publishing the interval.
@@ -294,25 +302,27 @@ pub(crate) fn represented_tensor_coordinate_refined(
 /// Constructs one exact affine image of already selected algebraic numbers.
 /// Exact point witnesses and certified affine-related sources collapse before
 /// elimination. Any remaining selected roots retain their exact isolators as
-/// tensor axes; no rounded coordinate or approximate sheet choice is used.
+/// tensor axes. All supplied selections must replay local evidence, including
+/// terms with zero coefficients. Malformed evidence returns unsupported.
 pub fn represented_affine_coordinate(
     terms: &[(&AlgebraicRootRepresentation, &Real)],
     offset: &Real,
 ) -> Classification<AlgebraicRootRepresentation> {
     let mut affine_offset = offset.clone();
-    let active = terms
-        .iter()
-        .filter_map(|(source, scale)| {
-            if scale.zero_status() == ZeroKnowledge::Zero {
-                return None;
-            }
-            if let Some(value) = source.exact_point_witness() {
-                affine_offset = affine_offset.clone() + *scale * value;
-                return None;
-            }
-            Some((*source, *scale))
-        })
-        .collect::<Vec<_>>();
+    let mut active = Vec::new();
+    for &(source, scale) in terms {
+        if !source.has_valid_local_evidence() {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        }
+        if scale.zero_status() == ZeroKnowledge::Zero {
+            continue;
+        }
+        if let Some(value) = source.exact_point_witness() {
+            affine_offset += scale * value;
+        } else {
+            active.push((source, scale));
+        }
+    }
     if active.is_empty() {
         return Classification::Decided(AlgebraicRootRepresentation::from_exact_value(
             &affine_offset,
@@ -427,7 +437,10 @@ pub fn represented_affine_coordinate(
     )
 }
 
-/// Exact dense tensor interval with coefficient precision over represented algebraic roots.
+/// Enclose a tensor with one axis per selected source and a trailing unit
+/// axis. Optional binary precision requests outward dyadic rounding for the
+/// coefficients and active axes. Shape, local evidence and enclosure failures
+/// yield `None`.
 pub fn dense_tensor_interval_with_coefficient_precision(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -441,7 +454,11 @@ pub fn dense_tensor_interval_with_coefficient_precision(
     )
 }
 
-/// Exact dense tensor interval with coefficient precision and source witnesses over represented algebraic roots.
+/// Evaluate a tensor enclosure with optional scalar witnesses for its axes.
+/// A supplied point can narrow its source interval only after strict equality
+/// with the selected root. A conflicting point yields `None`. When equality
+/// remains undecided, use the original certified bounds. Each source requires
+/// upstream isolation and replayable local evidence, even for a constant image.
 pub fn dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -452,43 +469,52 @@ pub fn dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
     if dimensions.len() != sources.len() + 1
         || dimensions.last() != Some(&1)
         || source_real_witnesses.is_some_and(|witnesses| witnesses.len() != sources.len())
+        || !sources_replay_strictly(sources)
     {
         return None;
     }
-    if dense_tensor_is_stored_zero(polynomial) {
+    let stored_zero = dense_tensor_is_stored_zero(polynomial);
+    let mut source_intervals = Vec::with_capacity(if stored_zero { 0 } else { sources.len() });
+    for (index, source) in sources.iter().enumerate() {
+        let mut bounds = (&source.interval.lower, &source.interval.upper);
+        if let Some(value) = source_real_witnesses.and_then(|witnesses| witnesses[index].as_ref()) {
+            match crate::algebraic::admitted_exact_point_is_represented_root(
+                value,
+                source,
+                PredicatePolicy::STRICT,
+            ) {
+                Some(true) => bounds = (value, value),
+                Some(false) => return None,
+                None => {}
+            }
+        }
+        if stored_zero {
+            continue;
+        }
+        let (lower, upper) = bounds;
+        let interval =
+            if let Some(precision) = coefficient_precision.filter(|_| dimensions[index] > 1) {
+                RealInterval {
+                    lower: Real::new(lower.certified_dyadic_interval(precision)?[0].clone()),
+                    upper: Real::new(upper.certified_dyadic_interval(precision)?[1].clone()),
+                }
+            } else {
+                RealInterval {
+                    lower: lower.clone(),
+                    upper: upper.clone(),
+                }
+            };
+        source_intervals.push(interval);
+    }
+    if stored_zero {
         return Some(RealInterval {
             lower: Real::zero(),
             upper: Real::zero(),
         });
     }
-    let source_intervals = sources
-        .iter()
-        .enumerate()
-        .map(|(index, source)| {
-            let (lower, upper) = if let Some(value) =
-                source_real_witnesses.and_then(|witnesses| witnesses[index].as_ref())
-            {
-                (value, value)
-            } else {
-                (&source.interval.lower, &source.interval.upper)
-            };
-            if let Some(precision) = coefficient_precision.filter(|_| dimensions[index] > 1) {
-                // Keep the entire filtering calculation dyadic. Source charts
-                // can have arbitrary rational endpoints or exact scalar
-                // witnesses; multiplying them through a tensor needlessly
-                // grows denominators or scalar expressions. Outward bounds
-                // preserve every source value and leave exact replay intact.
-                return Some(RealInterval {
-                    lower: Real::new(lower.certified_dyadic_interval(precision)?[0].clone()),
-                    upper: Real::new(upper.certified_dyadic_interval(precision)?[1].clone()),
-                });
-            }
-            Some(RealInterval {
-                lower: lower.clone(),
-                upper: upper.clone(),
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
+    /// Evaluate one tensor suffix by interval Horner arithmetic. At a leaf,
+    /// enclose the coefficient at the requested precision. Checked strides
+    /// and indices guard the row-major lookup at each recursive level.
     fn evaluate(
         polynomial: &DenseTensorPolynomial,
         dimensions: &[usize],
@@ -560,7 +586,8 @@ pub fn dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
     )
 }
 
-/// Exact dense tensor interval over represented algebraic roots.
+/// Evaluate the tensor on its source isolators with exact interval arithmetic
+/// and unrounded coefficients. The final axis must have dimension one.
 pub fn dense_tensor_interval(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -609,13 +636,18 @@ pub fn refined_represented_root(
     }
 }
 
+/// Construct the output equation, bound its value once at optional precision,
+/// then ask the tensor-image authority to isolate that output root.
 fn represented_dense_value_with_optional_coefficient_precision(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
     coefficient_precision: Option<i32>,
 ) -> Classification<AlgebraicRootRepresentation> {
     let dimensions = polynomial.dimensions();
-    if dimensions.len() != sources.len() + 1 || dimensions.last() != Some(&1) {
+    if dimensions.len() != sources.len() + 1
+        || dimensions.last() != Some(&1)
+        || !sources_replay_strictly(sources)
+    {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
     let output_axis = dimensions.len() - 1;
@@ -645,7 +677,9 @@ fn represented_dense_value_with_optional_coefficient_precision(
     represented_tensor_coordinate(&relation, sources, &interval.lower, &interval.upper)
 }
 
-/// Exact represented dense value with coefficient precision over represented algebraic roots.
+/// Select the tensor value by enclosing its coefficients and active axes at
+/// the requested binary precision, then isolating the exact output of the
+/// relation output − polynomial = 0. Outward rounding only bounds the query.
 pub fn represented_dense_value_with_coefficient_precision(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -666,6 +700,7 @@ pub fn represented_dense_value_with_coefficient_precision(
     )
 }
 
+/// Construct a tensor image using unrounded coefficients and source bounds.
 fn represented_dense_value(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -679,13 +714,18 @@ fn represented_dense_value(
     represented_dense_value_with_optional_coefficient_precision(polynomial, sources, None)
 }
 
-/// Exact represented dense value refined over represented algebraic roots.
+/// Isolate a tensor value by refining the selected axes until its enclosure
+/// separates the intended output root. A source-free scalar becomes an exact
+/// point. Malformed axes or sources return unsupported.
 pub fn represented_dense_value_refined(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Classification<AlgebraicRootRepresentation> {
     let dimensions = polynomial.dimensions();
-    if dimensions.len() != sources.len() + 1 || dimensions.last() != Some(&1) {
+    if dimensions.len() != sources.len() + 1
+        || dimensions.last() != Some(&1)
+        || !sources_replay_strictly(sources)
+    {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
     if sources.is_empty() {
@@ -731,13 +771,20 @@ pub fn represented_roots_strictly_equal(
     represented_strict_order(left, right) == Some(Ordering::Equal)
 }
 
-/// Exact represented affine tensor basis over represented algebraic roots.
+/// Express each coordinate as a polynomial on retained independent source axes,
+/// reserving a final singleton output axis. Point witnesses become constants.
+/// Equal selections and certified rational affine relations share an axis.
+/// Irrational affine coefficients leave the coordinate on its own source axis.
+/// Invalid local evidence or an unrepresentable tensor shape yields `None`.
 pub fn represented_affine_tensor_basis(
     coordinates: &[AlgebraicRootRepresentation],
 ) -> Option<(Vec<AlgebraicRootRepresentation>, Vec<DenseTensorPolynomial>)> {
     let mut sources = Vec::<AlgebraicRootRepresentation>::new();
     let mut descriptions = Vec::with_capacity(coordinates.len());
     for coordinate in coordinates {
+        if !coordinate.has_valid_local_evidence() {
+            return None;
+        }
         if let Some(value) = coordinate.exact_point_witness() {
             descriptions.push((None, Real::zero(), value.clone()));
             continue;
@@ -907,8 +954,7 @@ pub fn represented_strict_sign(value: &AlgebraicRootRepresentation) -> Option<Re
             Ordering::Greater => RealSign::Positive,
         });
     };
-    (value.is_valid() && crate::algebraic::algebraic_root_payload_replays_strictly(value))
-        .then_some(bound_sign)
+    value.has_valid_local_evidence().then_some(bound_sign)
 }
 
 /// Exact represented ratio over represented algebraic roots.
@@ -962,23 +1008,23 @@ pub fn represented_ratio(
     )
 }
 
-/// Materializes the exact dot and oriented-area products of two represented
-/// vectors through one four-source tensor authority. Affine-related component
-/// axes collapse in Hypersolve before any remaining resultant elimination.
+/// Return the dot product and oriented determinant in that order. Replay the
+/// four component selections before substituting exact points. A point vector
+/// gives two affine images. Otherwise both products share the same source
+/// basis. If either construction fails, preserve its typed failure under
+/// the precedence of [`Classification::zip`].
 pub fn represented_vector_dot_cross(
     first: &[AlgebraicRootRepresentation; 2],
     second: &[AlgebraicRootRepresentation; 2],
 ) -> Classification<[AlgebraicRootRepresentation; 2]> {
-    let combine = |dot, cross| match (dot, cross) {
-        (Classification::Decided(dot), Classification::Decided(cross)) => {
-            Classification::Decided([dot, cross])
-        }
-        (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-        | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-            Classification::Uncertain(UncertaintyReason::Unsupported)
-        }
-        _ => Classification::Uncertain(UncertaintyReason::Predicate),
-    };
+    if !first
+        .iter()
+        .chain(second)
+        .all(AlgebraicRootRepresentation::has_valid_local_evidence)
+    {
+        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    }
+    let combine = |dot: Classification<_>, cross| dot.zip(cross).map(|(d, c)| [d, c]);
     let exact_products = |first: &[AlgebraicRootRepresentation; 2],
                           second: &[AlgebraicRootRepresentation; 2]| {
         let [Some(first_x), Some(first_y), Some(second_x), Some(second_y)] = [
@@ -1077,13 +1123,7 @@ fn represented_structural_unit_scale(
     right: &AlgebraicRootRepresentation,
     sign: i8,
 ) -> bool {
-    if !left.is_valid()
-        || !right.is_valid()
-        || left.interval.distinct_root_count != 1
-        || right.interval.distinct_root_count != 1
-        || left.polynomial_coefficients.len() != right.polynomial_coefficients.len()
-        || left.polynomial_coefficients.len() < 2
-    {
+    if left.polynomial_coefficients.len() != right.polynomial_coefficients.len() {
         return false;
     }
     let (expected_lower, expected_upper) = if sign > 0 {
@@ -1105,7 +1145,8 @@ fn represented_structural_unit_scale(
     } else {
         left_leading.clone()
     };
-    left.polynomial_coefficients
+    let same_support = left
+        .polynomial_coefficients
         .iter()
         .zip(&right.polynomial_coefficients)
         .enumerate()
@@ -1119,16 +1160,29 @@ fn represented_structural_unit_scale(
                 &(transformed * right_leading),
                 &(right_coefficient * &transformed_leading),
             ) == Some(Ordering::Equal)
-        })
+        });
+    // Reflection exchanges endpoint inclusion. The complete affine path
+    // refines or materializes an endpoint root before transporting it.
+    same_support
+        && (sign > 0
+            || crate::algebraic::algebraic_root_interval_endpoints_are_roots(
+                left,
+                PredicatePolicy::STRICT,
+            ) == Some(false))
 }
 
 /// Returns every unit scale exactly certified by `right = scale * left`.
-/// Zero admits both signs; retaining that ambiguity is necessary for axial
-/// quarter turns, where either signed relation describes the zero component.
+/// A selected zero admits both signs, including a zero given only by an
+/// isolator. This ambiguity is needed for axial quarter turns. Stale local
+/// evidence yields an empty mask. A reflected partition with a root at an
+/// endpoint goes through the ownership-aware affine transform.
 pub fn represented_zero_offset_unit_scales(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
 ) -> u8 {
+    if !left.has_valid_local_evidence() || !right.has_valid_local_evidence() {
+        return 0;
+    }
     if let (Some(left), Some(right)) = (left.exact_point_witness(), right.exact_point_witness()) {
         let mut scales = 0;
         if strict_compare_reals(left, right) == Some(Ordering::Equal) {
@@ -1138,6 +1192,17 @@ pub fn represented_zero_offset_unit_scales(
             scales |= NEGATIVE_UNIT_SCALE;
         }
         return scales;
+    }
+
+    // A unique zero can be selected without a point witness. Check its
+    // ownership before a structural equality shortcut returns a single bit.
+    if left.polynomial_coefficients[0].zero_status() != ZeroKnowledge::NonZero
+        && crate::algebraic::represented_root_sign_admitted(left, PredicatePolicy::STRICT)
+            == Some(Ordering::Equal)
+        && crate::algebraic::represented_root_sign_admitted(right, PredicatePolicy::STRICT)
+            == Some(Ordering::Equal)
+    {
+        return POSITIVE_UNIT_SCALE | NEGATIVE_UNIT_SCALE;
     }
 
     let mut scales = 0;
@@ -1185,12 +1250,13 @@ pub fn represented_zero_offset_unit_scales(
 }
 
 /// Collapses affine-related selected tensor axes before quotient reduction
-/// or image projection, preserving their root correlation.
+/// or image projection, preserving their root correlation. Rank mismatch,
+/// failed local evidence replay or an unrepresentable substitution yields `None`.
 pub fn dense_substitute_affinely_related_sources(
     mut polynomial: DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Option<(DenseTensorPolynomial, Vec<AlgebraicRootRepresentation>)> {
-    if polynomial.dimensions().len() != sources.len() {
+    if polynomial.dimensions().len() != sources.len() || !sources_replay_strictly(sources) {
         return None;
     }
     let mut sources = sources.to_vec();
@@ -1457,6 +1523,9 @@ pub fn dense_tuple_sign_by_refinement(
     sources: &[AlgebraicRootRepresentation],
     policy: &impl ApproximationPolicy,
 ) -> Classification<RealSign> {
+    if !sources_replay_strictly(sources) {
+        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    }
     let mut previous = None;
     let mut refinement_steps = 0_usize;
     let mut two_root_proof_attempted = false;
@@ -1607,6 +1676,9 @@ pub fn represented_tensor_nested_ratio(
     sources: &[AlgebraicRootRepresentation],
     signed_radical: &AlgebraicRootRepresentation,
 ) -> Classification<AlgebraicRootRepresentation> {
+    if !sources_replay_strictly(sources) || !signed_radical.has_valid_local_evidence() {
+        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    }
     let rank = sources.len() + 1;
     if [
         numerator_retained,
@@ -1760,6 +1832,9 @@ pub fn represented_tensor_ratio(
     denominator: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
 ) -> Classification<AlgebraicRootRepresentation> {
+    if !sources_replay_strictly(sources) {
+        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    }
     let rank = sources.len() + 1;
     if [numerator, denominator].into_iter().any(|polynomial| {
         polynomial.dimensions().len() != rank || polynomial.dimensions().last() != Some(&1)
@@ -1995,10 +2070,7 @@ fn refine_root_by_sign_change(
     steps: usize,
     already_refined: bool,
 ) -> Option<AlgebraicRootRepresentation> {
-    if root.interval.exact_root.is_some()
-        || (!already_refined
-            && (!root.is_valid()
-                || !crate::algebraic::algebraic_root_payload_replays_strictly(root)))
+    if root.interval.exact_root.is_some() || (!already_refined && !root.has_valid_local_evidence())
     {
         return None;
     }
@@ -2207,23 +2279,16 @@ pub fn dense_polynomial_tuple_sign_owned<C: SelectedAlgebraContext>(
     ))
 }
 
-/// The uncertainty of a combined sign: unsupported dominates, else the first
-/// undecided reason.
+/// Combine sign failures with the priority of [`Classification::zip`]. Two
+/// decided signs yield the generic predicate reason for callers that still
+/// lack a proof from those signs.
 pub fn combined_sign_uncertainty(
     first: &Classification<RealSign>,
     second: &Classification<RealSign>,
 ) -> UncertaintyReason {
-    match (first, second) {
-        (Classification::Uncertain(UncertaintyReason::BudgetExhausted), _)
-        | (_, Classification::Uncertain(UncertaintyReason::BudgetExhausted)) => {
-            UncertaintyReason::BudgetExhausted
-        }
-        (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-        | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-            UncertaintyReason::Unsupported
-        }
-        (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => *reason,
-        _ => UncertaintyReason::Predicate,
+    match first.zip(*second) {
+        Classification::Decided(_) => UncertaintyReason::Predicate,
+        Classification::Uncertain(reason) => reason,
     }
 }
 

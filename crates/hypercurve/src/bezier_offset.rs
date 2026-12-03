@@ -215,7 +215,6 @@ use hypersolve::{
     divide_univariate_polynomial_exact, greatest_common_divisor_univariate_polynomials_exact,
     isolate_ordered_field_polynomial_roots, project_selected_tensor_fiber_via_tagged_norm,
     square_root_algebraic_root_representation, transform_algebraic_root_mobius,
-    validate_algebraic_root_representation,
 };
 use hypersolve::{
     BivariatePolynomial, BivariatePolynomialAxisFactorStatus, BivariatePolynomialComponentStatus,

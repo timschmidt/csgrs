@@ -261,8 +261,8 @@ fn round_offset_square_taper_keeps_its_exact_profile_measures() {
 /// The source is the radius-15 inscribed polygon. Independent area formulas are
 /// compared within a certified `10^-30` enclosure, not proved equal. Selected
 /// memberships, loop roles, sampling flags, native face/edge validity and index
-/// topology constrain the result. Two expected ordering blockers are matched by
-/// diagnostic text; they are limitations, not successful exact queries.
+/// topology constrain the result. The bounds and inner-vertex queries must return
+/// the native exact-curve blocker carrying the ordering reason.
 #[test]
 fn circle_wall_from_opposite_offsets_keeps_one_hole() {
     // `outline(wall = 2) circle(15)` with `$fn = 40`: a regular 40-gon of
@@ -322,7 +322,11 @@ fn circle_wall_from_opposite_offsets_keeps_one_hole() {
     // proved, so its bounds and the classification of that vertex are typed
     // ordering blockers rather than guesses.
     let is_ordering_blocker = |error: &csgrs::errors::ValidationError| {
-        format!("{error:?}").contains("reason: Ordering")
+        matches!(
+            error,
+            csgrs::errors::ValidationError::ExactCurve(hypercurve::ExactCurveError::Blocked(blocker))
+                if blocker.reason() == hypersolve::classification::UncertaintyReason::Ordering
+        )
     };
     let error = curve::bounding_box(&inner).expect_err("bounds of the eroded polygon");
     assert!(is_ordering_blocker(&error), "{error:?}");

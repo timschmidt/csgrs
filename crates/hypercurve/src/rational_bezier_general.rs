@@ -3097,7 +3097,10 @@ impl RationalBezier2 {
         Classification::Decided(derivatives)
     }
 
-    /// Applies a finite affine map directly to homogeneous controls.
+    /// Map homogeneous controls and endpoints with the six affine entries.
+    /// Preserve weights and any successfully mapped line image. Start a fresh
+    /// unit chart without transferring circular or implicit conic evidence.
+    /// Use [`Self::transform_similarity`] to transport certified circle contacts.
     pub(crate) fn transformed_affine(&self, entries: [&Real; 6]) -> Self {
         let [a, b, d, e, xoff, yoff] = entries;
         let point = |point: &Point2| {
@@ -3138,7 +3141,10 @@ impl RationalBezier2 {
         curve
     }
 
-    /// Applies a certified similarity without projecting intermediate controls.
+    /// Apply a certified similarity directly to homogeneous controls. Transport
+    /// the selected parameter range, available quadratic frame and any known
+    /// injectivity through the invertible map. A retained circle supplies
+    /// the transformed implicit equation, metric and tangent contact records.
     pub fn transform_similarity(&self, transform: &crate::Similarity2) -> Self {
         let (a, b, d, e, xoff, yoff) = transform.affine_components();
         let mut image = self.transformed_affine([a, b, d, e, xoff, yoff]);

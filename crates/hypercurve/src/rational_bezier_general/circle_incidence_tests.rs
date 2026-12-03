@@ -1,9 +1,14 @@
+//! Exact point incidence and transport of retained circle supports, charts and tangent contacts.
+
 use super::*;
 
+/// Construct an exact rational fixture coordinate with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// The point (5,0) satisfies the full circle equation but lies outside every
+/// selected span of this clockwise arc. Check the native location query too.
 #[test]
 fn cone_arc_excludes_other_points_on_its_circle() {
     let angle = q(1, 2) * (q(3, 4).atan().unwrap() - q(1, 2) * Real::pi());
@@ -31,6 +36,8 @@ fn cone_arc_excludes_other_points_on_its_circle() {
     assert!(locations.is_empty());
 }
 
+/// Translate the unit quarter-circle chart and apply a common nonzero homogeneous
+/// weight. Retain the implicit equation and circular support from the native arc.
 fn circle_source(center: &Point2, weight: i32) -> RationalBezier2 {
     let arc = crate::CircularArc2::try_from_center(
         center.translated(Real::one(), Real::zero()),
@@ -53,6 +60,8 @@ fn circle_source(center: &Point2, weight: i32) -> RationalBezier2 {
     .with_implicit_quadratic_conic(implicit, Some(circle))
 }
 
+/// Evaluate the translated unit circle at any real parameter using the explicit
+/// rational chart with denominator 1 + t².
 fn oracle_point(center: &Point2, t: &Real) -> Point2 {
     let square = t * t;
     center.translated(
@@ -61,6 +70,8 @@ fn oracle_point(center: &Point2, t: &Real) -> Point2 {
     )
 }
 
+/// Require a decided finite list of parameters on the supplied range. A constant
+/// image or an undecided query fails this nonconstant-curve fixture.
 fn parameters(
     curve: &RationalBezier2,
     point: &Point2,
@@ -76,6 +87,8 @@ fn parameters(
     parameters
 }
 
+/// Require an explicit scalar inverse and prove its difference from the reference
+/// parameter is zero under strict policy.
 fn parameter_equals(actual: &BezierParameter2, expected: &Real) {
     let BezierParameter2::Exact(actual) = actual else {
         panic!("represented circle inverse");
@@ -86,6 +99,8 @@ fn parameter_equals(actual: &BezierParameter2, expected: &Real) {
     );
 }
 
+/// Check the transformed center and squared radius, then recover parameters
+/// on restricted and reversed charts after direct and reflected similarities.
 #[test]
 fn similarity_preserves_retained_circle_and_selected_chart() {
     let center = Point2::new(Real::from(2).sqrt().unwrap(), Real::from(3).sqrt().unwrap());
@@ -137,6 +152,9 @@ fn similarity_preserves_retained_circle_and_selected_chart() {
     }
 }
 
+/// Follow line and parallel contact records through native promotion, splitting,
+/// restriction and similarity. Arc membership follows the selected sweep even
+/// when both subarcs retain the same supporting-circle contact evidence.
 #[test]
 fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
     use crate::rational_bezier::{
@@ -260,6 +278,9 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
     }
 }
 
+/// Check transformed incidence, orthogonality, signed parallel distance and
+/// root multiplicity for both circle carriers. Shearing clears their metric
+/// evidence on the general rational image.
 #[test]
 fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric() {
     use crate::rational_bezier::{
@@ -382,6 +403,9 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
     assert!(sheared.retained_implicit_quadratic_conic().is_none());
 }
 
+/// Compare local inverses against the original rational chart across gauges,
+/// degrees, ranges and traversal. Check the certified public midpoint before,
+/// during and after the approximate policy selection.
 #[test]
 fn circle_incidence_preserves_subranges_reversal_elevation_and_certainty() {
     for center in [pt!(0, 0), Point2::new(Real::pi(), Real::e())] {
@@ -457,6 +481,8 @@ fn circle_incidence_preserves_subranges_reversal_elevation_and_certainty() {
     }
 }
 
+/// Distinguish nearby off-circle points, an exterior parameter, a collapsed
+/// whole-chart match and a denominator zero that blocks incidence.
 #[test]
 fn circle_incidence_keeps_near_points_extrapolation_constants_and_poles() {
     let center = pt!(0, 0);
@@ -514,6 +540,8 @@ fn circle_incidence_keeps_near_points_extrapolation_constants_and_poles() {
     }
 }
 
+/// The quartic chart follows the circle at 4t(1−t). The inverse of (7/25,24/25)
+/// must return both 1/4 and 3/4 even though they select the same point.
 #[test]
 fn circular_support_alone_does_not_erase_repeated_visits() {
     let source = circle_source(&pt!(0, 0), 1);

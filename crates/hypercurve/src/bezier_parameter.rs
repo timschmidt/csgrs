@@ -2370,6 +2370,9 @@ fn strict_scalar_between_known_order(
 }
 
 impl BezierParameter2 {
+    /// Import a solver-selected root as a parameter on the closed unit segment.
+    /// A point is admitted by its exact value. A wider isolator retains its
+    /// polynomial after removing factors at the partition’s excluded lower end.
     pub(crate) fn from_algebraic_root_representation(
         representation: &AlgebraicRootRepresentation,
         policy: &CurveContext,
@@ -2388,6 +2391,10 @@ impl BezierParameter2 {
         Self::from_algebraic_root_representation_with_domain(representation, false, policy)
     }
 
+    /// Replay local source evidence before publishing a point or transporting
+    /// a singleton isolator. A collapsed, upstream-isolated interval selects
+    /// its endpoint. Solver replay rejects a contradictory point equation.
+    /// The bounded import also checks membership in the authored unit domain.
     fn from_algebraic_root_representation_with_domain(
         representation: &AlgebraicRootRepresentation,
         unit_domain: bool,
@@ -2403,15 +2410,14 @@ impl BezierParameter2 {
             }
             Ok(Classification::Decided(Self::Exact(value)))
         };
-        if !representation.is_valid() || representation.interval.distinct_root_count != 1 {
+        if !representation.has_valid_local_evidence() {
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
         }
-        let exact_point = representation.exact_point_witness().or_else(|| {
-            (representation.interval.lower == representation.interval.upper)
-                .then_some(&representation.interval.lower)
-        });
-        if let Some(exact) = exact_point {
+        if let Some(exact) = representation.exact_point_witness() {
             return admit_exact(exact.clone(), policy);
+        }
+        if representation.interval.lower == representation.interval.upper {
+            return admit_exact(representation.interval.lower.clone(), policy);
         }
         // Solver intervals own (lower, upper], while native isolators keep
         // endpoint roots separate from their defining polynomial. Preserve an
@@ -7348,6 +7354,47 @@ mod conversion_tests {
         }
     }
 
+    /// Parameter import rechecks the live point equation in both supported
+    /// domains. Removing a stale witness still leaves a false singleton.
+    #[test]
+    fn imported_point_equations_must_hold_before_parameter_publication() {
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let cube_root = half.clone().cbrt().unwrap();
+        let mut cubic = AlgebraicRootRepresentation::from_exact_value(&cube_root);
+        cubic.polynomial_coefficients = [-1, 0, 0, 2].map(Real::from).to_vec();
+        cubic.interval.exact_root = None;
+        let mut source = AlgebraicRootRepresentation::from_exact_value(&half);
+        source.polynomial_coefficients[0] = -Real::one();
+        for witness in [Some(half), None] {
+            source.interval.exact_root = witness;
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                for unit_domain in [true, false] {
+                    assert_eq!(
+                        BezierParameter2::from_algebraic_root_representation_with_domain(
+                            &cubic,
+                            unit_domain,
+                            &policy
+                        )
+                        .unwrap(),
+                        Classification::Decided(BezierParameter2::Exact(cube_root.clone()))
+                    );
+                    assert_eq!(
+                        BezierParameter2::from_algebraic_root_representation_with_domain(
+                            &source,
+                            unit_domain,
+                            &policy
+                        )
+                        .unwrap(),
+                        Classification::Uncertain(UncertaintyReason::Predicate)
+                    );
+                }
+            }
+        }
+    }
+
+    /// Import factored rational and symbolic equations after counting their
+    /// owned roots. Keep the selected value and excluded endpoint for exact
+    /// comparison tests in both evaluation policies.
     fn imported_parameters_with_excluded_endpoint_roots(
         policy: &CurveContext,
     ) -> Vec<(BezierParameter2, Real, Real)> {
