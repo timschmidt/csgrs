@@ -1,3 +1,4 @@
+//! Restrict prepared Taylor orders and certify steps with each prefix’s retained remainder stage.
 #![cfg(feature = "taylor-flow")]
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
@@ -10,14 +11,19 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionError, ExpressionProgram},
 };
+/// Time binding shared by all field definitions in this suite.
 const T: SymbolId = SymbolId(10);
+/// First state-coordinate binding.
 const X: SymbolId = SymbolId(20);
+/// Give one preparation or proof a fresh default field enclosure budget.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Build a closed interval from ordered mantissas and a common binary exponent.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Compile a field with reversed state bindings followed by time, retaining the supplied output and state order.
 fn field<const N: usize>(outputs: &[Expr], state: &[SymbolId]) -> ExpressionField<N> {
     let bindings: Vec<_> = state.iter().rev().copied().chain([T]).collect();
     let source = ExpressionProgram::compile(
@@ -36,6 +42,7 @@ fn field<const N: usize>(outputs: &[Expr], state: &[SymbolId]) -> ExpressionFiel
     )
     .unwrap()
 }
+/// Prepare a forward step from zero to one eighth with the given initial box and candidate tube.
 fn step<const N: usize>(
     initial: [DyadicInterval; N],
     candidate: [DyadicInterval; N],
@@ -47,6 +54,7 @@ fn step<const N: usize>(
         candidate: BoxN::new(candidate).unwrap(),
     }
 }
+/// Compare every order-four prefix with fresh preparation, including derivative associations, step evidence and budget usage.
 fn compare<const N: usize>(f: &ExpressionField<N>, proposal: PicardProposal<N>) {
     let high = f.flow_taylor(4, &mut budget()).unwrap();
     for order in 0..=4 {
@@ -101,6 +109,7 @@ fn compare<const N: usize>(f: &ExpressionField<N>, proposal: PicardProposal<N>) 
         assert_eq!(actual.evidence().end_terms().len(), order + 1);
     }
 }
+/// Exercise constant algebraic, exponential, time-dependent and coupled fields through every retained degree.
 #[test]
 fn all_prefixes_equal_fresh_programs_and_complete_proofs() {
     compare(
@@ -118,12 +127,14 @@ fn all_prefixes_equal_fresh_programs_and_complete_proofs() {
         &field::<1>(&[Expr::int(2) * Expr::anonymous_symbol(T)], &[X]),
         step([d(0, 1, 0)], [d(0, 2, 0)]),
     );
+    /// Second state coordinate in the coupled test field.
     const Y: SymbolId = SymbolId(30);
     compare(
         &field::<2>(&[Expr::anonymous_symbol(Y), Expr::int(0)], &[X, Y]),
         step([d(0, 1, 0), d(1, 2, 0)], [d(0, 2, 0), d(1, 2, 0)]),
     );
 }
+/// Check two exact polynomial endpoints after dropping the parent and enclose 8/7 for the Riccati step.
 #[test]
 fn independent_polynomial_and_rational_solution_oracles_and_next_step() {
     let f = field::<1>(&[Expr::int(2) * Expr::anonymous_symbol(T)], &[X]);
@@ -164,6 +175,7 @@ fn independent_polynomial_and_rational_solution_oracles_and_next_step() {
             .contains_point(&exact)
     );
 }
+/// Share an equal-order stage slice, reject expansion from a prefix and use the surviving remainder at order zero.
 #[test]
 fn nested_restriction_retains_source_and_cannot_expand() {
     let high = field::<1>(&[Expr::int(2)], &[X])
@@ -193,6 +205,7 @@ fn nested_restriction_retains_source_and_cannot_expand() {
     );
     assert_eq!(r.end_enclosure().unwrap().lanes(), Some(&[d(1, 1, -2)]));
 }
+/// Distinguish the zero-dimensional unit state from an empty box and reject a backward step even with empty initial data.
 #[test]
 fn empty_unit_and_invalid_proposals_preserve_existing_semantics() {
     let p = field::<0>(&[], &[])
@@ -213,6 +226,7 @@ fn empty_unit_and_invalid_proposals_preserve_existing_semantics() {
     assert!(matches!(invalid.status(), FlowTaylorStatus::Rejected(_)));
     assert!(invalid.end_enclosure().is_none());
 }
+/// Reject 0/x on a tube containing zero at each restricted order and compare the rejection with fresh preparation.
 #[test]
 fn restriction_does_not_erase_original_denominator_guards() {
     let f = field::<1>(&[Expr::int(0) / Expr::anonymous_symbol(X)], &[X]);
@@ -230,6 +244,7 @@ fn restriction_does_not_erase_original_denominator_guards() {
         assert_eq!(format!("{r:?}"), format!("{fresh:?}"));
     }
 }
+/// Measure exact copy work for N=1, exhaust work and entry limits, cancel before order validation and retry the original program.
 #[test]
 fn structural_boundaries_cancel_and_retry_never_mutate_source() {
     let high = field::<1>(&[Expr::anonymous_symbol(X)], &[X])
@@ -287,6 +302,7 @@ fn structural_boundaries_cancel_and_retry_never_mutate_source() {
     assert_eq!(high.restrict_order(2, &mut budget()).unwrap().order(), 2);
 }
 #[cfg(feature = "dispatch-trace")]
+/// Check empty scalar dispatch during restriction and matching step traces for fresh and restricted programs at orders zero through four.
 #[test]
 fn restriction_has_zero_dispatch_and_step_dispatch_matches_fresh() {
     use hyperdynamics::field::taylor_flow::FlowTaylorProgram;
@@ -313,6 +329,7 @@ fn restriction_has_zero_dispatch_and_step_dispatch_matches_fresh() {
     }
 }
 #[cfg(feature = "taylor-evolution")]
+/// Integrate the constant field over two quarter steps at each retained order and require its exact final point.
 #[test]
 fn shared_order_is_consumed_by_whole_horizon_evolution() {
     use hyperdynamics::field::{
@@ -350,8 +367,10 @@ fn shared_order_is_consumed_by_whole_horizon_evolution() {
     }
 }
 #[cfg(feature = "serde")]
+/// Reconstruct the default coefficient method from a serialized field, two orders and a proposal in three children and compare their proof diagnostics.
 #[test]
 fn fresh_process_replay_rebuilds_source_and_order_restriction() {
+    /// Child process input containing the field, orders and proposal.
     const KEY: &str = "HYPERDYNAMICS_ORDER_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         let (definition, max, order, proposal): (FieldDefinition, usize, usize, PicardProposal<1>) =
@@ -407,6 +426,7 @@ fn fresh_process_replay_rebuilds_source_and_order_restriction() {
 }
 #[path = "../examples/taylor_orders.rs"]
 mod consumer;
+/// Run the example and verify both one-eighth steps after the original stage vector is dropped.
 #[test]
 fn actual_example_reuses_preparation_for_consecutive_steps() {
     consumer::run().unwrap();

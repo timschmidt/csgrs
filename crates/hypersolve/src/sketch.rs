@@ -943,7 +943,7 @@ pub enum SketchConstraintKind {
     /// Equate a planar segment length to the minor arc length. For valid endpoint radius vectors,
     /// the principal unsigned angle lies in `[0, π]`. Replay checks both endpoint radii and
     /// compares the squared segment length with the squared radius times the squared angle. The
-    /// angle uses a symbolic inverse cosine.
+    /// angle uses a symbolic inverse cosine. Replay also requires a strictly positive unsquared radius.
     EqualLineArcLength2 {
         /// Line whose length is compared.
         line: SketchEntityHandle,
@@ -953,7 +953,7 @@ pub enum SketchConstraintKind {
     /// Compare a planar segment length with the chosen circular sweep. In addition to endpoint
     /// incidence, replay checks the signed endpoint determinant for the requested direction. A
     /// major sweep uses `2π − θ` and a minor sweep uses the principal unsigned angle `θ`. The
-    /// determinant test includes zero at parallel and antiparallel endpoint radii.
+    /// determinant test includes zero at parallel and antiparallel endpoint radii. The original radius must be positive.
     EqualLineArcSweepLength2 {
         /// Line whose length is compared.
         line: SketchEntityHandle,
@@ -2194,7 +2194,13 @@ impl SketchLoweringReport {
     }
 }
 
-/// CAD/sketch-facing semantic layer above [`Problem`].
+/// Authored parameters, entities and constraints in insertion order. Handles
+/// are indices relative to this sketch. A handle from another sketch can name
+/// an unrelated item at the same position. Names serve as labels.
+///
+/// Entity constructors retain their supplied handles. Lowering resolves the
+/// references needed for each constraint and records failures in the report.
+/// Domain preflight and candidate replay check different obligations.
 #[derive(Clone, Debug, Default)]
 pub struct SketchSolveProblem {
     /// Parameters in handle order, carrying solver names and initial values.
@@ -2207,32 +2213,32 @@ pub struct SketchSolveProblem {
 }
 
 impl SketchSolveProblem {
-    /// Create an empty sketch problem.
+    /// Create a sketch with empty parameter, entity and constraint tables.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Return retained parameters.
+    /// Borrow the parameters in the order used to create generic solver variables.
     pub fn parameters(&self) -> &[SketchParameter] {
         &self.parameters
     }
 
-    /// Return retained entities.
+    /// Borrow the authored entity definitions in entity-handle order.
     pub fn entities(&self) -> &[SketchEntity] {
         &self.entities
     }
 
-    /// Return retained high-level constraints.
+    /// Borrow the source constraints in lowering order, including inactive and reference constraints.
     pub fn constraints(&self) -> &[SketchConstraint] {
         &self.constraints
     }
 
-    /// Add a scalar sketch parameter.
+    /// Append an unfixed scalar parameter outside any group and retain its exact initial value.
     pub fn add_parameter(&mut self, name: impl Into<String>, value: Real) -> SketchParameterHandle {
         self.add_parameter_in_group(name, value, None)
     }
 
-    /// Add a scalar sketch parameter with optional group ownership.
+    /// Append an unfixed parameter with the supplied group label, empty domain list and default metadata.
     pub fn add_parameter_in_group(
         &mut self,
         name: impl Into<String>,
@@ -2254,7 +2260,7 @@ impl SketchSolveProblem {
 
     /// Attach an exact preflight domain obligation to a retained parameter.
     ///
-    /// Returns `false` for stale handles. The domain is stored at the sketch
+    /// Returns `false` if the index is outside this sketch’s parameter table. The domain is stored at the sketch
     /// layer and does not generate a residual row by itself; callers can run
     /// [`crate::preflight_sketch_parameter_domains`] before lowering or
     /// numerical iteration.
@@ -2274,7 +2280,7 @@ impl SketchSolveProblem {
     ///
     /// This marks the lowered solver variable as fixed and records a
     /// [`SketchParameterDomain::Locked`] preflight obligation using the current
-    /// value.
+    /// value. An absent index returns `false`. Each successful call appends a lock obligation.
     pub fn lock_parameter(&mut self, handle: SketchParameterHandle) -> bool {
         let Some(parameter) = self.parameters.get_mut(handle.0 as usize) else {
             return false;
@@ -2288,7 +2294,7 @@ impl SketchSolveProblem {
 
     /// Attach round-trip metadata to a retained parameter.
     ///
-    /// Returns `false` when the handle is stale. Metadata is deliberately kept
+    /// Returns `false` for an absent parameter index. Metadata is kept
     /// on the semantic sketch layer and is not interpreted as proof data during
     /// lowering.
     pub fn set_parameter_metadata(
@@ -2303,7 +2309,7 @@ impl SketchSolveProblem {
         true
     }
 
-    /// Add a retained 2D point and its coordinate parameters.
+    /// Append x and y parameters, in that order, and a planar point referring to both.
     pub fn add_point2d(&mut self, name: impl Into<String>, x: Real, y: Real) -> SketchEntityHandle {
         let name = name.into();
         let x = self.add_parameter(format!("{name}.x"), x);
@@ -2311,7 +2317,7 @@ impl SketchSolveProblem {
         self.add_entity(name, SketchEntityKind::Point2D(SketchPoint2 { x, y }))
     }
 
-    /// Add a retained 3D point and its coordinate parameters.
+    /// Append x, y and z parameters in axis order, then a spatial point referring to them.
     pub fn add_point3d(
         &mut self,
         name: impl Into<String>,
@@ -2326,14 +2332,14 @@ impl SketchSolveProblem {
         self.add_entity(name, SketchEntityKind::Point3D(SketchPoint3 { x, y, z }))
     }
 
-    /// Add a retained scalar distance entity.
+    /// Wrap a new scalar parameter named `<name>.value` in a distance entity. Its sign is unrestricted at construction.
     pub fn add_distance(&mut self, name: impl Into<String>, value: Real) -> SketchEntityHandle {
         let name = name.into();
         let value = self.add_parameter(format!("{name}.value"), value);
         self.add_entity(name, SketchEntityKind::Distance(SketchDistance { value }))
     }
 
-    /// Add a retained 2D normal/direction and its component parameters.
+    /// Store the two supplied components as separate parameters. Direction length is checked by its consumer.
     pub fn add_normal2d(
         &mut self,
         name: impl Into<String>,
@@ -2348,10 +2354,8 @@ impl SketchSolveProblem {
 
     /// Add a retained 3D normal/quaternion and its component parameters.
     ///
-    /// The values are retained exactly as caller data. Unit-normal,
-    /// right-handed-frame, or quaternion normalization checks should be added
-    /// as explicit residuals/certificates by callers instead of hidden epsilon
-    /// tests.
+    /// The parameters are stored in scalar-first order. Projected metric constraints add
+    /// a unit-quaternion equation evaluated at the candidate.
     pub fn add_normal3d(
         &mut self,
         name: impl Into<String>,
@@ -2371,7 +2375,7 @@ impl SketchSolveProblem {
         )
     }
 
-    /// Add a retained 2D line segment between two point entities.
+    /// Record the start and end handles for a directed planar segment. The endpoints may coincide.
     pub fn add_line_segment2(
         &mut self,
         name: impl Into<String>,
@@ -2384,7 +2388,7 @@ impl SketchSolveProblem {
         )
     }
 
-    /// Add a retained 3D line segment between two 3D point entities.
+    /// Record the start and end handles for a spatial segment. A projection may have zero length.
     pub fn add_line_segment3(
         &mut self,
         name: impl Into<String>,
@@ -2397,7 +2401,7 @@ impl SketchSolveProblem {
         )
     }
 
-    /// Add a retained 2D cubic Bezier carrier.
+    /// Record four planar Bézier controls in parameter order, from the start point to the end point.
     pub fn add_cubic2(
         &mut self,
         name: impl Into<String>,
@@ -2412,7 +2416,7 @@ impl SketchSolveProblem {
         )
     }
 
-    /// Add a retained 3D cubic Bezier carrier.
+    /// Record four spatial Bézier controls in parameter order for later evaluation or projection.
     pub fn add_cubic3(
         &mut self,
         name: impl Into<String>,
@@ -2427,7 +2431,7 @@ impl SketchSolveProblem {
         )
     }
 
-    /// Add a retained 2D circle with a point center and distance radius.
+    /// Record the planar center and radius-entity handles. The consuming relation supplies its radius domain.
     pub fn add_circle2(
         &mut self,
         name: impl Into<String>,
@@ -2440,7 +2444,7 @@ impl SketchSolveProblem {
         )
     }
 
-    /// Add a retained 2D circular arc.
+    /// Record the planar center, ordered endpoints and radius entity. A sweep-sensitive constraint supplies its branch.
     pub fn add_arc_of_circle2(
         &mut self,
         name: impl Into<String>,
@@ -2460,7 +2464,7 @@ impl SketchSolveProblem {
         )
     }
 
-    /// Add a retained workplane from an origin point and normal entity.
+    /// Record a spatial origin and quaternion normal. Consumers resolve both references when building frame expressions.
     pub fn add_workplane(
         &mut self,
         name: impl Into<String>,
@@ -2473,7 +2477,7 @@ impl SketchSolveProblem {
         )
     }
 
-    /// Add a raw retained entity payload.
+    /// Append the entity definition with no group or domain obligations and default round-trip metadata.
     pub fn add_entity(
         &mut self,
         name: impl Into<String>,
@@ -2493,7 +2497,7 @@ impl SketchSolveProblem {
 
     /// Attach an exact preflight domain obligation to a retained entity.
     ///
-    /// Returns `false` for stale handles. The obligation is stored at the
+    /// Returns `false` if the index is outside this sketch’s entity table. The obligation is stored at the
     /// semantic sketch layer and does not generate residual rows by itself;
     /// callers can run [`crate::preflight_sketch_entity_domains`] before
     /// lowering or numerical iteration.
@@ -2511,7 +2515,7 @@ impl SketchSolveProblem {
 
     /// Attach round-trip metadata to a retained entity.
     ///
-    /// Returns `false` when the handle is stale. Construction/reference roles
+    /// Returns `false` for an absent entity index. Construction/reference roles
     /// remain descriptive until a typed constraint chooses to generate proof
     /// rows.
     pub fn set_entity_metadata(
@@ -2795,9 +2799,8 @@ impl SketchSolveProblem {
     /// Add a retained relation equating a 2D line length to a circular minor
     /// arc length.
     ///
-    /// The proof package keeps the arc's endpoint-on-radius equations
-    /// polynomial and the non-polynomial `radius * acos(cos(theta))` row
-    /// explicit.
+    /// Replay checks endpoint incidence, squared segment length against squared minor-arc length,
+    /// and positivity of the original radius.
     pub fn add_equal_line_arc_length2(
         &mut self,
         name: impl Into<String>,
@@ -5387,6 +5390,10 @@ impl SketchSolveProblem {
                             strategy: Some(SketchResidualStrategy::LineArcLength),
                             residual: parts.length_equality,
                         },
+                        positive_arc_radius_form(
+                            parts.radius,
+                            SketchResidualStrategy::LineArcLength,
+                        ),
                     ],
                     diagnostics,
                 }
@@ -5435,6 +5442,10 @@ impl SketchSolveProblem {
                             strategy: Some(SketchResidualStrategy::LineArcSweepLength),
                             residual: parts.length_equality,
                         },
+                        positive_arc_radius_form(
+                            parts.radius,
+                            SketchResidualStrategy::LineArcSweepLength,
+                        ),
                     ],
                     diagnostics,
                 }
@@ -5495,6 +5506,7 @@ impl SketchSolveProblem {
                             strategy: Some(SketchResidualStrategy::ProjectedLineArcSweepLength),
                             residual: parts.arc.length_equality,
                         },
+                        positive_arc_radius_form(parts.arc.radius, SketchResidualStrategy::ProjectedLineArcSweepLength),
                     ],
                     diagnostics,
                 }
@@ -8493,6 +8505,14 @@ impl SketchSolveProblem {
                     parts.length_equality,
                     SketchResidualStrategy::LineArcLength,
                 );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "positive arc radius",
+                    parts.radius,
+                    SketchResidualStrategy::LineArcLength,
+                );
             }
             SketchConstraintKind::EqualLineArcSweepLength2 { line, arc, sweep } => {
                 // This is the branch-aware companion to the minor-arc package:
@@ -8532,6 +8552,14 @@ impl SketchSolveProblem {
                     constraint,
                     format!("{} sweep length", constraint.name),
                     parts.length_equality,
+                    SketchResidualStrategy::LineArcSweepLength,
+                );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "positive arc radius",
+                    parts.radius,
                     SketchResidualStrategy::LineArcSweepLength,
                 );
             }
@@ -8586,6 +8614,14 @@ impl SketchSolveProblem {
                     constraint,
                     format!("{} projected sweep length", constraint.name),
                     parts.arc.length_equality,
+                    SketchResidualStrategy::ProjectedLineArcSweepLength,
+                );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "positive arc radius",
+                    parts.arc.radius,
                     SketchResidualStrategy::ProjectedLineArcSweepLength,
                 );
             }
@@ -12915,8 +12951,7 @@ impl SketchSolveProblem {
             &coordinate_exprs2(&end),
             radius,
             &line_direction,
-            sweep.is_major(),
-            sweep.requires_positive_cross(),
+            sweep,
         ))
     }
 
@@ -12957,8 +12992,7 @@ impl SketchSolveProblem {
                 &coordinate_exprs2(&end),
                 radius,
                 &projected_direction,
-                sweep.is_major(),
-                sweep.requires_positive_cross(),
+                sweep,
             ),
             quaternion,
         })

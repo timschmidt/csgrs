@@ -39816,11 +39816,76 @@ owner fixture functions and the downstream test function. Cargo 1.100's
 Hypersolve in both the default and test profiles. The direct benchmark render
 used the matching test artifacts and warnings-denied Rustdoc.
 
+## Arc-length candidate replay and prepared Taylor orders (3 December 2026)
+
+Reviewed sketch storage, handle creation, parameter groups and locking,
+metadata, entity insertion and deferred reference validation through
+`SketchSolveProblem::set_entity_metadata` in `crates/hypersolve/src/sketch.rs`.
+The insertion APIs use 32-bit table indices. Table growth past the representable
+index needs a separate review across the sketch and underlying solver builders.
+
+Reviewed all of `crates/hypersolve/src/sketch_arc_length.rs` and traced the
+three arc-length builders in `crates/hypersolve/src/sketch_builders.rs` to
+generic candidate rows and retained proof forms. At `ec870aaa5`, rebinding
+only the radius of a semicircle from 2 to −2 certified principal, selected
+and projected length equality. The endpoints stayed on the squared-radius
+circle and the measured length stayed 2π. Each relation now appends the strict
+positive unsquared-radius guard. The selected branch travels to the expression
+builder as a single sweep value. The previous rows keep their positions
+within each relation.
+
+The two tests in `crates/hypersolve/tests/sketch_arc_length_radius.rs` verify
+the offending bound value, guard direction, source attribution, agreement of
+the retained and lowered expressions, and replay after restoring the radius.
+Coincident endpoint vectors on a positive-radius circle still admit zero for
+the minor sweep and a full circumference for the major sweep in residual
+replay. Construction preflight has its own degeneracy checks. Reviewed the
+three corresponding cases in each of `crates/hypersolve/tests/smoke.rs` and
+`crates/hypersolve/tests/residual_props.rs`, and all three fuzz targets
+`crates/hypersolve/fuzz/fuzz_targets/sketch_line_arc_length.rs`,
+`crates/hypersolve/fuzz/fuzz_targets/sketch_line_arc_sweep_length.rs` and
+`crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_arc_sweep_length.rs`.
+The 119 sketch smoke and 83 sketch property cases passed natively. Both new
+cases and five metric-domain cases passed natively and on WASI. All six
+arc-length benchmark smoke cases completed. Each fuzz target completed 512
+instrumented inputs under AddressSanitizer.
+
+Reviewed the complete prepared-order owner
+`crates/hyperdynamics/src/field/taylor_flow/orders.rs`, its fixture
+`crates/hyperdynamics/tests/field_taylor_orders.rs`, the example
+`crates/hyperdynamics/examples/taylor_orders.rs` and the six comparisons in
+`crates/hyperdynamics/benches/taylor_orders.rs`. Equal-order restriction shares
+the stage array for one graph work unit. Lower orders copy the requested prefix
+including its remainder stage, retain the field bindings and coefficient method
+and charge `1 + (N + 9) * (order + 1)` graph work units on success. The example
+compares the two-step enclosure with the exact translation by 1/16. Ten native
+fixture cases, the direct example and all six benchmark smoke rows passed.
+WASI ran nine direct cases and three fresh child replay receipts through the
+host parent.
+
+Verified both order-sharing archive digests in `INTERVAL_REFACTOR_PROGRESS.md`.
+The explicit-restriction archive contains 129 files. Checked the two toolchains’
+139 tests across 17 suites, release and packaged replay counts, and the six
+thirty-sample means and reported confidence intervals. The rejected adaptive
+experiment archive contains 1,830 files. Recomputed the four-sweep timing screen
+across 35 workloads and the archived binary size differences. Seven workloads
+met the recorded adverse timing criterion and four binaries grew by 8–72 bytes.
+The current controller’s ascending-stage continuation passed its reuse fixture.
+The timing and size observations apply to the archived experiment.
+
+Private Rustdoc JSON covered all 16 declarations in the sketch arc-length
+module and eight declarations and three authored trait members in the Taylor
+order module under each of the two selected feature configurations per crate.
+Derived members were classified separately. Warnings-denied private HTML
+and affected Clippy runs passed. Supplementary private renders covered eight
+benchmark functions, three example functions and, with test registration
+removed, fifteen order-fixture functions and both arc-radius fixture functions.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-14 — Shared prepared trajectory orders”.
-Continue the sketch source review at `SketchSolveProblem`. Check the unsquared radius in minor-arc and selected sweep-length replay, including projected operands.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-14 — Native rational curve interval ranges”.
+Continue the sketch source review at `SketchSolveProblem::add_points_coincident`.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

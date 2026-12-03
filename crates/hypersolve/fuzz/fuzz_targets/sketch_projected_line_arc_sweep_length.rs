@@ -1,9 +1,10 @@
+//! Check projected clockwise major sweep lengths with a nonzero spatial height difference.
 #![no_main]
 
 use hyperreal::{Rational, Real};
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchArcLengthSweep,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    SketchArcLengthSweep, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -51,14 +52,16 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 5);
+    assert_eq!(lowered.problem.constraints.len(), 6);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
     );
-    assert!(lowered.rows[1..]
-        .iter()
-        .all(|row| row.strategy == Some(SketchResidualStrategy::ProjectedLineArcSweepLength)));
+    assert!(
+        lowered.rows[1..]
+            .iter()
+            .all(|row| row.strategy == Some(SketchResidualStrategy::ProjectedLineArcSweepLength))
+    );
 
     let certification = certify_candidate(
         &lowered.problem.analyze(),
@@ -68,6 +71,10 @@ fuzz_target!(|data: &[u8]| {
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
+    assert_eq!(
+        forms.forms[5].kind,
+        SketchResidualFormKind::PositiveArcRadius
+    );
     assert_eq!(
         forms.forms[4].kind,
         SketchResidualFormKind::ProjectedLineArcSweepLengthTranscendentalEquality

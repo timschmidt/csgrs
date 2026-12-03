@@ -7505,6 +7505,7 @@ fn sketch_projected_line_orientation_lowers_exact_workplane_rows() {
     assert!(!wrong_forms.diagnostics.is_empty());
 }
 
+/// Check the radius equations and principal semicircle length against π, a shorter segment and the wrong entity family.
 #[test]
 fn sketch_line_arc_length_replays_endpoint_radius_and_transcendental_length() {
     let mut sketch = SketchSolveProblem::new();
@@ -7531,14 +7532,14 @@ fn sketch_line_arc_length_replays_endpoint_radius_and_transcendental_length() {
     );
 
     let lowered = sketch.lower_to_problem();
-    assert_eq!(lowered.problem.constraints.len(), 6);
+    assert_eq!(lowered.problem.constraints.len(), 8);
     assert_eq!(
         lowered
             .rows
             .iter()
             .filter(|row| row.strategy == Some(SketchResidualStrategy::LineArcLength))
             .count(),
-        6
+        8
     );
     assert_eq!(
         lowered.rows.last().unwrap().status,
@@ -7565,13 +7566,13 @@ fn sketch_line_arc_length_replays_endpoint_radius_and_transcendental_length() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[5].status,
+        certification.rows[6].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 3);
+    assert_eq!(forms.forms.len(), 4);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::LineArcLengthEndpointRadiusPolynomial
@@ -7600,6 +7601,7 @@ fn sketch_line_arc_length_replays_endpoint_radius_and_transcendental_length() {
     );
 }
 
+/// Check minor and major quarter-turn lengths and the signed orientation row of a reversed selection.
 #[test]
 fn sketch_line_arc_sweep_length_replays_major_minor_orientation_branches() {
     let mut sketch = SketchSolveProblem::new();
@@ -7638,7 +7640,7 @@ fn sketch_line_arc_sweep_length_replays_major_minor_orientation_branches() {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 12);
+    assert_eq!(lowered.problem.constraints.len(), 15);
     assert!(lowered.rows.iter().all(|row| {
         row.strategy == Some(SketchResidualStrategy::LineArcSweepLength)
             && row.status == SketchGeneratedRowStatus::Generated
@@ -7653,21 +7655,21 @@ fn sketch_line_arc_sweep_length_replays_major_minor_orientation_branches() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[7].status,
+        certification.rows[8].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[10].status,
+        certification.rows[12].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert!(matches!(
-        certification.rows[11].status,
+        certification.rows[13].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let minor_forms = sketch.residual_forms_for_constraint(minor);
     assert_eq!(minor_forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(minor_forms.forms.len(), 4);
+    assert_eq!(minor_forms.forms.len(), 5);
     assert_eq!(
         minor_forms.forms[2].kind,
         SketchResidualFormKind::LineArcSweepLengthBranchPredicate
@@ -7688,6 +7690,7 @@ fn sketch_line_arc_sweep_length_replays_major_minor_orientation_branches() {
     );
 }
 
+/// Include the workplane unit row when checking projected sweep lengths, wrong branches and invalid spatial operands.
 #[test]
 fn sketch_projected_line_arc_sweep_length_replays_workplane_and_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -7732,7 +7735,7 @@ fn sketch_projected_line_arc_sweep_length_replays_workplane_and_branch_rows() {
     );
 
     let lowered = sketch.lower_to_problem();
-    assert_eq!(lowered.problem.constraints.len(), 10);
+    assert_eq!(lowered.problem.constraints.len(), 12);
     assert_eq!(
         lowered
             .rows
@@ -7742,7 +7745,7 @@ fn sketch_projected_line_arc_sweep_length_replays_workplane_and_branch_rows() {
                     || row.strategy == Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
             })
             .count(),
-        10
+        12
     );
     assert_eq!(
         lowered.rows.last().unwrap().status,
@@ -7761,17 +7764,17 @@ fn sketch_projected_line_arc_sweep_length_replays_workplane_and_branch_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[8].status,
+        certification.rows[9].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert!(matches!(
-        certification.rows[9].status,
+        certification.rows[10].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 5);
+    assert_eq!(forms.forms.len(), 6);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial

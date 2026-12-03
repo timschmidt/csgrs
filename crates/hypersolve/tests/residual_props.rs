@@ -850,6 +850,7 @@ proptest! {
         prop_assert_eq!(dot.structural_facts().sign, Some(RealSign::Positive));
     }
 
+    /// Check translated semicircles against their independently constructed radius times π.
     #[test]
     fn sketch_line_arc_length_rows_replay_generated_half_circles(
         radius in 1_i16..=8,
@@ -877,7 +878,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 3);
+        prop_assert_eq!(lowered.rows.len(), 4);
         let all_rows_generated = lowered.rows.iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::LineArcLength)
                 && row.status == SketchGeneratedRowStatus::Generated
@@ -885,7 +886,7 @@ proptest! {
         prop_assert!(all_rows_generated);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 3);
+        prop_assert_eq!(forms.forms.len(), 4);
         prop_assert_eq!(
             forms.forms[2].kind,
             SketchResidualFormKind::LineArcLengthTranscendentalEquality
@@ -893,6 +894,7 @@ proptest! {
         prop_assert_eq!(forms.forms[2].role, SketchResidualFormRole::ExactProof);
     }
 
+    /// Generate perpendicular endpoints and replay a three-quarter-turn planar length.
     #[test]
     fn sketch_line_arc_sweep_length_rows_replay_generated_quarter_major_sweeps(
         radius in 1_i16..=8,
@@ -930,7 +932,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 4);
+        prop_assert_eq!(lowered.rows.len(), 5);
         let all_rows_generated = lowered.rows.iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::LineArcSweepLength)
                 && row.status == SketchGeneratedRowStatus::Generated
@@ -938,7 +940,7 @@ proptest! {
         prop_assert!(all_rows_generated);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 4);
+        prop_assert_eq!(forms.forms.len(), 5);
         prop_assert_eq!(
             forms.forms[2].kind,
             SketchResidualFormKind::LineArcSweepLengthBranchPredicate
@@ -949,6 +951,7 @@ proptest! {
         );
     }
 
+    /// Generate spatial segments with the required projected length and an independent height increment.
     #[test]
     fn sketch_projected_line_arc_sweep_length_rows_replay_identity_workplane_major_sweeps(
         radius in 1_i16..=8,
@@ -999,7 +1002,7 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 5);
+        prop_assert_eq!(lowered.rows.len(), 6);
         prop_assert_eq!(lowered.rows[0].strategy, Some(SketchResidualStrategy::WorkplaneUnitQuaternion));
         let all_arc_rows_generated = lowered.rows[1..].iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::ProjectedLineArcSweepLength)
@@ -1008,7 +1011,7 @@ proptest! {
         prop_assert!(all_arc_rows_generated);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 5);
+        prop_assert_eq!(forms.forms.len(), 6);
         prop_assert_eq!(
             forms.forms[4].kind,
             SketchResidualFormKind::ProjectedLineArcSweepLengthTranscendentalEquality

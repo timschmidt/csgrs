@@ -9,10 +9,13 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
+/// Build a closed dyadic interval from ordered mantissas and a common binary exponent.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
-/// Execute the example with exact endpoint and remainder assertions.
+/// Restrict an order-four preparation of x′=2t to order two and drop its owner.
+/// From x(0) in `[3,4]`, verify zero remainders on two one-eighth steps and the
+/// exact final interval `[49/16,65/16]`. Propagate construction and preparation errors.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let t = SymbolId(0);
     let x = SymbolId(1);
@@ -58,6 +61,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(initial.lanes(), Some(&[d(49, 65, -4)]));
     Ok(())
 }
+/// Run the checked two-step integration.
 #[cfg(not(test))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     run()

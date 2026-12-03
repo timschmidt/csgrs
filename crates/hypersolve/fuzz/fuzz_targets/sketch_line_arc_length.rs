@@ -1,9 +1,10 @@
+//! Check the exact length of translated semicircles with positive integer radii.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchResidualFormKind,
-    SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -29,11 +30,13 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 3);
-    assert!(lowered
-        .rows
-        .iter()
-        .all(|row| { row.strategy == Some(SketchResidualStrategy::LineArcLength) }));
+    assert_eq!(lowered.problem.constraints.len(), 4);
+    assert!(
+        lowered
+            .rows
+            .iter()
+            .all(|row| { row.strategy == Some(SketchResidualStrategy::LineArcLength) })
+    );
 
     let certification = certify_candidate(
         &lowered.problem.analyze(),
@@ -43,7 +46,11 @@ fuzz_target!(|data: &[u8]| {
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 3);
+    assert_eq!(
+        forms.forms[3].kind,
+        SketchResidualFormKind::PositiveArcRadius
+    );
+    assert_eq!(forms.forms.len(), 4);
     assert_eq!(
         forms.forms[2].kind,
         SketchResidualFormKind::LineArcLengthTranscendentalEquality

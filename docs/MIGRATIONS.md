@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Radius domain for sketch arc lengths (2026-12-03)
+
+Minor-arc length, selected sweep length and workplane-projected sweep length
+now append a strict positivity check on the original radius. The corresponding
+retained form has kind `PositiveArcRadius`. The preceding endpoint, branch,
+length and frame rows keep their positions within each constraint. Account for
+one additional row per length constraint when indexing a lowered sketch.
+
+A candidate with a negated radius could previously satisfy every squared
+equation, even with the correct segment length and endpoint positions.
+Candidate replay now rejects that sign change. With a positive radius,
+coincident endpoints still give zero minor-sweep length and full-turn
+major-sweep length under the residual equations. Sketch degeneracy preflight
+evaluates coincident endpoints separately.
+
 ## Isolated sketch circle tangency (2026-12-03)
 
 Projected line–circle tangency now checks that the supporting line has positive

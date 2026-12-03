@@ -1,5 +1,5 @@
 //! Fresh complete order portfolio, including all preparation, proofs and destruction.
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     picard::PicardProposal,
@@ -12,12 +12,15 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 use std::hint::black_box;
+/// Construct an interval from ordered integer mantissas and a common binary exponent.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Start a fresh default enclosure budget for a complete order portfolio.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Prepare the common input field x′=2, x′=x or x′=x², with the state bound before time.
 fn field(case: usize) -> ExpressionField<1> {
     let t = SymbolId(0);
     let x = SymbolId(1);
@@ -43,6 +46,7 @@ fn field(case: usize) -> ExpressionField<1> {
     )
     .unwrap()
 }
+/// Request a one-eighth step from x=1 in the trial tube `[1,2]`.
 fn proposal() -> PicardProposal<1> {
     PicardProposal {
         start: d(0, 0, 0),
@@ -51,6 +55,7 @@ fn proposal() -> PicardProposal<1> {
         candidate: BoxN::new([d(1, 2, 0)]).unwrap(),
     }
 }
+/// Prepare and certify orders zero through three under one budget, returning four fully materialized reports.
 fn complete(
     f: &ExpressionField<1>,
     reuse: bool,
@@ -77,6 +82,7 @@ fn complete(
         })
         .collect()
 }
+/// Check the baseline reports before timing and compare each measured endpoint and tube with its baseline.
 fn benchmark(c: &mut Criterion) {
     for (case, name) in ["constant", "exponential", "riccati"]
         .into_iter()
@@ -101,5 +107,13 @@ fn benchmark(c: &mut Criterion) {
         }
     }
 }
-criterion_group!(benches, benchmark);
-criterion_main!(benches);
+/// Apply Criterion’s command-line settings to the three fields and both preparation strategies.
+pub fn benches() {
+    benchmark(&mut Criterion::default().configure_from_args());
+}
+
+/// Run the six portfolio measurements and emit the configured final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

@@ -1,9 +1,10 @@
+//! Check clockwise major sweeps between perpendicular radii against three quarters of a turn.
 #![no_main]
 
 use hyperreal::{Rational, Real};
 use hypersolve::{
-    certify_candidate, context_from_problem, SketchArcLengthSweep,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    SketchArcLengthSweep, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -39,11 +40,13 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 4);
-    assert!(lowered
-        .rows
-        .iter()
-        .all(|row| { row.strategy == Some(SketchResidualStrategy::LineArcSweepLength) }));
+    assert_eq!(lowered.problem.constraints.len(), 5);
+    assert!(
+        lowered
+            .rows
+            .iter()
+            .all(|row| { row.strategy == Some(SketchResidualStrategy::LineArcSweepLength) })
+    );
 
     let certification = certify_candidate(
         &lowered.problem.analyze(),
@@ -53,7 +56,11 @@ fuzz_target!(|data: &[u8]| {
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 4);
+    assert_eq!(
+        forms.forms[4].kind,
+        SketchResidualFormKind::PositiveArcRadius
+    );
+    assert_eq!(forms.forms.len(), 5);
     assert_eq!(
         forms.forms[2].kind,
         SketchResidualFormKind::LineArcSweepLengthBranchPredicate

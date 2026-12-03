@@ -4,7 +4,7 @@
 
 use hyperreal::Real;
 
-use crate::symbolic::Expr;
+use crate::{sketch::SketchArcLengthSweep, symbolic::Expr};
 
 /// Exact residual expressions for a retained 2D line/minor-arc length relation.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +18,8 @@ pub(crate) struct LineArcLengthExprs {
     /// and end radius vectors in `[0, π]`. For radius `r > 0`, the minor arc length lies
     /// in `[0, πr]`. A semicircle attains the upper bound.
     pub(crate) length_equality: Expr,
+    /// Original radius expression, required to be strictly positive when the candidate is replayed.
+    pub(crate) radius: Expr,
 }
 
 /// Exact residual expressions for a retained branch-aware 2D line/arc sweep
@@ -32,6 +34,8 @@ pub(crate) struct LineArcSweepLengthExprs {
     pub(crate) sweep_branch: Expr,
     /// Exact symbolic residual `|line|^2 - (radius * sweep_angle)^2`.
     pub(crate) length_equality: Expr,
+    /// Original radius expression, required to be strictly positive when the candidate is replayed.
+    pub(crate) radius: Expr,
 }
 
 /// Build exact rows for a retained line length equal to a circular minor arc.
@@ -41,15 +45,13 @@ pub(crate) struct LineArcSweepLengthExprs {
 ///
 /// - `|s|^2 - radius^2 == 0`;
 /// - `|e|^2 - radius^2 == 0`;
-/// - `|d|^2 - (radius * acos((s . e) / (|s| |e|)))^2 == 0`.
+/// - `|d|^2 - (radius * acos((s . e) / (|s| |e|)))^2 == 0`;
+/// - `radius > 0`.
 ///
-/// The final residual deliberately contains `acos`: exact replay may evaluate
-/// it through `hyperreal`, but callers should not treat it as a polynomial
-/// proof row. The line length is squared to avoid introducing a second
-/// square-root branch for a segment whose length is already nonnegative by
-/// construction. Zero-radius arcs and degenerate endpoints remain explicit
-/// retained-domain obligations because the cosine expression divides by
-/// `|s| |e|`.
+/// The squared segment length avoids a second square root. The angle still
+/// involves inverse cosine and requires two nonzero endpoint vectors. Positive
+/// radius together with the endpoint equations enforces that domain. Its sign
+/// must be checked on the unsquared radius supplied by the candidate.
 pub(crate) fn line_arc_length_exprs(
     center: &[Expr; 2],
     start: &[Expr; 2],
@@ -71,9 +73,10 @@ pub(crate) fn line_arc_length_exprs(
     LineArcLengthExprs {
         endpoint_radius: [
             squared_norm2(&start_radius) - radius.clone() * radius.clone(),
-            squared_norm2(&end_radius) - radius.clone() * radius,
+            squared_norm2(&end_radius) - radius.clone() * radius.clone(),
         ],
         length_equality: squared_norm2(line_direction) - arc_length.clone() * arc_length,
+        radius,
     }
 }
 
@@ -100,8 +103,7 @@ pub(crate) fn line_arc_sweep_length_exprs(
     end: &[Expr; 2],
     radius: Expr,
     line_direction: &[Expr; 2],
-    major_sweep: bool,
-    positive_cross_branch: bool,
+    sweep: SketchArcLengthSweep,
 ) -> LineArcSweepLengthExprs {
     let start_radius = [
         start[0].clone() - center[0].clone(),
@@ -112,13 +114,13 @@ pub(crate) fn line_arc_sweep_length_exprs(
         end[1].clone() - center[1].clone(),
     ];
     let theta = angle_cosine_expr(&start_radius, &end_radius).acos();
-    let sweep_angle = if major_sweep {
+    let sweep_angle = if sweep.is_major() {
         Expr::real(Real::from(2) * Real::pi()) - theta
     } else {
         theta
     };
     let signed_cross = cross2(&start_radius, &end_radius);
-    let sweep_branch = if positive_cross_branch {
+    let sweep_branch = if sweep.requires_positive_cross() {
         signed_cross
     } else {
         Expr::zero() - signed_cross
@@ -128,10 +130,11 @@ pub(crate) fn line_arc_sweep_length_exprs(
     LineArcSweepLengthExprs {
         endpoint_radius: [
             squared_norm2(&start_radius) - radius.clone() * radius.clone(),
-            squared_norm2(&end_radius) - radius.clone() * radius,
+            squared_norm2(&end_radius) - radius.clone() * radius.clone(),
         ],
         sweep_branch,
         length_equality: squared_norm2(line_direction) - arc_length.clone() * arc_length,
+        radius,
     }
 }
 

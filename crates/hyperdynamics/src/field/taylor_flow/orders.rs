@@ -51,7 +51,10 @@ impl<const N: usize> FlowTaylorProgram<N> {
     /// while sharing the exact expression DAGs and derivative requests through Arc.
     /// Equal order shares the entire stage vector. A lower order checks the
     /// combined number of stages and output indices against the entry limit.
-    /// Copy work consumes the cumulative graph budget. A failed attempt can
+    /// For dimension N, equal-order reuse charges one graph work unit. A lower
+    /// order charges `1 + (N + 9) * (order + 1)`. No scalar work units are spent.
+    /// Cancellation is polled before comparing orders and before returning a
+    /// constructed program. A failed attempt can
     /// spend work while leaving the source program available for retry.
     /// Shared input graphs, scalar payloads and total heap bytes have separate costs.
     /// To reproduce the restriction, replay the field definition, prepared

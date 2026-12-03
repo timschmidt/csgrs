@@ -1222,15 +1222,8 @@ pub mod distance {
         }
     }
 
-    /// Add a 2D line length to circular minor-arc length relation.
-    ///
-    /// Lowering emits endpoint-on-radius polynomial proof rows for the arc and
-    /// an exact symbolic squared row
-    /// `|line|^2 - (radius * acos(cos(theta)))^2 == 0`, where `theta` is the
-    /// principal unsigned angle between the retained arc endpoints. This is
-    /// deliberately not advertised as a polynomial package: the exact-geometric-computation model requires the non-algebraic
-    /// arc-length boundary to remain visible. Major or oriented sweeps need an
-    /// explicit branch carrier instead of a hidden UI angle.
+    /// Compare the planar segment with the minor arc on a positive-radius circle.
+    /// Replay checks both endpoints, squared length using the principal inverse cosine, and the radius sign.
     pub fn equal_line_arc_length2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1247,15 +1240,8 @@ pub mod distance {
         }
     }
 
-    /// Add a branch-aware 2D line length to circular arc sweep length relation.
-    ///
-    /// The sweep branch records clockwise/counterclockwise and minor/major
-    /// intent explicitly. Lowering emits endpoint-on-radius rows, a signed
-    /// branch predicate, and the exact symbolic row
-    /// `|line|^2 - (radius * sweep_angle)^2 == 0`, where `sweep_angle` is
-    /// either `theta` or `2*pi-theta`. This is the exact-replay boundary
-    /// for arc-length branch decisions: no primitive sweep angle or UI
-    /// direction flag is trusted unless this retained branch replays.
+    /// Compare the segment with the selected sweep on a positive-radius circle.
+    /// The signed endpoint determinant selects orientation, and the major branch uses the complement in a full turn.
     pub fn equal_line_arc_sweep_length2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1273,13 +1259,8 @@ pub mod distance {
         }
     }
 
-    /// Add a workplane-projected 3D line length to circular arc sweep relation.
-    ///
-    /// Lowering certifies the retained workplane unit frame, projects the 3D
-    /// line direction into exact `U/V` coordinates, then reuses the branch
-    /// aware retained arc sweep package. The generated proof rows make both
-    /// the projection and the sweep branch explicit, following the exact-geometric-computation model; the workplane axes use the unit-quaternion construction's
-    /// unit-quaternion frame formula.
+    /// Compare the spatial displacement projected into a unit workplane with the selected planar arc length.
+    /// Replay uses the unit-frame guard and the planar positive-radius sweep obligations.
     pub fn projected_equal_line_arc_sweep_length3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
