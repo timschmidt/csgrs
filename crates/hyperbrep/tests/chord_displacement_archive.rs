@@ -414,9 +414,9 @@ fn oblique_displacement_replays_before_independent_incidence_split_and_projectio
 
 /// At 32 nested displacements the source and endpoint definitions exceed the
 /// default archive depth of 64. A fresh admission at depth 256 must succeed
-/// and reproduce the selected starting abscissa at ordinate 32.
+/// and recover both endpoints at ordinate 32 with their original abscissas.
 #[test]
-fn thirty_two_nested_displacements_build_linearly_and_respect_depth_limits() {
+fn thirty_two_nested_displacements_preserve_selected_endpoints_after_depth_retry() {
     let mut coefficients = vec![Real::zero(); 8];
     coefficients[0] = (-1).into();
     coefficients[7] = 2.into();
@@ -459,14 +459,20 @@ fn thirty_two_nested_displacements_build_linearly_and_respect_depth_limits() {
         ..ArchiveLimits::default()
     };
     let restored = replay(&text, &limits);
+    let binding = restored.pcurves().next().unwrap();
+    let curve = binding.curve();
+    let start = curve.start();
+    assert!(start.coincides_with(&at(0.into(), 32.into())).unwrap());
     assert!(
-        restored
-            .pcurves()
-            .next()
+        curve
+            .end()
+            .coincides_with(&at(1.into(), 32.into()))
             .unwrap()
-            .curve()
-            .start()
-            .coincides_with(&at(0.into(), 32.into()))
-            .unwrap()
+    );
+    assert!(
+        !start
+            .coincides_with(&Point2::from_values(0, 32).into())
+            .unwrap(),
+        "the displacement must preserve the selected nonzero abscissa"
     );
 }

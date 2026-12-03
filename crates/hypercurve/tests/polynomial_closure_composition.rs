@@ -964,6 +964,60 @@ fn nonlinear_map_chains_keep_sections_after_restriction_reversal_and_reflection(
     }
 }
 
+/// Reproduce the archived R07 shear with both encodings of the horizontal cutter.
+/// The inverse shear gives (X − Y)² = Y, so Y = 1/2 selects exactly two contacts.
+#[test]
+fn sheared_parabola_keeps_both_contacts_with_polynomial_and_authored_lines() {
+    let curves = |equation: BivariatePolynomial| {
+        let domain = BivariateCurveDomain {
+            first: [(-2).into(), 2.into()],
+            second: [(-1).into(), 2.into()],
+        };
+        let topology = decompose_bivariate_curve(&equation, &domain, Default::default()).unwrap();
+        PolynomialCurveSet2::from_topology(topology, Default::default()).unwrap()
+    };
+    let parabola = curves(polynomial(&[&[0, 1], &[], &[-1]]));
+    let horizontal = curves(polynomial(&[&[-1, 2]]));
+    let shear = hypercurve::RationalMap2::new(
+        [polynomial(&[&[0, 1], &[1]]), polynomial(&[&[0, 1]])],
+        polynomial(&[&[1]]),
+    );
+    let image = parabola.curves()[0].rational_image(&shear).unwrap();
+    let half = q(1, 2);
+    let authored = Curve2::try_line(
+        Point2::new((-2).into(), half.clone()).into(),
+        Point2::new(2.into(), half.clone()).into(),
+    )
+    .unwrap();
+    let root = half.clone().sqrt().unwrap();
+    for cutter in [&horizontal.curves()[0], &authored] {
+        let hits = image.intersect_curve(cutter).unwrap();
+        assert!(hits.is_complete());
+        assert!(hits.overlaps().is_empty());
+        assert_eq!(hits.contacts().len(), 2);
+        for x in [&half - &root, &half + &root] {
+            let expected = hypercurve::CurvePoint2::from(Point2::new(x, half.clone()));
+            let hit = hits
+                .contacts()
+                .iter()
+                .find(|c| c.point().coincides_with(&expected).unwrap())
+                .expect("contact on the selected branch");
+            for (curve, parameter) in [
+                (&image, hit.first().parameter().unwrap()),
+                (cutter, hit.second().parameter().unwrap()),
+            ] {
+                assert!(
+                    curve
+                        .point_at(&parameter)
+                        .unwrap()
+                        .coincides_with(&expected)
+                        .unwrap()
+                );
+            }
+        }
+    }
+}
+
 /// Check both source parameters at the two crossings of reflected and translated parabolas.
 #[test]
 fn distinct_affine_charts_intersect_with_each_original_parameter() {

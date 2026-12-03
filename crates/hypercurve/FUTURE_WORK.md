@@ -4011,7 +4011,8 @@ two-node-per-layer construction DAG:
 Sixteen layers now build in 0.12 s and replay in 0.12 s; the wire sizes
 5088/7707/16437 bytes are unchanged. A new thirty-two-layer test builds the
 chain, receives the typed `DependencyDepth` refusal (limit 64) by default, and
-replays the exact endpoint `(0, 32)` with a depth limit of 256; its logical
+replays the exact endpoints `(β, 32)` and `(β + 1, 32)` with a depth limit
+of 256. Here β is the root of `2β⁷ = 1` selected in [3/4, 1]. The logical
 depth is 65. Construction through 48 layers stayed under 0.15 s, so growth is
 linear in these measurements, which do not bound other construction graphs.
 
@@ -4200,7 +4201,7 @@ The complete pre-push matrix has not yet been run on this change.
 
 An external review proposed source simplification. Its packages are in
 [`docs/research/simplification-and-api-program.md`](../../docs/research/simplification-and-api-program.md), where the claims
-were spot-checked. None has started. The hypercurve packages are:
+were spot-checked. The proposals below describe the initial plan. The program’s outcome table records subsequent decisions for each package.
 
 - **K01:** one shared pass-through operator for `Classification`, applied by a
   codemod to exact pass-through arms only. It starts with `bezier_offset`,
@@ -4287,10 +4288,11 @@ This does not complete general algebraic coefficients, rational images,
 singular differential germs, arbitrary BRep trims, offset/corner chains or
 total resource bounds. Keep R06/R07 open.
 
-The current retained-map frontier is the shear (x,y)->(x+y,y) of y=x^2
-against y=1/2 on [-2,2]. Both polynomial and authored-line query forms still
-report Unsupported despite two algebraic contacts. The owner qualification
-and archived public-API probe retain that input for the next increment.
+The archived R07 probe reported `Unsupported` for the shear (x,y) → (x+y,y)
+of y=x² against y=1/2 on [-2,2]. On 3 December 2026 both the polynomial
+and authored-line operands returned the two contacts. Their world abscissas
+are 1/2 ± √(1/2). The regression evaluates each operand at its reported
+parameter. [Sheared parabola fixture](tests/polynomial_closure_composition.rs)
 
 ## Selected native-line inverse and point-order transport (2026-11-04)
 

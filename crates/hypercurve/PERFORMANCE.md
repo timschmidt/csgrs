@@ -216,12 +216,16 @@ General algebraic coefficients/bounds, unproved nonrational relative views,
 rational image maps, complete singular germs, implicit offset/corner closure,
 and arbitrary filled/BRep chains remain open. R06/R07 remain in progress.
 
-A current-source frontier probe shears y=x^2 by (x,y)->(x+y,y), retaining the
-map, then queries y=1/2 on x in [-2,2]. Both the native polynomial and authored
-line operand report intersection/Unsupported. The two exact contacts satisfy
-(X-Y)^2=Y, 2Y=1 and both active domains. The nonconstant image is not silently
-lowered to a fitted or authored specialization. Its source and raw outcomes
-remain in the archive for the next admission increment.
+The November qualification probe retained the shear (x,y) → (x+y,y) of
+y=x² and queried y=1/2 on x in [-2,2]. The native polynomial and authored
+line both reported `Unsupported`. The archive retains the original source
+and outcomes.
+
+On 3 December 2026 the same probe completed both queries. The two contacts
+satisfy (X−Y)²=Y and 2Y=1 within both active domains. The regression
+evaluates each operand at its reported parameter and checks the resulting
+point against the corresponding exact solution.
+[Composition fixture](tests/polynomial_closure_composition.rs)
 
 ### Completed-workload cost observations
 

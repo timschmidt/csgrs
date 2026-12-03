@@ -38254,18 +38254,153 @@ and 76 manifests. It found 1,074 paths with an exact ledger reference.
 The main-integration register now records whole-file review for 113 of 115
 files. Repository-wide semantic review and configuration coverage continue.
 
+## Radical sign refusals, field enclosures and selected endpoints (3 December 2026)
+
+At `3153e46d3`, a positive squared-magnitude difference let Hypersolve
+return a decided sign after one of its component decisions reported
+`StorageUnavailable`. On the selected root x = √2, the sign of x − √2
+also consulted the root authority again after its first refusal. Hypercurve’s
+recursive parallel predicate made four sign queries when the second had
+already refused work. These violate the typed uncertainty and resource
+contracts P14 and P20.
+
+Reviewed the tuple and positive-radical sign paths through projected zero in
+`crates/hypersolve/src/represented_root.rs` and the failure priority in
+`crates/hypersolve/src/classification.rs`. The borrowed tuple query copies
+dimensions and coefficients. If the one-root authority defers, the owned
+query needs new buffers for an output axis. Refusing either checked
+reservation at either stage previously returned `Unsupported`.
+`crates/hypersolve/tests/tensor_sign_storage.rs` injects each actual failure
+on the test thread, checks the stage’s authority-call count and retries the
+same selected root. The callback in
+`crates/hypersolve/tests/support/represented_roots.rs` places the second
+injection after the authority has run.
+
+`crates/hypersolve/tests/represented_root_signs.rs` covers signed dominance,
+cancelling sheets, refusal priority in precomputed components and early exit
+with zero approximation receipts in strict and approximate modes. The
+regression in `crates/hypercurve/src/bezier_offset/conversion_tests.rs` also
+checks the untouched norm cache and a successful retry. Reviewed the affected
+callers in `crates/hypercurve/src/bezier_offset/recursive_field.rs` and
+`crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs`.
+These cases exercise the checked container reservations. They do not measure
+allocation throughout scalar arithmetic or bound all tensor construction.
+
+### Dyadic steps and exact physical time
+
+Reviewed the following source files in full.
+
+| Files | Contract exercised |
+| --- | --- |
+| `crates/hyperdynamics/src/field/picard.rs` | Regularity over the candidate, inclusion of the Picard image, strict contraction and final endpoint inclusion. A rejected attempt retains completed intermediate evidence. |
+| `crates/hyperdynamics/src/field/evolution.rs` | Attempt order, candidate origin, expansion and halving, exact horizon capping, contiguous prefix and final comparison. The reachability variant pads by width growth and uses the same verifier. |
+| `crates/hyperdynamics/src/field/clock.rs` | Rational endpoints and nonnegative duration, source substitution, normalized proof identity, contiguous physical intervals and partial mapping failures. Serialization borrows the original definition and both endpoints. |
+| `crates/hyperdynamics/tests/expression_field.rs` and `crates/hyperdynamics/tests/field_construction_trace.rs` | Permuted bindings, guarded domains, independently derived affine bounds, cold reconstruction, exact constructor dispatch and shared work. |
+| `crates/hyperdynamics/tests/evolution.rs` and `crates/hyperdynamics/tests/rational_time.rs` | Integral and Taylor bounds, endpoint reuse, singular horizons, zero-dimensional unit and empty states, exact stopping reasons and replay. |
+| `crates/hyperdynamics/examples/expression_field.rs` and `crates/hyperdynamics/tests/support/replay.rs` | Native oscillator example and selection of the test executable or configured WASI receiver. |
+| `crates/hyperinterval/tests/rational_conversion.rs` | Tight signed grid bounds from integer division, rejected large coefficients, cold and warm unreduced ratios, and further native operations. |
+
+For x² + √2 on [1, 2], the fresh-process receiver now bounds both 1 + √2
+and 4 + √2 by comparing rational squared differences with two. Replacing
+both producer and receiver images with [3, 5] passed the old replay check.
+The new lower endpoint check caught that mutation. Substituting [2, 5]
+independently exercised the upper endpoint check. One-unit-short Picard
+scalar work now requires the lattice’s scalar work-exhaustion cause and
+withholds both certified outputs even after the endpoint stage has finished.
+The corresponding graph-work boundary in horizon integration also requires
+its typed cause.
+
+Read the five entries in `INTERVAL_REFACTOR_PROGRESS.md` from the owned
+expression field through the exact physical clock. Regenerated their archive
+digests over 623 files. The stored rational magnitudes are admitted before
+copying and scaled division. The clock scales both the time argument and
+the field outputs. The original measurements concern the revisions and
+machines named in those records.
+
+### Hypercurve work ledger
+
+Completed the review of `crates/hypercurve/FUTURE_WORK.md` through its
+final tensor consumer entry. The two probe-direction fixtures exercise each
+candidate independently of the full point-location dispatch. Cross-source
+arithmetic shares a sign scope across both operands. The reflection chains
+check normal side, scaled distance and chamfer setback after fresh-process
+SVG replay. Reviewed the zero-displacement origin and tangent-junction
+sharing behind the November closing result.
+
+The 32-displacement archive had been described as restoring (0, 32). Its line
+actually starts at (β, 0), where β is the selected positive seventh root of
+1/2. The fixture in `crates/hyperbrep/tests/chord_displacement_archive.rs`
+now checks both translated endpoints and rejects (0, 32). Its name describes
+what it verifies. Construction timing remains in the original record.
+
+Recompiled the original R07 shear probe from the evidence archive. Both
+horizontal cutters found two contacts and zero overlaps. The earlier
+`Unsupported` result is dated in `crates/hypercurve/PERFORMANCE.md`.
+The regression in `crates/hypercurve/tests/polynomial_closure_composition.rs`
+checks each cutter against world abscissas 1/2 ± √(1/2) at ordinate 1/2.
+The mapped curve and the cutter must each evaluate to the expected contact
+at their respective reported parameters.
+
+Checked the simplification proposals against their later disposition table,
+the load-sensitive cancellation test against its timed allocation epochs,
+and the historical glyph-offset report against its recorded workload. The
+late R06 and R07 entries distinguish whole vertical components, isolated
+contacts and overlap correspondences. The native rational preimage carrier
+can retain proper intervals, isolated visits and punctures together, with
+one-sided source charts at a discontinuous knot. The earlier mixed-preimage
+limitation predates that carrier. Historical glyph and closing timings,
+ASan timeouts and retention under load were not remeasured.
+
+Regenerated six Hypercurve archive digests for the probe and arithmetic
+reviews, closing identity and its validation, and the R06 native and R07
+chart qualifications. The partial ASan campaign retains its timeout record.
+
+### Focused validation
+
+The three Hyperdynamics implementation files had documentation attached to
+all 210 authored declarations and trait members in the all-feature private
+Rustdoc inventory. The compiler emitted 52 additional derived members.
+The inventory omits function-local declarations, including the clock’s
+borrowed wire definition, which was checked in source. Seven rendered
+scratch fixture crates exposed all 65 functions registered by their actual
+test harnesses.
+
+The native all-feature field targets passed 29 cases. The field-only
+configuration passed its 24 applicable cases, and the oscillator example
+reached the exact physical horizon 2/3. Hypersolve passed all 108 selected
+root, sign and storage cases with all features and with defaults disabled.
+The recursive parallel predicate and projected-zero chord cases passed.
+The cross-source arithmetic fixture measured 1, 5, 9 and 17 dispatches for
+each of addition, subtraction and multiplication at depths 0, 4, 8 and 16.
+
+The 32 represented-sign and allocation tests also passed in native release
+and on WASI Preview 1 with Node 24.19.0. Hypercurve’s release tests covered
+the retained vertical and mapped charts, source component transport, both
+reflection chains, the corrected shear example and the zero-displacement
+connector. HyperBRep passed all five displacement archive tests and the
+native spline query followed by a tensor edge split and replay.
+
+Warning-denied private Rustdoc and affected-target Clippy passed. The 15
+inventory-script tests, workspace formatting and staged repository budget
+passed under the owner's focused-check waiver. The file inventory contained
+4,607 paths, including 3,015 Rust files and 76 manifests. Of these, 1,086 had
+an exact ledger reference. The integration register records whole-file
+review of 114 of its 115 files. Repository-wide semantic and configuration
+coverage remain open.
+
 ## Next work
 
-The integration register has two partial files. Resume the Hypercurve
-future-work ledger at “Review: probe contacts, nested displacements and composed
-chains” and the interval progress ledger at “Add owned expression field
-enclosures”. Follow other consumers of PCB geometry as their owning modules are audited.
+One main-integration file still has a partial review. Resume
+`INTERVAL_REFACTOR_PROGRESS.md` at “Verify source-bound primitive RK4
+proposals”. Check the primitive projection, validation of the exact step and
+the outcome when an RK candidate or a primitive operation is unavailable.
+Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
-In Hypersolve, continue the represented-root review at positive-radical sum
-signs and projected-zero decisions, including subordinate resource refusals and
-policy observations across both components. Check container reservation failures
-in the tensor clone and output-axis lift separately from a refused root authority.
+For Hypersolve, trace the earlier nested-radical quotient and interval callers
+of the output-axis lift. Check which optional returns can distinguish failed
+reservations, invalid tensor shape and reached work limits before advertising
+typed storage coverage beyond the tuple-sign entry points.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local
