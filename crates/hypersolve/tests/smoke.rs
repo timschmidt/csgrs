@@ -8077,6 +8077,7 @@ fn sketch_projected_point_on_line_replays_workplane_and_collinearity_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Check the projected supporting-line equation, guard count and wrong-circle diagnostic.
 #[test]
 fn sketch_projected_line_circle_tangent_replays_workplane_and_tangency_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -8116,13 +8117,13 @@ fn sketch_projected_line_circle_tangent_replays_workplane_and_tangency_rows() {
         valid.strategy,
         SketchResidualStrategy::ProjectedLineCircleTangency
     );
-    assert_eq!(lowered.problem.constraints.len(), 4);
+    assert_eq!(lowered.problem.constraints.len(), 8);
     assert_eq!(
         lowered.rows[1].strategy,
         Some(SketchResidualStrategy::ProjectedLineCircleTangency)
     );
     assert_eq!(
-        lowered.rows[3].strategy,
+        lowered.rows[5].strategy,
         Some(SketchResidualStrategy::ProjectedLineCircleTangency)
     );
     assert_eq!(
@@ -8142,13 +8143,13 @@ fn sketch_projected_line_circle_tangent_replays_workplane_and_tangency_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[3].status,
+        certification.rows[5].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 4);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::ProjectedLineCircleTangencyPolynomial
@@ -8159,6 +8160,7 @@ fn sketch_projected_line_circle_tangent_replays_workplane_and_tangency_rows() {
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Check both single-contact branches, a separated circle and a noncircle operand.
 #[test]
 fn sketch_circle_circle_tangent_replays_internal_external_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -8206,9 +8208,9 @@ fn sketch_circle_circle_tangent_replays_internal_external_branch_rows() {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    assert_eq!(lowered.problem.constraints.len(), 3);
-    assert_eq!(lowered.rows.len(), 4);
-    assert!(lowered.rows[..3].iter().all(|row| {
+    assert_eq!(lowered.problem.constraints.len(), 10);
+    assert_eq!(lowered.rows.len(), 11);
+    assert!(lowered.rows[..10].iter().all(|row| {
         row.strategy == Some(SketchResidualStrategy::CircleCircleTangency)
             && row.status == SketchGeneratedRowStatus::Generated
     }));
@@ -8224,18 +8226,18 @@ fn sketch_circle_circle_tangent_replays_internal_external_branch_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[1].status,
+        certification.rows[3].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[2].status,
+        certification.rows[7].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     let context = context_from_problem(&lowered.problem);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 1);
+    assert_eq!(forms.forms.len(), 3);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::CircleCircleTangencyPolynomial

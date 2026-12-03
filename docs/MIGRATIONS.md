@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Isolated sketch circle tangency (2026-12-03)
+
+Projected line–circle tangency now checks that the supporting line has positive
+squared length in the workplane and that the circle radius is positive. These
+two strict inequalities follow the unit-frame and tangency equations. A line
+parallel to the plane normal previously satisfied the tangency equation at any
+projected point.
+
+Planar circle–circle tangency keeps the branch equation first, followed by
+strict positivity of both radii in operand order. Internal tangency also
+requires positive squared center separation. Identical circles previously
+satisfied the internal equation and have infinitely many common points.
+Consumers that inspect row counts or match residual-form kinds must handle
+the additional guards. Use a squared-distance equality directly when the
+intended constraint is only the branch polynomial.
+
 ## Sparse Bareiss evidence (2026-12-03)
 
 Callers that persist triangular coefficients or pivots should regenerate them

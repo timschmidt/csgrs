@@ -294,15 +294,9 @@ pub mod tangency {
         }
     }
 
-    /// Add retained 3D/workplane line/circle tangency.
-    ///
-    /// Lowering projects the 3D line into the retained workplane and replays
-    /// the exact denominator-cleared circle-center-to-line distance equation
-    /// `cross_uv^2 - radius^2*|line_uv|^2 == 0` beside the workplane unit
-    /// guard. This follows the exact-geometric-computation model,
-    /// by keeping the projected tangent proof polynomial explicit and never
-    /// normalizing the projected line through primitive floats. The workplane
-    /// frame is the retained unit-quaternion construction.
+    /// Require the projected supporting line to touch the planar circle in a unit workplane.
+    /// Replay checks the denominator-cleared distance equation and strict positivity of both
+    /// the projected squared direction length and the unsquared circle radius.
     pub fn projected_line_circle_tangent3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -324,12 +318,9 @@ pub mod tangency {
         }
     }
 
-    /// Add retained 2D circle/circle tangency with explicit branch evidence.
-    ///
-    /// External tangency replays `|center_b-center_a|^2 == (r_a+r_b)^2`;
-    /// internal tangency replays `|center_b-center_a|^2 == (r_a-r_b)^2`.
-    /// The branch is retained by the caller instead of inferred from rounded
-    /// center distances. Accordingly, the explicit branch object mirrors the geometric-constraint literature's geometric-constraint-solver vocabulary.
+    /// Require one contact between two planar circles with positive radii. The selected branch
+    /// equates their squared center distance to the squared sum or difference of radii.
+    /// The internal branch also requires distinct centers.
     pub fn circle_circle_tangent2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

@@ -3911,6 +3911,7 @@ proptest! {
         }
     }
 
+    /// Project translated spatial lines with arbitrary height differences onto a known tangent.
     #[test]
     fn sketch_projected_line_circle_tangent_rows_replay_identity_workplane_lines(
         ox in -4_i16..=4,
@@ -3972,18 +3973,19 @@ proptest! {
         );
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 2);
+        prop_assert_eq!(lowered.rows.len(), 4);
         prop_assert_eq!(lowered.rows[0].strategy, Some(SketchResidualStrategy::WorkplaneUnitQuaternion));
         prop_assert_eq!(lowered.rows[1].strategy, Some(SketchResidualStrategy::ProjectedLineCircleTangency));
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 2);
+        prop_assert_eq!(forms.forms.len(), 4);
         prop_assert_eq!(
             forms.forms[1].kind,
             SketchResidualFormKind::ProjectedLineCircleTangencyPolynomial
         );
     }
 
+    /// Generate both circle contact branches, including coincident circles and transverse perturbations.
     #[test]
     fn sketch_circle_circle_tangent_rows_match_generated_internal_external_contacts(
         cx in -8_i16..=8,
@@ -4048,7 +4050,7 @@ proptest! {
         let external_forms = sketch.residual_forms_for_constraint(external_handle);
         let internal_forms = sketch.residual_forms_for_constraint(internal_handle);
 
-        let all_circle_tangent_rows = lowered.rows[..2].iter().all(|row| {
+        let all_circle_tangent_rows = lowered.rows.iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::CircleCircleTangency)
                 && row.status == SketchGeneratedRowStatus::Generated
         });
@@ -4058,21 +4060,23 @@ proptest! {
             CertifiedCandidateStatus::CertifiedZero { .. }
         );
         let internal_certified = matches!(
-            certification.rows[1].status,
+            certification.rows[3].status,
             CertifiedCandidateStatus::CertifiedZero { .. }
         );
         prop_assert!(external_certified);
         prop_assert!(internal_certified);
+        prop_assert_eq!(certification.rows[6].status.is_certified_satisfied(), first_radius != second_radius);
+        prop_assert_eq!(certification.all_satisfied(), vertical == 0 && first_radius != second_radius);
         if vertical != 0 {
             let bad_violated = matches!(
-                certification.rows[2].status,
+                certification.rows[7].status,
                 CertifiedCandidateStatus::CertifiedViolation { .. }
             );
             prop_assert!(bad_violated);
         }
-        for forms in [external_forms, internal_forms] {
+        for (forms, count) in [(external_forms, 3), (internal_forms, 4)] {
             prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-            prop_assert_eq!(forms.forms.len(), 1);
+            prop_assert_eq!(forms.forms.len(), count);
             prop_assert_eq!(
                 forms.forms[0].kind,
                 SketchResidualFormKind::CircleCircleTangencyPolynomial

@@ -1,9 +1,10 @@
+//! Check tangency on translated workplanes for a positive radius and nonzero projected line.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, CertifiedCandidateStatus,
-    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    CertifiedCandidateStatus, SketchResidualFormKind, SketchResidualFormsStatus,
+    SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -56,7 +57,7 @@ fuzz_target!(|data: &[u8]| {
 
     let lowered = sketch.lower_to_problem();
     assert!(lowered.all_generated());
-    assert_eq!(lowered.problem.constraints.len(), 2);
+    assert_eq!(lowered.problem.constraints.len(), 4);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -79,9 +80,11 @@ fuzz_target!(|data: &[u8]| {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
 
+    assert!(certification.all_satisfied());
+
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 2);
+    assert_eq!(forms.forms.len(), 4);
     assert_eq!(
         forms.forms[1].kind,
         SketchResidualFormKind::ProjectedLineCircleTangencyPolynomial

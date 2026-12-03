@@ -15,11 +15,15 @@ use hypersolve::{
     },
 };
 use std::sync::Arc;
+/// Construct a closed exponent-zero interval from ordered integer endpoints.
 fn d(a: i64, b: i64) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), 0).unwrap()
 }
 /// Build a field certificate, retain one shared noise column, then consume its
 /// explicit Cartesian projection in another certified field-image operation.
+/// For (16x²+y, 16x²) on [−1,1]²,
+/// the difference is y. Check its exact range, the source definition, containment
+/// of the second image and a repeat observation. Propagate field and budget errors.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (time, x, y) = (SymbolId(1), SymbolId(2), SymbolId(3));
     let v = Expr::anonymous_symbol(x);
@@ -113,6 +117,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+/// Run the checked field observation and print the projected and subsequent image bounds.
 #[cfg(not(test))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     run()

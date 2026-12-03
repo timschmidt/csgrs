@@ -1,3 +1,4 @@
+//! Exact observations, retained dependencies, discarded bounds and budget behavior of Taylor noise models.
 #![cfg(feature = "taylor-noise")]
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::{Rational, Real};
@@ -9,15 +10,19 @@ use hypersolve::{
     },
 };
 use std::sync::Arc;
+/// Start a fresh structural budget for the construction or query under test.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 10_000_000)
 }
+/// Allow up to 16,384 mantissa bits and a fresh dyadic work budget for the fixture.
 fn scalar() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Construct the closed interval with integer endpoints scaled by 2 to the signed exponent.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Build the specified exact affine observation with integer coefficients and zero offsets.
 fn map(rows: &[&[i32]], inputs: usize) -> TaylorAffineMap {
     TaylorAffineMap {
         input_count: inputs,
@@ -30,6 +35,7 @@ fn map(rows: &[&[i32]], inputs: usize) -> TaylorAffineMap {
             .collect(),
     }
 }
+/// Expand the supplied outputs in symbol 7 at the given center, then retain an identity observation.
 fn source(
     outputs: &[Expr],
     center: i64,
@@ -71,11 +77,13 @@ fn source(
         .unwrap(),
     )
 }
+/// Use the two outputs 16x²+x and 16x² to measure cross-output cancellation.
 fn polynomial(center: i64, domain: DyadicInterval) -> Arc<TaylorAffineModel> {
     let x = Expr::anonymous_symbol(SymbolId(7));
     let quadratic = Expr::int(16) * x.clone() * x.clone();
     source(&[quadratic.clone() + x, quadratic], center, domain, 2)
 }
+/// Check that retaining the square restores the exact difference interval and preserves source identity.
 #[test]
 fn dominant_shared_noise_cancels_and_omitted_terms_are_charged() {
     let original = polynomial(0, d(-1, 1, 0));
@@ -134,6 +142,7 @@ fn dominant_shared_noise_cancels_and_omitted_terms_are_charged() {
         answer.bounds()
     );
 }
+/// At four centers and capacities zero through three, enclose 25 exact observations on the grid i/8.
 #[test]
 fn exact_point_oracles_cover_shifted_asymmetric_domains_and_every_capacity() {
     for center in [0, 1, 2, 3] {
@@ -169,6 +178,7 @@ fn exact_point_oracles_cover_shifted_asymmetric_domains_and_every_capacity() {
         }
     }
 }
+/// Keep the two reciprocal-source remainders distinct by checking their difference at both endpoints.
 #[test]
 fn equal_residual_bounds_remain_distinct_functions() {
     let x = Expr::anonymous_symbol(SymbolId(7));
@@ -193,6 +203,7 @@ fn equal_residual_bounds_remain_distinct_functions() {
         assert!(bound.contains_point(&(Rational::from(sign * 8) / Rational::from(15))));
     }
 }
+/// Distinguish empty from nonempty zero-dimensional output, and validate map shape on an empty domain.
 #[test]
 fn empty_unit_constants_and_shape_validation_are_distinct() {
     let empty = source(&[Expr::int(3)], 0, DyadicInterval::empty(), 2);
@@ -235,6 +246,7 @@ fn empty_unit_constants_and_shape_validation_are_distinct() {
             .is_empty()
     );
 }
+/// Give x and 2x² equal contribution widths and check column choice, remainder and range after rebuilding.
 #[test]
 fn tied_variations_preserve_canonical_term_order_and_replay() {
     let x = Expr::anonymous_symbol(SymbolId(7));
@@ -276,6 +288,7 @@ fn tied_variations_preserve_canonical_term_order_and_replay() {
     );
 }
 
+/// Replay at measured graph and dyadic work limits, reject one unit less and retry a cancelled shared source.
 #[test]
 fn resource_boundaries_cancellation_and_retry_preserve_source() {
     use hypersolve::{
@@ -395,6 +408,7 @@ fn resource_boundaries_cancellation_and_retry_preserve_source() {
     );
 }
 
+/// Retain a common xy term in canonical symbol order and enclose x−y after its cancellation.
 #[test]
 fn mixed_monomials_use_shared_parameters_with_noncanonical_binding_order() {
     let (x, y) = (
@@ -453,6 +467,7 @@ fn mixed_monomials_use_shared_parameters_with_noncanonical_binding_order() {
     }
 }
 
+/// Preserve the shared coefficient 16√2 on x² and recover the exact difference range of x.
 #[test]
 fn irrational_shared_coefficients_cancel_before_enclosure() {
     let x = Expr::anonymous_symbol(SymbolId(7));
@@ -473,6 +488,7 @@ fn irrational_shared_coefficients_cancel_before_enclosure() {
     );
 }
 
+/// After a shear and translation, compare the one- and two-column enclosures of x+16.
 #[test]
 fn generated_affine_sources_keep_offsets_and_capacity_tradeoffs_explicit() {
     let original = polynomial(0, d(-1, 1, 0));
@@ -504,6 +520,7 @@ fn generated_affine_sources_keep_offsets_and_capacity_tradeoffs_explicit() {
     );
 }
 
+/// Subtract duplicate observations of one reciprocal remainder and require an exact zero interval.
 #[test]
 fn duplicated_original_residual_cancels_even_without_retained_monomials() {
     let x = Expr::anonymous_symbol(SymbolId(7));

@@ -423,13 +423,13 @@ pub enum SketchArcTangencyBranch {
     OppositeRadiusDirection,
 }
 
-/// Explicit retained branch for circle/circle tangency.
+/// Select the radius sum or difference for isolated contact between circles of positive radius.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchCircleTangencyBranch {
-    /// The circles touch externally, certified by
+    /// The circles touch externally when
     /// `|center_b-center_a|^2 == (r_a+r_b)^2`.
     External,
-    /// One circle touches the other internally, certified by
+    /// One circle touches the other internally when their centers are distinct and
     /// `|center_b-center_a|^2 == (r_a-r_b)^2`.
     Internal,
 }
@@ -673,8 +673,8 @@ pub enum SketchConstraintKind {
     /// Test tangency between the projected supporting line and the planar circle in a unit
     /// workplane. The polynomial equates the squared cross product of the center offset and
     /// projected direction to the squared radius times the squared projected direction.
-    /// Interpreting this as ordinary tangency requires a nonzero projected direction and a positive
-    /// radius. The equation also vanishes for a collapsed projected line.
+    /// Replay requires a nonzero projected direction and a strictly positive radius.
+    /// Contact can occur anywhere on the projected supporting line.
     ProjectedLineCircleTangent3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -685,8 +685,7 @@ pub enum SketchConstraintKind {
     },
     /// Select external or internal contact for two planar circles. The squared center separation
     /// must equal the squared sum or squared difference of radii, respectively. For a single
-    /// contact, the radii must be positive and the centers distinct. Coincident equal circles also
-    /// satisfy the internal polynomial.
+    /// contact, replay requires two positive radii and, on the internal branch, distinct centers.
     CircleCircleTangent2 {
         /// First retained 2D circle.
         first: SketchEntityHandle,
@@ -1835,7 +1834,10 @@ pub struct SketchGeneratedRow {
     pub status: SketchGeneratedRowStatus,
 }
 
-/// Residual form retained for one high-level sketch relation.
+/// Identifies a term in a sketch constraint's residual package. A kind can
+/// occur several times, for example once per endpoint or once per supplied
+/// bound. The corresponding [lowered constraint](crate::Constraint) gives
+/// the comparison with zero, including the direction of a range bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchResidualFormKind {
     /// `|a-b|^2 - d^2`, retained as a polynomial exact-replay form.
@@ -1880,7 +1882,7 @@ pub enum SketchResidualFormKind {
     ProjectedPointDistanceDifferenceBranchPredicate,
     /// Polynomial endpoint-on-radius proof row for line/minor-arc length.
     LineArcLengthEndpointRadiusPolynomial,
-    /// Exact symbolic squared `line - radius * acos(cos(endpoint angle))` proof row.
+    /// Squared line length minus the square of radius times the principal endpoint angle in radians.
     LineArcLengthTranscendentalEquality,
     /// Exact signed orientation predicate for branch-aware arc sweep length.
     LineArcSweepLengthBranchPredicate,
@@ -2113,12 +2115,16 @@ pub enum SketchResidualFormKind {
     NonnegativeAngleDotProduct,
     /// Unsquared circle radius. Distance membership requires this value to be nonnegative.
     NonnegativeCircleRadius,
+    /// Unsquared radius required to be strictly positive for regular circle contact.
+    PositiveCircleRadius,
+    /// Squared center separation required to be positive for isolated internal circle contact.
+    PositiveCenterSeparationSquared,
 }
 
 /// Proof role for a retained residual form.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchResidualFormRole {
-    /// Exact replay may use this form as a proof obligation.
+    /// An equation or inequality to evaluate at the candidate using its required comparison.
     ExactProof,
     /// The form is retained for proposal or UI compatibility only.
     ProposalOnly,
@@ -2127,31 +2133,31 @@ pub enum SketchResidualFormRole {
 /// One retained residual form for a high-level sketch constraint.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchResidualForm {
-    /// Residual form kind.
+    /// Expression family or geometric guard within the source constraint.
     pub kind: SketchResidualFormKind,
-    /// Trust role of this form.
+    /// Whether the expression participates in proof or supplies a proposal residual.
     pub role: SketchResidualFormRole,
-    /// Lowering strategy when this form is accepted as a proof row.
+    /// Strategy of the corresponding generic proof row. Proposal forms have no row strategy.
     pub strategy: Option<SketchResidualStrategy>,
-    /// Symbolic residual expression.
+    /// Candidate-dependent scalar expression. Equality rows require zero and inequalities use the lowered row kind.
     pub residual: Expr,
 }
 
 /// Status for retained residual-form extraction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SketchResidualFormsStatus {
-    /// Forms were produced successfully.
+    /// The expressions were constructed. Satisfaction still depends on the candidate.
     Generated,
     /// No constraint exists for the requested handle.
     MissingConstraint(
         /// Requested handle with no entry in the sketch constraint table.
         SketchConstraintHandle,
     ),
-    /// The constraint is reference-only and intentionally has no proof row.
+    /// No proof package was needed for a reference constraint or a validated unrestricted projected range.
     ReferenceOnly,
     /// This constraint family has no retained multi-form package yet.
     UnsupportedConstraint,
-    /// Entity or parameter validation failed while building forms.
+    /// An operand, entity dimension or bound failed validation. Inspect the diagnostics for its handle or bound status.
     InvalidInputs,
 }
 
@@ -2162,7 +2168,7 @@ pub struct SketchResidualFormsReport {
     pub constraint: SketchConstraintHandle,
     /// Extraction status.
     pub status: SketchResidualFormsStatus,
-    /// Retained residual forms.
+    /// Ordered proof and proposal expressions. Non-generated reports have an empty list.
     pub forms: Vec<SketchResidualForm>,
     /// Validation diagnostics, when form construction could not proceed.
     pub diagnostics: Vec<SketchGeneratedRow>,
@@ -2171,15 +2177,16 @@ pub struct SketchResidualFormsReport {
 /// Result of lowering a semantic sketch into generic residual rows.
 #[derive(Clone, Debug)]
 pub struct SketchLoweringReport {
-    /// Lowered generic residual problem.
+    /// Variables and residual rows used by candidate replay, with comparison kind, weight and activation.
     pub problem: Problem,
     /// One status row per generated or attempted residual.
     pub rows: Vec<SketchGeneratedRow>,
 }
 
 impl SketchLoweringReport {
-    /// Whether every reported row has a residual in the generic problem. A reference-only row
-    /// makes this false. An empty report satisfies the check vacuously.
+    /// Check that every recorded status is [`SketchGeneratedRowStatus::Generated`].
+    /// Returns true for an empty report and false for a reference-only row. This inspects
+    /// the status list alone, so callers that edit the public report must maintain its indices.
     pub fn all_generated(&self) -> bool {
         self.rows
             .iter()
@@ -3482,8 +3489,7 @@ impl SketchSolveProblem {
 
     /// Add a retained projected 3D line/circle tangent relation.
     ///
-    /// Lowering emits the workplane unit guard and an exact denominator-
-    /// cleared line/circle tangency row in projected `U/V` coordinates.
+    /// Replay checks the unit workplane, the supporting-line equation, its projected direction and the radius.
     pub fn add_projected_line_circle_tangent3(
         &mut self,
         name: impl Into<String>,
@@ -3496,8 +3502,7 @@ impl SketchSolveProblem {
 
     /// Add a retained 2D circle/circle tangent relation.
     ///
-    /// The explicit branch selects external `(r_a+r_b)` or internal
-    /// `(r_a-r_b)` center-distance replay without square roots.
+    /// Replay requires positive radii. The internal branch also excludes coincident centers.
     pub fn add_circle_circle_tangent2(
         &mut self,
         name: impl Into<String>,
@@ -3784,11 +3789,10 @@ impl SketchSolveProblem {
 
     /// Lower the semantic sketch layer into a generic residual [`Problem`].
     ///
-    /// The returned [`SketchLoweringReport`] is deliberately report-bearing:
-    /// failed handles and wrong entity families become explicit rows instead of
-    /// panics or silently missing equations. This mirrors the exact-report
-    /// discipline in the exact-decision discipline and leaves all candidate acceptance to ordinary
-    /// `hypersolve` certification.
+    /// Parameters become generic variables in handle order, with their initial values
+    /// and fixed flags. Each constraint contributes equations, inequalities or diagnostic
+    /// records. Inspect the source rows for failures and replay active rows at the candidate
+    /// to determine satisfaction.
     pub fn lower_to_problem(&self) -> SketchLoweringReport {
         let mut problem = Problem::default();
         for parameter in &self.parameters {
@@ -3808,24 +3812,14 @@ impl SketchSolveProblem {
 
     /// Return retained residual forms for a high-level sketch constraint.
     ///
-    /// This is the first multiple-form package requested by the SolveSpace
-    /// coverage plan. For point-to-point distance it keeps both
-    /// `|a-b|^2 - d^2`, which is the polynomial exact-replay form, and
-    /// `sqrt(|a-b|^2) - d`, which is useful for proposal engines and UI
-    /// parity. For workplane-projected point distance it keeps the unit-frame
-    /// guard and squared projected-distance rows as exact proof forms, while a
-    /// square-root projected-distance residual remains proposal-only. For
-    /// point-line distance it keeps the exact squared polynomial
-    /// proof form plus both oriented signed-distance proposal branches; the
-    /// branch is data until an orientation-aware constraint or predicate
-    /// package certifies it. For point-on-circle incidence it keeps squared
-    /// radius equality as proof and the true radial residual only as a
-    /// proposal/UI form. For equal unsigned line angles it similarly keeps
-    /// a squared-cosine polynomial proof form and an `acos` proposal form.
-    /// Tangency keeps exact cross/dot predicate forms because the orientation
-    /// branch is itself proof data, not a proposal residual. The exact-decision discipline is the
-    /// controlling rule here: proposal-compatible forms are retained as data,
-    /// but only exact replay/certification turns a residual into evidence.
+    /// Proof expressions include geometric equations and their domain guards.
+    /// Some families also expose proposal residuals, such as a signed distance
+    /// or an unsigned angle evaluated with inverse cosine. Use
+    /// [`Self::lower_to_problem`] for executable row comparisons and candidate
+    /// replay. A family can support lowering without exposing a form package.
+    /// A reference constraint returns before inspecting its operands. A supported
+    /// projected range with neither bound validates its operands before returning
+    /// [`SketchResidualFormsStatus::ReferenceOnly`].
     pub fn residual_forms_for_constraint(
         &self,
         handle: SketchConstraintHandle,
@@ -4198,6 +4192,14 @@ impl SketchSolveProblem {
                             strategy: Some(SketchResidualStrategy::ProjectedLineCircleTangency),
                             residual: parts.tangency,
                         },
+                        support_guard_form(
+                            parts.direction_squared,
+                            SketchResidualStrategy::ProjectedLineCircleTangency,
+                        ),
+                        positive_circle_radius_form(
+                            parts.radius,
+                            SketchResidualStrategy::ProjectedLineCircleTangency,
+                        ),
                     ],
                     diagnostics,
                 }
@@ -4248,15 +4250,30 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 };
+                let strategy = SketchResidualStrategy::CircleCircleTangency;
+                let mut forms = vec![SketchResidualForm {
+                    kind: SketchResidualFormKind::CircleCircleTangencyPolynomial,
+                    role: SketchResidualFormRole::ExactProof,
+                    strategy: Some(strategy),
+                    residual: parts.tangency,
+                }];
+                forms.extend(
+                    parts
+                        .radii
+                        .map(|r| positive_circle_radius_form(r, strategy)),
+                );
+                if let Some(separation) = parts.internal_separation_squared {
+                    forms.push(SketchResidualForm {
+                        kind: SketchResidualFormKind::PositiveCenterSeparationSquared,
+                        role: SketchResidualFormRole::ExactProof,
+                        strategy: Some(strategy),
+                        residual: separation,
+                    });
+                }
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
-                    forms: vec![SketchResidualForm {
-                        kind: SketchResidualFormKind::CircleCircleTangencyPolynomial,
-                        role: SketchResidualFormRole::ExactProof,
-                        strategy: Some(SketchResidualStrategy::CircleCircleTangency),
-                        residual: parts.tangency,
-                    }],
+                    forms,
                     diagnostics,
                 }
             }
@@ -7498,6 +7515,22 @@ impl SketchSolveProblem {
                     parts.tangency,
                     SketchResidualStrategy::ProjectedLineCircleTangency,
                 );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero projected direction",
+                    parts.direction_squared,
+                    SketchResidualStrategy::ProjectedLineCircleTangency,
+                );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "positive radius",
+                    parts.radius,
+                    SketchResidualStrategy::ProjectedLineCircleTangency,
+                );
             }
             SketchConstraintKind::CircleCircleTangent2 {
                 first,
@@ -7522,6 +7555,23 @@ impl SketchSolveProblem {
                     parts.tangency,
                     SketchResidualStrategy::CircleCircleTangency,
                 );
+                let strategy = SketchResidualStrategy::CircleCircleTangency;
+                for (label, radius) in ["positive first radius", "positive second radius"]
+                    .into_iter()
+                    .zip(parts.radii)
+                {
+                    self.push_positive_guard(problem, rows, constraint, label, radius, strategy);
+                }
+                if let Some(separation) = parts.internal_separation_squared {
+                    self.push_positive_guard(
+                        problem,
+                        rows,
+                        constraint,
+                        "distinct circle centers",
+                        separation,
+                        strategy,
+                    );
+                }
             }
             SketchConstraintKind::ProjectedPointOnArc3 {
                 workplane,
@@ -11148,11 +11198,13 @@ impl SketchSolveProblem {
         ];
         let cross = center_delta[0].clone() * direction_uv[1].clone()
             - center_delta[1].clone() * direction_uv[0].clone();
-        let direction_squared = direction_uv[0].clone() * direction_uv[0].clone()
-            + direction_uv[1].clone() * direction_uv[1].clone();
+        let direction_squared = squared_norm2(&direction_uv);
         Some(ProjectedLineCircleTangentExprs {
             quaternion,
-            tangency: cross.clone() * cross - radius.clone() * radius * direction_squared,
+            tangency: cross.clone() * cross
+                - radius.clone() * radius.clone() * direction_squared.clone(),
+            direction_squared,
+            radius,
         })
     }
 
@@ -11173,7 +11225,7 @@ impl SketchSolveProblem {
             first.radius,
             &coordinate_exprs2(&second.center),
             second.radius,
-            matches!(branch, SketchCircleTangencyBranch::External),
+            branch,
         ))
     }
 
@@ -12946,6 +12998,19 @@ fn circle_radius_form(radius: Expr, strategy: SketchResidualStrategy) -> SketchR
     }
 }
 
+/// Retain the unsquared positive radius obligation of a circle tangency row.
+fn positive_circle_radius_form(
+    radius: Expr,
+    strategy: SketchResidualStrategy,
+) -> SketchResidualForm {
+    SketchResidualForm {
+        kind: SketchResidualFormKind::PositiveCircleRadius,
+        role: SketchResidualFormRole::ExactProof,
+        strategy: Some(strategy),
+        residual: radius,
+    }
+}
+
 /// Expose the unsquared arc radius that must be strictly positive at replay.
 fn positive_arc_radius_form(radius: Expr, strategy: SketchResidualStrategy) -> SketchResidualForm {
     SketchResidualForm {
@@ -13201,6 +13266,10 @@ struct ProjectedLineCircleTangentExprs {
     /// Squared projected center-line determinant minus squared radius times squared projected line
     /// length.
     tangency: Expr,
+    /// Candidate squared length of the supporting direction after projection into U/V.
+    direction_squared: Expr,
+    /// Unsquared radius used to exclude point circles and negative radius parameters.
+    radius: Expr,
 }
 
 /// First-order contact of a planar arc with a spatial operand projected into the workplane.

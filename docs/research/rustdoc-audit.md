@@ -39746,11 +39746,81 @@ cases completed. A seeded AddressSanitizer/libFuzzer run completed 1,024
 inputs. The affected library and integration Clippy checks passed. These
 checks establish no latency or memory improvement.
 
+## Single-point circle tangency and shared Taylor noise observations (3 December 2026)
+
+Reviewed the residual-form kinds, roles, extraction status, source reports and
+lowering report through `SketchLoweringReport::all_generated` in
+`crates/hypersolve/src/sketch.rs`. Traced the 138 form kinds to constructors
+in the extraction arms and helpers. Proof forms can repeat for distinct
+operands or bounds. In particular, the lower and upper projected-distance
+forms share a kind. The generic row supplies the comparison direction.
+Proposal forms can carry a square root, signed distance or inverse cosine;
+their evaluation supplies no candidate certificate. Form extraction and
+candidate replay have distinct status contracts.
+
+For the tangency builders in `crates/hypersolve/src/sketch_builders.rs`
+and all of `crates/hypersolve/src/sketch_circle_tangent.rs`, followed both
+the generic and retained-form paths. Reproduced two false successes on
+`79a590970` by rebinding initially regular operands. A line with positive
+spatial length and zero projected length satisfied the cleared equation.
+An external circle pair with one zero radius also satisfied its equation.
+Replay now requires positive projected squared length and positive unsquared
+circle radii where applicable. On the internal branch it also requires
+positive squared center separation. On the external branch, positive radii
+and the branch equation imply distinct centers.
+
+`crates/hypersolve/tests/sketch_circle_tangency.rs` checks changes to direction,
+radius and center, attribution and kind of the violated guard, certification
+of the remaining rows, and retry with the original bindings. Construction
+replay rejects a circle paired with itself on the internal branch. The
+smoke and generated cases in `crates/hypersolve/tests/smoke.rs` and
+`crates/hypersolve/tests/residual_props.rs` retain the original branch
+polynomials, generated inputs, wrong-kind outcomes and displaced circles.
+Reviewed both full fuzz targets,
+`crates/hypersolve/fuzz/fuzz_targets/sketch_circle_circle_tangent.rs` and
+`crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_circle_tangent.rs`.
+Each completed 512 instrumented runs. Native checks passed all 119 selected
+sketch smoke cases, 83 sketch properties, the three new cases and four contact
+benchmark smoke rows. The three new cases also passed on WASI.
+
+Reviewed the full Taylor noise owner fixture and benchmark in
+`crates/hypersolve/tests/program_taylor_noise.rs` and
+`crates/hypersolve/benches/taylor_noise.rs`, plus the downstream
+`crates/hyperdynamics/examples/taylor_noise.rs` and
+`crates/hyperdynamics/tests/field_taylor_noise.rs`. The owner tests distinguish
+duplicated residual coordinates from distinct functions with equal bounds,
+exact cancellation from widening after discarding a column, and an empty image
+from a nonempty image with no output coordinates. Checked both structural and
+dyadic work limits and cancellation/retry. All ten owner tests and the downstream
+example test passed natively and on WASI. The native example also ran directly.
+All six benchmark smoke rows checked each expected interval before destroying
+the result.
+
+Verified the 166-file historical noise record in `INTERVAL_REFACTOR_PROGRESS.md`
+at evidence revision `6dde2edd0375940bf45af997a8aeace3cf49b994`. Checked
+the 1,637 tests in 77 suites on each toolchain and the release counts, three
+matching replay digests and four rejected controls. Recomputed the six sample
+means from times divided by iteration counts and compared the sixteen-query
+confidence intervals and allocation rows. Current tests establish no new
+timing or allocation comparison.
+
+Minimal and all-feature private solver JSON contained docs on all 138 form
+variants and all seven declarations in the circle–circle builder module.
+Rustdoc emitted three derived trait members there without attached prose.
+Private library HTML and affected Clippy checks passed. Direct private
+renders with Cargo-built dependencies covered all seven benchmark functions
+and all three standalone example functions. Supplementary renders with test
+registration removed included all four tangency fixture functions, sixteen
+owner fixture functions and the downstream test function. Cargo 1.100's
+`cargo rustdoc --bench taylor_noise` invocation failed to link Criterion and
+Hypersolve in both the default and test profiles. The direct benchmark render
+used the matching test artifacts and warnings-denied Rustdoc.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-14 — Sensitivity-retained Taylor noise queries”.
-Continue the sketch source review at `SketchResidualFormKind`.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-14 — Shared prepared trajectory orders”.
+Continue the sketch source review at `SketchSolveProblem`. Check the unsquared radius in minor-arc and selected sweep-length replay, including projected operands.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

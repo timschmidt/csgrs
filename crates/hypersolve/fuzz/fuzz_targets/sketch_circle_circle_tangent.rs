@@ -1,13 +1,15 @@
+//! Check isolated internal and external contacts, displaced centers and invalid circle handles.
 #![no_main]
 
 use hyperreal::Real;
 use hypersolve::{
-    certify_candidate, context_from_problem, CertifiedCandidateStatus,
-    SketchCircleTangencyBranch, SketchGeneratedRowStatus, SketchResidualFormKind,
-    SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    CertifiedCandidateStatus, SketchCircleTangencyBranch, SketchGeneratedRowStatus,
+    SketchResidualFormKind, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    certify_candidate, context_from_problem,
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Read one signed little-endian coordinate after the packet length check.
 fn value(data: &[u8], index: usize) -> i64 {
     i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
 }
@@ -65,8 +67,9 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
 
-    assert_eq!(lowered.problem.constraints.len(), 1);
-    assert_eq!(lowered.rows.len(), 1);
+    let count = if external { 3 } else { 4 };
+    assert_eq!(lowered.problem.constraints.len(), count);
+    assert_eq!(lowered.rows.len(), count);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::CircleCircleTangency)
@@ -81,13 +84,18 @@ fuzz_target!(|data: &[u8]| {
             certification.rows[0].status,
             CertifiedCandidateStatus::CertifiedViolation { .. }
         ));
+    } else if !external && first_radius == second_radius {
+        assert!(matches!(
+            certification.rows[3].status,
+            CertifiedCandidateStatus::CertifiedViolation { .. }
+        ));
     } else {
         assert!(certification.all_satisfied());
     }
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 1);
+    assert_eq!(forms.forms.len(), count);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::CircleCircleTangencyPolynomial
