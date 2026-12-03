@@ -2,8 +2,8 @@
 //!
 //! Closed-form value oracles use independently constructed exact scalars and
 //! STRICT comparisons. Other fixtures inspect retained identities, policy receipts and errors.
-//! The selected roots are authored isolators whose validity is certified by
-//! STRICT validation before use, never assumed.
+//! Each interval-only source has one root in its half-open interval, counted by
+//! its Sturm chain before the local root evidence is validated.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -243,6 +243,9 @@ impl SelectedAlgebraContext for TestContext {
         if self.authority == RootAuthority::Undecided {
             return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
         }
+        if !root.has_valid_local_evidence() {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        }
         if let Some(witness) = root.exact_point_witness() {
             return Ok(strict_sign(&Real::eval_poly(coefficients, witness)).map_or(
                 Classification::Uncertain(UncertaintyReason::RealSign),
@@ -374,14 +377,20 @@ pub fn assert_sign<E: std::fmt::Debug>(
     }
 }
 
-/// A selected root of `coefficients` in `[lower, upper]`, certified by
-/// STRICT validation before it is used as a field source.
+/// Construct a fixture selection only after counting exactly one distinct root
+/// in `(lower, upper]` and replaying the resulting interval’s local evidence.
+/// Any unavailable proof or other count gives `None`.
 pub fn selected_root(
     coefficients: Vec<Real>,
     lower: Real,
     upper: Real,
     symbol: u32,
-) -> AlgebraicRootRepresentation {
+) -> Option<AlgebraicRootRepresentation> {
+    let strict = PredicatePolicy::STRICT;
+    let chain = hypersolve::UnivariateSturmSequence::new(&coefficients, strict)?;
+    if chain.count_distinct_roots(&lower, &upper, strict)? != 1 {
+        return None;
+    }
     let mut root = AlgebraicRootRepresentation {
         constraint_index: symbol as usize,
         symbol: SymbolId(symbol),
@@ -398,18 +407,14 @@ pub fn selected_root(
             message: None,
         },
     };
-    root.validation = validate_algebraic_root_representation(&root, PredicatePolicy::STRICT);
-    assert_eq!(
-        root.validation.status,
-        AlgebraicRootValidationStatus::Valid,
-        "authored isolator must own exactly one root"
-    );
-    root
+    root.validation = validate_algebraic_root_representation(&root, strict);
+    root.is_valid().then_some(root)
 }
 
 /// `sqrt(2)` as the unique root of `x^2 - 2` in `[1, 2]`.
 pub fn sqrt_two_root() -> AlgebraicRootRepresentation {
     selected_root(vec![real(-2), real(0), real(1)], real(1), real(2), 1)
+        .expect("the positive square root of two is isolated")
 }
 
 /// `2^(1/3)` as the unique root of `x^3 - 2` in `[1, 2]`. No compact
@@ -421,6 +426,7 @@ pub fn cube_root_two() -> AlgebraicRootRepresentation {
         real(2),
         2,
     )
+    .expect("the designated positive cubic root is isolated")
 }
 
 /// `3^(1/3)` as the unique root of `x^3 - 3` in `[1, 2]`.
@@ -431,6 +437,7 @@ pub fn cube_root_three() -> AlgebraicRootRepresentation {
         real(2),
         3,
     )
+    .expect("the designated positive cubic root is isolated")
 }
 
 /// Construct the cube root of two from exp and log independently of the selected-root fixture.
@@ -522,12 +529,13 @@ pub fn int_value(field: &RecursiveQuadraticField, parts: [i64; 4]) -> RecursiveQ
     base_value(field, parts.map(real))
 }
 
-/// The closed form of [`base_value`] with speeds `A` and `B`.
+/// Evaluate the four-term closed form for nonnegative integer radicands,
+/// forming their product in exact scalar arithmetic.
 pub fn base_closed_form(first: i64, second: i64, parts: [i64; 4]) -> Real {
     real(parts[0])
         + real(parts[1]) * root_of(first)
         + real(parts[2]) * root_of(second)
-        + real(parts[3]) * root_of(first * second)
+        + real(parts[3]) * sqrt(real(first) * real(second))
 }
 
 /// The positive generator of an extension field.

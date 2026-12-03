@@ -2,6 +2,7 @@
 use hyperreal::Real;
 use hypersolve::certify_univariate_polynomial_nonnegative as certify_with_policy;
 
+/// Ask for a certified sign law on a closed interval using the strict predicate policy.
 fn certify(polynomial: &[Real], lower: &Real, upper: &Real) -> Option<bool> {
     certify_with_policy(
         polynomial,
@@ -11,10 +12,12 @@ fn certify(polynomial: &[Real], lower: &Real, upper: &Real) -> Option<bool> {
     )
 }
 
+/// Construct an exact rational fixture endpoint or coefficient with nonzero denominator.
 fn q(a: i64, b: i64) -> Real {
     (Real::from(a) / Real::from(b)).unwrap()
 }
 
+/// Convolve two nonempty ascending coefficient vectors, preserving the authored factors.
 fn product(a: &[Real], b: &[Real]) -> Vec<Real> {
     let mut result = vec![Real::zero(); a.len() + b.len() - 1];
     for (i, a) in a.iter().enumerate() {
@@ -25,6 +28,7 @@ fn product(a: &[Real], b: &[Real]) -> Vec<Real> {
     result
 }
 
+/// Check constants, linear crossings, endpoint zeros, double roots and a singleton domain on exact rational data.
 #[test]
 fn nonnegative_certificate_distinguishes_zeros_and_sign_changes() {
     let zero = Real::zero();
@@ -54,6 +58,7 @@ fn nonnegative_certificate_distinguishes_zeros_and_sign_changes() {
     );
 }
 
+/// Contrast repeated roots with a negative cell of width 2⁻⁸⁰ and its nonnegative square.
 #[test]
 fn nonnegative_certificate_separates_multiple_algebraic_and_nearby_roots() {
     let zero = Real::zero();
@@ -79,10 +84,16 @@ fn nonnegative_certificate_separates_multiple_algebraic_and_nearby_roots() {
     let epsilon = (Real::one() / Real::from(1_u128 << 80)).unwrap();
     let a = q(1, 3);
     let pocket = product(&[-a.clone(), one.clone()], &[-(&a + &epsilon), one.clone()]);
+    let midpoint = &a + &epsilon * q(1, 2);
+    assert_eq!(
+        Real::eval_poly(&pocket, &midpoint),
+        -(&epsilon * &epsilon) * q(1, 4)
+    );
     assert_eq!(certify(&pocket, &zero, &one), Some(false));
     assert_eq!(certify(&product(&pocket, &pocket), &zero, &one), Some(true));
 }
 
+/// Enumerate multiplicities zero through two at five rational nodes and use the parity of roots to the right of each cell.
 #[test]
 fn nonnegative_certificate_matches_complete_rational_root_sign_cells() {
     // Every polynomial has exactly the authored root multiset. Integer sign
@@ -115,6 +126,7 @@ fn nonnegative_certificate_matches_complete_rational_root_sign_cells() {
     }
 }
 
+/// An approximate equality of a trigonometric identity cannot certify its nonnegativity, including after a terminal query.
 #[test]
 fn nonnegative_certificate_keeps_unknown_after_a_terminal_policy_query() {
     let zero = (Real::e() + Real::one()).sin()

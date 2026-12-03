@@ -101,13 +101,15 @@ fn exact_selected_sign_completes_beyond_the_requested_approximate_terminal() {
             real(0),
             real(1),
             101,
-        ),
+        )
+        .expect("the defining quintic for a has one root in (0, 1]"),
         selected_root(
             [1, -8, -8, -4, -4, -4].map(Real::from).to_vec(),
             real(0),
             real(1),
             102,
-        ),
+        )
+        .expect("the defining quintic for b has one root in (0, 1]"),
     ];
     let native = RecursiveQuadraticField::base(
         sources,
@@ -363,7 +365,8 @@ fn elliptic_corner_contact_keeps_original_curve_distance_and_selected_side() {
         real(-1),
         real(0),
         13,
-    );
+    )
+    .expect("4a³ + 3 has one root in (−1, 0]");
     let native = RecursiveQuadraticField::base(
         vec![root.clone()],
         constant_tensor(1, real(1)),

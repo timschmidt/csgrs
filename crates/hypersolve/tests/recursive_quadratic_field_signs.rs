@@ -6,6 +6,7 @@
 //! `2^(1/3)` that still use that axis have no compact witness, so they
 //! exercise the dense interval, norm and projected-zero authorities.
 
+/// Exact tower fixtures, strict scalar oracles and policy observation used by these sign tests.
 #[path = "support/recursive_quadratic.rs"]
 #[allow(dead_code)]
 mod support;
@@ -68,8 +69,9 @@ fn hidden_extension_zero() -> (RecursiveQuadraticField, RecursiveQuadraticValue)
     (extension, value)
 }
 
+/// Compare intervals at zero, four and 32 refinements to a closed-form nested radical and check exact singleton replay.
 #[test]
-fn intervals_enclose_tower_values_at_every_precision() {
+fn tower_enclosures_cover_the_closed_form_at_three_refinement_depths() {
     let tower = Tower::new();
     let value = tower
         .second
@@ -104,6 +106,7 @@ fn intervals_enclose_tower_values_at_every_precision() {
     );
 }
 
+/// Enclose c+3√2−√c at two refinement depths and check the narrower bracket, source rank and cached point witnesses.
 #[test]
 fn intervals_over_unwitnessed_axes_refine_and_shrink() {
     let field = cube_field(&[real(2)], &[real(0), real(1)]);
@@ -167,6 +170,7 @@ fn intervals_over_unwitnessed_axes_refine_and_shrink() {
     assert!(base_arc(&quadratic_base(2, 3)).source_box(4).is_empty());
 }
 
+/// A negative extension radicand blocks the generator enclosure while a constant in the same tower remains real.
 #[test]
 fn intervals_decline_imaginary_extension_radicands() {
     // `extension` leaves radicand positivity to its caller. A deliberately
@@ -187,8 +191,9 @@ fn intervals_decline_imaginary_extension_radicands() {
     );
 }
 
+/// Separate the cubic root from two nearby rationals and distinguish an unscheduled refinement count from an exact zero witness.
 #[test]
-fn bounded_signs_separate_transverse_values_only() {
+fn bounded_intervals_certify_separated_signs_and_singleton_zero() {
     let field = cube_field(&[real(2)], &[real(3)]);
     let c = cube_root_two_real();
     // c - 5/4 > 0 since 2 > (5/4)^3 = 125/64.
@@ -203,7 +208,7 @@ fn bounded_signs_separate_transverse_values_only() {
         above.bounded_interval_sign(0..=64),
         Some(RealSign::Positive)
     );
-    // An empty refinement range proves nothing.
+    // One is outside the scheduled refinement counts.
     assert_eq!(above.bounded_interval_sign(1..=1), None);
     assert_eq!(
         above.bounded_or_exact_real_witness_sign(),
@@ -233,16 +238,19 @@ fn bounded_signs_separate_transverse_values_only() {
     );
     // A structural zero is decided without refinement.
     let stored = field.constant(Real::zero()).unwrap();
+    assert_eq!(stored.bounded_interval_sign(0..=0), Some(RealSign::Zero));
     assert_eq!(
         stored.bounded_or_exact_real_witness_sign(),
         Some(RealSign::Zero)
     );
 }
 
+/// Use radicands two and eight over the cubic axis so the second speed is twice the first.
 fn field_with_dependent_speeds() -> RecursiveQuadraticField {
     cube_field(&[real(2)], &[real(8)])
 }
 
+/// Use √8 = 2√2 to check all three signs and require an unresolved scalar replay for the cubic coordinate.
 #[test]
 fn exact_witness_signs_decide_zero_and_nonzero_values() {
     // Speeds 2 and 8 make 2*sqrt2 - sqrt8 a hidden zero with exact witnesses.
@@ -272,6 +280,7 @@ fn exact_witness_signs_decide_zero_and_nonzero_values() {
     assert_eq!(unwitnessed.exact_real_witness_sign_through(-64), None);
 }
 
+/// Sign the fourth root of 1+√2 against two rational thresholds under both policies.
 #[test]
 fn signs_of_transverse_values_match_closed_forms() {
     let policy = TestContext::strict();
@@ -303,6 +312,7 @@ fn signs_of_transverse_values_match_closed_forms() {
     );
 }
 
+/// Recover 2√2−√8 as zero after the unused cubic axis cancels, including a warmed approximate context with no terminal consumption.
 #[test]
 fn hidden_base_zeros_are_decided_exactly() {
     let policy = TestContext::strict();
@@ -326,6 +336,7 @@ fn hidden_base_zeros_are_decided_exactly() {
     assert_zero_or_undecided(policy.bounded_exact_predicate_pass(|| zero.sign(&policy)));
 }
 
+/// Decide c(2√2−√8) with its source dependency intact and no compact scalar witness.
 #[test]
 fn hidden_base_zeros_with_used_source_axes_retain_exact_sign_fallback() {
     let field = field_with_dependent_speeds();
@@ -343,6 +354,7 @@ fn hidden_base_zeros_with_used_source_axes_retain_exact_sign_fallback() {
     assert!(zero.field().same_field(&field));
 }
 
+/// Select √(c²) = c for positive c and compare the general and projected-norm zero decisions.
 #[test]
 fn hidden_extension_zeros_are_decided_by_their_magnitude() {
     let policy = TestContext::strict();
@@ -358,6 +370,7 @@ fn hidden_extension_zeros_are_decided_by_their_magnitude() {
     assert_zero_or_undecided(policy.bounded_exact_predicate_pass(|| zero.sign(&policy)));
 }
 
+/// Separate √(c²)−c shifted by ±1/1000 and verify that projected-zero replay declines those nonzero inputs.
 #[test]
 fn hidden_zero_extension_values_sign_their_nonzero_neighbours() {
     let policy = TestContext::strict();
@@ -381,6 +394,7 @@ fn hidden_zero_extension_values_sign_their_nonzero_neighbours() {
     }
 }
 
+/// Compare c with 63/50 using independent nonvanishing, including fallback after invalid source status.
 #[test]
 fn nonzero_certificates_refine_until_separation() {
     let field = cube_field(&[real(1)], &[real(1)]);
@@ -424,6 +438,7 @@ fn nonzero_certificates_refine_until_separation() {
     );
 }
 
+/// Compare four affine radical sums over the witnessed base with independently constructed scalar signs.
 #[test]
 fn affine_positive_root_signs_use_exact_witnesses() {
     let policy = TestContext::strict();
@@ -451,6 +466,7 @@ fn affine_positive_root_signs_use_exact_witnesses() {
     }
 }
 
+/// Compare c−√(3/2), √2−c and 1+c√2 at the selected cubic coordinate.
 #[test]
 fn affine_positive_root_signs_over_unwitnessed_axes() {
     let policy = TestContext::strict();
@@ -488,6 +504,7 @@ fn affine_positive_root_signs_over_unwitnessed_axes() {
     }
 }
 
+/// Prove √(c²)−c vanishes with each combination of supplied term signs and with hidden zero coefficients.
 #[test]
 fn affine_positive_root_signs_of_hidden_zeros_use_the_squared_magnitude() {
     let policy = TestContext::strict();
@@ -537,6 +554,7 @@ fn affine_positive_root_signs_of_hidden_zeros_use_the_squared_magnitude() {
     );
 }
 
+/// Check bounded and complete decisions on the hidden zero sum under strict and approximate policies.
 #[test]
 fn affine_positive_root_signs_of_undecidable_terms_follow_the_policy() {
     let field = field_with_dependent_speeds();
@@ -567,6 +585,7 @@ fn affine_positive_root_signs_of_undecidable_terms_follow_the_policy() {
     );
 }
 
+/// Verify a nested radical cancellation and a positive nested sum using factored closed forms over a witnessed base.
 #[test]
 fn nested_positive_root_affine_signs_use_factored_witnesses() {
     let policy = TestContext::strict();
@@ -605,6 +624,7 @@ fn nested_positive_root_affine_signs_use_factored_witnesses() {
     );
 }
 
+/// Exercise agreement, opposing magnitudes and vanishing terms with affine functions of the unwitnessed cubic coordinate.
 #[test]
 fn nested_positive_root_affine_signs_over_unwitnessed_axes() {
     let policy = TestContext::strict();
@@ -654,8 +674,9 @@ fn nested_positive_root_affine_signs_over_unwitnessed_axes() {
     }
 }
 
+/// Use known component signs in the comparison with ten and exercise bounded replay when the inner expression vanishes.
 #[test]
-fn nested_positive_root_affine_signs_record_supplied_signs() {
+fn nested_positive_root_affine_signs_accept_proved_component_signs() {
     let policy = TestContext::strict();
     let field = cube_field(&[real(1)], &[real(1)]);
     let c = cube(&field);
@@ -694,8 +715,9 @@ fn nested_positive_root_affine_signs_record_supplied_signs() {
     );
 }
 
+/// Require the zero-specific fallback to decline 1+√2 and to decide 2√2−√8.
 #[test]
-fn projected_zero_fallback_rejects_nonzero_and_unsupported_values() {
+fn projected_zero_fallback_declines_a_nonzero_norm_and_decides_a_hidden_zero() {
     let policy = TestContext::strict();
     let field = quadratic_base(2, 3);
     let nonzero = int_value(&field, [1, 1, 0, 0]);
@@ -710,6 +732,7 @@ fn projected_zero_fallback_rejects_nonzero_and_unsupported_values() {
     );
 }
 
+/// Distinguish the two radical signs at a zero norm and preserve uncertainty from a component callback.
 #[test]
 fn sign_at_projected_zero_replays_the_authored_sheet() {
     let policy = TestContext::strict();
@@ -746,6 +769,7 @@ fn sign_at_projected_zero_replays_the_authored_sheet() {
     );
 }
 
+/// Import √5 as an exact point and order the retained coordinate against 9/4.
 #[test]
 fn exact_value_sources_carry_their_witness() {
     // A representation passed through `from_exact_value` keeps its witness.
@@ -771,6 +795,7 @@ fn undecidable_value(field: &RecursiveQuadraticField) -> RecursiveQuadraticValue
     field.constant(undecidable_zero()).unwrap()
 }
 
+/// Track strict uncertainty and approximate terminal consumption for a trigonometric identity in a base and its extension.
 #[test]
 fn undecidable_values_stay_undecided_unless_approximation_is_consumed() {
     let field = quadratic_base(2, 3);
@@ -794,8 +819,9 @@ fn undecidable_values_stay_undecided_unless_approximation_is_consumed() {
     assert!(lifted.sign(&strict).unwrap().is_uncertain());
 }
 
+/// Check a denested coefficient with an exact zero certificate despite its nonzero storage representation.
 #[test]
-fn structural_zero_coefficients_are_recognized_after_interval_failure() {
+fn denested_coefficient_certifies_zero_without_a_stored_rational_zero() {
     let field = quadratic_base(2, 3);
     let value = base_value(&field, [denested_zero(), real(0), real(0), real(0)]);
     assert!(!value.is_coefficientwise_stored_zero());
@@ -803,6 +829,7 @@ fn structural_zero_coefficients_are_recognized_after_interval_failure() {
     assert_sign(value.sign(&TestContext::strict()), RealSign::Zero);
 }
 
+/// Separate hidden zero coefficients from undecidable coefficients and an undecidable squared magnitude.
 #[test]
 fn extension_signs_combine_exactly_signed_components() {
     let strict = TestContext::strict();
@@ -833,6 +860,7 @@ fn extension_signs_combine_exactly_signed_components() {
     assert!(value.sign(&strict).unwrap().is_uncertain());
 }
 
+/// Resolve a small positive separation at the cube root of two with a second source axis and compare cold and warmed bounded passes.
 #[test]
 fn sign_of_values_needing_deeper_refinement_over_two_axes() {
     let field = RecursiveQuadraticField::base(
@@ -862,6 +890,7 @@ fn sign_of_values_needing_deeper_refinement_over_two_axes() {
     );
 }
 
+/// Exercise unresolved retained, radical and magnitude terms and require a receipt when approximation decides the magnitude.
 #[test]
 fn affine_positive_root_signs_of_undecidable_terms() {
     let strict = TestContext::strict();
@@ -931,6 +960,7 @@ fn affine_positive_root_signs_of_undecidable_terms() {
     assert_eq!(sign, Classification::Decided(RealSign::Positive));
 }
 
+/// Exercise unresolved inner and outer terms, a recorded approximate zero and bounded separation of a positive control.
 #[test]
 fn nested_positive_root_affine_signs_of_undecidable_terms() {
     let strict = TestContext::strict();
@@ -991,6 +1021,7 @@ fn nested_positive_root_affine_signs_of_undecidable_terms() {
     );
 }
 
+/// Check cancellation of c+√2 against its additive inverse while the selected cubic axis is still used.
 #[test]
 fn nested_positive_root_affine_signs_of_exact_cancellations() {
     let strict = TestContext::strict();
@@ -1021,6 +1052,7 @@ fn nested_positive_root_affine_signs_of_exact_cancellations() {
     );
 }
 
+/// Descend a zero norm through two levels and distinguish authored positive, negative and zero values from their conjugate roots.
 #[test]
 fn projected_zero_replay_follows_magnitudes_down_the_tower() {
     let policy = TestContext::strict();
@@ -1090,5 +1122,93 @@ fn projected_zero_replay_follows_magnitudes_down_the_tower() {
         zero.sign_at_projected_zero(&sources, &policy, &mut second_undecided)
             .unwrap(),
         Classification::Uncertain(UncertaintyReason::Predicate)
+    );
+}
+
+/// Compare c−4/3 on the selected cube root of two with the opposite sign it
+/// would have at the cube root of three. Also replay c through x(x³−2).
+#[test]
+fn supplied_boxes_must_select_the_values_own_ordered_roots() {
+    let field = cube_field(&[real(1)], &[real(1)]);
+    let value = cube(&field)
+        .subtract(&field.constant(fraction(4, 3)).unwrap())
+        .unwrap();
+    // 2 < (4/3)^3 = 64/27 < 3.
+    let foreign = [cube_root_three()];
+    for witnesses in [false, true] {
+        assert_eq!(
+            value
+                .sign_over_progressively_refined_source_box(&foreign, 0..=64, witnesses)
+                .unwrap(),
+            None
+        );
+        assert!(
+            value
+                .interval_over_source_box_with_witnesses(&foreign, None, witnesses)
+                .is_none()
+        );
+    }
+    for sources in [&foreign[..], &[][..]] {
+        assert_sign(
+            value.sign_with_nonzero_certificate_over_source_box(sources),
+            RealSign::Negative,
+        );
+    }
+
+    let alternative = selected_root(
+        vec![real(0), real(-2), real(0), real(0), real(1)],
+        fraction(5, 4),
+        fraction(13, 10),
+        33,
+    )
+    .expect("the quartic has one root in the cubic isolator");
+    assert_eq!(
+        value.sign_over_source_box(&[alternative]),
+        Some(RealSign::Negative)
+    );
+    let tuple = vec![cube_root_two(), cube_root_three()];
+    let two_axis = RecursiveQuadraticField::base(
+        tuple.clone(),
+        constant_tensor(2, real(1)),
+        constant_tensor(2, real(1)),
+    )
+    .unwrap();
+    let constant = two_axis.constant(real(1)).unwrap();
+    let mut swapped = tuple.clone();
+    swapped.reverse();
+    assert!(constant.interval_over_source_box(&swapped, None).is_none());
+    assert_encloses(
+        &constant.interval_over_source_box(&tuple, None).unwrap(),
+        &real(1),
+    );
+    let (_, zero) = hidden_extension_zero();
+    assert_eq!(
+        zero.sign_at_projected_zero(&foreign, &TestContext::strict(), &mut |_| -> Result<
+            _,
+            TestError,
+        > {
+            panic!("a foreign tuple cannot justify replaying the projected norm")
+        })
+        .unwrap(),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    );
+}
+
+/// A point at one cannot certify x−1=0 for the selected cube root of two.
+/// Check the exact test authority before it evaluates a stale point witness.
+#[test]
+fn fixture_root_query_replays_a_point_before_substitution() {
+    let mut stale = cube_root_two();
+    stale.interval.exact_root = Some(real(1));
+    let context = TestContext::strict();
+    assert!(
+        context
+            .univariate_sign_at_root(&[real(-1), real(1)], &stale)
+            .unwrap()
+            .is_uncertain()
+    );
+    assert_sign(
+        context.univariate_sign_at_root(&[real(-1), real(1)], &cube_root_two()),
+        RealSign::Positive,
     );
 }

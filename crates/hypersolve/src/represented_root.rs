@@ -22,7 +22,7 @@ use crate::*;
 
 /// Check the current local evidence for each axis before evaluating or
 /// simplifying a polynomial on a tuple of upstream-isolated roots.
-fn sources_replay_strictly(sources: &[AlgebraicRootRepresentation]) -> bool {
+pub(crate) fn sources_replay_strictly(sources: &[AlgebraicRootRepresentation]) -> bool {
     sources
         .iter()
         .all(AlgebraicRootRepresentation::has_valid_local_evidence)

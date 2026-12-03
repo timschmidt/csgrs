@@ -1,8 +1,10 @@
 //! Candidate-domain regressions for oriented cubic tangency, G2 and parametric C2.
 
+/// Reuse the original projected G2 packet and its construction oracle.
 #[path = "../fuzz/fuzz_targets/support/projected_cubic_g2.rs"]
 mod projected_cubic_g2;
 
+/// Compare candidate violations with the retained proof forms and retry the original bindings.
 #[path = "support/sketch_contact.rs"]
 mod sketch_contact;
 
@@ -281,4 +283,31 @@ fn speed_rescaling_preserves_curved_g2_but_changes_c2() {
         assert_eq!(rejected, [c2_start + 2, c2_start + 5]);
         assert_eq!(replay.certified_satisfied_rows, replay.rows.len() - 2);
     }
+}
+
+/// The polynomials 3t and 9+6u meet at t=2 and u=−1/2 with velocities
+/// three and six. Check the signed dot product and rebind each parameter separately.
+#[test]
+fn planar_cubic_tangency_accepts_different_speeds_outside_both_spans() {
+    let mut sketch = SketchSolveProblem::new();
+    let first = cubic(&mut sketch, "first", false);
+    let [a, b, c, d] =
+        [9_i32, 11, 13, 15].map(|x| sketch.add_point2d(format!("b{x}"), x.into(), 0.into()));
+    let second = sketch.add_cubic2("second", a, b, c, d);
+    let t = sketch.add_parameter("t", 2.into());
+    let u = sketch.add_parameter(
+        "u",
+        (hyperreal::Rational::from(-1) / hyperreal::Rational::from(2)).into(),
+    );
+    let handle = sketch.add_cubic_cubic_tangent2("join", first, t, second, u);
+    let problem = sketch.lower_to_problem();
+    let context = hypersolve::context_from_problem(&problem.problem);
+    let forms = sketch.residual_forms_for_constraint(handle).forms;
+    let values: Vec<_> = forms
+        .iter()
+        .map(|form| form.residual.eval_real(context.bindings()).unwrap())
+        .collect();
+    assert_eq!(values, [0, 0, 0, 18].map(hyperreal::Real::from));
+    check_replay(&sketch, handle, &[("t", 1)], &[0]);
+    check_replay(&sketch, handle, &[("u", 0)], &[0]);
 }

@@ -7,6 +7,7 @@
 //! `(a + b) - b == a`. No expected value is derived from the function under
 //! test.
 
+/// Shared source isolators, two-level tower and exact arithmetic oracles.
 #[path = "support/recursive_quadratic.rs"]
 #[allow(dead_code)]
 mod support;
@@ -20,6 +21,7 @@ use hypersolve::recursive_quadratic_field::*;
 use hypersolve::{BivariatePolynomial, DenseTensorPolynomial};
 use support::*;
 
+/// Both speed tensors must have one dimension per source, including for the empty tuple.
 #[test]
 fn base_rejects_speed_polynomials_whose_rank_differs_from_the_tuple() {
     let one_axis = constant_tensor(1, real(2));
@@ -35,6 +37,7 @@ fn base_rejects_speed_polynomials_whose_rank_differs_from_the_tuple() {
     assert!(matches!(field, RecursiveQuadraticField::Base(_)));
 }
 
+/// Distinguish an explicit rational point, a compact quadratic witness and a cubic root retained only by its isolator.
 #[test]
 fn base_retains_exact_source_witnesses_only_where_they_are_proved() {
     let point = hypersolve::AlgebraicRootRepresentation::from_exact_value(&fraction(1, 2));
@@ -62,6 +65,7 @@ fn base_retains_exact_source_witnesses_only_where_they_are_proved() {
     assert!(base.source_real_witnesses[2].is_none());
 }
 
+/// Clones share the owner used for field arithmetic. Separately built bases can agree on sources and speeds.
 #[test]
 fn same_field_is_identity_not_structure() {
     let first = quadratic_base(2, 3);
@@ -89,6 +93,7 @@ fn same_field_is_identity_not_structure() {
     assert!(!first.same_field(&tower.first));
 }
 
+/// Only a radicand owned by the immediate parent can define a new level.
 #[test]
 fn extension_requires_a_radicand_from_the_parent_field() {
     let base = quadratic_base(2, 3);
@@ -104,6 +109,7 @@ fn extension_requires_a_radicand_from_the_parent_field() {
     );
 }
 
+/// Check the empty base path and both generator handles in order in a depth-two tower.
 #[test]
 fn base_and_extension_path_lists_generators_from_the_base_outward() {
     let tower = Tower::new();
@@ -115,6 +121,7 @@ fn base_and_extension_path_lists_generators_from_the_base_outward() {
     assert!(tower.base.base_and_extension_path().1.is_empty());
 }
 
+/// Square each positive generator against its retained parent radicand and check the fourth power against 1+√2.
 #[test]
 fn tower_generators_square_to_their_radicands() {
     let tower = Tower::new();
@@ -149,6 +156,7 @@ fn tower_generators_square_to_their_radicands() {
     assert_value(&fourth, &(real(1) + root_of(2)));
 }
 
+/// Check rational constants at each level, same-field sharing and successful lifting only along an ancestor path.
 #[test]
 fn constants_and_lifts_preserve_exact_values() {
     let tower = Tower::new();
@@ -190,6 +198,7 @@ fn constants_and_lifts_preserve_exact_values() {
     assert!(tower.first.lift(&generator(&Tower::new().first)).is_none());
 }
 
+/// Form 3+√3√(1+√2) and reject either coefficient when its owner differs from the immediate parent.
 #[test]
 fn element_requires_an_extension_and_parent_coefficients() {
     let tower = Tower::new();
@@ -217,6 +226,7 @@ fn element_requires_an_extension_and_parent_coefficients() {
     );
 }
 
+/// Exercise all four coefficient ranks and reduce the square of the selected √2 coordinate to two.
 #[test]
 fn from_base_rejects_rank_mismatches_and_reduces_at_the_tuple() {
     let field = RecursiveQuadraticField::base(
@@ -266,6 +276,7 @@ fn from_base_rejects_rank_mismatches_and_reduces_at_the_tuple() {
     assert!(difference.is_structurally_zero());
 }
 
+/// Compare base ring arithmetic with products of scalar radicals and require a structural zero for the additive round trip.
 #[test]
 fn base_arithmetic_matches_exact_closed_forms() {
     let field = quadratic_base(2, 3);
@@ -299,6 +310,7 @@ fn base_arithmetic_matches_exact_closed_forms() {
     }
 }
 
+/// Exercise zero and one shortcuts in both operand orders, including owner checks on unrelated fields.
 #[test]
 fn arithmetic_shortcuts_preserve_identity_and_reject_foreign_operands() {
     let field = quadratic_base(2, 3);
@@ -357,6 +369,7 @@ fn arithmetic_shortcuts_preserve_identity_and_reject_foreign_operands() {
     assert!(lifted.multiply(&value).is_none());
 }
 
+/// Check nested products, the coefficient of the first extension generator and a difference of squares at depth two.
 #[test]
 fn extension_arithmetic_matches_nested_radical_closed_forms() {
     let tower = Tower::new();
@@ -404,6 +417,7 @@ fn extension_arithmetic_matches_nested_radical_closed_forms() {
     assert_value(&product, &(&g1 - real(1)));
 }
 
+/// Compare stored terms, witnesses for dependent speed roots, and both coordinates of extension values.
 #[test]
 fn stored_equivalence_is_an_exact_certificate() {
     let field = quadratic_base(2, 3);
@@ -440,6 +454,7 @@ fn stored_equivalence_is_an_exact_certificate() {
     assert!(!value.is_stored_equivalent_to(&a));
 }
 
+/// Use a common cubic coordinate to distinguish unequal radical expressions without scalar witnesses.
 #[test]
 fn stored_equivalence_never_identifies_different_unwitnessed_values() {
     let field = RecursiveQuadraticField::base(
@@ -480,6 +495,7 @@ fn stored_equivalence_never_identifies_different_unwitnessed_values() {
     assert!(first.is_stored_equivalent_to(&first.clone()));
 }
 
+/// Observe the witness cache before direct computation and after retained replay of the same generator.
 #[test]
 fn exact_witnesses_follow_the_tower_and_cache() {
     let tower = Tower::new();
@@ -504,6 +520,7 @@ fn exact_witnesses_follow_the_tower_and_cache() {
     assert_value(&fresh, &Tower::second_closed_form());
 }
 
+/// Require a real witness only for source axes and square roots with nonzero coefficients.
 #[test]
 fn exact_witnesses_decline_for_negative_radicands_and_unwitnessed_axes() {
     let base = quadratic_base(2, 3);
@@ -538,6 +555,7 @@ fn exact_witnesses_decline_for_negative_radicands_and_unwitnessed_axes() {
     assert_value(&int_value(&negative, [1, 0, 1, 0]), &(real(1) + root_of(3)));
 }
 
+/// Import the selected quadratic and cubic axes, replay their equations and decline an absent cubic axis.
 #[test]
 fn retained_root_value_imports_only_existing_axes() {
     let field = RecursiveQuadraticField::base(
@@ -569,6 +587,7 @@ fn retained_root_value_imports_only_existing_axes() {
     assert!(tower.retained_root_value(&cube_root_three()).is_none());
 }
 
+/// Recover previously adjoined positive generators through the tower and decline unmatched radicands.
 #[test]
 fn retained_positive_square_root_recovers_authored_generators_only() {
     let tower = Tower::new();
@@ -604,6 +623,7 @@ fn retained_positive_square_root_recovers_authored_generators_only() {
     );
 }
 
+/// Transport two generators to an equivalent base, check their correspondence and compare a mixed value there.
 #[test]
 fn rebasing_replays_every_generator_over_an_equivalent_base() {
     let tower = Tower::new();
@@ -663,6 +683,7 @@ fn rebasing_replays_every_generator_over_an_equivalent_base() {
     );
 }
 
+/// Embed a prefix into an independently built deeper tower and decline mismatched depth, radicands and base speeds.
 #[test]
 fn embeddings_into_an_existing_equivalent_tower_require_equal_radicands() {
     let tower = Tower::new();
@@ -720,6 +741,7 @@ fn embeddings_into_an_existing_equivalent_tower_require_equal_radicands() {
     );
 }
 
+/// Refuse a foreign base value or extension generator when the required correspondence is absent.
 #[test]
 fn embed_value_declines_values_without_a_correspondence() {
     let tower = Tower::new();
@@ -739,6 +761,7 @@ fn embed_value_declines_values_without_a_correspondence() {
     );
 }
 
+/// Check the shared-base precondition for joining separately allocated towers.
 #[test]
 fn joins_of_foreign_bases_are_decided_absent() {
     let policy = TestContext::strict();
@@ -748,6 +771,7 @@ fn joins_of_foreign_bases_are_decided_absent() {
     assert!(matches!(joined, Classification::Decided(None)));
 }
 
+/// Check both orders of joining an ancestor and descendant and consume the returned generator maps.
 #[test]
 fn joins_with_shared_prefixes_reuse_or_replay_generators() {
     let policy = TestContext::strict();
@@ -779,6 +803,7 @@ fn joins_with_shared_prefixes_reuse_or_replay_generators() {
     assert_value(&first_image, &Tower::first_closed_form());
 }
 
+/// Use one positive generator for separately constructed extensions with the same radicand.
 #[test]
 fn joins_identify_separately_authored_equal_generators() {
     let policy = TestContext::strict();
@@ -800,6 +825,7 @@ fn joins_identify_separately_authored_equal_generators() {
     assert!(difference.is_structurally_zero());
 }
 
+/// Retain both different positive roots in a depth-two join and multiply their images there.
 #[test]
 fn joins_adjoin_independent_generators_and_keep_both_roots() {
     let policy = TestContext::strict();
@@ -834,6 +860,7 @@ fn joins_adjoin_independent_generators_and_keep_both_roots() {
     assert_value(&product, &(Tower::first_closed_form() * expected_second));
 }
 
+/// Reuse an extension after proving c+2√2 and c+√8 equal over an unwitnessed cubic source.
 #[test]
 fn joins_prove_equal_generators_whose_stored_radicands_differ() {
     let policy = TestContext::strict();
@@ -873,6 +900,7 @@ fn joins_prove_equal_generators_whose_stored_radicands_differ() {
     assert!(Arc::ptr_eq(&embeddings[0].target, &extension_arc(&first)));
 }
 
+/// Evaluate w²+2xw−3xy+y² in the tower and reject a degree below two or a foreign denominator coordinate.
 #[test]
 fn bivariate_homogeneous_evaluation_matches_the_closed_form() {
     let tower = Tower::new();
@@ -901,6 +929,7 @@ fn bivariate_homogeneous_evaluation_matches_the_closed_form() {
     assert!(evaluate_bivariate_homogeneous_polynomial(&polynomial, &x, &y, &foreign, 2).is_none());
 }
 
+/// Recover a single positive multiplier and its square root, including a zero leading slot and mismatched controls.
 #[test]
 fn dense_exact_positive_scale_requires_a_positive_coefficientwise_multiple() {
     let reference = axis_tensor(&[real(1), real(2), real(3)]);
@@ -929,6 +958,7 @@ fn dense_exact_positive_scale_requires_a_positive_coefficientwise_multiple() {
     );
 }
 
+/// Compare the two base generators against positive √5 and √7 and check rank on a rational import.
 #[test]
 fn base_generators_are_the_positive_speed_roots() {
     let field = quadratic_base(5, 7);
@@ -946,6 +976,7 @@ fn base_generators_are_the_positive_speed_roots() {
     assert!(recursive_quadratic_rational_value(&base, constant_tensor(1, real(9))).is_none());
 }
 
+/// Map repeated quadratic and cubic selections to their first positions in the ordered union.
 #[test]
 fn source_union_deduplicates_equal_sources_in_order() {
     let sqrt_two = sqrt_two_root();
@@ -959,6 +990,7 @@ fn source_union_deduplicates_equal_sources_in_order() {
     assert_eq!(second_axes, vec![2, 1]);
 }
 
+/// Recover a polynomial square root, convolve the even-valuation example and reject four incompatible inputs.
 #[test]
 fn polynomial_square_roots_are_exact_or_absent() {
     let policy = TestContext::strict();
@@ -991,6 +1023,7 @@ fn polynomial_square_roots_are_exact_or_absent() {
             sum
         })
         .collect();
+    assert_eq!(root.len(), 3);
     for (actual, expected) in replay.iter().zip([0, 0, 4, 4, 1]) {
         assert_real_eq(actual, &real(expected));
     }
@@ -1016,6 +1049,7 @@ fn polynomial_square_roots_are_exact_or_absent() {
     }
 }
 
+/// Compare ascending product, sum, difference and scaled coefficients in a quadratic extension.
 #[test]
 fn polynomial_projection_combination_and_products_are_exact() {
     let tower = Tower::new();
@@ -1046,6 +1080,7 @@ fn polynomial_projection_combination_and_products_are_exact() {
     assert_value(&scaled[1], &(real(1) + root_of(2)));
 }
 
+/// Eliminate both extension generators from t−g₂ and check the result at its independently built root.
 #[test]
 fn polynomial_projection_eliminates_every_generator() {
     let tower = Tower::new();
@@ -1058,6 +1093,12 @@ fn polynomial_projection_eliminates_every_generator() {
     // Rank-zero base: the projection has one free output axis.
     assert_eq!(projection.dimensions().len(), 1);
     let root = Tower::second_closed_form();
+    // Squaring twice gives t⁴ = 1+√2. At zero its eliminated
+    // relation (t⁴−1)²−2 is nonzero, even if projection repeats a factor.
+    assert!(matches!(
+        strict_sign(&projection.coefficients()[0]),
+        Some(RealSign::Positive | RealSign::Negative)
+    ));
     let value = Real::eval_poly(projection.coefficients(), &root);
     assert_real_eq(&value, &Real::zero());
     // Mixed fields, mixed kinds and empty inputs are refused.
@@ -1093,6 +1134,7 @@ fn polynomial_projection_eliminates_every_generator() {
     assert!(recursive_quadratic_polynomial_projection(Vec::new()).is_none());
 }
 
+/// Use x=y=√2 to show that a nonzero stored tensor xy−2 contributes zero to the radical term.
 #[test]
 fn exact_witnesses_skip_coefficients_that_vanish_at_duplicate_axes() {
     // Two copies of the same selected root x = y = sqrt2: the radical
@@ -1120,6 +1162,7 @@ fn exact_witnesses_skip_coefficients_that_vanish_at_duplicate_axes() {
     assert_sign(value.sign(&TestContext::strict()), RealSign::Positive);
 }
 
+/// Remove the common positive rational factor, preserve the projective cross product and keep primitive inputs shared.
 #[test]
 fn normalize_positive_scale_removes_common_rational_content() {
     let field = quadratic_base(2, 3);
@@ -1166,6 +1209,7 @@ fn normalize_positive_scale_removes_common_rational_content() {
     assert!(Arc::ptr_eq(&opaque[0].data, &irrational.data));
 }
 
+/// Rescale a cached radical expression and preserve sharing between its two occurrences in the normalized tuple.
 #[test]
 fn normalize_positive_scale_rescales_towers_shared_values_and_witnesses() {
     let tower = Tower::new();
@@ -1196,6 +1240,7 @@ fn normalize_positive_scale_rescales_towers_shared_values_and_witnesses() {
     assert!(Arc::ptr_eq(&values[0].data, &values[1].data));
 }
 
+/// Publish √(1+√2)/2, enclose it and compare exact projective values with nearby rationals and equality.
 #[test]
 fn projective_scalars_publish_and_order_exact_quotients() {
     let policy = TestContext::strict();
@@ -1234,6 +1279,7 @@ fn projective_scalars_publish_and_order_exact_quotients() {
     );
 }
 
+/// Check distinct outcomes for field mismatch and a nonpositive projective denominator.
 #[test]
 fn projective_scalars_reject_mismatched_fields_and_nonpositive_denominators() {
     let policy = TestContext::strict();
@@ -1298,6 +1344,7 @@ fn projective_witness_and_enclosure_check_the_public_pair() {
     }
 }
 
+/// Publish (∛2+1)/3 through its relation and isolator and order it against two rational thresholds.
 #[test]
 fn projective_scalars_over_selected_axes_publish_through_projection() {
     let policy = TestContext::strict();
@@ -1349,6 +1396,7 @@ fn projective_scalars_over_selected_axes_publish_through_projection() {
     );
 }
 
+/// Compare signs in the rank-zero base with closed forms, including cancellation of the product generator.
 #[test]
 fn base_values_over_an_empty_tuple_sign_from_their_closed_forms() {
     let policy = TestContext::strict();
@@ -1367,4 +1415,46 @@ fn base_values_over_an_empty_tuple_sign_from_their_closed_forms() {
         )
         .unwrap();
     assert_sign(cancelling.sign(&policy), RealSign::Zero);
+}
+
+/// Reject a stale validity flag before an off-equation point can be cached
+/// as the field coordinate or substituted into a later radical expression.
+#[test]
+fn base_replays_each_selected_point_before_retaining_its_witness() {
+    let mut stale = cube_root_two();
+    stale.interval.exact_root = Some(real(1));
+    assert!(stale.is_valid());
+    assert!(!stale.has_valid_local_evidence());
+    let one = constant_tensor(2, real(1));
+    assert!(
+        RecursiveQuadraticField::base(vec![sqrt_two_root(), stale], one.clone(), one).is_none()
+    );
+}
+
+/// Fixture isolators for x²−1 must exclude a lower-endpoint root and reject
+/// intervals containing zero or two roots before a sign test can consume them.
+#[test]
+fn fixture_root_selections_require_one_owned_root() {
+    let select = |lo, hi| selected_root(vec![real(-1), real(0), real(1)], real(lo), real(hi), 9);
+    for (lower, upper) in [(-2, 2), (2, 3)] {
+        assert!(select(lower, upper).is_none());
+    }
+    let positive = select(-1, 1).expect("the lower endpoint is excluded");
+    assert_eq!(
+        hypersolve::represented_strict_sign(&positive),
+        Some(RealSign::Positive)
+    );
+}
+
+/// The product radicand 2⁶²·16 exceeds i64 even though its square root 2³³
+/// and both input radicands fit. Check the scalar oracle and field product.
+#[test]
+fn base_product_oracle_keeps_wide_integer_radicands_exact() {
+    let parts = [0, 0, 0, 1];
+    let expected = real(1_i64 << 33);
+    assert_real_eq(&base_closed_form(1_i64 << 62, 16, parts), &expected);
+    assert_value(
+        &int_value(&quadratic_base(1_i64 << 62, 16), parts),
+        &expected,
+    );
 }

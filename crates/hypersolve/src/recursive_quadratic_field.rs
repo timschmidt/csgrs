@@ -148,9 +148,10 @@ pub struct RecursiveQuadraticForeignBaseEmbedding {
 }
 
 impl RecursiveQuadraticField {
-    /// Constructs a base if each speed polynomial has one axis per selected root.
-    /// The caller supplies valid speed radicands. Construction checks rank and
-    /// records available exact source witnesses for later predicates.
+    /// Retain an upstream-isolated tuple with one axis per speed polynomial dimension.
+    /// Replay each selection’s local evidence before caching a point or a compact
+    /// scalar witness. Inconsistent evidence or rank gives `None`. The caller
+    /// establishes interval-only isolation and supplies valid speed radicands.
     pub fn base(
         sources: Vec<AlgebraicRootRepresentation>,
         first_speed_squared: DenseTensorPolynomial,
@@ -158,32 +159,33 @@ impl RecursiveQuadraticField {
     ) -> Option<Self> {
         let rank = sources.len();
         (first_speed_squared.dimensions().len() == rank
-            && second_speed_squared.dimensions().len() == rank)
-            .then(|| {
-                let source_real_witnesses = sources
-                    .iter()
-                    .map(|source| {
-                        source.exact_point_witness().cloned().or_else(|| {
-                            // A selected root may arrive through a higher-
-                            // degree eliminant even when its authored factor
-                            // is rational or pure quadratic. Hypersolve's
-                            // compact witness proves that factor by exact
-                            // division before publishing a canonical `Real`,
-                            // so recursive predicates can reuse the scalar
-                            // instead of refining a redundant dense axis.
-                            crate::compact_algebraic_root_low_degree_witness(source)
-                                .and_then(|root| root.exact_point_witness().cloned())
-                        })
+            && second_speed_squared.dimensions().len() == rank
+            && sources_replay_strictly(&sources))
+        .then(|| {
+            let source_real_witnesses = sources
+                .iter()
+                .map(|source| {
+                    source.exact_point_witness().cloned().or_else(|| {
+                        // A selected root may arrive through a higher-
+                        // degree eliminant even when its authored factor
+                        // is rational or pure quadratic. Hypersolve's
+                        // compact witness proves that factor by exact
+                        // division before publishing a canonical `Real`,
+                        // so recursive predicates can reuse the scalar
+                        // instead of refining a redundant dense axis.
+                        crate::compact_algebraic_root_low_degree_witness(source)
+                            .and_then(|root| root.exact_point_witness().cloned())
                     })
-                    .collect();
-                Self::Base(Arc::new(RecursiveQuadraticBaseField {
-                    sources,
-                    source_real_witnesses,
-                    source_refinement: OnceLock::new(),
-                    first_speed_squared,
-                    second_speed_squared,
-                }))
-            })
+                })
+                .collect();
+            Self::Base(Arc::new(RecursiveQuadraticBaseField {
+                sources,
+                source_real_witnesses,
+                source_refinement: OnceLock::new(),
+                first_speed_squared,
+                second_speed_squared,
+            }))
+        })
     }
 
     /// Adjoins the positive square root of a caller-proved positive radicand.
@@ -1295,7 +1297,7 @@ impl RecursiveQuadraticValue {
         // path, after these inexpensive component bounds have had a chance.
         let (base, _) = self.field().base_and_extension_path();
         let sources = base.source_box(refinement_steps);
-        self.interval_over_source_box_with_witnesses(&sources, coefficient_precision, false)
+        self.interval_on_admitted_sources(&sources, coefficient_precision, false)
     }
 
     /// Enclose the value after requesting this many source refinements, using the default coefficient bounds.
@@ -1317,29 +1319,45 @@ impl RecursiveQuadraticValue {
     }
 
     /// Enclose the value on supplied isolators for its own ordered source tuple.
-    /// When enabled, exact scalar witnesses can give singleton intervals. The caller
-    /// preserves source identity. A rank mismatch or unavailable radical bound gives `None`.
+    /// Each supplied root must replay as equal to its field coordinate in order.
+    /// A proved scalar witness may give a singleton when enabled. Unverified
+    /// selections, rank mismatch or unavailable radical bounds give `None`.
     pub fn interval_over_source_box_with_witnesses(
         &self,
         sources: &[AlgebraicRootRepresentation],
         coefficient_precision: Option<i32>,
         use_real_witnesses: bool,
     ) -> Option<RealInterval> {
-        if use_real_witnesses {
-            let (base, _) = self.field().base_and_extension_path();
-            if base.sources.len() == sources.len()
-                && let Some(value) = self.exact_real_value_with_retained_witnesses()
-            {
-                // Every selected base axis and positive quadratic generator
-                // already has an exact canonical `Real` witness. Replaying
-                // that retained tower is a point interval, and avoids losing
-                // the correlation to dependency inflation in nested interval
-                // square roots.
-                return Some(RealInterval {
-                    lower: value.clone(),
-                    upper: value,
-                });
-            }
+        self.accepts_source_box(sources).then_some(())?;
+        self.interval_on_admitted_sources(sources, coefficient_precision, use_real_witnesses)
+    }
+
+    /// Verify equality coordinate by coordinate using both selected roots’ current
+    /// local evidence. Different defining polynomials may represent the same root.
+    fn accepts_source_box(&self, sources: &[AlgebraicRootRepresentation]) -> bool {
+        let (base, _) = self.field().base_and_extension_path();
+        base.sources.len() == sources.len()
+            && base
+                .sources
+                .iter()
+                .zip(sources)
+                .all(|(own, supplied)| represented_roots_strictly_equal(own, supplied))
+    }
+
+    /// Evaluate on the retained tuple, a checked equivalent box or a refinement
+    /// of either. The same admission applies to every component and radicand.
+    fn interval_on_admitted_sources(
+        &self,
+        sources: &[AlgebraicRootRepresentation],
+        coefficient_precision: Option<i32>,
+        use_real_witnesses: bool,
+    ) -> Option<RealInterval> {
+        if use_real_witnesses && let Some(value) = self.exact_real_value_with_retained_witnesses() {
+            // A scalar replay of the used terms preserves correlation through nested roots.
+            return Some(RealInterval {
+                lower: value.clone(),
+                upper: value,
+            });
         }
         match self.data.as_ref() {
             RecursiveQuadraticValueData::Base {
@@ -1361,7 +1379,7 @@ impl RecursiveQuadraticValue {
                 radical,
                 ..
             } => {
-                let retained = retained.interval_over_source_box_with_witnesses(
+                let retained = retained.interval_on_admitted_sources(
                     sources,
                     coefficient_precision,
                     use_real_witnesses,
@@ -1369,14 +1387,14 @@ impl RecursiveQuadraticValue {
                 if radical.is_coefficientwise_stored_zero() {
                     return Some(retained);
                 }
-                let radical = radical.interval_over_source_box_with_witnesses(
+                let radical = radical.interval_on_admitted_sources(
                     sources,
                     coefficient_precision,
                     use_real_witnesses,
                 )?;
                 let root = field
                     .radicand
-                    .interval_over_source_box_with_witnesses(
+                    .interval_on_admitted_sources(
                         sources,
                         coefficient_precision,
                         use_real_witnesses,
@@ -1406,7 +1424,7 @@ impl RecursiveQuadraticValue {
         refinement_range: std::ops::RangeInclusive<usize>,
         use_real_witnesses: bool,
     ) -> Result<Option<RealSign>, FieldInvariantError> {
-        if sources.iter().any(|source| !source.is_valid()) {
+        if !self.accepts_source_box(sources) {
             return Ok(None);
         }
         let mut refinements = sources
@@ -1423,11 +1441,7 @@ impl RecursiveQuadraticValue {
                 .collect::<Vec<_>>();
             let coefficient_bits = refinement_steps.max(64).min(i32::MAX as usize) as i32;
             if let Some(sign) = self
-                .interval_over_source_box_with_witnesses(
-                    &refined,
-                    Some(-coefficient_bits),
-                    use_real_witnesses,
-                )
+                .interval_on_admitted_sources(&refined, Some(-coefficient_bits), use_real_witnesses)
                 .as_ref()
                 .and_then(dense_strict_interval_sign)
             {
@@ -1437,9 +1451,10 @@ impl RecursiveQuadraticValue {
         Ok(None)
     }
 
-    /// Returns only a strict interval-separated sign. This never forms an
-    /// exact norm and is therefore suitable for optional construction-time
-    /// certificates whose complete predicate remains available later.
+    /// Try scheduled source refinement counts from 0 through 512 within the
+    /// inclusive range. A box wholly to one side of zero certifies that sign,
+    /// and two certified zero endpoints certify zero. An unused range or an
+    /// inconclusive enclosure gives `None` without forming a norm.
     pub fn bounded_interval_sign(
         &self,
         refinement_range: std::ops::RangeInclusive<usize>,
@@ -1888,10 +1903,10 @@ impl RecursiveQuadraticValue {
         )
     }
 
-    /// Signs a value after an independent exact certificate has ruled out
-    /// equality. Interval refinement is then complete: it may continue past
-    /// the approximate policy terminal because no equality decision is being
-    /// made at this boundary.
+    /// Given independent proof of nonvanishing, double the source refinement count
+    /// from 64 until an interval certifies the sign. Coefficient precision is capped
+    /// at the representable bit count. An unavailable enclosure or step-count
+    /// overflow gives `Unsupported`.
     pub fn sign_with_nonzero_certificate(
         &self,
     ) -> Result<Classification<RealSign>, FieldInvariantError> {
@@ -1916,13 +1931,13 @@ impl RecursiveQuadraticValue {
     }
 
     /// Given independently established nonvanishing, refine the supplied source
-    /// selections until the interval separates. Invalid selectors use the retained
-    /// field route. Step-count overflow reports uncertainty.
+    /// selections until the interval separates. A rank mismatch or unverified
+    /// root falls back to the retained tuple. Step-count overflow gives `Unsupported`.
     pub fn sign_with_nonzero_certificate_over_source_box(
         &self,
         sources: &[AlgebraicRootRepresentation],
     ) -> Result<Classification<RealSign>, FieldInvariantError> {
-        if sources.iter().any(|source| !source.is_valid()) {
+        if !self.accepts_source_box(sources) {
             return self.sign_with_nonzero_certificate();
         }
         let mut refinements = sources
@@ -1937,7 +1952,7 @@ impl RecursiveQuadraticValue {
                 .collect::<Vec<_>>();
             let coefficient_bits = refinement_steps.max(64).min(i32::MAX as usize) as i32;
             if let Some(sign) = self
-                .interval_over_source_box(&refined, Some(-coefficient_bits))
+                .interval_on_admitted_sources(&refined, Some(-coefficient_bits), true)
                 .as_ref()
                 .and_then(dense_strict_interval_sign)
             {
@@ -2152,7 +2167,7 @@ impl RecursiveQuadraticValue {
                 decided @ Classification::Decided(_) => Ok(decided),
                 Classification::Uncertain(_) => component.sign_with_projected_zero_fallback(policy),
             };
-        self.sign_at_projected_zero(&base.sources, policy, &mut component_sign)
+        self.sign_at_admitted_projected_zero(&base.sources, policy, &mut component_sign)
     }
 
     /// Selects the authored positive-root sheet after the complete norm of
@@ -2160,8 +2175,24 @@ impl RecursiveQuadraticValue {
     /// tuple.  Each recursive norm is therefore already zero on some
     /// conjugate sheet: component signs decide whether that zero belongs to
     /// the authored sheet, while the same certificate descends through the
-    /// magnitude.  No tensor resultant is reconstructed during replay.
+    /// magnitude. A supplied tuple whose equality cannot be certified gives
+    /// `Unsupported` before any component query. Sheet replay reuses the norm proof.
     pub fn sign_at_projected_zero<C: SelectedAlgebraContext>(
+        &self,
+        sources: &[AlgebraicRootRepresentation],
+        policy: &C,
+        component_sign: &mut impl FnMut(
+            &RecursiveQuadraticValue,
+        ) -> Result<Classification<RealSign>, C::Error>,
+    ) -> Result<Classification<RealSign>, C::Error> {
+        if !self.accepts_source_box(sources) {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        }
+        self.sign_at_admitted_projected_zero(sources, policy, component_sign)
+    }
+
+    /// Replay the zero norm down the tower on the already checked source tuple.
+    fn sign_at_admitted_projected_zero<C: SelectedAlgebraContext>(
         &self,
         sources: &[AlgebraicRootRepresentation],
         policy: &C,
@@ -2211,7 +2242,7 @@ impl RecursiveQuadraticValue {
                         )
                     })?;
                 let magnitude_sign =
-                    magnitude.sign_at_projected_zero(sources, policy, component_sign)?;
+                    magnitude.sign_at_admitted_projected_zero(sources, policy, component_sign)?;
                 Ok(match magnitude_sign {
                     Classification::Decided(RealSign::Positive) => {
                         Classification::Decided(retained_sign)

@@ -1316,8 +1316,9 @@ pub enum SketchConstraintKind {
     /// Require oriented G1 contact at the retained parameters of two planar cubics.
     ///
     /// The two Bernstein positions must coincide. The derivatives for increasing parameter
-    /// must have zero cross product and strictly positive dot product. Parameter ranges
-    /// are separate sketch constraints.
+    /// must have zero cross product and strictly positive dot product. Their speeds may
+    /// differ. Each parameter ranges over its full polynomial unless a separate range
+    /// constraint limits it to the authored span.
     CubicCubicTangent2 {
         /// First retained 2D cubic Bezier entity.
         first: SketchEntityHandle,

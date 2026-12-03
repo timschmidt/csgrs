@@ -235,7 +235,8 @@ fn selected_field_elliptic_contact_discovery_frontier() {
         real(-1),
         real(0),
         13,
-    );
+    )
+    .expect("4a³ + 3 has one root in (−1, 0]");
     let native = RecursiveQuadraticField::base(
         vec![root.clone()],
         constant_tensor(1, real(1)),

@@ -107,12 +107,10 @@ pub enum UnivariateSturmPoint {
 /// A shared exact Sturm chain separates intervals with at most one distinct
 /// root. Inward Taylor signs at their endpoints then decide every open cell,
 /// including repeated roots and stationary endpoints. Zero polynomials are
-/// nonnegative. `None` means invalid interval order or an unresolved exact
-/// predicate, never a negative answer. All decisions restrict the explicit
-/// requested policy to its certified stages; an approximate terminal is never
-/// used to certify a polynomial sign law.
-/// Bisection has no configured total-work
-/// bound; arbitrary coefficient/degree/root-separation costs remain unbounded.
+/// nonnegative. An empty coefficient slice, invalid interval order or an
+/// unresolved exact predicate gives `None`. Only certified stages of the
+/// requested policy may establish a sign law. Bisection has no configured
+/// total-work bound. Its cost depends on degree, coefficients and root separation.
 pub fn certify_univariate_polynomial_nonnegative(
     polynomial: &[Real],
     lower: &Real,

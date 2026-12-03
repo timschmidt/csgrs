@@ -640,7 +640,8 @@ fn elliptic_contact_graph_replays_original_curve_distance_and_side() {
         real(-1),
         real(0),
         13,
-    );
+    )
+    .expect("4a³ + 3 has one root in (−1, 0]");
     let native = RecursiveQuadraticField::base(
         vec![root.clone()],
         constant_tensor(1, real(1)),

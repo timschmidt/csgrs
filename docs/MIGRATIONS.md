@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Recursive quadratic field source evidence (2026-12-03)
+
+Recompute recursive field enclosures and signs that used a separately supplied
+source box. Earlier versions could evaluate a coordinate at a different root
+of the same rank. Each supplied axis must now identify the corresponding
+retained root under strict comparison. Equivalent defining polynomials and
+refined isolators may be used. Box-only queries decline an unverified tuple.
+With an independent nonzero certificate, sign refinement falls back to the
+field’s own tuple. Projected-zero sheet replay reports `Unsupported` before
+querying components on an unverified box.
+
+Field construction now replays each source’s local evidence before retaining
+a scalar witness. For interval-only sources the producer still supplies the
+isolation proof. Rebuild inconsistent point witnesses from their defining
+equations and selections.
+
 ## Trivariate content division and slice reconstruction (2026-12-03)
 
 Hypersolve now requires evidence of a nonzero positive-power coefficient

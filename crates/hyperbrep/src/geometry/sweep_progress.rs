@@ -75,7 +75,9 @@ pub(crate) fn certified_sweep_progress(
 /// Proves an injective straight image with possibly isolated stationary
 /// parameters. Returned Bernstein values retain the exact authored progress
 /// in a regular planar side chart; they do not assert a regular source chart.
-/// Positive weights and distinct progress endpoints are prerequisites.
+/// Callers supply at least two controls and one certified positive weight per
+/// control. A successful result contains the normalized scalar controls in
+/// source order, to be used with those same rational Bézier weights.
 /// Nonnegative polynomial `N'W - NW'` then has only finitely many zeros, so
 /// every nonempty parameter interval has positive integrated progress.
 pub(crate) fn certified_straight_sweep_image(
@@ -115,6 +117,9 @@ pub(crate) fn certified_straight_sweep_image(
     ))
 }
 
+/// Compare each degree-elevated numerator control with the corresponding control
+/// of the product of the affine endpoint interpolant and the denominator.
+/// Both sides use the same positive degree-elevation factor.
 fn affine_progress_identity(
     numerators: &[Real],
     weights: &[Real],
@@ -159,6 +164,10 @@ fn affine_progress_identity(
 /// positive multiple of
 /// `Eₖ = Σ_{i+j=k} C(d-1,i) C(d,j) ((aᵢ₊₁ - aᵢ) wⱼ - (wᵢ₊₁ - wᵢ) aⱼ)`.
 /// Translating `h` leaves `D` unchanged, so heights are taken from `start`.
+/// For regular progress both endpoint rates must be positive. If a negative
+/// Bernstein coefficient is inconclusive, use a Sturm count to exclude roots.
+/// Straight-image admission allows stationary points and instead asks whether
+/// the polynomial is nonnegative on the entire closed unit interval.
 fn monotone_progress_certificate(
     control_points: &[Point3],
     weights: &[Real],
@@ -243,6 +252,8 @@ fn monotone_progress_certificate(
         == 0)
 }
 
+/// Require a decided strict-policy comparison. A separated pair returns false,
+/// and an unresolved comparison propagates the geometry predicate error.
 fn progress_values_equal(a: &Real, b: &Real) -> GeometryResult<bool> {
     Ok(decided_order(compare_reals(a, b, crate::STRICT_PREDICATES))? == Ordering::Equal)
 }

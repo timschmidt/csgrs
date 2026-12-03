@@ -41831,16 +41831,92 @@ reconstruction, dense remainders and sketch contact. Workspace formatting,
 the 15 inventory-tool tests and the repository size check passed. The
 file inventory covered 4,648 tracked paths, including 3,055 Rust sources.
 
+## Selected source evidence in recursive quadratic fields (3 December 2026)
+
+Reviewed field construction and supplied-source replay against `657833d0a`.
+P4, P6, P8, P19 and P37 govern which root a cached scalar, interval sign or
+projected norm can describe.
+
+| Source | Contract and regression evidence |
+| --- | --- |
+| `crates/hypersolve/src/recursive_quadratic_field.rs` and `crates/hypersolve/src/represented_root.rs` | A retained cubic coordinate accepted a stale point at one despite the nonzero residual in x³−2. The constructor now replays local evidence before retaining a witness. An interval-only input still requires upstream root isolation. Public box replay checks rank and strict equality of corresponding selected roots once before using scalar witnesses, refining supplied roots, or descending through radicals. For c = ∛2, supplying ∛3 gave a positive sign for c−4/3. The fixture checks both witness modes, equivalent selections defined by x(x³−2), swapped axes, an absent axis, the independent nonzero fallback, and rejection before a projected-zero component callback. |
+| `crates/hypersolve/tests/recursive_quadratic_fields.rs` | Reviewed construction, field ownership, both levels of arithmetic, generator recovery, joins and explicit embeddings, stored equivalence and witness reuse. Reviewed every normalization, polynomial and projective fixture. The projection witness for t−(1+√2)^(1/4) checks the independent root and excludes zero. The shifted polynomial-square fixture also checks the root’s extent before comparing its convolution. |
+| `crates/hypersolve/tests/recursive_quadratic_field_signs.rs` | Reviewed all sign and enclosure fixtures, including the schedules on a cold and warm cube-root axis, strict and approximate receipts, projected-zero descent on two sheets, opposite signs around a hidden zero and caller-supplied component signs. The singleton range `1..=1` contains no scheduled refinement count. |
+| `crates/hypersolve/tests/support/recursive_quadratic.rs` | Reviewed the test context, shared counters, exact point and Sturm queries, scalar comparison oracles and generators. The fixture builder previously accepted zero or two roots by setting its own singleton count. It now counts roots in (lower, upper] before validating local evidence. The test context also rejects a stale point before evaluating a univariate polynomial there. The product-radical oracle forms its radicand with exact scalar multiplication. The old i64 intermediate overflowed for 2⁶²·16 despite the representable answer 2³³. |
+| `crates/hypersolve/tests/exact_value_root.rs` and `crates/hypersolve/src/algebraic.rs` | Checked point selection for 7±√6, including its common rational quadratic, rejection of the opposite witness at fixed bounds, and the exact linear equation for general coefficient fields. |
+| `crates/hypersolve/tests/polynomial_nonnegative.rs`, `crates/hypersolve/src/root_isolation.rs` and `crates/hyperbrep/src/geometry/sweep_progress.rs` | Reviewed all closed-interval tests against inward Taylor signs, half-open Sturm counts, certified policy and the stationary sweep-progress consumer. Reviewed the full sweep-progress module through affine degree elevation, weighted Bernstein bounds, Sturm exclusion and normalized straight-image controls for construction and replay. The narrow pocket has value −ε²/4 at its midpoint for ε=2⁻⁸⁰. The 243 rational multiplicity patterns and their negatives check every complementary sign cell. |
+| `crates/hypersolve/src/sketch.rs`, `crates/hypersolve/src/sketch_builders.rs` and `crates/hypersolve/tests/sketch_cubic_contact_domains.rs` | Followed planar cubic G1 contact from the builder through Bernstein positions, increasing-parameter velocities, two incidence equations, zero cross product and strict dot-product orientation. The polynomials 3t and 9+6u meet outside both spans at t=2 and u=−1/2. The fixture checks all four rows including the dot product 18 and independently rebinds each parameter. |
+
+Checked the repeated five-repair resource and stack section of
+`INTERVAL_REFACTOR_PROGRESS.md` against its historical review and evidence.
+Recomputed the 31-file archive manifest and verified 18 referenced image
+digests. Replayed the archived output and trace comparisons from 12,600
+process logs and 211 supplementary controls. All 10,248 matched pairs agreed.
+Recomputed the positive increment charges across 168 accounts and recovered
+the 52 failed growth metrics in 22 accounts. For the subsequent reused-input
+lifetime section, recomputed the 54-file manifest, checked the 19 images and
+793 bundled logs, and recovered four expected failures. Reconstructed
+requested and usable peaks and final persistence across 23,232 cycles.
+All 660 additional full-history output/trace comparisons agreed. Recomputed
+the thirteen failed growth metrics across five of 66 accounts and checked
+the terminal record with 36 queued commands. In the next two sections,
+verified the DRC and trace-attribution archives (12 and 129 files).
+Recounted the overlapping stack categories in 66 debugger samples, checked
+the original board fixture blobs and the recorded 132.669405418-second
+failure against its 120-second worker CPU gate. Re-symbolized the allocation
+stacks against both archived ELF images and compared all 56 trace diagnostic
+runs. Six through nine captured B-tree nodes account for the 632-byte steps
+in requested traffic and peak, with 10,381 requested bytes retained in that
+operation. These are archived observations.
+
+Hypersolve passed 697 native library tests. The affected public suites passed
+45 field, 31 sign, 28 embedding, three scalar-witness, eight cubic-contact,
+two exact-root and four polynomial-nonnegativity tests. Both field and sign
+suites passed with default features disabled. On WASI, all 84 field, sign
+and cubic-contact tests passed. The fixture builder returns an optional
+selection so the zero-root and multiple-root cases can be tested directly
+on targets that abort on panic. Five callers also require a proved selection
+for the quintic relation or the elliptic contact's cubic coordinate.
+The full `selected_polynomial_fields`, `selected_polynomial_replay` and
+`selected_polynomial_root_discovery` suites passed all 37 native tests.
+All four affected elliptic-contact and quintic tests also passed on WASI.
+
+All-feature Hypersolve Clippy for the library and tests and the all-feature
+private Rustdoc build passed with warnings denied. Checked the rendered
+field constructor, value predicates, selection replay, cubic contact and
+nonnegativity contracts. Across the field, sign, cubic-contact, exact-root
+and nonnegativity suites, matched all 90 documented tests to their expanded
+harness registrations. Every named authored item emitted in their private
+JSON inventories had attached prose, including the shared field fixtures.
+Derived trait members in the support module inherit their trait contracts.
+
+Hyperbrep passed all 16 tests across `monotone_sweeps` and
+`stationary_straight_sweeps`, including fresh-process archive replay.
+Its all-feature private Rustdoc build passed with warnings denied. Checked
+the rendered straight-image admission, affine identity and equality contracts.
+
+Hypercurve’s dispatch-traced library suite passed all 96 enabled tests
+matching `recursive_` in both debug and optimized builds. Ran the ignored
+H09 independent-source query separately and reproduced `Uncertain(Unsupported)`
+where the synthetic fixture requests zero. Its defining and query fields need an explicit
+two-sided join. The earlier production route study and its admission condition
+are recorded in `crates/hypercurve/FUTURE_WORK.md`. Validating two descriptions
+of an existing retained coordinate does not introduce an independent axis.
+
+Workspace formatting, the 15 inventory-tool tests and the tracked-file
+budget passed. The repository inventory found all 4,648 tracked paths,
+including 3,055 Rust sources.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “repeated five-repair resource and stack qualification”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `CubicCubicTangent2`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “complete native/WASM source and package consumer”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `CubicCubicG2Continuity2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with the public Hypersolve integration fixtures, including
-`crates/hypersolve/tests/recursive_quadratic_fields.rs` and
-`crates/hypersolve/tests/recursive_quadratic_field_signs.rs`, and the remaining build and support files.
+`crates/hypersolve/tests/support_algebra.rs` and
+`crates/hypersolve/tests/expression_program.rs`, and the remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local
