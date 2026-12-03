@@ -1,13 +1,17 @@
+//! Finite dyadic endpoint order across signed exponents, wide mantissas and shared budgets.
+
 #![cfg(feature = "dyadic")]
 
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 
+/// Build a nonempty interval from two ordered integer coordinates on a power-of-two grid.
 fn interval(lo: i64, hi: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(lo.into(), hi.into(), exponent).unwrap()
 }
 
+/// Compare unit mantissas across the full stored exponent gap within a one-bit width limit.
+/// Both children of the smaller interval remain strictly inside the larger one.
 #[test]
-
 fn inclusion_and_separation_across_the_entire_exponent_range() {
     let tiny = interval(-1, 1, i32::MIN);
     let large = interval(-1, 1, i32::MAX);
@@ -32,6 +36,8 @@ fn inclusion_and_separation_across_the_entire_exponent_range() {
     }
 }
 
+/// Distinguish shared-boundary inclusion from interior inclusion and strict separation.
+/// Check empty-set identities, exhausted comparison work and a successful retry.
 #[test]
 fn finite_order_distinguishes_contact_empty_and_exhausted_queries() {
     let a = interval(-3, 8, -2);
@@ -58,6 +64,8 @@ fn finite_order_distinguishes_contact_empty_and_exhausted_queries() {
     );
 }
 
+/// Lift all endpoints to the same small integer grid and independently check closed inclusion,
+/// interior inclusion and strict left-of order.
 #[test]
 fn mixed_grid_queries_match_independently_scaled_signed_integers() {
     for e in -2..=2 {
@@ -88,6 +96,8 @@ fn mixed_grid_queries_match_independently_scaled_signed_integers() {
     }
 }
 
+/// Distinguish the center and adjacent endpoints one fine-grid step apart near both +1 and −1
+/// when the leading bits alone cannot decide their order.
 #[test]
 fn equal_leading_powers_keep_the_lowest_significant_limb() {
     use num_bigint::BigInt;
@@ -105,6 +115,8 @@ fn equal_leading_powers_keep_the_lowest_significant_limb() {
     }
 }
 
+/// Track work spent comparing zero in finite and extended carriers. After exhaustion,
+/// a fresh zero-width budget rejects a nonzero mantissa and still admits zero.
 #[test]
 fn zero_endpoint_comparisons_charge_work_at_zero_magnitude_width() {
     use core::cmp::Ordering;

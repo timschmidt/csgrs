@@ -1,3 +1,5 @@
+//! Exact import of finite binary32 bit patterns and pre-normalization significand accounting.
+
 #![cfg(all(
     feature = "dyadic",
     any(feature = "float-proposal", feature = "float-enclosure")
@@ -5,6 +7,8 @@
 
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 
+/// Check both signs at zero, subnormal and normal boundaries against dyadic constants.
+/// Exercise exact reservation thresholds, doubling after import and nonfinite rejection.
 #[test]
 fn source_width_budget_errors_and_retry() {
     for (raw, mantissa, exponent, bits) in [
@@ -61,6 +65,8 @@ fn source_width_budget_errors_and_retry() {
     }
 }
 
+/// Sample both signs of every finite exponent field and each possible leading subnormal bit.
+/// Compare exact rational egress of the imported point with direct rational conversion.
 #[cfg(feature = "rational")]
 #[test]
 fn exact_rational_oracle_for_each_exponent_and_subnormal_leading_bit() {

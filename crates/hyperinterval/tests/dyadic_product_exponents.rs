@@ -1,13 +1,18 @@
+//! Exact product hulls at the two limits of the shared binary exponent.
+
 #![cfg(feature = "dyadic")]
 use hyperinterval::{DyadicBudget, DyadicInterval};
 
+/// Construct the closed interval with integer endpoints `a` and `b` on grid `2^e`, allowing canonical normalization.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Give each ordinary product an independent allowance for 4096-bit intermediates and one billion work units.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(4096, 1_000_000_000)
 }
 
+/// At the maximum exponent the exact product absorbs the extra factor of two into its mantissa.
 #[test]
 fn upper_exponent_product_is_representable() {
     assert_eq!(
@@ -16,6 +21,7 @@ fn upper_exponent_product_is_representable() {
     );
 }
 
+/// Below the minimum exponent both extrema of the four-corner hull divide exactly by two.
 #[test]
 fn lower_exponent_product_hull_removes_common_factor() {
     assert_eq!(
@@ -26,6 +32,8 @@ fn lower_exponent_product_hull_removes_common_factor() {
     );
 }
 
+/// Compare both operand orders with integer extrema on six grids. Below the minimum grid,
+/// require overflow whenever either extremum has a nonzero remainder.
 #[test]
 fn boundary_hulls_match_independent_integer_corner_oracle() {
     use hyperinterval::IntervalError;
@@ -69,6 +77,8 @@ fn boundary_hulls_match_independent_integer_corner_oracle() {
     }
 }
 
+/// Check four-corner extrema on three ordinary grids and derive the quadratic work charge
+/// from the normalized operand widths. Multiplication by a zero singleton is free.
 #[test]
 fn ordinary_products_preserve_exact_bounds_and_accounting() {
     for a in -4i64..=4 {
@@ -107,6 +117,8 @@ fn ordinary_products_preserve_exact_bounds_and_accounting() {
     }
 }
 
+/// Separate product admission, exponent repair and genuine overflow. Check remaining work
+/// after each failed stage and exact results after retry with a fresh allowance.
 #[test]
 fn normalization_limits_are_charged_before_growth_and_retry_is_independent() {
     use hyperinterval::IntervalError::{Overflow, SizeExhausted, WorkExhausted};
@@ -157,6 +169,8 @@ fn normalization_limits_are_charged_before_growth_and_retry_is_independent() {
     }
 }
 
+/// Reuse both repaired hulls under negation, identity arithmetic and intersection. With Serde,
+/// decode each result, check deterministic re-encoding and multiply the decoded interval.
 #[test]
 fn normalized_products_feed_exact_composition_and_replay() {
     for (left, right, expected) in [
@@ -193,6 +207,7 @@ fn normalized_products_feed_exact_composition_and_replay() {
     }
 }
 
+/// Record ordinary and exponent-repaired products and require an empty Hyperreal dispatch trace.
 #[cfg(all(feature = "rational", feature = "dispatch-trace"))]
 #[test]
 fn products_do_not_dispatch_through_exact_real() {

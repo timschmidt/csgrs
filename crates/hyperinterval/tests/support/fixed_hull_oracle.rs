@@ -1,6 +1,10 @@
 //! Tight lattice hull of a nonempty image with known, attainable rational extrema.
 use hyperinterval::{FixedEndpoint, FixedInterval, IntervalError};
 
+/// Each supplied ratio is an attainable value in output lattice units. Supply both extrema
+/// and nonzero denominators small enough for the adjacent-bound cross products to fit i128.
+/// Require overflow for any out-of-range value, otherwise enforce containment and require
+/// a witness against moving either endpoint inward by one grid step.
 pub fn check<I: FixedEndpoint + Into<i128>, const FRAC: u32>(
     result: Result<FixedInterval<I, FRAC>, IntervalError>,
     points: &[(i128, i128)],

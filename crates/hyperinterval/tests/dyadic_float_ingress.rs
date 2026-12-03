@@ -1,13 +1,18 @@
+//! Binary64 ingress preserves the exact source bits as a dyadic singleton.
+
 #![cfg(all(
     feature = "dyadic",
     any(feature = "float-proposal", feature = "float-enclosure")
 ))]
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 
+/// Provide fresh capacity for binary64 significands, exponent alignment and rational egress.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(4096, 1_000_000_000)
 }
 
+/// Compare signed boundary patterns with explicit integer mantissas and exponents. Reuse the
+/// points in sums and hulls, including the distinct binary64 values behind 0.1 + 0.2 and 0.3.
 #[test]
 fn finite_ieee_points_preserve_exact_values_and_compose() {
     // Independent binary64 values, including both sides of the normal boundary.
@@ -47,6 +52,8 @@ fn finite_ieee_points_preserve_exact_values_and_compose() {
     );
 }
 
+/// Reject infinities and NaN payloads before work admission. Charge finite input at the
+/// decoded significand width and verify both resource errors and independent retry.
 #[test]
 fn validation_precedes_allocation_and_reservations_are_retriable() {
     for bits in [
@@ -95,6 +102,7 @@ fn validation_precedes_allocation_and_reservations_are_retriable() {
     }
 }
 
+/// Record finite imports and NaN rejection and require zero Hyperreal dispatch events.
 #[cfg(all(feature = "rational", feature = "dispatch-trace"))]
 #[test]
 fn native_ingress_never_dispatches_through_exact_real_arithmetic() {
@@ -108,6 +116,8 @@ fn native_ingress_never_dispatches_through_exact_real_arithmetic() {
     }
 }
 
+/// Compare 4096 deterministic bit patterns with exact rational conversion, including typed
+/// rejection when a pattern represents a nonfinite value.
 #[cfg(feature = "rational")]
 #[test]
 fn seeded_ieee_patterns_match_independent_rational_ingress() {

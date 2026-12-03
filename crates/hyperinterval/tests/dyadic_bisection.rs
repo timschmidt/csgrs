@@ -1,11 +1,16 @@
+//! Exact closed bisection, midpoint representability and the cost of retaining both children.
+
 #![cfg(feature = "dyadic")]
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use num_bigint::BigInt;
 
+/// Build an expected interval from ordered integer endpoints, normalizing their common grid.
 fn d(a: i128, b: i128, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
 
+/// Derive both children using integer sums and doubled endpoints. Their hull recovers the
+/// parent and their intersection is the exact midpoint, when the midpoint fits the grid.
 #[test]
 fn both_children_match_integer_midpoint_and_preserve_the_source() {
     let mut budget = DyadicBudget::new(1024, 1_000_000_000);
@@ -37,6 +42,8 @@ fn both_children_match_integer_midpoint_and_preserve_the_source() {
     }
 }
 
+/// Distinguish insufficient width and work, reuse the first child in another split,
+/// and require zero-cost absence of a split for empty and singleton sources.
 #[test]
 fn exhausted_splits_can_retry_and_feed_a_second_split() {
     let source = d(-3, 4, -20);
@@ -66,6 +73,8 @@ fn exhausted_splits_can_retry_and_feed_a_second_split() {
     }
 }
 
+/// Split an interval with 8192-bit endpoint magnitude and an odd endpoint sum. Check both
+/// children on the finer grid with exactly the declared width and work allowance.
 #[test]
 fn split_retains_wide_mantissas() {
     let n = BigInt::from(1u8) << 8191usize;
@@ -82,6 +91,7 @@ fn split_retains_wide_mantissas() {
     );
 }
 
+/// Require exact integer children and zero Hyperreal dispatch events at the split’s work threshold.
 #[cfg(all(feature = "rational", feature = "dispatch-trace"))]
 #[test]
 fn scalar_subdivision_does_not_promote() {

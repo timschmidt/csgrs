@@ -1,12 +1,16 @@
+//! Exact images of dyadic intervals under scalar multiplication and translation.
+
 #![cfg(feature = "dyadic")]
 
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use num_bigint::BigInt;
 
+/// Construct an ordered, normalized fixture from signed integer mantissas on the supplied grid.
 fn d(lo: i64, hi: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(lo.into(), hi.into(), exponent).unwrap()
 }
 
+/// Supply independent size and work allowances for the small exact maps and their compositions.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(4096, 1_000_000_000)
 }
@@ -15,6 +19,8 @@ fn budget() -> DyadicBudget {
 #[path = "support/dyadic_oracle.rs"]
 mod dyadic_oracle;
 
+/// Compare scale, translation and subsequent reflection with independent GMP rational endpoint
+/// images, including negative factors and source, factor and offset on different grids.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn affine_images_match_gmp_endpoint_images_and_compose() {
@@ -56,6 +62,8 @@ fn affine_images_match_gmp_endpoint_images_and_compose() {
     }
 }
 
+/// Check empty and constant images with extreme coefficients. Distinguish an inexact minimum-grid
+/// product from a representable result that exceeds the intermediate width allowance.
 #[test]
 fn empty_constants_and_extreme_grids() {
     let (zero, one, two, minus_two) = (0.into(), 1.into(), 2.into(), (-2).into());
@@ -97,6 +105,8 @@ fn empty_constants_and_extreme_grids() {
     );
 }
 
+/// Verify the specialized signed scale at its two-product work limit and on fresh retry.
+/// The generic four-corner product exhausts the same allowance.
 #[test]
 fn signed_scale_reserves_two_endpoint_products_and_retries() {
     let scale = BigInt::from(-3);
@@ -122,6 +132,8 @@ fn signed_scale_reserves_two_endpoint_products_and_retries() {
     assert_eq!(run(&mut DyadicBudget::new(5, 50)), Ok(d(-15, 9, 0)));
 }
 
+/// Cancel each endpoint of a wide signed product in turn and check the exact hull against
+/// integer differences formed before multiplication.
 #[test]
 fn translating_a_wide_product_can_cancel_at_either_endpoint() {
     let a = (BigInt::from(1) << 130usize) + 1u32;
@@ -142,6 +154,8 @@ fn translating_a_wide_product_can_cancel_at_either_endpoint() {
     }
 }
 
+/// Spend the product allowance before translation and check the exact additional work needed
+/// to add the offset on the same grid.
 #[test]
 fn translation_uses_the_remaining_product_budget() {
     let source = d(-3, 5, 0);
@@ -156,6 +170,8 @@ fn translation_uses_the_remaining_product_budget() {
     assert_eq!(both_stages.remaining_work(), 0);
 }
 
+/// Use the scalar’s common power of two to keep the product on the minimum grid. An odd
+/// replacement scalar leaves a genuine unrepresentable endpoint.
 #[test]
 fn repairs_the_scalar_before_reserving_products_at_the_minimum_grid() {
     let source = d(-3, 5, i32::MIN);
@@ -174,6 +190,8 @@ fn repairs_the_scalar_before_reserving_products_at_the_minimum_grid() {
     );
 }
 
+/// Reject mantissa growth under the small width limit, then check the sign-reversed hull
+/// with the full 128-bit exponent shift.
 #[test]
 fn upper_grid_shift_is_reserved_before_multiplication() {
     let unit = BigInt::from(-1);

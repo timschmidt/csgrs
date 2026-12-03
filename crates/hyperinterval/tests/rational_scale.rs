@@ -1,8 +1,12 @@
+//! Exact rational scaling preserves endpoint order or reverses it with the factor’s sign.
+
 #![cfg(feature = "rational")]
 
 use hyperinterval::RationalInterval;
 use hyperreal::Rational;
 
+/// Use thirds as endpoints and sevenths as factors. Check the exact products over 21,
+/// inverse scaling for nonzero factors and empty propagation for either sign and zero.
 #[test]
 fn scalar_images_match_integer_endpoint_products_and_compose() {
     for lower in -4..=4 {
@@ -41,6 +45,8 @@ fn scalar_images_match_integer_endpoint_products_and_compose() {
     }
 }
 
+/// Cancel a factor larger than 128 bits, check the reversed rational bounds and scale
+/// the result again. Serde builds transport the intermediate through JSON before reuse.
 #[test]
 fn large_factor_preserves_exact_endpoints_through_replay_and_reuse() {
     // The factor exceeds both native word widths. Endpoint cancellation
@@ -65,6 +71,8 @@ fn large_factor_preserves_exact_endpoints_through_replay_and_reuse() {
     );
 }
 
+/// Require precisely two rational multiplications on each of two calls for an interval
+/// straddling zero. Verify both resulting fractions independently of the trace.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn scaling_a_crossing_interval_uses_two_endpoint_products() {

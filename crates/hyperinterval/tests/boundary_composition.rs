@@ -1,5 +1,7 @@
 //! Empty outputs remain operands, while invalid arguments retain their errors.
 
+/// Check distinct diagnostic text for the enabled interval failures. Only a delegated
+/// scalar error exposes an underlying cause, which must downcast to the original problem.
 #[test]
 fn public_errors_remain_distinct_and_keep_their_typed_source() {
     use core::error::Error;
@@ -55,10 +57,13 @@ fn public_errors_remain_distinct_and_keep_their_typed_source() {
     }
 }
 
+/// At each primitive integer width, use an empty operand on either side of a full-range
+/// product or difference. The empty result remains usable in arithmetic and hulls.
 #[cfg(feature = "integer")]
 #[test]
 fn empty_integer_products_and_differences_compose_at_all_storage_widths() {
     use hyperinterval::IntegerRange as I;
+    /// Instantiate the empty/full identities for each signed and unsigned primitive.
     macro_rules! check {
         ($($t:ty),*) => { $( {
             let empty = I::<$t>::empty();
@@ -79,10 +84,13 @@ fn empty_integer_products_and_differences_compose_at_all_storage_widths() {
     );
 }
 
+/// Carry empty fixed-point intervals through reflection and rescaling. Even an empty
+/// numerator must report an invalid destination scale or a zero-containing divisor.
 #[cfg(feature = "fixed")]
 #[test]
 fn empty_fixed_transforms_preserve_scale_and_denominator_validation() {
     use hyperinterval::{FixedInterval as F, IntervalError as E};
+    /// Apply the scale and denominator checks to each supported fixed-point endpoint width.
     macro_rules! check {
         ($($t:ty),*) => { $( {
             let empty = F::<$t, 0>::empty().unwrap();
@@ -101,10 +109,13 @@ fn empty_fixed_transforms_preserve_scale_and_denominator_validation() {
     check!(i32, i64);
 }
 
+/// Preserve empty proposals through valid affine maps and reject nonfinite coefficients
+/// when the source contains no points.
 #[cfg(feature = "float-proposal")]
 #[test]
 fn empty_affine_proposals_still_validate_nonfinite_arguments() {
     use hyperinterval::{F32ProposalInterval, F64ProposalInterval, IntervalError as E};
+    /// Check affine proposal propagation at one IEEE width.
     macro_rules! check {
         ($interval:ty, $float:ty) => {{
             let empty = <$interval>::empty();
@@ -125,6 +136,8 @@ fn empty_affine_proposals_still_validate_nonfinite_arguments() {
     check!(F64ProposalInterval, f64);
 }
 
+/// Carry empty and singleton split sets through negation, hulls and transcendental images.
+/// Check exact special values and complete domain coverage at zero and on empty input.
 #[cfg(feature = "dyadic")]
 #[test]
 fn split_and_extended_outputs_remain_valid_function_inputs() {
@@ -168,10 +181,13 @@ fn split_and_extended_outputs_remain_valid_function_inputs() {
     );
 }
 
+/// Check target qualification, validation of affine coefficients on empty input, and the
+/// intersection of intervals whose endpoints touch or differ by one representable step.
 #[cfg(feature = "float-enclosure")]
 #[test]
 fn strict_float_empty_affine_and_distinct_neighbors_compose() {
     use hyperinterval::{F32Enclosure, F64Enclosure, IntervalError as E};
+    /// Check strict enclosure qualification and closed-set contact at one IEEE width.
     macro_rules! check {
         ($interval:ty, $float:ty) => {{
             let empty = <$interval>::empty();
@@ -212,6 +228,8 @@ fn strict_float_empty_affine_and_distinct_neighbors_compose() {
     check!(F64Enclosure, f64);
 }
 
+/// Empty rational sine, cosine and tangent retain complete domain coverage at all four
+/// requested grid precisions and succeed with a zero size and work allowance.
 #[cfg(all(feature = "rational", feature = "dyadic"))]
 #[test]
 fn empty_rational_trig_preserves_complete_domain_without_spending_work() {

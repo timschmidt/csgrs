@@ -1,17 +1,23 @@
+//! Normalized unions of up to two dyadic components, including rays and unbounded endpoints.
+
 #![cfg(feature = "dyadic")]
 
 use hyperinterval::{
     DyadicBudget, DyadicInterval, ExtendedInterval as E, IntervalError, IntervalSet2,
 };
 
+/// Give each construction or inclusion query a fresh allowance for the small endpoint palette.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(128, 4096)
 }
 
+/// Build a closed integer-grid interval for a point, finite component or ray boundary.
 fn d(a: i64, b: i64) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), 0).unwrap()
 }
 
+/// Encode every endpoint and complementary open cell of a five-endpoint palette in a bit mask.
+/// Compare unions against maximal occupied runs and inclusion against mask containment.
 #[test]
 fn normalized_unions_match_every_cell_and_maximal_component() {
     // These eleven cells alternate endpoints and open intervals. The first
@@ -61,6 +67,8 @@ fn normalized_unions_match_every_cell_and_maximal_component() {
     }
 }
 
+/// Use one work unit to order two finite singletons at opposite exponent limits inside the
+/// extended carrier. Verify the reverse comparison on exhaustion and retry.
 #[test]
 fn extreme_singletons_remain_separable_through_extended_bounds() {
     let point = |exponent| DyadicInterval::point(1.into(), exponent).unwrap();

@@ -1,9 +1,14 @@
+//! Integer affine hulls admit cancellation whenever both final endpoints fit.
+
 #![cfg(feature = "integer")]
 
 use hyperinterval::{IntegerRange, IntervalError};
 
+/// Check the primitive signed and unsigned families at their endpoint limits, including
+/// constant maps, empty input and overflow of the final image.
 #[test]
 fn affine_cancellation_and_overflow_across_primitive_widths() {
+    /// Exercise cancellation of an overflowing signed product and reflection of a generated hull.
     macro_rules! signed {
         ($($ty:ty),+) => {$({
             let min = <$ty>::MIN;
@@ -20,6 +25,7 @@ fn affine_cancellation_and_overflow_across_primitive_widths() {
             assert_eq!(IntegerRange::<$ty>::empty().affine(min, max), Ok(IntegerRange::empty()));
         })+};
     }
+    /// Check the last representable translated endpoint and the first overflowing one.
     macro_rules! unsigned {
         ($($ty:ty),+) => {$({
             let max = <$ty>::MAX;
@@ -35,6 +41,8 @@ fn affine_cancellation_and_overflow_across_primitive_widths() {
     unsigned!(u8, u16, u32, u64, u128, usize);
 }
 
+/// Enumerate every member of each small i8 source and compute its image in i16.
+/// Narrow the two extrema independently to determine the expected hull or overflow.
 #[test]
 fn signed_byte_hulls_match_enumerated_images() {
     for a in -8_i8..=8 {
@@ -61,9 +69,12 @@ fn signed_byte_hulls_match_enumerated_images() {
 #[path = "support/integer_affine_oracle.rs"]
 mod oracle;
 
+/// Apply the GMP endpoint oracle to selected extrema, word boundaries and small
+/// coefficients across the full i128 and u128 storage domains.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn full_width_final_bounds_match_gmp() {
+    /// For every ordered pair in the sorted endpoint palette, visit every factor and offset.
     fn matrix<T: Copy>(values: &[T], verify: impl Fn(T, T, T, T)) {
         for (index, &a) in values.iter().enumerate() {
             for &b in &values[index..] {

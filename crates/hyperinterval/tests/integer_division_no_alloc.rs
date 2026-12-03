@@ -1,11 +1,16 @@
+//! Allocation requests during fixed-point division by primitive integers.
+
 #![cfg(feature = "fixed")]
 use hyperinterval::FixedInterval;
 #[path = "../../hyperlattice-interval/conformance/allocations.rs"]
 mod allocations;
 
+/// Measure empty and full-range fixed intervals across signed divisors, including zero and
+/// both i64 extremes. The counter observes allocation requests during success and failure.
 #[test]
 fn integer_divisors_and_failures_allocate_nothing() {
     let (_, calls, bytes) = allocations::measure(|| {
+        /// Exercise both source ranges at the selected endpoint width within one measurement.
         macro_rules! case {
             ($i:ty,$endpoint:ty) => {{
                 let all = <$i>::new(<$endpoint>::MIN, <$endpoint>::MAX).unwrap();

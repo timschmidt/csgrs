@@ -1,7 +1,10 @@
+//! Directed projection from exact rational endpoints to finite IEEE enclosures.
+
 #![cfg(all(feature = "rational", feature = "dyadic", feature = "float-enclosure"))]
 use hyperinterval::{DyadicBudget, F32Enclosure, F64Enclosure, RationalInterval};
 use hyperreal::Rational;
 
+/// On a qualified target, check the immediate binary32 and binary64 neighbors of exact 1/10 by bit pattern.
 #[test]
 fn decimal_tenth_projects_to_adjacent_binary_endpoints() {
     let tenth = RationalInterval::point(Rational::fraction(1, 10).unwrap());
@@ -29,10 +32,13 @@ use num_bigint::{BigInt, BigUint};
 #[path = "support/rational_coordinate.rs"]
 mod rational_coordinate;
 
+/// Supply room for the general-ratio projections and the independent common-grid comparison.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(8192, 1_000_000_000)
 }
 
+/// Empty images succeed with no budget. For nonempty sources check qualification, both
+/// resource errors, exact-budget retry and stable reprojection of the binary enclosure.
 #[test]
 fn empty_gate_shared_budget_and_retry() {
     let source = RationalInterval::new(
@@ -40,6 +46,7 @@ fn empty_gate_shared_budget_and_retry() {
         Rational::fraction(2, 3).unwrap(),
     )
     .unwrap();
+    /// Exercise shared-budget and round-trip checks for the selected IEEE carrier.
     macro_rules! check {
         ($ty:ty) => {{
             assert!(
@@ -82,6 +89,8 @@ fn empty_gate_shared_budget_and_retry() {
     check!(F64Enclosure);
 }
 
+/// A wide denominator bounds the result by the least subnormal, while a large numerator
+/// proves finite overflow. Reducing a retained coordinate must preserve the work charge.
 #[test]
 fn magnitude_shortcuts_and_unreduced_coordinates() {
     let wide = BigUint::from(1u8) << 6000usize;
@@ -93,6 +102,7 @@ fn magnitude_shortcuts_and_unreduced_coordinates() {
     let (.., raw_denominator) = coordinate.ratio_parts();
     assert!(raw_denominator.bits() > 1);
     let raw = RationalInterval::point(coordinate);
+    /// Select the sign bit and enclosure width for the magnitude and cache witnesses.
     macro_rules! check {
         ($ty:ty, $sign:expr) => {
             if <$ty>::backend_supported() {
@@ -134,6 +144,8 @@ mod mpfr_cache;
 #[path = "support/rational_oracle.rs"]
 mod rational_oracle;
 
+/// Compare exact rational endpoint projections with directed MPFR at both IEEE widths.
+/// Probe both sides of exponent boundaries, general ratios and overflow of either endpoint.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn signed_binade_boundaries_and_general_ratios_match_directed_mpfr() {
@@ -193,6 +205,7 @@ fn signed_binade_boundaries_and_general_ratios_match_directed_mpfr() {
             let source = RationalInterval::new(a.clone(), b.clone()).unwrap();
             let low = rational_oracle::mpq(a);
             let high = rational_oracle::mpq(b);
+            /// Compare both endpoint bit patterns or the overflow diagnostic at one target width.
             macro_rules! compare {
                 ($ty:ty, $round:ident) => {{
                     let expected = float_oracle::$round(&low)
@@ -210,6 +223,8 @@ fn signed_binade_boundaries_and_general_ratios_match_directed_mpfr() {
     }
 }
 
+/// Project widely separated endpoints using a width limit that excludes alignment to the
+/// least-subnormal grid. With enough room, the common-grid route gives the same enclosure.
 #[test]
 fn distant_endpoints_fit_their_own_grids() {
     if !F64Enclosure::backend_supported() {
@@ -235,6 +250,7 @@ fn distant_endpoints_fit_their_own_grids() {
     );
 }
 
+/// Record both strict IEEE projections of −71/37 and require zero Hyperreal dispatch events.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn projection_uses_only_rational_and_integer_evidence() {

@@ -1,3 +1,5 @@
+//! Outward conversion between strict finite binary32 and binary64 enclosures.
+
 #![cfg(feature = "float-enclosure")]
 
 use hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
@@ -5,6 +7,9 @@ use hyperinterval::{F32Enclosure, F64Enclosure, IntervalError};
 #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 include!("support/mxcsr.rs");
 
+/// Check empty conversion on every target. On qualified targets, widen finite binary32
+/// endpoints exactly and narrow intervening binary64 values to their adjacent binary32
+/// neighbors. Values beyond the finite binary32 endpoints must report overflow.
 #[test]
 fn direct_format_conversion_preserves_empty_and_directs_each_endpoint() {
     assert_eq!(
@@ -57,6 +62,8 @@ fn direct_format_conversion_preserves_empty_and_directs_each_endpoint() {
     }
 }
 
+/// Cycle the four rounding modes and both subnormal-control bits. Verify bit-exact
+/// widening of the least binary32 subnormal and outward narrowing of its binary64 counterpart.
 #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 #[test]
 fn format_conversions_preserve_subnormals_in_all_native_modes() {

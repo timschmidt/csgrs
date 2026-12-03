@@ -1,19 +1,26 @@
+//! Independent arithmetic and conversion checks for discrete integer ranges and continuous fixed-point hulls.
+
 #[cfg(feature = "fixed")]
 #[path = "support/fixed_hull_oracle.rs"]
 mod fixed_hull_oracle;
 
+/// Discrete range arithmetic with primitive signed and unsigned endpoints.
 #[cfg(feature = "integer")]
 mod integer {
     use hyperinterval::{IntegerRange, IntervalError, MidpointRounding};
 
+    /// Compare every i8 and u8 singleton pair against wider integer arithmetic. Include unary
+    /// negation and squaring and distinguish representable results from overflow.
     #[test]
     fn exhaustive_signed_and_unsigned_byte_points() {
+        /// Narrow the independent i16 result, requiring either a singleton or signed-byte overflow.
         fn signed(actual: Result<IntegerRange<i8>, IntervalError>, exact: i16) {
             match i8::try_from(exact) {
                 Ok(value) => assert_eq!(actual.unwrap().bounds(), Some((value, value))),
                 Err(_) => assert_eq!(actual, Err(IntervalError::Overflow)),
             }
         }
+        /// Check a u8 singleton against an i32 result that can express unsigned underflow.
         fn unsigned(actual: Result<IntegerRange<u8>, IntervalError>, exact: i32) {
             match u8::try_from(exact) {
                 Ok(value) => assert_eq!(actual.unwrap().bounds(), Some((value, value))),
@@ -44,6 +51,8 @@ mod integer {
         }
     }
 
+    /// Enumerate member images of signed ranges within −5 to 5. Check sums, differences,
+    /// product extrema and powers through the fourth degree against exact integer values.
     #[test]
     fn small_ranges_enclose_enumerated_point_images() {
         for a in -5..=5 {
@@ -62,6 +71,8 @@ mod integer {
                         let sum = x.checked_add(&y).unwrap();
                         let difference = x.checked_sub(&y).unwrap();
                         let product = x.checked_mul(&y).unwrap();
+                        assert_eq!(sum.bounds(), Some((a + c, b + d)));
+                        assert_eq!(difference.bounds(), Some((a - d, b - c)));
                         let mut products = Vec::new();
                         for p in a..=b {
                             for q in c..=d {
@@ -84,6 +95,8 @@ mod integer {
         }
     }
 
+    /// Check full-width measurements and midpoint ties on signed and unsigned lattices.
+    /// Exercise empty arithmetic, zero-crossing squares and the zero singleton to power zero.
     #[test]
     fn full_widths_midpoint_ties_and_empty_composition() {
         use MidpointRounding::{Ceiling, Floor, NearestTiesEven};
@@ -124,6 +137,8 @@ mod integer {
         );
     }
 
+    /// Require exact endpoint preservation on widening and return an error when either
+    /// endpoint falls outside the destination’s signed or unsigned range.
     #[test]
     fn width_and_signedness_conversions_preserve_exact_members() {
         let signed = IntegerRange::<i32>::new(i32::MIN, i32::MAX).unwrap();
@@ -145,12 +160,13 @@ mod integer {
     }
 }
 
+/// Continuous closed intervals represented by signed fixed-point endpoints.
 #[cfg(feature = "fixed")]
 mod fixed {
     use hyperinterval::{FixedInterval, IntervalError, MidpointRounding};
 
-    // Integer cross-products are independent of the implementation's directed
-    // division. `numerator/denominator` is measured in lattice units.
+    /// Check that the nonzero-denominator ratio, measured in lattice units, lies between
+    /// both stored bounds by sign-normalized integer cross multiplication.
     fn enclosed(bounds: (i32, i32), mut numerator: i128, mut denominator: i128) {
         if denominator < 0 {
             numerator = -numerator;
@@ -166,8 +182,11 @@ mod fixed {
         );
     }
 
+    /// Check half-grid samples of sums, differences, products, squares and defined quotients.
+    /// The four corner quotients determine the tight outward bounds on the grid of eighths.
     #[test]
     fn reduced_grid_products_quotients_and_squares_enclose_half_lattice_points() {
+        /// Eighth-unit grid for the half-step image checks.
         type I = FixedInterval<i32, 3>;
         for a in -4..=4 {
             for b in a..=4 {
@@ -188,6 +207,12 @@ mod fixed {
                         let quotient = x.checked_div(&y);
                         if c <= 0 && 0 <= d {
                             assert_eq!(quotient, Err(IntervalError::ContainsZero));
+                        } else {
+                            let corners = [(a, c), (a, d), (b, c), (b, d)];
+                            crate::fixed_hull_oracle::check(
+                                quotient,
+                                &corners.map(|(n, d)| (8 * i128::from(n), i128::from(d))),
+                            );
                         }
                         for p in 2 * a..=2 * b {
                             for q in 2 * c..=2 * d {
@@ -209,8 +234,11 @@ mod fixed {
         }
     }
 
+    /// Use adjacent integer candidates to prove tightness on eighths for signed byte-sized
+    /// ratios. Check zero denominators, invalid scales and the representation limits of one.
     #[test]
     fn ratios_have_tight_directed_bounds_for_both_denominator_signs() {
+        /// Eighth-unit destination grid for directed rational conversion.
         type I = FixedInterval<i32, 3>;
         for numerator in -128_i64..=127 {
             for denominator in -128_i64..=127 {
@@ -244,8 +272,11 @@ mod fixed {
         );
     }
 
+    /// Check typed overflow at the signed limits alongside representable reciprocal, power
+    /// and fused affine results where a separately materialized intermediate would overflow.
     #[test]
     fn extreme_endpoints_never_saturate_or_wrap() {
+        /// Signed 32-bit endpoint with 30 fractional bits and representable unit.
         type Q = FixedInterval<i32, 30>;
         let all = Q::new(i32::MIN, i32::MAX).unwrap();
         assert_eq!(all.width_ulps(), Some(u32::MAX.into()));
@@ -283,6 +314,7 @@ mod fixed {
             large.affine(3 << 29, -(1 << 30)).unwrap().bounds(),
             Some((5 << 28, 5 << 28))
         );
+        /// Signed 64-bit fractional endpoint that represents −1 and excludes +1.
         type Wide = FixedInterval<i64, 63>;
         let min = Wide::point(i64::MIN).unwrap();
         assert_eq!(
@@ -293,9 +325,12 @@ mod fixed {
         assert_eq!(min.checked_div(&min), Err(IntervalError::Overflow));
     }
 
+    /// Check midpoint rounding and covering radii in lattice units. Reuse empty inputs
+    /// across arithmetic while preserving the validation of a zero denominator.
     #[test]
     fn midpoint_radius_and_empty_domain_rules() {
         use MidpointRounding::{Ceiling, Floor, NearestTiesEven};
+        /// Signed grid for checking width and radius across all i64 endpoint values.
         type I = FixedInterval<i64, 32>;
         let all = I::new(i64::MIN, i64::MAX).unwrap();
         assert_eq!(all.width_ulps(), Some(u64::MAX));
@@ -327,9 +362,13 @@ mod fixed {
         assert_eq!(empty.affine(i64::MAX, i64::MIN).unwrap(), empty);
     }
 
+    /// Compare returned lattice bounds with exact attainable fractions for endpoint operations
+    /// on a palette spanning i64, including affine cancellation and zero-containing divisors.
     #[test]
     fn q31_32_extreme_matrix_matches_exact_cross_product_oracle() {
+        /// The tested 64-bit lattice with spacing 2⁻³².
         type I = FixedInterval<i64, 32>;
+        /// Number of integer grid steps per unit in the independent fraction oracle.
         const SCALE: i128 = 1_i128 << 32;
         use crate::fixed_hull_oracle::check;
         let values = [
@@ -393,8 +432,11 @@ mod fixed {
         }
     }
 
+    /// Compare coarse bounds with adjacent lattice points and round-trip exact fine bounds.
+    /// Require typed errors for invalid scales and out-of-range endpoints.
     #[test]
     fn rescaling_and_width_conversion_enclose_without_midpoint_substitution() {
+        /// Eighth-unit source for exact and outward grid changes.
         type I = FixedInterval<i32, 3>;
         for lower in -32..=32 {
             for upper in lower..=32 {
@@ -432,10 +474,13 @@ mod fixed {
         );
     }
 
+    /// Check the continuous hull of a discrete range and extract only integers actually
+    /// contained by a fixed-point interval, including a nonempty interval with no integer.
     #[cfg(feature = "integer")]
     #[test]
     fn integer_points_and_continuous_hulls_have_explicit_semantics() {
         use hyperinterval::IntegerRange;
+        /// Eighth-unit grid for separating discrete membership from continuous bounds.
         type I = FixedInterval<i32, 3>;
         let integers = IntegerRange::new(-3, 4).unwrap();
         let continuous = I::from_integer_range(&integers).unwrap();

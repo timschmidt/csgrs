@@ -2,8 +2,11 @@
 use hyperinterval::{IntegerRange, IntervalError};
 use rug::Integer;
 
+/// Generate the signed or unsigned 128-bit oracle using the corresponding checked GMP conversion.
 macro_rules! check {
     ($name:ident, $ty:ty, $narrow:ident) => {
+        /// Evaluate both endpoint images as unbounded integers. Require the exact ordered hull
+        /// if both fit the destination type and a typed overflow otherwise.
         pub fn $name(a: $ty, b: $ty, factor: $ty, offset: $ty) {
             let source = IntegerRange::new(a.min(b), a.max(b)).unwrap();
             let image = |x| Integer::from(x) * Integer::from(factor) + Integer::from(offset);
