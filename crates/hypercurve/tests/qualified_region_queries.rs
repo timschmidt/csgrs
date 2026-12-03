@@ -160,6 +160,79 @@ fn qualified_empty_role_queries_retain_topology_receipts() {
     }
 }
 
+/// Even an empty path list or a structurally closed square can omit the
+/// positive-area cap removed by an authorized normalization.
+#[test]
+fn finite_boundary_projection_replays_removed_material() {
+    let (_, empty) = positive_height_qualified_empty_region();
+    let square = exact_square_region();
+    let union =
+        hypercurve::provisional(|| empty.boolean_region(&square, hypercurve::BooleanOp::Union))
+            .into_unverified()
+            .unwrap();
+    let options = hypercurve::FiniteProjectionOptions::try_new(0.001).unwrap();
+    for (region, expected) in [(&empty, 0), (&union, 1)] {
+        for policy in [
+            PredicatePolicy::STRICT,
+            PredicatePolicy::APPROXIMATE_512,
+            PredicatePolicy::STRICT,
+        ] {
+            for result in [
+                hypercurve::evaluate_under(policy, || {
+                    region.project_to_finite_curve_paths().map(|p| p.len())
+                }),
+                hypercurve::evaluate_under(policy, || {
+                    region.project_to_finite_profiles(&options).map(|p| p.len())
+                }),
+                hypercurve::evaluate_under(policy, || {
+                    region
+                        .project_to_finite_profiles_exact(&options)
+                        .map(|p| p.len())
+                }),
+            ] {
+                if let Some(count) = check_qualified_region_query(result, policy) {
+                    assert_eq!(count, expected);
+                }
+            }
+        }
+    }
+}
+
+/// The surviving square has exact joints. Reading its profile outside the
+/// Boolean operation still depends on the decision that removed the cap.
+#[test]
+fn detached_profile_replays_qualified_ownership() {
+    let (_, empty) = positive_height_qualified_empty_region();
+    let square = exact_square_region();
+    let union =
+        hypercurve::provisional(|| empty.boolean_region(&square, hypercurve::BooleanOp::Union))
+            .into_unverified()
+            .unwrap();
+    let profiles = hypercurve::provisional(|| union.boundary_profiles())
+        .into_unverified()
+        .unwrap();
+    assert_eq!(profiles, square.boundary_profiles().unwrap());
+    assert_eq!(profiles.len(), 1);
+    let options = hypercurve::FiniteProjectionOptions::try_new(0.001).unwrap();
+    for policy in [
+        PredicatePolicy::STRICT,
+        PredicatePolicy::APPROXIMATE_512,
+        PredicatePolicy::STRICT,
+    ] {
+        for view in [
+            hypercurve::evaluate_under(policy, || {
+                profiles[0].linear_contours().map(|view| view.unwrap())
+            }),
+            hypercurve::evaluate_under(policy, || profiles[0].sample_to_linear_contours(&options)),
+        ] {
+            if let Some((material, holes)) = check_qualified_region_query(view, policy) {
+                assert_eq!(material.len(), 4);
+                assert!(holes.is_empty());
+            }
+        }
+    }
+}
+
 /// Warm the empty native contour view under authorized approximation and require strict readback to block again.
 #[test]
 fn qualified_empty_native_view_retain_topology_receipts() {

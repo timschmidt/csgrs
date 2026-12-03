@@ -25434,6 +25434,8 @@ fn recursive_polynomial_isolators_keep_the_selected_root_after_endpoint_deflatio
 }
 
 #[test]
+/// The root of t³ − 1/2 in the unit interval has dyadic isolator endpoints. Each midpoint
+/// split halves the width while retaining the same root and endpoint signs.
 fn recursive_polynomial_refinement_reuses_certified_bounds_and_identity() {
     let scalar =
         |value| DenseTensorPolynomial::try_new(Vec::new(), vec![Real::from(value)]).unwrap();
@@ -25458,7 +25460,7 @@ fn recursive_polynomial_refinement_reuses_certified_bounds_and_identity() {
         let root = parameters[0].as_recursive_projective().unwrap();
         assert!(root.polynomial_authority().is_some());
         let mut current = root.clone();
-        for depth in [0, 2, 8, 16] {
+        for depth in [0, 1, 2, 8, 16] {
             let previous_width = &current.data.upper - &current.data.lower;
             let previous_depth = current.data.refinement_steps;
             #[cfg(feature = "dispatch-trace")]

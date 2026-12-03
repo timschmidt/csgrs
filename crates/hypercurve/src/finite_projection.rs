@@ -203,7 +203,8 @@ impl FiniteRegionProfile2 {
 
 impl CurveRegionProfile2<'_> {
     /// Sample curved interiors while retaining exact line members and native
-    /// endpoints, with this profile's already classified material/hole ownership.
+    /// endpoints. Reusing this profile requires a policy compatible with the
+    /// normalization and hole-ownership decisions that selected it.
     ///
     /// Unlike finite export, coordinates that already inhabit [`Point2`] do not
     /// pass through `f64`. Each certified join uses one endpoint representation.
@@ -216,6 +217,7 @@ impl CurveRegionProfile2<'_> {
         options: &FiniteProjectionOptions,
     ) -> crate::ExactCurveResult<(Contour2, Vec<Contour2>)> {
         crate::policy::resolve_certified_operation(&crate::policy::principal_context(), |policy| {
+            self.replay_ownership(crate::CurveOperation2::Evaluation, policy)?;
             let material = sample_modeling_loop(self.material(), options, policy)?;
             let holes = self
                 .holes()
@@ -228,6 +230,8 @@ impl CurveRegionProfile2<'_> {
     }
 }
 
+/// Sample nonlinear interiors, joining each fragment to its neighbor at one shared
+/// endpoint representation. Propagate unproved joins and finite sampling failures.
 fn sample_modeling_loop(
     boundary: &CurveRegionBoundaryLoop2,
     options: &FiniteProjectionOptions,
@@ -611,12 +615,20 @@ impl CurvePath2 {
 }
 
 impl CurveRegion2 {
-    /// Projects retained algebraic split parameters to finite rational
-    /// representatives while preserving each boundary curve family.
+    /// Replay the decisions that selected or removed boundaries before any export.
+    fn replay_projection_topology(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        crate::ExactCurveError::classify_result(
+            self.validate_regularized_topology_replay(crate::CurveOperation2::Evaluation, policy),
+        )
+    }
+
+    /// Export supported boundary loops as connected Bézier and line paths.
     ///
-    /// This is a display/export boundary: Boolean topology remains owned by
-    /// this exact region, while the returned paths retain lines and native
-    /// Bezier curves instead of segmenting them into chords.
+    /// Replays the source normalization before reading even an empty boundary.
+    /// Materialized Béziers retain their family. Selected Bézier trims can use
+    /// finite parameter representatives and algebraic chords require a native
+    /// line. Other fragment families currently return an unsupported blocker.
+    /// The projected joins describe the export geometry.
     #[inline]
     pub fn project_to_finite_curve_paths(&self) -> crate::ExactCurveResult<Vec<CurvePath2>> {
         crate::ExactCurveError::principal_query(
@@ -635,11 +647,13 @@ impl CurveRegion2 {
         })
     }
 
+    /// Check the source topology receipt before projecting each surviving loop.
     #[inline]
     fn project_to_finite_curve_paths_raw(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<CurvePath2>>> {
+        decided!(self.replay_projection_topology(policy)?, Ok);
         let mut paths = Vec::with_capacity(self.boundary_loops().len());
         for boundary in self.boundary_loops() {
             let Some(path) = project_curve_region_loop_to_curve_path(boundary, policy)? else {
@@ -654,12 +668,11 @@ impl CurveRegion2 {
 
     /// Projects retained higher-order region loops into material profiles.
     ///
-    /// Representable loop roles and hole ownership are decided by exact curved
-    /// topology before any coordinate crosses the finite boundary. Retained
-    /// algebraic endpoints that cannot be represented as [`Point2`] keep their
-    /// certified filled sides, then derive export-only roles and ownership from
-    /// projected ring orientation and containment. That fallback never feeds
-    /// exact predicates.
+    /// Replays the source normalization, including for an empty region. When
+    /// native ownership succeeds, its material and hole indices select the
+    /// projected rings. Otherwise, this export adapter uses the retained
+    /// material side with finite orientation and containment to group them.
+    /// The active policy governs native predicates and their certainty.
     #[inline]
     pub fn project_to_finite_profiles(
         &self,
@@ -685,17 +698,13 @@ impl CurveRegion2 {
         })
     }
 
+    /// Group finite rings by native ownership or, for a decided filled side, projected nesting.
     pub(crate) fn project_to_finite_profiles_raw(
         &self,
         options: &FiniteProjectionOptions,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<FiniteRegionProfile2>>> {
-        match crate::ExactCurveError::classify_result(
-            self.validate_regularized_topology_replay(crate::CurveOperation2::Evaluation, policy),
-        )? {
-            Classification::Decided(()) => {}
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        }
+        decided!(self.replay_projection_topology(policy)?, Ok);
         if self.is_empty() {
             return Ok(Classification::Decided(Vec::new()));
         }
@@ -776,12 +785,12 @@ impl CurveRegion2 {
         Ok(Classification::Decided(profiles))
     }
 
-    /// Projects this region only when exact loop roles and ownership are
-    /// decided before the finite boundary is crossed.
+    /// Sample the boundary into finite rings grouped by native material and hole ownership.
     ///
-    /// Unlike [`Self::project_to_finite_profiles`], this mesh/topology-facing
-    /// variant does not infer export-only roles from finite winding or
-    /// containment when algebraic endpoints cannot inhabit [`Point2`].
+    /// Source normalization and native ownership must be admissible under the
+    /// calling policy. An authorized approximate decision contributes to the
+    /// operation receipt. If native grouping is undecided, its blocker propagates.
+    /// The returned coordinates are finite display representatives.
     #[inline]
     pub fn project_to_finite_profiles_exact(
         &self,
@@ -807,17 +816,13 @@ impl CurveRegion2 {
         })
     }
 
+    /// Project each surviving ring and require native ownership to assemble it into a profile.
     pub(crate) fn project_to_finite_profiles_exact_raw(
         &self,
         options: &FiniteProjectionOptions,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<FiniteRegionProfile2>>> {
-        match crate::ExactCurveError::classify_result(
-            self.validate_regularized_topology_replay(crate::CurveOperation2::Evaluation, policy),
-        )? {
-            Classification::Decided(()) => {}
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        }
+        decided!(self.replay_projection_topology(policy)?, Ok);
         if self.is_empty() {
             return Ok(Classification::Decided(Vec::new()));
         }
@@ -846,20 +851,25 @@ impl CurveRegion2 {
     }
 }
 
+/// Preserve typed uncertainty and domain errors across the projection boundary.
+fn projection_error(error: crate::ExactCurveError) -> CurveError {
+    match error {
+        crate::ExactCurveError::Blocked(blocker) => CurveError::UncertainFiniteCurveProjection {
+            reason: blocker.reason(),
+        },
+        crate::ExactCurveError::Invalid { cause, .. } => cause,
+    }
+}
+
+/// Project supported fragments and use the preceding end as each exported join.
 fn project_curve_region_loop_to_curve_path(
     boundary: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
 ) -> CurveResult<Option<CurvePath2>> {
     let finish = |curves| {
-        CurvePath2::try_new(curves)
+        CurvePath2::try_new_raw(curves, policy)
             .map(Some)
-            .map_err(|error| match error {
-                crate::ExactCurveError::Invalid { cause, .. } => cause,
-                crate::ExactCurveError::Blocked(blocker) => CurveError::Topology(format!(
-                    "finite curve projection was blocked by {:?}",
-                    blocker.reason()
-                )),
-            })
+            .map_err(projection_error)
     };
     let fragments = boundary.fragments();
     let fully_materialized = !fragments.is_empty()
@@ -924,9 +934,18 @@ fn project_curve_region_loop_to_curve_path(
 
     // Pieces of the projected loop: Bezier subcurves, plus line segments for
     // chords whose endpoints are exact points.
+    /// Display support with endpoints available for a shared cyclic join.
     enum Piece {
-        Bezier(BezierSubcurve2),
-        Line(crate::LineSeg2),
+        /// Native or display-trimmed Bézier span.
+        Bezier(
+            /// Traversal-oriented span before replacing the displayed join.
+            BezierSubcurve2,
+        ),
+        /// Chord with native endpoints.
+        Line(
+            /// Directed line before choosing the shared displayed start.
+            crate::LineSeg2,
+        ),
     }
     let mut subcurves = Vec::with_capacity(fragments.len());
     for fragment in fragments {
@@ -991,6 +1010,7 @@ fn project_curve_region_loop_to_curve_path(
     finish(curves)
 }
 
+/// Recognize a shared point or equal represented coordinates without a sign predicate.
 fn projection_points_are_structurally_equal(left: &Point2, right: &Point2) -> bool {
     if left.shares_storage(right) {
         return true;
@@ -1139,6 +1159,7 @@ fn project_curve_string(
     Ok(FinitePolyline2::new(points, options.chord_error, close))
 }
 
+/// Check the retained junctions and sample the loop as one closed finite polyline.
 fn project_curve_region_loop(
     boundary: &CurveRegionBoundaryLoop2,
     options: &FiniteProjectionOptions,
@@ -1146,7 +1167,7 @@ fn project_curve_region_loop(
 ) -> CurveResult<FinitePolyline2> {
     boundary
         .replay_connectivity(policy)
-        .map_err(|error| CurveError::Topology(error.to_string()))?;
+        .map_err(projection_error)?;
     if boundary
         .fragments()
         .iter()
@@ -1155,7 +1176,7 @@ fn project_curve_region_loop(
         // Keep polynomial boundaries in the same selected-curve projection
         // path, including its shared per-path budget and whole-arc certificates.
         let path = CurvePath2::try_new_raw(boundary.curves().to_vec(), policy)
-            .map_err(polynomial::exact_error)?;
+            .map_err(projection_error)?;
         let projected = path.project_to_finite_polyline_raw(options, policy)?;
         if !projected.is_closed() {
             return Err(CurveError::Topology(
@@ -2378,6 +2399,8 @@ mod tests {
     }
 
     #[test]
+    /// A raw loop exposes its original junction check to both the curve-path
+    /// exporter and the polyline sampler before region normalization.
     fn region_curve_path_projection_rechecks_symbolic_materialized_joins() {
         let (start_x, end_x) = terminally_equal_x_pair();
         let start = Point2::new(start_x, Real::zero());
@@ -2403,6 +2426,20 @@ mod tests {
             strict.value,
             Classification::Uncertain(crate::UncertaintyReason::Unsupported)
         );
+        let options = FiniteProjectionOptions::try_new(10.0).unwrap();
+        for profiles in [
+            region.project_to_finite_profiles_exact(&options),
+            region.project_to_finite_profiles(&options),
+        ] {
+            assert!(
+                matches!(
+                    profiles,
+                    Err(crate::ExactCurveError::Blocked(ref blocker))
+                        if blocker.reason() == crate::UncertaintyReason::RealSign
+                ),
+                "{profiles:?}"
+            );
+        }
         let approximate = region
             .project_to_finite_curve_paths_with_policy(&CurveContext::APPROXIMATE_512)
             .unwrap();

@@ -240,19 +240,19 @@ fn oriented_profile_rings<'a>(
         .collect()
 }
 
-/// The start and end points of each loop edge, in the side-wall direction
-/// chosen by [`oriented_profile_rings`].
-///
-/// Reversal swaps each pair's endpoints but preserves segment iteration order;
-/// the output is for independent wall construction, not a reversed connected wire.
+/// Use each validated line's start as the shared vertex at its junction, as
+/// cap triangulation does. Two equivalent endpoint expressions can occupy
+/// distinct mesh positions if caps and walls choose different representatives.
+/// Reversal swaps the endpoints for each wall while preserving edge order.
 fn oriented_ring_edges(ring: &Contour2, reverse: bool) -> impl Iterator<Item = [&Point2; 2]> {
-    ring.segments().iter().map(move |segment| {
-        if reverse {
-            [segment.end(), segment.start()]
-        } else {
-            [segment.start(), segment.end()]
-        }
-    })
+    let segments = ring.segments();
+    segments
+        .iter()
+        .zip(segments.iter().cycle().skip(1))
+        .map(move |(current, next)| {
+            let edge = [current.start(), next.start()];
+            if reverse { [edge[1], edge[0]] } else { edge }
+        })
 }
 
 /// Converts counts through checked `u64` values and divides without floating-point rounding.

@@ -176,6 +176,7 @@ mod curve_receipts {
 
     #[test]
     /// Admits an unresolved closing seam provisionally, then rejects strict translation as undecided.
+    /// Qualified extrusion must yield a closed unit prism from the native line vertices.
     /// Approximate translation and dependent membership retain qualification even after dropping
     /// the original region; this exercises a policy retry, not a larger-resource-budget retry.
     fn qualified_closure_translation_preserves_receipts_and_retryable_failure() {
@@ -208,6 +209,32 @@ mod curve_receipts {
         })
         .into_unverified()
         .unwrap();
+        assert_inherited_topology_blocker(
+            curve::try_extrude(&region, Real::one(), GeometryContext::STRICT).unwrap_err(),
+        );
+        for height in [1, -1] {
+            let prism =
+                curve::try_extrude(&region, height.into(), GeometryContext::APPROXIMATE_512)
+                    .unwrap();
+            assert_eq!(prism.certainty, GeometryCertainty::Approximate512Consumed);
+            assert_eq!(prism.value.positions.len(), 8);
+            assert_eq!(prism.value.triangles.len(), 12);
+            assert!(prism.value.is_closed_manifold());
+            for x in 0..=1 {
+                for y in 0..=1 {
+                    for z in [0, height] {
+                        assert!(prism.value.positions.contains(&hyperlattice::Point3::new(
+                            x.into(),
+                            y.into(),
+                            z.into()
+                        )));
+                    }
+                }
+            }
+            let evidence = prism.value.construction_evidence();
+            assert!(evidence.source_history_missing());
+            assert!(!evidence.source_sampled() && !evidence.coordinates_projected());
+        }
         let strict = curve::translated_with_context(
             &region,
             3.into(),

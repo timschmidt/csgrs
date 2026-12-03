@@ -1347,6 +1347,8 @@ impl BezierRecursiveMonotoneParameter2 {
 }
 
 impl BezierRecursivePolynomialParameterAuthority2 {
+    /// Retain the coefficient field and the polynomial in ascending powers.
+    /// Remove available positive rational content, preserving all signs and roots.
     pub(super) fn new(
         field: RecursiveQuadraticField,
         mut coefficients: Vec<RecursiveQuadraticValue>,
@@ -1362,6 +1364,8 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         }
     }
 
+    /// Evaluate by Horner steps with a real scalar multiplier. Incompatible
+    /// coefficients or an unavailable field operation yield no value.
     pub(super) fn value_at_real(
         &self,
         coefficients: &[RecursiveQuadraticValue],
@@ -1374,6 +1378,8 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         Some(value)
     }
 
+    /// Evaluate by Horner multiplication in the supplied parameter's field.
+    /// Every coefficient must support addition to the running field element.
     pub(super) fn value_at_field_element(
         &self,
         coefficients: &[RecursiveQuadraticValue],
@@ -1387,6 +1393,8 @@ impl BezierRecursivePolynomialParameterAuthority2 {
             })
     }
 
+    /// Sign the evaluated field element under the caller's policy. A failed
+    /// field evaluation is a topology error and an undecided sign stays typed.
     pub(super) fn sign_at_real(
         &self,
         coefficients: &[RecursiveQuadraticValue],
@@ -1402,6 +1410,8 @@ impl BezierRecursivePolynomialParameterAuthority2 {
             .sign(policy)
     }
 
+    /// Sign this authority's defining polynomial, recording the full sign
+    /// dispatch when tracing is enabled.
     pub(super) fn defining_sign_at_real(
         &self,
         parameter: &Real,
@@ -1416,12 +1426,10 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         self.sign_at_real(&self.coefficients, parameter, policy)
     }
 
-    /// Chooses a split point of an isolating bracket and its exact defining
-    /// sign. A midpoint that lies extremely close to the root defeats
-    /// certified interval evaluation and forces the complete tower sign. The
-    /// quarter points are tried first through interval signs only, since at
-    /// least one of the three candidates lies a quarter-width from the root;
-    /// the complete sign at the midpoint remains the fallback.
+    /// Choose a split and a certified defining sign for bracket refinement.
+    /// Try bounded interval signs at the midpoint, then the lower and upper
+    /// quarter points. A stored zero at the midpoint goes directly to the full
+    /// midpoint sign, as does failure to certify a candidate by intervals.
     fn bracket_split(
         &self,
         lower: &Real,

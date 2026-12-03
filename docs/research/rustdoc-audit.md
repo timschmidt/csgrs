@@ -37359,10 +37359,97 @@ The historic board, allocator and latency measurements were not rerun.
   changed-file spelling, repository size limits and all ten scope-tool
   tests passed. The inventory includes 4,606 paths and 3,014 Rust sources.
 
+## Qualified boundary export, profile ownership and extrusion (2026-12-02)
+
+Reviewed section 12 of `crates/hypercurve/FUTURE_WORK.md` against the
+current A01 consumers. Read the complete native line-profile adapter and
+closure test target, including their function-local helper and the
+triangulation feature gate. Rechecked the changed profile, finite projection,
+cap and wall paths in the previously reviewed files.
+
+- `crates/hypercurve/src/bezier_region.rs` records the weakest ownership
+  policy after the final hole assignment. The profile accessors borrow the
+  selected boundaries and indices. The native and sampled conversions replay
+  ownership when called in another policy scope. Profile equality still
+  compares the selected loops and their source indices.
+- `crates/hypercurve/src/linear_profile.rs` materializes the retained line
+  supports and carries cyclic incidence into the native contour. A consumer
+  can recheck the junctions independently when its policy requires it.
+- `crates/hypercurve/src/finite_projection.rs` checks normalization before
+  exporting paths, including an empty list. The three region export methods
+  share that check. Typed projection failures also reach the selected
+  polynomial path in `crates/hypercurve/src/finite_projection_polynomial.rs`.
+- `crates/hypercurve/src/triangulation.rs` checks native edges and their
+  junctions before passing selected start vertices to Hypertri. Its outcome
+  combines the contour validation and ear-clipping decisions.
+  `src/curve/native.rs` uses those same junction representatives in side walls.
+- `crates/hypercurve/tests/qualified_closure.rs` checks forward and reversed
+  symbolic seams, signed unit area, warm strict retry, disconnected and
+  zero-length native rings in either profile role, and an exact triangle.
+  `crates/hypercurve/tests/qualified_region_queries.rs` exercises removed
+  positive-area material through all three exports and both detached profile
+  conversions. `tests/receipt_composition.rs` checks the eight exact prism
+  corners, twelve triangles, paired oriented edges and receipt for extrusion
+  in either Z direction.
+
+The next ledger section described bracket splitting as “fuzzy”. The private
+description in `crates/hypercurve/src/bezier_offset/recursive_field.rs` also
+reversed its inspection order. The bounded midpoint sign precedes the two
+quarter-point attempts. A stored midpoint zero goes to the full sign. The
+cubic isolator fixture in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+now checks the first split in isolation as well as subsequent refinements.
+
+On `7ea294415`, strict curve-path export returned an empty collection
+for the collapsed positive-area cap, detached line profiles lost ownership
+qualification, triangulation accepted a disconnected contour, and extrusion
+rejected an admissible junction. Once native closure replay succeeded, the
+prism had ten vertex rows because the two sides of its seam used different
+expressions. These input cases remain in the test suite.
+
+### Validation
+
+The policy, receipt, native promotion, composition and display contracts here
+are P8–P9, P14–P19, P25 and P29. Native release runs with Hypercurve's
+`triangulation,svg` features passed all 57 tests in `qualified_closure`,
+`qualified_region_queries`, `hypercurve_triangulation`, `marching_squares`
+and `svg_region_replay`. The polynomial projection and modeling sampling
+suites passed all ten tests, including selected algebraic trims and cold
+replay. Fourteen unit cases passed for finite projection, bad triangle indices
+and recursive isolator refinement. The raw symbolic-loop fixture checks both
+finite-profile adapters for the original sign blocker.
+
+Private Hypercurve HTML built with warnings denied. Inspected seven pages
+covering both public carriers, profile conversion, triangulation, private
+projection helpers and recursive bracket selection. The expanded closure
+test target contained all eight documented functions and all six generated
+test descriptors with triangulation enabled.
+
+The two Hypercurve policy suites also passed all 18 applicable cases with
+default features disabled. The midpoint fixture passed its existing dispatch
+count assertions with `dispatch-trace`. Release Clippy passed with warnings
+denied for the Hypercurve library and both policy targets and for the csgrs
+library and receipt target with only the `curve` feature. Private csgrs
+Rustdoc passed with warnings denied. Inspected the public vector extrusion
+and private wall-edge pages.
+
+The downstream csgrs release run passed 71 tests across exact linear
+modeling (3), profile sweeps (30), qualified region queries (3), receipt
+composition (5) and sampled-profile failures (30). The regularized
+revolution test completed its 576 rows in the unfiltered suite. These are
+correctness checks. No performance comparison was run.
+
+Workspace formatting, repository size limits and all ten scope-tool tests
+passed. The inventory covered 4,606 tracked paths, including 3,014 Rust
+sources and 76 Cargo manifests. A changed-file spelling scan reported the
+existing `cavalier_contours` 0.7.0 trait method `iter_vertexes`. Verified the
+upstream declaration and reran the scan with that identifier accepted in the
+temporary checker configuration. The full workflow suite was waived for this
+session. The all-file semantic audit remains open.
+
 ## Next work
 
 The integration register still has three partial files. Resume the Hypercurve
-future-work ledger at section 12 on consumers of approximately closed loops.
+future-work ledger at the remaining entries in “Fast paths added in this round”.
 Resume the interval progress ledger
 at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.

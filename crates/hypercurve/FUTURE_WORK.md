@@ -3061,31 +3061,42 @@ implemented.
 
 ## 12. Consumers of approximately closed loops (2026-10-23)
 
-Found while checking receipt composition (item A01; the root `PERFORMANCE.md` has the record). The fixture is a unit square path whose last vertex is the first one translated by `(z, 0)`, where `z = sin(e + 1) - sin(e) cos(1) - cos(e) sin(1)` is an exact zero that strict predicates cannot decide. Strict `try_from_boundary_paths` returns `Blocked(RealSign)`; inside `provisional` it succeeds and consumes the terminal. Its consumers then behave as follows. No wrong certified answer was found.
+The A01 receipt fixture closes a unit square at `(z, 0)`, where
+`z = sin(e + 1) - sin(e) cos(1) - cos(e) sin(1)`. The sine addition
+formula gives zero. Strict construction cannot prove the seam and returns
+`Blocked(RealSign)`. Approximate construction succeeds with an
+`Approximate512Consumed` receipt.
 
-- **Replay diagnosis corrected in the R08 milestone.** Retained chord and
-  selected-fiber validators share a private admissibility check and return
-  `IncompatiblePredicatePolicy`. Principal classification, Boolean and affine
-  operations on this fixture report `Blocked(Predicate)` under strict replay.
-  This changes the failure category, not the accepted policy pairs. Other
-  representation-specific replay guards remain to be audited.
-- **Affine continuation restored; native line-profile extraction remains open.**
-  A transform that consumed terminal evidence now keeps its authoritative
-  boundary without forcing an optional strictly closed native contour cache.
-  Translation, reflection and scaling continue under the original policy,
-  with qualified receipts and strict replay still blocked. Extrusion continues
-  to fail at native line-string connection. An isolated prototype replayed the
-  closure and bypassed that check, but native contour/string views have no
-  retained closure-policy field; that broader change was not adopted. The
-  remaining design must bind qualification to the source without promoting
-  closure to structural equality.
-- **Finite projection reports `Certified` under both policies.** It projects the retained loop as built; the closure decision belongs to the construction, as the root's operation-local receipts document.
+- Strict classification, intersection and affine transformation of the
+  normalized square return a retryable blocker. Translation, reflection,
+  anisotropic scaling and self-intersection preserve the qualification.
+  Reversing the authored path exercises the opposite seam traversal.
+  A rational gap remains invalid and an exact square remains certified.
+  [Closure and affine tests](tests/qualified_closure.rs)
+- Native line profiles carry the junction proof into contour area and cap
+  triangulation. A detached profile also retains the policy used to assign
+  material and holes. Extrusion uses the same represented vertex for caps
+  and side walls. The unit-square fixture yields eight vertices and twelve
+  triangles with qualified certainty and no sampling or finite projection.
+  The approximate union of two touching squares remains a separate control
+  with structurally closed boundaries.
+  [Modeling receipt tests](../../tests/receipt_composition.rs)
+- A quadratic cap of height `2^-1024` at its control point can disappear
+  during approximate normalization while its source has positive area.
+  Finite curve-path export and both finite-profile exports replay that
+  decision under the caller's policy, including after union with a disjoint
+  square. Detached native and sampled profiles of the surviving square
+  require the same qualification.
+  [Projection and ownership tests](tests/qualified_region_queries.rs)
+- Strict native SVG export rejects qualified emptiness and unresolved
+  junctions. The cold-process fixture reimports an exact empty native graph.
+  Transmission and reconstruction of an approximately closed source with
+  its original decision dependencies remains open.
+  [Native SVG replay tests](tests/svg_region_replay.rs)
 
-A region produced by an approximate union of two squares that touch up to `z`
-has structural loop closure and remains a separate control. Hypercircuit now
-offers outcome methods for its five explicit-policy board queries; the original
-methods remain compatibility paths without a receipt. Cold archive/rebuild and
-native qualified-contour consumption remain open R08 acceptance work.
+Hypercircuit exposes receipt-bearing outcomes for point classification,
+inset, and containment of a disk, segment or axis-aligned box. The original
+classification methods remain available. [Board boundary implementation](../hypercircuit/src/layout.rs)
 
 ## Fast paths added in this round
 
@@ -3097,7 +3108,8 @@ Keep these in mind when measuring:
   - lazy centred coefficients in `algebraic_root_affine_relation`;
   - sign-change refinement for admitted roots.
 - **Hypercurve:**
-  - fuzzy bracket split;
+  - bounded interval signs at the midpoint first, then the two quarter points
+    of a recursive root bracket, with a full midpoint sign as fallback;
   - bounded sign-change ordering;
   - exact Horner enclosure before Bernstein restriction;
   - filter-side Sturm exclusion when the defining polynomial dominates;

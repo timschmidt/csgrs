@@ -10,14 +10,6 @@ fn uncertain(reason: UncertaintyReason) -> CurveError {
     CurveError::UncertainFiniteCurveProjection { reason }
 }
 
-/// Projects a kernel diagnostic into the finite adapter while preserving the underlying cause.
-pub(super) fn exact_error(error: crate::ExactCurveError) -> CurveError {
-    match error {
-        crate::ExactCurveError::Blocked(blocker) => uncertain(blocker.reason()),
-        crate::ExactCurveError::Invalid { cause, .. } => cause,
-    }
-}
-
 /// Returns binary64 coordinates directly or refines a selected endpoint until its box rounds to one point.
 fn project_point(point: &CurvePoint2, policy: &CurveContext) -> CurveResult<[f64; 2]> {
     if let Some(point) = point.coordinates() {
@@ -169,7 +161,7 @@ impl Sampler<'_> {
         let (bounds, anchor) = self
             .branch
             .projection_enclosure([&lower.lower, &upper.upper], &midpoint, margin, self.policy)
-            .map_err(exact_error)?;
+            .map_err(projection_error)?;
         if let Some(bounds) = &bounds
             && contains_hull(corners(bounds), start, end, &self.error, self.policy)?
         {

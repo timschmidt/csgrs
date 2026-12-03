@@ -19,9 +19,10 @@ pub type FiniteTriangle2 = [[f64; 2]; 3];
 
 /// Triangulate native linear material/hole contours without quantizing vertices.
 ///
-/// Hole ownership is supplied by the native profile. Curved segments are an
-/// explicit unsupported representation. Hypertri owns the triangulation and
-/// its predicate certainty; triangles retain the original exact Point2 values.
+/// The caller supplies material and hole ownership. Each native ring must have
+/// connected, nondegenerate line edges. The explicit policy governs replay of
+/// the junction evidence and ear clipping. Each triangle uses the original
+/// start vertex at each selected junction. Its receipt includes both stages.
 pub fn triangulate_linear_contours(
     context: &hypertri::TriangulationContext,
     material: &crate::Contour2,
@@ -29,19 +30,18 @@ pub fn triangulate_linear_contours(
 ) -> hypertri::Result<hypertri::TriangulationOutcome<Vec<[crate::Point2; 3]>>> {
     let mut vertices = Vec::new();
     let mut hole_indices = Vec::new();
-    for (i, ring) in std::iter::once(material).chain(holes).enumerate() {
-        if i != 0 {
-            hole_indices.push(vertices.len());
+    let validation = crate::evaluate_under(context.predicate_policy(), || {
+        let policy = crate::policy::principal_context();
+        for (i, ring) in std::iter::once(material).chain(holes).enumerate() {
+            if i != 0 {
+                hole_indices.push(vertices.len());
+            }
+            append_linear_ring_vertices(ring, &policy, &mut vertices)?;
         }
-        for segment in ring.segments() {
-            let crate::Segment2::Line(line) = segment else {
-                return Err(hypertri::Error::UnsupportedFeature {
-                    feature: "nonlinear contour triangulation",
-                });
-            };
-            vertices.push(line.start().clone());
-        }
-    }
+        Ok(())
+    });
+    let contour_certainty = validation.certainty();
+    validation.into_unverified()?;
     let points = vertices
         .iter()
         .map(|p| hypertri::Point2::new(p.x().clone(), p.y().clone()))
@@ -69,8 +69,55 @@ pub fn triangulate_linear_contours(
         .collect::<hypertri::Result<Vec<_>>>()?;
     Ok(hypertri::TriangulationOutcome {
         value: triangles,
-        certainty: outcome.certainty,
+        certainty: match contour_certainty {
+            CurveCertainty::Certified => outcome.certainty,
+            CurveCertainty::Approximate512Consumed => {
+                hypertri::TriangulationCertainty::Approximate512Consumed
+            }
+        },
     })
+}
+
+/// Gather one start vertex per edge and require cyclic incidence before ear clipping.
+/// Unchecked lines also need a nonzero-length decision under the selected policy.
+fn append_linear_ring_vertices(
+    ring: &crate::Contour2,
+    policy: &CurveContext,
+    vertices: &mut Vec<crate::Point2>,
+) -> hypertri::Result<()> {
+    for segment in ring.segments() {
+        let crate::Segment2::Line(line) = segment else {
+            return Err(hypertri::Error::UnsupportedFeature {
+                feature: "nonlinear contour triangulation",
+            });
+        };
+        if !line.endpoints_decided_distinct() {
+            match crate::segment::points_equal(line.start(), line.end(), policy) {
+                Some(false) => {}
+                Some(true) => {
+                    return Err(hypertri::Error::InvalidInput {
+                        reason: "zero-length contour edge",
+                    });
+                }
+                None => {
+                    return Err(hypertri::Error::PredicateUndecided {
+                        predicate: "contour edge length",
+                    });
+                }
+            }
+        }
+        vertices.push(line.start().clone());
+    }
+    ring.validate_connections(policy)
+        .map_err(|error| match error {
+            CurveError::AmbiguousCurveStringConnection
+            | CurveError::IncompatiblePredicatePolicy => hypertri::Error::PredicateUndecided {
+                predicate: "contour junction",
+            },
+            _ => hypertri::Error::InvalidInput {
+                reason: "expected a nonempty connected contour",
+            },
+        })
 }
 
 /// Triangulates a finite material ring with owned finite hole rings.

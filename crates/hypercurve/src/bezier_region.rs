@@ -688,17 +688,51 @@ fn shared_all_material_curve_region_loop_roles(role_count: usize) -> Arc<[CurveR
 
 /// One exact retained material boundary and the hole boundaries it owns.
 ///
-/// Ownership is classified against retained curve carriers before finite
-/// projection, so meshing adapters never need to infer topology from samples.
-#[derive(Clone, Debug, PartialEq)]
+/// The indices and borrowed loops expose the grouping selected by
+/// [`CurveRegion2::boundary_profiles`]. Converting the profile to native or
+/// sampled line contours replays the policy used to normalize and group it.
+#[derive(Clone, Debug)]
 pub struct CurveRegionProfile2<'a> {
+    /// Weakest decision used to select the surviving material and assign its holes.
+    ownership_policy: CurveContext,
+    /// Position of the material boundary in the source region.
     material_loop_index: usize,
+    /// Borrowed exterior with its original selected fragments and junction evidence.
     material: &'a CurveRegionBoundaryLoop2,
+    /// Positions of the owned hole boundaries in the source region.
     hole_loop_indices: Vec<usize>,
+    /// Hole boundaries in the same order as their source indices.
     holes: Vec<&'a CurveRegionBoundaryLoop2>,
 }
 
+impl PartialEq for CurveRegionProfile2<'_> {
+    /// Compare the selected loops and their source indices independently of the
+    /// policy needed to reuse this grouping.
+    fn eq(&self, other: &Self) -> bool {
+        self.material_loop_index == other.material_loop_index
+            && self.material == other.material
+            && self.hole_loop_indices == other.hole_loop_indices
+            && self.holes == other.holes
+    }
+}
+
 impl<'a> CurveRegionProfile2<'a> {
+    /// Consume the classification that grouped this profile before lowering its boundaries.
+    pub(crate) fn replay_ownership(
+        &self,
+        operation: CurveOperation2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<()> {
+        if let Classification::Uncertain(_) = policy.consume_retained_policy(self.ownership_policy)
+        {
+            return Err(ExactCurveError::blocked_unattributed(
+                operation,
+                UncertaintyReason::Predicate,
+            ));
+        }
+        Ok(())
+    }
+
     /// Returns the material loop's index in its source region.
     pub const fn material_loop_index(&self) -> usize {
         self.material_loop_index
@@ -3755,6 +3789,8 @@ impl CurveRegion2 {
         })
     }
 
+    /// Assign each hole to its innermost containing material loop. Incomparable
+    /// candidate owners leave ordering undecided. Capture policy after the last assignment.
     pub(crate) fn boundary_profiles_raw(
         &self,
         policy: &CurveContext,
@@ -3771,6 +3807,7 @@ impl CurveRegion2 {
             .enumerate()
             .filter_map(|(index, role)| {
                 (*role == CurveRegionLoopRole::Material).then_some(CurveRegionProfile2 {
+                    ownership_policy: CurveContext::STRICT,
                     material_loop_index: index,
                     material: &self.data.boundary_loops[index],
                     hole_loop_indices: Vec::new(),
@@ -3876,6 +3913,12 @@ impl CurveRegion2 {
             profiles[owner]
                 .holes
                 .push(&self.data.boundary_loops[hole_index]);
+        }
+        // Hole assignment can consume a weaker decision than role classification.
+        let ownership =
+            policy.retained_object_policy_with_dependencies(self.data.normalized_policy());
+        for profile in &mut profiles {
+            profile.ownership_policy = ownership;
         }
         Ok(Classification::Decided(profiles))
     }
