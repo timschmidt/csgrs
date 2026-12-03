@@ -1,3 +1,4 @@
+//! Check spatial reflection across a translated XY plane with exact integer offsets.
 #![no_main]
 
 use hyperreal::Real;
@@ -7,6 +8,7 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Decode a signed little-endian coordinate after checking the packet length.
 fn value(data: &[u8], index: usize) -> i64 {
     i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
 }

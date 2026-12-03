@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Regular mirror axes in sketch reflection (2026-12-03)
+
+Regenerate lowered problems and certificates for planar and workplane-projected
+line symmetry. Both now append a strict positive squared-length check for the
+mirror direction. The projected constraint retains that check as its fourth
+proof form, after the unit frame, midpoint incidence and perpendicular offset.
+A spatial mirror segment normal to the workplane fails even when its endpoints
+are distinct in space.
+
+Reflection uses the whole supporting line. Reversing the segment or placing
+the midpoint beyond an endpoint is valid. A point on that line can be its own
+reflection.
+
 ## Equality of measured sketch angles (2026-12-03)
 
 Regenerate certificates and lowered problems for ordinary and oriented

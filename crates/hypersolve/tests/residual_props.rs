@@ -2984,7 +2984,7 @@ proptest! {
             &context_from_problem(&lowered.problem),
         );
 
-        prop_assert_eq!(lowered.rows.len(), 2);
+        prop_assert_eq!(lowered.rows.len(), 3);
         let all_line_symmetry_rows = lowered.rows.iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::LineSymmetryPolynomial)
                 && row.status == SketchGeneratedRowStatus::Generated
@@ -3061,7 +3061,7 @@ proptest! {
         let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 3);
+        prop_assert_eq!(lowered.rows.len(), 4);
         prop_assert_eq!(lowered.rows[0].strategy, Some(SketchResidualStrategy::WorkplaneUnitQuaternion));
         let all_projected_symmetry_rows = lowered.rows[1..].iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::ProjectedLineSymmetryPolynomial)
@@ -3070,8 +3070,12 @@ proptest! {
         prop_assert!(all_projected_symmetry_rows);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 3);
-        for form in &forms.forms {
+        prop_assert_eq!(forms.forms.len(), 4);
+        let guard = &forms.forms[3];
+        prop_assert_eq!(guard.role, SketchResidualFormRole::ExactProof);
+        prop_assert_eq!(guard.kind, SketchResidualFormKind::PositiveDirectionLengthSquared);
+        prop_assert_eq!(guard.residual.eval_real(context.bindings()).unwrap(), Real::from(ux * ux + uy * uy));
+        for form in &forms.forms[..3] {
             prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
             prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
         }

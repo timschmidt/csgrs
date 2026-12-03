@@ -1915,13 +1915,10 @@ pub mod orientation {
 pub mod symmetry {
     use super::*;
 
-    /// Add a 2D point-at-midpoint relation.
+    /// Constrain a planar point to the midpoint of two endpoints.
     ///
-    /// Lowering emits the two exact linear rows `2*point.x - a.x - b.x == 0`
-    /// and `2*point.y - a.y - b.y == 0`. Keeping midpoint as a retained
-    /// semantic object, rather than only as anonymous coordinate equations,
-    /// follows the exact construction/proof split in the exact-geometric-computation model and preserves SolveSpace-style constraint
-    /// provenance for diagnostics.
+    /// Returns the retained handle, kind, family and lowering strategy for
+    /// [`SketchConstraintKind::AtMidpoint2`].
     pub fn at_midpoint2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1939,13 +1936,10 @@ pub mod symmetry {
         }
     }
 
-    /// Add a 2D horizontal-axis point symmetry relation.
+    /// Reflect two planar points across the horizontal line at the supplied exact height.
     ///
-    /// Lowering emits exact affine rows for `a.x == b.x` and
-    /// `a.y + b.y == 2*axis_y`. The mirror axis is retained as exact data,
-    /// matching the exact-geometric-computation model: the
-    /// builder records a proof obligation, and exact replay decides whether a
-    /// candidate satisfies it.
+    /// Returns the retained handle, kind, family and lowering strategy for
+    /// [`SketchConstraintKind::SymmetricHorizontal2`].
     pub fn symmetric_horizontal2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1963,11 +1957,10 @@ pub mod symmetry {
         }
     }
 
-    /// Add a 2D vertical-axis point symmetry relation.
+    /// Reflect two planar points across the vertical line at the supplied exact x coordinate.
     ///
-    /// Lowering emits exact affine rows for `a.y == b.y` and
-    /// `a.x + b.x == 2*axis_x`, preserving the original relation for
-    /// diagnostics instead of lowering it to anonymous coordinate equations.
+    /// Returns the retained handle, kind, family and lowering strategy for
+    /// [`SketchConstraintKind::SymmetricVertical2`].
     pub fn symmetric_vertical2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -1985,13 +1978,10 @@ pub mod symmetry {
         }
     }
 
-    /// Add a 2D line-axis point symmetry relation.
+    /// Require two planar points to be mirror images across the supporting line of a segment.
     ///
-    /// Lowering emits exact midpoint-on-axis and perpendicular-offset rows
-    /// using the retained axis direction without normalization. This records
-    /// the SolveSpace-style mirror relation as semantic source data while
-    /// preserving the exact proof boundary from the exact-geometric-computation model: exact predicates, not rounded construction
-    /// coordinates, decide candidate acceptance.
+    /// Returns the retained handle, kind, family and lowering strategy for
+    /// [`SketchConstraintKind::SymmetricLine2`].
     pub fn symmetric_line2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -2009,14 +1999,10 @@ pub mod symmetry {
         }
     }
 
-    /// Add a 3D/workplane projected line-axis point symmetry relation.
+    /// Require two spatial points to project to mirror images in a retained workplane.
     ///
-    /// Lowering proves the retained workplane unit frame and then replays the
-    /// ordinary line-symmetry predicates after exact projection: doubled
-    /// midpoint-on-axis and point-offset perpendicularity. This follows the exact-geometric-computation model by keeping reflection as
-    /// retained source structure and accepting candidates only through exact
-    /// replay. The retained frame uses the unit-quaternion rotation
-    /// matrix from the unit-quaternion construction.
+    /// Returns the retained handle, kind, family and lowering strategy for
+    /// [`SketchConstraintKind::ProjectedSymmetricLine3`].
     pub fn projected_symmetric_line3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -2040,15 +2026,10 @@ pub mod symmetry {
         }
     }
 
-    /// Add a 3D workplane point-symmetry relation.
+    /// Require two spatial points to be mirror images across a retained workplane.
     ///
-    /// Lowering emits an exact unit-workplane guard, a midpoint-on-plane row,
-    /// and normal-offset cross-product rows. This is the retained 3D
-    /// plane-symmetry package requested by the SolveSpace coverage plan:
-    /// reflection is proved by exact predicates over the retained workplane,
-    /// not by constructing a rounded mirror point. The boundary follows the exact
-    /// the exact-geometric-computation model; the workplane frame uses
-    /// the unit-quaternion rotation matrix.
+    /// Returns the retained handle, kind, family and lowering strategy for
+    /// [`SketchConstraintKind::SymmetricWorkplane3`].
     pub fn symmetric_workplane3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

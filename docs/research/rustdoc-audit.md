@@ -39303,10 +39303,64 @@ declarations of 1,166/1,166 for the sketch owner, 104/104 for the builders and
 members respectively without attached local prose. Full repository review
 and configuration coverage remain open.
 
+## Midpoint and reflection domains, layout evidence and Taylor composition (2026-12-03)
+
+On `306de7c46`, rebinding a planar mirror's endpoints to coincide satisfied
+both reflection equations. A spatial segment normal to XY also received a
+successful projected reflection certificate. Both determinants and scalar
+products involving a zero axis vanish for arbitrary point pairs. Hypersolve
+owns the mirror domain at the candidate being certified (P6, P11, P19).
+
+The planar and projected line constraints now append a strict positive
+squared length in the measured coordinates. A regular supporting line
+admits its own fixed points, either orientation and midpoints beyond the
+defining segment. A midpoint with coincident endpoints has a
+unique value. Horizontal and vertical coordinate mirrors have a defined
+axis for every admitted axis coordinate. A spatial workplane mirror gets
+its unit normal from the separately checked frame.
+
+| Reviewed scope | Evidence |
+| --- | --- |
+| `crates/hypersolve/src/sketch.rs` and `crates/hypersolve/src/sketch_builders.rs` | Six midpoint and reflection variants, their builders, coordinate and frame resolution, generic lowering and the available specialized retained forms. The projected mirror retains the new axis guard after its two incidence and displacement equations. Continuous sketch review resumes at `PointOnCircle`. |
+| `crates/hypersolve/src/sketch_workplane_symmetry.rs` | Whole file. Read the quaternion guard, doubled midpoint displacement, normal scalar product and three cross-product components. The on-plane fixed-point case has zero displacement. |
+| `crates/hypersolve/tests/sketch_reflection_domains.rs` | Whole file. Rebind a valid axis to zero and reverse it, move the midpoint or one tangential coordinate, evaluate on-axis fixed points, rotate an unchanged spatial segment out of the projection, retry original bindings and compare retained source-attributed rows. |
+| `crates/hypersolve/tests/smoke.rs` and `crates/hypersolve/tests/residual_props.rs` | Updated the affected row counts and source indices. The projected generator still checks all three original zero equations and compares the new form with the independently computed integer squared length. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_symmetry.rs` and `crates/hypersolve/fuzz/fuzz_targets/sketch_workplane_symmetry.rs` | Reviewed both integer decoders, constructed reflected points, invalid frame or axis cases, constraints and replay assertions. Executed all five modes for each target. |
+
+Verified all 295 files of the layout recheck archive at
+`eed20ff24447bacc625cfb9e802e5aa59ca236ee`. The three 194-case observer logs
+agree byte for byte. Recomputed twelve ratios and their adverse screens
+from 36 trial means. The provider control has adverse separation in all six
+cases. The extraction has three. The 18 compressed and decoded profile
+hashes, simulated event summaries and per-function event sums agree with
+the archive. These are simulated events with an explicit cache model.
+The historical record retains the extraction cost blocker.
+
+Verified all 937 files of the Taylor composition stage at
+`96c5c0259f27b62e8fe84ff423ff41153a252971` and reconstructed its eight
+median ranges from 24 trial estimates. The archived retained heap of the
+nested reciprocal fixture is 21,052 bytes for prepared reuse and 12,624 bytes
+for fresh differentiation. The current eleven composition tests and eight
+benchmark callbacks passed. Nine minimal-feature composition tests also
+passed on native and WASI. Current benchmark execution used test mode.
+
+Native validation passed all 217 smoke and 131 property tests, four reflection
+regressions, and 137 sketch benchmark callbacks. WASI Preview 1 passed all four
+reflection regressions. Focused Clippy, private Rustdoc and fixed-input replay
+for both fuzz targets passed. Inspected private HTML for the variants, the
+expression owner and the fixture. The fixture render retained Cargo's feature
+and dependency arguments and removed test attributes in a scratch copy.
+
+The all-feature private inventory including hidden items reports documented
+declarations of 1,167/1,167 for the sketch owner, 104/104 for the builders and
+8/8 for the workplane symmetry owner. The respective compiler-derived members
+without attached local prose number 237, six and three. Repository-wide
+semantic review and configuration coverage remain open.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Recheck current extraction costs and diagnostic cache models”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Circuit residual/Jacobian consumer”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

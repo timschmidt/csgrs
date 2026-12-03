@@ -1,13 +1,6 @@
-//! Exact workplane-symmetry polynomial packages for retained sketch constraints.
-//!
-//! This module owns the algebra for reflecting two 3D points across a retained
-//! workplane. It consumes already-resolved symbolic coordinates and a retained
-//! quaternion-like workplane normal, then emits explicit proof rows: a
-//! unit-quaternion guard, a midpoint-on-plane equation, and normal-offset
-//! cross-product equations. The split follows the exact-geometric-computation model: the workplane remains a
-//! source object, while candidate acceptance is decided by exact polynomial
-//! replay. The normal axis is derived from the standard unit-quaternion frame
-//! matrix described by the standard unit-quaternion construction.
+//! Polynomial proof rows for reflection across a spatial workplane. The unit
+//! quaternion supplies the normal. Incidence of the midpoint and normality of the
+//! displacement characterize the reflected pair, including fixed points on the plane.
 
 use crate::sketch_projection::{quaternion_frame_axes_expr, unit_quaternion_residual};
 use crate::symbolic::Expr;
@@ -56,10 +49,12 @@ pub(crate) fn workplane_point_symmetry_exprs(
     }
 }
 
+/// Scalar product measuring the doubled midpoint displacement along the plane normal.
 fn dot3(a: &[Expr; 3], b: &[Expr; 3]) -> Expr {
     a[0].clone() * b[0].clone() + a[1].clone() * b[1].clone() + a[2].clone() * b[2].clone()
 }
 
+/// Three components of the oriented cross product used to check normal alignment.
 fn cross3(a: &[Expr; 3], b: &[Expr; 3]) -> [Expr; 3] {
     [
         a[1].clone() * b[2].clone() - a[2].clone() * b[1].clone(),

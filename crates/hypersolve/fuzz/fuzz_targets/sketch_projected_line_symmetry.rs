@@ -1,3 +1,4 @@
+//! Project exact integer reflections at varying heights and check perturbations and wrong operand kinds.
 #![no_main]
 
 use hyperreal::Real;
@@ -7,6 +8,7 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Decode a signed coordinate from two bytes after checking the packet length.
 fn value(data: &[u8], index: usize) -> i64 {
     i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
 }
@@ -100,7 +102,7 @@ fuzz_target!(|data: &[u8]| {
 
     sketch.add_projected_symmetric_line3("projected line symmetry", workplane, a, b, axis);
     let lowered = sketch.lower_to_problem();
-    assert_eq!(lowered.problem.constraints.len(), 3);
+    assert_eq!(lowered.problem.constraints.len(), 4);
     assert_eq!(
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)

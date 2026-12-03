@@ -1406,12 +1406,10 @@ pub enum SketchConstraintKind {
         /// Target 3D line segment.
         b: SketchEntityHandle,
     },
-    /// 2D point-at-midpoint relation.
+    /// Constrain a planar point to the midpoint of two endpoints.
     ///
-    /// Lowering emits exact linear coordinate equations without averaging in
-    /// floating point: `2*point - a - b == 0` per axis. The retained midpoint
-    /// object keeps SolveSpace-style provenance visible while ordinary exact
-    /// residual replay remains the proof boundary, following the exact-geometric-computation model.
+    /// Replay requires `2p = a + b` in both coordinates. Coincident endpoints are valid
+    /// and require the midpoint to coincide with them.
     AtMidpoint2 {
         /// Point constrained to the midpoint.
         point: SketchEntityHandle,
@@ -1420,11 +1418,10 @@ pub enum SketchConstraintKind {
         /// Second endpoint entity.
         b: SketchEntityHandle,
     },
-    /// 2D points symmetric across the horizontal line `y = axis_y`.
+    /// Reflect two planar points across the horizontal line at the supplied exact height.
     ///
-    /// Lowering emits `a.x - b.x == 0` and `a.y + b.y - 2*axis_y == 0`.
-    /// Retaining the axis value exactly keeps SolveSpace-style horizontal
-    /// symmetry explicit while candidate acceptance follows the exact-geometric-computation model, through exact replay.
+    /// Replay requires equal x coordinates and a y sum of twice the axis height.
+    /// An on-axis point is its own reflection.
     SymmetricHorizontal2 {
         /// First point entity.
         a: SketchEntityHandle,
@@ -1433,11 +1430,10 @@ pub enum SketchConstraintKind {
         /// Exact horizontal mirror-axis coordinate.
         axis_y: Real,
     },
-    /// 2D points symmetric across the vertical line `x = axis_x`.
+    /// Reflect two planar points across the vertical line at the supplied exact x coordinate.
     ///
-    /// Lowering emits `a.y - b.y == 0` and `a.x + b.x - 2*axis_x == 0`.
-    /// The mirror axis is retained as exact data rather than a hidden UI
-    /// tolerance or floating construction.
+    /// Replay requires equal y coordinates and an x sum of twice the axis coordinate.
+    /// An on-axis point is its own reflection.
     SymmetricVertical2 {
         /// First point entity.
         a: SketchEntityHandle,
@@ -1446,14 +1442,11 @@ pub enum SketchConstraintKind {
         /// Exact vertical mirror-axis coordinate.
         axis_x: Real,
     },
-    /// 2D points symmetric across a retained 2D line.
+    /// Require two planar points to be mirror images across the supporting line of a segment.
     ///
-    /// Lowering emits two exact polynomial rows: the midpoint of `a` and `b`
-    /// lies on the mirror line, and the segment from `a` to `b` is
-    /// perpendicular to that line. The rows use the unnormalized line
-    /// direction, so degenerate-axis handling remains an explicit
-    /// entity-domain obligation. This does so by retaining the construction object while using
-    /// exact predicates as the certification boundary.
+    /// Their midpoint must lie on the infinite line and their difference must be perpendicular
+    /// to its direction. A strictly positive squared direction length excludes coincident
+    /// axis endpoints. A pair of coincident points is valid precisely on the mirror line.
     SymmetricLine2 {
         /// First point entity.
         a: SketchEntityHandle,
@@ -1462,17 +1455,12 @@ pub enum SketchConstraintKind {
         /// 2D line segment used as the mirror axis.
         axis: SketchEntityHandle,
     },
-    /// 3D points symmetric across a projected 3D line in a retained workplane.
+    /// Require two spatial points to project to mirror images in a retained workplane.
     ///
-    /// Lowering projects the two points and the mirror-axis line direction
-    /// into the workplane `U/V` frame, then replays the same exact package as
-    /// [`SketchConstraintKind::SymmetricLine2`]: the doubled midpoint lies on
-    /// the projected axis, and the point offset is perpendicular to the
-    /// projected axis. The rows do not normalize the axis direction or
-    /// construct a rounded reflected point. Degenerate 3D axes and zero
-    /// projected directions remain explicit entity-domain obligations,
-    /// following the exact-geometric-computation model, with the
-    /// workplane frame polynomial from the unit-quaternion construction.
+    /// After checking the unit frame, replay requires the projected midpoint to lie on the
+    /// projected supporting line and the projected displacement to be perpendicular to it.
+    /// The projected axis must have strictly positive squared length. Heights of the two points
+    /// along the workplane normal are unrestricted.
     ProjectedSymmetricLine3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1483,15 +1471,11 @@ pub enum SketchConstraintKind {
         /// 3D line segment whose projection is the mirror axis.
         axis: SketchEntityHandle,
     },
-    /// 3D points symmetric across a retained workplane.
+    /// Require two spatial points to be mirror images across a retained workplane.
     ///
-    /// Lowering emits a unit-quaternion guard for the workplane frame, a
-    /// midpoint-on-plane row, and three normal-offset cross-product rows.
-    /// This is the 3D analogue of retained line symmetry: no reflected point
-    /// is rounded into existence, no normal is normalized by primitive floats,
-    /// and exact replay certifies the relation. The construction/proof split
-    /// follows the exact-geometric-computation model, and the
-    /// retained workplane normal uses the unit-quaternion frame.
+    /// The unit quaternion supplies the plane normal. Replay checks that the midpoint lies
+    /// on the plane and that the displacement is parallel to the normal. A point in the
+    /// plane can be its own reflection.
     SymmetricWorkplane3 {
         /// First 3D point entity.
         a: SketchEntityHandle,
@@ -3396,11 +3380,9 @@ impl SketchSolveProblem {
         orientation::projected_same_direction_lines3(self, name, workplane, a, b).handle
     }
 
-    /// Add a retained 2D point-at-midpoint relation.
+    /// Constrain a planar point to the midpoint of two endpoints.
     ///
-    /// Lowering emits one exact linear equality per coordinate. This mirrors
-    /// SolveSpace's midpoint relation at the semantic layer while keeping
-    /// candidate acceptance in the exactness boundary-style exact residual replay.
+    /// See [`SketchConstraintKind::AtMidpoint2`] for the replay equations.
     pub fn add_at_midpoint2(
         &mut self,
         name: impl Into<String>,
@@ -3411,7 +3393,9 @@ impl SketchSolveProblem {
         symmetry::at_midpoint2(self, name, point, a, b).handle
     }
 
-    /// Add a retained 2D horizontal-axis point symmetry relation.
+    /// Reflect two planar points across the horizontal line at the supplied exact height.
+    ///
+    /// See [`SketchConstraintKind::SymmetricHorizontal2`] for the replay equations.
     pub fn add_symmetric_horizontal2(
         &mut self,
         name: impl Into<String>,
@@ -3422,7 +3406,9 @@ impl SketchSolveProblem {
         symmetry::symmetric_horizontal2(self, name, a, b, axis_y).handle
     }
 
-    /// Add a retained 2D vertical-axis point symmetry relation.
+    /// Reflect two planar points across the vertical line at the supplied exact x coordinate.
+    ///
+    /// See [`SketchConstraintKind::SymmetricVertical2`] for the replay equations.
     pub fn add_symmetric_vertical2(
         &mut self,
         name: impl Into<String>,
@@ -3433,11 +3419,9 @@ impl SketchSolveProblem {
         symmetry::symmetric_vertical2(self, name, a, b, axis_x).handle
     }
 
-    /// Add a retained 2D line-axis point symmetry relation.
+    /// Require two planar points to be mirror images across the supporting line of a segment.
     ///
-    /// Lowering emits exact rows for midpoint-on-axis and perpendicularity to
-    /// the mirror-axis direction, avoiding normalized vectors or rounded
-    /// reflected coordinates.
+    /// See [`SketchConstraintKind::SymmetricLine2`] for the replay equations.
     pub fn add_symmetric_line2(
         &mut self,
         name: impl Into<String>,
@@ -3448,11 +3432,9 @@ impl SketchSolveProblem {
         symmetry::symmetric_line2(self, name, a, b, axis).handle
     }
 
-    /// Add a retained 3D/workplane line-axis point symmetry relation.
+    /// Require two spatial points to project to mirror images in a retained workplane.
     ///
-    /// Lowering emits a certified workplane frame guard plus exact projected
-    /// rows for midpoint-on-axis and perpendicularity to the projected mirror
-    /// axis, avoiding normalized vectors or rounded reflected coordinates.
+    /// See [`SketchConstraintKind::ProjectedSymmetricLine3`] for the replay equations.
     pub fn add_projected_symmetric_line3(
         &mut self,
         name: impl Into<String>,
@@ -3464,13 +3446,9 @@ impl SketchSolveProblem {
         symmetry::projected_symmetric_line3(self, name, workplane, a, b, axis).handle
     }
 
-    /// Add a retained 3D workplane point-symmetry relation.
+    /// Require two spatial points to be mirror images across a retained workplane.
     ///
-    /// Lowering emits exact rows for a certified unit workplane frame, the
-    /// mirrored midpoint lying on the workplane, and the point offset being
-    /// parallel to the workplane normal. This covers the SolveSpace-style
-    /// plane-symmetry relation without constructing a reflected point through
-    /// lossy coordinates.
+    /// See [`SketchConstraintKind::SymmetricWorkplane3`] for the replay equations.
     pub fn add_symmetric_workplane3(
         &mut self,
         name: impl Into<String>,
@@ -5265,6 +5243,7 @@ impl SketchSolveProblem {
                             strategy: Some(SketchResidualStrategy::ProjectedLineSymmetryPolynomial),
                             residual: parts.perpendicular_offset,
                         },
+                        direction_guard_form(&parts.axis_direction, SketchResidualStrategy::ProjectedLineSymmetryPolynomial),
                     ],
                     diagnostics,
                 }
@@ -10259,11 +10238,6 @@ impl SketchSolveProblem {
                 );
             }
             SketchConstraintKind::SymmetricLine2 { a, b, axis } => {
-                // the exact-geometric-computation model keeps
-                // geometric decisions at exact predicate replay. A reflected
-                // pair across a line is therefore certified by midpoint
-                // incidence and perpendicularity, both using the unnormalized
-                // retained line direction.
                 let (Some(a), Some(b), Some((start, end))) = (
                     self.point2_coordinates(a, constraint, rows),
                     self.point2_coordinates(b, constraint, rows),
@@ -10299,6 +10273,14 @@ impl SketchSolveProblem {
                     direction_dot2(&point_delta, &axis_direction),
                     SketchResidualStrategy::LineSymmetryPolynomial,
                 );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero mirror axis",
+                    squared_norm2(&axis_direction),
+                    SketchResidualStrategy::LineSymmetryPolynomial,
+                );
             }
             SketchConstraintKind::ProjectedSymmetricLine3 {
                 workplane,
@@ -10306,13 +10288,6 @@ impl SketchSolveProblem {
                 b,
                 axis,
             } => {
-                // This is the workplane-projected counterpart of retained
-                // line symmetry. The proof rows are exactly the 2D
-                // midpoint-on-axis and perpendicular-offset predicates after
-                // linear projection through the certified U/V frame; no
-                // reflected point or normalized projected axis is constructed.
-                // the exact-decision discipline supplies the exact replay boundary, and the unit-quaternion construction
-                // supplies the unit-quaternion frame polynomial.
                 let Some(parts) =
                     self.projected_line_symmetry_exprs(workplane, a, b, axis, constraint, rows)
                 else {
@@ -10342,13 +10317,16 @@ impl SketchSolveProblem {
                     parts.perpendicular_offset,
                     SketchResidualStrategy::ProjectedLineSymmetryPolynomial,
                 );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "nonzero projected mirror axis",
+                    squared_norm2(&parts.axis_direction),
+                    SketchResidualStrategy::ProjectedLineSymmetryPolynomial,
+                );
             }
             SketchConstraintKind::SymmetricWorkplane3 { a, b, workplane } => {
-                // This is the retained 3D mirror-plane package. Following the exactness boundary
-                //, the workplane is not normalized by a proposal engine:
-                // exact replay first checks the unit-quaternion guard, then
-                // proves midpoint incidence and normal offset using the
-                // the unit-quaternion construction unit-quaternion frame polynomial.
                 let Some(parts) = self.workplane_symmetry_exprs(workplane, a, b, constraint, rows)
                 else {
                     return;
@@ -12027,6 +12005,7 @@ impl SketchSolveProblem {
             quaternion,
             midpoint_on_axis: direction_cross2(&projected_midpoint_delta, &projected_axis),
             perpendicular_offset: direction_dot2(&projected_point_delta, &projected_axis),
+            axis_direction: projected_axis,
         })
     }
 
@@ -13276,6 +13255,8 @@ struct ProjectedLineSymmetryExprs {
     midpoint_on_axis: Expr,
     /// Dot product testing perpendicularity of the interpoint displacement to the axis.
     perpendicular_offset: Expr,
+    /// U/V direction of the mirror axis. Its squared length must be strictly positive.
+    axis_direction: [Expr; 2],
 }
 
 /// Workplane terms shared by the lower and upper point-pair inequalities.

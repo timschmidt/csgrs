@@ -4204,8 +4204,8 @@ fn sketch_line_symmetry_relations_lower_to_exact_polynomial_rows() {
         &context_from_problem(&lowered.problem),
     );
 
-    assert_eq!(lowered.problem.constraints.len(), 4);
-    assert_eq!(lowered.rows.len(), 4);
+    assert_eq!(lowered.problem.constraints.len(), 6);
+    assert_eq!(lowered.rows.len(), 6);
     assert!(lowered.rows.iter().all(|row| {
         row.strategy == Some(SketchResidualStrategy::LineSymmetryPolynomial)
             && row.status == SketchGeneratedRowStatus::Generated
@@ -4219,7 +4219,7 @@ fn sketch_line_symmetry_relations_lower_to_exact_polynomial_rows() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[3].status,
+        certification.rows[4].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 }
@@ -4241,8 +4241,8 @@ fn sketch_line_symmetry_relations_report_stale_wrong_and_non_2d_inputs() {
 
     let lowered = sketch.lower_to_problem();
 
-    assert_eq!(lowered.problem.constraints.len(), 2);
-    assert_eq!(lowered.rows.len(), 5);
+    assert_eq!(lowered.problem.constraints.len(), 3);
+    assert_eq!(lowered.rows.len(), 6);
     assert_eq!(
         lowered.rows[0].status,
         SketchGeneratedRowStatus::MissingEntity(SketchEntityHandle(999))
@@ -4314,8 +4314,8 @@ fn sketch_projected_line_symmetry_replays_workplane_midpoint_and_perpendicular_r
     );
     let forms = sketch.residual_forms_for_constraint(valid.handle);
 
-    assert_eq!(lowered.problem.constraints.len(), 6);
-    assert_eq!(lowered.rows.len(), 7);
+    assert_eq!(lowered.problem.constraints.len(), 8);
+    assert_eq!(lowered.rows.len(), 9);
     assert_eq!(
         lowered.rows.last().unwrap().status,
         SketchGeneratedRowStatus::WrongEntityKind {
@@ -4327,7 +4327,7 @@ fn sketch_projected_line_symmetry_replays_workplane_midpoint_and_perpendicular_r
         lowered.rows[0].strategy,
         Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
     );
-    assert!(lowered.rows[1..3].iter().all(|row| {
+    assert!(lowered.rows[1..4].iter().all(|row| {
         row.strategy == Some(SketchResidualStrategy::ProjectedLineSymmetryPolynomial)
             && row.status == SketchGeneratedRowStatus::Generated
     }));
@@ -4337,11 +4337,11 @@ fn sketch_projected_line_symmetry_replays_workplane_midpoint_and_perpendicular_r
             .all(|row| { matches!(row.status, CertifiedCandidateStatus::CertifiedZero { .. }) })
     );
     assert!(matches!(
-        certification.rows[5].status,
+        certification.rows[6].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 3);
+    assert_eq!(forms.forms.len(), 4);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial
