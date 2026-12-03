@@ -103,6 +103,48 @@ fn cubic_pairs_require_regular_oriented_tangents_for_g1_and_g2() {
     }
 }
 
+/// The projected polynomials 3t and 9+3u meet at x=6 for t=2 and u=−1.
+/// Both finite spans exclude that contact, for opposite parameter bounds.
+#[test]
+fn projected_cubic_tangency_replays_both_parameters_outside_their_spans() {
+    let mut s = SketchSolveProblem::new();
+    let plane = xy(&mut s);
+    let first = cubic(&mut s, "a", true);
+    let [a, b, c, d] =
+        [9, 10, 11, 12].map(|x: i32| s.add_point3d(format!("b{x}"), x.into(), 0.into(), 20.into()));
+    let second = s.add_cubic3("b", a, b, c, d);
+    let t = s.add_parameter("t", 2.into());
+    let u = s.add_parameter("u", (-1).into());
+    let contact = s.add_projected_cubic_curve_cubic_curve_tangent3(
+        "projected contact",
+        plane,
+        first,
+        t,
+        second,
+        u,
+    );
+    check_replay(&s, contact, &[], &[]);
+    check_replay(&s, contact, &[("t", 1)], &[1]);
+    check_replay(&s, contact, &[("u", 0)], &[1]);
+
+    let first_range = s.add_parameter_range("first span", t, Some(0.into()), Some(1.into()));
+    let second_range = s.add_parameter_range("second span", u, Some(0.into()), Some(1.into()));
+    let lowering = s.lower_to_problem();
+    let context = hypersolve::context_from_problem(&lowering.problem);
+    let replay = hypersolve::certify_candidate(&lowering.problem.analyze(), &context);
+    assert_eq!(replay.certified_satisfied_rows, 7);
+    assert_eq!(replay.certified_violation_rows, 2);
+    for (index, range) in [(6, first_range), (7, second_range)] {
+        let row = &lowering.rows[index];
+        assert_eq!(row.constraint, range);
+        assert!(
+            replay.rows[row.residual_index.unwrap()]
+                .status
+                .is_certified_violation()
+        );
+    }
+}
+
 /// C2 compares the two parameterized jets. Equal stationary jets with nonzero
 /// acceleration satisfy its coordinate equations in XY and in projection.
 #[test]

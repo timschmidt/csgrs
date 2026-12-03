@@ -1,7 +1,10 @@
+//! Promotion and refinement accounting across selected image maps, caches and arithmetic.
+
 use super::*;
 use crate::work_budget::{WorkBudget, WorkKind, with_budget};
 use crate::{AlgebraicRootBinaryTransformStatus, SymbolId, transform_algebraic_roots_binary};
 
+/// Wrap an upstream one-root interval with fixed source identifiers and replay its local evidence.
 fn root(coefficients: &[i64], lower: Real, upper: Real) -> AlgebraicRootRepresentation {
     let mut root = AlgebraicRootRepresentation {
         constraint_index: 2,
@@ -24,10 +27,13 @@ fn root(coefficients: &[i64], lower: Real, upper: Real) -> AlgebraicRootRepresen
     root
 }
 
+/// Form an exact rational endpoint for the separate √2 and √3 isolators.
 fn fraction(numerator: i64, denominator: u64) -> Real {
     Rational::fraction(numerator, denominator).unwrap().into()
 }
 
+/// An exhausted or budgeted attempt leaves elimination uncached. After unrestricted
+/// construction the same carrier serves both conjugates without charging another promotion.
 #[test]
 fn rational_map_budget_failure_cannot_poison_elimination_or_later_selected_roots() {
     let positive = root(&[0, -2, 0, 1], Real::one(), Real::from(2));
@@ -84,7 +90,11 @@ fn rational_map_budget_failure_cannot_poison_elimination_or_later_selected_roots
 
         assert_eq!(map.transform(&positive), expected);
         assert!(map.resultant_polynomial.get().unwrap().is_some());
-        for source in [&positive, &negative] {
+        let radical = Real::from(2).sqrt().unwrap();
+        for (source, selected_value) in [
+            (&positive, Real::from(2) + &radical),
+            (&negative, Real::from(2) - &radical),
+        ] {
             let expected =
                 transform_algebraic_root_rational_image(source, &numerator, &denominator, policy);
             let cached = with_budget(
@@ -94,12 +104,36 @@ fn rational_map_budget_failure_cannot_poison_elimination_or_later_selected_roots
                 },
                 || map.transform(source),
             );
-            assert_eq!(cached.result.unwrap(), expected);
+            let report = cached.result.unwrap();
+            assert_eq!(report, expected);
+            // At the selected roots, x²+x equals 2±√2. The cached polynomial
+            // is shared, but the isolator must still contain the chosen image.
+            let image = report.representation.unwrap();
+            assert_eq!(
+                compare_reals(
+                    &image.interval.lower,
+                    &selected_value,
+                    PredicatePolicy::STRICT
+                )
+                .value(),
+                Some(Ordering::Less)
+            );
+            assert_eq!(
+                compare_reals(
+                    &selected_value,
+                    &image.interval.upper,
+                    PredicatePolicy::STRICT
+                )
+                .value(),
+                Some(Ordering::Less)
+            );
             assert_eq!(cached.usage.promotions, 0);
         }
     }
 }
 
+/// The first nested elimination spends the parent's sole promotion. A subsequent
+/// denial also reaches a constant map until a fresh outer budget permits retry.
 #[test]
 fn polynomial_images_share_nested_promotion_limits_and_retry_exactly() {
     let source = root(&[-2, 0, 1], Real::one(), Real::from(2));
@@ -156,6 +190,8 @@ fn polynomial_images_share_nested_promotion_limits_and_retry_exactly() {
     }
 }
 
+/// Propagate each denied work kind through all four binary operations on √2
+/// and √3, and recover the original image with sufficient work.
 #[test]
 fn binary_images_report_promotion_and_refinement_exhaustion_through_arithmetic() {
     let left = root(&[-2, 0, 1], fraction(7, 5), fraction(3, 2));
@@ -226,6 +262,8 @@ fn binary_images_report_promotion_and_refinement_exhaustion_through_arithmetic()
     }
 }
 
+/// On the positive √2 selector, the maps 7, 1+x and x² require zero charged
+/// promotions and refinements through both polynomial and rational entry points.
 #[test]
 fn algebraic_image_budget_preserves_zero_cost_exact_and_affine_paths() {
     let source = root(&[-2, 0, 1], Real::one(), Real::from(2));
@@ -258,6 +296,8 @@ fn algebraic_image_budget_preserves_zero_cost_exact_and_affine_paths() {
     }
 }
 
+/// The denominator (x−1)²+1 is positive. A zero refinement budget stops its
+/// domain proof before any numerator image is published, and a fresh budget completes.
 #[test]
 fn rational_image_domain_refinement_exhaustion_stops_before_elimination() {
     let source = root(&[-2, 0, 1], Real::one(), Real::from(2));

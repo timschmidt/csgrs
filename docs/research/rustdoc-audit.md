@@ -41634,15 +41634,74 @@ in the optimized run after the final source edits. Each run reported 12 ignored
 workloads. The file inventory read all 4,645 tracked paths, including 3,052
 Rust files and 76 Cargo manifests.
 
+## Polynomial-image selection and projected cubic contact (3 December 2026)
+
+Reviewed the full Hypersolve polynomial-image implementation and its unit
+fixtures at `eadd5d25a` (P6, P19, P37). The module and constructor Rustdoc
+had described elimination and integer sample interpolation as unconditional.
+Rational points, constant relations and affine maps have direct constructions.
+General elimination tries a quotient-ring determinant first. Source replay,
+rational storage, the reduced degree sum and image isolation each have a
+separate role. The revised Rustdoc describes these paths and the report's
+coefficient normalization. Report equality includes diagnostic fields.
+
+| Scope | Review and evidence |
+| --- | --- |
+| `crates/hypersolve/src/algebraic_polynomial_image.rs` | Reviewed local source replay, point and affine construction, square-free reduction, denominator clearing, determinant and interpolation, derivative signs, endpoint ownership, closed Horner bounds, certification and resource exits. Private all-feature JSON attached prose to all 39 authored named declarations. The six derived Clone, Debug and PartialEq methods rely on their trait documentation. |
+| `crates/hypersolve/src/algebraic_polynomial_image/tests.rs` | Separated and documented the fixtures. The nonmonotone and stationary maps now compare their selected outputs directly to 2−3√2 and −4√2. For disparate denominators the independent equation is 49(55y−21)²=2·55². At both ends of the source interval the authored map has denominator 385. The generated Horner check now requires a decided order and compares point evaluation with an independent sum of powers. Positive-width, singleton and failed replay inputs retain their original coverage. |
+| `crates/hypersolve/src/algebraic_rational_image/budget_tests.rs` | Reviewed the whole file, including promotion and refinement charging through nested calls, warm cache reuse for distinct roots, pre-exhaustion and retry. With x³−2x=0 and the positive and negative nonzero roots selected separately, the warmed map x²+x must enclose the corresponding value 2+√2 or 2−√2. |
+| `crates/hypersolve/src/sketch.rs` and `crates/hypersolve/tests/sketch_cubic_contact_domains.rs` | Reviewed projected spatial cubic/cubic G1 construction, both parameter lookups, U/V jets, five proof forms and lowered row senses. In the new regression, the disjoint finite projected spans x=3t and x=9+3u have polynomial contact at t=2 and u=−1. Both directions remain regular. Changing either parameter alone fails the position row. Adding both inclusive ranges rejects exactly the first upper bound and the second lower bound. |
+
+The extracted module retained all 16 previous test names. A seventeenth
+checks normalized constant and affine maps against independent exact values
+and nondefault source identifiers. Test-configured private Rustdoc emitted
+both fixture modules and all five helper functions with prose. Compiler
+expansion located the authored documentation on all 22 registered fixture
+functions, including the three generated properties.
+
+Reviewed the historical selected sign-filter record against the current
+coarse and refined enclosure paths. Verified its 12-file archive and
+exercised the 15 selected-field tests. Checked the 24-file successive-operation
+analysis archive, its 26 synthetic analyzer controls, 21 chains and 200 steps.
+The two archived DRC smoke runs exceeded their 120-second limit at
+189.525596316 and 188.118210819 seconds of worker time. Those runs do not
+measure this revision.
+
+Verified the 138-file residual-certainty archive, the eight original failures,
+the corrected approximate receipts and the six test-log digests. The current
+residual certification counts approximate receipts as bounded unknowns. The
+six maintained public cases in `crates/hypersolve/tests/residual_certainty.rs`
+cover row status helpers, signed subterminal offsets, all three interval-box
+packages, failed-constraint receipts, missing ball selectors and filtered
+zero rank evidence.
+
+For the subsequent residual-certainty resource record, verified all 13 archived
+files. Streamed the four archive parts and checked the name, executable bit,
+size and digest of every one of the 109,301 members (2,875,171,645 bytes).
+The four recorded campaigns account for 105,144 processes and 519,936 lifetime
+cycles. The two historical stack proposals retain cumulative charges of 80
+and 104 bytes under proposed caps of 128 bytes and 2 percent. These figures
+describe the archived workloads.
+
+All 691 all-feature Hypersolve library tests passed. The 17 polynomial-image
+and five image-budget fixtures also passed with minimal features. Public
+evidence, residual-certainty and cubic-contact suites passed (12, six and
+seven cases), along with the projected G1 smoke and generated residual tests.
+Hypercurve passed 25 rational-image location tests and seven rational point
+image tests. The all-feature private Rustdoc build passed with warnings
+denied. Inspected the rendered constructor, module, report and sketch variant.
+All-feature Hypersolve library and test Clippy, workspace formatting, file
+inventory and repository budget checks passed under the session waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Selected polynomial sign-filter inventory review”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedCubicCurveCubicCurveTangent3`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Failed-constraint diagnostic ownership”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ArcCubicTangent2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
-Continue the Hypersolve unit-test review with the polynomial-image and rational-image fixtures
-in `crates/hypersolve/src/algebraic_polynomial_image.rs` and `crates/hypersolve/src/algebraic_rational_image.rs`. Continue the owning-crate implementations and remaining build/support files.
+Continue the Hypersolve unit-test review with the inline rational-image fixtures
+in `crates/hypersolve/src/algebraic_rational_image.rs`. Continue the owning-crate implementations and remaining build/support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

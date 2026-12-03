@@ -1263,16 +1263,19 @@ pub enum SketchConstraintKind {
     /// Replay checks the unit frame and compares positions and derivatives at the retained
     /// parameters in workplane coordinates. Positions must coincide. Zero cross product and
     /// strictly positive dot product certify collinear, nonzero, equally oriented velocities.
+    /// Each parameter evaluates its cubic polynomial even outside the finite span.
+    /// To require contact on both spans, add a [range](SketchSolveProblem::add_parameter_range)
+    /// from zero through one for each parameter.
     ProjectedCubicCurveCubicCurveTangent3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
         /// First retained 3D cubic Bezier entity.
         first: SketchEntityHandle,
-        /// Parameter on the first cubic.
+        /// Independent evaluation parameter for the first projected cubic.
         first_parameter: SketchParameterHandle,
         /// Second retained 3D cubic Bezier entity.
         second: SketchEntityHandle,
-        /// Parameter on the second cubic.
+        /// Independent evaluation parameter for the second projected cubic.
         second_parameter: SketchParameterHandle,
     },
     /// Require parametric C2 contact between two projected spatial cubics.
