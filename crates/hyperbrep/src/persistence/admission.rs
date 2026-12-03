@@ -15,6 +15,9 @@ use super::{
 mod shapes;
 use shapes::{Curve, Face, Pcurve, Selection, Solid, Surface, Vertex, Wire};
 
+/// Checks the archive version, record counts and per-shape limits before exact
+/// scalar decoding. On a structural error, an independently readable unsupported
+/// version takes precedence. A successful pass must consume the entire document.
 pub(super) fn check_records(json: &str, limits: &ArchiveLimits) -> Result<(), PersistenceError> {
     let mut budget = Budget {
         limits,
@@ -33,8 +36,10 @@ pub(super) fn check_records(json: &str, limits: &ArchiveLimits) -> Result<(), Pe
             // A record may precede `version` and belong to an unsupported schema.
             // Only on failure, diagnose the envelope independently; the admitted
             // path reads version and structure together in one pass.
+            /// Reads the version independently when field order exposed a record error first.
             #[derive(Deserialize)]
             struct Header {
+                /// Schema identifier used to classify the failed admission.
                 version: u32,
             }
             let mut header = serde_json::Deserializer::from_str(json);
@@ -58,20 +63,25 @@ pub(super) fn check_records(json: &str, limits: &ArchiveLimits) -> Result<(), Pe
         .map_err(|e| PersistenceError::Json(e.to_string()))
 }
 
+/// State shared by every visited record during one archive admission.
 struct Budget<'a> {
+    /// Caller limits for this decoding attempt.
     limits: &'a ArchiveLimits,
+    /// Longest dependency chain for each previously admitted selected definition, in archive order.
     dependency_depths: Vec<usize>,
+    /// Total top-level and selected-graph records visited so far.
     records: usize,
+    /// Cumulative geometry entries charged by the individual record shapes.
     geometry_elements: usize,
+    /// Cumulative topology references charged by the individual record shapes.
     topology_references: usize,
-    // Preserve typed errors across Serde's format-specific error channel.
+    /// Carries the exceeded limit and observed count through Serde's error channel.
     exceeded: Option<ArchiveLimitExceeded>,
 }
 
 impl Budget<'_> {
-    // Each counted record/entry corresponds to distinct input syntax, so the
-    // sums are bounded by the borrowed JSON byte length. No coefficients or
-    // allocation size hints are used as counts.
+    /// Records a typed limit failure when the observed value exceeds the inclusive cap.
+    /// Cumulative counts are bounded by distinct entries in the borrowed JSON.
     fn check<E: Error>(
         &mut self,
         resource: ArchiveResource,
@@ -90,15 +100,18 @@ impl Budget<'_> {
         }
     }
 
+    /// Charges one array entry before its payload is inspected.
     fn record<E: Error>(&mut self) -> Result<(), E> {
         self.records += 1;
         self.check(ArchiveResource::Records, self.records, self.limits.records)
     }
 
+    /// Checks one geometric or algebraic degree against the per-object cap.
     fn degree<E: Error>(&mut self, degree: usize) -> Result<(), E> {
         self.check(ArchiveResource::Degree, degree, self.limits.degree)
     }
 
+    /// Checks the solver step count requested by an encoded construction.
     fn solver_steps<E: Error>(&mut self, steps: usize) -> Result<(), E> {
         self.check(
             ArchiveResource::SolverSteps,
@@ -107,6 +120,7 @@ impl Budget<'_> {
         )
     }
 
+    /// Adds the entries in this geometry payload to the archive total.
     fn geometry<E: Error>(&mut self, amount: usize) -> Result<(), E> {
         self.geometry_elements += amount;
         self.check(
@@ -116,6 +130,7 @@ impl Budget<'_> {
         )
     }
 
+    /// Adds the references in this topology payload to the archive total.
     fn topology<E: Error>(&mut self, amount: usize) -> Result<(), E> {
         self.topology_references += amount;
         self.check(
@@ -126,21 +141,38 @@ impl Budget<'_> {
     }
 }
 
+/// A deserializable structural summary that can charge one record’s nested contents.
 trait Record: DeserializeOwned {
+    /// Checks this shape and charges its nested entries against the shared limits.
     fn admit<E: Error>(self, budget: &mut Budget<'_>) -> Result<(), E>;
 }
 
 impl Record for IgnoredAny {
+    /// Completes a record whose outer entry is its only charge during this pass.
     fn admit<E: Error>(self, _: &mut Budget<'_>) -> Result<(), E> {
         Ok(())
     }
 }
 
-struct Records<'a, 'b, T>(&'a mut Budget<'b>, PhantomData<T>);
-struct One<'a, 'b, T>(&'a mut Budget<'b>, PhantomData<T>);
+/// Streams one archive array and discards each summary after admission.
+struct Records<'a, 'b, T>(
+    /// Records all charges against the enclosing archive.
+    &'a mut Budget<'b>,
+    /// Each element is decoded using this record shape.
+    PhantomData<T>,
+);
+/// Charges and checks one element of a streamed record array.
+struct One<'a, 'b, T>(
+    /// Records all charges against the enclosing archive.
+    &'a mut Budget<'b>,
+    /// Type of the structural summary decoded for the charged record.
+    PhantomData<T>,
+);
 
 impl<'de, T: Record> DeserializeSeed<'de> for One<'_, '_, T> {
+    /// Admission retains only the charges in the shared budget.
     type Value = ();
+    /// Charges the entry before checking its structural summary.
     fn deserialize<D: Deserializer<'de>>(self, decoder: D) -> Result<(), D::Error> {
         // Charge before inspecting this record, including its ignored scalar payload.
         self.0.record()?;
@@ -149,17 +181,22 @@ impl<'de, T: Record> DeserializeSeed<'de> for One<'_, '_, T> {
 }
 
 impl<'de, T: Record> DeserializeSeed<'de> for Records<'_, '_, T> {
+    /// Streaming the array produces no retained collection.
     type Value = ();
+    /// Requires a sequence of records of the chosen shape.
     fn deserialize<D: Deserializer<'de>>(self, decoder: D) -> Result<(), D::Error> {
         decoder.deserialize_seq(self)
     }
 }
 
 impl<'de, T: Record> Visitor<'de> for Records<'_, '_, T> {
+    /// Each accepted element has already updated the shared budget.
     type Value = ();
+    /// Describes the array type for Serde’s shape diagnostics.
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("an array of archive records")
     }
+    /// Admits entries in stream order until the sequence ends or a charge fails.
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         while seq
             .next_element_seed(One::<T>(self.0, PhantomData))?
@@ -169,49 +206,83 @@ impl<'de, T: Record> Visitor<'de> for Records<'_, '_, T> {
     }
 }
 
+/// Recognized JSON keys for the archive envelope and its selected geometry graph.
 #[derive(Deserialize)]
 #[serde(field_identifier, rename_all = "snake_case")]
 enum Field {
+    /// Schema version in the outer archive object.
     Version,
+    /// Object containing the selected geometry tables.
     Selection,
+    /// Vertex records carrying point geometry.
     Vertices,
+    /// Model-space curve records.
     Curves,
+    /// Parameter-space curve records.
     Pcurves,
+    /// Surface records, including control grids.
     Surfaces,
+    /// Edge records charged once per entry.
     Edges,
+    /// Oriented edge uses charged once per entry.
     EdgeUses,
+    /// Wire records with edge-use references.
     Wires,
+    /// Face records with boundary references.
     Faces,
+    /// Arrays of face references.
     Shells,
+    /// Solid records with shell references.
     Solids,
+    /// Selected parameter definitions in dependency order.
     Parameters,
+    /// Curves retained as point sources in the selection graph.
     PointSources,
+    /// Parameter-space curves retained by selected geometry.
     PcurveSources,
+    /// Polynomial definitions shared by selected geometry.
     PolynomialSources,
+    /// Any other key, whose value this resource pass skips.
     #[serde(other)]
     Ignore,
 }
 
-struct Envelope<'a, 'b>(&'a mut Budget<'b>);
-struct Graph<'a, 'b>(&'a mut Budget<'b>);
+/// Reads the format version and routes top-level arrays to their admission shapes.
+struct Envelope<'a, 'b>(
+    /// Shared counts and depth information for this archive.
+    &'a mut Budget<'b>,
+);
+/// Streams the selected geometry tables into the enclosing archive budget.
+struct Graph<'a, 'b>(
+    /// Shared counts and depth information for this archive.
+    &'a mut Budget<'b>,
+);
 
 impl<'de> DeserializeSeed<'de> for Envelope<'_, '_> {
+    /// Schema version read alongside the resource counts.
     type Value = u32;
+    /// Requires the outer archive to be a JSON object.
     fn deserialize<D: Deserializer<'de>>(self, decoder: D) -> Result<u32, D::Error> {
         decoder.deserialize_map(self)
     }
 }
 impl<'de> DeserializeSeed<'de> for Graph<'_, '_> {
+    /// Graph charges remain in the enclosing budget.
     type Value = ();
+    /// Requires the selected geometry tables to be stored in an object.
     fn deserialize<D: Deserializer<'de>>(self, decoder: D) -> Result<(), D::Error> {
         decoder.deserialize_map(self)
     }
 }
 impl<'de> Visitor<'de> for Envelope<'_, '_> {
+    /// Schema version used by the caller to select the archive format.
     type Value = u32;
+    /// Describes the top-level object for Serde’s diagnostics.
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("an archive object")
     }
+    /// Reads exactly one version and streams recognized records. Once an unsupported
+    /// version is known, skips later payloads for version diagnosis.
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<u32, A::Error> {
         let mut version = None;
         while let Some(field) = map.next_key::<Field>()? {
@@ -248,10 +319,13 @@ impl<'de> Visitor<'de> for Envelope<'_, '_> {
     }
 }
 impl<'de> Visitor<'de> for Graph<'_, '_> {
+    /// Successful admission leaves depth and count information in the budget.
     type Value = ();
+    /// Names the selected graph when reporting an unexpected JSON type.
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a selected geometry graph")
     }
+    /// Routes each known source table to its matching summary and skips unknown keys.
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         while let Some(field) = map.next_key::<Field>()? {
             match field {

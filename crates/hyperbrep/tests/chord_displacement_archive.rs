@@ -351,6 +351,11 @@ fn oblique_displacement_replays_before_independent_incidence_split_and_projectio
                     .unwrap()
             );
             let midpoint = expected(4.into(), q(185, 6));
+            // A vertical displacement cannot lie on the line with direction (−7,24).
+            let off_line = expected(4.into(), q(185, 6) + Real::from(2).powi_i64(-80).unwrap());
+            assert!(matches!(curve.point_locations(&off_line).unwrap(),
+                CurvePointLocations2::Locations(visits) if visits.is_empty()));
+
             let CurvePointLocations2::Locations(locations) =
                 curve.point_locations(&midpoint).unwrap()
             else {
@@ -371,6 +376,18 @@ fn oblique_displacement_replays_before_independent_incidence_split_and_projectio
             let path =
                 CurvePath2::try_new(again.pcurves().map(|p| p.curve().clone()).collect()).unwrap();
             assert_eq!(path.curves().len(), 2);
+            assert!(
+                path.curves()[0]
+                    .start()
+                    .coincides_with(&expected(q(15, 2), q(113, 6)))
+                    .unwrap()
+            );
+            assert!(
+                path.curves()[1]
+                    .end()
+                    .coincides_with(&expected(q(1, 2), q(257, 6)))
+                    .unwrap()
+            );
             assert!(path.curves()[0].end().coincides_with(&midpoint).unwrap());
             assert!(path.curves()[1].start().coincides_with(&midpoint).unwrap());
             let projection = path

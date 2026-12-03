@@ -1,25 +1,47 @@
-//! Logical dependencies are counted without decoding scalar payloads.
+//! Measure the longest construction path in a serialized selected-definition graph.
+//!
+//! Admission visits definitions in archive order and retains one depth per entry.
+//! Reading a reference reuses the earlier depth. Reading parallel-fidelity geometry
+//! uses its own reported dependency depth. Scalar decoding and typed reference
+//! validation take place during replay.
 use super::*;
 
-// Malformed references remain the full decoder's responsibility. Admission
-// still charges array sizes and depths before touching exact scalar values.
+/// Metadata view of a field expected to contain a definition index. Admission
+/// can continue counting other records when the full decoder must diagnose this field.
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(in crate::persistence::admission) enum Index {
-    Valid(usize),
-    Invalid(IgnoredAny),
+    /// A nonnegative integer representable on this target.
+    Valid(
+        /// Position in the selected-definition array.
+        usize,
+    ),
+    /// A value of another shape, consumed by the metadata pass.
+    Invalid(
+        /// Its contents have no dependency index to look up.
+        IgnoredAny,
+    ),
 }
 
+/// Only an explicit selected reference contributes a prior definition’s depth.
 #[derive(Default)]
-pub(in crate::persistence::admission) struct Parameter(Option<usize>);
+pub(in crate::persistence::admission) struct Parameter(
+    /// Index carried by the parameter’s `Selected` field, if present.
+    Option<usize>,
+);
 impl<'de> Deserialize<'de> for Parameter {
+    /// Consume the parameter payload and retain its selected index, if any.
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        /// Serde visitor for the dependency-bearing portion of a parameter.
         struct Reference;
         impl<'de> Visitor<'de> for Reference {
+            /// Metadata passed to the longest-path calculation.
             type Value = Parameter;
+            /// Describe the metadata payload in a deserializer error.
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("a parameter record, admitted without scalar decoding")
             }
+            /// Inspect the Selected field and consume unrelated values without constructing scalars.
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Parameter, A::Error> {
                 let mut selected = None;
                 while let Some(key) = map.next_key::<String>()? {
@@ -33,25 +55,32 @@ impl<'de> Deserialize<'de> for Parameter {
                 }
                 Ok(Parameter(selected))
             }
+            /// Drain the sequence and return an inline parameter with no reference.
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Parameter, A::Error> {
                 while seq.next_element::<IgnoredAny>()?.is_some() {}
                 Ok(Parameter::default())
             }
+            /// A boolean supplies no selected reference.
             fn visit_bool<E: Error>(self, _: bool) -> Result<Parameter, E> {
                 Ok(Parameter::default())
             }
+            /// An untagged signed number supplies no selected reference.
             fn visit_i64<E: Error>(self, _: i64) -> Result<Parameter, E> {
                 Ok(Parameter::default())
             }
+            /// An untagged unsigned number supplies no selected reference.
             fn visit_u64<E: Error>(self, _: u64) -> Result<Parameter, E> {
                 Ok(Parameter::default())
             }
+            /// An untagged floating-point number supplies no selected reference.
             fn visit_f64<E: Error>(self, _: f64) -> Result<Parameter, E> {
                 Ok(Parameter::default())
             }
+            /// Inline scalar text contributes no selected reference.
             fn visit_str<E: Error>(self, _: &str) -> Result<Parameter, E> {
                 Ok(Parameter::default())
             }
+            /// An empty payload contributes no selected reference.
             fn visit_unit<E: Error>(self) -> Result<Parameter, E> {
                 Ok(Parameter::default())
             }
@@ -59,16 +88,20 @@ impl<'de> Deserialize<'de> for Parameter {
         decoder.deserialize_any(Reference)
     }
 }
+/// Look up an earlier definition. An unavailable index contributes zero here
+/// and remains subject to full reference validation before admission as geometry.
 fn referenced(index: usize, depths: &[usize]) -> usize {
     // Forward/missing/wrongly typed references are rejected during replay.
     // They cannot hide an accepted dependency from this backwards DAG pass.
     depths.get(index).copied().unwrap_or(0)
 }
 impl Parameter {
+    /// Return the prior depth verbatim, or zero for an inline parameter.
     fn depth(&self, depths: &[usize]) -> usize {
         self.0.map_or(0, |index| referenced(index, depths))
     }
 }
+/// Use the deepest parameter dependency, with zero for an empty collection.
 fn parameters(parameters: &[Parameter], depths: &[usize]) -> usize {
     parameters
         .iter()
@@ -76,10 +109,14 @@ fn parameters(parameters: &[Parameter], depths: &[usize]) -> usize {
         .max()
         .unwrap_or(0)
 }
+/// Measure both trim parameters of an optional range.
 fn range(range: &Option<[Parameter; 2]>, depths: &[usize]) -> usize {
     range.as_ref().map_or(0, |range| parameters(range, depths))
 }
 impl Selection {
+    /// Compute this graph entry’s depth from already visited definitions. A base
+    /// root contributes zero, a planar point uses its construction depth, and a
+    /// chord, parameter image or point query adds one level to its deepest input.
     pub(super) fn dependency_depth(&self, depths: &[usize]) -> usize {
         match self {
             Self::PlanarPoint(point) => point.depth(depths),
@@ -105,6 +142,8 @@ impl Selection {
     }
 }
 impl PlanarPoint {
+    /// Reuse direct reference depth, count coordinates as leaves and add one
+    /// level for a constructed point above its deepest curve, point or parameter.
     fn depth(&self, depths: &[usize]) -> usize {
         let child = match self {
             Self::Reference(index) => return referenced(*index, depths),
@@ -134,6 +173,9 @@ impl PlanarPoint {
     }
 }
 impl Pcurve {
+    /// Measure a curve used as a point dependency. A chord reference reuses its
+    /// selected definition. An inline chord or ranged source adds a level, and
+    /// parallel-fidelity data carries its nested definition’s measured depth.
     fn depth(&self, depths: &[usize]) -> usize {
         match self {
             Self::ParallelFidelity { definition, .. } => definition.0.dependency_depth,

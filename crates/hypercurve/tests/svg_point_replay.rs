@@ -1303,6 +1303,11 @@ fn oblique_chord_displacement_replays_before_independent_split_and_projection() 
                     .unwrap()
             );
             let midpoint = expected(4.into(), q(185, 6));
+            // A vertical displacement cannot lie on the line with direction (−7,24).
+            let off_line = expected(4.into(), q(185, 6) + Real::from(2).powi_i64(-80).unwrap());
+            assert!(matches!(curve.point_locations(&off_line).unwrap(),
+                CurvePointLocations2::Locations(visits) if visits.is_empty()));
+
             let CurvePointLocations2::Locations(locations) =
                 curve.point_locations(&midpoint).unwrap()
             else {
@@ -1315,6 +1320,27 @@ fn oblique_chord_displacement_replays_before_independent_split_and_projection() 
             assert!(first.end().coincides_with(&midpoint).unwrap());
             assert!(second.start().coincides_with(&midpoint).unwrap());
             let path = CurvePath2::try_new(vec![first, second]).unwrap();
+            let again = import_svg_document(&document(path)).unwrap();
+            let [path] = again.paths() else {
+                panic!("expected one split path")
+            };
+            let [first, second] = path.curves() else {
+                panic!("expected two oriented pieces")
+            };
+            assert!(
+                first
+                    .start()
+                    .coincides_with(&expected(q(15, 2), q(113, 6)))
+                    .unwrap()
+            );
+            assert!(first.end().coincides_with(&midpoint).unwrap());
+            assert!(second.start().coincides_with(&midpoint).unwrap());
+            assert!(
+                second
+                    .end()
+                    .coincides_with(&expected(q(1, 2), q(257, 6)))
+                    .unwrap()
+            );
             let projection = path
                 .project_to_finite_polyline(
                     &hypercurve::FiniteProjectionOptions::try_new(1e-6).unwrap(),
@@ -1331,13 +1357,6 @@ fn oblique_chord_displacement_replays_before_independent_split_and_projection() 
             ]) {
                 assert!((point[0] - x).abs() < 1e-10 && (point[1] - y).abs() < 1e-10);
             }
-            let again = import_svg_document(&document(path)).unwrap();
-            assert!(
-                again.paths()[0].curves()[0]
-                    .end()
-                    .coincides_with(&midpoint)
-                    .unwrap()
-            );
             assert_eq!(document(replay.paths()[0].clone()), text);
         });
         assert_eq!(outcome.certainty(), CurveCertainty::Certified);

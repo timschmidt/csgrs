@@ -5,7 +5,10 @@
 //! [`TwoSquareRootExpression`] is
 //! `rational + first*sqrt(A) + second*sqrt(B) + product*sqrt(A)*sqrt(B)`.
 //! The radicands are supplied to the operations that need them, so the same
-//! coefficients can be replayed against either sign branch.
+//! coefficients can be replayed against either sign branch. Arithmetic uses
+//! the formal relations g²=D or g²=A, h²=B. Real evaluation additionally
+//! needs admissible radicands and a choice of sheet. A conjugate norm can
+//! vanish even when the selected real value is nonzero.
 
 use hyperreal::Real;
 
@@ -19,7 +22,9 @@ use crate::tensor_support::{
 
 /// Exact polynomial arithmetic shared by radical expression coefficients.
 ///
-/// Every operation returns `None` on a shape mismatch or allocation failure.
+/// Implementations combine compatible axes and propagate failure of checked
+/// shape, size and coefficient-storage operations as `None`. The methods
+/// perform coefficient arithmetic without selecting roots or deciding signs.
 pub trait ExactPolynomialRing: Clone + Sized {
     /// Returns the zero polynomial with the smallest shape compatible with `self`.
     fn zero_like(&self) -> Option<Self>;
@@ -31,7 +36,7 @@ pub trait ExactPolynomialRing: Clone + Sized {
     fn scale(&self, scale: &Real) -> Option<Self>;
     /// Returns the exact product.
     fn multiply(&self, other: &Self) -> Option<Self>;
-    /// Returns an exact weighted sum in one result.
+    /// Combine a nonempty list of scaled polynomials in a common coefficient layout.
     fn linear_combination(terms: &[(&Self, &Real)]) -> Option<Self>;
     /// Returns a signed sum of products in one result, subtracting each
     /// product whose flag is set.
@@ -39,48 +44,62 @@ pub trait ExactPolynomialRing: Clone + Sized {
 }
 
 impl ExactPolynomialRing for DenseTensorPolynomial {
+    /// Create a constant zero with one coefficient along each existing axis.
     fn zero_like(&self) -> Option<Self> {
         Self::zero(vec![1; self.dimensions().len()])
     }
+    /// Add same-rank tensors, embedding both coefficient grids in their common extents.
     fn add(&self, other: &Self) -> Option<Self> {
         Self::add(self, other)
     }
+    /// Subtract same-rank tensors in their common extents.
     fn subtract(&self, other: &Self) -> Option<Self> {
         Self::subtract(self, other)
     }
+    /// Scale each coefficient while keeping the original axis extents.
     fn scale(&self, scale: &Real) -> Option<Self> {
         Self::scale(self, scale)
     }
+    /// Convolve same-rank coefficient grids with checked result dimensions.
     fn multiply(&self, other: &Self) -> Option<Self> {
         Self::multiply(self, other)
     }
+    /// Accumulate a nonempty weighted sum on the common tensor axes.
     fn linear_combination(terms: &[(&Self, &Real)]) -> Option<Self> {
         Self::linear_combination(terms)
     }
+    /// Convolve each signed product directly into a common same-rank result.
     fn sum_products(terms: &[(&Self, &Self, bool)]) -> Option<Self> {
         Self::sum_products(terms)
     }
 }
 
 impl ExactPolynomialRing for TrivariatePolynomial {
+    /// Create a trivariate constant with a single zero coefficient.
     fn zero_like(&self) -> Option<Self> {
         Self::from_axis_polynomial(&[Real::zero()], 0)
     }
+    /// Embed both three-axis grids in common extents and add their coefficients.
     fn add(&self, other: &Self) -> Option<Self> {
         Self::add(self, other)
     }
+    /// Subtract the embedded coefficients on the three polynomial axes.
     fn subtract(&self, other: &Self) -> Option<Self> {
         Self::subtract(self, other)
     }
+    /// Multiply each stored trivariate coefficient by the given scalar.
     fn scale(&self, scale: &Real) -> Option<Self> {
         Self::scale(self, scale)
     }
+    /// Convolve the three-axis power coefficients of both factors.
     fn multiply(&self, other: &Self) -> Option<Self> {
         Self::multiply(self, other)
     }
+    /// Accumulate the weighted terms using the largest extent on each axis.
     fn linear_combination(terms: &[(&Self, &Real)]) -> Option<Self> {
         Self::linear_combination(terms)
     }
+    /// Accumulate signed trivariate products with checked convolution extents.
     fn sum_products(terms: &[(&Self, &Self, bool)]) -> Option<Self> {
         Self::sum_products(terms)
     }
@@ -89,7 +108,7 @@ impl ExactPolynomialRing for TrivariatePolynomial {
 /// `rational + radical*sqrt(D)` with exact polynomial coefficients.
 #[derive(Clone, Debug)]
 pub struct SquareRootExpression<P> {
-    /// Rational part.
+    /// Coefficient independent of the square-root generators.
     pub rational: P,
     /// Coefficient of `sqrt(D)`.
     pub radical: P,
@@ -183,7 +202,7 @@ impl<P: ExactPolynomialRing> SquareRootExpression<P> {
 /// with exact polynomial coefficients.
 #[derive(Clone, Debug)]
 pub struct TwoSquareRootExpression<P> {
-    /// Rational part.
+    /// Coefficient independent of the square-root generators.
     pub rational: P,
     /// Coefficient of `sqrt(A)`.
     pub first: P,
@@ -460,7 +479,8 @@ impl TwoSquareRootExpression<DenseTensorPolynomial> {
                 .into_iter()
                 .all(dense_tensor_is_stored_zero)
     }
-    /// Reduces every part modulo the selected-root defining relations.
+    /// Reduce source powers modulo the defining equation on each selected axis.
+    /// Preserve the trailing free output axis. Every component must have that rank.
     pub fn reduced(&self, sources: &[AlgebraicRootRepresentation]) -> Option<Self> {
         Some(TwoSquareRootExpression {
             rational: dense_reduce_selected_root_relations(self.rational.clone(), sources)?,
@@ -469,8 +489,9 @@ impl TwoSquareRootExpression<DenseTensorPolynomial> {
             product: dense_reduce_selected_root_relations(self.product.clone(), sources)?,
         })
     }
-    /// Canonicalizes a coefficient-field value at the retained source tuple.
-    /// Unlike [`Self::reduced`], these tensors have no free output axis.
+    /// Reduce each component on the source axes only. The remainders agree with
+    /// the inputs at the selected tuple. A reducible defining equation can leave
+    /// a nonzero remainder that vanishes on the selected component.
     pub fn reduced_at_source_tuple(&self, sources: &[AlgebraicRootRepresentation]) -> Option<Self> {
         Some(TwoSquareRootExpression {
             rational: dense_reduce_selected_tuple_relations(self.rational.clone(), sources)?,
@@ -479,8 +500,10 @@ impl TwoSquareRootExpression<DenseTensorPolynomial> {
             product: dense_reduce_selected_tuple_relations(self.product.clone(), sources)?,
         })
     }
-    /// Enumerates conjugate-sheet zeros without multiplicities introduced only
-    /// by absent generators. Callers must still replay the authored sheet.
+    /// Eliminate the radical variables to obtain a polynomial in the free
+    /// output and retained source axes. Skip redundant squaring when a radical
+    /// coefficient is stored zero, preserving radicand factors that may vanish.
+    /// A zero of the returned polynomial still needs a selected-sheet check.
     pub fn projection(
         &self,
         first_speed_squared: &DenseTensorPolynomial,

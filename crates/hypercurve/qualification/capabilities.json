@@ -14902,12 +14902,12 @@
         {
           "stage": "incidence_order",
           "outcome": "exact_success",
-          "assertion": "Independent selected midpoint has one incident location."
+          "assertion": "The independently selected midpoint has one incident location. Its vertical displacement by 2^-80 has none."
         },
         {
           "stage": "restriction_reconstruction",
           "outcome": "exact_success",
-          "assertion": "Exact split endpoints survive another replay before finite projection."
+          "assertion": "After splitting, a second replay preserves both oriented pieces, their original endpoints and the shared midpoint before finite projection."
         }
       ],
       "oracle": "Independent selected coordinates and exact incidence; projected display endpoints checked separately.",

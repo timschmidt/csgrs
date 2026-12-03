@@ -6,6 +6,8 @@ use hyperbrep::{
 };
 use serde_json::{Value, json};
 
+/// Serialize a 2 × 3 × 4 cuboid whose exact volume and canonical bytes can be checked on
+/// retry.
 fn source() -> String {
     builder::cuboid(
         Point3::origin(),
@@ -17,8 +19,8 @@ fn source() -> String {
     .unwrap()
 }
 
-// This oracle operates on a parsed tree, independently of the production byte
-// scanner. Keys and values are distinct tokens, including ignored input fields.
+/// Count container depth and tokens on a parsed JSON tree independently of the byte
+/// scanner. Object keys count as tokens.
 fn tree_usage(value: &Value) -> (usize, usize) {
     let children: Vec<_> = match value {
         Value::Array(values) => values.iter().map(tree_usage).collect(),
@@ -32,6 +34,7 @@ fn tree_usage(value: &Value) -> (usize, usize) {
     )
 }
 
+/// Set the three syntax caps to the measured bytes, depth and tokens of this fixture.
 fn exact_limits(json: &str) -> ArchiveLimits {
     let tree: Value = serde_json::from_str(json).unwrap();
     let (nesting_depth, tokens) = tree_usage(&tree);
@@ -43,6 +46,8 @@ fn exact_limits(json: &str) -> ArchiveLimits {
     }
 }
 
+/// Check the typed resource, allowance and observation, including the exposed error
+/// source.
 fn exhausted(json: &str, limits: ArchiveLimits, expected: ArchiveLimitExceeded) {
     let error = RawModel::from_json(json, &limits).unwrap_err();
     assert_eq!(error, PersistenceError::ResourceLimit(expected));
@@ -50,6 +55,8 @@ fn exhausted(json: &str, limits: ArchiveLimits, expected: ArchiveLimitExceeded) 
     assert!(error.to_string().contains("limit exceeded"));
 }
 
+/// Lower each measured syntax cap by one, then reload at the inclusive boundary and check
+/// canonical bytes and volume.
 #[test]
 fn each_input_limit_accepts_its_boundary_and_allows_an_exact_retry() {
     let json = source();
@@ -85,6 +92,7 @@ fn each_input_limit_accepts_its_boundary_and_allows_an_exact_retry() {
     }
 }
 
+/// Check the byte charge for a padded UTF-8 document and retry with its full byte length.
 #[test]
 fn whitespace_and_multibyte_strings_consume_the_byte_allowance() {
     let mut tree: Value = serde_json::from_str(&source()).unwrap();
@@ -110,6 +118,8 @@ fn whitespace_and_multibyte_strings_consume_the_byte_allowance() {
         .unwrap();
 }
 
+/// Verify exact token charging inside quoted input and preservation of the geometry on
+/// replay.
 #[test]
 fn quoted_delimiters_and_escapes_do_not_inflate_structure_counts() {
     let mut tree: Value = serde_json::from_str(&source()).unwrap();
@@ -139,6 +149,8 @@ fn quoted_delimiters_and_escapes_do_not_inflate_structure_counts() {
     );
 }
 
+/// Check that syntax limits also cover skipped fields and precede version and syntax
+/// diagnostics.
 #[test]
 fn unknown_fields_consume_limits_before_version_or_record_decoding() {
     // The version is intentionally old: admission must precede the header pass.
@@ -189,6 +201,8 @@ fn unknown_fields_consume_limits_before_version_or_record_decoding() {
     );
 }
 
+/// Distinguish invalid JSON, incomplete current archives and recognized unsupported
+/// versions.
 #[test]
 fn admission_does_not_replace_json_or_version_validation() {
     let limits = ArchiveLimits::default();

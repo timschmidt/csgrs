@@ -37819,18 +37819,98 @@ function pages using temporary copies with test attributes removed. The two
 map and SVG targets now document their helper functions as well. The broader
 repository file and configuration audit remains open.
 
+## Real radical domains, chord directions and archive admission (2 December 2026)
+
+### Hypersolve
+
+Whole-file review of `crates/hypersolve/src/radical_expression.rs` covered
+each coefficient of sums, products and norms in the formal quadratic
+extensions. The dense reduction uses selected source equations. Projection
+leaves a free axis for the output. The projection of √t has polynomial −t
+under the implementation’s norm convention. The remainder x−1 modulo
+(x−1)(x−2) is nonzero in the ring and zero at the selected root 1. These
+independent expectations are now tested in
+`crates/hypersolve/tests/represented_root_signs.rs`.
+
+On `e8f8b1c00` the one-root sign returned a coefficient’s sign for a
+multiple of √0. Both direct and projected two-root paths need the selected
+real domains before dropping a generator. The sign routines in
+`crates/hypersolve/src/represented_root.rs` now certify each domain by an
+enclosure or strict selected-tuple sign. Tests cover both signs of a
+coefficient, a negative radicand with zero coefficient, an undecided strict
+proof, reached work exhaustion and fresh retry. The projected-zero caller
+still supplies the norm-zero premise. The conditional interval routine
+skips unused generators, but now checks their tensor ranks. The wrong-rank
+regression in `crates/hypersolve/tests/represented_roots.rs` failed before
+the fix. Release all-feature tests passed 23 sign, 72 represented-root,
+13 selected-join and 99 recursive field, embedding and sign cases.
+
+### Hypercurve and HyperBRep
+
+On the same revision, a cardinal chord returned a certified direction after
+the active operation had already been denied a promotion. The private
+unit-direction path in `crates/hypercurve/src/bezier_offset.rs` now checks
+for reached exhaustion before reuse and after construction. Both quotient
+coordinates preserve resource reasons through Hypersolve’s pair classification.
+The regression in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+also tests a fresh zero-promotion allowance on cardinal and (3,4) chords.
+
+The SVG and BRep oblique-displacement tests now exclude a point displaced
+from the midpoint by 2⁻⁸⁰ and check both oriented endpoint pairs after the
+second exact replay. The finite projection consumes that result. The two
+corresponding sections of `crates/hypercurve/FUTURE_WORK.md` and the
+capability catalog identify these assertions. Historical archive-size
+measurements were not repeated.
+
+Whole-file review of `crates/hyperbrep/src/persistence/admission.rs` and
+`crates/hyperbrep/src/persistence/admission/shapes/dependency_depth.rs`
+covered the record and graph visitors, their associated types, tuple
+fields and function-local Serde definitions. The structural pass counts
+records before decoding their payloads and uses previously visited depths
+to calculate dependency depth. Typed reference and scalar validation belong
+to later decoding and replay. The version-only reader handles a record error
+that preceded an unsupported version in the input.
+
+Whole-file review of `crates/hyperbrep/tests/archive_limits.rs` and
+`crates/hyperbrep/tests/archive_structure.rs` covered the independent
+JSON-tree counts, structural quotas and version precedence. The per-table
+record test now includes the selected polynomial-source table. A successful
+retry checks canonical archive bytes and, for the cuboid, exact volume 24.
+
+### Validation
+
+The private compiler inventories found attached prose on 56 of 60 named
+items in the radical-expression module, 63 of 64 in record admission and
+16 of 18 in dependency-depth admission. The seven remaining entries are
+derived methods for Clone, Debug, Deserialize and Default. The expanded
+HyperBRep source retains the function-local header, its generated decoder
+and the parameter-reference visitor. The oblique SVG capability matrix
+witness passed after the unit-direction fix. The integration register remains
+at 112 whole-file reviews out of 115. The wider repository audit remains open.
+
+All seven focused Hypercurve unit cases passed, including shared analytic
+tangents, exact cusp intersections, radical conjugates and budget retry.
+Release all-feature runs passed all 15 SVG replay tests, five BRep chord
+archive tests, six selected coefficient-root tests, five archive syntax-limit
+tests and eight archive structure tests. The three owner libraries built with
+private Rustdoc and warnings denied. Checked the rendered sign, chord tensor,
+unit-direction and admission pages. Compared all 128 registered tests in six
+integration targets against their source declarations and rendered their
+function pages using temporary copies with the test attributes removed.
+Focused Clippy passed with warnings denied. The scope inventory contains
+4,606 tracked files, including 3,014 Rust files and 76 Cargo manifests.
+
 ## Next work
 
 The integration register still has three partial files. Resume the Hypercurve
-future-work ledger at “Review: quotient and oblique displacement compositions”.
+future-work ledger at “Polynomial finite projection and whole-branch SVG replay”.
 Resume the interval progress ledger
 at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
-In Hypersolve, continue the represented-root review at the multi-radical sign
-proofs and the tensor output-relation selection contract. Trace reached budget
-receipts through the independent and correlated chord-unit-direction fallbacks.
+In Hypersolve, continue the represented-root review at the tensor
+output-relation selection contract.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

@@ -705,6 +705,18 @@ fn projected_zero_cases() -> Vec<(
 fn two_square_root_sums_select_the_authored_sheet() {
     let context = Context::strict();
     for (label, expression, first, second, value) in projected_zero_cases() {
+        // Independently form the complete conjugate norm in the coefficient ring.
+        // This establishes the premise required by the projected-sheet entry point.
+        let norm = expression
+            .second_norm(&first, &second)
+            .unwrap()
+            .projection(&first)
+            .unwrap();
+        assert_eq!(
+            dense_polynomial_tuple_sign(&norm, &[sqrt2()], &context),
+            Ok(Classification::Decided(RealSign::Zero)),
+            "{label} norm"
+        );
         let expected = certified_sign(&value);
         assert_eq!(
             dense_two_positive_square_root_sum_sign(
@@ -729,6 +741,133 @@ fn two_square_root_sums_select_the_authored_sheet() {
             "{label} at a projected zero"
         );
     }
+}
+
+/// The same polynomial x²−2 vanishes at either √2 conjugate. A single radical
+/// with that radicand drops out, while a negative selected radicand has no real sign.
+#[test]
+fn one_radical_sign_verifies_the_domain_before_using_component_signs() {
+    let zero_at_source = on_axis(1, 0, ints(&[-2, 0, 1]));
+    for mode in [Mode::Strict, Mode::Approximate] {
+        let ctx = Context::new(mode, Authority::Defer, false);
+        for coefficient in [-1, 1] {
+            assert_eq!(
+                dense_positive_square_root_sum_sign(
+                    &c(0),
+                    &c(coefficient),
+                    &zero_at_source,
+                    &[sqrt2()],
+                    &ctx
+                ),
+                Ok(Classification::Decided(RealSign::Zero))
+            );
+        }
+        for coefficient in [0, 1] {
+            assert_eq!(
+                dense_positive_square_root_sum_sign(
+                    &c(1),
+                    &c(coefficient),
+                    &x(),
+                    &[negative_sqrt2()],
+                    &ctx
+                ),
+                Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+            );
+        }
+        assert_eq!(ctx.policy.observed.get(), 0);
+    }
+}
+
+/// Direct and projected signs both validate the two real sheets, even if a
+/// zero coefficient or the other zero radicand would erase the offending term.
+#[test]
+fn two_radical_signs_validate_both_sheets_before_collapsing_a_term() {
+    let ctx = Context::strict();
+    let product = two_root(c(0), c(0), c(0), c(1));
+    for sign in [
+        dense_two_positive_square_root_sum_sign,
+        dense_two_positive_square_root_sum_sign_at_projected_zero,
+    ] {
+        for (first, second) in [(0, 2), (2, 0), (0, 0)] {
+            assert_eq!(
+                sign(&product, &c(first), &c(second), &[sqrt2()], &ctx),
+                Ok(Classification::Decided(RealSign::Zero))
+            );
+        }
+        for (first, second) in [(0, -1), (-1, 0)] {
+            assert_eq!(
+                sign(&product, &c(first), &c(second), &[sqrt2()], &ctx),
+                Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+            );
+        }
+        let all_zero = two_root(c(0), c(0), c(0), c(0));
+        assert_eq!(
+            sign(&all_zero, &c(1), &c(1), &[non_unit_root()], &ctx),
+            Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+        );
+        // The opposite sheet vanishes, while the selected value is 1 + √1 = 2.
+        for (expr, first, second) in [
+            (two_root(c(1), c(0), c(1), c(0)), 0, 1),
+            (two_root(c(1), c(1), c(0), c(0)), 1, 0),
+        ] {
+            assert_eq!(
+                sign(&expr, &c(first), &c(second), &[sqrt2()], &ctx),
+                Ok(Classification::Decided(RealSign::Positive))
+            );
+        }
+    }
+}
+
+/// A bounded exact pass that cannot separate the radicand must propagate its
+/// blocker through a same-sign shortcut. Retry outside that pass on the same data.
+#[test]
+fn radical_domains_require_strict_evidence_and_preserve_retry() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let ctx = Context::new(Mode::Approximate, Authority::Defer, true);
+    let sources = [sqrt2()];
+    // The source box [1,2] straddles 3/2. At its selected root, 3−2√2 > 0.
+    let speed = linear(3, -2);
+    let sign = |policy: &Context| {
+        dense_positive_square_root_sum_sign(&c(1), &c(1), &speed, &sources, policy).unwrap()
+    };
+    assert_eq!(
+        sign(&ctx),
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    );
+    assert_eq!(ctx.policy.observed.get(), 0);
+
+    let denied = with_budget(WorkBudget::ZERO, || {
+        assert!(consume(WorkKind::RootRefinement, 1).is_err());
+        assert_eq!(
+            sign(&ctx),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(
+        sign(&Context::strict()),
+        Classification::Decided(RealSign::Positive)
+    );
+}
+
+/// The free-axis projection of √t retains the event t=0. On source axes a
+/// remainder may instead vanish only at the selected root of a reducible equation.
+#[test]
+fn radical_projection_and_tuple_reduction_preserve_their_distinct_axes() {
+    let generator = TwoSquareRootExpression::from_first_radical(c(1)).unwrap();
+    let projection = generator.projection(&x(), &c(1), &[]).unwrap();
+    assert_eq!(projection.coefficients(), &ints(&[0, -1]));
+    let source = root(&[2, -3, 1], q(1, 2), q(3, 2));
+    let expression = TwoSquareRootExpression::from_rational(linear(-1, 1)).unwrap();
+    let reduced = expression
+        .reduced_at_source_tuple(std::slice::from_ref(&source))
+        .unwrap();
+    assert_eq!(reduced.rational.coefficients(), &ints(&[-1, 1]));
+    assert!(!reduced.is_stored_zero());
+    assert_eq!(
+        dense_polynomial_tuple_sign(&reduced.rational, &[source], &Context::strict()),
+        Ok(Classification::Decided(RealSign::Zero))
+    );
 }
 
 /// Reduce x² − 2 on the selected √2 before deciding its projected-zero sign.

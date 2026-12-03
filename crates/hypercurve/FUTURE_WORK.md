@@ -3516,6 +3516,10 @@ consumed decisions. Projected values never supply an exact incidence decision.
 All 11 selected join-retention and 15 SVG point-replay cases pass. Broader
 composition coverage and the archive sharing/depth fix remain separate work.
 
+The December review follows the oblique displacement through its second SVG
+replay. Each split piece must retain both oriented endpoints. An independently
+constructed point displaced vertically from the midpoint by 2⁻⁸⁰ has no
+incidence. The finite projection consumes the reloaded pieces.
 
 ## Review: shared BRep dependencies and depth admission (P2/P5/P6/P15/P18-P20/P26/P35/P36)
 
@@ -3559,6 +3563,10 @@ strict/approximate/strict policies. Display coordinates never supply the
 incidence or splitting proof. This adds a consumer witness without a new
 geometry algorithm; the existing implementation ledger records this increment.
 
+The December archive witness checks the same off-chord point and all four
+oriented endpoints after reloading the split. The metadata visitor follows
+backward references when computing the longest dependency path. Definition
+replay checks that each reference exists and has the required type.
 
 ## Polynomial finite projection and whole-branch SVG replay (2026-10-29)
 

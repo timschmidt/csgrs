@@ -10247,11 +10247,17 @@ fn represented_chord_support_direction_speed(
     Ok(Classification::Decided(([dx, dy], speed)))
 }
 
+/// Common selected-root axes for the displacement of an oriented chord support.
 struct BezierRepresentedChordDirectionTensor2 {
+    /// Selected algebraic coordinates furnishing the tensor's input axes.
     sources: Vec<AlgebraicRootRepresentation>,
+    /// End minus start on the retained support, signed for the chord's traversal.
     direction: [DenseTensorPolynomial; 2],
+    /// Sum of the squared direction components, reduced by the source equations.
     speed_squared: DenseTensorPolynomial,
+    /// Selected positive square root used to normalize the displacement.
     speed: AlgebraicRootRepresentation,
+    /// Caller-supplied coordinates in input order, expressed on the same axes.
     trailing: Vec<DenseTensorPolynomial>,
 }
 
@@ -10339,12 +10345,37 @@ fn represented_chord_direction_tensor(
     ))
 }
 
+/// Selects the oriented unit tangent or left normal under the chord's policy.
+/// A denied operation budget applies to cached directions and to attempts that
+/// reach the limit while reducing or compacting either coordinate.
 fn represented_chord_unit_direction(
     chord: &BezierAlgebraicChord2,
     direction: BezierAlgebraicChordUnitDisplacement2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<[AlgebraicRootRepresentation; 2]>> {
     chord.validate_policy(policy)?;
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    let result = construct_chord_unit_direction(chord, direction, policy)?;
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    Ok(result)
+}
+
+/// Reuses a certified direction or shared analytic field before dividing by
+/// the positive speed. A correlated tensor retains the norm relation when
+/// independently represented quotients cannot select the two coordinates.
+fn construct_chord_unit_direction(
+    chord: &BezierAlgebraicChord2,
+    direction: BezierAlgebraicChordUnitDisplacement2,
+    policy: &CurveContext,
+) -> CurveResult<Classification<[AlgebraicRootRepresentation; 2]>> {
     if let Some((x, y)) = chord.certified_unit_tangent() {
         let components = match direction {
             BezierAlgebraicChordUnitDisplacement2::Tangent => [x, y],
@@ -10355,25 +10386,37 @@ fn represented_chord_unit_direction(
         })));
     }
     let (support, reversed) = chord.smallest_incidence_support();
-    if let (
+    let analytic_line = if let (
         CurvePoint2(CurvePointData2::AnalyticParallel(start)),
         CurvePoint2(CurvePointData2::AnalyticParallel(end)),
     ) = (support.start(), support.end())
-        && let Classification::Decided(Some(line)) = start.recursive_tangent_line_to(end, policy)?
     {
+        match start.recursive_tangent_line_to(end, policy)? {
+            Classification::Decided(line) => line,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
+            Classification::Uncertain(_) => None,
+        }
+    } else {
+        None
+    };
+    if let Some(line) = analytic_line {
         // The oriented line owns (-dy, dx) up to a positive scale. Its
         // shared source point, normal displacement, and translation have
         // already cancelled. Normalize in that field before publishing any
         // coordinate roots; projecting the two endpoints first duplicates
         // their source and speed fields merely to subtract them again.
-        let normalized = (|| -> CurveResult<Option<[AlgebraicRootRepresentation; 2]>> {
+        let normalized = (|| -> CurveResult<Classification<[AlgebraicRootRepresentation; 2]>> {
             let Some(speed_squared) = line.x.square().and_then(|x| x.add(&line.y.square()?)) else {
-                return Ok(None);
+                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
-            if speed_squared.sign_with_nonzero_certificate()?
-                != Classification::Decided(RealSign::Positive)
-            {
-                return Ok(None);
+            match speed_squared.sign_with_nonzero_certificate()? {
+                Classification::Decided(RealSign::Positive) => {}
+                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+                Classification::Decided(_) => {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                }
             }
             let parent = speed_squared.field();
             let (field, speed) =
@@ -10381,13 +10424,13 @@ fn represented_chord_unit_direction(
                     (parent, speed)
                 } else {
                     let Some(field) = parent.extension(speed_squared) else {
-                        return Ok(None);
+                        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                     };
                     let Some(speed) = parent
                         .constant(Real::zero())
                         .and_then(|zero| field.element(zero, parent.constant(Real::one())?))
                     else {
-                        return Ok(None);
+                        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                     };
                     (field, speed)
                 };
@@ -10403,7 +10446,7 @@ fn represented_chord_unit_direction(
             let [Some(x), Some(y)] =
                 components.map(|component| component.and_then(|value| field.lift(&value)))
             else {
-                return Ok(None);
+                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
             let mut represented = Vec::with_capacity(2);
             for numerator in [x, y] {
@@ -10414,17 +10457,23 @@ fn represented_chord_unit_direction(
                 .represented_value(policy)?
                 {
                     Classification::Decided(value) => represented.push(value),
-                    Classification::Uncertain(_) => return Ok(None),
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                 }
             }
-            Ok(Some(
+            Ok(Classification::Decided(
                 represented
                     .try_into()
                     .expect("a unit direction has two coordinates"),
             ))
         })()?;
-        if let Some(direction) = normalized {
-            return Ok(Classification::Decided(direction));
+        match normalized {
+            Classification::Decided(_) => return Ok(normalized),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(normalized);
+            }
+            Classification::Uncertain(_) => {}
         }
     }
     let ([dx, dy], speed) = match represented_chord_support_direction_speed(chord, policy)? {
@@ -10460,19 +10509,17 @@ fn represented_chord_unit_direction(
     };
     let x = represented_ratio(&direction_x, &speed);
     let y = represented_ratio(&direction_y, &speed);
-    let independent = match (x, y) {
-        (Classification::Decided(x), Classification::Decided(y)) => {
-            Classification::Decided([x, y].map(|coordinate| {
-                hypersolve::compact_algebraic_root_low_degree_witness(&coordinate)
-                    .unwrap_or(coordinate)
-            }))
-        }
-        (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-        | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-            Classification::Uncertain(UncertaintyReason::Unsupported)
-        }
-        _ => Classification::Uncertain(UncertaintyReason::Predicate),
+    let compact = |(x, y): (AlgebraicRootRepresentation, AlgebraicRootRepresentation)| {
+        [x, y].map(|coordinate| {
+            hypersolve::compact_algebraic_root_low_degree_witness(&coordinate).unwrap_or(coordinate)
+        })
     };
+    let independent = x.zip(y).map(compact);
+    if let Classification::Uncertain(reason) = independent
+        && reason.is_resource_failure()
+    {
+        return Ok(independent);
+    }
     if matches!(independent, Classification::Decided(_)) {
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
@@ -10567,19 +10614,7 @@ fn represented_chord_unit_direction(
             _ => "correlated-predicate",
         },
     );
-    Ok(match (x, y) {
-        (Classification::Decided(x), Classification::Decided(y)) => {
-            Classification::Decided([x, y].map(|coordinate| {
-                hypersolve::compact_algebraic_root_low_degree_witness(&coordinate)
-                    .unwrap_or(coordinate)
-            }))
-        }
-        (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-        | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-            Classification::Uncertain(UncertaintyReason::Unsupported)
-        }
-        _ => Classification::Uncertain(UncertaintyReason::Predicate),
-    })
+    Ok(x.zip(y).map(compact))
 }
 
 /// Shared retained field for the angular half of a represented

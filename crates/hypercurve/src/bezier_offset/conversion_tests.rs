@@ -41316,6 +41316,74 @@ fn parallel_pair_tangent_replay_selects_norm_magnitude_and_direction() {
     }
 }
 
+/// Comparing a reached promotion limit with a zero allowance distinguishes
+/// cancellation of further work from a no-cost exact direction.
+#[test]
+fn represented_chord_unit_direction_keeps_reached_work_limits() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    let policy = CurveContext::STRICT;
+    for (end, expected) in [
+        (pt!(0, 2), [Real::zero(), Real::one()]),
+        (
+            pt!(3, 4),
+            [
+                (Real::from(3) / Real::from(5)).unwrap(),
+                (Real::from(4) / Real::from(5)).unwrap(),
+            ],
+        ),
+    ] {
+        let chord = crate::tests::decided(
+            BezierAlgebraicChord2::try_new(
+                CurvePoint2::from(pt!(0, 0)),
+                CurvePoint2::from(end),
+                &policy,
+            )
+            .unwrap(),
+        );
+        let tangent = || {
+            represented_chord_unit_direction(
+                &chord,
+                BezierAlgebraicChordUnitDisplacement2::Tangent,
+                &policy,
+            )
+            .unwrap()
+        };
+        let denied = with_budget(WorkBudget::ZERO, || {
+            assert!(consume(WorkKind::AlgebraicPromotion, 1).is_err());
+            assert!(
+                matches!(
+                    tangent(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ),
+                "an already denied operation cannot publish a unit tangent"
+            );
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let retry = with_budget(
+            WorkBudget {
+                refinements: usize::MAX,
+                promotions: 0,
+            },
+            tangent,
+        );
+        assert_eq!(retry.usage.promotions, 0);
+        let actual = crate::tests::decided(retry.result.unwrap());
+        for (actual, value) in actual.iter().zip(expected) {
+            assert_eq!(
+                hypersolve::represented_strict_order(
+                    actual,
+                    &AlgebraicRootRepresentation::from_exact_value(&value)
+                ),
+                Some(std::cmp::Ordering::Equal)
+            );
+        }
+    }
+}
+
 /// The represented circle contact consumes its radical relation before classifying an endpoint.
 #[test]
 fn represented_circle_contact_requires_its_selected_discriminant() {

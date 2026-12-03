@@ -6,14 +6,18 @@ use hyperbrep::{
 };
 use serde_json::{Value, json};
 
+/// Produce the current empty archive through the public model builder and encoder.
 fn empty() -> Value {
     serde_json::from_str(&ModelBuilder::new().finish().unwrap().to_json().unwrap()).unwrap()
 }
 
+/// Make an array with a known entry count and deliberately invalid scalar values.
 fn bad_array(n: usize) -> Value {
     json!(vec!["not an exact scalar"; n])
 }
 
+/// Compare the reported structural charge with the chosen resource cap and expected
+/// observed value.
 fn rejected(raw: &Value, limits: &ArchiveLimits, resource: ArchiveResource, observed: usize) {
     let allowance = match resource {
         ArchiveResource::Records => limits.records,
@@ -32,6 +36,8 @@ fn rejected(raw: &Value, limits: &ArchiveLimits, resource: ArchiveResource, obse
     );
 }
 
+/// Check the inclusive 100-record and 30-reference budgets against a cuboid of exact
+/// volume 24.
 #[test]
 fn cuboid_exact_record_and_reference_boundaries_preserve_bytes_and_volume() {
     // 8 vertices, 12 curves, 24 pcurves, 6 surfaces, 12 edges, 24 uses,
@@ -76,6 +82,8 @@ fn cuboid_exact_record_and_reference_boundaries_preserve_bytes_and_volume() {
     );
 }
 
+/// Reload a quadratic rational spline at its exact degree and element caps after each
+/// smaller allowance fails.
 #[test]
 fn a_valid_nurbs_retries_after_degree_and_geometry_exhaustion() {
     let mut builder = ModelBuilder::new();
@@ -127,6 +135,8 @@ fn a_valid_nurbs_retries_after_degree_and_geometry_exhaustion() {
     assert_eq!(replay.to_json().unwrap(), json);
 }
 
+/// Check degree and storage charges for the listed curve, pcurve and surface shapes
+/// before scalar decoding.
 #[test]
 fn every_spline_storage_family_is_admitted_before_its_invalid_scalars() {
     let lattice = json!([bad_array(4), bad_array(4), bad_array(4)]);
@@ -208,6 +218,8 @@ fn every_spline_storage_family_is_admitted_before_its_invalid_scalars() {
     }
 }
 
+/// Check variable-length reference lists in wires, faces, shells and solids before
+/// decoding their indices.
 #[test]
 fn topology_lists_are_charged_before_index_decoding() {
     for (arena, record) in [
@@ -234,6 +246,8 @@ fn topology_lists_are_charged_before_index_decoding() {
     }
 }
 
+/// Check that model curves, selected graph sources, polynomial roots and inline sweep
+/// profiles share the archive budget.
 #[test]
 fn detached_sources_roots_and_inline_profiles_share_one_total() {
     for surface in ["Extrusion", "Revolution"] {
@@ -277,6 +291,8 @@ fn detached_sources_roots_and_inline_profiles_share_one_total() {
     }
 }
 
+/// Check that empty rows count as geometry entries and that a declared degree is checked
+/// even with empty control arrays.
 #[test]
 fn empty_tensor_rows_and_declared_extreme_degree_cannot_bypass_admission() {
     let mut raw = empty();
@@ -301,6 +317,8 @@ fn empty_tensor_rows_and_declared_extreme_degree_cannot_bypass_admission() {
     );
 }
 
+/// Check that each arena and selected graph table charges the first entry before reading
+/// its shape.
 #[test]
 fn every_arena_record_is_charged_before_payload_decoding() {
     for arena in [
@@ -327,7 +345,12 @@ fn every_arena_record_is_charged_before_payload_decoding() {
             1,
         );
     }
-    for arena in ["parameters", "point_sources", "pcurve_sources"] {
+    for arena in [
+        "parameters",
+        "point_sources",
+        "pcurve_sources",
+        "polynomial_sources",
+    ] {
         let mut raw = empty();
         raw["selection"][arena] = json!(["invalid record"]);
         rejected(
@@ -342,6 +365,8 @@ fn every_arena_record_is_charged_before_payload_decoding() {
     }
 }
 
+/// Check old and current versions in both field orders, plus duplicate and missing
+/// version diagnostics.
 #[test]
 fn version_admission_is_independent_of_field_order_and_rejects_ambiguity() {
     let limits = ArchiveLimits::default();

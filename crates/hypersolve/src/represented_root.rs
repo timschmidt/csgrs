@@ -1356,7 +1356,11 @@ pub fn dense_polynomial_value_interval_with_coefficient_precision(
 
 /// Encloses a two-radical expression on its positive square-root branches at
 /// a represented root tuple, with optional real witnesses for the sources and
-/// outward coefficient rounding at `coefficient_precision`.
+/// outward coefficient rounding at `coefficient_precision`. The caller supplies
+/// real radical generators. All coefficient and radicand ranks must match
+/// the source count. Stored-zero terms need no generator enclosure, and
+/// a box straddling zero encloses the nonnegative part of a used radicand.
+/// A returned box alone therefore does not establish the radicands’ domain.
 pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     first_speed_squared: &DenseTensorPolynomial,
@@ -1365,6 +1369,19 @@ pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
     source_real_witnesses: Option<&[Option<Real>]>,
     coefficient_precision: Option<i32>,
 ) -> Option<RealInterval> {
+    // An inactive term can skip arithmetic, but still belongs to this tuple’s ring.
+    if [
+        &expression.first,
+        &expression.second,
+        &expression.product,
+        first_speed_squared,
+        second_speed_squared,
+    ]
+    .into_iter()
+    .any(|input| input.dimensions().len() != sources.len())
+    {
+        return None;
+    }
     let interval = |polynomial: &DenseTensorPolynomial| {
         dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
             &dense_tensor_with_output_axis(polynomial)?,
@@ -1402,7 +1419,9 @@ pub fn dense_two_positive_square_root_interval_with_coefficient_precision(
 }
 
 /// Encloses a two-radical expression on its positive square-root branches at
-/// a represented root tuple.
+/// a represented root tuple. As in
+/// [`dense_two_positive_square_root_interval_with_coefficient_precision`],
+/// this enclosure assumes real generators and skips stored-zero terms.
 pub fn dense_two_positive_square_root_interval(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     first_speed_squared: &DenseTensorPolynomial,
@@ -1439,7 +1458,9 @@ fn dense_positive_square_root_interval_with_coefficient_precision(
 }
 
 /// Encloses `rational + radical*sqrt(radicand)` on the positive branch at a
-/// represented root tuple.
+/// represented root tuple. A radicand box crossing zero uses its nonnegative
+/// portion. Use [`dense_positive_square_root_sum_sign`] when the sign decision
+/// also needs to establish the real domain at the selected point.
 pub fn dense_positive_square_root_interval(
     rational: &DenseTensorPolynomial,
     radical: &DenseTensorPolynomial,
@@ -2378,8 +2399,47 @@ pub fn positive_root_sum_sign_from_components(
     }
 }
 
+/// Decide whether the real square root collapses at the selected tuple. An enclosure
+/// can certify the sign directly. When it straddles zero, use the strict tuple
+/// authority so an approximate zero cannot erase a nonzero radical.
+fn real_radicand_is_zero<C: SelectedAlgebraContext>(
+    radicand: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+    policy: &C,
+) -> Result<Classification<bool>, C::Error> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    let sign = match dense_polynomial_value_interval(radicand, sources)
+        .as_ref()
+        .and_then(dense_strict_interval_sign)
+    {
+        Some(sign) => Classification::Decided(sign),
+        None => policy.strict_predicate_pass(|| {
+            dense_polynomial_tuple_sign(radicand, sources, &policy.strict_counterpart())
+        })?,
+    };
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
+    Ok(match sign {
+        Classification::Decided(RealSign::Zero) => Classification::Decided(true),
+        Classification::Decided(RealSign::Positive) => Classification::Decided(false),
+        Classification::Decided(RealSign::Negative) => {
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        }
+        Classification::Uncertain(reason) => Classification::Uncertain(reason),
+    })
+}
+
 /// The sign of `rational + radical*sqrt(radicand)` on the positive branch at
-/// a selected root tuple.
+/// a selected root tuple. Zero radicand leaves the rational term. A negative
+/// radicand is outside the real domain and returns `Unsupported`, including
+/// when its coefficient vanishes. An unresolved domain check propagates.
 #[track_caller]
 pub fn dense_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
     rational: &DenseTensorPolynomial,
@@ -2404,8 +2464,24 @@ pub fn dense_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
         );
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
-    let rational_sign = dense_polynomial_tuple_sign(&rational, sources, policy)?;
-    let radical_sign = dense_polynomial_tuple_sign(&radical, sources, policy)?;
+    if crate::decided!(real_radicand_is_zero(&radicand, sources, policy)?, Ok) {
+        return dense_polynomial_tuple_sign(&rational, sources, policy);
+    }
+    sign_with_positive_radicand(&rational, &radical, &radicand, sources, policy)
+}
+
+/// Sign a reduced one-root sum after the caller has proved its radicand strictly
+/// positive. Equal component signs decide directly; opposing signs need the norm.
+fn sign_with_positive_radicand<C: SelectedAlgebraContext>(
+    rational: &DenseTensorPolynomial,
+    radical: &DenseTensorPolynomial,
+    radicand: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+    policy: &C,
+) -> Result<Classification<RealSign>, C::Error> {
+    let reduce = |polynomial| dense_reduce_selected_tuple_relations(polynomial, sources);
+    let rational_sign = dense_polynomial_tuple_sign(rational, sources, policy)?;
+    let radical_sign = dense_polynomial_tuple_sign(radical, sources, policy)?;
     if let (Classification::Decided(rational_sign), Classification::Decided(radical_sign)) =
         (&rational_sign, &radical_sign)
         && let Some(sign) = same_positive_root_sheet_signs(*rational_sign, *radical_sign)
@@ -2413,9 +2489,9 @@ pub fn dense_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
         return Ok(Classification::Decided(sign));
     }
     let Some(magnitude) = (|| {
-        let rational_squared = reduce(rational.multiply(&rational)?)?;
-        let radical_squared = reduce(radical.multiply(&radical)?)?;
-        let radical_squared = reduce(radical_squared.multiply(&radicand)?)?;
+        let rational_squared = reduce(rational.multiply(rational)?)?;
+        let radical_squared = reduce(radical.multiply(radical)?)?;
+        let radical_squared = reduce(radical_squared.multiply(radicand)?)?;
         reduce(rational_squared.subtract(&radical_squared)?)
     })() else {
         #[cfg(feature = "dispatch-trace")]
@@ -2440,8 +2516,42 @@ pub fn dense_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
     ))
 }
 
+/// Check both real domains, returning the sign of the surviving terms when
+/// either root is zero. A decided `None` authorizes the strictly positive-sheet formulas.
+fn collapsed_two_root_sign<C: SelectedAlgebraContext>(
+    expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
+    first: &DenseTensorPolynomial,
+    second: &DenseTensorPolynomial,
+    sources: &[AlgebraicRootRepresentation],
+    policy: &C,
+) -> Result<Classification<Option<RealSign>>, C::Error> {
+    let first_zero = crate::decided!(real_radicand_is_zero(first, sources, policy)?, Ok);
+    let second_zero = crate::decided!(real_radicand_is_zero(second, sources, policy)?, Ok);
+    let sign = match (first_zero, second_zero) {
+        (false, false) => return Ok(Classification::Decided(None)),
+        (true, true) => dense_polynomial_tuple_sign(&expression.rational, sources, policy)?,
+        (true, false) => sign_with_positive_radicand(
+            &expression.rational,
+            &expression.second,
+            second,
+            sources,
+            policy,
+        )?,
+        (false, true) => sign_with_positive_radicand(
+            &expression.rational,
+            &expression.first,
+            first,
+            sources,
+            policy,
+        )?,
+    };
+    Ok(sign.map(Some))
+}
+
 /// The sign of a two-radical expression on its positive branches at a
-/// selected root tuple.
+/// selected root tuple. Both radicands must be real and nonnegative. A zero
+/// radicand removes its own term and the product term. A proved negative
+/// radicand returns `Unsupported` even when its multiplier vanishes.
 #[track_caller]
 pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
@@ -2477,14 +2587,26 @@ pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
         reduce_input!(first_speed_squared.clone(), "first-speed-input-reduction");
     let second_speed_squared =
         reduce_input!(second_speed_squared.clone(), "second-speed-input-reduction");
-    let retained = dense_positive_square_root_sum_sign(
+    if let Some(sign) = crate::decided!(
+        collapsed_two_root_sign(
+            &expression,
+            &first_speed_squared,
+            &second_speed_squared,
+            sources,
+            policy,
+        )?,
+        Ok
+    ) {
+        return Ok(Classification::Decided(sign));
+    }
+    let retained = sign_with_positive_radicand(
         &expression.rational,
         &expression.first,
         &first_speed_squared,
         sources,
         policy,
     )?;
-    let candidate = dense_positive_square_root_sum_sign(
+    let candidate = sign_with_positive_radicand(
         &expression.second,
         &expression.product,
         &first_speed_squared,
@@ -2535,7 +2657,7 @@ pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
         );
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
-    let norm_sign = dense_positive_square_root_sum_sign(
+    let norm_sign = sign_with_positive_radicand(
         &norm_rational,
         &norm_radical,
         &first_speed_squared,
@@ -2559,6 +2681,9 @@ pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
 
 /// Selects the authored `(+sqrt(first), +sqrt(second))` sheet after the
 /// complete two-radical norm was independently certified zero at `sources`.
+/// The caller supplies that norm-zero premise. Both radicands still require
+/// real-domain validation. A zero radicand reduces the query to the remaining
+/// expression, and a negative one returns `Unsupported`.
 ///
 /// Write the value as `u + v sqrt(second)`, where both `u` and `v` are
 /// one-root values over `sqrt(first)`.  If their signs oppose, the sign of
@@ -2588,6 +2713,18 @@ pub fn dense_two_positive_square_root_sum_sign_at_projected_zero<C: SelectedAlge
     })() else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
+    if let Some(sign) = crate::decided!(
+        collapsed_two_root_sign(
+            &expression,
+            &first_speed_squared,
+            &second_speed_squared,
+            sources,
+            policy,
+        )?,
+        Ok
+    ) {
+        return Ok(Classification::Decided(sign));
+    }
     let structurally_zero = |polynomial: &DenseTensorPolynomial| {
         polynomial
             .coefficients()
@@ -2604,18 +2741,12 @@ pub fn dense_two_positive_square_root_sum_sign_at_projected_zero<C: SelectedAlge
     .filter(|component| !structurally_zero(component))
     .count();
     if nonzero_components <= 1 {
-        // The projection authority preserves the sole component verbatim;
-        // positive radicals cannot change its zero set.
+        // Both roots are strictly positive here. A lone monomial can vanish
+        // on a conjugate sheet only when its coefficient vanishes on every sheet.
         return Ok(Classification::Decided(RealSign::Zero));
     }
     let one_root_sign = |rational: &DenseTensorPolynomial, radical: &DenseTensorPolynomial| {
-        dense_positive_square_root_sum_sign(
-            rational,
-            radical,
-            &first_speed_squared,
-            sources,
-            policy,
-        )
+        sign_with_positive_radicand(rational, radical, &first_speed_squared, sources, policy)
     };
     let retained = crate::decided!(one_root_sign(&expression.rational, &expression.first)?, Ok);
     let candidate = crate::decided!(one_root_sign(&expression.second, &expression.product)?, Ok);

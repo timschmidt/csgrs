@@ -587,6 +587,30 @@ fn two_square_root_intervals_enclose_every_radical_term() {
     );
 }
 
+/// Stored-zero terms may skip arithmetic only after their axes and both generator
+/// shapes have been matched to the selected tuple.
+#[test]
+fn two_radical_bounds_reject_wrong_rank_in_inactive_terms_and_generators() {
+    let one = constant(1, int(1));
+    let zero = constant(1, int(0));
+    let wrong = constant(2, int(0));
+    for index in 0..5 {
+        let mut parts = [&zero, &zero, &zero, &one, &one];
+        parts[index] = &wrong;
+        let [first, second, product, a, b] = parts;
+        let expression = radical_expression::TwoSquareRootExpression {
+            rational: one.clone(),
+            first: first.clone(),
+            second: second.clone(),
+            product: product.clone(),
+        };
+        assert!(
+            dense_two_positive_square_root_interval(&expression, a, b, &[sqrt2()]).is_none(),
+            "inactive input {index}"
+        );
+    }
+}
+
 /// Check a nested image interval against an independently constructed sum.
 #[test]
 fn nested_intervals_combine_the_retained_and_radical_parts() {
