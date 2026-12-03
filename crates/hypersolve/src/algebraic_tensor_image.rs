@@ -161,13 +161,20 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
     relation: &DenseTensorPolynomial,
     source_roots: &[AlgebraicRootRepresentation],
 ) -> AlgebraicFiberProjectionReport {
+    if source_roots.is_empty() || relation.dimensions().len() != source_roots.len() + 1 {
+        return AlgebraicFiberProjectionReport {
+            status: AlgebraicFiberProjectionStatus::InvalidEvidence,
+            coefficients: Vec::new(),
+        };
+    }
     let projection_report = |status| AlgebraicFiberProjectionReport {
-        status,
+        status: if crate::work_budget::exhaustion().is_some() {
+            AlgebraicFiberProjectionStatus::BudgetExhausted
+        } else {
+            status
+        },
         coefficients: Vec::new(),
     };
-    if source_roots.is_empty() || relation.dimensions().len() != source_roots.len() + 1 {
-        return projection_report(AlgebraicFiberProjectionStatus::InvalidEvidence);
-    }
     if crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1).is_err() {
         return projection_report(AlgebraicFiberProjectionStatus::BudgetExhausted);
     }
@@ -1956,6 +1963,45 @@ mod tests {
             project_selected_tensor_fiber_via_tagged_norm(&relation, &repeated_sources),
             report
         );
+    }
+
+    /// The first tensor square can exhaust coefficient growth before any source
+    /// elimination. Retry the same tagged relation and replay its known target.
+    #[test]
+    fn tagged_projection_reports_an_exhausted_tensor_square() {
+        use crate::work_budget::{WorkKind, with_coefficient_bit_limit};
+        let source = square_root(2);
+        let coefficient = real(1_i64 << 20);
+        let relation = DenseTensorPolynomial::try_new(
+            vec![2, 2],
+            vec![
+                Real::zero(),
+                Real::one(),
+                -coefficient.clone(),
+                Real::zero(),
+            ],
+        )
+        .unwrap();
+        let run = || {
+            project_selected_tensor_fiber_via_tagged_norm(&relation, std::slice::from_ref(&source))
+        };
+        let denied = with_coefficient_bit_limit(32, || {
+            let report = run();
+            assert_eq!(
+                report.status,
+                AlgebraicFiberProjectionStatus::BudgetExhausted
+            );
+            assert!(report.coefficients.is_empty());
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::CoefficientGrowth
+        );
+        let retry = with_coefficient_bit_limit(4096, run).result.unwrap();
+        assert_eq!(retry.status, AlgebraicFiberProjectionStatus::Constructed);
+        assert!(retry.coefficients.iter().any(|c| !c.definitely_zero()));
+        let target = coefficient * real(2).sqrt().unwrap();
+        assert_eq!(Real::eval_poly(&retry.coefficients, &target), Real::zero());
     }
 
     /// Compare simple and cubed linear source constraints and reject missing axes or invalid evidence.

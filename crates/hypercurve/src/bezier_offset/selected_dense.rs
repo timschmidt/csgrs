@@ -372,7 +372,8 @@ pub(super) fn selected_dense_last_axis_univariate(
                         AlgebraicFiberProjectionStatus::InvalidEvidence => {
                             return Err(CurveError::InvalidBezierAlgebraicParameter);
                         }
-                        AlgebraicFiberProjectionStatus::UnsupportedCoefficient
+                        AlgebraicFiberProjectionStatus::DegreeLimitExceeded { .. }
+                        | AlgebraicFiberProjectionStatus::UnsupportedCoefficient
                         | AlgebraicFiberProjectionStatus::Undecided => {
                             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                         }

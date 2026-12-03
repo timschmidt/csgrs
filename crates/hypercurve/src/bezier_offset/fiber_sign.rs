@@ -381,6 +381,9 @@ pub(crate) fn selected_fiber_parameters(
     }
 }
 
+/// Project the cusp incidence into the supplied parameter domain and replay each isolated
+/// candidate against the selected cusp. A declined quotient specialization permits the
+/// bounded general resultant. An exhausted projection ends the attempt.
 pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
     incidence: &BivariatePolynomial,
     cusp: &BezierAlgebraicParameter2,
@@ -406,7 +409,8 @@ pub(super) fn algebraic_selected_fiber_parameters_with_incident_ray(
         AlgebraicFiberProjectionStatus::InvalidEvidence => {
             return Err(CurveError::InvalidBezierAlgebraicParameter);
         }
-        AlgebraicFiberProjectionStatus::UnsupportedCoefficient
+        AlgebraicFiberProjectionStatus::DegreeLimitExceeded { .. }
+        | AlgebraicFiberProjectionStatus::UnsupportedCoefficient
         | AlgebraicFiberProjectionStatus::Undecided => {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -1029,6 +1033,9 @@ pub(super) fn isolate_polynomial_roots_in_range_envelope(
     polynomial.isolate_interval_roots(lower, upper, policy)
 }
 
+/// Project using a quotient matrix bounded by the caller. Return a degenerate projection for
+/// a certified zero norm and isolate finite root candidates in the range otherwise. A source
+/// over the matrix limit declines this path. Large norms use selected-fiber isolation.
 pub(super) fn algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
     incidence: &BivariatePolynomial,
     cusp_root: &hypersolve::AlgebraicRootRepresentation,
@@ -1052,7 +1059,8 @@ pub(super) fn algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
         AlgebraicFiberProjectionStatus::InvalidEvidence => {
             return Err(CurveError::InvalidBezierAlgebraicParameter);
         }
-        AlgebraicFiberProjectionStatus::UnsupportedCoefficient => {
+        AlgebraicFiberProjectionStatus::DegreeLimitExceeded { .. }
+        | AlgebraicFiberProjectionStatus::UnsupportedCoefficient => {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         }
         AlgebraicFiberProjectionStatus::Undecided => {

@@ -379,18 +379,26 @@ pub(crate) fn quotient_ring_resultant_polynomial(
     )
 }
 
+/// Coefficient convention required by the consumer of a quotient-ring norm.
+pub(crate) enum FiberNormScale {
+    /// Return a defining polynomial up to nonzero scale, removing rational content where available.
+    RootPolynomial,
+    /// For a source already normalized to monic, return the determinant with its full scalar content.
+    MonicResultant,
+}
+
 /// Constructs the norm of a polynomial fiber over one quotient ring.
 ///
 /// `fiber_coefficients[k]` is the source-variable polynomial multiplying the
 /// `k`th power of the fiber parameter. The returned polynomial is the
-/// determinant of multiplication by that complete fiber in `Q[x] / (source)`
-/// and therefore has the same fiber roots as the corresponding resultant, up
-/// to one nonzero constant scale. Matrix dimension is `deg(source)`; the fiber
+/// determinant of multiplication by that fiber in the source quotient ring,
+/// with the coefficient convention selected by `scale`. Matrix dimension is `deg(source)`; the fiber
 /// degree affects only polynomial-entry multiplication, not determinant size.
 pub(crate) fn quotient_ring_fiber_resultant_polynomial(
     source: &[Real],
     fiber_coefficients: &[Vec<Real>],
     max_source_degree: usize,
+    scale: FiberNormScale,
 ) -> Option<Vec<Real>> {
     let degree = source.len().checked_sub(1)?;
     // Keep the selected algebraic degree within the caller's work budget.
@@ -447,6 +455,31 @@ pub(crate) fn quotient_ring_fiber_resultant_polynomial(
     let mut polynomial = determinant_integer_polynomial_matrix(&polynomial_entries, degree)?;
     while polynomial.len() > 1 && polynomial.last().is_some_and(BigInt::is_zero) {
         polynomial.pop();
+    }
+    if let FiberNormScale::MonicResultant = scale {
+        // Clearing denominators jointly sends the monic leading coefficient to L
+        // and multiplies each relation by L. Pseudo-reduction multiplies every
+        // matrix column by another L^relation_degree. Undo both in the determinant.
+        let leading = source.last()?.magnitude();
+        if leading.is_one() {
+            return Some(
+                polynomial
+                    .into_iter()
+                    .map(Rational::from_bigint)
+                    .map(Real::from)
+                    .collect(),
+            );
+        }
+        let column_scale = num::pow(leading.clone(), relation_degree) * leading;
+        let denominator = num::pow(column_scale, degree);
+        return polynomial
+            .into_iter()
+            .map(|coefficient| {
+                Rational::from_bigint_fraction(coefficient, denominator.clone())
+                    .ok()
+                    .map(Real::from)
+            })
+            .collect();
     }
     let polynomial = polynomial
         .into_iter()

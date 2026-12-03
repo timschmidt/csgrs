@@ -1,8 +1,13 @@
+//! Selected branch sign, projection, qualification and replay fixtures.
+
 use super::*;
 
+/// Construct the exact rational bounds and coefficients used by these fixtures.
 fn fraction(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+
+/// Isolate the single algebraic root in the unit interval under the strict policy.
 fn retained(coefficients: Vec<Real>) -> BezierAlgebraicParameter2 {
     let Classification::Decided(polynomial) =
         BezierParameterPolynomial::try_new_power_basis_with_policy(
@@ -24,6 +29,8 @@ fn retained(coefficients: Vec<Real>) -> BezierAlgebraicParameter2 {
     };
     root.clone()
 }
+
+/// Bind one of the two isolated fiber branches and drop external source owners before replay.
 fn selected(
     coefficients: Vec<Real>,
     incidence: BivariatePolynomial,
@@ -53,9 +60,13 @@ fn selected(
     drop(alpha);
     parameter
 }
+
+/// Supply the defining polynomial for the positive square root of one half.
 fn base() -> Vec<Real> {
     vec![-fraction(1, 2), Real::zero(), Real::one()]
 }
+
+/// Scale the base incidence or its square, retaining both local branches.
 fn incidence(gauge: i32, repeated: bool) -> BivariatePolynomial {
     // I=16(t-1/2)^2-alpha. Both selected branches are inside (1/4,3/4).
     let rows = if repeated {
@@ -69,6 +80,8 @@ fn incidence(gauge: i32, repeated: bool) -> BivariatePolynomial {
             .collect(),
     )
 }
+
+/// Shift a fourth-degree identity whose residue is constant on both branches.
 fn predicate(shift: i32) -> BivariatePolynomial {
     // On I=0 and alpha^2=1/2, (4t-2)^4-1/2+shift is exactly shift.
     BivariatePolynomial::new(vec![vec![
@@ -79,6 +92,8 @@ fn predicate(shift: i32) -> BivariatePolynomial {
         Real::from(256),
     ]])
 }
+
+/// Require the expected decided sign and a certified operation receipt.
 fn assert_sign(
     parameter: &BezierAlgebraicSelectedFiberParameter2,
     predicate: &BivariatePolynomial,
@@ -94,6 +109,8 @@ fn assert_sign(
         Classification::Decided(sign)
     );
 }
+
+/// Replay both branches and signed equation scales across strict and permissive queries.
 #[test]
 fn shifted_fiber_identities_preserve_both_branches_gauges_and_source_drop() {
     for gauge in [1, -7] {
@@ -126,6 +143,8 @@ fn shifted_fiber_identities_preserve_both_branches_gauges_and_source_drop() {
         }
     }
 }
+
+/// Changing the base square from one half to one third makes the former identity negative.
 #[test]
 fn changed_source_does_not_reuse_an_incidence_zero() {
     let point = selected(
@@ -137,6 +156,8 @@ fn changed_source_does_not_reuse_an_incidence_zero() {
         assert_sign(&point, &predicate(0), RealSign::Negative, &policy);
     }
 }
+
+/// Require the branch identity to vanish even for the doubled incidence.
 #[test]
 fn repeated_incidence_keeps_selected_zero_without_a_zero_quotient_residue() {
     for gauge in [1, -7] {
@@ -148,6 +169,8 @@ fn repeated_incidence_keeps_selected_zero_without_a_zero_quotient_residue() {
         }
     }
 }
+
+/// Check an extraneous base factor and a quintic term that vanishes only on the selected base.
 #[test]
 fn reducible_base_and_specialized_degree_drop_keep_exact_selection() {
     // (alpha^2-1/2)(alpha-2), with only +sqrt(1/2) selected in the unit interval.
@@ -192,6 +215,8 @@ fn reducible_base_and_specialized_degree_drop_keep_exact_selection() {
         assert_sign(&point, &query, RealSign::Zero, &policy);
     }
 }
+
+/// Retry a bounded sign decision on the same source and require a certified zero.
 #[test]
 fn bounded_pass_retry_keeps_the_exact_zero_and_qualification() {
     let point = selected(base(), incidence(1, false), true);
@@ -213,6 +238,8 @@ fn bounded_pass_retry_keeps_the_exact_zero_and_qualification() {
         assert_sign(&point, &query, RealSign::Zero, &policy);
     }
 }
+
+/// Alternate policies on a terminally unresolved coefficient and inspect each certainty receipt.
 #[test]
 fn qualified_terminal_cannot_become_a_strict_fiber_zero() {
     let point = selected(base(), incidence(1, false), true);
@@ -246,6 +273,7 @@ fn qualified_terminal_cannot_become_a_strict_fiber_zero() {
     }
 }
 
+/// Resolve both signs of a perturbation of magnitude two to the negative 120th power.
 #[test]
 fn nearby_nonzero_fiber_residues_remain_distinct() {
     let point = selected(base(), incidence(1, false), true);
@@ -269,6 +297,7 @@ fn nearby_nonzero_fiber_residues_remain_distinct() {
     }
 }
 
+/// Replay the expanded base equation through the nonrational cubic and the upper fiber branch.
 #[test]
 fn nonrational_coefficient_field_preserves_exact_zero() {
     let gamma = fraction(1, 2).sqrt().unwrap();
@@ -295,5 +324,49 @@ fn nonrational_coefficient_field_preserves_exact_zero() {
         CurveContext::STRICT,
     ] {
         assert_sign(&point, &query, RealSign::Zero, &policy);
+    }
+}
+
+/// At α²=1/2 the incidence t−α² has one parameter. Force the quotient path
+/// below its matrix dimension, then consume the independent resultant fallback.
+#[test]
+fn a_quotient_degree_limit_preserves_the_general_incidence_projection() {
+    let alpha = retained(base());
+    let range = CurveParameterRange2::unit();
+    let equation = BivariatePolynomial::new(vec![
+        vec![Real::zero(), Real::one()],
+        vec![Real::zero()],
+        vec![-Real::one()],
+    ]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let root = parameter_representation(&alpha, &policy);
+        assert!(matches!(
+            algebraic_selected_quotient_ring_fiber_projection_with_max_degree(
+                &equation, &root, 1, &range, &policy
+            )
+            .unwrap(),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        ));
+        let projection = algebraic_selected_fiber_parameters_with_incident_ray(
+            &equation,
+            &alpha,
+            CurveParameterDomain2::new(&range, None),
+            8,
+            1,
+            &policy,
+        )
+        .unwrap();
+        let Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(parameters)) =
+            projection
+        else {
+            panic!("expected finite projected parameters")
+        };
+        assert_eq!(parameters.len(), 1);
+        assert_eq!(
+            parameters[0]
+                .cmp_by_refinement_with_policy(&BezierParameter2::Exact(fraction(1, 2)), &policy)
+                .unwrap(),
+            Classification::Decided(std::cmp::Ordering::Equal)
+        );
     }
 }

@@ -34,7 +34,7 @@ use crate::ordered_field_roots::{
     OrderedFieldRootIsolationStatus, isolate_ordered_field_polynomial_roots,
 };
 use crate::policy_division::strict_exact_zero_for_storage;
-use crate::resultant::quotient_ring_fiber_resultant_polynomial;
+use crate::resultant::{FiberNormScale, quotient_ring_fiber_resultant_polynomial};
 use crate::root_isolation::{
     IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, polynomial_div_rem,
     polynomial_gcd, polynomial_vanishes_at_owned_root,
@@ -662,19 +662,26 @@ pub struct AlgebraicFiberPolynomialImageProjectionConfig {
 /// Final status for quotient-ring projection of one algebraic fiber.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AlgebraicFiberProjectionStatus {
-    /// The exact rational-coefficient projection polynomial was constructed.
+    /// The exact fiber polynomial was projected, preserving its roots up to nonzero scale.
     Constructed,
     /// The retained algebraic-root representation is invalid.
     InvalidEvidence,
     /// Exact-rational coefficient arithmetic is required by this package.
     UnsupportedCoefficient,
+    /// The retained polynomial requires a larger quotient matrix than the caller admitted.
+    DegreeLimitExceeded {
+        /// Degree of the supplied defining polynomial after selection validation.
+        degree: usize,
+        /// Largest admitted quotient matrix dimension.
+        limit: usize,
+    },
     /// The bounded quotient-ring determinant construction did not complete.
     Undecided,
     /// The enclosing operation declined this algebraic projection.
     BudgetExhausted,
 }
 
-/// Exact rational projection polynomial for one algebraic fiber.
+/// Projection polynomial over the input coefficient domain for one algebraic fiber.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicFiberProjectionReport {
     /// Final construction status.
@@ -1695,8 +1702,12 @@ fn predicate_vanishes_at_isolated_root(
     ) {
         return Some(false);
     }
-    let norm =
-        crate::resultant::quotient_ring_fiber_resultant_polynomial(&source, &fiber, source.len())?;
+    let norm = crate::resultant::quotient_ring_fiber_resultant_polynomial(
+        &source,
+        &fiber,
+        source.len(),
+        FiberNormScale::RootPolynomial,
+    )?;
     if norm
         .iter()
         .all(|coefficient| coefficient.zero_status() == ZeroKnowledge::Zero)
@@ -2297,11 +2308,26 @@ pub fn project_algebraic_fiber_rational_image_relation(
     ))
 }
 
+/// Source equations for local image elimination. Both forms retain their authored axis order.
 enum FiberImageRelation<'a> {
-    Polynomial(&'a BivariatePolynomial, CurveResultantParameter),
-    Rational(&'a BivariatePolynomial, &'a BivariatePolynomial),
+    /// Implicit relation with the indicated image axis and the fiber variable on the other axis.
+    Polynomial(
+        /// Authored polynomial that vanishes on the relation.
+        &'a BivariatePolynomial,
+        /// Axis representing the image coordinate.
+        CurveResultantParameter,
+    ),
+    /// Rational image whose retained relation is denominator times image minus numerator.
+    Rational(
+        /// Numerator evaluated over the base and fiber.
+        &'a BivariatePolynomial,
+        /// Denominator whose nonvanishing the consumer must establish at its selected point.
+        &'a BivariatePolynomial,
+    ),
 }
 
+/// Strip partial relations and coefficients after a shared resource denial. Preserve the
+/// observed degrees and certainty so callers can interpret the failed attempt.
 fn finalize_fiber_image_projection(
     report: AlgebraicFiberPolynomialImageProjectionReport,
 ) -> AlgebraicFiberPolynomialImageProjectionReport {
@@ -2561,6 +2587,7 @@ fn project_algebraic_fiber_polynomial_image_internal(
         field.modulus(),
         &primitive_image,
         config.max_retained_degree,
+        FiberNormScale::RootPolynomial,
     );
     let retained_relation = local_image_retained_relation(primitive_image);
     match coefficients {
@@ -3378,18 +3405,19 @@ fn algebraic_fiber_polynomial_image_error_report(
 
 /// Projects one bivariate fiber through a degree-bounded algebraic quotient ring.
 ///
-/// This is the bounded-memory fallback for systems whose generic bivariate
-/// resultant has a large interpolation-degree bound. It computes the norm of
-/// the specialized fiber directly; its determinant dimension is the retained
-/// root's defining-polynomial degree. As with any resultant, roots contributed
+/// This path avoids the generic bivariate interpolation grid by constructing a
+/// quotient matrix. Its dimension is the retained root’s defining-polynomial
+/// degree. The entry polynomials and their coefficients can still grow. As with any resultant, roots contributed
 /// by other defining-polynomial branches remain candidates that the caller
 /// must replay against the selected root.
 ///
-/// The determinant construction is exponential in the retained root's defining
-/// degree, and `max_source_degree` explicitly bounds that matrix dimension.
+/// Rational data use an integer fraction-free determinant. Other supported exact
+/// coefficients use a subset determinant with exponentially many states.
+/// `max_source_degree` bounds the matrix dimension. The norm retains its roots
+/// and multiplicities up to a nonzero constant scale.
 /// Admission always replays the retained payload under the strict policy.
-/// A work budget charges one promotion for the attempted projection; a denied
-/// charge returns `BudgetExhausted` with no coefficients.
+/// The projection charges one promotion. A denied promotion or exhausted norm
+/// construction returns `BudgetExhausted` with no coefficients.
 pub fn project_bivariate_fiber_at_algebraic_parameter(
     polynomial: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -3414,6 +3442,16 @@ pub fn project_bivariate_fiber_at_algebraic_parameter(
             coefficients: Vec::new(),
         };
     }
+    let degree = retained_root.polynomial_coefficients.len() - 1;
+    if degree > max_source_degree {
+        return AlgebraicFiberProjectionReport {
+            status: AlgebraicFiberProjectionStatus::DegreeLimitExceeded {
+                degree,
+                limit: max_source_degree,
+            },
+            coefficients: Vec::new(),
+        };
+    }
     let coefficients = match retained_parameter {
         CurveResultantParameter::First => {
             let fiber_coefficients = fiber_coefficient_polynomials(polynomial, retained_parameter);
@@ -3421,14 +3459,22 @@ pub fn project_bivariate_fiber_at_algebraic_parameter(
                 &retained_root.polynomial_coefficients,
                 &fiber_coefficients,
                 max_source_degree,
+                FiberNormScale::RootPolynomial,
             )
         }
         CurveResultantParameter::Second => quotient_ring_fiber_resultant_polynomial(
             &retained_root.polynomial_coefficients,
             &polynomial.coefficients,
             max_source_degree,
+            FiberNormScale::RootPolynomial,
         ),
     };
+    if crate::work_budget::exhaustion().is_some() {
+        return AlgebraicFiberProjectionReport {
+            status: AlgebraicFiberProjectionStatus::BudgetExhausted,
+            coefficients: Vec::new(),
+        };
+    }
     match coefficients {
         Some(coefficients) => AlgebraicFiberProjectionReport {
             status: AlgebraicFiberProjectionStatus::Constructed,
@@ -7450,6 +7496,44 @@ mod tests {
         }
     }
 
+    /// Project y - 2^40 α at α² = 2. A coefficient denial belongs to the visible
+    /// projection status and a larger scope must recover y² - 2^81.
+    #[test]
+    fn quotient_fiber_reports_nested_coefficient_denial() {
+        use crate::work_budget::{WorkKind, with_coefficient_bit_limit};
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let root = represented_root(vec![real(-2), real(0), real(1)], real(1), real(2), policy);
+            let polynomial =
+                BivariatePolynomial::new(vec![vec![real(0), real(1)], vec![real(-(1_i64 << 40))]]);
+            let run = || {
+                project_bivariate_fiber_at_algebraic_parameter(
+                    &polynomial,
+                    CurveResultantParameter::First,
+                    &root,
+                    8,
+                )
+            };
+            let denied = with_coefficient_bit_limit(24, || {
+                let report = run();
+                assert_eq!(
+                    report.status,
+                    AlgebraicFiberProjectionStatus::BudgetExhausted
+                );
+                assert!(report.coefficients.is_empty());
+            });
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                WorkKind::CoefficientGrowth
+            );
+            let retry = with_coefficient_bit_limit(128, run).result.unwrap();
+            assert_eq!(retry.status, AlgebraicFiberProjectionStatus::Constructed);
+            assert_eq!(
+                retry.coefficients,
+                [-real(2).powi_i64(81).unwrap(), real(0), real(1)]
+            );
+        }
+    }
+
     #[test]
     fn quotient_ring_fiber_projection_shares_local_field_admission_in_both_orientations() {
         let retained_first =
@@ -7533,7 +7617,13 @@ mod tests {
                     &alpha,
                     max_degree,
                 );
-                assert_eq!(bounded.status, AlgebraicFiberProjectionStatus::Undecided);
+                assert_eq!(
+                    bounded.status,
+                    AlgebraicFiberProjectionStatus::DegreeLimitExceeded {
+                        degree: 10,
+                        limit: max_degree
+                    }
+                );
                 assert!(bounded.coefficients.is_empty());
             }
 

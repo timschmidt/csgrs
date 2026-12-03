@@ -7495,10 +7495,8 @@ impl SketchSolveProblem {
                 b,
                 curve,
             } => {
-                // Compare a retained projected point-pair distance directly
-                // to a circle/arc radius. Keeping this separate from helper
-                // line construction preserves the source relation in exact
-                // replay and failed-row diagnostics.
+                // Compare squared UV separation with the squared radius. Either radius sign satisfies
+                // the magnitude equation.
                 let Some(parts) = self.projected_point_radius_equality_exprs(
                     workplane, a, b, curve, constraint, rows,
                 ) else {
@@ -7528,12 +7526,8 @@ impl SketchSolveProblem {
                 c,
                 d,
             } => {
-                // This is the point-pair counterpart of projected line-length
-                // equality. The workplane unit guard proves the retained
-                // metric frame, and the two projected squared distances are
-                // compared directly without constructing normalized projected
-                // coordinates. This is the exact-decision discipline retained-object/exact-
-                // replay boundary with the unit-quaternion construction quaternion frame.
+                // The common workplane origin cancels from both displacements. The frame must still
+                // be unit.
                 let Some(parts) = self.projected_equal_point_point_distances_exprs(
                     workplane,
                     [(a, b), (c, d)],
@@ -7564,11 +7558,8 @@ impl SketchSolveProblem {
                 point,
                 circle,
             } => {
-                // Project a retained 3D point into a certified workplane
-                // frame, then replay the ordinary circle-incidence polynomial
-                // in workplane coordinates. The exact-decision discipline keeps the frame guard
-                // and incidence row as separate proof obligations; the unit-quaternion construction's
-                // quaternion frame supplies the exact U/V axes.
+                // Project relative to the workplane origin. Keep the signed radius for the
+                // nonnegative guard.
                 let Some(parts) = self.projected_point_circle_incidence_exprs(
                     workplane, point, circle, constraint, rows,
                 ) else {
@@ -7606,11 +7597,8 @@ impl SketchSolveProblem {
                 point,
                 curve,
             } => {
-                // This is a projected center-coincidence proof package: the
-                // retained workplane supplies certified U/V coordinates, and
-                // the retained circle/arc supplies the exact 2D center. The
-                // relation stays separate from point-on-circle incidence and
-                // radius equality so diagnostics preserve the source intent.
+                // Compare the two projected coordinates with the planar center independently of
+                // radius.
                 let Some(parts) = self
                     .projected_point_concentric_exprs(workplane, point, curve, constraint, rows)
                 else {
@@ -7643,12 +7631,8 @@ impl SketchSolveProblem {
                 line,
                 circle,
             } => {
-                // This is the retained workplane analogue of line/circle
-                // tangency. The projected line is not normalized; instead the
-                // circle-center distance equation is denominator-cleared as
-                // `cross_uv^2 - r^2*|dir_uv|^2 == 0`. The exact-decision discipline keeps that
-                // polynomial replay as the trust boundary, while the unit-quaternion construction's
-                // quaternion frame supplies the retained U/V axes.
+                // The contact lies on the projected line support. Clearing its squared length
+                // requires the nonzero-direction guard.
                 let Some(parts) = self
                     .projected_line_circle_tangent_exprs(workplane, line, circle, constraint, rows)
                 else {
@@ -7692,11 +7676,8 @@ impl SketchSolveProblem {
                 second,
                 branch,
             } => {
-                // Circle/circle tangency is branch-sensitive even without an
-                // explicit endpoint. External and internal contact use
-                // different squared radius sums/differences, so the retained
-                // branch is replayed as a polynomial rather than inferred
-                // from a floating center-distance classifier.
+                // Internal contact requires distinct centers because coincident circles satisfy the
+                // squared difference equation.
                 let Some(parts) =
                     self.circle_circle_tangent_exprs(first, second, branch, constraint, rows)
                 else {

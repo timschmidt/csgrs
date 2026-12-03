@@ -503,6 +503,10 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   determinant output, and projective output storage. An unsupported trailing
   coefficient remains retained and participates in the configured degree
   rather than being discarded as an approximate zero.
+- Tensor elimination normalizes the constraint to monic and keeps the exact
+  norm coefficients, including sign, multiplicity and rational scale.
+  Selected-fiber projection can return a root polynomial up to nonzero scale.
+  Its degree-limit status gives the required and admitted matrix dimensions.
 - Selected-fiber and tensor-image operations preserve the defining field and
   source relations through projection. Consult the performance record for the
   determinant, reduction and storage strategies and their measured domains.

@@ -1,6 +1,9 @@
+//! Fraction-free subresultant rows in the fiber variable over the integer polynomial ring.
+
 use super::*;
 
-// Coefficients in the fiber variable are polynomials in the retained variable.
+/// Ascending fiber powers with integer polynomials in the retained variable as coefficients.
+/// An empty outer vector represents zero after trimming.
 type Polynomial = Vec<Vec<BigInt>>;
 
 /// Subresultant rows after the first polynomial, beginning with the second.
@@ -77,6 +80,8 @@ pub(crate) fn rational_fiber_subresultants(
     Some(())
 }
 
+/// Clear one common positive rational scale across all entries, preserving their powers.
+/// An entry without a stored exact rational value declines the integer construction.
 fn integer_coefficients(coefficients: &[Vec<Real>]) -> Option<Polynomial> {
     let rationals = coefficients
         .iter()
@@ -103,6 +108,7 @@ fn integer_coefficients(coefficients: &[Vec<Real>]) -> Option<Polynomial> {
     ))
 }
 
+/// Multiply in the retained variable. Exponent zero gives the constant one.
 fn power(polynomial: &[BigInt], exponent: usize) -> Vec<BigInt> {
     let mut result = vec![BigInt::one()];
     for _ in 0..exponent {
@@ -111,6 +117,7 @@ fn power(polynomial: &[BigInt], exponent: usize) -> Vec<BigInt> {
     result
 }
 
+/// Reverse the sign of each integer in a fiber row without changing its powers.
 fn negate(polynomial: &mut Polynomial) {
     for coefficient in polynomial {
         for value in coefficient {
@@ -119,6 +126,7 @@ fn negate(polynomial: &mut Polynomial) {
     }
 }
 
+/// Remove high fiber powers whose entire retained-variable coefficient vanishes.
 fn trim(mut polynomial: Polynomial) -> Polynomial {
     while polynomial
         .last()
@@ -129,6 +137,7 @@ fn trim(mut polynomial: Polynomial) -> Polynomial {
     polynomial
 }
 
+/// Convolve two nonempty integer coefficient vectors and trim the high zero powers.
 fn product(first: &[BigInt], second: &[BigInt]) -> Vec<BigInt> {
     let mut result = vec![BigInt::zero(); first.len() + second.len() - 1];
     for (i, first) in first.iter().enumerate() {
@@ -139,6 +148,9 @@ fn product(first: &[BigInt], second: &[BigInt]) -> Vec<BigInt> {
     trim_integer_polynomial(result)
 }
 
+/// Reduce the fiber dividend using the divisor’s leading polynomial as multiplier.
+/// Complete the nominal scaling when cancellation skips powers. An empty divisor or
+/// an unrepresentable step count declines the row. A constant divisor gives zero.
 fn pseudo_remainder(mut dividend: Polynomial, divisor: &Polynomial) -> Option<Polynomial> {
     let leading = divisor.last()?;
     if divisor.len() == 1 {

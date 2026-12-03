@@ -220,3 +220,59 @@ fn spatial_coincidence_preserves_signed_axes_and_source_ordinals() {
     assert_eq!(replay.certified_satisfied_rows, 1);
     assert!(replay.all_satisfied());
 }
+
+/// In a translated YZ frame the same signed radius supplies an unchecked magnitude and
+/// a guarded circle incidence. Heights along X disappear in both projected distances.
+#[test]
+fn translated_projection_preserves_radius_guards_and_source_rows() {
+    let mut sketch = SketchSolveProblem::new();
+    let origin = sketch.add_point3d("origin", 10.into(), 20.into(), 30.into());
+    let half = Real::from(hyperreal::Rational::fraction(1, 2).unwrap());
+    let normal = sketch.add_normal3d("frame", half.clone(), half.clone(), half.clone(), half);
+    let plane = sketch.add_workplane("YZ", origin, normal);
+    let center = sketch.add_point2d("center", 2.into(), (-1).into());
+    let radius = sketch.add_distance("radius", (-5).into());
+    let circle = sketch.add_circle2("circle", center, radius);
+    let c = sketch.add_point3d("c", 90.into(), 22.into(), 29.into());
+    let p = sketch.add_point3d("p", (-50).into(), 25.into(), 33.into());
+    let q = sketch.add_point3d("q", 15.into(), 20.into(), 35.into());
+    let magnitude = sketch.add_projected_point_radius_equality3("magnitude", plane, c, p, circle);
+    let equal = sketch.add_projected_equal_point_point_distances3("equal", plane, c, p, origin, q);
+    let incidence = sketch.add_projected_point_on_circle3("incidence", plane, p, circle);
+    let concentric = sketch.add_projected_point_concentric3("center match", plane, c, circle);
+    let lowered = sketch.lower_to_problem();
+    let candidate = context_from_problem(&lowered.problem);
+    let observed: Vec<_> = lowered
+        .rows
+        .iter()
+        .zip(&lowered.problem.constraints)
+        .map(|(row, constraint)| {
+            (
+                row.constraint,
+                constraint.kind,
+                constraint.residual.eval_real(candidate.bindings()).unwrap(),
+            )
+        })
+        .collect();
+    let eq = ConstraintKind::Equality;
+    assert_eq!(
+        observed,
+        [
+            (magnitude, eq, 0),
+            (magnitude, eq, 0),
+            (equal, eq, 0),
+            (equal, eq, 0),
+            (incidence, eq, 0),
+            (incidence, eq, 0),
+            (incidence, ConstraintKind::GreaterOrEqual, -5),
+            (concentric, eq, 0),
+            (concentric, eq, 0),
+            (concentric, eq, 0),
+        ]
+        .map(|(handle, kind, value)| (handle, kind, Real::from(value)))
+    );
+    assert_eq!(
+        certify_candidate(&lowered.problem.analyze(), &candidate).certified_violation_rows,
+        1
+    );
+}

@@ -1,22 +1,21 @@
 //! Exact constrained-axis resultants for dense polynomial tensors.
 //!
-//! The curve-specific resultant helpers cover two, three, and four variables
-//! with convenient typed tensors.  Exact recursive constructions eventually
-//! need one more selected source field, however, and duplicating another fixed
-//! rank only postpones the same boundary.  This module supplies the rank-
-//! independent primitive: eliminate any tensor axis against one exact
-//! univariate constraint, retaining every other axis and every shared-root
-//! correlation.
+//! Eliminate one axis of a row-major polynomial tensor against a monic
+//! univariate constraint. The coefficients of the result are the norm of the
+//! tensor polynomial over the source quotient ring. Every occurrence of the
+//! eliminated variable uses the same root. The norm includes all conjugates
+//! with multiplicity. Selecting a particular real branch needs separate evidence.
 //!
-//! Resultants are evaluated on an exact integer tensor grid and reconstructed
-//! by exact univariate interpolation along each retained axis.  There is no
-//! mathematical degree cap.  Checked dimension arithmetic and fallible
-//! reservations turn unrepresentable host sizes into explicit statuses;
-//! coefficients are never sampled through primitive floating point.
+//! A quadratic source admits a closed formula for nominally linear fibers.
+//! With one retained variable, a bounded quotient-matrix specialization can
+//! compute the norm directly. The general path uses values at exact integer nodes
+//! and power-basis interpolation along each retained axis. The promotion budget
+//! counts elimination entries. Grid size, temporary memory and total work can
+//! grow with the tensor dimensions and coefficient complexity.
 
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
-use crate::resultant::quotient_ring_fiber_resultant_polynomial;
+use crate::resultant::{FiberNormScale, quotient_ring_fiber_resultant_polynomial};
 use crate::resultant::{UnivariateResultantError, resultant_univariate_polynomials};
 use crate::root_isolation::CertifiedPolynomialDivisor;
 
@@ -27,12 +26,15 @@ use crate::root_isolation::CertifiedPolynomialDivisor;
 /// therefore has exactly one coefficient.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DenseTensorPolynomial {
+    /// Positive coefficient counts in source-axis order. An empty shape stores a scalar.
     dimensions: Vec<usize>,
+    /// Exactly the product of the extents in ascending powers, last axis varying fastest.
     coefficients: Vec<Real>,
 }
 
 impl DenseTensorPolynomial {
-    /// Constructs a dense tensor after checked shape validation.
+    /// Take ownership of the given shape and coefficients. Return `None` for a zero extent,
+    /// an overflowing size product or a coefficient count inconsistent with the shape.
     pub fn try_new(dimensions: Vec<usize>, coefficients: Vec<Real>) -> Option<Self> {
         if dimensions.contains(&0) {
             return None;
@@ -46,7 +48,7 @@ impl DenseTensorPolynomial {
         })
     }
 
-    /// Returns the tensor rank and per-axis coefficient counts.
+    /// Return each axis extent in source order. The slice length is the rank.
     pub fn dimensions(&self) -> &[usize] {
         &self.dimensions
     }
@@ -71,7 +73,8 @@ impl DenseTensorPolynomial {
         (self.dimensions, self.coefficients)
     }
 
-    /// Returns one coefficient by ascending-power exponent tuple.
+    /// Borrow the coefficient of the supplied power tuple. A rank mismatch or an
+    /// exponent outside its axis extent returns `None`.
     pub fn coefficient(&self, exponents: &[usize]) -> Option<&Real> {
         (exponents.len() == self.dimensions.len()
             && exponents
@@ -81,7 +84,8 @@ impl DenseTensorPolynomial {
         .then(|| &self.coefficients[flat_index(&self.dimensions, exponents)])
     }
 
-    /// Constructs the zero polynomial with one explicit dense shape.
+    /// Fill the supplied dense shape with exact zeros. A zero extent, overflowing
+    /// coefficient count or failed coefficient reservation returns `None`.
     pub fn zero(dimensions: Vec<usize>) -> Option<Self> {
         let count = checked_coefficient_count(&dimensions)?;
         let mut coefficients = Vec::new();
@@ -90,27 +94,29 @@ impl DenseTensorPolynomial {
         Self::try_new(dimensions, coefficients)
     }
 
-    /// Embeds one univariate power-basis polynomial on a selected tensor axis.
+    /// Embed the supplied ascending powers on one axis, with all other extents one.
+    /// An invalid axis, empty coefficients or unavailable rank or coefficient storage returns `None`.
     pub fn from_axis_polynomial(rank: usize, axis: usize, coefficients: &[Real]) -> Option<Self> {
         if rank == 0 || axis >= rank || coefficients.is_empty() {
             return None;
         }
-        let mut dimensions = vec![1; rank];
+        let mut dimensions = unit_extents(rank)?;
         dimensions[axis] = coefficients.len();
-        let mut polynomial = Self::zero(dimensions.clone())?;
-        let stride = checked_coefficient_count(&dimensions[axis + 1..])?;
-        for (power, coefficient) in coefficients.iter().enumerate() {
-            polynomial.coefficients[power.checked_mul(stride)?] = coefficient.clone();
-        }
-        Some(polynomial)
+        // All other axes have extent one, so the flat vector already has power order.
+        let mut values = Vec::new();
+        values.try_reserve_exact(coefficients.len()).ok()?;
+        values.extend_from_slice(coefficients);
+        Self::try_new(dimensions, values)
     }
 
-    /// Adds another tensor polynomial of the same rank.
+    /// Add coefficientwise, padding each axis to the larger extent with zeros.
+    /// Different ranks or unavailable output storage return `None`.
     pub fn add(&self, other: &Self) -> Option<Self> {
         self.combine(other, false)
     }
 
-    /// Subtracts another tensor polynomial of the same rank.
+    /// Subtract coefficientwise, padding each axis to the larger extent with zeros.
+    /// Different ranks or unavailable output storage return `None`.
     pub fn subtract(&self, other: &Self) -> Option<Self> {
         self.combine(other, true)
     }
@@ -140,9 +146,9 @@ impl DenseTensorPolynomial {
         Self::try_new(self.dimensions.clone(), coefficients)
     }
 
-    /// Forms an exact weighted sum of same-rank tensors in one allocation whose
-    /// extents are the axis-wise maxima. Terms with a structurally zero scale
-    /// are skipped.
+    /// Accumulate an exact weighted sum in one output tensor with the largest
+    /// supplied extent on each axis. The shape includes terms with a known zero
+    /// weight. Empty input, mixed ranks or unavailable output return `None`.
     pub fn linear_combination(terms: &[(&Self, &Real)]) -> Option<Self> {
         let rank = terms.first()?.0.dimensions.len();
         if terms.iter().any(|(term, _)| term.dimensions.len() != rank) {
@@ -211,7 +217,9 @@ impl DenseTensorPolynomial {
     }
 
     /// Embeds a trivariate polynomial in a tensor of `rank`, sending its three
-    /// axes to the distinct target `axes`; every other axis has degree zero.
+    /// axes to distinct positions in `axes`. Missing ragged entries are zero and
+    /// unused axes have extent one. Returns `None` for an invalid map or
+    /// unavailable target dimensions or coefficient storage.
     pub fn from_trivariate(
         polynomial: &crate::curve_resultant::TrivariatePolynomial,
         rank: usize,
@@ -225,7 +233,7 @@ impl DenseTensorPolynomial {
             return None;
         }
         let (first, second, third) = polynomial.dimensions();
-        let mut dimensions = vec![1_usize; rank];
+        let mut dimensions = unit_extents(rank)?;
         for (source_axis, count) in [first, second, third].into_iter().enumerate() {
             dimensions[axes[source_axis]] = count.max(1);
         }
@@ -278,7 +286,9 @@ impl DenseTensorPolynomial {
             .map(|()| self)
     }
 
-    /// Multiplies two tensors by exact multidimensional convolution.
+    /// Convolve equal-rank tensors, retaining the sum of the input power bounds
+    /// on each axis. Rank mismatch, unrepresentable output, failed reservations
+    /// and an observed resource denial return `None`.
     pub fn multiply(&self, other: &Self) -> Option<Self> {
         if self.dimensions.len() != other.dimensions.len() {
             return None;
@@ -334,7 +344,8 @@ impl DenseTensorPolynomial {
         result.within_coefficient_bit_limit()
     }
 
-    /// Multiplies by one power of a selected tensor variable.
+    /// Multiply by the selected variable raised to `power`, shifting coefficients
+    /// along that axis. An invalid axis or unavailable output returns `None`.
     pub fn shift_axis(&self, axis: usize, power: usize) -> Option<Self> {
         if axis >= self.dimensions.len() {
             return None;
@@ -627,6 +638,7 @@ impl DenseTensorPolynomial {
         Some(reduced)
     }
 
+    /// Add or subtract coefficientwise, padding mismatched extents with zero. Different ranks cannot be combined.
     fn combine(&self, other: &Self, subtract: bool) -> Option<Self> {
         if self.dimensions.len() != other.dimensions.len() {
             return None;
@@ -668,9 +680,9 @@ impl DenseTensorPolynomial {
 /// Status for one exact constrained tensor-axis resultant.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TensorConstraintResultantStatus {
-    /// The exact retained-axis tensor was reconstructed.
+    /// The retained-axis tensor contains the resultant against the monic constraint.
     Constructed,
-    /// The enclosing operation declined this algebraic elimination.
+    /// The promotion charge or instrumented work during elimination exhausted the active scope.
     BudgetExhausted,
     /// The input tensor shape was invalid for axis elimination.
     InvalidAxis,
@@ -685,7 +697,8 @@ pub enum TensorConstraintResultantStatus {
     AllocationFailed,
     /// One sampled exact univariate resultant failed.
     ResultantError,
-    /// Exact retained-axis interpolation failed.
+    /// A sampled line could not be converted to the power basis, including when
+    /// trailing-coefficient classification during interpolation remained undecided.
     InterpolationDivisionFailed,
 }
 
@@ -698,7 +711,7 @@ pub struct TensorConstraintResultantReport {
     pub eliminated_axis: usize,
     /// Conservative power degree bounds on the retained axes.
     pub degree_bounds: Vec<usize>,
-    /// Exact retained-axis resultant when construction succeeded.
+    /// Norm over every root of the monic constraint, with its signed coefficient scale and multiplicities.
     pub resultant: Option<DenseTensorPolynomial>,
     /// Sampled univariate resultant error, when applicable.
     pub resultant_error: Option<UnivariateResultantError>,
@@ -708,8 +721,10 @@ pub struct TensorConstraintResultantReport {
 
 /// Eliminates one tensor axis constrained to a univariate algebraic root.
 ///
-/// The constraint is normalized to monic form before sampling so a fiber that
-/// drops degree at an interpolation point retains the same resultant scale.
+/// The constraint is normalized to monic form. Multiplying it by a nonzero
+/// scalar leaves the result unchanged. Multiplying the tensor by a scalar
+/// scales the result by that scalar raised to the source constraint degree,
+/// including when a sampled fiber drops degree.
 /// The output axis order is the input order with `eliminated_axis` removed.
 /// Degree growth is not artificially capped; impossible host dimensions and
 /// failed reservations are reported explicitly.
@@ -731,6 +746,15 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
             message,
         }
     };
+    let exhausted = |error: crate::work_budget::BudgetExceeded| {
+        report(
+            TensorConstraintResultantStatus::BudgetExhausted,
+            Vec::new(),
+            None,
+            None,
+            Some(error.to_string()),
+        )
+    };
     if polynomial.dimensions.is_empty() || eliminated_axis >= polynomial.dimensions.len() {
         return report(
             TensorConstraintResultantStatus::InvalidAxis,
@@ -743,13 +767,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
     if let Err(error) =
         crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1)
     {
-        return report(
-            TensorConstraintResultantStatus::BudgetExhausted,
-            Vec::new(),
-            None,
-            None,
-            Some(error.to_string()),
-        );
+        return exhausted(error);
     }
     let constraint = match normalized_constraint(constraint, min_precision) {
         Ok(Some(constraint)) => constraint,
@@ -838,6 +856,9 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
                     .and_then(|b_squared| retained.add(&b_squared))
             })
         else {
+            if let Some(error) = crate::work_budget::exhaustion() {
+                return exhausted(error);
+            }
             return report(
                 TensorConstraintResultantStatus::DimensionOverflow,
                 Vec::new(),
@@ -854,7 +875,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
                     .saturating_mul(2)
             })
             .collect::<Vec<_>>();
-        // Convolution already has exactly the conservative resultant shape.
+        // The product fits the conservative bound even when compacted fibers have smaller extents.
         // Callers may immediately reduce still-selected axes in their
         // quotient rings, so forcing zero decisions here adds no authority.
         return report(
@@ -892,8 +913,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
     };
     // When only one retained axis remains, construct its exact quotient-ring
     // norm directly. This avoids reconstructing a high-degree univariate
-    // resultant from an exact integer sample grid and keeps every coefficient
-    // in compact primitive-integer form. The bounded determinant dimension is
+    // resultant from an exact integer sample grid and preserves its scalar content. The bounded determinant dimension is
     // the selected source degree, not the retained fiber degree.
     if retained_axes.len() == 1 {
         let retained_axis = retained_axes[0];
@@ -943,15 +963,18 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
                 fiber.push(
                     polynomial
                         .coefficient(&exponents)
-                        .cloned()
-                        .unwrap_or_else(Real::zero),
+                        .expect("both powers are within the validated source shape")
+                        .clone(),
                 );
             }
             fiber_coefficients.push(fiber);
         }
-        if let Some(coefficients) =
-            quotient_ring_fiber_resultant_polynomial(&constraint, &fiber_coefficients, 8)
-        {
+        if let Some(coefficients) = quotient_ring_fiber_resultant_polynomial(
+            &constraint,
+            &fiber_coefficients,
+            8,
+            FiberNormScale::MonicResultant,
+        ) {
             let degree = coefficients.len().saturating_sub(1);
             let resultant = DenseTensorPolynomial::try_new(vec![coefficients.len()], coefficients)
                 .expect("a direct univariate quotient-ring norm has a valid dense shape");
@@ -962,6 +985,10 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
                 None,
                 None,
             );
+        }
+        // A declined specialization can fall back to the grid only while the scope is live.
+        if let Some(error) = crate::work_budget::exhaustion() {
+            return exhausted(error);
         }
     }
     let Some(degree_bounds) = retained_axes
@@ -1083,6 +1110,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
     )
 }
 
+/// Certify the actual degree and divide the retained coefficients by their nonzero leading term. Empty and constant inputs have no admissible constraint.
 fn normalized_constraint(constraint: &[Real], min_precision: i32) -> Result<Option<Vec<Real>>, ()> {
     let constraint = trim_trailing_zeroes(constraint.to_vec(), min_precision)?;
     if constraint.len() <= 1 {
@@ -1101,6 +1129,7 @@ fn normalized_constraint(constraint: &[Real], min_precision: i32) -> Result<Opti
     ))
 }
 
+/// Keep rational payloads and replace other coefficients by a compact exact tower or rational normal form when available.
 pub(crate) fn compact_exact_coefficients(mut coefficients: Vec<Real>) -> Vec<Real> {
     for coefficient in &mut coefficients {
         // A rational-class Real has no arithmetic DAG to collapse. Preserve
@@ -1118,12 +1147,22 @@ pub(crate) fn compact_exact_coefficients(mut coefficients: Vec<Real>) -> Vec<Rea
     coefficients
 }
 
+/// Reserve the caller's requested rank before filling each new axis with its constant term.
+fn unit_extents(rank: usize) -> Option<Vec<usize>> {
+    let mut dimensions = Vec::new();
+    dimensions.try_reserve_exact(rank).ok()?;
+    dimensions.resize(rank, 1);
+    Some(dimensions)
+}
+
+/// Multiply the extents with checked host arithmetic. The empty product for a scalar has one coefficient.
 fn checked_coefficient_count(dimensions: &[usize]) -> Option<usize> {
     dimensions
         .iter()
         .try_fold(1_usize, |count, dimension| count.checked_mul(*dimension))
 }
 
+/// Extract a fixed power slice, dropping only outer padding proved zero by its stored rational representation. Keep the retained axes in source order.
 fn tensor_axis_coefficient(
     polynomial: &DenseTensorPolynomial,
     axis: usize,
@@ -1171,6 +1210,7 @@ fn tensor_axis_coefficient(
     DenseTensorPolynomial::try_new(compact_dimensions, coefficients)
 }
 
+/// Advance one row-major position in the retained box while leaving the removed-axis power fixed. The last position wraps to zero.
 #[inline]
 fn advance_retained_tensor_exponents(
     source: &mut [usize],
@@ -1187,6 +1227,7 @@ fn advance_retained_tensor_exponents(
     }
 }
 
+/// Flatten an in-bounds exponent tuple in a validated shape, with the last axis contiguous.
 fn flat_index(dimensions: &[usize], exponents: &[usize]) -> usize {
     dimensions
         .iter()
@@ -1196,8 +1237,9 @@ fn flat_index(dimensions: &[usize], exponents: &[usize]) -> usize {
         })
 }
 
+/// Compute each axis stride from right to left, declining an overflowing extent product.
 fn row_major_strides(dimensions: &[usize]) -> Option<Vec<usize>> {
-    let mut strides = vec![1; dimensions.len()];
+    let mut strides = unit_extents(dimensions.len())?;
     let mut stride = 1_usize;
     for axis in (0..dimensions.len()).rev() {
         strides[axis] = stride;
@@ -1206,6 +1248,7 @@ fn row_major_strides(dimensions: &[usize]) -> Option<Vec<usize>> {
     Some(strides)
 }
 
+/// Decode an index in the source shape and re-encode its powers using the target strides. Checked arithmetic rejects overflow.
 fn embedded_flat_index(
     source_dimensions: &[usize],
     target_strides: &[usize],
@@ -1220,6 +1263,7 @@ fn embedded_flat_index(
     Some(target_index)
 }
 
+/// Recognize zero only from a stored rational coefficient, without a scalar sign query.
 fn stored_rational_zero(coefficient: &Real) -> bool {
     coefficient
         .exact_rational_ref()
@@ -1251,6 +1295,7 @@ fn embedded_nonzero_terms<'a>(
     Some(terms)
 }
 
+/// Decode a validated flat index into ascending-power coordinates using successive extent remainders.
 fn exponents(dimensions: &[usize], mut index: usize) -> Vec<usize> {
     let mut exponents = vec![0; dimensions.len()];
     for axis in (0..dimensions.len()).rev() {
@@ -1260,6 +1305,7 @@ fn exponents(dimensions: &[usize], mut index: usize) -> Vec<usize> {
     exponents
 }
 
+/// Find the largest power on each axis among proved nonzero coefficients. Return an absent degree tuple for the zero tensor and fail on an unresolved sign.
 #[inline]
 fn certified_tensor_degrees(
     polynomial: &DenseTensorPolynomial,
@@ -1298,6 +1344,7 @@ fn certified_tensor_degrees(
     Ok(degrees)
 }
 
+/// Evaluate every retained axis at its grid coordinate and accumulate a univariate polynomial on the eliminated axis. Skip only stored rational zeros.
 fn evaluate_retained_tensor_fiber(
     polynomial: &DenseTensorPolynomial,
     eliminated_axis: usize,
@@ -1339,6 +1386,7 @@ fn evaluate_retained_tensor_fiber(
     fiber
 }
 
+/// Convert node values at consecutive integers into power-basis coefficients in place, one axis at a time. Fail if the shape or an interpolation step is unavailable.
 fn interpolate_tensor_grid(
     values: &mut [Real],
     dimensions: &[usize],
@@ -1370,6 +1418,7 @@ fn interpolate_tensor_grid(
     Some(())
 }
 
+/// Reconstruct consecutive-node samples using forward differences and falling factorials. Certify trailing zeros and pad back to the original line length.
 fn interpolate_integer_values(values: &[Real], min_precision: i32) -> Option<Vec<Real>> {
     if values.is_empty() {
         return None;
@@ -1399,6 +1448,7 @@ fn interpolate_integer_values(values: &[Real], min_precision: i32) -> Option<Vec
     Some(padded)
 }
 
+/// Multiply ascending coefficients by x plus the supplied constant when extending the Newton basis.
 fn multiply_by_linear_factor(polynomial: Vec<Real>, constant: Real) -> Vec<Real> {
     let mut result = vec![Real::zero(); polynomial.len() + 1];
     for (index, coefficient) in polynomial.into_iter().enumerate() {
@@ -1408,6 +1458,7 @@ fn multiply_by_linear_factor(polynomial: Vec<Real>, constant: Real) -> Vec<Real>
     result
 }
 
+/// Trim only certified zeros above the leading term, using strict fallback after bounded refinement. Represent a zero input by one zero coefficient.
 #[inline]
 fn trim_trailing_zeroes(coefficients: Vec<Real>, min_precision: i32) -> Result<Vec<Real>, ()> {
     for (index, coefficient) in coefficients.iter().enumerate().rev() {
@@ -1425,6 +1476,7 @@ fn trim_trailing_zeroes(coefficients: Vec<Real>, min_precision: i32) -> Result<V
     Ok(vec![Real::zero()])
 }
 
+/// Resume the high-to-low degree scan at the first unresolved coefficient using the strict decision cascade.
 #[cold]
 fn trim_trailing_zeroes_strict_fallback(
     coefficients: &[Real],
@@ -1443,12 +1495,17 @@ fn trim_trailing_zeroes_strict_fallback(
     Ok(vec![Real::zero()])
 }
 
+/// Failure certifying or materializing the compact retained tensor.
 enum CanonicalTensorError {
+    /// A coefficient needed to decide the output degree could not be classified.
     UndecidedCoefficient,
+    /// The extents or supplied coefficient count do not form a representable shape.
     DimensionOverflow,
+    /// The canonical coefficient vector could not be reserved.
     AllocationFailed,
 }
 
+/// Certify a dense tensor’s support bounds and copy the enclosing rectangular coefficient block. An all-zero tensor has extent one on each axis.
 fn canonical_tensor(
     dimensions: Vec<usize>,
     coefficients: Vec<Real>,
@@ -1492,6 +1549,7 @@ fn canonical_tensor(
         .ok_or(CanonicalTensorError::DimensionOverflow)
 }
 
+/// Independent coefficient, certified degree, layout, resource and composition witnesses.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1501,10 +1559,12 @@ mod tests {
     };
     use hyperlimit::PredicatePolicy;
 
+    /// Embed a signed fixture integer in the exact coefficient ring.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Check scalar shortcuts and convolution against the same denied and admitted bit counts.
     #[test]
     fn scalar_tensor_products_observe_the_coefficient_bit_limit() {
         use crate::work_budget::{WorkKind, with_coefficient_bit_limit};
@@ -1530,6 +1590,7 @@ mod tests {
         }
     }
 
+    /// Construct the tagged relation t minus the sum of the source generators with one linear axis per variable.
     fn selected_sum_polynomial(radical_count: usize) -> DenseTensorPolynomial {
         let mut dimensions = vec![2; radical_count + 1];
         let count = checked_coefficient_count(&dimensions).unwrap();
@@ -1546,6 +1607,7 @@ mod tests {
         DenseTensorPolynomial::try_new(std::mem::take(&mut dimensions), coefficients).unwrap()
     }
 
+    /// Use dispatch counts to exclude a zero-status query when multiplying an opaque coefficient by one.
     #[cfg(feature = "dispatch-trace")]
     #[test]
     fn dense_tensor_multiplication_does_not_refine_opaque_coefficients_for_zero_pruning() {
@@ -1573,6 +1635,7 @@ mod tests {
         );
     }
 
+    /// Eliminate four distinct radical generators, then refine a root of the resulting degree-sixteen polynomial.
     #[test]
     fn rank_five_eliminates_four_selected_square_roots_without_a_degree_cap() {
         let mut polynomial = selected_sum_polynomial(4);
@@ -1604,6 +1667,7 @@ mod tests {
         assert!(refinement.refined_interval.is_some(), "{refinement:?}");
     }
 
+    /// Eliminate x and y from t−xy and recover t²−6 after square-free reduction.
     #[test]
     fn tensor_resultant_preserves_a_correlated_product_image() {
         let dimensions = vec![2, 2, 2];
@@ -1632,6 +1696,7 @@ mod tests {
         );
     }
 
+    /// Compare the norm of t²+xt+1 at x²=2 with its independent expansion t⁴+1.
     #[test]
     fn final_axis_quotient_norm_preserves_a_quadratic_source_fiber() {
         // P(x,t)=t²+x*t+1 over x²-2 has norm
@@ -1655,6 +1720,7 @@ mod tests {
         );
     }
 
+    /// Check the linear-fiber norm when the linear coefficient has no sign at the initial precision.
     #[test]
     fn nominal_linear_quadratic_norm_does_not_require_leading_sign() {
         let [_lower, upper] = Real::pi()
@@ -1709,6 +1775,7 @@ mod tests {
         );
     }
 
+    /// Verify the coefficients of (1+t)² for a fiber constant on a quadratic source.
     #[test]
     fn constant_quadratic_norm_uses_the_same_nominal_fast_path() {
         let polynomial =
@@ -1726,6 +1793,7 @@ mod tests {
         );
     }
 
+    /// Distinguish an absent tensor axis from a constant constraint.
     #[test]
     fn tensor_resultant_reports_invalid_axes_and_constraints() {
         let polynomial = selected_sum_polynomial(1);
@@ -1751,6 +1819,7 @@ mod tests {
         );
     }
 
+    /// Exercise strict fallback for tensor degrees, trimming, compaction and independent-axis removal.
     #[test]
     fn tensor_resultant_helpers_complete_strict_exact_boundaries() {
         let positive = crate::test_support::exact_normal_positive();
@@ -1811,6 +1880,7 @@ mod tests {
         assert_eq!(trim_trailing_zeroes(vec![real(1), terminal], -64), Err(()));
     }
 
+    /// Normalize a source with an exactly vanishing high coefficient and reject an unresolved degree.
     #[test]
     fn constrained_tensor_resultant_uses_strict_constraint_normalization() {
         let positive = crate::test_support::exact_normal_positive();
@@ -1861,6 +1931,7 @@ mod tests {
         );
     }
 
+    /// Use a radical identity to check exact, nonzero and opaque leading terms in a direct norm.
     #[test]
     fn direct_tensor_norm_trims_strictly_exact_zero_output_degree() {
         let alpha = real(2).sqrt().unwrap() + real(3).sqrt().unwrap();
@@ -1924,6 +1995,7 @@ mod tests {
         );
     }
 
+    /// Compare direct elimination on two storage extents after proving the extra trailing fiber zero.
     #[test]
     fn direct_tensor_norm_preserves_a_certified_degree_below_padded_storage() {
         let compact = DenseTensorPolynomial::try_new(
@@ -1948,6 +2020,7 @@ mod tests {
         assert_eq!(padded.resultant, compact.resultant);
     }
 
+    /// Compare grid elimination on compact and padded inputs with a nonstructural exact zero.
     #[test]
     fn sampled_tensor_resultant_skips_only_structural_padding() {
         let compact = DenseTensorPolynomial::try_new(
@@ -1982,6 +2055,7 @@ mod tests {
         assert_eq!(padded.resultant, compact.resultant);
     }
 
+    /// Keep a conservative bound and retain an unresolved outer term in the quadratic formula.
     #[test]
     fn quadratic_closed_form_compacts_only_structural_padding() {
         let mut padded_coefficients = vec![Real::zero(); 2 * 64];
@@ -2012,6 +2086,7 @@ mod tests {
         assert_eq!(unsupported.resultant.unwrap().dimensions(), &[15]);
     }
 
+    /// Compose embedding, multiplication, shifting and signed cancellation on five axes.
     #[test]
     fn dense_tensor_arithmetic_preserves_rank_and_power_axes() {
         let first = DenseTensorPolynomial::from_axis_polynomial(5, 1, &[real(2), real(3)]).unwrap();
@@ -2025,6 +2100,7 @@ mod tests {
         assert!(replay.coefficients().iter().all(Real::definitely_zero));
     }
 
+    /// Compare the self-convolution coefficients with an independently expanded bivariate square.
     #[test]
     fn dense_tensor_square_accumulates_symmetric_terms_once() {
         let polynomial = DenseTensorPolynomial::try_new(
@@ -2040,6 +2116,7 @@ mod tests {
         );
     }
 
+    /// Reduce x³ to 2x at x²=2 and preserve the independent y coefficients.
     #[test]
     fn dense_tensor_axis_reduction_uses_the_exact_selected_quotient_ring() {
         let cubic = DenseTensorPolynomial::from_axis_polynomial(
@@ -2064,6 +2141,7 @@ mod tests {
         assert_eq!(reduced.coefficient(&[0, 1, 0]), Some(&real(7)));
     }
 
+    /// Check padded modulus degree and retain a semantically unresolved coefficient in the remainder.
     #[test]
     fn dense_tensor_axis_reduction_preserves_nominal_shape_and_opaque_fibers() {
         let already_reduced =
@@ -2100,8 +2178,10 @@ mod tests {
         assert!(!opaque.definitely_zero());
     }
 
+    /// Compare per-axis fiber layout against coordinate-based extraction and reject a zero modulus.
     #[test]
     fn dense_tensor_axis_reduction_matches_coordinate_reference_on_every_axis() {
+        /// Extract each source fiber by its exponent tuple and place its exact remainder back in the corresponding target coordinates.
         fn reference(polynomial: &DenseTensorPolynomial, axis: usize) -> DenseTensorPolynomial {
             let modulus = [real(-2), Real::zero(), Real::one()];
             let divisor = crate::root_isolation::CertifiedPolynomialDivisor::new(
@@ -2160,6 +2240,7 @@ mod tests {
         );
     }
 
+    /// Check exponent merging when removing either of two equal generator axes.
     #[test]
     fn dense_tensor_equal_axis_substitution_adds_source_powers() {
         let first = DenseTensorPolynomial::from_axis_polynomial(3, 0, &[Real::zero(), Real::one()])
@@ -2187,6 +2268,7 @@ mod tests {
         assert_eq!(reverse.coefficient(&[2, 0]), Some(&Real::one()));
     }
 
+    /// Evaluate each possible axis at two and inspect the remaining coefficient order.
     #[test]
     fn dense_tensor_exact_axis_substitution_preserves_row_major_layout() {
         let polynomial =
@@ -2216,6 +2298,7 @@ mod tests {
         assert!(polynomial.substitute_axis_value(3, &real(2)).is_none());
     }
 
+    /// Check the three coefficients obtained by substituting 2x+3 for a related axis.
     #[test]
     fn dense_tensor_affine_axis_substitution_expands_exactly() {
         let first = DenseTensorPolynomial::from_axis_polynomial(3, 0, &[Real::zero(), Real::one()])
@@ -2236,6 +2319,7 @@ mod tests {
         assert_eq!(affine.coefficient(&[2, 0]), Some(&real(2)));
     }
 
+    /// Remove a constant axis and retain an axis with unresolved or nonzero dependence.
     #[test]
     fn dense_tensor_removes_only_certified_independent_axes() {
         let independent = DenseTensorPolynomial::try_new(

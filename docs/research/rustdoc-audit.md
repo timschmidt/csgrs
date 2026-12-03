@@ -40936,11 +40936,75 @@ bytes. Both restored artifact hashes match their baselines, as do the three
 profile transcripts. The current two DRC fixture availability and extraction
 tests passed. These are historical performance observations.
 
+## Tensor norm coefficients, fiber projection limits and projected sketch rows (3 December 2026)
+
+Reviewed `crates/hypersolve/src/tensor_resultant.rs` from the dense shape
+constructor through its test module. Reviewed
+`crates/hypersolve/src/integer_interpolation/bivariate.rs`, its selected-root
+specialization callback, and the quotient norm shared by the tensor and
+algebraic-fiber callers. The subresultant rows clear one rational scale per
+input. Using a row at a selected base requires certified leading coefficients
+there. The maintained degree-gap, specialization and degree-41 cases passed.
+
+At `c4e4f28c7`, eliminating `x = 2` from `(x² + t)/2` produced
+`4 + t`. Substitution gives `2 + t/2`. The direct tensor path now restores
+the common coefficient scale introduced by integer pseudo-reduction.
+Selected-fiber callers continue to request an eliminant up to nonzero scale.
+The seven public tests in `crates/hypersolve/tests/tensor_resultant_contract.rs`
+include independent coefficients for fractional data, negative scale,
+repeated roots, another tensor rank and consumption by a second elimination.
+Two embedding tests reproduced host capacity panics for `usize::MAX`.
+
+Coefficient-limit tests reproduced a dimension error in the quadratic formula
+and a completed fallback after the direct quotient determinant exhausted its
+scope. They check the immediate report, absent output, outer resource kind
+and larger-budget retry. Selected-fiber projection and tagged tensor projection
+also returned an undecided status on observed coefficient denial. The former
+now distinguishes an explicit quotient dimension cap from both exhaustion and
+an undecided predicate. Reviewed these mappings in
+`crates/hypersolve/src/algebraic_fiber.rs`,
+`crates/hypersolve/src/algebraic_tensor_image.rs`,
+`crates/hypercurve/src/bezier_offset/fiber_sign.rs` and
+`crates/hypercurve/src/bezier_offset/selected_dense.rs`. Reviewed the complete
+`crates/hypercurve/src/bezier_offset/fiber_sign/tests.rs` fixture. For the
+selected positive square root of one half, the general incidence fallback
+recovers the unique parameter one half after a one-dimensional matrix cap
+declines the quadratic source.
+
+Read the six lowering arms from projected point/radius equality through
+planar circle/circle tangency in `crates/hypersolve/src/sketch.rs` with
+their coordinate and branch builders. A translated YZ workplane in
+`crates/hypersolve/tests/sketch_point_distance_forms.rs` exercises source
+handles, raw UV residuals, and the independent nonnegative radius guard.
+Its single certified violation belongs to circle incidence. Supporting-line
+tangency and the internal circle branch retain their positive guards.
+
+Private host Rustdoc inventories with hidden items for Hypersolve report all
+71 ordinary declarations in the tensor module and all nine in the bivariate
+subresultant source documented. The crate-wide ordinary gaps fell from 601
+to 560 with all features and from 568 to 527 without defaults. Checked the
+rendered tensor value, fiber projection status, norm convention and
+pseudo-remainder pages. The two expanded integration harnesses contain all
+twelve authored tests. The 680 library tests, 109 focused all-feature integration
+tests, twelve defaults-disabled tests and twelve WASI Preview 1 tests passed.
+The affected Hypercurve suite covered nine fiber-sign tests and three additional
+selected-projection tests. Both private documentation builds and Hypersolve
+Clippy for tests and benches passed with warnings denied.
+
+Verified both historical ownership experiment directories against the evidence
+manifest. The 108-file machine interval archive contains identical baseline,
+candidate and restored profile transcripts. The proposed executables grew by
+448 native bytes and 733 WASM bytes. The 87-file adaptive coefficient archive
+records growth in four existing executables. Recomputed all eight existing
+binary deltas, compared restored hashes with baselines and checked the
+373,388-byte baseline observer payload against the archived comparison.
+These measurements apply to the historical candidates.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: retained machine interval ownership rejected on complete-consumer size”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedPointRadiusEquality3`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: external validated-dynamics comparison retained”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedPointOnArc3`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

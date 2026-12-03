@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Tensor resultant coefficients and bounded fiber projection (2026-12-03)
+
+Rank-independent tensor elimination returns the coefficient scale of the norm
+against the monic constraint, including rational content. A direct univariate
+projection previously removed that content. Callers that require a primitive
+defining polynomial can normalize the result explicitly.
+
+Exhaustive matches on `AlgebraicFiberProjectionStatus` must handle
+`DegreeLimitExceeded { degree, limit }`. A larger admitted matrix dimension
+can permit the same validated input to proceed. A denied coefficient charge
+during tensor or fiber projection returns `BudgetExhausted` with no output.
+
 ## Active masks, quadratic candidates and source replay (2026-12-03)
 
 `audit_active_mask` returns `Result<ActiveSetAuditReport, ActiveMaskLengthError>`.
