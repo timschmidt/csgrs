@@ -18,7 +18,9 @@ use crate::real_interval::{RealInterval, strict_compare_reals, strict_real_sign}
 use crate::tensor_support::*;
 use crate::*;
 
-/// Exact represented coordinate interval over represented algebraic roots.
+/// Build a candidate interval from strictly comparable closed coordinate bounds.
+/// Equal bounds supply a proposed point witness. The caller proves polynomial
+/// incidence and, for distinct bounds, uniqueness before publishing the interval.
 fn represented_coordinate_interval(lower: &Real, upper: &Real) -> Option<IsolatedRootInterval> {
     match strict_compare_reals(lower, upper)? {
         Ordering::Greater => None,
@@ -37,7 +39,16 @@ fn represented_coordinate_interval(lower: &Real, upper: &Real) -> Option<Isolate
     }
 }
 
-/// Exact represented univariate coordinate over represented algebraic roots.
+/// Select the unique root of an ascending-power polynomial in a closed box.
+/// At a singleton, certify exact incidence and use its linear point equation.
+/// On a wider box, certify a strictly signed derivative enclosure and bracket
+/// the root by endpoint signs. Preserve the polynomial and the three source
+/// indices. A root at the lower endpoint needs an explicit point witness
+/// because an unwitnessed positive-width isolator excludes that endpoint.
+///
+/// Unordered bounds, inconclusive signs or an inconclusive monotonicity proof
+/// return predicate uncertainty. A constant input, a root-free monotone box
+/// or failed final structural validation returns unsupported.
 pub fn represented_univariate_coordinate(
     coefficients: &[Real],
     lower: &Real,
@@ -47,7 +58,7 @@ pub fn represented_univariate_coordinate(
     if coefficients.len() <= 1 {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
-    let Some(interval) = represented_coordinate_interval(lower, upper) else {
+    let Some(mut interval) = represented_coordinate_interval(lower, upper) else {
         return Classification::Uncertain(UncertaintyReason::Predicate);
     };
     let coefficients = if let Some(root) = interval.exact_root.as_ref() {
@@ -56,12 +67,7 @@ pub fn represented_univariate_coordinate(
         }
         vec![-root.clone(), Real::one()]
     } else {
-        // The exact retained-fiber construction and conservative point box
-        // prove that at least one authored coordinate root lies here. A
-        // strictly signed derivative enclosure proves that the global image
-        // eliminant has at most one root here, completing the singleton proof
-        // without a degree-sized Sturm chain. Multiple-root images decline
-        // this path and retain the complete global construction fallback.
+        // Monotonicity gives uniqueness. Endpoint signs below establish existence.
         let derivative = polynomial_derivative(coefficients);
         let parameter_interval = RealInterval {
             lower: interval.lower.clone(),
@@ -87,7 +93,11 @@ pub fn represented_univariate_coordinate(
             strict_real_sign(&Real::eval_poly(coefficients, &interval.lower)),
             strict_real_sign(&Real::eval_poly(coefficients, &interval.upper)),
         ) {
-            (Some(RealSign::Zero), _) | (_, Some(RealSign::Zero)) => {}
+            (Some(RealSign::Zero), _) => {
+                interval.upper = interval.lower.clone();
+                interval.exact_root = Some(interval.lower.clone());
+            }
+            (_, Some(RealSign::Zero)) => {}
             (Some(lower), Some(upper)) if lower != upper => {}
             (Some(_), Some(_)) => return Classification::Uncertain(UncertaintyReason::Unsupported),
             _ => return Classification::Uncertain(UncertaintyReason::Predicate),
@@ -558,7 +568,12 @@ pub fn dense_tensor_interval(
     dense_tensor_interval_with_coefficient_precision(polynomial, sources, None)
 }
 
-/// Exact refined represented root over represented algebraic roots.
+/// Refine a selected root using strict polynomial interval refinement.
+///
+/// A zero step request, an existing exact witness, or exhausted work returns
+/// a clone of the input. A new interval is published only after successful
+/// refinement and structural validation. For status and work counts consult
+/// [`refine_isolated_univariate_polynomial_interval`].
 pub fn refined_represented_root(
     source: &AlgebraicRootRepresentation,
     refinement_steps: usize,
@@ -846,7 +861,9 @@ fn represented_tensor_nested_value_refined(
     )
 }
 
-/// Exact represented strict order over represented algebraic roots.
+/// Compare two upstream-isolated values under strict policy, using their
+/// current local evidence, refinement and, if needed, an algebraic difference.
+/// Return an order only for a decided comparison or a shared representation.
 pub fn represented_strict_order(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -867,23 +884,31 @@ pub fn represented_strict_order(
     .flatten()
 }
 
-/// Exact represented strict sign over represented algebraic roots.
+/// Sign an upstream-isolated root under strict policy. A replayable interval
+/// lying strictly to one side of zero certifies the sign immediately. Otherwise
+/// compare the selected root with the exact zero point. Invalid evidence or an
+/// unresolved comparison yields no sign.
 pub fn represented_strict_sign(value: &AlgebraicRootRepresentation) -> Option<RealSign> {
-    if strict_compare_reals(&value.interval.upper, &Real::zero()) == Some(Ordering::Less) {
-        return Some(RealSign::Negative);
-    }
-    if strict_compare_reals(&value.interval.lower, &Real::zero()) == Some(Ordering::Greater) {
-        return Some(RealSign::Positive);
-    }
-    represented_strict_order(
-        value,
-        &AlgebraicRootRepresentation::from_exact_value(&Real::zero()),
-    )
-    .map(|order| match order {
-        Ordering::Less => RealSign::Negative,
-        Ordering::Equal => RealSign::Zero,
-        Ordering::Greater => RealSign::Positive,
-    })
+    let bound_sign = if strict_compare_reals(&value.interval.upper, &Real::zero())
+        == Some(Ordering::Less)
+    {
+        RealSign::Negative
+    } else if strict_compare_reals(&value.interval.lower, &Real::zero()) == Some(Ordering::Greater)
+    {
+        RealSign::Positive
+    } else {
+        return represented_strict_order(
+            value,
+            &AlgebraicRootRepresentation::from_exact_value(&Real::zero()),
+        )
+        .map(|order| match order {
+            Ordering::Less => RealSign::Negative,
+            Ordering::Equal => RealSign::Zero,
+            Ordering::Greater => RealSign::Positive,
+        });
+    };
+    (value.is_valid() && crate::algebraic::algebraic_root_payload_replays_strictly(value))
+        .then_some(bound_sign)
 }
 
 /// Exact represented ratio over represented algebraic roots.
@@ -1912,11 +1937,16 @@ pub fn represented_projective_line_intersection(
 
 /// Incremental certified refinement of one represented root.
 ///
-/// Values over one selected tuple share their source isolators; keeping the
-/// refinement with that owner avoids repeating bisections for every value.
+/// The caller supplies an upstream isolation proof for the selected root.
+/// Opposite endpoint signs permit inexpensive subdivision of that singleton.
+/// They alone cannot establish uniqueness for an arbitrary polynomial.
+/// Use [`refine_isolated_univariate_polynomial_interval`] to check an untrusted
+/// interval. Values over one selected tuple can share this refinement state.
 #[derive(Clone, Debug)]
 pub struct RepresentedRootRefinement {
+    /// Current selection with its defining equation and source indices.
     root: AlgebraicRootRepresentation,
+    /// Largest cumulative request that advanced the selection.
     completed_steps: usize,
 }
 
@@ -1929,9 +1959,9 @@ impl RepresentedRootRefinement {
         }
     }
 
-    /// Refines to at least `target_steps` cumulative steps and returns the
-    /// current root. A refinement that makes no progress keeps the completed
-    /// count, so a later request may retry it.
+    /// Request the remaining subdivisions needed to reach a cumulative
+    /// target. An exact point can finish earlier. An unchanged selection can be
+    /// retried at the same target, including under a larger work budget.
     pub fn refine_to(&mut self, target_steps: usize) -> &AlgebraicRootRepresentation {
         let additional_steps = target_steps.saturating_sub(self.completed_steps);
         if additional_steps != 0 {
@@ -1941,8 +1971,9 @@ impl RepresentedRootRefinement {
                 "represented-root-refinement",
                 "advance",
             );
-            let refined = refine_root_by_sign_change(&self.root, additional_steps)
-                .unwrap_or_else(|| refined_represented_root(&self.root, additional_steps));
+            let refined =
+                refine_root_by_sign_change(&self.root, additional_steps, self.completed_steps != 0)
+                    .unwrap_or_else(|| refined_represented_root(&self.root, additional_steps));
             if refined != self.root {
                 self.root = refined;
                 self.completed_steps = target_steps;
@@ -1956,12 +1987,19 @@ impl RepresentedRootRefinement {
 /// signs of the defining polynomial, using only midpoint signs. A sub-bracket
 /// of an isolating interval still isolates the same root, so the retained
 /// validation stays authoritative. Returns `None` when the endpoint signs are
-/// not certified opposites or a midpoint sign is undecided.
+/// not certified opposites, a split sign is undecided, or a refinement unit is unavailable.
+/// On the first advance, replay the supplied payload before transporting its
+/// upstream isolation proof. Later advances use this owner's private refined clone.
 fn refine_root_by_sign_change(
     root: &AlgebraicRootRepresentation,
     steps: usize,
+    already_refined: bool,
 ) -> Option<AlgebraicRootRepresentation> {
-    if root.interval.exact_root.is_some() {
+    if root.interval.exact_root.is_some()
+        || (!already_refined
+            && (!root.is_valid()
+                || !crate::algebraic::algebraic_root_payload_replays_strictly(root)))
+    {
         return None;
     }
     let polynomial = &root.polynomial_coefficients;
@@ -2000,6 +2038,10 @@ fn refine_root_by_sign_change(
 
 /// A scalar strictly inside `(lower, upper)`, preferring a short dyadic
 /// rational between certified inner bounds of symbolic endpoints.
+/// The caller establishes strict endpoint order. Rational endpoints use their
+/// exact average. Otherwise, double the requested dyadic precision until the
+/// inner bounds separate, falling back to the exact average if enclosure or
+/// further precision is unavailable.
 pub fn scalar_in_open_interval(lower: &Real, upper: &Real) -> Real {
     if lower.exact_rational_ref().is_some() && upper.exact_rational_ref().is_some() {
         return Real::average_pair(lower, upper);

@@ -37446,15 +37446,85 @@ upstream declaration and reran the scan with that identifier accepted in the
 temporary checker configuration. The full workflow suite was waived for this
 session. The all-file semantic audit remains open.
 
+## Hypersolve selected-root ownership and sign evidence
+
+Reviewed the shared test oracle in
+`crates/hypersolve/tests/support/represented_roots.rs` and the represented-root
+test suites in `crates/hypersolve/tests/represented_roots.rs` and
+`crates/hypersolve/tests/represented_root_signs.rs`. The suites cover
+singleton selection, interval and tensor images, radical sheet choice,
+policy receipts, uncertainty and exhausted-work retries. Test expectations
+include polynomial incidence, root counts, Vieta’s relation, independently
+derived image polynomials and Pell identities for close conjugates. A supplied
+minimal polynomial remains a mathematical assumption of its fixture.
+
+Reviewed the univariate coordinate constructor, scalar interior point,
+incremental and standalone refiners, strict order and strict sign in
+`crates/hypersolve/src/represented_root.rs`, with their structural validation
+and root-ownership dependencies. This is a partial implementation-file review.
+P4, P6, P8–P10, P17 and P37 apply to preservation of selection, strict
+evidence, retry and the documented boundary of each claim.
+
+On `ef18d3588`, an independent rational Sturm oracle counted two roots of
+x²(x−1) in (−1, 0]. The endpoint contributes one distinct root. The oracle
+now removes endpoint factors before computing interior sign variations and
+counts an included endpoint once. New controls exercise the adjacent partition,
+a witnessed closed interval containing two distinct roots, a point without a
+witness, and linear and quadratic equations with irrational coefficients.
+
+Incremental refinement accepted a mutated interval claiming three distinct
+roots and published its midpoint as an exact singleton. The sign-changing
+shortcut now checks structural evidence on its first advance. Reversed bounds
+and a non-unit count have permanent fixtures. A budget that permits two more
+subdivisions preserves the previously published interval on exhaustion. A
+retry reaches the same bracket, equation and source indices as fresh refinement.
+The caller still supplies uniqueness evidence for an admitted root.
+
+The monotone coordinate constructor accepted 2 as a root of x²−4 on [2, 3]
+but represented it by an unwitnessed partition excluding 2. It now publishes
+the exact endpoint with its defining equation. The test feeds that selection
+to strict interval refinement and requires the exact root back. A separate
+regression moves the stored bounds of a negative point above zero. Its strict
+sign previously became positive. The current sign shortcut replays the
+payload before consuming its one-sided bound. Both bound directions and
+all three fixture policy modes are exercised.
+
+The Hypercurve fast-path ledger now distinguishes reuse of an explicit tower
+generator from a general irreducibility proof. It describes bounded bracket
+ordering, filter dominance, modular dispatch and signed rational fillet contact
+selection, with historical timing tied to the two workloads originally measured.
+
+### Validation
+
+Release Hypersolve with dispatch tracing passed 185 cases across the two
+represented-root targets, the three recursive quadratic field targets and the
+two Krawczyk targets. Five downstream Hypercurve cases passed with dispatch
+tracing, covering recursive midpoint and identity reuse, algebraic filter
+termination and boundary ownership, and intersections of independently encoded
+scaled and rotated circles. These runs establish the fixture outcomes. The
+timing figures in the fast-path ledger come from the cited historical revision.
+
+Private Hypersolve Rustdoc built with warnings denied. Inspected eight rendered
+library pages, including the private coordinate interval constructor and
+sign-changing refiner. Standalone test-target Rustdoc required explicitly
+linking the owning library. Rendered both test crates with the same release
+library artifacts as the tests and checked private support pages for endpoint
+division, selection, policy, context and errors. Reviewed generated harness
+descriptors separately from rendered helper pages. Focused Clippy with warnings
+denied, workspace formatting and all ten scope-tool tests passed. The full
+workflow matrix was waived for this session.
+
 ## Next work
 
 The integration register still has three partial files. Resume the Hypercurve
-future-work ledger at the remaining entries in “Fast paths added in this round”.
+future-work ledger at “Native circular endpoint projection follow-up”.
 Resume the interval progress ledger
 at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
+In Hypersolve, trace the remaining affine, tensor and unit-scale shortcuts
+that consume point witnesses or structural identity, including mutated public payloads.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

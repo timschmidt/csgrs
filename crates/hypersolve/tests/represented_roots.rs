@@ -1,12 +1,11 @@
 //! Exact values, intervals, ratios and tensor images built from represented
 //! algebraic roots.
 //!
-//! Every decided construction is checked against an independently derived
-//! closed form: exact replay of the defining polynomial at that form,
-//! certified containment in the isolator, and a test-local Sturm proof that
-//! the isolator holds one root. Uncertain outcomes use inputs whose blocker
-//! is known by construction.
+//! Expected values come from closed forms and hand-derived polynomial relations.
+//! The shared oracle checks exact witnesses, rational Sturm counts and low-degree
+//! nonrational selections. Separate assertions exercise uncertainty and exhaustion.
 
+/// Shared exact fixtures, independent polynomial checks and recording contexts.
 #[path = "support/represented_roots.rs"]
 mod support;
 
@@ -23,6 +22,7 @@ const CBRT2: &[i64] = &[-2, 0, 0, 1];
 
 // Univariate coordinates.
 
+/// Select each conjugate of √2 from its own box and carry the source indices.
 #[test]
 fn univariate_coordinates_select_the_strictly_monotone_root() {
     let mut provenance = sqrt2();
@@ -50,6 +50,8 @@ fn univariate_coordinates_select_the_strictly_monotone_root() {
     assert_selects(&negative, &-sqrt(2));
 }
 
+/// Distinguish two increasing quadratics on [2, 3] by their endpoint values. Replay
+/// the lower-endpoint solution through the interval refiner.
 #[test]
 fn univariate_coordinates_reject_intervals_without_a_root() {
     // x^2 - 2 is strictly increasing on [2, 3] but positive at both ends,
@@ -72,8 +74,21 @@ fn univariate_coordinates_reject_intervals_without_a_root() {
         &provenance,
     ));
     assert_selects(&endpoint, &int(2));
+    assert_eq!(endpoint.polynomial_coefficients, ints(&[-4, 0, 1]));
+    let report = refine_isolated_univariate_polynomial_interval(
+        &endpoint.polynomial_coefficients,
+        &endpoint.interval,
+        RootIsolationConfig {
+            policy: PredicatePolicy::STRICT,
+            max_interval_width: None,
+            max_refinement_steps: 1,
+        },
+    );
+    assert_eq!(report.status, IsolatedRootRefinementStatus::ExactRoot);
+    assert_eq!(report.refined_interval.unwrap().exact_root, Some(int(2)));
 }
 
+/// Accept a singleton at √2 only when its equation vanishes there.
 #[test]
 fn univariate_point_coordinates_replay_the_polynomial_exactly() {
     let provenance = sqrt2();
@@ -98,6 +113,7 @@ fn univariate_point_coordinates_replay_the_polynomial_exactly() {
     );
 }
 
+/// Distinguish bad equations from boxes that cannot certify a unique monotone root.
 #[test]
 fn univariate_coordinates_reject_constant_reversed_and_non_monotone_inputs() {
     let provenance = sqrt2();
@@ -144,8 +160,90 @@ fn univariate_coordinates_reject_constant_reversed_and_non_monotone_inputs() {
     );
 }
 
+/// For x²(x−1) the repeated root at zero belongs only to the left partition.
+/// On the right the represented value is one, including when it is an endpoint.
+#[test]
+fn repeated_partition_endpoint_keeps_the_selected_root() {
+    let coefficients = [0, 0, -1, 1];
+    let polynomial = coefficients.map(hyperreal::Rational::new);
+    let at = hyperreal::Rational::new;
+    for (lower, upper, expected) in [(-1, 0, 1), (0, 1, 1), (-1, 1, 2), (1, 2, 0)] {
+        assert_eq!(
+            sturm_root_count(&polynomial, &at(lower), &at(upper)),
+            expected
+        );
+    }
+    let source = root(&coefficients, int(0), int(1));
+    assert_selects(&source, &int(1));
+    assert_selects(
+        RepresentedRootRefinement::new(&source).refine_to(8),
+        &int(1),
+    );
+}
+
+/// An unwitnessed positive-width partition cannot select its lower endpoint,
+/// even when that endpoint solves the defining equation exactly.
+#[test]
+#[should_panic(expected = "the expected value is the excluded lower endpoint")]
+fn oracle_rejects_an_excluded_lower_root() {
+    assert_selects(&unchecked_root(ints(&[0, 1]), int(0), int(1)), &int(0));
+}
+
+/// Check singleton and half-open uniqueness over irrational coefficients
+/// using linear incidence, a double root and a distinct excluded lower root.
+#[test]
+fn oracle_distinguishes_repeated_and_excluded_quadratic_roots() {
+    let r = sqrt(2);
+    assert_selects(&point_isolator(&[-2, 0, 1], r.clone()), &r);
+    let linear = unchecked_root(vec![-r.clone(), int(1)], int(0), int(2));
+    assert_selects(&linear, &r);
+    let repeated = unchecked_root(vec![int(2), int(-2) * &r, int(1)], int(1), int(2));
+    assert_selects(&repeated, &r);
+    let partition = unchecked_root(vec![int(0), -r.clone(), int(1)], int(0), int(2));
+    assert_selects(&partition, &r);
+}
+
+/// An exact witness includes a root at the lower end of a closed bracket.
+/// A second root at its upper end makes the claimed count invalid.
+#[test]
+#[should_panic(expected = "owned distinct-root count")]
+fn oracle_rejects_a_witnessed_box_with_two_roots() {
+    let mut both = unchecked_root(ints(&[0, -1, 1]), int(0), int(1));
+    both.interval.exact_root = Some(int(0));
+    assert_selects(&both, &int(0));
+}
+
+/// A reported non-unit interval and a reversed interval can both have opposite
+/// endpoint signs. Neither selects the midpoint as a new exact witness.
+#[test]
+fn malformed_sign_brackets_cannot_publish_a_midpoint() {
+    let mut invalid_count = exact(&int(0));
+    invalid_count.polynomial_coefficients = ints(&[0, -1, 0, 1]);
+    invalid_count.interval = IsolatedRootInterval {
+        lower: int(-2),
+        upper: int(2),
+        distinct_root_count: 3,
+        exact_root: None,
+    };
+    let mut reversed = root(&[-1, 0, 4], int(0), int(1));
+    std::mem::swap(&mut reversed.interval.lower, &mut reversed.interval.upper);
+    for source in [invalid_count, reversed] {
+        assert!(source.is_valid()); // Stale status from before the edit.
+        assert_ne!(
+            validate_algebraic_root_representation(&source, PredicatePolicy::STRICT).status,
+            AlgebraicRootValidationStatus::Valid
+        );
+        let mut refinement = RepresentedRootRefinement::new(&source);
+        for target in [1, 4] {
+            assert_eq!(refinement.refine_to(target), &source);
+            assert_eq!(refined_represented_root(&source, target), source);
+        }
+    }
+}
+
 // Refinement.
 
+/// Cube the refined endpoints to certify that they still straddle two.
 #[test]
 fn refined_roots_shrink_their_isolator_around_the_same_root() {
     let source = cbrt2();
@@ -164,6 +262,7 @@ fn refined_roots_shrink_their_isolator_around_the_same_root() {
     assert!(&(&upper * &upper) * &upper > hyperreal::Rational::new(2));
 }
 
+/// A zero work budget preserves the original cubic selection on successive calls.
 #[test]
 fn exhausted_refinement_budgets_return_the_unrefined_root() {
     let source = cbrt2();
@@ -177,6 +276,7 @@ fn exhausted_refinement_budgets_return_the_unrefined_root() {
     assert_eq!(results, vec![source.clone(), source.clone()]);
 }
 
+/// Check cumulative targets and compare zero-budget recovery with a fresh refinement.
 #[test]
 fn incremental_refinement_accumulates_steps_and_retries_after_no_progress() {
     let source = cbrt2();
@@ -203,10 +303,49 @@ fn incremental_refinement_accumulates_steps_and_retries_after_no_progress() {
     assert!(outcome.result.is_err());
     assert_eq!(during.unwrap(), source);
     let retried = blocked.refine_to(8).clone();
-    assert_ne!(retried, source);
+    assert_eq!(retried, first);
     assert_selects_root_of(&retried, &cbrt(2), CBRT2);
 }
 
+/// Running out of work after two subdivisions preserves the last published
+/// bracket. A fresh budget can finish the same target with its source identity.
+#[test]
+fn partial_budget_preserves_the_last_completed_refinement() {
+    let mut source = cbrt2();
+    source.constraint_index = 5;
+    source.interval_index = 9;
+    source.symbol = SymbolId(3);
+    let mut refinement = RepresentedRootRefinement::new(&source);
+    let first = refinement.refine_to(2).clone();
+    let outcome = work_budget::with_budget(
+        WorkBudget {
+            refinements: 2,
+            promotions: 0,
+        },
+        || {
+            assert_eq!(refinement.refine_to(8), &first);
+        },
+    );
+    assert_eq!(outcome.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(outcome.usage.refinements, 2);
+    let finished = refinement.refine_to(8);
+    assert_eq!(
+        finished,
+        RepresentedRootRefinement::new(&source).refine_to(8)
+    );
+    assert_selects_root_of(finished, &cbrt(2), CBRT2);
+    assert_eq!(
+        finished.polynomial_coefficients,
+        source.polynomial_coefficients
+    );
+    assert_eq!(finished.constraint_index, 5);
+    assert_eq!(finished.interval_index, 9);
+    assert_eq!(finished.symbol, SymbolId(3));
+    assert_eq!(represented_strict_sign(finished), Some(RealSign::Positive));
+}
+
+/// Exercise an exact midpoint, an included upper endpoint and a double root with
+/// equal endpoint signs.
 #[test]
 fn incremental_refinement_finds_exact_dyadic_roots_and_handles_endpoint_roots() {
     // 4x^2 - 1 has the root 1/2, the first bisection midpoint of [0, 1].
@@ -238,6 +377,8 @@ fn incremental_refinement_finds_exact_dyadic_roots_and_handles_endpoint_roots() 
     );
 }
 
+/// Certify rational interior samples even for symbolic endpoints separated by only
+/// 2⁻²⁰.
 #[test]
 fn open_interval_scalars_lie_strictly_inside() {
     assert_equal(&scalar_in_open_interval(&int(1), &int(2)), &q(3, 2));
@@ -262,6 +403,7 @@ fn xy_plus_one() -> DenseTensorPolynomial {
     tensor(&[2, 2, 1], ints(&[1, 0, 0, 1]))
 }
 
+/// Narrow the source intervals and check that the image still contains 1 + √6.
 #[test]
 fn dense_tensor_intervals_enclose_the_value_at_the_selected_tuple() {
     let sources = [sqrt2(), sqrt3()];
@@ -281,6 +423,8 @@ fn dense_tensor_intervals_enclose_the_value_at_the_selected_tuple() {
     assert_strictly_between(&narrow.upper, &value, &q(34495, 10000));
 }
 
+/// Enclose irrational coefficients and the supplied point witnesses under dyadic
+/// rounding.
 #[test]
 fn dense_tensor_intervals_round_coefficients_and_witnesses_outward() {
     let sources = [sqrt2()];
@@ -319,6 +463,8 @@ fn dense_tensor_intervals_round_coefficients_and_witnesses_outward() {
     assert_equal(&exact_witness.upper, &(int(2) * sqrt(2) + int(1)));
 }
 
+/// Reject incompatible source or output dimensions and retain zero terms during
+/// coefficient rounding.
 #[test]
 fn dense_tensor_intervals_reject_mismatched_shapes_and_keep_stored_zeroes() {
     let sources = [sqrt2(), sqrt3()];
@@ -347,6 +493,7 @@ fn dense_tensor_intervals_reject_mismatched_shapes_and_keep_stored_zeroes() {
     assert_encloses(&interval, &(int(3) * sqrt(6)));
 }
 
+/// Bound x² − 3 at √2 from its input axes and reject a surplus axis.
 #[test]
 fn dense_polynomial_value_intervals_append_the_output_axis() {
     let sources = [sqrt2()];
@@ -363,6 +510,7 @@ fn dense_polynomial_value_intervals_append_the_output_axis() {
     );
 }
 
+/// Enclose √2 + √3 on the positive sheet and decline a negative radicand.
 #[test]
 fn positive_square_root_intervals_enclose_the_authored_sheet() {
     let sources = [sqrt2()];
@@ -388,6 +536,8 @@ fn positive_square_root_intervals_enclose_the_authored_sheet() {
     );
 }
 
+/// Enclose the mixed radical term at √2, including with rounded witnesses, and reject
+/// a negative radicand.
 #[test]
 fn two_square_root_intervals_enclose_every_radical_term() {
     let sources = [sqrt2()];
@@ -437,6 +587,7 @@ fn two_square_root_intervals_enclose_every_radical_term() {
     );
 }
 
+/// Check a nested image interval against an independently constructed sum.
 #[test]
 fn nested_intervals_combine_the_retained_and_radical_parts() {
     let sources = [sqrt3()];
@@ -459,6 +610,8 @@ fn nested_intervals_combine_the_retained_and_radical_parts() {
 
 // Orders, signs and equality.
 
+/// Compare selected conjugates and different equations for the same scalar under
+/// strict predicates.
 #[test]
 fn strict_orders_and_equality_follow_the_selected_values() {
     let (s2, s3) = (sqrt2(), sqrt3());
@@ -480,6 +633,7 @@ fn strict_orders_and_equality_follow_the_selected_values() {
     assert!(!represented_roots_strictly_equal(&s2, &negative_sqrt2()));
 }
 
+/// Check strict signs even when both isolators straddle zero.
 #[test]
 fn strict_signs_use_the_isolator_then_a_certified_comparison() {
     assert_eq!(represented_strict_sign(&cbrt2()), Some(RealSign::Positive));
@@ -503,6 +657,20 @@ fn strict_signs_use_the_isolator_then_a_certified_comparison() {
     );
 }
 
+/// Bounds moved away from a retained point cannot certify its opposite sign,
+/// even when the cached validation status predates the edit.
+#[test]
+fn strict_sign_rejects_stale_point_bounds() {
+    for (point, lower, upper) in [(-1, 1, 2), (1, -2, -1)] {
+        let mut source = exact(&int(point));
+        source.interval.lower = int(lower);
+        source.interval.upper = int(upper);
+        assert!(source.is_valid());
+        assert_eq!(represented_strict_sign(&source), None);
+    }
+}
+
+/// Preserve uncertainty when a trigonometric identity has no strict zero proof.
 #[test]
 fn undecidable_exact_zeroes_have_no_strict_order_or_sign() {
     let value = exact(&unknown_zero());
@@ -518,6 +686,8 @@ fn undecidable_exact_zeroes_have_no_strict_order_or_sign() {
     ));
 }
 
+/// Check the ±1 scale masks across points, proportional equations, reflected roots
+/// and independent selections.
 #[test]
 fn unit_scales_certify_identity_and_reflection() {
     let both = POSITIVE_UNIT_SCALE | NEGATIVE_UNIT_SCALE;
@@ -581,6 +751,7 @@ fn unit_scales_certify_identity_and_reflection() {
 
 // Affine images.
 
+/// Check exact affine point witnesses, including empty and zero-coefficient sums.
 #[test]
 fn affine_images_of_exact_points_stay_exact() {
     let two = exact(&int(2));
@@ -601,6 +772,8 @@ fn affine_images_of_exact_points_stay_exact() {
     assert_equal(image.exact_point_witness().unwrap(), &sqrt(2));
 }
 
+/// Check scaling, translation and reflection against the image of a single selected
+/// root.
 #[test]
 fn affine_images_of_one_selected_root() {
     let s2 = sqrt2();
@@ -630,6 +803,7 @@ fn affine_images_of_one_selected_root() {
     );
 }
 
+/// Cancel equal or reflected selections and check the resulting scalar.
 #[test]
 fn affine_images_collapse_related_sources() {
     let s2 = sqrt2();
@@ -660,6 +834,7 @@ fn affine_images_collapse_related_sources() {
     assert_selects(&image, &(sqrt(2) + sqrt(3)));
 }
 
+/// Verify images of √2 and ∛2 against hand-derived elimination equations.
 #[test]
 fn affine_images_of_independent_sources_use_a_tensor_image() {
     let image = decided(represented_affine_coordinate(
@@ -688,6 +863,7 @@ fn affine_images_of_independent_sources_use_a_tensor_image() {
     );
 }
 
+/// Distinguish an undecidable coefficient from a source with a non-unit root count.
 #[test]
 fn affine_images_report_undecided_scales_and_invalid_sources() {
     // The scale is exactly zero but not provably so.
@@ -707,6 +883,8 @@ fn affine_images_report_undecided_scales_and_invalid_sources() {
     );
 }
 
+/// Require typed work exhaustion for independent-root images and further calls in the
+/// exhausted scope.
 #[test]
 fn exhausted_budgets_stop_tensor_images_before_publication() {
     let (s2, c2) = (sqrt2(), cbrt2());
@@ -758,6 +936,7 @@ fn exhausted_budgets_stop_tensor_images_before_publication() {
 
 // Ratios.
 
+/// Check a quadratic quotient, a unit quotient and the sixth-root image of ∛2 / √2.
 #[test]
 fn ratios_of_selected_roots() {
     let image = decided(represented_ratio(&sqrt2(), &sqrt3()));
@@ -775,6 +954,7 @@ fn ratios_of_selected_roots() {
     assert_selects(&image, &Real::zero());
 }
 
+/// Keep the direct ratio undecided while its denominator box spans zero.
 #[test]
 fn ratios_with_a_denominator_isolator_containing_zero_are_undecided() {
     // The denominator root is about 0.6823, but its isolator [-1, 1]
@@ -788,6 +968,8 @@ fn ratios_with_a_denominator_isolator_containing_zero_are_undecided() {
 
 // Dense values.
 
+/// Verify polynomial images over two selected sources using independent scalar
+/// equations.
 #[test]
 fn dense_values_construct_polynomial_images_of_selected_tuples() {
     let sources = [sqrt2(), sqrt3()];
@@ -811,6 +993,7 @@ fn dense_values_construct_polynomial_images_of_selected_tuples() {
     assert_equal(image.exact_point_witness().unwrap(), &q(7, 3));
 }
 
+/// Reject dense image requests whose axes do not match the source tuple and output.
 #[test]
 fn dense_values_reject_mismatched_shapes() {
     let sources = [sqrt2(), sqrt3()];
@@ -835,6 +1018,8 @@ fn dense_values_reject_mismatched_shapes() {
 
 // Tensor bases and source substitution.
 
+/// Evaluate reconstructed coordinates on the two axes retained for six related and
+/// independent inputs.
 #[test]
 fn affine_tensor_bases_share_axes_for_related_coordinates() {
     let s2 = sqrt2();
@@ -867,6 +1052,7 @@ fn affine_tensor_bases_share_axes_for_related_coordinates() {
     }
 }
 
+/// Check substitution of equal, reflected and independent sources in x + y.
 #[test]
 fn affinely_related_tensor_sources_collapse() {
     // x + y over equal, reflected and unrelated source pairs.
@@ -893,6 +1079,7 @@ fn affinely_related_tensor_sources_collapse() {
 
 // Vector products.
 
+/// Check the integer dot product and oriented determinant as exact point witnesses.
 #[test]
 fn exact_vector_products_are_exact() {
     let first = [exact(&int(1)), exact(&int(2))];
@@ -902,6 +1089,8 @@ fn exact_vector_products_are_exact() {
     assert_equal(cross.exact_point_witness().unwrap(), &int(-2));
 }
 
+/// Swap a radical vector and an integer vector and verify the determinant sign
+/// change.
 #[test]
 fn vector_products_with_one_exact_vector_are_affine() {
     let radical = [sqrt2(), sqrt3()];
@@ -915,6 +1104,8 @@ fn vector_products_with_one_exact_vector_are_affine() {
     assert_selects(&cross, &(sqrt(3) - int(2) * sqrt(2)));
 }
 
+/// Verify the dot product and determinant of vectors with selected algebraic
+/// components.
 #[test]
 fn general_vector_products_use_one_tensor_basis() {
     let [dot, cross] = decided(represented_vector_dot_cross(
@@ -937,6 +1128,8 @@ fn general_vector_products_use_one_tensor_basis() {
     assert_selects_root_of(&cross, &(int(2) - cbrt(2) * cbrt(2)), &[-4, 12, -6, 1]);
 }
 
+/// Exercise an unproved zero component and invalid root evidence in paired product
+/// construction.
 #[test]
 fn vector_products_report_undecided_and_unsupported_components() {
     // The exact second vector (u, 0) has u = 0 exactly, but not provably.
@@ -959,6 +1152,8 @@ fn vector_products_report_undecided_and_unsupported_components() {
 
 // Tensor ratios.
 
+/// Verify cancellation, proportional polynomials, Möbius images and a cubic quotient
+/// with a nonlinear numerator.
 #[test]
 fn rank_one_tensor_ratios_cancel_common_content() {
     let sources = [sqrt2()];
@@ -1000,6 +1195,8 @@ fn rank_one_tensor_ratios_cancel_common_content() {
     );
 }
 
+/// Keep zeros of the original denominator as boundaries, including after apparent
+/// cancellation.
 #[test]
 fn tensor_ratios_with_a_vanishing_denominator_are_boundaries() {
     // (x^2 - 2)(x + 1) / (x^2 - 2) at sqrt(2): the common factor vanishes.
@@ -1031,6 +1228,7 @@ fn tensor_ratios_with_a_vanishing_denominator_are_boundaries() {
     );
 }
 
+/// Distinguish √3 − √2 from zero before using its reciprocal.
 #[test]
 fn multi_source_tensor_ratios_refine_until_the_denominator_separates() {
     let sources = [sqrt2(), sqrt3()];
@@ -1062,6 +1260,7 @@ fn multi_source_tensor_ratios_refine_until_the_denominator_separates() {
 
 // Nested ratios `(A + B*sqrt(S)) / (C + D*sqrt(S))`.
 
+/// Check the scalar radical quotient (1 + √2) / 2 without tuple sources.
 #[test]
 fn nested_ratios_without_tensor_axes_are_mobius_images_of_the_radical() {
     // (1 + sqrt(2)) / 2.
@@ -1077,6 +1276,7 @@ fn nested_ratios_without_tensor_axes_are_mobius_images_of_the_radical() {
     assert_selects(&image, &((int(1) + sqrt(2)) / int(2)).unwrap());
 }
 
+/// Verify both radical sheets and a nonconstant quotient using the selected √3.
 #[test]
 fn nested_ratios_over_selected_tuples() {
     let sources = [sqrt3()];
@@ -1123,6 +1323,8 @@ fn nested_ratios_over_selected_tuples() {
     assert_selects(&image, &(int(5) + int(2) * sqrt(6)));
 }
 
+/// Identify polynomial and sheet-specific denominator zeros and reject malformed
+/// tensor rank.
 #[test]
 fn nested_ratios_with_vanishing_denominators_are_boundaries() {
     let sources = [sqrt3()];
@@ -1172,6 +1374,8 @@ fn nested_ratios_with_vanishing_denominators_are_boundaries() {
 
 // Line intersections.
 
+/// Verify the two coordinates of a crossing and the outcomes for parallel lines and
+/// mixed tensor ranks.
 #[test]
 fn projective_line_intersections_share_one_determinant() {
     let sources = [sqrt2()];
@@ -1211,6 +1415,7 @@ fn projective_line_intersections_share_one_determinant() {
 
 // Constants, degenerate isolators and continued refinement.
 
+/// Check constant images under outward rounding and distinguish a zero denominator.
 #[test]
 fn tensor_values_without_sources_are_exact_constants() {
     // A dyadic constant survives outward dyadic coefficient rounding exactly.
@@ -1243,6 +1448,7 @@ fn tensor_values_without_sources_are_exact_constants() {
     );
 }
 
+/// Separate √2 − √3 from its conjugate and certify the corresponding reciprocal.
 #[test]
 fn refined_dense_values_separate_conjugate_images() {
     // x - y at (sqrt(2), sqrt(3)). The first enclosure [-1, 1] contains both
@@ -1288,6 +1494,7 @@ fn refined_dense_values_separate_conjugate_images() {
     );
 }
 
+/// Select √2 + ∛2 from irrational singleton intervals without stored point witnesses.
 #[test]
 fn point_isolators_without_witnesses_use_certified_dyadic_image_bounds() {
     // Interval arithmetic over [sqrt(2), sqrt(2)] and [cbrt(2), cbrt(2)]
@@ -1314,6 +1521,7 @@ fn pell_three(iterations: usize) -> (Real, Real) {
     (q, p)
 }
 
+/// Use a Pell identity to distinguish a tiny nonzero denominator from a true pole.
 #[test]
 fn nearly_vanishing_denominators_are_never_misclassified() {
     // p is about 2^76, so p*sqrt(3) - q = -1/(q + p*sqrt(3)) is about
@@ -1360,6 +1568,8 @@ fn pell_two(iterations: usize) -> (Real, Real) {
     (q, p)
 }
 
+/// Separate fourth-root images beyond 128 bisections and check their independent
+/// polynomial relation.
 #[test]
 fn close_conjugate_images_continue_refinement_after_the_bounded_rounds() {
     // With y = 2^(1/4) and p*sqrt(2) - q = 1/(p*sqrt(2) + q), about 2^-143,
@@ -1407,6 +1617,8 @@ fn close_conjugate_images_continue_refinement_after_the_bounded_rounds() {
     assert_selects_root_of_rationals(&image, &value, &minimal);
 }
 
+/// Require typed rejection of a non-unit source in nested ratios, line intersections
+/// and dense images.
 #[test]
 fn constructions_over_invalid_sources_are_unsupported() {
     let invalid = non_unit_root();
@@ -1443,6 +1655,8 @@ fn constructions_over_invalid_sources_are_unsupported() {
     );
 }
 
+/// Decline sum and product bounds when strict predicates cannot order the source
+/// endpoints.
 #[test]
 fn unresolved_source_enclosures_have_no_tensor_interval() {
     // An isolator [u, 2u] whose endpoints are both exact zeroes that STRICT
@@ -1454,6 +1668,8 @@ fn unresolved_source_enclosures_have_no_tensor_interval() {
     assert!(dense_tensor_interval(&tensor(&[2, 2, 1], ints(&[0, 1, 1, 0])), &sources).is_none());
 }
 
+/// Retain the field diagnostic across formatting and conversion to the test context
+/// error.
 #[test]
 fn field_invariant_errors_display_their_message() {
     let error = FieldInvariantError("selected sheet lost".to_owned());

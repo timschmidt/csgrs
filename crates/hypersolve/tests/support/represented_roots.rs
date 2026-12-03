@@ -3,7 +3,8 @@
 //! The oracles below never call the represented-root module. A selected
 //! value is checked by exact `Real` replay of its defining polynomial,
 //! certified `hyperreal` signs against its isolating interval, and an
-//! isolation count from a test-local rational Sturm chain.
+//! test-local Sturm count for rational polynomials or Vieta’s relation for
+//! quadratics with nonrational coefficients.
 
 #![allow(dead_code)]
 
@@ -18,18 +19,22 @@ use hypersolve::{
     validate_algebraic_root_representation,
 };
 
+/// Lift a signed fixture integer into the exact scalar domain.
 pub fn int(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct an exact fraction. A zero denominator is a fixture error.
 pub fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Use the principal real square root of a nonnegative fixture integer.
 pub fn sqrt(value: i64) -> Real {
     Real::from(value).sqrt().unwrap()
 }
 
+/// Use the real cube root of a fixture integer, retaining an exact expression.
 pub fn cbrt(value: i64) -> Real {
     Real::from(value).cbrt().unwrap()
 }
@@ -42,6 +47,7 @@ pub fn unknown_zero() -> Real {
     &sine * &sine + &cosine * &cosine - Real::from(1)
 }
 
+/// Lift coefficients in their supplied order, including stored zero terms.
 pub fn ints(values: &[i64]) -> Vec<Real> {
     values.iter().copied().map(Real::from).collect()
 }
@@ -116,18 +122,22 @@ pub fn non_unit_root() -> AlgebraicRootRepresentation {
     root
 }
 
+/// Select the positive root of x² − 2 between one and two.
 pub fn sqrt2() -> AlgebraicRootRepresentation {
     root(&[-2, 0, 1], int(1), int(2))
 }
 
+/// Select the negative conjugate of √2 between minus two and minus one.
 pub fn negative_sqrt2() -> AlgebraicRootRepresentation {
     root(&[-2, 0, 1], int(-2), int(-1))
 }
 
+/// Isolate the positive root of x² − 3 with rational endpoints.
 pub fn sqrt3() -> AlgebraicRootRepresentation {
     root(&[-3, 0, 1], int(1), int(2))
 }
 
+/// Isolate the real root of x³ − 2 between one and two.
 pub fn cbrt2() -> AlgebraicRootRepresentation {
     root(&[-2, 0, 0, 1], int(1), int(2))
 }
@@ -138,10 +148,13 @@ pub fn sqrt2_from_cubic() -> AlgebraicRootRepresentation {
     root(&[6, -2, -3, 1], int(1), int(2))
 }
 
+/// Retain a known scalar as a point witness, using a rational quadratic
+/// equation when its quadratic normal form has a nonzero radical term.
 pub fn exact(value: &Real) -> AlgebraicRootRepresentation {
     AlgebraicRootRepresentation::from_exact_value(value)
 }
 
+/// Extract an exact rational normal form, failing the test if unavailable.
 pub fn rational(value: &Real) -> Rational {
     value
         .exact_rational_normal_form()
@@ -159,6 +172,7 @@ pub fn certified_sign(value: &Real) -> RealSign {
         .unwrap_or_else(|| panic!("the oracle could not certify the sign of {value}"))
 }
 
+/// Require structural knowledge of zero without a numerical tolerance.
 pub fn assert_exact_zero(value: &Real) {
     assert_eq!(
         value.zero_status(),
@@ -167,6 +181,7 @@ pub fn assert_exact_zero(value: &Real) {
     );
 }
 
+/// Require exact cancellation of the difference of two expected scalars.
 pub fn assert_equal(left: &Real, right: &Real) {
     assert_exact_zero(&(left - right));
 }
@@ -189,6 +204,7 @@ pub fn assert_encloses(interval: &RealInterval, value: &Real) {
     );
 }
 
+/// Drop trailing zero coefficients. The empty vector denotes the zero polynomial.
 fn trim(mut polynomial: Vec<Rational>) -> Vec<Rational> {
     while polynomial.last().is_some_and(Rational::is_zero) {
         polynomial.pop();
@@ -196,6 +212,7 @@ fn trim(mut polynomial: Vec<Rational>) -> Vec<Rational> {
     polynomial
 }
 
+/// Compute the rational long-division remainder for a nonzero divisor.
 fn remainder(dividend: &[Rational], divisor: &[Rational]) -> Vec<Rational> {
     let divisor = trim(divisor.to_vec());
     let mut remainder = trim(dividend.to_vec());
@@ -212,6 +229,7 @@ fn remainder(dividend: &[Rational], divisor: &[Rational]) -> Vec<Rational> {
     remainder
 }
 
+/// Differentiate ascending-power coefficients over the rationals.
 fn derivative(polynomial: &[Rational]) -> Vec<Rational> {
     polynomial
         .iter()
@@ -221,6 +239,7 @@ fn derivative(polynomial: &[Rational]) -> Vec<Rational> {
         .collect()
 }
 
+/// Evaluate an ascending-power polynomial at an exact rational by Horner’s rule.
 fn evaluate_rational(polynomial: &[Rational], point: &Rational) -> Rational {
     polynomial
         .iter()
@@ -230,6 +249,7 @@ fn evaluate_rational(polynomial: &[Rational], point: &Rational) -> Rational {
         })
 }
 
+/// Count adjacent sign changes in the evaluated Sturm chain after skipping zeros.
 fn sign_variations(chain: &[Vec<Rational>], point: &Rational) -> usize {
     let signs = chain
         .iter()
@@ -240,10 +260,33 @@ fn sign_variations(chain: &[Vec<Rational>], point: &Rational) -> usize {
     signs.windows(2).filter(|pair| pair[0] != pair[1]).count()
 }
 
+/// Divide out every factor (x − point) by synthetic division. The caller
+/// supplies a nonzero trimmed polynomial. Return whether the endpoint was a root.
+fn remove_endpoint_root(polynomial: &mut Vec<Rational>, point: &Rational) -> bool {
+    let mut found = false;
+    while polynomial.len() > 1 && evaluate_rational(polynomial, point).is_zero() {
+        let mut carry = polynomial.pop().unwrap();
+        for coefficient in polynomial.iter_mut().rev() {
+            let next = &*coefficient + &(&carry * point);
+            *coefficient = carry;
+            carry = next;
+        }
+        assert!(carry.is_zero());
+        found = true;
+    }
+    found
+}
+
 /// Distinct real roots of a rational polynomial in `(lower, upper]`, by a
 /// Sturm chain written only for these tests.
 pub fn sturm_root_count(polynomial: &[Rational], lower: &Rational, upper: &Rational) -> usize {
-    let polynomial = trim(polynomial.to_vec());
+    let mut polynomial = trim(polynomial.to_vec());
+    assert!(!polynomial.is_empty() && lower <= upper);
+    if lower == upper {
+        return 0;
+    }
+    remove_endpoint_root(&mut polynomial, lower);
+    let include_upper = usize::from(remove_endpoint_root(&mut polynomial, upper));
     let mut chain = vec![polynomial.clone(), trim(derivative(&polynomial))];
     while chain.last().is_some_and(|last| !last.is_empty()) {
         let length = chain.len();
@@ -254,7 +297,7 @@ pub fn sturm_root_count(polynomial: &[Rational], lower: &Rational, upper: &Ratio
         chain.push(trim(next));
     }
     chain.pop();
-    sign_variations(&chain, lower) - sign_variations(&chain, upper)
+    sign_variations(&chain, lower) - sign_variations(&chain, upper) + include_upper
 }
 
 /// Independent oracle that `representation` selects exactly `value`:
@@ -267,8 +310,8 @@ pub fn assert_selects(representation: &AlgebraicRootRepresentation, value: &Real
 /// [`assert_selects`] for a value whose exact polynomial replay `hyperreal`
 /// cannot simplify to zero. `minimal` is the hand-derived rational minimal
 /// polynomial of `value` (ascending powers); it must divide the defining
-/// polynomial exactly, and must change sign across a certified enclosure of
-/// `value`, which guards the derivation itself.
+/// polynomial exactly. Check for an endpoint zero or a sign change across a
+/// certified enclosure of `value`. The fixture supplies the derivation.
 pub fn assert_selects_root_of(
     representation: &AlgebraicRootRepresentation,
     value: &Real,
@@ -290,6 +333,7 @@ pub fn assert_selects_root_of_rationals(
     assert_selects_impl(representation, value, Some(minimal));
 }
 
+/// Check the defining relation, point incidence and root ownership for one selection.
 fn assert_selects_impl(
     representation: &AlgebraicRootRepresentation,
     value: &Real,
@@ -327,33 +371,45 @@ fn assert_selects_impl(
         upper: representation.interval.upper.clone(),
     };
     assert_encloses(&interval, value);
-    if let Some(witness) = representation.exact_point_witness() {
-        assert_equal(witness, value);
-        return;
+    let witness = representation.exact_point_witness();
+    if let Some(point) = witness {
+        assert_equal(point, value);
     }
-    // Uniqueness of the selected root inside the isolating interval.
+    if certified_sign(&(&interval.upper - &interval.lower)) == RealSign::Zero {
+        return; // Polynomial incidence and singleton containment were checked above.
+    }
+    if witness.is_none() {
+        assert_eq!(
+            certified_sign(&(value - &interval.lower)),
+            RealSign::Positive,
+            "the expected value is the excluded lower endpoint"
+        );
+    }
     if let Some(polynomial) = rational_polynomial {
-        let [mut lower, _] = interval.lower.certified_rational_interval(-160).unwrap();
-        let [_, mut upper] = interval.upper.certified_rational_interval(-160).unwrap();
-        let step = Rational::fraction(1, 1 << 40).unwrap();
-        while evaluate_rational(&polynomial, &lower).is_zero() {
-            lower = &lower - &step;
-        }
-        while evaluate_rational(&polynomial, &upper).is_zero() {
-            upper = &upper + &step;
-        }
-        assert_eq!(sturm_root_count(&polynomial, &lower, &upper), 1);
-    } else {
-        // A quadratic over an irrational coefficient field: its other root
-        // `-b/a - value` must lie outside the isolator.
+        let [lower, _] = interval.lower.certified_rational_interval(-160).unwrap();
+        let [_, upper] = interval.upper.certified_rational_interval(-160).unwrap();
+        let include_lower = witness.is_some() && evaluate_rational(&polynomial, &lower).is_zero();
+        assert_eq!(
+            sturm_root_count(&polynomial, &lower, &upper) + usize::from(include_lower),
+            1,
+            "owned distinct-root count"
+        );
+    } else if coefficients.len() != 2 {
+        // A quadratic over an irrational coefficient field has at most one other root.
         assert_eq!(coefficients.len(), 3, "oracle supports linear or quadratic");
         let other = -(&coefficients[1] / &coefficients[2]).unwrap() - value;
-        let below = certified_sign(&(&other - &interval.lower)) == RealSign::Negative;
-        let above = certified_sign(&(&other - &interval.upper)) == RealSign::Positive;
-        assert!(below || above, "the conjugate root lies in the isolator");
+        let lower_order = certified_sign(&(&other - &interval.lower));
+        assert!(
+            lower_order == RealSign::Negative
+                || (lower_order == RealSign::Zero && witness.is_none())
+                || certified_sign(&(&other - &interval.upper)) == RealSign::Positive
+                || certified_sign(&(&other - value)) == RealSign::Zero,
+            "a second root lies in the isolator"
+        );
     }
 }
 
+/// Extract a decided result and report any unexpected uncertainty.
 pub fn decided<T: std::fmt::Debug>(classification: Classification<T>) -> T {
     match classification {
         Classification::Decided(value) => value,
@@ -361,6 +417,7 @@ pub fn decided<T: std::fmt::Debug>(classification: Classification<T>) -> T {
     }
 }
 
+/// Extract the precise blocker so each failure assertion can distinguish its cause.
 pub fn uncertain<T: std::fmt::Debug>(classification: Classification<T>) -> UncertaintyReason {
     match classification {
         Classification::Decided(value) => panic!("expected uncertainty, got {value:?}"),
@@ -378,6 +435,7 @@ pub fn on_axis(rank: usize, axis: usize, coefficients: Vec<Real>) -> DenseTensor
     DenseTensorPolynomial::from_axis_polynomial(rank, axis, &coefficients).unwrap()
 }
 
+/// Embed a constant on the first axis of a positive-rank tensor.
 pub fn constant(rank: usize, value: Real) -> DenseTensorPolynomial {
     on_axis(rank, 0, vec![value])
 }
@@ -416,11 +474,14 @@ pub enum Mode {
 /// A recording approximation policy.
 #[derive(Debug)]
 pub struct Policy {
+    /// Selects the protocol whose permitted terminals this fixture records.
     pub mode: Mode,
+    /// Number of approximation notifications received by this policy instance.
     pub observed: Cell<usize>,
 }
 
 impl Policy {
+    /// Start the chosen protocol with zero recorded approximation receipts.
     pub fn new(mode: Mode) -> Self {
         Self {
             mode,
@@ -430,14 +491,17 @@ impl Policy {
 }
 
 impl ApproximationPolicy for Policy {
+    /// Both approximate modes select the 512-bit protocol.
     fn selects_approximate_512(&self) -> bool {
         self.mode != Mode::Strict
     }
 
+    /// Only the unrestricted approximate mode can consume the terminal.
     fn permits_approximate_512(&self) -> bool {
         self.mode == Mode::Approximate
     }
 
+    /// Record one consumed approximate terminal.
     fn observe_approximate_512(&self) {
         self.observed.set(self.observed.get() + 1);
     }
@@ -452,20 +516,32 @@ pub enum Authority {
     Fail,
 }
 
+/// Failures exposed by the selected-algebra context during a test.
 #[derive(Debug, PartialEq)]
 pub enum ContextError {
-    Invariant(String),
-    Scalar(Problem),
+    /// Retains the diagnostic from an inconsistent selected-field construction.
+    Invariant(
+        /// Message carried by the failed field operation.
+        String,
+    ),
+    /// Preserves the underlying scalar arithmetic failure.
+    Scalar(
+        /// Original error reported by hyperreal.
+        Problem,
+    ),
+    /// Marks a deliberately failing one-root authority, independently of the polynomial.
     Authority,
 }
 
 impl From<FieldInvariantError> for ContextError {
+    /// Keep the operation-specific invariant diagnostic in the test error.
     fn from(error: FieldInvariantError) -> Self {
         Self::Invariant(error.0)
     }
 }
 
 impl From<Problem> for ContextError {
+    /// Wrap the original scalar problem for assertions about propagated errors.
     fn from(error: Problem) -> Self {
         Self::Scalar(error)
     }
@@ -475,13 +551,18 @@ impl From<Problem> for ContextError {
 /// one-root authority.
 #[derive(Debug)]
 pub struct Context {
+    /// Controls approximate terminals and counts their consumption.
     pub policy: Policy,
+    /// Determines how the specialized one-root sign query responds.
     pub authority: Authority,
+    /// Reports whether the simulated context has a bounded exact predicate budget.
     pub bounded: bool,
+    /// Number of requests reaching the specialized sign authority.
     pub authority_calls: Cell<usize>,
 }
 
 impl Context {
+    /// Create the configured context with fresh policy and authority counters.
     pub fn new(mode: Mode, authority: Authority, bounded: bool) -> Self {
         Self {
             policy: Policy::new(mode),
@@ -491,50 +572,61 @@ impl Context {
         }
     }
 
+    /// Use exact-only decisions, a deferring authority and an unbounded pass.
     pub fn strict() -> Self {
         Self::new(Mode::Strict, Authority::Defer, false)
     }
 }
 
 impl ApproximationPolicy for Context {
+    /// Read protocol selection from the recording policy.
     fn selects_approximate_512(&self) -> bool {
         self.policy.selects_approximate_512()
     }
 
+    /// Ask the recording policy whether the active pass may consume approximation.
     fn permits_approximate_512(&self) -> bool {
         self.policy.permits_approximate_512()
     }
 
+    /// Count the terminal on this context’s recording policy.
     fn observe_approximate_512(&self) {
         self.policy.observe_approximate_512();
     }
 }
 
 impl SelectedAlgebraContext for Context {
+    /// Propagate selected-field, scalar and simulated authority errors through one type.
     type Error = ContextError;
 
+    /// Recognize known zeros first, then try a sign certificate down to precision −256.
     fn real_sign(&self, value: &Real) -> Option<RealSign> {
         (value.zero_status() == ZeroKnowledge::Zero)
             .then_some(RealSign::Zero)
             .or_else(|| value.certified_sign_until(-256).sign())
     }
 
+    /// Keep authority and budget settings, starting a fresh strict policy and counters.
     fn strict_counterpart(&self) -> Self {
         Self::new(Mode::Strict, self.authority, self.bounded)
     }
 
+    /// Run the closure once under the mode already selected for the fixture.
     fn strict_predicate_pass<T>(&self, evaluate: impl FnOnce() -> T) -> T {
         evaluate()
     }
 
+    /// Run the closure once. The fixture simulates budget availability through its flag.
     fn bounded_exact_predicate_pass<T>(&self, evaluate: impl FnOnce() -> T) -> T {
         evaluate()
     }
 
+    /// Expose the configured budget flag to the predicate dispatcher.
     fn has_bounded_exact_predicate_budget(&self) -> bool {
         self.bounded
     }
 
+    /// Count the call, then return predicate uncertainty or the configured authority error.
     fn univariate_sign_at_root(
         &self,
         _coefficients: &[Real],

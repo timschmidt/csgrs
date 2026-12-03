@@ -6,6 +6,7 @@
 //! on exact zeroes that STRICT cannot prove, so the approximate answer is
 //! also the true one, and every consumed approximation must be recorded.
 
+/// Shared selected roots, exact scalar oracles and receipt-recording test contexts.
 #[path = "support/represented_roots.rs"]
 mod support;
 
@@ -18,8 +19,10 @@ use hypersolve::tensor_support::dense_tensor_with_output_axis;
 use hypersolve::*;
 use support::*;
 
+/// Enumerate all certified signs for the exhaustive two-component table.
 const SIGNS: [RealSign; 3] = [RealSign::Negative, RealSign::Zero, RealSign::Positive];
 
+/// Encode a certified sign by its signed unit for the independent addition table.
 fn signum(sign: RealSign) -> i64 {
     match sign {
         RealSign::Negative => -1,
@@ -33,14 +36,17 @@ fn x() -> DenseTensorPolynomial {
     on_axis(1, 0, ints(&[0, 1]))
 }
 
+/// Store a constant integer coefficient on one source axis.
 fn c(value: i64) -> DenseTensorPolynomial {
     constant(1, int(value))
 }
 
+/// Build the polynomial with the given intercept and slope on the first axis.
 fn linear(constant_term: i64, slope: i64) -> DenseTensorPolynomial {
     on_axis(1, 0, ints(&[constant_term, slope]))
 }
 
+/// Assemble coefficients for 1, √A, √B and √A√B in this order.
 fn two_root(
     rational: DenseTensorPolynomial,
     first: DenseTensorPolynomial,
@@ -57,6 +63,8 @@ fn two_root(
 
 // Sign combinators.
 
+/// Enumerate the nine component sign pairs and determine when their signs alone fix
+/// the sign of a sum.
 #[test]
 fn same_sheet_signs_add_like_signed_magnitudes() {
     for first in SIGNS {
@@ -76,6 +84,7 @@ fn same_sheet_signs_add_like_signed_magnitudes() {
     }
 }
 
+/// Check which typed blocker survives when two sign queries are combined.
 #[test]
 fn combined_uncertainty_prefers_budget_then_unsupported_then_the_first_reason() {
     use UncertaintyReason as R;
@@ -96,6 +105,8 @@ fn combined_uncertainty_prefers_budget_then_unsupported_then_the_first_reason() 
     }
 }
 
+/// Compare decisions from the component signs and squared magnitudes with exact
+/// scalar signs on a finite integer grid.
 #[test]
 fn positive_root_sum_components_match_certified_signs_of_a_plus_b_sqrt_s() {
     // Every A + B*sqrt(S) over a small exact grid with S > 0, the documented
@@ -138,6 +149,8 @@ fn positive_root_sum_components_match_certified_signs_of_a_plus_b_sqrt_s() {
     );
 }
 
+/// Certify a sign only when the whole test interval has it, including a singleton at
+/// zero.
 #[test]
 fn strict_interval_signs_require_the_whole_interval() {
     let interval = |lower: Real, upper: Real| RealInterval { lower, upper };
@@ -165,6 +178,8 @@ fn strict_interval_signs_require_the_whole_interval() {
 
 // Policy signs and orders of represented values.
 
+/// Count receipts for certified, undecided and policy-qualified signs of represented
+/// roots.
 #[test]
 fn policy_signs_consume_approximation_only_when_strict_signs_fail() {
     for mode in [
@@ -210,6 +225,29 @@ fn policy_signs_consume_approximation_only_when_strict_signs_fail() {
     assert_eq!(policy.observed.get(), 0);
 }
 
+/// A stale positive enclosure for a negative point cannot certify a sign or
+/// authorize an approximate decision in any of the three evaluation modes.
+#[test]
+fn stale_point_bounds_never_consume_a_sign_receipt() {
+    let mut stale = exact(&int(-1));
+    stale.interval.lower = int(1);
+    stale.interval.upper = int(2);
+    for mode in [
+        Mode::Strict,
+        Mode::Approximate,
+        Mode::StrictPassOfApproximate,
+    ] {
+        let policy = Policy::new(mode);
+        assert_eq!(
+            represented_policy_sign(&stale, &policy),
+            Classification::Uncertain(UncertaintyReason::Predicate)
+        );
+        assert_eq!(policy.observed.get(), 0);
+    }
+}
+
+/// Compare √2 with exact scalars and exercise strict and approximate comparisons
+/// against an unproved zero.
 #[test]
 fn orders_against_exact_reals() {
     let policy = Policy::new(Mode::Strict);
@@ -257,6 +295,8 @@ fn orders_against_exact_reals() {
 
 // Dense tuple signs by refinement.
 
+/// Check one- and two-source polynomial signs, including exact zeros and an
+/// approximate policy with no consumed terminal.
 #[test]
 fn tuple_signs_by_refinement_decide_strict_signs_and_zeroes() {
     let strict = Policy::new(Mode::Strict);
@@ -321,6 +361,8 @@ fn tuple_signs_by_refinement_decide_strict_signs_and_zeroes() {
     assert_eq!(approximate.observed.get(), 0);
 }
 
+/// Distinguish a consumed zero-sign approximation from uncertainty inside the
+/// preliminary strict pass.
 #[test]
 fn tuple_signs_by_refinement_stop_at_the_approximate_terminal() {
     let square_minus_two = on_axis(1, 0, ints(&[-2, 0, 1]));
@@ -344,6 +386,8 @@ fn tuple_signs_by_refinement_stop_at_the_approximate_terminal() {
     assert_eq!(strict_pass.observed.get(), 0);
 }
 
+/// Check the terminal and receipt for a point whose exact trigonometric zero has no
+/// strict sign proof.
 #[test]
 fn tuple_signs_at_unrefinable_exact_sources() {
     // The exact source u = 0 cannot be refined, and its sign is not provable.
@@ -367,6 +411,8 @@ fn tuple_signs_at_unrefinable_exact_sources() {
 
 // Dense polynomial tuple signs through a selected-algebra context.
 
+/// Verify modular reduction, equal-root axis collapse, point substitution and typed
+/// shape or coefficient failures.
 #[test]
 fn tuple_signs_reduce_collapse_and_substitute_before_refinement() {
     let context = Context::strict();
@@ -431,6 +477,8 @@ fn tuple_signs_reduce_collapse_and_substitute_before_refinement() {
     );
 }
 
+/// Count delegated signs and distinguish an unbounded fallback from a bounded
+/// deferral or a typed authority error.
 #[test]
 fn one_source_tuple_signs_consult_the_context_authority() {
     // sqrt(2) - 1 > 0; the deferring authority leaves it to refinement.
@@ -459,6 +507,8 @@ fn one_source_tuple_signs_consult_the_context_authority() {
 
 // Signs of A + B*sqrt(S).
 
+/// Compare single-radical tensor signs with closed forms at √2, including a source-
+/// dependent radicand.
 #[test]
 fn positive_square_root_sums_match_certified_closed_form_signs() {
     let context = Context::strict();
@@ -497,6 +547,8 @@ fn positive_square_root_sums_match_certified_closed_form_signs() {
     );
 }
 
+/// Preserve shape, strict-sign and authority failures when evaluating a positive
+/// radical sum.
 #[test]
 fn positive_square_root_sums_report_blockers() {
     let context = Context::strict();
@@ -532,6 +584,8 @@ fn positive_square_root_sums_report_blockers() {
 
 // Signs of rational + first*sqrt(A) + second*sqrt(B) + product*sqrt(A*B).
 
+/// Check both radical orders and dependent radicals in a grid of exact signed four-
+/// term sums.
 #[test]
 fn two_square_root_sums_match_certified_closed_form_signs() {
     let context = Context::strict();
@@ -570,9 +624,8 @@ fn two_square_root_sums_match_certified_closed_form_signs() {
 }
 
 /// Inputs `u + v*sqrt(B)`, `u = r + f*sqrt(A)` and `v = s + p*sqrt(A)` at
-/// `x = sqrt(2)`, each with its exact value. In every case the conjugate
-/// `u' + v'*sqrt(B)` under `sqrt(A) -> -sqrt(A)` or the value itself
-/// vanishes, so the complete two-radical norm is zero.
+/// `x = sqrt(2)`, each with its exact value. Some choice of radical signs
+/// gives zero in every case. Other sheets can have a strictly positive value.
 fn projected_zero_cases() -> Vec<(
     &'static str,
     TwoSquareRootExpression<DenseTensorPolynomial>,
@@ -625,6 +678,8 @@ fn projected_zero_cases() -> Vec<(
     ]
 }
 
+/// Require the correct authored sign when a conjugate makes the projected norm
+/// vanish.
 #[test]
 fn two_square_root_sums_select_the_authored_sheet() {
     let context = Context::strict();
@@ -655,6 +710,7 @@ fn two_square_root_sums_select_the_authored_sheet() {
     }
 }
 
+/// Reduce x² − 2 on the selected √2 before deciding its projected-zero sign.
 #[test]
 fn projected_zero_signs_with_at_most_one_component_are_zero() {
     let context = Context::strict();
@@ -672,6 +728,8 @@ fn projected_zero_signs_with_at_most_one_component_are_zero() {
     );
 }
 
+/// Exercise bad tensor rank and unresolved retained or radical terms in direct and
+/// projected evaluations.
 #[test]
 fn two_square_root_sums_report_blockers() {
     let context = Context::strict();
@@ -739,6 +797,8 @@ fn two_square_root_sums_report_blockers() {
     );
 }
 
+/// Propagate a failed one-root sign on either the retained or candidate part of a
+/// two-radical expression.
 #[test]
 fn two_square_root_sums_propagate_authority_errors() {
     // Any nonzero one-source component consults the one-root authority.

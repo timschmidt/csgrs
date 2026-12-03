@@ -3100,21 +3100,43 @@ classification methods remain available. [Board boundary implementation](../hype
 
 ## Fast paths added in this round
 
-Keep these in mind when measuring:
-- **Hypersolve:**
-  - irreducible recursive towers (generator reuse);
-  - primitive local-field remainders;
-  - two-root sign by Bernstein exclusion, with a rational-norm and modular zero/nonzero certificate run before the basis change;
-  - lazy centred coefficients in `algebraic_root_affine_relation`;
-  - sign-change refinement for admitted roots.
-- **Hypercurve:**
-  - bounded interval signs at the midpoint first, then the two quarter points
-    of a recursive root bracket, with a full midpoint sign as fallback;
-  - bounded sign-change ordering;
-  - exact Horner enclosure before Bernstein restriction;
-  - filter-side Sturm exclusion when the defining polynomial dominates;
-  - modular-first filter signs from defining degree 16 (`MODULAR_FIRST_DEFINING_DEGREE`). Below that degree the Sturm–Tarski chain is cheaper; a version without the gate regressed two passing cases by about 25%.
-  - rational fillet line-offset contacts.
+### Hypersolve
+
+- Recursive field merges can reuse a retained positive generator when its
+  square matches the incoming radicand. This recognizes previously adjoined
+  generators. General tower irreducibility requires a separate proof.
+- The local-field remainder sequence removes common positive rational content
+  when its coefficients permit primitive integer normalization. This preserves
+  signs and roots while reducing the size of intermediate coefficients.
+- For a rational sign-changing root bracket, the two-root sign query can
+  certify nonvanishing by modular coprimality or a rational norm. A common
+  norm factor may require a local-field GCD on the selected sheet. Bernstein
+  exclusion then tries to certify the sign across a subinterval. An
+  inconclusive shortcut leaves the complete sign query available.
+- The affine-relation recognizer computes centered coefficients as needed on
+  equal-degree equations. It checks the resulting candidate map on the selected
+  roots before reporting a relation.
+- Incremental refinement can bisect a certified singleton with opposite
+  nonzero endpoint signs. It checks the initial payload before transporting
+  the selection. The caller supplies the original uniqueness evidence.
+
+### Hypercurve
+
+- Recursive bracket splitting tries bounded midpoint and quarter-point signs
+  before the full midpoint predicate.
+- A recursive-field value strictly enclosed in a sign-changing singleton
+  bracket can be ordered against its root by a bounded sign of the defining
+  polynomial at that value.
+- A strict Horner interval sign can finish before Bernstein restriction.
+  When the defining coefficient count exceeds twice the filter coefficient
+  count, the dispatcher can use a common-factor test and filter-side exclusion.
+- From defining degree 16, exact rational coefficients permit an early
+  modular coprimality test. An ungated version slowed two historical workloads
+  from 110 to 127 seconds and from 58 to 73 seconds. Those measurements concern
+  the two recorded workloads. [Gate and measurement record](https://github.com/timschmidt/csgrs/commit/1f1aa4911)
+- For a rational source line, distances and span data, a fillet line-offset
+  contact can enumerate candidates with a rational norm. The sign test on
+  the two factors retains the authored offset side and rejects its conjugate.
 
 ## Native circular endpoint projection follow-up (2026-10-09)
 
