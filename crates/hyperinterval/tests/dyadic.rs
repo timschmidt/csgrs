@@ -621,3 +621,27 @@ fn grid_bounds_charge_for_the_original_rational_order() {
         d(15, 17, -4)
     );
 }
+
+/// Reversing zero and one requires a two-bit comparison reservation and 16 work
+/// units. Once admitted, reversal wins even on a grid too fine to materialize.
+#[cfg(feature = "rational")]
+#[test]
+fn reversed_unit_grid_bounds_report_the_first_failed_obligation() {
+    use hyperreal::Rational;
+    let (high, low) = (Rational::one(), Rational::zero());
+    for grid in [-128, i32::MIN] {
+        for (bits, work, error, remaining) in [
+            (0, 0, IntervalError::SizeExhausted, 0),
+            (1, 16, IntervalError::SizeExhausted, 16),
+            (2, 15, IntervalError::WorkExhausted, 15),
+            (2, 16, IntervalError::ReversedEndpoints, 0),
+        ] {
+            let mut budget = DyadicBudget::new(bits, work);
+            assert_eq!(
+                DyadicInterval::from_grid_bounds(&high, &low, grid, &mut budget),
+                Err(error)
+            );
+            assert_eq!(budget.remaining_work(), remaining);
+        }
+    }
+}

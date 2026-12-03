@@ -1,3 +1,5 @@
+//! Check exact and outward interval conversions against GMP using eight input words.
+//! Each case also exercises Serde replay, regridding, resource refusal and fresh-budget retry.
 #![no_main]
 use hyperinterval::{
     DyadicBudget, DyadicInterval, FixedEndpoint, FixedInterval, IntervalError, RationalInterval,
@@ -11,18 +13,23 @@ mod grid;
 #[path = "../../tests/support/rational_oracle.rs"]
 mod rational_oracle;
 
+/// Initial work allowance used to measure the cost of projecting one rational interval.
 const WORK: u64 = 1_000_000_000;
 
+/// Give each independent conversion up to 4096 magnitude bits and a fresh work counter.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(4096, WORK)
 }
 
+/// Materialize both normalized endpoints as GMP rationals, preserving the empty case.
 fn exact_bounds(value: &DyadicInterval) -> Option<(Q, Q)> {
     value
         .bounds()
         .map(|(lo, hi, e)| (grid::q(lo, e), grid::q(hi, e)))
 }
 
+/// Compare dyadic and rational exports against the sorted raw integers divided by
+/// `2^F`. The three exercised scales fit the unsigned 64-bit denominator.
 fn fixed_bounds<I: FixedEndpoint + Into<i64>, const F: u32>(a: I, b: I) {
     let (lo, hi) = (a.min(b), a.max(b));
     let source = FixedInterval::<I, F>::new(lo, hi).unwrap();
@@ -119,6 +126,10 @@ fuzz_target!(|data: [u64; 8]| {
         if lo < hi {
             assert_eq!(
                 DyadicInterval::from_grid_bounds(hi, lo, p, &mut DyadicBudget::new(0, 0)),
+                Err(IntervalError::SizeExhausted)
+            );
+            assert_eq!(
+                DyadicInterval::from_grid_bounds(hi, lo, p, &mut budget()),
                 Err(IntervalError::ReversedEndpoints)
             );
         }

@@ -28,6 +28,8 @@ conversion to either host backend. Independent GMP directed bounds check
 tightness and exact-grid admission. Generated empty, singleton and interval
 results pass through serialization, exact rational replay and another grid;
 exact work limits, exhausted attempts and fresh-budget retries are checked.
+For reversed endpoints the comparison must fit its budget before the importer
+can report the ordering error. The target checks both outcomes.
 Arbitrary binary64 bits also exercise exact finite ingress, including subnormals,
 and typed rejection of NaN/infinity before budget use. These finite campaigns do
 not establish arbitrary coefficient-size coverage or total-resource bounds.
