@@ -1,17 +1,10 @@
 //! Linear-fractional construction for represented algebraic roots.
 //!
-//! This module is a narrow algebraic-construction backend for
-//! [`crate::AlgebraicRootRepresentation`]. It implements
-//! `beta = (a * alpha + b) / (c * alpha + d)` by exact polynomial substitution
-//! and exact interval image construction. It is not a generic algebraic-number
-//! field: unsupported denominator and invertibility cases remain reportable
-//! blockers.
-//!
-//! The construction follows the exact-object boundary advocated by the exactness boundary:
-//! coordinates are represented by replayable algebraic evidence, and later
-//! predicates decide topology from certified reports rather than primitive
-//! approximations. Positive-width isolating intervals own `(lower, upper]`;
-//! decreasing images refine source endpoint roots before reversing bounds.
+//! An invertible map sends the selected source root to an exact point or
+//! to a root of the denominator-cleared inverse substitution. Positive-width
+//! isolators own `(lower, upper]`. A decreasing map can exchange an excluded
+//! endpoint with an included one, so a root on either boundary needs separate
+//! ownership refinement. The source isolation supplies the distinct-root count.
 
 use std::cmp::Ordering;
 
@@ -42,8 +35,8 @@ pub enum AlgebraicRootMobiusTransformStatus {
     Transformed,
     /// The input represented root failed structural validation.
     InvalidEvidence,
-    /// `a*d - b*c` is zero, so the transform is constant rather than
-    /// invertible on algebraic evidence.
+    /// The determinant vanishes. This also covers an identically zero
+    /// denominator, for which the fraction has no finite domain.
     NonInvertible,
     /// `c*alpha + d` vanishes at the selected root, or a conservative source
     /// interval could not be separated from a possible pole within the bound.
@@ -90,9 +83,10 @@ pub struct AlgebraicRootMobiusTransformReport {
 /// The transform is accepted only when the source evidence is valid,
 /// `a*d - b*c != 0`, and `c*x + d` is certified nonzero at the selected root.
 /// A conservative interval that contains a foreign pole is boundedly refined
-/// until one pole-free branch remains. These checks keep the function within
-/// the exact EGC paradigm: algebraic construction is exact and report-bearing,
-/// while non-invertible or domain-uncertain cases are explicit blockers.
+/// until one pole-free branch remains. The source must carry a valid isolation
+/// count. Strict local payload validation checks its stored claim and any
+/// point witness. An unwitnessed interval requires a count from the isolator.
+/// Decisions use the certified part of `policy`, including on a warm cache.
 pub fn transform_algebraic_root_mobius(
     root: &AlgebraicRootRepresentation,
     numerator_scale: Real,
@@ -101,6 +95,9 @@ pub fn transform_algebraic_root_mobius(
     denominator_offset: Real,
     policy: PredicatePolicy,
 ) -> AlgebraicRootMobiusTransformReport {
+    // The report carries no approximation receipt. A terminal sign cannot
+    // establish invertibility, exclude a pole or validate an exact image.
+    let policy = policy.certified_only();
     if !root.is_valid()
         || validate_algebraic_root_representation(root, PredicatePolicy::STRICT).status
             != AlgebraicRootValidationStatus::Valid
@@ -285,6 +282,8 @@ pub fn transform_algebraic_root_mobius(
     )
 }
 
+/// Test whether the linear denominator vanishes at the owned root. If only a
+/// foreign pole remains possible on the interval, refine and retry the map.
 #[allow(clippy::too_many_arguments)]
 #[cold]
 fn transform_mobius_after_denominator_refinement(
@@ -354,6 +353,8 @@ fn transform_mobius_after_denominator_refinement(
     }
 }
 
+/// Refine a boundary-root isolator before a decreasing map reverses endpoint
+/// ownership. An unsuccessful refinement produces an undecided report.
 #[allow(clippy::too_many_arguments)]
 #[cold]
 fn transform_mobius_after_ownership_refinement(
@@ -388,6 +389,8 @@ fn transform_mobius_after_ownership_refinement(
     )
 }
 
+/// Evaluate the fraction at the stored point witness. Rational inputs admit
+/// direct division; other coefficients require a decided denominator sign.
 #[allow(clippy::too_many_arguments)]
 fn transform_exact_point_mobius(
     root: &AlgebraicRootRepresentation,
@@ -481,6 +484,8 @@ fn transform_exact_point_mobius(
     )
 }
 
+/// Narrow and revalidate the source until the closed denominator range excludes
+/// zero. Unchanged bounds, failed checks and the bounded round limit give None.
 fn refine_root_away_from_mobius_denominator(
     root: &AlgebraicRootRepresentation,
     denominator_scale: &Real,
@@ -527,6 +532,8 @@ fn refine_root_away_from_mobius_denominator(
     None
 }
 
+/// Decide the sign of ad − bc, using rational factor signs when one product
+/// vanishes. Other scalar coefficients use the supplied comparison policy.
 fn mobius_determinant_order(
     numerator_scale: &Real,
     numerator_offset: &Real,
@@ -553,6 +560,8 @@ fn mobius_determinant_order(
     compare_reals(&determinant, &Real::zero(), policy).value()
 }
 
+/// Publish the known image value as a linear polynomial with a point witness
+/// and the original source identifiers.
 #[inline(always)]
 fn exact_mobius_image(
     root: &AlgebraicRootRepresentation,
@@ -576,15 +585,17 @@ fn exact_mobius_image(
 
 /// Composes a univariate polynomial with a linear-fractional parameter map.
 ///
-/// For a degree-`n` power-basis polynomial `P`, this returns the normalized
+/// For ascending power-basis coefficients of `P`, let `n = polynomial.len() - 1`.
+/// This supplied homogeneous degree includes trailing zeros. The result is the trimmed
 /// power-basis coefficients of
 ///
 /// `(c*x + d)^n * P((a*x + b) / (c*x + d))`.
 ///
-/// The homogeneous denominator clearing introduces no roots on an interval
-/// where `c*x + d` is certified nonzero. `None` reports an empty input or a
-/// transformed polynomial whose nonzero degree could not be certified under
-/// `policy`; no approximate coefficient is constructed.
+/// Each trailing zero in the input contributes a factor of `c*x + d`.
+/// Callers using the result for root finding must retain the original
+/// denominator guard. This formal substitution also accepts singular maps.
+/// Empty input or an undecided coefficient trim returns `None`. Output degree
+/// uses the certified part of the supplied policy.
 pub fn compose_univariate_polynomial_linear_fractional(
     polynomial: &[Real],
     numerator_scale: &Real,
@@ -607,10 +618,13 @@ pub fn compose_univariate_polynomial_linear_fractional(
         &inverse_numerator_offset,
         &inverse_denominator_scale,
         &inverse_denominator_offset,
-        policy,
+        policy.certified_only(),
     )
 }
 
+/// Substitute the inverse root map homogeneously. All-rational input uses
+/// rational Horner arithmetic. Otherwise try symbolic Horner and then the
+/// expanded sum if trimming could not establish the result.
 fn mobius_transformed_polynomial(
     polynomial: &[Real],
     numerator_scale: &Real,
@@ -660,6 +674,8 @@ fn mobius_transformed_polynomial(
     )
 }
 
+/// Accumulate the inverse numerator and denominator powers by homogeneous
+/// Horner evaluation on exact scalars. Trim the result under the given policy.
 fn mobius_transformed_polynomial_real_horner(
     polynomial: &[Real],
     numerator_scale: &Real,
@@ -692,6 +708,8 @@ fn mobius_transformed_polynomial_real_horner(
     trim_polynomial(transformed, policy)
 }
 
+/// Multiply nonempty ascending coefficients by constant + linear·x. The caller
+/// preallocates one spare slot. Descending writes preserve the old coefficients.
 fn real_polynomial_mul_linear_in_place(polynomial: &mut Vec<Real>, constant: &Real, linear: &Real) {
     let old_len = polynomial.len();
     debug_assert!(old_len < polynomial.capacity());
@@ -703,6 +721,8 @@ fn real_polynomial_mul_linear_in_place(polynomial: &mut Vec<Real>, constant: &Re
     polynomial[0] = polynomial[0].clone() * constant.clone();
 }
 
+/// Expand each coefficient against complementary powers of the inverse numerator
+/// and denominator, sum by power, and trim under policy.
 fn mobius_transformed_polynomial_power_sum(
     polynomial: &[Real],
     numerator_scale: &Real,
@@ -727,6 +747,8 @@ fn mobius_transformed_polynomial_power_sum(
     trim_polynomial(transformed, policy)
 }
 
+/// Perform homogeneous Horner evaluation on rational inputs. A constant inverse
+/// denominator uses a scalar power. Empty or nonrational input gives None.
 fn mobius_transformed_polynomial_horner(
     polynomial: &[Real],
     numerator_scale: &Real,
@@ -780,6 +802,8 @@ fn mobius_transformed_polynomial_horner(
     Some(trim_rational_polynomial_into_reals(transformed))
 }
 
+/// Remove high zero coefficients, retaining one for a nonempty zero polynomial,
+/// then embed the remaining rationals as exact scalars.
 fn trim_rational_polynomial_into_reals(mut polynomial: Vec<Rational>) -> Vec<Real> {
     while polynomial.len() > 1 && polynomial.last().is_some_and(Rational::is_zero) {
         polynomial.pop();
@@ -787,6 +811,8 @@ fn trim_rational_polynomial_into_reals(mut polynomial: Vec<Rational>) -> Vec<Rea
     polynomial.into_iter().map(Real::from).collect()
 }
 
+/// Multiply nonempty rational coefficients by a linear factor in descending
+/// index order. The Horner caller reserves one slot for the new leading term.
 fn rational_polynomial_mul_linear_in_place(
     polynomial: &mut Vec<Rational>,
     constant: &Rational,
@@ -801,6 +827,8 @@ fn rational_polynomial_mul_linear_in_place(
     polynomial[0] = &polynomial[0] * constant;
 }
 
+/// Map both bounds of a pole-free isolator and order them by determinant sign.
+/// Transport the count and any rational point image. Evaluation can fail.
 fn mobius_transformed_interval(
     interval: &IsolatedRootInterval,
     numerator_scale: &Real,
@@ -853,6 +881,8 @@ fn mobius_transformed_interval(
     })
 }
 
+/// Map both bounds by an affine function and order the images under policy.
+/// An undecided endpoint ordering gives None.
 fn linear_interval_image(
     interval: &IsolatedRootInterval,
     scale: &Real,
@@ -869,13 +899,20 @@ fn linear_interval_image(
     })
 }
 
+/// Result of checking the denominator across both isolator bounds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DenominatorIntervalStatus {
+    /// The closed denominator range stays strictly on one side of zero.
     ExcludesZero,
+    /// Zero occurs in the range or its exclusion could not be established.
     MayContainZero,
+    /// The affine endpoint images could not be ordered.
     Undecided,
 }
 
+/// Check the affine denominator on the closed source interval. A rational
+/// linear function excludes zero exactly when both endpoint signs agree and
+/// are strict. Symbolic zero containment can remain possible.
 fn denominator_interval_status(
     interval: &IsolatedRootInterval,
     scale: &Real,
@@ -926,6 +963,8 @@ fn denominator_interval_status(
     }
 }
 
+/// Evaluate the fraction at one scalar using rational arithmetic when available.
+/// If symbolic division fails, try an inverse guarded by a policy sign decision.
 fn eval_mobius(
     value: &Real,
     numerator_scale: &Real,
@@ -958,6 +997,7 @@ fn eval_mobius(
     }
 }
 
+/// Return the exact rational image at one rational argument, or None at a pole.
 fn eval_rational_mobius_values(
     value: &Rational,
     numerator_scale: &Rational,
@@ -970,6 +1010,8 @@ fn eval_rational_mobius_values(
     (!denominator.is_zero()).then(|| Real::from(numerator / denominator))
 }
 
+/// Retry a failed scalar division only after a strict denominator sign has
+/// been decided under policy. The guarded inverse itself may fail.
 #[allow(clippy::too_many_arguments)]
 #[cold]
 fn eval_mobius_policy_fallback(
@@ -991,12 +1033,15 @@ fn eval_mobius_policy_fallback(
     Some(numerator * denominator.inverse_ref_assuming_nonzero().ok()?)
 }
 
+/// Check the two inclusive zero comparisons on an ordered interval. An
+/// unavailable endpoint comparison leaves containment undecided.
 fn interval_contains_zero(value: &RealInterval, policy: PredicatePolicy) -> Option<bool> {
     let lower = compare_reals(&value.lower, &Real::zero(), policy).value()?;
     let upper = compare_reals(&value.upper, &Real::zero(), policy).value()?;
     Some(lower != Ordering::Greater && upper != Ordering::Less)
 }
 
+/// Order an exact rational relative to zero using its stored sign.
 fn rational_order(value: &Rational) -> Ordering {
     if value.is_negative() {
         Ordering::Less
@@ -1007,6 +1052,8 @@ fn rational_order(value: &Rational) -> Ordering {
     }
 }
 
+/// Determine the sign of a rational product from its factor signs, without
+/// constructing the product.
 fn rational_product_order(left: &Rational, right: &Rational) -> Ordering {
     match (rational_order(left), rational_order(right)) {
         (Ordering::Equal, _) | (_, Ordering::Equal) => Ordering::Equal,
@@ -1017,6 +1064,8 @@ fn rational_product_order(left: &Rational, right: &Rational) -> Ordering {
     }
 }
 
+/// Raise a nonempty coefficient vector to an integer power by repeated
+/// convolution. Exponent zero yields the constant polynomial one.
 fn polynomial_pow(base: &[Real], exponent: usize) -> Vec<Real> {
     let mut result = vec![Real::one()];
     for _ in 0..exponent {
@@ -1025,6 +1074,8 @@ fn polynomial_pow(base: &[Real], exponent: usize) -> Vec<Real> {
     result
 }
 
+/// Convolve two nonempty ascending coefficient vectors. High zero terms
+/// remain available for homogeneous degree bookkeeping.
 fn polynomial_mul(left: &[Real], right: &[Real]) -> Vec<Real> {
     let mut product = vec![Real::zero(); left.len() + right.len() - 1];
     for (left_index, left_coefficient) in left.iter().enumerate() {
@@ -1037,6 +1088,7 @@ fn polynomial_mul(left: &[Real], right: &[Real]) -> Vec<Real> {
     product
 }
 
+/// Add coefficients by power, extending the accumulator with zeros as needed.
 fn polynomial_accumulate(target: &mut Vec<Real>, term: &[Real]) {
     if target.len() < term.len() {
         target.resize(term.len(), Real::zero());
@@ -1046,6 +1098,8 @@ fn polynomial_accumulate(target: &mut Vec<Real>, term: &[Real]) {
     }
 }
 
+/// Retain all four supplied map coefficients with the terminal status, optional
+/// image evidence and diagnostic.
 fn mobius_report(
     status: AlgebraicRootMobiusTransformStatus,
     numerator_scale: Real,
@@ -1066,6 +1120,7 @@ fn mobius_report(
     }
 }
 
+/// Exact point, interval ownership, pole and polynomial substitution witnesses.
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -1076,10 +1131,12 @@ mod tests {
         refine_isolated_univariate_polynomial_interval,
     };
 
+    /// Embed fixture integers exactly as scalar coefficients or interval bounds.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Select the positive root of x² − 2 in (1, 2] without materializing a point.
     fn sqrt_two() -> AlgebraicRootRepresentation {
         AlgebraicRootRepresentation {
             constraint_index: 0,
@@ -1099,6 +1156,7 @@ mod tests {
         }
     }
 
+    /// Scale √2 by one half and check the transformed quadratic and its isolator.
     #[test]
     fn mobius_transform_constructs_inverse_of_sqrt_two() {
         let report = transform_algebraic_root_mobius(
@@ -1124,6 +1182,7 @@ mod tests {
         assert!(root.is_valid());
     }
 
+    /// Map the point 2 to 2√2 + π and check the linear defining equation and point witness.
     #[test]
     fn mobius_transform_retains_an_arbitrary_exact_point_witness() {
         let source = AlgebraicRootRepresentation {
@@ -1167,6 +1226,7 @@ mod tests {
         );
     }
 
+    /// Scale both numerator and denominator by the same positive symbolic scalar and recover the original bounds.
     #[test]
     fn mobius_interval_reuses_policy_nonzero_denominator() {
         let scale = crate::test_support::exact_normal_positive();
@@ -1216,6 +1276,7 @@ mod tests {
         );
     }
 
+    /// Check the defining coefficients and both endpoint images of (x + 1)/(x + 3).
     #[test]
     fn mobius_transform_constructs_shifted_reciprocal() {
         let report = transform_algebraic_root_mobius(
@@ -1241,6 +1302,7 @@ mod tests {
         assert!(root.is_valid());
     }
 
+    /// Reflect an interval with an excluded root and a second interval with an owned endpoint root; verify the selected images.
     #[test]
     fn decreasing_mobius_transform_excludes_a_foreign_source_endpoint_root() {
         let source = AlgebraicRootRepresentation {
@@ -1301,6 +1363,7 @@ mod tests {
         assert_eq!(endpoint_image.interval.exact_root, Some(real(-2)));
     }
 
+    /// Separate the source root from a pole at the excluded lower bound before taking its reciprocal shift.
     #[test]
     fn mobius_transform_refines_away_from_an_excluded_endpoint_pole() {
         let report = transform_algebraic_root_mobius(
@@ -1332,6 +1395,7 @@ mod tests {
         ));
     }
 
+    /// Separate an interior pole from √2 and check that the resulting isolator admits further refinement.
     #[test]
     fn mobius_transform_refines_away_from_an_interior_foreign_pole() {
         let report = transform_algebraic_root_mobius(
@@ -1363,6 +1427,7 @@ mod tests {
         ));
     }
 
+    /// Require the denominator blocker and absent image when x − 2 vanishes at the selected upper endpoint.
     #[test]
     fn mobius_transform_rejects_a_pole_at_the_owned_root() {
         let source = AlgebraicRootRepresentation {
@@ -1391,6 +1456,7 @@ mod tests {
         assert!(report.representation.is_none());
     }
 
+    /// At witnessed x = 2, evaluate 1/(x−1) despite the pole on the wider enclosure.
     #[test]
     fn mobius_exact_point_ignores_foreign_poles_in_its_outer_interval() {
         let source = AlgebraicRootRepresentation {
@@ -1422,6 +1488,7 @@ mod tests {
         assert_eq!(transformed.interval.upper, Real::one());
     }
 
+    /// Check that a removable interval obstruction and a zero determinant give distinct outcomes.
     #[test]
     fn mobius_transform_refines_foreign_poles_and_rejects_constant_maps() {
         let foreign_pole = transform_algebraic_root_mobius(
@@ -1452,6 +1519,7 @@ mod tests {
         );
     }
 
+    /// Verify the exact rational image 7/4 as a singleton and a linear root.
     #[test]
     fn mobius_transform_preserves_exact_rational_witnesses() {
         let rational = AlgebraicRootRepresentation {
@@ -1492,6 +1560,7 @@ mod tests {
         assert!(root.is_valid());
     }
 
+    /// Reverse the bounds on a cached-valid source and require invalid evidence before transformation.
     #[test]
     fn mobius_transform_replays_cached_source_validation_strictly() {
         let mut stale = sqrt_two();
@@ -1515,6 +1584,7 @@ mod tests {
         assert!(report.representation.is_none());
     }
 
+    /// Transport the linear equation for √2 and compare both transformed coefficients under strict policy.
     #[test]
     fn mobius_transform_preserves_exact_real_source_coefficients() {
         let sqrt_two_value = real(2).sqrt().expect("positive exact square root");
@@ -1565,6 +1635,7 @@ mod tests {
         assert!(transformed.is_valid());
     }
 
+    /// Compare rational homogeneous Horner coefficients with explicit expansion of the same substitution.
     #[test]
     fn rational_homogeneous_horner_matches_retained_power_sum() {
         let polynomial = [real(-7), real(3), Real::zero(), real(-2), real(5), real(1)];
@@ -1595,6 +1666,7 @@ mod tests {
         assert_eq!(horner, power_sum);
     }
 
+    /// Compare exact-scalar Horner and expanded coefficients by strict scalar ordering.
     #[test]
     fn exact_real_homogeneous_horner_matches_retained_power_sum() {
         let sqrt_two = real(2).sqrt().expect("positive exact square root");
@@ -1638,6 +1710,7 @@ mod tests {
         }
     }
 
+    /// Check the three coefficients of the cleared substitution of 1/(1−u) into t² − 2.
     #[test]
     fn linear_fractional_composition_clears_the_authored_denominator() {
         // P(t) = t^2 - 2 under t = 1 / (1-u) becomes
@@ -1655,9 +1728,119 @@ mod tests {
         assert_eq!(transformed, vec![real(-1), real(4), real(-2)]);
     }
 
+    /// A terminal sign cannot certify a singular map. A future proof of the
+    /// tiny positive determinant may instead complete the map.
+    #[test]
+    fn terminal_zero_cannot_certify_a_singular_map() {
+        let tiny = crate::test_support::positive_below_terminal_precision();
+        let policy = PredicatePolicy::APPROXIMATE_512;
+        let _warm = compare_reals(&tiny, &real(0), policy);
+        let image =
+            transform_algebraic_root_mobius(&sqrt_two(), tiny, real(0), real(0), real(1), policy);
+        match image.status {
+            AlgebraicRootMobiusTransformStatus::Undecided => {
+                assert!(image.representation.is_none())
+            }
+            AlgebraicRootMobiusTransformStatus::Transformed => {
+                let image = image.representation.unwrap();
+                assert!(image.is_valid());
+                assert_eq!(
+                    compare_reals(&image.interval.lower, &real(0), PredicatePolicy::STRICT).value(),
+                    Some(Ordering::Greater)
+                );
+            }
+            other => panic!("positive determinant misclassified as {other:?}"),
+        }
+    }
+
+    /// The identity substitution must preserve a positive leading term or
+    /// report that its degree could not be established.
+    #[test]
+    fn terminal_zero_cannot_erase_a_polynomial_coefficient() {
+        let tiny = crate::test_support::positive_below_terminal_precision();
+        let polynomial = [real(1), tiny];
+        let policy = PredicatePolicy::APPROXIMATE_512;
+        let _warm = compare_reals(&polynomial[1], &real(0), policy);
+        if let Some(coefficients) = compose_univariate_polynomial_linear_fractional(
+            &polynomial,
+            &real(1),
+            &real(0),
+            &real(0),
+            &real(1),
+            policy,
+        ) {
+            assert_eq!(coefficients.len(), 2);
+            for (actual, expected) in coefficients.iter().zip(&polynomial) {
+                assert_eq!(
+                    compare_reals(actual, expected, PredicatePolicy::STRICT).value(),
+                    Some(Ordering::Equal)
+                );
+            }
+        }
+    }
+
+    /// Padding the constant 2 to homogeneous degree two gives 2(1−u)² for
+    /// t = 1/(1−u). Its zero at u = 1 belongs to the cleared denominator.
+    #[test]
+    fn composition_preserves_supplied_homogeneous_degree() {
+        for (source, expected) in [
+            (vec![real(2)], vec![real(2)]),
+            (
+                vec![real(2), real(0), real(0)],
+                vec![real(2), real(-4), real(2)],
+            ),
+        ] {
+            let result = compose_univariate_polynomial_linear_fractional(
+                &source,
+                &real(0),
+                &real(1),
+                &real(-1),
+                &real(1),
+                PredicatePolicy::STRICT,
+            );
+            assert_eq!(result, Some(expected));
+        }
+    }
+
+    /// For the minimized (3, 4] fixture the negative reciprocal selects the
+    /// negative root of 1 − 10y². The old source x² − 2 has no root there.
+    #[test]
+    fn negative_reciprocal_transports_the_owned_root_in_three_to_four() {
+        let root = AlgebraicRootRepresentation {
+            polynomial_coefficients: vec![real(-10), real(0), real(1)],
+            interval: IsolatedRootInterval {
+                lower: real(3),
+                upper: real(4),
+                exact_root: None,
+                distinct_root_count: 1,
+            },
+            ..sqrt_two()
+        };
+        let report = transform_algebraic_root_mobius(
+            &root,
+            real(0),
+            real(-1),
+            real(1),
+            real(0),
+            PredicatePolicy::STRICT,
+        );
+        assert_eq!(
+            report.status,
+            AlgebraicRootMobiusTransformStatus::Transformed
+        );
+        let image = report.representation.unwrap();
+        assert_eq!(
+            image.polynomial_coefficients,
+            vec![real(1), real(0), real(-10)]
+        );
+        assert_eq!(image.interval.lower, (real(-1) / real(3)).unwrap());
+        assert_eq!(image.interval.upper, (real(-1) / real(4)).unwrap());
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
 
+        /// Compare the two substitution algorithms coefficient by coefficient on polynomials over √2.
         #[test]
         fn generated_exact_real_homogeneous_horner_matches_retained_power_sum(
             coefficient_pairs in prop::collection::vec((-3_i8..=3, -3_i8..=3), 1..6),
@@ -1706,6 +1889,7 @@ mod tests {
     }
 
     proptest! {
+        /// Vary integer coefficients and map entries and compare rational Horner with explicit expansion.
         #[test]
         fn generated_rational_homogeneous_horner_matches_retained_power_sum(
             coefficients in prop::collection::vec(-8_i16..=8, 1..7),
@@ -1741,6 +1925,7 @@ mod tests {
             prop_assert_eq!(horner, power_sum);
         }
 
+        /// Check invertible, pole-free integer-root images against direct division and their canonical linear equations.
         #[test]
         fn generated_rational_witness_mobius_matches_exact_fraction(
             root in -24_i16..=24,
@@ -1789,6 +1974,7 @@ mod tests {
             prop_assert!(transformed.is_valid());
         }
 
+        /// Recount the selected root before and after each pole-free map, and check the image interval against both endpoint fractions.
         #[test]
         fn generated_interval_mobius_keeps_endpoint_order_away_from_a_pole(
             lower in 1_i16..=12,
@@ -1812,6 +1998,8 @@ mod tests {
                     || (denominator_at_lower > 0 && denominator_at_upper > 0)
             );
             let root = AlgebraicRootRepresentation {
+                // lower < sqrt(lower² + 1) < lower + 1 for positive integer lower.
+                polynomial_coefficients: vec![real(-(lower * lower + 1)), Real::zero(), Real::one()],
                 interval: IsolatedRootInterval {
                     lower: real(lower),
                     upper: real(upper),
@@ -1820,6 +2008,13 @@ mod tests {
                 },
                 ..sqrt_two()
             };
+
+            let sturm = crate::UnivariateSturmSequence::new(
+                &root.polynomial_coefficients, PredicatePolicy::STRICT
+            ).unwrap();
+            prop_assert_eq!(sturm.count_distinct_roots(
+                &root.interval.lower, &root.interval.upper, PredicatePolicy::STRICT
+            ).unwrap(), 1);
 
             let report = transform_algebraic_root_mobius(
                 &root,
@@ -1838,6 +2033,12 @@ mod tests {
             let expected_upper = if left < right { right } else { left };
             prop_assert_eq!(&transformed.interval.lower, &expected_lower);
             prop_assert_eq!(&transformed.interval.upper, &expected_upper);
+            let image_sturm = crate::UnivariateSturmSequence::new(
+                &transformed.polynomial_coefficients, PredicatePolicy::STRICT
+            ).unwrap();
+            prop_assert_eq!(image_sturm.count_distinct_roots(
+                &transformed.interval.lower, &transformed.interval.upper, PredicatePolicy::STRICT
+            ).unwrap(), 1);
             prop_assert!(transformed.is_valid());
         }
     }

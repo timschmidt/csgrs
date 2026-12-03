@@ -1,3 +1,5 @@
+//! Apply integer Möbius coefficients to an exactly witnessed integer root.
+//! Require the singular-map or pole status, or the exact witness given by direct division.
 #![no_main]
 
 use hyperlimit::PredicatePolicy;
@@ -8,10 +10,12 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Embed a signed input integer exactly in a solver coefficient or expected value.
 fn real(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Use the point interval at the integer root of x − root and retain that exact witness.
 fn represented_rational_root(root: i64) -> AlgebraicRootRepresentation {
     AlgebraicRootRepresentation {
         constraint_index: 0,
@@ -45,24 +49,20 @@ fuzz_target!(|data: [i16; 5]| {
         real(d),
         PredicatePolicy::APPROXIMATE_512,
     );
-    if a * d - b * c == 0 {
-        assert_ne!(
-            report.status,
-            AlgebraicRootMobiusTransformStatus::Transformed
-        );
-        return;
-    }
-    if c * root + d == 0 {
-        assert_ne!(
-            report.status,
-            AlgebraicRootMobiusTransformStatus::Transformed
-        );
-        return;
-    }
-    if report.status == AlgebraicRootMobiusTransformStatus::Transformed {
+    let expected_status = if a * d - b * c == 0 {
+        AlgebraicRootMobiusTransformStatus::NonInvertible
+    } else if c * root + d == 0 {
+        AlgebraicRootMobiusTransformStatus::DenominatorMayVanish
+    } else {
+        AlgebraicRootMobiusTransformStatus::Transformed
+    };
+    assert_eq!(report.status, expected_status);
+    if expected_status == AlgebraicRootMobiusTransformStatus::Transformed {
         let expected = (real(a * root + b) / real(c * root + d)).unwrap();
         let representation = report.representation.as_ref().unwrap();
         assert!(representation.is_valid());
         assert_eq!(representation.exact_point_witness(), Some(&expected));
+    } else {
+        assert!(report.representation.is_none());
     }
 });

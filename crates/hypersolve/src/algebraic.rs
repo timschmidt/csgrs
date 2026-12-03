@@ -82,7 +82,7 @@ pub struct AlgebraicRootComparisonReport {
 /// Configuration for overlap-aware algebraic-root comparison.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicRootRefinementComparisonConfig {
-    /// Exact comparison/refinement policy used by `hyperlimit`.
+    /// Refinement uses the certified portion of this policy for root ordering.
     pub policy: PredicatePolicy,
     /// Maximum alternating refinement rounds when isolating intervals overlap.
     pub max_refinement_rounds: usize,
@@ -538,7 +538,7 @@ pub fn validate_algebraic_root_representation(
 ///
 /// This is deliberately narrower than a complete algebraic-number ordering
 /// package. Both cached-valid payloads are replayed under [`PredicatePolicy::STRICT`]
-/// before the requested policy is used for ordering. It certifies order when
+/// before ordering uses the certified portion of the requested policy. It certifies order when
 /// exact point witnesses compare directly or when the effective isolating
 /// intervals are disjoint; a point witness supersedes its stored outer bounds.
 /// Nested singleton isolators of the same polynomial certify equality,
@@ -564,9 +564,12 @@ pub fn compare_algebraic_root_representations(
             ),
         );
     }
-    compare_admitted_algebraic_root_representations(left, right, policy)
+    compare_admitted_algebraic_root_representations(left, right, policy.certified_only())
 }
 
+/// Compare previously validated selections by source identity, exact witnesses,
+/// separated bounds or containment of singleton isolators for the same polynomial.
+/// The caller supplies a certified-only ordering policy.
 fn compare_admitted_algebraic_root_representations(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -692,8 +695,9 @@ fn compare_admitted_algebraic_root_representations(
 pub fn compare_algebraic_root_representations_with_refinement(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
-    config: AlgebraicRootRefinementComparisonConfig,
+    mut config: AlgebraicRootRefinementComparisonConfig,
 ) -> AlgebraicRootRefinementComparisonReport {
+    config.policy = config.policy.certified_only();
     if !algebraic_root_comparison_inputs_replay_strictly(left, right) {
         return algebraic_refinement_comparison_report(
             algebraic_comparison_report(
@@ -715,6 +719,9 @@ pub fn compare_algebraic_root_representations_with_refinement(
     compare_admitted_algebraic_root_representations_with_refinement(left, right, config, comparison)
 }
 
+/// Starting from the initial comparison, refine only while intervals overlap.
+/// Retain both final roots and the individual refinement reports up to the
+/// configured round limit. Point witnesses need no bisection.
 fn compare_admitted_algebraic_root_representations_with_refinement(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -820,8 +827,9 @@ fn compare_admitted_algebraic_root_representations_with_refinement(
 pub fn compare_algebraic_root_representations_by_difference(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
-    config: AlgebraicRootRefinementComparisonConfig,
+    mut config: AlgebraicRootRefinementComparisonConfig,
 ) -> AlgebraicRootDifferenceComparisonReport {
+    config.policy = config.policy.certified_only();
     if !algebraic_root_comparison_inputs_replay_strictly(left, right) {
         let comparison = algebraic_comparison_report(
             AlgebraicRootComparisonStatus::InvalidEvidence,
@@ -1365,6 +1373,8 @@ fn algebraic_root_comparison_inputs_replay_strictly(
         && algebraic_root_payload_replays_strictly(right)
 }
 
+/// Compare rational scalars directly, otherwise ask the scalar policy for an
+/// ordering. A caller publishing certified evidence must use a certified policy.
 #[inline]
 fn compare_algebraic_values(
     left: &Real,
@@ -3750,6 +3760,8 @@ pub(crate) fn sort_reals_exact(values: &mut [Real], policy: PredicatePolicy) -> 
     Some(())
 }
 
+/// Recognize identical source identifiers, coefficient vectors and isolation
+/// payloads as one representation. Different records may still select equal roots.
 fn same_represented_root(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -4026,6 +4038,51 @@ mod tests {
             Rational::from_bigint_fraction(BigInt::from(1_u8), BigUint::from(1_u8) << exponent)
                 .unwrap(),
         )
+    }
+
+    /// Compare the exact points ε and zero after warming a terminal decision.
+    /// All three ordering APIs must either certify the true sign or leave it open.
+    #[test]
+    fn represented_point_order_preserves_subterminal_separation() {
+        let tiny = crate::test_support::positive_below_terminal_precision();
+        let _warm = compare_reals(&tiny, &Real::zero(), PredicatePolicy::APPROXIMATE_512);
+        let point = exact_point_representation(0, tiny);
+        let zero = exact_point_representation(1, Real::zero());
+        for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+            let config = AlgebraicRootRefinementComparisonConfig {
+                policy,
+                ..Default::default()
+            };
+            for (left, right, order) in [
+                (&point, &zero, Ordering::Greater),
+                (&zero, &point, Ordering::Less),
+            ] {
+                let reports = [
+                    compare_algebraic_root_representations(left, right, policy),
+                    compare_algebraic_root_representations_with_refinement(
+                        left,
+                        right,
+                        config.clone(),
+                    )
+                    .comparison,
+                    compare_algebraic_root_representations_by_difference(
+                        left,
+                        right,
+                        config.clone(),
+                    )
+                    .comparison,
+                ];
+                assert!(
+                    reports.iter().all(|report| matches!(
+                        (&report.status, report.ordering),
+                        (AlgebraicRootComparisonStatus::Undecided, None)
+                    ) || (report.status
+                        == AlgebraicRootComparisonStatus::Compared
+                        && report.ordering == Some(order))),
+                    "{reports:?}"
+                );
+            }
+        }
     }
 
     #[test]

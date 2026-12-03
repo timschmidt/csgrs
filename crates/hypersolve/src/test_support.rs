@@ -37,6 +37,12 @@ pub(crate) fn terminal_zero() -> Real {
         - Real::e().cos() * Real::one().sin()
 }
 
+/// Exactly 2⁻⁸¹⁹² expressed with a cancelling sine addition identity. A
+/// terminal sign at 512 bits can round this positive value to zero.
+pub(crate) fn positive_below_terminal_precision() -> Real {
+    terminal_zero() + Real::from(2).powi_i64(-8192).unwrap()
+}
+
 /// Pair each of 26 polynomials with the 25 ordered pairs drawn from
 /// {−7/3, −1/3, 0, 1/3, 7/3} and two windows with a π endpoint.
 /// The 702 cases cover reversed bounds, singletons and symbolic coefficients.
