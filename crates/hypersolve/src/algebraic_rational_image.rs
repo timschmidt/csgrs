@@ -2,24 +2,21 @@
 //!
 //! This module constructs exact evidence for `beta = p(alpha) / q(alpha)`,
 //! where `alpha` is a represented real algebraic root and `p`, `q` are exact
-//! polynomials. General exact [`Real`] coefficients are supported for constant
-//! and linear-fractional maps; nonlinear elimination remains exact-rational
-//! and bounded. The result is another
-//! [`crate::AlgebraicRootRepresentation`], not a primitive approximation.
-//! That distinction is the EGC boundary from the exact-geometric-computation model: construction retains
-//! exact replayable objects, and later predicates decide signs/topology from
-//! certificates.
+//! polynomials. An explicit point witness can be evaluated directly. Constant
+//! and linear-fractional maps can also use general exact [`Real`] coefficients
+//! on interval selections. Nonlinear elimination requires rational storage.
+//! A successful image carries a [`crate::AlgebraicRootRepresentation`].
 //!
 //! After proving that the authored denominator does not vanish at the selected
-//! root, the preferred path reduces both map polynomials modulo the defining
-//! source relation and directly eliminates the source coordinate with
+//! root, the nonlinear path can reduce the map modulo the defining source
+//! relation and eliminate the source coordinate with
 //! `Res_x(P(x), p(x) - y*q(x))`.  This is the rational analogue of the
-//! polynomial-image construction and avoids requiring `p(alpha)` and
-//! `q(alpha)` to be individually monotone.  If that direct path cannot certify
-//! a one-root image interval, the implementation falls back to composing the
-//! already-certified pieces: numerator and denominator polynomial images plus
-//! the bounded binary quotient package.  Both paths keep domain uncertainty
-//! report-bearing instead of replacing it with primitive sampling.
+//! polynomial-image construction. The reduced map agrees with the original at
+//! the selected source. Endpoint transport additionally requires a continuous
+//! monotone branch across the interval. If the reduced quotient cannot supply
+//! an enclosure, the selector can enclose the original branch and refine the
+//! source. A further construction path builds the numerator and denominator
+//! polynomial images and divides them with the bounded arithmetic package.
 
 use std::cmp::Ordering;
 use std::sync::OnceLock;
@@ -117,9 +114,9 @@ pub struct AlgebraicRootRationalImageReport {
     /// Domain-checking evidence for the rational expression, possibly over an
     /// exactly refined source interval.
     pub evaluation: AlgebraicRootRationalEvaluationReport,
-    /// Exact representation of `p(alpha)` when construction reached it.
+    /// Numerator construction evidence, including its failure status if it stopped the quotient.
     pub numerator_image: Option<AlgebraicRootPolynomialImageReport>,
-    /// Exact representation of `q(alpha)` when construction reached it.
+    /// Denominator construction evidence when this component was attempted.
     pub denominator_image: Option<AlgebraicRootPolynomialImageReport>,
     /// Exact quotient construction report when construction reached it.
     pub quotient: Option<AlgebraicRootArithmeticReport>,
@@ -192,6 +189,17 @@ struct DirectRationalMap {
     derivative_numerator: OnceLock<Option<Vec<Real>>>,
     /// Numerator and denominator scaled together to integer coefficients.
     cleared_coefficients: OnceLock<Option<(Vec<Real>, Vec<Real>)>>,
+}
+
+impl DirectRationalMap {
+    /// Cache the numerator of the derivative for monotonicity checks on pole-free intervals.
+    fn derivative_numerator(&self, policy: PredicatePolicy) -> Option<&[Real]> {
+        self.derivative_numerator
+            .get_or_init(|| {
+                rational_derivative_numerator(&self.numerator, &self.denominator, policy)
+            })
+            .as_deref()
+    }
 }
 
 impl<'a> RationalImageBatchContext<'a> {
@@ -267,10 +275,12 @@ impl<'a> RationalImageBatchContext<'a> {
 /// Transform several rational expressions with one shared denominator.
 ///
 /// The denominator certificate, any selected-root pole proof and source
-/// refinement, and the exact source polynomial are resolved once inside this
-/// completed operation. Every returned element is the same exact report
-/// produced by [`transform_algebraic_root_rational_image`] for the
-/// corresponding numerator. A zero-length batch performs no evaluation.
+/// refinement, and the prepared source polynomial are shared across numerators.
+/// Reports follow input order. With sufficient work each agrees with the
+/// corresponding [singleton construction](transform_algebraic_root_rational_image).
+/// A work budget covers the entire batch. Later components can encounter a
+/// limit reached after an earlier component succeeded. An empty batch performs
+/// no evaluation.
 pub fn transform_algebraic_root_rational_images<const N: usize>(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: [&[Real]; N],
@@ -342,7 +352,8 @@ impl AlgebraicRootRationalMap {
         self.transform_with_target(root, None)
     }
 
-    /// Constructs an image only when it may meet a closed target interval.
+    /// Skips construction when the certified image enclosure misses the closed target.
+    /// A successful image can still lie outside the target when its enclosure overlaps it.
     pub fn transform_in_interval(
         &self,
         root: &AlgebraicRootRepresentation,
@@ -392,15 +403,18 @@ impl AlgebraicRootRationalMap {
 ///
 /// Coefficients are supplied in ascending power order. The authored denominator
 /// is certified nonzero at the selected root before cancellation or
-/// source-modulo reduction. A coarse interval containing zero triggers exact
-/// GCD selection and bounded source refinement; a true algebraic pole is
-/// reported distinctly. Constant and linear-fractional maps may use general
-/// exact [`Real`] coefficients. Nonlinear images require exact-rational
-/// coefficients and remain bounded by the existing resultant packages.
-/// Stationary maps use exact interval evaluation and Sturm-certified source
-/// refinement; unsupported degree or exhausted refinement remains explicit
-/// instead of falling back to sampled arithmetic. Decreasing maps refine away
-/// endpoint roots when needed to preserve `(lower, upper]` ownership.
+/// source-modulo reduction. For rational source and denominator coefficients,
+/// a coarse enclosure containing zero can be strengthened by a polynomial
+/// GCD test at the selected root and bounded source refinement. A proved
+/// pole gives [`AlgebraicRootRationalImageStatus::CertifiedZeroDenominator`].
+///
+/// An explicit point witness permits direct evaluation with exact [`Real`]
+/// coefficients at any finite degree when the division is certified. On an
+/// interval selection, constant and Möbius maps can also use general exact
+/// coefficients. Direct nonlinear elimination requires stored rational
+/// coefficients and a combined degree of at most sixteen after map reduction.
+/// Selection checks the branch over the isolator, including pole separation
+/// for a reduced denominator and endpoint ownership for decreasing maps.
 pub fn transform_algebraic_root_rational_image(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: &[Real],
@@ -423,7 +437,8 @@ pub fn transform_algebraic_root_rational_image(
 /// When that enclosure is provably disjoint from `target`, the report returns
 /// [`AlgebraicRootRationalImageStatus::ImageIntervalDisjoint`] without building
 /// a resultant. Inconclusive or boundary-touching enclosures continue through
-/// the ordinary exact construction.
+/// the ordinary exact construction. A successful image can lie outside the
+/// target when the preliminary bounds overlap it.
 pub fn transform_algebraic_root_rational_image_in_interval(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: &[Real],
@@ -1087,8 +1102,9 @@ fn direct_rational_image_representation(
         .len()
         .max(direct_map.denominator.len())
         .checked_sub(1)?;
-    let reduce_modulo_source = direct_map.numerator.len() >= root.polynomial_coefficients.len()
-        || direct_map.denominator.len() >= root.polynomial_coefficients.len();
+    let denominator_reduced = direct_map.denominator.len() >= root.polynomial_coefficients.len();
+    let reduce_modulo_source =
+        direct_map.numerator.len() >= root.polynomial_coefficients.len() || denominator_reduced;
     if !reduce_modulo_source
         && source_degree
             .checked_add(original_rational_degree.max(1))
@@ -1106,6 +1122,7 @@ fn direct_rational_image_representation(
         &owned_source_polynomial
     };
     let owned_reduced_map;
+    let original_branch = denominator_reduced.then_some(direct_map);
     let direct_map = if reduce_modulo_source && retention.direct_map.is_some() {
         direct_map
             .source_reduced_map
@@ -1138,12 +1155,7 @@ fn direct_rational_image_representation(
     {
         return None;
     }
-    let derivative_numerator = direct_map
-        .derivative_numerator
-        .get_or_init(|| {
-            rational_derivative_numerator(&direct_map.numerator, &direct_map.denominator, policy)
-        })
-        .as_ref()?;
+    let derivative_numerator = direct_map.derivative_numerator(policy)?;
     let (resultant_numerator, resultant_denominator) = direct_map
         .cleared_coefficients
         .get_or_init(|| {
@@ -1176,10 +1188,10 @@ fn direct_rational_image_representation(
     };
     let interval = certified_rational_image_interval(
         root,
-        &direct_map.numerator,
-        &direct_map.denominator,
+        direct_map,
         derivative_numerator,
         &polynomial_coefficients,
+        original_branch,
     )?;
     let mut representation = AlgebraicRootRepresentation {
         constraint_index: root.constraint_index,
@@ -1468,10 +1480,10 @@ fn rational_image_interval(
 /// Certify a single root of the image carrier in a transported enclosure, refining the source within its allowance.
 fn certified_rational_image_interval(
     root: &AlgebraicRootRepresentation,
-    numerator: &[Real],
-    denominator: &[Real],
+    map: &DirectRationalMap,
     derivative_numerator: &[Real],
     image_polynomial: &[Real],
+    original_branch: Option<&DirectRationalMap>,
 ) -> Option<IsolatedRootInterval> {
     certify_algebraic_image_interval(
         &root.polynomial_coefficients,
@@ -1480,11 +1492,24 @@ fn certified_rational_image_interval(
         |source_interval| {
             rational_image_enclosure(
                 source_interval,
-                numerator,
-                denominator,
+                map,
                 derivative_numerator,
+                original_branch.is_none(),
                 PredicatePolicy::STRICT,
             )
+            .or_else(|| {
+                // Source remainders agree at the selected root. If their
+                // quotient cannot bound it on this interval, the original
+                // pole-free branch still encloses the same selected value.
+                let original = original_branch?;
+                rational_image_enclosure(
+                    source_interval,
+                    original,
+                    original.derivative_numerator(PredicatePolicy::STRICT)?,
+                    true,
+                    PredicatePolicy::STRICT,
+                )
+            })
         },
     )
 }
@@ -1492,11 +1517,13 @@ fn certified_rational_image_interval(
 /// Use monotonicity on a pole-free interval or enclose numerator times reciprocal denominator on the whole source box.
 fn rational_image_enclosure(
     interval: &IsolatedRootInterval,
-    numerator: &[Real],
-    denominator: &[Real],
+    map: &DirectRationalMap,
     derivative_numerator: &[Real],
+    denominator_proved_on_interval: bool,
     policy: PredicatePolicy,
 ) -> Option<AlgebraicImageEnclosure> {
+    let numerator = &map.numerator;
+    let denominator = &map.denominator;
     if interval.exact_root.is_some() {
         return rational_image_interval(interval, numerator, denominator, policy);
     }
@@ -1506,6 +1533,14 @@ fn rational_image_enclosure(
     };
     let derivative_interval = evaluate_interval_polynomial(derivative_numerator, &source, policy)?;
     if interval_excludes_zero(&derivative_interval, policy)? {
+        // A sign for p′q−pq′ proves monotonicity only on a continuous
+        // branch. Reduction modulo the source can introduce new poles.
+        if !denominator_proved_on_interval && denominator.len() > 1 {
+            let bounds = evaluate_interval_polynomial(denominator, &source, policy)?;
+            if !interval_excludes_zero(&bounds, policy)? {
+                return None;
+            }
+        }
         return rational_image_interval(interval, numerator, denominator, policy);
     }
     let numerator_interval = evaluate_interval_polynomial(numerator, &source, policy)?;
@@ -1915,1192 +1950,4 @@ fn rational_image_report(
 mod budget_tests;
 
 #[cfg(test)]
-mod tests {
-    use proptest::prelude::*;
-
-    use super::*;
-    use crate::SymbolId;
-
-    fn real(value: i64) -> Real {
-        Real::from(value)
-    }
-
-    fn fraction(numerator: i64, denominator: u64) -> Real {
-        Real::from(Rational::fraction(numerator, denominator).unwrap())
-    }
-
-    #[test]
-    fn rational_image_divisions_reuse_policy_nonzero_evidence() {
-        let denominator = crate::test_support::exact_normal_positive();
-        let half = fraction(1, 2);
-        let numerator = denominator.clone() * &half;
-
-        let value = evaluate_rational_polynomial(
-            core::slice::from_ref(&numerator),
-            core::slice::from_ref(&denominator),
-            &real(7),
-            PredicatePolicy::STRICT,
-        )
-        .expect("the policy-certified constant denominator should divide");
-        assert_eq!(value.exact_rational_normal_form(), half.exact_rational());
-        assert_eq!(
-            constant_rational_map_value(
-                core::slice::from_ref(&numerator),
-                core::slice::from_ref(&denominator),
-                PredicatePolicy::STRICT,
-            )
-            .and_then(|value| value.exact_rational_normal_form()),
-            half.exact_rational()
-        );
-
-        let interval = rational_image_interval(
-            &IsolatedRootInterval {
-                lower: real(0),
-                upper: real(1),
-                exact_root: Some(fraction(1, 3)),
-                distinct_root_count: 1,
-            },
-            core::slice::from_ref(&numerator),
-            core::slice::from_ref(&denominator),
-            PredicatePolicy::STRICT,
-        )
-        .expect("policy-certified endpoint denominators should construct an image");
-        assert_eq!(
-            interval.lower.exact_rational_normal_form(),
-            half.exact_rational()
-        );
-        assert_eq!(
-            interval.upper.exact_rational_normal_form(),
-            half.exact_rational()
-        );
-
-        assert!(
-            crate::policy_division::reciprocal_with_policy(
-                &crate::test_support::terminal_zero(),
-                PredicatePolicy::STRICT,
-            )
-            .is_none()
-        );
-    }
-
-    fn sqrt_two_positive() -> AlgebraicRootRepresentation {
-        AlgebraicRootRepresentation {
-            constraint_index: 0,
-            symbol: SymbolId(0),
-            interval_index: 0,
-            polynomial_coefficients: vec![real(-2), Real::zero(), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(1),
-                upper: real(2),
-                exact_root: None,
-                distinct_root_count: 1,
-            },
-            validation: AlgebraicRootValidationReport {
-                status: AlgebraicRootValidationStatus::Valid,
-                message: None,
-            },
-        }
-    }
-
-    #[test]
-    fn rational_image_preserves_a_closed_lower_image_root() {
-        // N=x^2-x^3, D=1+x; P=N*(4*N-D). The selected source root is 1,
-        // whose image is zero, rather than the foreign eliminant root 1/4.
-        let source = AlgebraicRootRepresentation {
-            polynomial_coefficients: vec![
-                real(0),
-                real(0),
-                real(-1),
-                real(0),
-                real(5),
-                real(-8),
-                real(4),
-            ],
-            interval: IsolatedRootInterval {
-                lower: fraction(1, 2),
-                upper: real(1),
-                exact_root: None,
-                distinct_root_count: 1,
-            },
-            ..sqrt_two_positive()
-        };
-        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            let report = transform_algebraic_root_rational_image(
-                &source,
-                &[real(0), real(0), real(1), real(-1)],
-                &[real(1), real(1)],
-                policy,
-            );
-            assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-            let result = report.representation.unwrap();
-            assert!(result.exact_point_witness() == Some(&real(0)));
-            assert_eq!(
-                validate_algebraic_root_representation(&result, PredicatePolicy::STRICT).status,
-                AlgebraicRootValidationStatus::Valid
-            );
-        }
-    }
-
-    #[test]
-    fn rational_image_constructs_linear_fractional_value() {
-        let report = transform_algebraic_root_rational_image(
-            &sqrt_two_positive(),
-            &[Real::zero(), Real::one()],
-            &[Real::one(), Real::one()],
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        let root = report.representation.as_ref().unwrap();
-        assert!(root.is_valid());
-        assert_eq!(root.interval.lower, (real(1) / real(2)).unwrap());
-        assert_eq!(root.interval.upper, (real(2) / real(3)).unwrap());
-    }
-
-    #[test]
-    fn rational_image_preserves_partition_ownership_for_reversed_maps() {
-        // (x - 1)(x^2 - 2) has an excluded root at the lower endpoint and
-        // the selected sqrt(2) root in (1, 2]. Negation would move the
-        // excluded -1 image to the included upper endpoint unless the source
-        // interval is first refined.
-        let mut source = AlgebraicRootRepresentation {
-            polynomial_coefficients: vec![real(2), real(-2), real(-1), Real::one()],
-            ..sqrt_two_positive()
-        };
-        source.validation =
-            validate_algebraic_root_representation(&source, PredicatePolicy::STRICT);
-        assert!(source.is_valid());
-
-        let report = transform_algebraic_root_rational_image(
-            &source,
-            &[Real::zero(), real(-1)],
-            &[Real::one()],
-            PredicatePolicy::STRICT,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        let image = report.representation.as_ref().unwrap();
-        assert!(image.is_valid());
-        assert_eq!(
-            compare_reals(&image.interval.upper, &real(-1), PredicatePolicy::STRICT).value(),
-            Some(Ordering::Less)
-        );
-        assert!(matches!(
-            refine_isolated_univariate_polynomial_interval(
-                &image.polynomial_coefficients,
-                &image.interval,
-                RootIsolationConfig {
-                    policy: PredicatePolicy::STRICT,
-                    max_interval_width: None,
-                    max_refinement_steps: 0,
-                },
-            )
-            .status,
-            IsolatedRootRefinementStatus::Refined | IsolatedRootRefinementStatus::ExactRoot
-        ));
-
-        // A selected root authored at the included upper endpoint becomes an
-        // exact point before a decreasing map can place it on an excluded
-        // image endpoint.
-        let mut upper_endpoint = AlgebraicRootRepresentation {
-            polynomial_coefficients: vec![real(-2), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(1),
-                upper: real(2),
-                exact_root: None,
-                distinct_root_count: 1,
-            },
-            ..sqrt_two_positive()
-        };
-        upper_endpoint.validation =
-            validate_algebraic_root_representation(&upper_endpoint, PredicatePolicy::STRICT);
-        let report = transform_algebraic_root_rational_image(
-            &upper_endpoint,
-            &[Real::zero(), real(-1)],
-            &[Real::one()],
-            PredicatePolicy::STRICT,
-        );
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        assert_eq!(
-            report
-                .representation
-                .as_ref()
-                .unwrap()
-                .exact_point_witness(),
-            Some(&real(-2))
-        );
-    }
-
-    #[test]
-    fn rational_image_cancels_a_common_factor_outside_the_isolated_root() {
-        // The represented root is sqrt(2), while the defining polynomial also
-        // carries the root -3. The rational map is x after cancelling x + 3;
-        // retaining that harmless common factor makes the direct resultant
-        // vanish identically even though the denominator is positive on [1, 2].
-        let mut root = AlgebraicRootRepresentation {
-            polynomial_coefficients: vec![real(-6), real(-2), real(3), real(1)],
-            ..sqrt_two_positive()
-        };
-        root.validation = validate_algebraic_root_representation(&root, PredicatePolicy::STRICT);
-        assert!(root.is_valid());
-
-        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            let report = transform_algebraic_root_rational_image(
-                &root,
-                &[Real::zero(), real(3), Real::one()],
-                &[real(3), Real::one()],
-                policy,
-            );
-
-            assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-            let image = report.representation.as_ref().unwrap();
-            assert!(image.is_valid());
-            assert_eq!(image.interval.lower, real(1));
-            assert_eq!(image.interval.upper, real(2));
-        }
-    }
-
-    #[test]
-    fn rational_image_batch_matches_independent_shared_denominator_transforms() {
-        let root = sqrt_two_positive();
-        let denominator = [real(3), Real::one()];
-        let numerators = [
-            [real(1), real(2), Real::one()],
-            [real(-2), Real::one(), Real::one()],
-        ];
-        let reports = transform_algebraic_root_rational_images(
-            &root,
-            [&numerators[0], &numerators[1]],
-            &denominator,
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        for (report, numerator) in reports.into_iter().zip(numerators) {
-            assert_eq!(
-                report,
-                transform_algebraic_root_rational_image(
-                    &root,
-                    &numerator,
-                    &denominator,
-                    PredicatePolicy::APPROXIMATE_512,
-                )
-            );
-        }
-    }
-
-    #[test]
-    fn rational_image_batch_preserves_invalid_source_reports_and_empty_noop() {
-        let mut stale = sqrt_two_positive();
-        stale.interval.upper = Real::zero();
-        let denominator = [real(3), Real::one()];
-        let numerators = [[real(1), real(2)], [real(-2), Real::one()]];
-        let reports = transform_algebraic_root_rational_images(
-            &stale,
-            [&numerators[0], &numerators[1]],
-            &denominator,
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        for (report, numerator) in reports.into_iter().zip(numerators) {
-            assert_eq!(
-                report,
-                transform_algebraic_root_rational_image(
-                    &stale,
-                    &numerator,
-                    &denominator,
-                    PredicatePolicy::APPROXIMATE_512,
-                )
-            );
-        }
-        let empty: [AlgebraicRootRationalImageReport; 0] = transform_algebraic_root_rational_images(
-            &stale,
-            [],
-            &denominator,
-            PredicatePolicy::APPROXIMATE_512,
-        );
-        assert!(empty.is_empty());
-    }
-
-    #[test]
-    fn rational_image_batch_shares_strengthened_domain_evidence_exactly() {
-        let numerators = [vec![Real::one()], vec![Real::zero(), Real::one()]];
-        for denominator in [
-            vec![real(2), real(-2), Real::one()],
-            sqrt_two_positive().polynomial_coefficients,
-        ] {
-            let batch = transform_algebraic_root_rational_images(
-                &sqrt_two_positive(),
-                [&numerators[0], &numerators[1]],
-                &denominator,
-                PredicatePolicy::STRICT,
-            );
-
-            for (report, numerator) in batch.into_iter().zip(&numerators) {
-                assert_eq!(
-                    report,
-                    transform_algebraic_root_rational_image(
-                        &sqrt_two_positive(),
-                        numerator,
-                        &denominator,
-                        PredicatePolicy::STRICT,
-                    )
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn rational_map_reuses_elimination_across_source_roots() {
-        let mut positive = AlgebraicRootRepresentation {
-            polynomial_coefficients: vec![Real::zero(), real(-2), Real::zero(), Real::one()],
-            ..sqrt_two_positive()
-        };
-        positive.validation =
-            validate_algebraic_root_representation(&positive, PredicatePolicy::STRICT);
-        let negative = AlgebraicRootRepresentation {
-            interval: IsolatedRootInterval {
-                lower: real(-2),
-                upper: real(-1),
-                exact_root: None,
-                distinct_root_count: 1,
-            },
-            interval_index: 1,
-            ..positive.clone()
-        };
-        let numerator = [Real::zero(), Real::one(), Real::one()];
-        let denominator = [Real::one()];
-        let map = AlgebraicRootRationalMap::new(
-            &positive.polynomial_coefficients,
-            &numerator,
-            &denominator,
-            PredicatePolicy::APPROXIMATE_512,
-        );
-        assert!(map.resultant_polynomial.get().is_none());
-        assert!(map.direct_map.get().is_none());
-
-        for root in [&positive, &negative] {
-            assert_eq!(
-                map.transform(root),
-                transform_algebraic_root_rational_image(
-                    root,
-                    &numerator,
-                    &denominator,
-                    PredicatePolicy::APPROXIMATE_512,
-                )
-            );
-            assert!(map.resultant_polynomial.get().is_some());
-            let direct_map = map
-                .direct_map
-                .get()
-                .and_then(Option::as_ref)
-                .expect("direct map is retained after a transformed root");
-            assert!(direct_map.derivative_numerator.get().is_some());
-            assert!(direct_map.cleared_coefficients.get().is_some());
-        }
-    }
-
-    #[test]
-    fn rational_map_falls_back_for_a_distinct_source_polynomial() {
-        let mut scaled = sqrt_two_positive();
-        scaled.polynomial_coefficients = scaled
-            .polynomial_coefficients
-            .iter()
-            .cloned()
-            .map(|value| value * real(2))
-            .collect();
-        scaled.validation =
-            validate_algebraic_root_representation(&scaled, PredicatePolicy::APPROXIMATE_512);
-        assert!(scaled.is_valid());
-        let numerator = [Real::zero(), Real::one(), Real::one()];
-        let denominator = [Real::one()];
-        let map = AlgebraicRootRationalMap::new(
-            &sqrt_two_positive().polynomial_coefficients,
-            &numerator,
-            &denominator,
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        assert_eq!(
-            map.transform(&scaled),
-            transform_algebraic_root_rational_image(
-                &scaled,
-                &numerator,
-                &denominator,
-                PredicatePolicy::APPROXIMATE_512,
-            )
-        );
-        assert!(map.direct_map.get().is_none());
-        assert!(map.resultant_polynomial.get().is_none());
-    }
-
-    #[test]
-    fn bounded_rational_image_skips_disjoint_elimination() {
-        let report = transform_algebraic_root_rational_image_in_interval(
-            &sqrt_two_positive(),
-            &[real(2), Real::one()],
-            &[Real::one()],
-            &AlgebraicPolynomialValueInterval {
-                lower: Real::zero(),
-                upper: Real::one(),
-            },
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        assert_eq!(
-            report.status,
-            AlgebraicRootRationalImageStatus::ImageIntervalDisjoint
-        );
-        assert!(report.representation.is_none());
-        assert!(report.numerator_image.is_none());
-        assert!(report.denominator_image.is_none());
-        assert!(report.quotient.is_none());
-    }
-
-    #[test]
-    fn bounded_rational_image_retains_boundary_touching_enclosures() {
-        let report = transform_algebraic_root_rational_image_in_interval(
-            &sqrt_two_positive(),
-            &[real(-1), Real::one()],
-            &[Real::one()],
-            &AlgebraicPolynomialValueInterval {
-                lower: Real::zero(),
-                upper: Real::one(),
-            },
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        assert!(report.representation.as_ref().unwrap().is_valid());
-    }
-
-    #[test]
-    fn rational_map_target_rejection_keeps_construction_caches_cold() {
-        let root = sqrt_two_positive();
-        let map = AlgebraicRootRationalMap::new(
-            &root.polynomial_coefficients,
-            &[real(2), Real::one()],
-            &[Real::one()],
-            PredicatePolicy::STRICT,
-        );
-        let report = map.transform_in_interval(
-            &root,
-            &AlgebraicPolynomialValueInterval {
-                lower: Real::zero(),
-                upper: Real::one(),
-            },
-        );
-
-        assert_eq!(
-            report.status,
-            AlgebraicRootRationalImageStatus::ImageIntervalDisjoint
-        );
-        assert!(map.direct_map.get().is_none());
-        assert!(map.source_polynomial.get().is_none());
-        assert!(map.resultant_polynomial.get().is_none());
-
-        let pole = AlgebraicRootRationalMap::new(
-            &root.polynomial_coefficients,
-            &[Real::one()],
-            &root.polynomial_coefficients,
-            PredicatePolicy::STRICT,
-        )
-        .transform_in_interval(
-            &root,
-            &AlgebraicPolynomialValueInterval {
-                lower: real(100),
-                upper: real(101),
-            },
-        );
-        assert_eq!(
-            pole.status,
-            AlgebraicRootRationalImageStatus::CertifiedZeroDenominator
-        );
-    }
-
-    #[test]
-    fn rational_image_preserves_rational_witnesses() {
-        let rational = AlgebraicRootRepresentation {
-            polynomial_coefficients: vec![real(-3), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(3),
-                upper: real(3),
-                exact_root: Some(real(3)),
-                distinct_root_count: 1,
-            },
-            ..sqrt_two_positive()
-        };
-
-        let report = transform_algebraic_root_rational_image(
-            &rational,
-            &[real(1), real(2), real(3)],
-            &[real(1), Real::one()],
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        let root = report.representation.as_ref().unwrap();
-        assert_eq!(
-            root.exact_point_witness(),
-            Some(&(real(34) / real(4)).unwrap())
-        );
-        assert!(root.is_valid());
-    }
-
-    #[test]
-    fn rational_image_retains_an_arbitrary_exact_point_witness() {
-        let sqrt_two_value = real(2).sqrt().unwrap();
-        let source = AlgebraicRootRepresentation {
-            interval: IsolatedRootInterval {
-                lower: sqrt_two_value.clone(),
-                upper: sqrt_two_value.clone(),
-                exact_root: Some(sqrt_two_value.clone()),
-                distinct_root_count: 1,
-            },
-            ..sqrt_two_positive()
-        };
-
-        let report = transform_algebraic_root_rational_image(
-            &source,
-            &[Real::zero(), Real::one()],
-            &[Real::one()],
-            PredicatePolicy::STRICT,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        assert_eq!(
-            report.evaluation.status,
-            AlgebraicRootRationalEvaluationStatus::EvaluatedExactRealWitness
-        );
-        let root = report.representation.as_ref().unwrap();
-        assert_eq!(root.exact_point_witness(), Some(&sqrt_two_value));
-        assert_eq!(root.interval.lower, sqrt_two_value);
-        assert_eq!(root.interval.lower, root.interval.upper);
-        assert!(root.is_valid());
-    }
-
-    #[test]
-    fn rational_image_reuses_mobius_support_for_an_exact_real_source() {
-        let sqrt_two_value = real(2).sqrt().unwrap();
-        let source = AlgebraicRootRepresentation {
-            polynomial_coefficients: vec![-sqrt_two_value, Real::one()],
-            interval: IsolatedRootInterval {
-                lower: real(1),
-                upper: real(2),
-                exact_root: None,
-                distinct_root_count: 1,
-            },
-            ..sqrt_two_positive()
-        };
-        let source = AlgebraicRootRepresentation {
-            validation: validate_algebraic_root_representation(&source, PredicatePolicy::STRICT),
-            ..source
-        };
-        assert!(source.is_valid());
-
-        let report = transform_algebraic_root_rational_image(
-            &source,
-            &[Real::zero(), Real::one()],
-            &[Real::one(), Real::one()],
-            PredicatePolicy::STRICT,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        let image = report.representation.as_ref().unwrap();
-        assert!(image.is_valid());
-        assert_eq!(image.exact_point_witness(), Some(&image.interval.lower));
-        assert!(report.numerator_image.is_none());
-        assert!(report.denominator_image.is_none());
-    }
-
-    #[test]
-    fn rational_image_reuses_mobius_support_for_exact_real_map_coefficients() {
-        let sqrt_two_value = real(2).sqrt().unwrap();
-        let constant = transform_algebraic_root_rational_image(
-            &sqrt_two_positive(),
-            core::slice::from_ref(&sqrt_two_value),
-            &[Real::one()],
-            PredicatePolicy::STRICT,
-        );
-        assert_eq!(
-            constant.status,
-            AlgebraicRootRationalImageStatus::Transformed
-        );
-        let constant = constant.representation.as_ref().unwrap();
-        assert_eq!(constant.exact_point_witness(), Some(&sqrt_two_value));
-        assert_eq!(constant.interval.lower, sqrt_two_value);
-        assert_eq!(constant.interval.lower, constant.interval.upper);
-
-        let affine = transform_algebraic_root_rational_image(
-            &sqrt_two_positive(),
-            &[sqrt_two_value, Real::one()],
-            &[Real::one()],
-            PredicatePolicy::STRICT,
-        );
-        assert_eq!(affine.status, AlgebraicRootRationalImageStatus::Transformed);
-        assert!(affine.representation.as_ref().unwrap().is_valid());
-        assert!(affine.numerator_image.is_none());
-        assert!(affine.denominator_image.is_none());
-    }
-
-    /// A radical quadratic coefficient blocks either component of a nonlinear
-    /// quotient. Preserve which component failed in the nested image report.
-    #[test]
-    fn rational_image_distinguishes_unsupported_nonlinear_map_coefficients() {
-        let sqrt_two_value = real(2).sqrt().unwrap();
-        let unsupported_numerator = transform_algebraic_root_rational_image(
-            &sqrt_two_positive(),
-            &[Real::one(), Real::zero(), sqrt_two_value.clone()],
-            &[Real::one()],
-            PredicatePolicy::STRICT,
-        );
-        assert_eq!(
-            unsupported_numerator.status,
-            AlgebraicRootRationalImageStatus::UnsupportedScalarRepresentation
-        );
-        assert_eq!(
-            unsupported_numerator
-                .numerator_image
-                .as_ref()
-                .map(|report| &report.status),
-            Some(&AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation)
-        );
-
-        let unsupported_denominator = transform_algebraic_root_rational_image(
-            &sqrt_two_positive(),
-            &[Real::one()],
-            &[real(10), Real::zero(), sqrt_two_value],
-            PredicatePolicy::STRICT,
-        );
-        assert_eq!(
-            unsupported_denominator.status,
-            AlgebraicRootRationalImageStatus::UnsupportedScalarRepresentation
-        );
-        assert_eq!(
-            unsupported_denominator
-                .denominator_image
-                .as_ref()
-                .map(|report| &report.status),
-            Some(&AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation)
-        );
-    }
-
-    #[test]
-    fn rational_image_promotes_a_repeated_rational_image_root() {
-        let source = AlgebraicRootRepresentation {
-            polynomial_coefficients: vec![real(-1), Real::one(), Real::one()],
-            interval: IsolatedRootInterval {
-                lower: Real::zero(),
-                upper: Real::one(),
-                exact_root: None,
-                distinct_root_count: 1,
-            },
-            ..sqrt_two_positive()
-        };
-
-        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            let report = transform_algebraic_root_rational_image(
-                &source,
-                &[Real::zero(), real(2), real(2)],
-                &[Real::one()],
-                policy,
-            );
-
-            assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-            let root = report.representation.as_ref().unwrap();
-            assert_eq!(root.exact_point_witness(), Some(&real(2)));
-            assert_eq!(root.polynomial_coefficients, vec![real(-2), Real::one()]);
-            assert!(root.is_valid());
-        }
-    }
-
-    #[test]
-    fn rational_image_reduces_both_map_sides_modulo_the_source_relation() {
-        let numerator = [Real::zero(), Real::one()];
-        let denominator = [real(-1), Real::zero(), Real::one()];
-        let report = transform_algebraic_root_rational_image(
-            &sqrt_two_positive(),
-            &numerator,
-            &denominator,
-            PredicatePolicy::STRICT,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        assert_eq!(report.numerator_coefficients, numerator);
-        assert_eq!(report.denominator_coefficients, denominator);
-        let image = report.representation.as_ref().unwrap();
-        assert_eq!(
-            image.polynomial_coefficients,
-            sqrt_two_positive().polynomial_coefficients
-        );
-        assert!(image.is_valid());
-    }
-
-    #[test]
-    fn rational_image_reduces_an_oversized_map_before_the_degree_budget() {
-        let mut source_multiple = vec![Real::zero(); 19];
-        source_multiple[18] = Real::one();
-        let oversized = polynomial_sub(
-            &polynomial_mul(
-                &sqrt_two_positive().polynomial_coefficients,
-                &source_multiple,
-            ),
-            &[Real::zero(), real(-1)],
-        );
-        assert_eq!(oversized.len(), 21);
-
-        let report = transform_algebraic_root_rational_image(
-            &sqrt_two_positive(),
-            &oversized,
-            &[Real::one()],
-            PredicatePolicy::STRICT,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        let image = report.representation.as_ref().unwrap();
-        assert_eq!(
-            image.polynomial_coefficients,
-            sqrt_two_positive().polynomial_coefficients
-        );
-        assert!(image.is_valid());
-    }
-
-    #[test]
-    fn rational_map_caches_a_source_reduced_map_without_forcing_a_resultant() {
-        let root = sqrt_two_positive();
-        let numerator = [Real::zero(), Real::zero(), Real::one()];
-        let map = AlgebraicRootRationalMap::new(
-            &root.polynomial_coefficients,
-            &numerator,
-            &[Real::one()],
-            PredicatePolicy::STRICT,
-        );
-
-        let report = map.transform(&root);
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        assert_eq!(
-            report
-                .representation
-                .as_ref()
-                .and_then(AlgebraicRootRepresentation::exact_point_witness),
-            Some(&real(2))
-        );
-        let direct_map = map
-            .direct_map
-            .get()
-            .and_then(Option::as_ref)
-            .expect("the retained direct map was initialized");
-        assert!(direct_map.source_reduced_map.get().is_some());
-        assert!(map.resultant_polynomial.get().is_none());
-    }
-
-    #[test]
-    fn rational_image_refines_away_an_excluded_endpoint_pole() {
-        let report = transform_algebraic_root_rational_image(
-            &sqrt_two_positive(),
-            &[Real::one()],
-            &[real(-1), Real::one()],
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        assert!(report.representation.as_ref().unwrap().is_valid());
-        assert!(report.numerator_image.is_none());
-    }
-
-    #[test]
-    fn rational_image_refines_a_dependency_broadened_denominator_interval() {
-        // x^2 - 2x + 2 is strictly positive, but ordinary interval Horner on
-        // [1, 2] produces [0, 2]. Exact coprimality proves sqrt(2) is not a
-        // pole, after which bounded source refinement separates the range.
-        let report = transform_algebraic_root_rational_image(
-            &sqrt_two_positive(),
-            &[Real::one()],
-            &[real(2), real(-2), Real::one()],
-            PredicatePolicy::STRICT,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        assert_eq!(
-            report.evaluation.status,
-            AlgebraicRootRationalEvaluationStatus::IntervalEvaluated
-        );
-        assert!(report.representation.as_ref().unwrap().is_valid());
-    }
-
-    #[test]
-    fn rational_image_certifies_an_algebraic_pole_before_cancellation() {
-        for numerator in [vec![Real::one()], vec![real(-2), Real::zero(), Real::one()]] {
-            let report = transform_algebraic_root_rational_image(
-                &sqrt_two_positive(),
-                &numerator,
-                &[real(-2), Real::zero(), Real::one()],
-                PredicatePolicy::STRICT,
-            );
-
-            assert_eq!(
-                report.status,
-                AlgebraicRootRationalImageStatus::CertifiedZeroDenominator
-            );
-            assert_eq!(
-                report.evaluation.status,
-                AlgebraicRootRationalEvaluationStatus::CertifiedZeroDenominator
-            );
-            assert!(report.representation.is_none());
-            assert!(report.numerator_image.is_none());
-        }
-    }
-
-    #[test]
-    fn rational_image_direct_resultant_accepts_nonmonotone_denominator_image() {
-        let report = transform_algebraic_root_rational_image(
-            &sqrt_two_positive(),
-            &[Real::one(), Real::one()],
-            &[real(10), real(-3), Real::one()],
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        assert!(report.numerator_image.is_none());
-        assert!(report.denominator_image.is_none());
-        assert!(report.representation.as_ref().unwrap().is_valid());
-    }
-
-    #[test]
-    fn rational_image_supports_degree_twelve_source_with_cubic_map() {
-        let mut polynomial_coefficients = vec![Real::zero(); 13];
-        polynomial_coefficients[0] = real(-64);
-        polynomial_coefficients[12] = Real::one();
-        let represented = AlgebraicRootRepresentation {
-            polynomial_coefficients,
-            ..sqrt_two_positive()
-        };
-        let report = transform_algebraic_root_rational_image(
-            &represented,
-            &[Real::zero(), Real::one(), Real::zero(), Real::one()],
-            &[real(2), Real::one(), Real::one()],
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        assert!(report.representation.as_ref().unwrap().is_valid());
-    }
-
-    #[test]
-    fn rational_image_clears_disparate_denominators_before_elimination() {
-        let represented = AlgebraicRootRepresentation {
-            polynomial_coefficients: vec![fraction(-2, 3), Real::zero(), fraction(1, 3)],
-            ..sqrt_two_positive()
-        };
-        let numerator = [fraction(1, 5), fraction(1, 7)];
-        let denominator = [fraction(2, 11), fraction(1, 13)];
-        let report = transform_algebraic_root_rational_image(
-            &represented,
-            &numerator,
-            &denominator,
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        let image = report.representation.as_ref().unwrap();
-        assert!(image.is_valid());
-        assert_eq!(
-            image.interval.lower,
-            evaluate_rational_polynomial(
-                &numerator,
-                &denominator,
-                &real(1),
-                PredicatePolicy::STRICT,
-            )
-            .unwrap()
-        );
-        assert_eq!(
-            image.interval.upper,
-            evaluate_rational_polynomial(
-                &numerator,
-                &denominator,
-                &real(2),
-                PredicatePolicy::STRICT,
-            )
-            .unwrap()
-        );
-        assert!(image.polynomial_coefficients.iter().all(|coefficient| {
-            coefficient
-                .exact_rational_ref()
-                .is_some_and(Rational::is_integer)
-        }));
-    }
-
-    #[test]
-    fn rational_image_norm_keeps_a_shared_scale_when_sample_degree_drops() {
-        let represented = AlgebraicRootRepresentation {
-            polynomial_coefficients: vec![real(-4), Real::zero(), real(2)],
-            ..sqrt_two_positive()
-        };
-        let report = transform_algebraic_root_rational_image(
-            &represented,
-            &[Real::zero(), Real::one(), Real::one()],
-            &[Real::one(), Real::zero(), Real::one()],
-            PredicatePolicy::APPROXIMATE_512,
-        );
-
-        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-        let image = report.representation.as_ref().unwrap();
-        assert_eq!(
-            image.polynomial_coefficients,
-            vec![real(2), real(-12), real(9)]
-        );
-        assert!(image.is_valid());
-    }
-
-    #[test]
-    fn rational_image_refines_a_nonmonotone_source_interval() {
-        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            let report = transform_algebraic_root_rational_image(
-                &sqrt_two_positive(),
-                &[Real::one()],
-                &[real(10), real(-3), Real::one()],
-                policy,
-            );
-
-            assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-            assert!(report.numerator_image.is_none());
-            assert!(report.denominator_image.is_none());
-            assert!(report.representation.as_ref().unwrap().is_valid());
-        }
-    }
-
-    #[test]
-    fn rational_image_represents_a_stationary_algebraic_map() {
-        // At alpha = sqrt(2), q(alpha) = alpha^3 - 6 alpha = -4 alpha and
-        // q'(alpha) = 0. Endpoint mapping is therefore insufficient even
-        // though the exact image is an ordinary isolated algebraic number.
-        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            let report = transform_algebraic_root_rational_image(
-                &sqrt_two_positive(),
-                &[Real::zero(), real(-6), Real::zero(), Real::one()],
-                &[Real::one()],
-                policy,
-            );
-
-            assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-            let image = report.representation.as_ref().unwrap();
-            assert!(image.is_valid());
-            assert_eq!(
-                image.polynomial_coefficients,
-                vec![real(-32), Real::zero(), Real::one()]
-            );
-            assert_eq!(
-                compare_reals(&image.interval.upper, &Real::zero(), policy).value(),
-                Some(Ordering::Less)
-            );
-            assert_eq!(
-                compare_reals(&image.interval.lower, &real(-5), policy).value(),
-                Some(Ordering::Less)
-            );
-        }
-    }
-
-    #[test]
-    fn rational_image_refines_away_a_foreign_resultant_root() {
-        // P also has the root 3. For q(x) = x^2 - 4x, q(3) = -3 lies in the
-        // initial endpoint image [-4, -3] of the selected sqrt(2) interval.
-        // The selected image may claim unit isolation only after exact source
-        // refinement excludes that distinct foreign resultant root.
-        let mut selected = sqrt_two_positive();
-        selected.polynomial_coefficients = vec![real(6), real(-2), real(-3), Real::one()];
-        selected.validation =
-            validate_algebraic_root_representation(&selected, PredicatePolicy::STRICT);
-        assert!(selected.is_valid());
-
-        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            let report = transform_algebraic_root_rational_image(
-                &selected,
-                &[Real::zero(), real(-4), Real::one()],
-                &[Real::one()],
-                policy,
-            );
-
-            assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-            let image = report.representation.as_ref().unwrap();
-            assert!(image.is_valid());
-            assert_eq!(
-                compare_reals(&image.interval.upper, &real(-3), policy).value(),
-                Some(Ordering::Less)
-            );
-        }
-    }
-
-    #[test]
-    fn rational_image_preserves_a_refinement_discovered_rational_root() {
-        let mut selected = sqrt_two_positive();
-        selected.polynomial_coefficients = vec![real(6), real(-2), real(-3), Real::one()];
-        selected.interval = IsolatedRootInterval {
-            lower: real(2),
-            upper: real(4),
-            exact_root: None,
-            distinct_root_count: 1,
-        };
-        selected.validation =
-            validate_algebraic_root_representation(&selected, PredicatePolicy::STRICT);
-        assert!(selected.is_valid());
-
-        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            let report = transform_algebraic_root_rational_image(
-                &selected,
-                &[Real::zero(), real(-4), Real::one()],
-                &[Real::one()],
-                policy,
-            );
-
-            assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-            assert_eq!(
-                report
-                    .representation
-                    .as_ref()
-                    .unwrap()
-                    .exact_point_witness(),
-                Some(&real(-3))
-            );
-        }
-    }
-
-    proptest! {
-        #[test]
-        fn generated_rational_witness_rational_image_matches_exact_fraction(
-            root in -10_i16..=10,
-            numerator_constant in -8_i16..=8,
-            numerator_linear in -8_i16..=8,
-            denominator_constant in -8_i16..=8,
-            denominator_linear in -8_i16..=8,
-        ) {
-            let root = i64::from(root);
-            let nc = i64::from(numerator_constant);
-            let nl = i64::from(numerator_linear);
-            let dc = i64::from(denominator_constant);
-            let dl = i64::from(denominator_linear);
-            prop_assume!(dc + dl * root != 0);
-            let represented = AlgebraicRootRepresentation {
-                polynomial_coefficients: vec![real(-root), Real::one()],
-                interval: IsolatedRootInterval {
-                    lower: real(root),
-                    upper: real(root),
-                    exact_root: Some(real(root)),
-                    distinct_root_count: 1,
-                },
-                ..sqrt_two_positive()
-            };
-
-            let report = transform_algebraic_root_rational_image(
-                &represented,
-                &[real(nc), real(nl)],
-                &[real(dc), real(dl)],
-                PredicatePolicy::APPROXIMATE_512,
-            );
-
-            prop_assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
-            let expected = (real(nc + nl * root) / real(dc + dl * root)).unwrap();
-            prop_assert_eq!(
-                report.representation.as_ref().unwrap().exact_point_witness(),
-                Some(&expected)
-            );
-        }
-
-        #[test]
-        fn generated_shared_factors_preserve_the_selected_rational_image(
-            factor_root in -3_i8..=1,
-            numerator_constant in -5_i8..=5,
-            numerator_linear in prop::sample::select(vec![-4_i8, -3, -2, -1, 1, 2, 3, 4]),
-            denominator_constant in 1_i8..=5,
-        ) {
-            let factor = [real(-i64::from(factor_root)), Real::one()];
-            let reduced_numerator = [
-                real(i64::from(numerator_constant)),
-                real(i64::from(numerator_linear)),
-            ];
-            let reduced_denominator = [real(i64::from(denominator_constant))];
-            let authored_numerator = polynomial_mul(&factor, &reduced_numerator);
-            let authored_denominator = polynomial_mul(&factor, &reduced_denominator);
-
-            let authored = transform_algebraic_root_rational_image(
-                &sqrt_two_positive(),
-                &authored_numerator,
-                &authored_denominator,
-                PredicatePolicy::STRICT,
-            );
-            let reduced = transform_algebraic_root_rational_image(
-                &sqrt_two_positive(),
-                &reduced_numerator,
-                &reduced_denominator,
-                PredicatePolicy::STRICT,
-            );
-            prop_assert_eq!(
-                &authored.status,
-                &AlgebraicRootRationalImageStatus::Transformed
-            );
-            prop_assert_eq!(
-                &reduced.status,
-                &AlgebraicRootRationalImageStatus::Transformed
-            );
-            let authored = authored.representation.as_ref().unwrap();
-            let reduced = reduced.representation.as_ref().unwrap();
-            prop_assert_eq!(
-                &authored.polynomial_coefficients,
-                &reduced.polynomial_coefficients
-            );
-            prop_assert!(authored.is_valid());
-            prop_assert!(reduced.is_valid());
-            prop_assert_ne!(
-                compare_reals(
-                    &authored.interval.lower,
-                    &reduced.interval.upper,
-                    PredicatePolicy::STRICT,
-                )
-                .value(),
-                Some(Ordering::Greater)
-            );
-            prop_assert_ne!(
-                compare_reals(
-                    &reduced.interval.lower,
-                    &authored.interval.upper,
-                    PredicatePolicy::STRICT,
-                )
-                .value(),
-                Some(Ordering::Greater)
-            );
-        }
-
-        #[test]
-        fn generated_rational_image_batches_match_singleton_order(
-            denominator_constant in 1_i8..=5,
-            first in (-4_i8..=4, -4_i8..=4),
-            second in (-4_i8..=4, -4_i8..=4),
-            third in (-4_i8..=4, -4_i8..=4),
-        ) {
-            let denominator = [real(i64::from(denominator_constant)), Real::one()];
-            let numerators = [
-                [real(i64::from(first.0)), real(i64::from(first.1))],
-                [real(i64::from(second.0)), real(i64::from(second.1))],
-                [real(i64::from(third.0)), real(i64::from(third.1))],
-            ];
-            let batch = transform_algebraic_root_rational_images(
-                &sqrt_two_positive(),
-                [&numerators[0], &numerators[1], &numerators[2]],
-                &denominator,
-                PredicatePolicy::STRICT,
-            );
-
-            for (report, numerator) in batch.into_iter().zip(numerators) {
-                prop_assert_eq!(
-                    report,
-                    transform_algebraic_root_rational_image(
-                        &sqrt_two_positive(),
-                        &numerator,
-                        &denominator,
-                        PredicatePolicy::STRICT,
-                    )
-                );
-            }
-        }
-    }
-}
+mod tests;

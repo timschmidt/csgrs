@@ -213,6 +213,7 @@ pub mod tangency {
     /// At the supplied parameter require the cubic point to coincide with the selected arc endpoint
     /// on a circle of positive radius. The derivative must be perpendicular to the radial vector
     /// with the strictly signed cross product chosen by the orientation.
+    /// Use [`SketchSolveProblem::add_parameter_range`] with bounds 0 and 1 for contact on the authored span.
     pub fn arc_cubic_tangent2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

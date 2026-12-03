@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Rational image selection across a reduced denominator pole (2026-12-03)
+
+For an interval-isolated source, reducing a rational map modulo the source
+equation can introduce a denominator zero inside the interval. Earlier
+versions could use endpoints on opposite sides of that pole to select a
+different real root of the correct image equation. This also affected
+parameter maps that consumed the selected root in Hypercurve.
+
+Recompute affected images from the original source selection and map
+coefficients. Checking the saved image equation alone cannot distinguish its
+conjugates. The constructor now checks the reduced branch before transporting
+its endpoints and can use the original quotient to enclose the selected value.
+
 ## Strict replay before represented-root operations (2026-12-03)
 
 Hypersolve now reports `Undecided` when strict replay of an admitted root

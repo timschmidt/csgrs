@@ -8617,6 +8617,65 @@ mod tests {
         );
     }
 
+    /// Shift the cubic source to the unit interval and its selected image into
+    /// (0, 1/2). A pole of the reduced denominator at t=1/4 separates the
+    /// endpoint images. The other conjugate would lie above one.
+    #[test]
+    fn conic_parameter_map_keeps_the_unit_branch_across_a_reduced_pole() {
+        use crate::tests::decided;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let polynomial = decided(
+                BezierParameterPolynomial::try_new_power_basis_with_policy(
+                    vec![r!(6), r!(-17), r!(3), r!(1)],
+                    &policy,
+                )
+                .unwrap(),
+            );
+            let interval = decided(
+                BezierParameterInterval::try_new_with_policy(r!(0), r!(1), &policy).unwrap(),
+            );
+            let source = BezierParameter2::Algebraic(decided(
+                BezierAlgebraicParameter2::try_isolate_with_policy(polynomial, interval, &policy)
+                    .unwrap(),
+            ));
+            // With x=t+1 the quotient is 3/2 + (x²−2x−2)/x³.
+            let coefficients = (
+                vec![r!(-3 / 2), r!(9 / 2), r!(11 / 2), r!(3 / 2)],
+                vec![r!(1), r!(3), r!(3), r!(1)],
+            );
+            let root = parameter_root_representation(&source, &policy);
+            let candidate = decided(
+                conic_parameter_candidate(&root.polynomial_coefficients, &coefficients, &policy)
+                    .unwrap(),
+            );
+            for result in [
+                rational_image_parameter(&root, &candidate, &policy),
+                rational_parameter_image_unbounded(
+                    &source,
+                    &coefficients.0,
+                    &coefficients.1,
+                    &policy,
+                ),
+            ] {
+                let image =
+                    decided(result.unwrap()).expect("the shifted image lies in the unit interval");
+                for (bound, expected) in [(r!(0), Ordering::Greater), (r!(1 / 2), Ordering::Less)] {
+                    assert_eq!(
+                        decided(
+                            image
+                                .cmp_by_refinement_with_policy(
+                                    &BezierParameter2::Exact(bound),
+                                    &policy,
+                                )
+                                .unwrap()
+                        ),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+
     /// At the positive root of t²−1/2, the quadratic map √2 t² lies
     /// inside the unit interval. Its nonlinear rational-storage backend
     /// must report the coefficient limitation on bounded and unbounded calls

@@ -130,6 +130,38 @@ fn reflected_cubic_certifies_clockwise_contact() {
     }
 }
 
+/// The tangent line B(t) = (6,3t−6) reaches the selected endpoint at t = 2.
+/// Adding the finite span rejects the candidate on the upper range row alone.
+#[test]
+fn planar_arc_cubic_tangency_accepts_polynomial_extension_until_span_is_requested() {
+    let controls = [(6, -6), (6, -5), (6, -4), (6, -3)];
+    let (mut sketch, contact) = cubic_contact(false, false, controls, 2.into(), CounterClockwise);
+    check_replay(&sketch, contact, &[], &[]);
+    check_replay(&sketch, contact, &[("t", 1)], &[2]);
+
+    let t = sketch
+        .parameters()
+        .iter()
+        .find(|p| p.name == "t")
+        .unwrap()
+        .handle;
+    let range = sketch.add_parameter_range("cubic span", t, Some(0.into()), Some(1.into()));
+    let lowering = sketch.lower_to_problem();
+    let replay = hypersolve::certify_candidate(
+        &lowering.problem.analyze(),
+        &hypersolve::context_from_problem(&lowering.problem),
+    );
+    assert_eq!(replay.certified_satisfied_rows, 7);
+    assert_eq!(replay.certified_violation_rows, 1);
+    let upper = &lowering.rows[7];
+    assert_eq!(upper.constraint, range);
+    assert!(
+        replay.rows[upper.residual_index.unwrap()]
+            .status
+            .is_certified_violation()
+    );
+}
+
 /// Squared circle incidence alone admits the negative of the chosen radius.
 #[test]
 fn cubic_contact_checks_the_unsquared_radius() {

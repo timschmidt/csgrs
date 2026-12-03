@@ -41693,15 +41693,62 @@ denied. Inspected the rendered constructor, module, report and sketch variant.
 All-feature Hypersolve library and test Clippy, workspace formatting, file
 inventory and repository budget checks passed under the session waiver.
 
+## Pole-free branches for rational images (3 December 2026)
+
+On `298aef6ba`, Hypersolve returned `Transformed` with the wrong conjugate
+for the root of x³−20x+25 in (1,2]. The map was (x²−2x−2)/x³. Reducing x³
+modulo the source equation gives 20x−25, which vanishes at 5/4 inside the
+selector. A strict derivative sign on either side of this pole cannot justify
+one endpoint enclosure. The regression failed on the original revision even
+though all 36 existing rational-image fixtures passed.
+
+The selected source is (5−√5)/2. Its image satisfies 125y²+125y−11=0
+and lies below −1/2. The production fix retains the reduced map for
+elimination. To bound its image from endpoints it checks continuity on
+the current interval. When that check is inconclusive, the original
+pole-free branch supplies another enclosure for the same selected value.
+Existing source refinement and budget limits apply.
+
+| Scope | Review and evidence |
+| --- | --- |
+| `crates/hypersolve/src/algebraic_rational_image.rs` | Reviewed source replay, authored pole checking, source remainders, derivative and elimination caches, image isolation, component arithmetic, typed exits and target prefiltering. The module and public entry points document point evaluation, scalar storage and the distinction between enclosure overlap and exact target membership. Test-configured private Rustdoc attached prose to 112 named items. Nine generated trait methods inherit the standard trait contracts. |
+| `crates/hypersolve/src/algebraic_rational_image/tests.rs` | Extracted and documented the full fixture module. Checked all 36 original harness registrations. The new regression verifies the quadratic relation and strict order for the direct, retained, bounded and batched APIs under both policies. The common-factor property verifies (dy−c)²=2k² and the selected conjugate for either sign of k. Closed target tests cover contact at either enclosure endpoint. |
+| `crates/hypersolve/src/algebraic_rational_image/budget_tests.rs` | The batch regression first checks each component with one promotion, then verifies that two components share a single budget, exhaust it on the second image, and complete in order on retry with two promotions. Confirmed documentation and compiler registration for all 43 rational-image and budget fixtures including the three generated properties. The fixture modules and all five helpers have attached private Rustdoc. |
+| `crates/hypercurve/src/rational_bezier_general.rs` | Followed the selected image into bounded and unbounded conic parameter transport. Translating the source by −1 and shifting the image by 3/2 puts the correct parameter strictly between 0 and 1/2. The new fixture checks both routes under both policies. |
+| `crates/hypersolve/src/sketch.rs`, `crates/hypersolve/src/sketch_builders.rs` and `crates/hypersolve/tests/sketch_arc_curve_domains.rs` | Reviewed the planar arc/cubic tangent builder, polynomial jet, handle resolution, six proof forms and their lowered senses. The orientation selects the sign of the radial vector crossed with the derivative. For B(t)=(6,3t−6) and arc endpoint (6,0), the polynomial has regular contact at t=2. An explicit inclusive unit range rejects only its upper-bound row. |
+
+Verified the 139-file failed-constraint archive and 253-file packaged-consumer
+archive against the evidence index. Checked all 16,096 workspace controls and
+matched all 12,960 packaged configurations and outputs to their workspace
+counterparts. Verified twelve recorded fixed, current and candidate image
+digests in each archive and counted eighteen crate archives. The two summaries
+record 13,744 and 10,608 full report and trace comparisons respectively. Read
+the current failed-constraint classification, affine rank and bounded removal
+paths. Eight diagnostic smoke tests and six residual-certainty cases passed.
+The archived campaigns measure their recorded revisions.
+
+All 693 all-feature Hypersolve library tests and 12 public fiber-evidence tests
+passed. All 43 rational-image fixtures passed with minimal features. Both the
+wrong-conjugate and shared-budget regressions passed on wasm32-wasip1.
+Hypercurve passed 58 rational Bézier tests with dispatch tracing, 25 public
+image-location tests and seven rational point image tests.
+All seven arc/curve domain cases passed, including the out-of-span tangent.
+All-feature private Rustdoc and library/test Clippy passed for both crates
+with warnings denied. Inspected the rendered rational-image module, three
+free constructors, retained map, report and sketch method. Workspace formatting,
+all 15 inventory-tool tests and the repository size check passed. The file
+inventory covered 4,647 paths, including 3,054 Rust sources.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Failed-constraint diagnostic ownership”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ArcCubicTangent2`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Residual-certainty owner images and trace allocation”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ArcArcTangent2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
-Continue the Hypersolve unit-test review with the inline rational-image fixtures
-in `crates/hypersolve/src/algebraic_rational_image.rs`. Continue the owning-crate implementations and remaining build/support files.
+Continue the Hypersolve unit-test review with the inline fixtures in
+`crates/hypersolve/src/curve_resultant.rs`, alongside the owning-crate
+implementations and remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

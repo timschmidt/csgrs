@@ -3318,6 +3318,7 @@ impl SketchSolveProblem {
     /// At the supplied parameter require the cubic point to coincide with the selected arc endpoint
     /// on a circle of positive radius. The derivative must be perpendicular to the radial vector
     /// with the strictly signed cross product chosen by the orientation.
+    /// To restrict the cubic to its authored span, use [`Self::add_parameter_range`] with bounds 0 and 1.
     pub fn add_arc_cubic_tangent2(
         &mut self,
         name: impl Into<String>,
@@ -12132,8 +12133,8 @@ impl SketchSolveProblem {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// Evaluate the planar cubic at its retained parameter and compare its point and tangent with
-    /// the selected arc endpoint and traversal.
+    /// Evaluate the planar cubic polynomial at its retained parameter. Use the chosen arc endpoint
+    /// for incidence and the orientation argument for the radial-vector cross derivative sign.
     fn arc_cubic_tangent_exprs(
         &self,
         arc: SketchEntityHandle,

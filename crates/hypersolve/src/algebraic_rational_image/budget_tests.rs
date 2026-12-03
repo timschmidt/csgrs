@@ -190,6 +190,55 @@ fn polynomial_images_share_nested_promotion_limits_and_retry_exactly() {
     }
 }
 
+/// Two nonlinear coordinates share one promotion budget in input order.
+/// A fresh two-promotion scope completes both reports after a one-promotion denial.
+#[test]
+fn shared_denominator_batch_charges_both_component_images() {
+    let source = root(&[0, -2, 0, 1], Real::one(), Real::from(2));
+    let first = [Real::zero(), Real::one(), Real::one()];
+    let second = [Real::zero(), -Real::one(), Real::one()];
+    let denominator = [Real::one()];
+    let budget = |promotions| WorkBudget {
+        promotions,
+        refinements: 4096,
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let expected = [&first, &second].map(|numerator| {
+            let run = with_budget(budget(1), || {
+                transform_algebraic_root_rational_image(&source, numerator, &denominator, policy)
+            });
+            assert_eq!(run.usage.promotions, 1);
+            let report = run.result.unwrap();
+            assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
+            report
+        });
+        let batch = || {
+            transform_algebraic_root_rational_images(
+                &source,
+                [&first, &second],
+                &denominator,
+                policy,
+            )
+        };
+        let denied = with_budget(budget(1), || {
+            let [completed, refused] = batch();
+            assert_eq!(completed, expected[0]);
+            assert_eq!(
+                refused.status,
+                AlgebraicRootRationalImageStatus::BudgetExhausted
+            );
+            assert!(refused.representation.is_none());
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let retry = with_budget(budget(2), batch);
+        assert_eq!(retry.usage.promotions, 2);
+        assert_eq!(retry.result.unwrap(), expected);
+    }
+}
+
 /// Propagate each denied work kind through all four binary operations on √2
 /// and √3, and recover the original image with sufficient work.
 #[test]
