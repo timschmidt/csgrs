@@ -6,19 +6,25 @@ use hypersolve::{
     work_budget::CancellationToken,
 };
 
+/// Provide a fresh graph allowance for compiling, differentiating or projecting.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 1_000_000)
 }
+/// Allow dyadic coefficient copies and interval arithmetic for one independent attempt.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(4096, 1_000_000)
 }
+/// Closed dyadic interval with the supplied integer endpoints.
 fn interval(lo: i64, hi: i64) -> DyadicInterval {
     DyadicInterval::new(lo.into(), hi.into(), 0).unwrap()
 }
+/// Exact range of a signed integer times an ordered interval, including negative factors.
 fn product(k: i64, lo: i64, hi: i64) -> DyadicInterval {
     interval((k * lo).min(k * hi), (k * lo).max(k * hi))
 }
 
+/// Decode coefficients, bounds, column order, emptiness and budgets from the first ten bytes.
+/// Missing bytes are zero. Check analytic partials, exhausted attempts and a fresh retry.
 pub fn check(data: &[u8]) {
     let byte = |i| data.get(i).copied().unwrap_or(0);
     let coefficient = |i| i64::from(byte(i) as i8);

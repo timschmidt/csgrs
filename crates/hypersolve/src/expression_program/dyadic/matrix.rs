@@ -12,7 +12,9 @@ use hyperlattice::IntervalMatrix;
 /// responsibility; a numerical product alone is not a new regularity certificate.
 #[derive(Debug)]
 pub struct JacobianMatrix<'a, const R: usize, const C: usize> {
+    /// Source Jacobian certificate, with its arguments, column order and native precision.
     evidence: &'a RegularJacobianEnclosure,
+    /// Owned rectangular enclosure of the selected partials on the certified domain.
     intervals: IntervalMatrix<DyadicInterval, R, C>,
 }
 
@@ -37,14 +39,13 @@ impl<'a, const R: usize, const C: usize> JacobianMatrix<'a, R, C> {
 impl RegularJacobianEnclosure {
     /// Project selected partials into a fixed-size matrix with retained evidence.
     ///
-    /// Row count, then column count, are checked before handling an empty domain.
-    /// An empty domain
-    /// yields an empty matrix even when a matrix dimension is zero; otherwise a
-    /// zero dimension denotes the nonempty unit product. Scalar copies preserve
+    /// Row count and then column count are checked before inspecting the domain.
+    /// An empty domain yields an empty matrix even at zero dimension. On a
+    /// nonempty domain a zero dimension denotes the nonempty unit product. Scalar copies preserve
     /// the stored exact bounds and grid, including the original enclosure width.
     ///
     /// Graph charges cover domain scanning, entry initialization, row-major copies
-    /// and final assembly. All native coefficient copies share `arithmetic`.
+    /// and final matrix validation. All native coefficient copies share `arithmetic`.
     /// Cancellation is checked on entry and before publication; failures publish
     /// no partial matrix and do not mutate evidence. Inline temporary/output
     /// storage grows with R*C; these budgets are not a total stack/heap bound.
@@ -78,27 +79,24 @@ impl RegularJacobianEnclosure {
             IntervalMatrix::empty().map_err(ExpressionError::Lattice)?
         } else {
             graph.charge(R + entries)?;
-            let mut rows: [[Option<DyadicInterval>; C]; R] =
-                core::array::from_fn(|_| core::array::from_fn(|_| None));
+            let mut rows: [[DyadicInterval; C]; R] =
+                core::array::from_fn(|_| core::array::from_fn(|_| DyadicInterval::empty()));
             for (row, slots) in rows.iter_mut().enumerate() {
                 for (column, slot) in slots.iter_mut().enumerate() {
                     graph.charge(1)?;
                     let index = program
                         .partial_output(row, column)
                         .expect("validated shape");
-                    *slot = Some(self.values()[index].checked_pow(1, arithmetic).map_err(
-                        |source| ExpressionError::Enclosure {
+                    *slot = self.values()[index]
+                        .checked_pow(1, arithmetic)
+                        .map_err(|source| ExpressionError::Enclosure {
                             node: program.program().definition().outputs[index],
                             source,
-                        },
-                    )?);
+                        })?;
                 }
             }
             graph.charge(R + entries)?;
-            IntervalMatrix::new(
-                rows.map(|row| row.map(|entry| entry.expect("all entries initialized"))),
-            )
-            .map_err(ExpressionError::Lattice)?
+            IntervalMatrix::new(rows).map_err(ExpressionError::Lattice)?
         };
         graph.charge(0)?;
         Ok(JacobianMatrix {

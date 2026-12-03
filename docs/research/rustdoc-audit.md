@@ -38597,10 +38597,60 @@ The inventory contains 4,608 tracked paths, including 3,016 Rust files. The
 main-integration register has 114 whole-file reviews and one partial review.
 Repository-wide semantic and configuration coverage remains open.
 
+## Fixed-size Jacobian projection and its acceptance corpus (3 December 2026)
+
+Reviewed `crates/hypersolve/src/expression_program/dyadic/matrix.rs`,
+`crates/hypersolve/tests/jacobian_matrix.rs`,
+`crates/hypersolve/fuzz/fuzz_targets/jacobian_matrix.rs` and
+`crates/hypersolve/fuzz/fuzz_targets/support/jacobian_matrix.rs` in full.
+Reviewed the corresponding historical projection entry and verified its archive
+at `7b7aac30903ba3a4a6e40c051cfa239f3823f74b` against the tracked
+manifest (596 files, 22,848,827 bytes).
+
+The projection borrows the regular Jacobian evidence and owns the dyadic partials
+in the requested output and differentiation-variable order. Its structural
+allowance covers initialization, per-entry copies and final assembly. Previously
+the final stage traversed the optional entries to unwrap them and then validated
+the rows in the native matrix constructor. Filling the actual matrix storage
+directly removes the unwrap pass. Every entry receives its checked coefficient
+before publication. The native matrix constructor still checks the carrier.
+The rectangular cutoff remains 26 units for three rows, two columns and two
+arguments. The extended zero-dimension test also checks the actual graph charge
+for empty/unit products with and without arguments.
+
+The seven all-feature and six minimal solver tests passed, including zero scalar
+dispatch on repeated projection. Hypercircuit’s ten interval-residual tests
+passed. The fuzz target ran 512 smoke iterations and replayed 65 explicit inputs
+covering sign, column order, emptiness and budget cutoffs. Inspected the expanded
+LibFuzzer initialization and byte-slice entry through the call into the oracle.
+Solver and fuzz-target Clippy passed with warnings denied. The host all-feature
+Rustdoc JSON had attached docs on all eight declarations in the matrix module.
+The derived Debug method inherits trait documentation. The private HTML build
+passed, and all twelve top-level integration-test functions rendered with docs
+in the auxiliary test-target build.
+
+Using the archived projection probe with current dependencies, the original and
+revised release executables produced byte-identical transcripts for all twelve
+completed projection, norm and drop cases, including values, graph/native work,
+allocations, peak and final live bytes. The stripped development executable fell
+from 1,972,120 to 1,969,808 bytes. Text fell by 2,288 bytes and initialized data
+by 24, with a 2,312-byte increase in BSS. Three alternating ABBA blocks on one
+CPU measured lower median times for all nine nonempty positive-dimensional
+cases. The empty 3×2 case moved from 68.5 to 73 ns and both unit cases from
+54.5 to 55 ns. These medians describe this host under concurrent load. Shipped
+artifact sizes and a general speedup were outside this measurement.
+
+The two subsequent historical sections on deprecated forwarding functions
+and provider-owned errors were reviewed. The return-boundary archive matched
+all 86 files and 50,707,255 bytes. The provider-error archive matched all
+5,916 files and 67,111,954 bytes. Checked the compiler deprecation probe and
+the 67-case confirmation record. The latter retained 61 adverse timing
+comparisons. Neither rejected experiment introduced a current API.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Retain source-bound fixed-size Jacobian matrix projections”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Retain source-bound nonlinear program composition”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

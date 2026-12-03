@@ -1,3 +1,4 @@
+//! Check fixed Jacobian projections against exact derivatives, carrier semantics and work limits.
 #![cfg(feature = "interval-lattice")]
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use hyperlattice::{IntervalMatrix, IntervalVector};
@@ -9,15 +10,19 @@ use hypersolve::{
     work_budget::CancellationToken,
 };
 
+/// Fresh structural allowance for program construction and projection.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 10_000_000)
 }
+/// Fresh dyadic coefficient and work allowance for each independent calculation.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(4096, 10_000_000)
 }
+/// Represent integer endpoints exactly on a unit binary grid.
 fn d(a: i64, b: i64) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), 0).unwrap()
 }
+/// Build the three polynomial outputs whose derivatives are checked independently.
 fn source() -> ExpressionProgram {
     let x = || Expr::anonymous_symbol(SymbolId(0));
     let y = || Expr::anonymous_symbol(SymbolId(1));
@@ -32,6 +37,7 @@ fn source() -> ExpressionProgram {
     )
     .unwrap()
 }
+/// Enclose the three-output Jacobian in the selected column order y, x.
 fn evidence(arguments: &[DyadicInterval]) -> RegularJacobianEnclosure {
     source()
         .jacobian(&[SymbolId(1), SymbolId(0)], &mut graph())
@@ -40,6 +46,7 @@ fn evidence(arguments: &[DyadicInterval]) -> RegularJacobianEnclosure {
         .unwrap()
 }
 
+/// Compare all six derivatives on integer points and retain the original evidence reference.
 #[test]
 fn rectangular_projection_retains_source_and_has_independent_derivatives() {
     for x in -4..=4 {
@@ -79,6 +86,7 @@ fn rectangular_projection_retains_source_and_has_independent_derivatives() {
     }
 }
 
+/// Use a nontrivial box to check column order through norm, vector and matrix products.
 #[test]
 fn box_projection_composes_with_products_and_norms() {
     let evidence = evidence(&[d(-2, 4), d(-3, 2)]);
@@ -116,6 +124,7 @@ fn box_projection_composes_with_products_and_norms() {
     );
 }
 
+/// Require shape failures before empty handling and preserve nonempty products at zero dimension.
 #[test]
 fn shapes_empty_domains_and_unit_products_remain_distinct() {
     let evidence = evidence(&[DyadicInterval::empty(), d(0, 1)]);
@@ -140,6 +149,7 @@ fn shapes_empty_domains_and_unit_products_remain_distinct() {
             actual: 2
         })
     ));
+    /// Compare empty and unit zero-axis carriers before and after applying them to a vector.
     fn zero<const R: usize, const C: usize>(
         outputs: &[Expr],
         selected: &[SymbolId],
@@ -157,9 +167,14 @@ fn shapes_empty_domains_and_unit_products_remain_distinct() {
             .unwrap()
             .enclose_regular(arguments, -16, &mut graph(), &mut arithmetic())
             .unwrap();
+        let mut work = graph();
+        let initial = work.remaining_work();
         let projection = evidence
-            .matrix::<R, C>(&mut graph(), &mut arithmetic())
+            .matrix::<R, C>(&mut work, &mut arithmetic())
             .unwrap();
+        // With no entries, each outer row is still initialized and finalized.
+        let expected_work = arguments.len() + if empty { 0 } else { 2 * R };
+        assert_eq!(initial - work.remaining_work(), expected_work);
         assert_eq!(projection.intervals().is_empty(), empty);
         assert_eq!(projection.intervals().is_singleton(), !empty);
         let rhs =
@@ -187,6 +202,7 @@ fn shapes_empty_domains_and_unit_products_remain_distinct() {
     zero::<1, 0>(&[Expr::int(7)], &[], &[], false);
 }
 
+/// Pin the completion cutoff, nested coefficient errors and successful retry on the same evidence.
 #[test]
 fn resource_failure_and_cancellation_preserve_source_and_retry() {
     let evidence = evidence(&[d(-2, 4), d(-3, 2)]);
@@ -249,6 +265,7 @@ fn resource_failure_and_cancellation_preserve_source_and_retry() {
     assert_eq!(evidence.values(), before);
 }
 
+/// Revalidate the original definition and regenerate derivative and enclosure evidence.
 #[test]
 fn native_replay_rebuilds_source_association_before_projection() {
     let original = source();
@@ -274,6 +291,7 @@ fn native_replay_rebuilds_source_association_before_projection() {
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Require two repeated coefficient copies to introduce no real dispatch or rational reduction.
 #[test]
 fn native_projection_adds_no_scalar_predicates_or_rational_reductions() {
     use hyperreal::dispatch_trace;
@@ -300,6 +318,7 @@ fn native_projection_adds_no_scalar_predicates_or_rational_reductions() {
     }
 }
 
+/// Retain the full time domain while certifying only the partial with respect to state.
 #[test]
 fn nonselected_parameter_domains_survive_native_projection() {
     let x = Expr::anonymous_symbol(SymbolId(0));
