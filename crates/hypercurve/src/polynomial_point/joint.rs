@@ -5,12 +5,16 @@ use crate::bezier_offset::PointFormSource2;
 use crate::selected_field::{self as field, Value};
 use std::sync::Arc;
 
+/// Coordinates embedded in one selected field, paired with the recipe that rebuilds them.
 pub(super) struct JointQueries2 {
+    /// Original point queries or polynomial selector used for native replay.
     definition: crate::CurvePointDefinition2,
+    /// Horizontal and vertical coordinates in the common field, in that order.
     values: [Value; 2],
 }
 
 impl std::fmt::Debug for JointQueries2 {
+    /// Print the carrier name without recursively formatting shared source definitions.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Shared operand definitions must not expand into diagnostic trees.
         f.debug_struct("JointQueries2").finish_non_exhaustive()
@@ -18,18 +22,22 @@ impl std::fmt::Debug for JointQueries2 {
 }
 
 impl PartialEq for JointQueries2 {
+    /// Compare retained allocation identity for structural reuse. Coordinate equality requires field predicates.
     fn eq(&self, other: &Self) -> bool {
         std::ptr::eq(self, other)
     }
 }
 
 impl JointQueries2 {
+    /// Clone the replay recipe while retaining the shared sources on which it depends.
     pub(super) fn definition(&self) -> crate::CurvePointDefinition2 {
         self.definition.clone()
     }
 }
 
 impl PolynomialPoint2 {
+    /// Store two already aligned field values and their defining recipe as an unmapped point.
+    /// Callers establish the correspondence between the recipe and both coordinates.
     pub(super) fn from_joint_values(
         definition: crate::CurvePointDefinition2,
         values: [Value; 2],
@@ -43,6 +51,8 @@ impl PolynomialPoint2 {
         })))
     }
 
+    /// Evaluate both guarded rational queries under strict decisions, join their fields,
+    /// and retain each original source and denominator for replay.
     pub(crate) fn from_queries(
         sources: [PointFormSource2; 2],
         policy: &CurveContext,
@@ -62,6 +72,8 @@ impl PolynomialPoint2 {
         })
     }
 
+    /// Pull a rational query back through the map ancestry, then evaluate it on the
+    /// joint coordinates or the selected native fiber. Field division checks the denominator.
     pub(crate) fn field_query(
         &self,
         numerator: &BivariatePolynomial,
@@ -80,6 +92,8 @@ impl PolynomialPoint2 {
         field::query([&numerator, &denominator], values, policy)
     }
 
+    /// Retain the source rational form together with its selected value so subsequent
+    /// scalar operations and native replay can use the same dependencies.
     pub(super) fn joint_parameter(
         &self,
         numerator: &BivariatePolynomial,
@@ -99,6 +113,8 @@ impl PolynomialPoint2 {
         })
     }
 
+    /// Enclose both coordinates after applying the requested field refinements.
+    /// Propagate field uncertainty; a curve error at this classification boundary yields predicate uncertainty.
     pub(super) fn joint_bounds(
         &self,
         steps: usize,

@@ -37619,10 +37619,78 @@ parameter import, scalar projection, point bounds, circle contact and
 similarity transport. The file inventory read 4,606 paths, including 3,014
 Rust files and 76 Cargo manifests. Line-by-line review remains open.
 
+## Selected-coefficient point construction and region admission
+
+Reviewed the following files against P2, P6, P12, P14, P18–P20, P26, P36
+and P37. The admitted point is (z, 0) for a selected root over a common
+coefficient field. Intersection uses the same field to enumerate distinct
+roots on an increasing closed chart. An identically zero equation holds on
+the whole chart; an equation with no roots returns an empty list.
+
+| Source | Review |
+| --- | --- |
+| `crates/hypercurve/src/polynomial_point.rs` | Entire file. Traced native fiber and joint authority, shared map prefixes, structural equality, iterative destruction, replay identity, pullback order, affine and circle queries and enclosures. |
+| `crates/hypercurve/src/polynomial_point/joint.rs` | Entire file. Checked field joins, retained sources and denominators, coordinate ordering, scalar queries and box construction. |
+| `crates/hypercurve/src/polynomial_point/known_fiber.rs` | Entire file. Checked strict common-field incidence, rank among distinct roots on the closed interval and deflation of temporary counting factors. The near-endpoint fixture uses an exact displacement of 2⁻⁸⁰. |
+| `crates/hypercurve/src/polynomial_point/selected_root.rs` | Entire file. Checked original coefficient guards, singleton counting, exact-point replay, zero equations, field refusal and construction versus intersection errors. |
+| `crates/hypercurve/tests/polynomial_region_admission.rs` | Entire file, including local coordinate and setback helpers. Reviewed selected branch topology, holes, contact regularization, disconnected components, clipping, circular intersections, policy changes, cusps, nodes and trim-only chamfers on rational and algebraic corners. |
+| `crates/hypercurve/src/curve_point.rs` | Corrected the polynomial carrier description to cover selected roots and joint queries. This entry covers the point wrapper and carrier variant. |
+
+On `5808efbaa` the selected-root candidate adapter returned a whole-chart
+component for an empty coefficient vector on [1,0]. The explicit zero
+polynomial correctly rejected the same bounds. Both encodings now use the
+Hypersolve ordered-field isolator. The regression exercises increasing,
+reversed and coincident bounds under both strict and approximate policies.
+
+The vertical-strip reconstruction fixture now checks both set inclusions.
+The mixed circle/parabola fixture also requires the rational points
+(4/17, ±15/34) to lie on the resulting boundary. Both are strictly inside
+the cap and satisfy x² + y² = 1/4. They distinguish the circular pieces from
+straight chords connecting the same endpoints.
+
+Verified all 848 archived blobs (28,845,538 bytes) against the manifest
+digest for the October selected-coefficient admission. Its 25 command
+records each report exit zero. Recompiled its original region probe source
+against the current libraries, adapting three budget diagnostic field reads
+in an unrelated test to the current accessors. All 12 probe bodies and their
+inputs were unchanged. All five controls passed. Each of the three chamfer
+calls returned successfully. The parabola and elliptic nonzero offsets and
+both fillets still returned `Unsupported`. An archived chamfer probe only
+requires the call to return without error; the maintained region tests check
+the selected geometry. The October counts and timings in the future-work
+ledger describe the archived revision.
+
+The maintained rational-corner elliptic regression requires a unique chamfer
+at (0, −1), with the line cut at (0, −63/64) and a selected lower-branch
+cut at negative x and y. Both squared setbacks equal 1/4096. Reconstructing
+and clipping the cap to −1 ≤ x ≤ −1/2 retains both original root indices and
+their exact domains. The independently clipped original has empty symmetric
+difference with that result.
+
+### Validation
+
+The release Hypercurve suites passed with SVG and dispatch tracing enabled.
+The two polynomial-point unit tests cover zero-chart admission and known
+fiber rank. The integration runs passed 8 selected-coefficient root cases,
+14 query-fiber cases, 11 selected-abscissa cases and all 18 polynomial-region
+admission cases. The 6 HyperBRep selected-coefficient archive tests passed,
+including cold replay, invalid selectors and depth-limited retry. All 18
+Hypersolve ordered-field root tests passed on the same source. Workspace
+formatting and the repository retention budget passed. The index scan
+covered 4,606 files, including 3,014 Rust files and 76 Cargo manifests.
+
+Built private Hypercurve Rustdoc with warnings denied. Inspected eight
+rendered library pages, including the common-field recipe, map ancestry,
+coefficient evaluator and exact selector. Matched all 18 region harness
+descriptors from compiler expansion to rendered private fixture pages in a
+temporary copy with test attributes removed. Focused Clippy, all ten
+file-scope tests and all three evidence-manifest tests passed. The repository
+audit remains in progress under the session's full-check waiver.
+
 ## Next work
 
 The integration register still has three partial files. Resume the Hypercurve
-future-work ledger at “Selected-coefficient root points”.
+future-work ledger at “Review: polynomial probe contacts”.
 Resume the interval progress ledger
 at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.

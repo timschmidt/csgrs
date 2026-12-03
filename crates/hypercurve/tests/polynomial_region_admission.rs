@@ -2,17 +2,54 @@
 
 use hypercurve::{
     BooleanOp, Curve2, CurveFamily2, CurveLoopOrientation2, CurveParameterRange2, CurvePath2,
-    CurveRegion2, FillRule, LineSeg2, Point2, PolynomialCurveSet2, Real, RegionPointLocation,
+    CurvePoint2, CurvePointRationalForm2, CurveRegion2, FillRule, LineSeg2, Point2,
+    PolynomialCurveSet2, Real, RegionPointLocation,
 };
 use hypersolve::bivariate_topology::{
     BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
 };
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 
+/// Build an exact rational fixture value with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Retain the requested Cartesian coordinate as a rational query with denominator one.
+fn coordinate(point: &CurvePoint2, x: bool) -> CurvePointRationalForm2 {
+    point
+        .rational_form(
+            BivariatePolynomial::new(if x {
+                vec![vec![], vec![Real::one()]]
+            } else {
+                vec![vec![Real::zero(), Real::one()]]
+            }),
+            BivariatePolynomial::new(vec![vec![Real::one()]]),
+        )
+        .unwrap()
+}
+
+/// Prove that the squared Euclidean chord setback from the original corner is 1/4096.
+fn setback(point: &CurvePoint2, corner: &CurvePoint2) {
+    let dx = coordinate(point, true)
+        .subtract(&coordinate(corner, true))
+        .unwrap();
+    let dy = coordinate(point, false)
+        .subtract(&coordinate(corner, false))
+        .unwrap();
+    assert_eq!(
+        dx.multiply(&dx)
+            .unwrap()
+            .add(&dy.multiply(&dy).unwrap())
+            .unwrap()
+            .compare_to_real(&q(1, 4096))
+            .unwrap(),
+        std::cmp::Ordering::Equal
+    );
+}
+
+/// Traverse both selected branches of y² = x for 0 ≤ x ≤ 1/4 and close
+/// them with the vertical segment at x = 1/4.
 fn parabola_path() -> CurvePath2 {
     let equation = BivariatePolynomial::new(vec![
         vec![Real::zero(), Real::zero(), Real::one()],
@@ -50,6 +87,7 @@ fn parabola_path() -> CurvePath2 {
     .unwrap()
 }
 
+/// Require positive orientation of the selected cap and negative orientation after reversal.
 #[test]
 fn original_parabola_path_has_exact_loop_orientation() {
     let path = parabola_path();
@@ -63,6 +101,7 @@ fn original_parabola_path_has_exact_loop_orientation() {
     );
 }
 
+/// Admit the three-piece boundary as one loop under both region fill rules.
 #[test]
 fn original_parabola_path_is_admitted_to_the_shared_region() {
     let path = parabola_path();
@@ -74,6 +113,8 @@ fn original_parabola_path_is_admitted_to_the_shared_region() {
     }
 }
 
+/// Check rational probes against the filled-set inequality and classify a
+/// point evaluated on each selected root as boundary.
 #[test]
 fn polynomial_region_classifies_native_and_retained_points() {
     let path = parabola_path();
@@ -102,6 +143,7 @@ fn polynomial_region_classifies_native_and_retained_points() {
     }
 }
 
+/// Construct a nonzero-winding rectangular clip from four lines and ordered bounds.
 fn rectangle(x0: Real, x1: Real, y0: Real, y1: Real) -> CurveRegion2 {
     let points = [
         Point2::new(x0.clone(), y0.clone()),
@@ -121,6 +163,9 @@ fn rectangle(x0: Real, x1: Real, y0: Real, y1: Real) -> CurveRegion2 {
     .unwrap()
 }
 
+/// Intersect the cap with a vertical strip and verify the two original root
+/// indices, chart, and exact trim endpoints. Rebuild under even–odd fill
+/// and require equality of the filled regions in both directions.
 #[test]
 fn polynomial_region_boolean_reconstruction_keeps_selected_supports() {
     let path = parabola_path();
@@ -169,14 +214,23 @@ fn polynomial_region_boolean_reconstruction_keeps_selected_supports() {
         .boolean_region(&selected, BooleanOp::Difference)
         .unwrap();
     assert!(empty.is_empty());
+    assert!(
+        selected
+            .boolean_region(&rebuilt, BooleanOp::Difference)
+            .unwrap()
+            .is_empty()
+    );
     let restored = empty.boolean_region(&rebuilt, BooleanOp::Union).unwrap();
     assert_eq!(restored.boundary_paths().unwrap()[0].curves().len(), 4);
 }
 
+/// Admit the oriented implicit cap with nonzero winding.
 fn parabola_region() -> CurveRegion2 {
     CurveRegion2::try_from_boundary_paths(&[parabola_path()], FillRule::NonZero).unwrap()
 }
 
+/// Classify interior, exterior and boundary points on the reconstructed path,
+/// including points obtained from both selected polynomial branches.
 #[test]
 fn reconstructed_polynomial_path_classifies_native_and_selected_points() {
     let region = parabola_region();
@@ -212,6 +266,8 @@ fn reconstructed_polynomial_path_classifies_native_and_selected_points() {
     }
 }
 
+/// Remove a strictly interior rectangle and check hole orientation, winding,
+/// reversal and exact Boolean restoration of the material.
 #[test]
 fn polynomial_region_holes_follow_both_fill_rules_and_boolean_operations() {
     let region = parabola_region();
@@ -274,6 +330,8 @@ fn polynomial_region_holes_follow_both_fill_rules_and_boolean_operations() {
     );
 }
 
+/// Move two disjoint copies by a quarter turn, scale and translation. Check
+/// both components, their retained supports and equality after reconstruction.
 #[test]
 fn polynomial_regions_keep_disconnected_components_under_similarity() {
     let region = parabola_region();
@@ -354,6 +412,8 @@ fn polynomial_regions_keep_disconnected_components_under_similarity() {
     );
 }
 
+/// A segment-only intersection regularizes to empty. Moving the clip by 2⁻⁸⁰
+/// creates a material strip with two exact polynomial trims and an interior point.
 #[test]
 fn polynomial_region_regularizes_contact_but_keeps_nearby_distinct_boundaries() {
     let region = parabola_region();
@@ -563,6 +623,7 @@ fn polynomial_region_boolean_reuses_generic_quintic_trim_and_replay() {
     );
 }
 
+/// Intersect a horizontal line with the cap and check both endpoints of its one surviving piece.
 #[test]
 fn polynomial_region_clips_open_authored_curves() {
     let region = parabola_region();
@@ -585,6 +646,8 @@ fn polynomial_region_clips_open_authored_curves() {
     );
 }
 
+/// Clip each selected parabola branch to the strip. Retain its root index and
+/// exact parameter interval on a further region clip.
 #[test]
 fn polynomial_region_clips_open_generated_curves() {
     let region = parabola_region();
@@ -625,6 +688,8 @@ fn polynomial_region_clips_open_generated_curves() {
     }
 }
 
+/// Intersect the cap with the radius-1/2 disk. Verify the positive contact
+/// root, the two circular boundary visits, the vertical side and boundary reconstruction.
 #[test]
 fn polynomial_region_mixed_circular_boolean_retains_original_supports() {
     let source = parabola_region();
@@ -710,6 +775,10 @@ fn polynomial_region_mixed_circular_boolean_retains_original_supports() {
     }
     assert_eq!((branches, circular, lines), (2, 2, 1));
     for (x, y, expected) in [
+        // 8² + 15² = 17². At x = 4/17 both circle points lie strictly
+        // inside the parabola cap and therefore on the retained circular arcs.
+        (q(4, 17), q(15, 34), RegionPointLocation::Boundary),
+        (q(4, 17), q(-15, 34), RegionPointLocation::Boundary),
         (q(1, 8), Real::zero(), RegionPointLocation::Inside),
         (q(1, 4), q(7, 16), RegionPointLocation::Outside),
         (q(1, 16), q(3, 8), RegionPointLocation::Outside),
@@ -729,6 +798,9 @@ fn polynomial_region_mixed_circular_boolean_retains_original_supports() {
     );
 }
 
+/// Check zero offset, a unique 1/64 chamfer, both chord setbacks and the emitted
+/// parabola profile’s chord-error bound. Nonzero round offset and circular
+/// fillet have separately asserted capability blockers on this same cap.
 #[test]
 fn polynomial_region_zero_offset_keeps_sources_and_remaining_gaps_are_typed() {
     let source = parabola_region();
@@ -752,20 +824,8 @@ fn polynomial_region_zero_offset_keeps_sources_and_remaining_gaps_are_typed() {
     // This same original corner now has a unique exact trim-only chamfer.
     // Its supports and chord setbacks determine the convex retained cap;
     // successful construction alone is not the acceptance criterion.
-    use hypercurve::{CurveCornerSolutions2, CurvePoint2, CurvePointRationalForm2};
+    use hypercurve::CurveCornerSolutions2;
     use std::cmp::Ordering;
-    fn coordinate(point: &CurvePoint2, x: bool) -> CurvePointRationalForm2 {
-        point
-            .rational_form(
-                BivariatePolynomial::new(if x {
-                    vec![vec![], vec![Real::one()]]
-                } else {
-                    vec![vec![Real::zero(), Real::one()]]
-                }),
-                BivariatePolynomial::new(vec![vec![Real::one()]]),
-            )
-            .unwrap()
-    }
     let original = source.boundary_paths().unwrap();
     let original = original[0].curves();
     let CurveCornerSolutions2::Unique(chamfer) = source
@@ -964,6 +1024,8 @@ fn polynomial_region_zero_offset_keeps_sources_and_remaining_gaps_are_typed() {
     }
 }
 
+/// Require zero-budget refusal, then compare a funded intersection with the
+/// certified region obtained before, during and after an approximate-policy query.
 #[test]
 fn polynomial_region_budget_retry_and_policy_transitions_keep_exact_results() {
     use hypersolve::work_budget::{self, WorkBudget};
@@ -1011,6 +1073,7 @@ fn polynomial_region_budget_retry_and_policy_transitions_keep_exact_results() {
     }
 }
 
+/// Decompose y² = xᵈ over the test rectangle for d = 2 (node) or d = 3 (cusp).
 fn singular_branches(x_degree: usize) -> PolynomialCurveSet2 {
     let mut rows = vec![vec![Real::zero(), Real::zero(), Real::one()]];
     rows.resize(x_degree + 1, Vec::new());
@@ -1028,6 +1091,7 @@ fn singular_branches(x_degree: usize) -> PolynomialCurveSet2 {
         .unwrap()
 }
 
+/// Connect the given lower and upper branches at x = 1 and traverse the upper branch in reverse.
 fn right_cap(lower: Curve2, upper: Curve2) -> CurvePath2 {
     CurvePath2::try_new(vec![
         lower,
@@ -1039,6 +1103,8 @@ fn right_cap(lower: Curve2, upper: Curve2) -> CurvePath2 {
     .unwrap()
 }
 
+/// Classify the cusp of y² = x³ and check that clipping and reconstruction
+/// preserve the material bounded by its two right-hand branches.
 #[test]
 fn polynomial_region_cusp_keeps_one_sided_branch_incidence() {
     // The cusp bounds the exact set 0 <= x <= 1, y² <= x³.
@@ -1102,6 +1168,8 @@ fn polynomial_region_cusp_keeps_one_sided_branch_incidence() {
     );
 }
 
+/// Assemble both lobes of y² = x² at their shared node, classify material
+/// on both sides and retain the two components under a vertical strip clip.
 #[test]
 fn polynomial_region_node_keeps_two_material_lobes_at_shared_vertex() {
     let set = singular_branches(2);
@@ -1166,6 +1234,7 @@ fn polynomial_region_node_keeps_two_material_lobes_at_shared_vertex() {
 // An elliptic support prevents the frontier from being reduced to a catalog
 // of rationally parameterizable curves. On this selected cap the filled set
 // is -1 <= x <= 0 and y^2 <= 1 + x^3, with rational corner coordinates.
+/// Build the cap −1 ≤ x ≤ 0, y² ≤ 1 + x³ from both selected branches and the closing line.
 fn elliptic_chamfer_admission_source() -> CurveRegion2 {
     let equation = BivariatePolynomial::new(vec![
         vec![(-1).into(), 0.into(), 1.into()],
@@ -1210,41 +1279,121 @@ fn elliptic_chamfer_admission_source() -> CurveRegion2 {
     CurveRegion2::try_from_boundary_paths(&[path], FillRule::NonZero).unwrap()
 }
 
+/// At (0, −1) on y² = 1 + x³ both setback contacts must lie on the original
+/// supports. Check the unique chord and clip the reconstructed cap to the
+/// unaffected half, where the exact branch domains are known independently.
+#[test]
+fn elliptic_cap_chamfer_retains_both_supports_and_the_vertical_setback() {
+    let source = elliptic_chamfer_admission_source();
+    let original = source.boundary_paths().unwrap();
+    let corner: CurvePoint2 = Point2::from_values(0, -1).into();
+    let hypercurve::CurveCornerSolutions2::Unique(result) = source
+        .chamfer_loop_vertex_by_setbacks(
+            0,
+            1,
+            q(1, 64),
+            q(1, 64),
+            hypercurve::CurveCornerMode2::TrimOnly,
+        )
+        .unwrap()
+    else {
+        panic!("the regular elliptic cap has one trim-only chord");
+    };
+    let paths = result.boundary_paths().unwrap();
+    assert_eq!(paths.len(), 1);
+    let curves = paths[0].curves();
+    assert_eq!(curves.len(), 4);
+    let lower = curves
+        .iter()
+        .position(|curve| {
+            curve.polynomial_branch().is_some_and(|branch| {
+                branch
+                    .has_same_parameterization(original[0].curves()[0].polynomial_branch().unwrap())
+            })
+        })
+        .unwrap();
+    let [lower, chord, vertical, upper] = std::array::from_fn(|i| &curves[(lower + i) % 4]);
+    assert!(
+        upper
+            .polynomial_branch()
+            .unwrap()
+            .has_same_parameterization(original[0].curves()[2].polynomial_branch().unwrap())
+    );
+    assert_eq!(chord.family(), CurveFamily2::Line);
+    assert_eq!(vertical.family(), CurveFamily2::Line);
+    let curve_cut = lower.end();
+    let line_cut: CurvePoint2 = Point2::new(0.into(), q(-63, 64)).into();
+    assert!(chord.start().coincides_with(&curve_cut).unwrap());
+    assert!(chord.end().coincides_with(&line_cut).unwrap());
+    assert!(vertical.start().coincides_with(&line_cut).unwrap());
+    setback(&curve_cut, &corner);
+    setback(&line_cut, &corner);
+    assert!(
+        coordinate(&curve_cut, true)
+            .compare_to_real(&Real::zero())
+            .unwrap()
+            .is_lt()
+    );
+    assert!(
+        coordinate(&curve_cut, false)
+            .compare_to_real(&Real::zero())
+            .unwrap()
+            .is_lt()
+    );
+    assert_eq!(
+        result.classify_point(&corner).unwrap(),
+        RegionPointLocation::Outside
+    );
+    let rebuilt = CurveRegion2::try_from_boundary_paths(&paths, FillRule::EvenOdd).unwrap();
+    let clip = rectangle((-1).into(), q(-1, 2), (-2).into(), 2.into());
+    let kept = rebuilt
+        .boolean_region(&clip, BooleanOp::Intersection)
+        .unwrap();
+    let expected = source
+        .boolean_region(&clip, BooleanOp::Intersection)
+        .unwrap();
+    assert!(
+        kept.boolean_region(&expected, BooleanOp::Xor)
+            .unwrap()
+            .is_empty()
+    );
+    let paths = kept.boundary_paths().unwrap();
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0].curves().len(), 3);
+    let mut sheets = Vec::new();
+    for curve in paths[0].curves() {
+        if let Some(branch) = curve.polynomial_branch() {
+            sheets.push(branch.root_index());
+            assert_eq!(
+                curve
+                    .parameter_domain()
+                    .start()
+                    .compare(&Real::from(-1).into())
+                    .unwrap(),
+                std::cmp::Ordering::Equal
+            );
+            assert_eq!(
+                curve
+                    .parameter_domain()
+                    .end()
+                    .compare(&q(-1, 2).into())
+                    .unwrap(),
+                std::cmp::Ordering::Equal
+            );
+        } else {
+            assert_eq!(curve.family(), CurveFamily2::Line);
+        }
+    }
+    sheets.sort_unstable();
+    assert_eq!(sheets, [0, 1]);
+}
+
+/// Select the corner at y = 1/2 and x³ = −3/4. Verify both exact setbacks,
+/// the five oriented boundary pieces, reversed-path replay and the next clip.
 #[test]
 fn algebraic_corner_chamfer_preserves_the_region_through_reconstruction_and_boolean() {
-    use hypercurve::{
-        CurveCornerMode2, CurveCornerSolutions2, CurvePoint2, CurvePointRationalForm2,
-    };
+    use hypercurve::{CurveCornerMode2, CurveCornerSolutions2};
     use std::cmp::Ordering;
-    fn coordinate(point: &CurvePoint2, x: bool) -> CurvePointRationalForm2 {
-        point
-            .rational_form(
-                BivariatePolynomial::new(if x {
-                    vec![vec![], vec![Real::one()]]
-                } else {
-                    vec![vec![Real::zero(), Real::one()]]
-                }),
-                BivariatePolynomial::new(vec![vec![Real::one()]]),
-            )
-            .unwrap()
-    }
-    fn setback(point: &CurvePoint2, corner: &CurvePoint2) {
-        let dx = coordinate(point, true)
-            .subtract(&coordinate(corner, true))
-            .unwrap();
-        let dy = coordinate(point, false)
-            .subtract(&coordinate(corner, false))
-            .unwrap();
-        assert_eq!(
-            dx.multiply(&dx)
-                .unwrap()
-                .add(&dy.multiply(&dy).unwrap())
-                .unwrap()
-                .compare_to_real(&q(1, 4096))
-                .unwrap(),
-            Ordering::Equal
-        );
-    }
     let source = elliptic_chamfer_admission_source()
         .boolean_region(
             &rectangle((-2).into(), 1.into(), (-2).into(), q(1, 2)),

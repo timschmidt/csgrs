@@ -10,6 +10,8 @@ use hypersolve::{
     ordered_field_polynomial_sign_at_value as sign_at,
 };
 
+/// Divide out every copy of an already verified linear factor from the counting
+/// polynomial. Keep the source polynomial for geometric queries and replay.
 fn remove_known_root(
     mut polynomial: Vec<Value>,
     root: &Value,
@@ -26,6 +28,11 @@ fn remove_known_root(
 }
 
 impl PolynomialPoint2 {
+    /// Return the zero-based rank of a known ordinate and the distinct-root count in
+    /// the closed vertical range. Join the abscissa and ordinate fields before checking
+    /// incidence and counting interior and boundary roots. An outside ordinate or a
+    /// nonroot returns no match. A zero specialization at an in-range ordinate or a
+    /// nonincreasing range is invalid for this finite census.
     pub(crate) fn query_fiber_rank(
         equation: &BivariatePolynomial,
         parameter: &CurveParameter2,
@@ -102,11 +109,13 @@ impl PolynomialPoint2 {
     }
 }
 
+/// Exact rank and guard controls for a fiber with repeated endpoints.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{CurvePointDefinition2, CurvePointRationalForm2};
 
+    /// Build a polynomial with one row per power of x and ascending powers of y within a row.
     fn p(rows: &[&[i32]]) -> BivariatePolynomial {
         BivariatePolynomial::new(
             rows.iter()
@@ -114,6 +123,7 @@ mod tests {
                 .collect(),
         )
     }
+    /// Select the positive cube root of 1/2 over the abscissa 1/2.
     fn source() -> CurvePoint2 {
         CurvePointDefinition2::PolynomialFiber {
             equation: p(&[&[0, 0, 0, 1], &[-1]]),
@@ -128,10 +138,14 @@ mod tests {
         .into_point()
         .unwrap()
     }
+    /// Use the given polynomial as a rational form with unit denominator on the selected point.
     fn query(point: &CurvePoint2, numerator: BivariatePolynomial) -> CurvePointRationalForm2 {
         point.rational_form(numerator, p(&[&[1]])).unwrap()
     }
 
+    /// Check all three distinct roots of y(y²−1)², a displacement of 2⁻⁸⁰ from
+    /// the upper root, and an outside ordinate. A zero denominator must fail even
+    /// when the proposed numerator is zero.
     #[test]
     fn known_fiber_rank_counts_repeated_boundary_roots_without_merging_nearby_points() {
         let source = source();

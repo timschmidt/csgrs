@@ -5,6 +5,9 @@ use crate::bezier_offset::PointFormSource2;
 use crate::selected_field::{self as field, FieldError, Value};
 use crate::{CurvePointDefinition2, CurvePointRationalForm2};
 
+/// Evaluate every coefficient query in source order, including trailing zeros,
+/// and embed all values in a common selected field. An empty equation cannot
+/// define a point. Original denominator guards are checked before selection.
 fn coefficient_values(
     coefficients: &[CurvePointRationalForm2],
     policy: &CurveContext,
@@ -37,6 +40,9 @@ fn coefficient_values(
     Ok(values)
 }
 
+/// Select a zero of a nonempty, aligned coefficient vector. An interval requires
+/// one distinct interior root. A supplied exact scalar must equal both bounds
+/// and satisfy the nonzero polynomial in the common field.
 fn selected_root(
     coefficients: Vec<Value>,
     root: &IsolatedRootInterval,
@@ -78,6 +84,9 @@ fn selected_root(
 }
 
 impl PolynomialPoint2 {
+    /// Construct (z, 0) using strict coefficient and selector decisions. Store the
+    /// original equations and a checked singleton count for replay. Construction
+    /// reports invalid selectors separately from undecided or exhausted field operations.
     pub(crate) fn from_selected_root(
         coefficients: Vec<CurvePointRationalForm2>,
         root: IsolatedRootInterval,
@@ -112,8 +121,10 @@ impl PolynomialPoint2 {
 }
 
 impl PolynomialPoint2 {
-    /// Finite roots on a closed chart. `None` denotes an identically zero
-    /// substitution, which the incidence owner must handle as a component.
+    /// Isolate distinct roots on an increasing closed chart. An identically
+    /// zero substitution returns `None` for the incidence owner to handle as
+    /// a component. A valid chart with no roots returns an empty point list.
+    /// Depth or shared work exhaustion propagates before publishing candidates.
     pub(crate) fn selected_root_candidates(
         coefficients: Vec<CurvePointRationalForm2>,
         domain: [Real; 2],
@@ -122,10 +133,16 @@ impl PolynomialPoint2 {
     ) -> ExactCurveResult<Option<Vec<CurvePoint2>>> {
         let strict = policy.strict_counterpart();
         let result = field::finish(|| {
-            if coefficients.is_empty() {
-                return Ok(None);
-            }
-            let values = coefficient_values(&coefficients, &strict)?;
+            let values = if coefficients.is_empty() {
+                // An empty substitution is the zero polynomial. Its domain
+                // must pass the same isolator check as an explicit zero.
+                vec![crate::bezier_offset::selected_field_bezier(
+                    &BezierParameter2::Exact(Real::zero()),
+                    &strict,
+                )?]
+            } else {
+                coefficient_values(&coefficients, &strict)?
+            };
             let mut context = hypersolve::selected_polynomial_field::SelectedPolynomialContext {
                 field: values[0].field().clone(),
                 policy: &strict,
@@ -179,5 +196,51 @@ impl PolynomialPoint2 {
                 )
             })?,
         )
+    }
+}
+
+/// Admission of zero equations as incidence components on finite charts.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both encodings of the zero equation describe the whole chart only
+    /// after its bounds have passed the ordered-field isolator's domain check.
+    #[test]
+    fn zero_substitutions_require_an_ordered_chart() {
+        let point: CurvePoint2 = Point2::new(Real::zero(), Real::zero()).into();
+        let zero = point
+            .rational_form(
+                BivariatePolynomial::new(vec![vec![Real::zero()]]),
+                BivariatePolynomial::new(vec![vec![Real::one()]]),
+            )
+            .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for coefficients in [vec![zero.clone()], vec![]] {
+                let roots = |bounds: [i32; 2]| {
+                    PolynomialPoint2::selected_root_candidates(
+                        coefficients.clone(),
+                        bounds.map(Real::from),
+                        Default::default(),
+                        &policy,
+                    )
+                };
+                assert!(roots([0, 1]).unwrap().is_none());
+                for bounds in [[1, 0], [1, 1]] {
+                    assert!(
+                        matches!(
+                            roots(bounds),
+                            Err(ExactCurveError::Invalid {
+                                operation: CurveOperation2::Intersection,
+                                cause: CurveError::InvalidBezierAlgebraicParameter,
+                                ..
+                            })
+                        ),
+                        "bounds {bounds:?}, coefficient count {}",
+                        coefficients.len()
+                    );
+                }
+            }
+        }
     }
 }

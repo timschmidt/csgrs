@@ -15,17 +15,22 @@ use crate::{
 /// Coordinates retain their original selected relations and shared field authority.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PolynomialPoint2 {
+    /// Unmapped coordinates and the exact construction that selected them.
     authority: PolynomialPointAuthority2,
+    /// Most recent rational map, sharing its predecessors with earlier point views.
     maps: Option<Arc<PointMap>>,
 }
 
 /// One immutable map application shares its complete preceding ancestry.
 struct PointMap {
+    /// The map applied immediately before this one, if any.
     parent: Option<Arc<Self>>,
+    /// The map taking the preceding point to this image.
     map: crate::RationalMap2,
 }
 
 impl std::fmt::Debug for PointMap {
+    /// Describe this map and whether it has a predecessor without recursively printing the ancestry.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PointMap")
             .field("map", &self.map)
@@ -35,6 +40,7 @@ impl std::fmt::Debug for PointMap {
 }
 
 impl PartialEq for PointMap {
+    /// Compare maps from newest to oldest. A shared immutable prefix finishes the structural comparison.
     fn eq(&self, other: &Self) -> bool {
         let (mut first, mut second) = (self, other);
         loop {
@@ -54,6 +60,7 @@ impl PartialEq for PointMap {
 }
 
 impl Drop for PointMap {
+    /// Release uniquely owned prefixes iteratively and stop on reaching an ancestor with other owners.
     fn drop(&mut self) {
         // Releasing the last retained prefix must not recurse through every
         // ancestor. A still-shared ancestor remains owned by its other users.
@@ -67,13 +74,21 @@ impl Drop for PointMap {
     }
 }
 
+/// Exact coordinate data shared by mapped and unmapped views of the point.
 #[derive(Clone, Debug, PartialEq)]
 enum PolynomialPointAuthority2 {
+    /// A base parameter and a selected ordinate over that same base.
     Fiber {
+        /// The abscissa in its original exact-scalar or isolated-parameter representation.
         base: BezierParameter2,
+        /// The selected root of the specialized bivariate equation.
         fiber: BezierAlgebraicSelectedFiberParameter2,
     },
-    Queries(std::sync::Arc<JointQueries2>),
+    /// Both coordinates in a common selected field with a recipe for replay.
+    Queries(
+        /// Shared selected coordinate pair and its defining sources.
+        std::sync::Arc<JointQueries2>,
+    ),
 }
 
 mod joint;
@@ -83,10 +98,12 @@ mod selected_root;
 use joint::JointQueries2;
 
 impl PolynomialPoint2 {
+    /// Return whether the unmapped point is stored as a pair of selected field values.
     pub(crate) fn has_query_authority(&self) -> bool {
         matches!(self.authority, PolynomialPointAuthority2::Queries(_))
     }
 
+    /// Return whether the point carries at least one rational image in its ancestry.
     pub(crate) fn has_rational_maps(&self) -> bool {
         self.maps.is_some()
     }
@@ -109,6 +126,8 @@ impl PolynomialPoint2 {
         }
     }
 
+    /// Classify a polynomial evaluated at this point. On a mapped native fiber,
+    /// check the pulled-back denominator before using its sign to orient the numerator.
     pub(crate) fn polynomial_sign(
         &self,
         polynomial: &BivariatePolynomial,
@@ -146,6 +165,8 @@ impl PolynomialPoint2 {
         }))
     }
 
+    /// Retain the rational value over the joint or native fiber field. Pull queries
+    /// through all maps and propagate a declined substitution or division.
     pub(crate) fn rational_parameter(
         &self,
         numerator: &BivariatePolynomial,
@@ -168,6 +189,9 @@ impl PolynomialPoint2 {
             .map(CurveParameter2::from_selected_fiber))
     }
 
+    /// Construct one point per supplied ordinate selector on a shared abscissa.
+    /// For an exact abscissa, use its linear equation on the strict native fiber path.
+    /// An empty selector list yields an empty point list.
     pub(crate) fn from_fiber(
         equation: BivariatePolynomial,
         base: BezierParameter2,
@@ -213,6 +237,8 @@ impl PolynomialPoint2 {
             .collect())
     }
 
+    /// Expose one replay step: the latest map and a shared prefix point, or the
+    /// unmapped equation and selector or original joint recipe.
     pub(crate) fn definition(&self) -> crate::CurvePointDefinition2 {
         if let Some(map) = &self.maps {
             let mut source = self.clone();
@@ -234,6 +260,7 @@ impl PolynomialPoint2 {
         }
     }
 
+    /// Append a map to the shared ancestry. Evaluation and bounds consume it later.
     pub(crate) fn mapped(&self, map: &crate::RationalMap2) -> CurvePoint2 {
         let mut point = self.clone();
         point.maps = Some(Arc::new(PointMap {
@@ -243,11 +270,14 @@ impl PolynomialPoint2 {
         CurvePoint2(CurvePointData2::Polynomial(std::sync::Arc::new(point)))
     }
 
+    /// Iterate from the outermost map toward the original point, in query pullback order.
     fn map_ancestry(&self) -> impl Iterator<Item = &crate::RationalMap2> {
         std::iter::successors(self.maps.as_deref(), |node| node.parent.as_deref())
             .map(|node| &node.map)
     }
 
+    /// Substitute each retained map into a rational query from the image back to
+    /// the original coordinates. Return no form if any substitution declines.
     fn pullback(
         &self,
         numerator: &BivariatePolynomial,
@@ -260,6 +290,7 @@ impl PolynomialPoint2 {
         Some(pair)
     }
 
+    /// Pair the pulled-back numerator and denominator with the corresponding unmapped point.
     pub(crate) fn source_query(
         &self,
         numerator: &BivariatePolynomial,
@@ -275,6 +306,8 @@ impl PolynomialPoint2 {
         ))
     }
 
+    /// Return the selected coordinate as a parameter, retaining the rational query
+    /// for mapped or joint points.
     pub(crate) fn coordinate_parameter(
         &self,
         axis: Axis2,
@@ -295,6 +328,8 @@ impl PolynomialPoint2 {
         )
     }
 
+    /// Extract the original abscissa or ordinate of an unmapped fiber. The caller
+    /// has already dispatched joint and mapped points.
     fn source_coordinate(&self, axis: Axis2) -> CurveParameter2 {
         let PolynomialPointAuthority2::Fiber { base, fiber } = &self.authority else {
             unreachable!("native fiber coordinate")
@@ -305,6 +340,7 @@ impl PolynomialPoint2 {
         }
     }
 
+    /// Compare ax + by with the supplied value by classifying their polynomial difference.
     pub(crate) fn affine_order(
         &self,
         a: &Real,
@@ -325,6 +361,7 @@ impl PolynomialPoint2 {
         })
     }
 
+    /// Classify squared distance from the center minus the supplied squared radius.
     pub(crate) fn circle_residual_sign(
         &self,
         center: &Point2,
@@ -346,6 +383,8 @@ impl PolynomialPoint2 {
         )
     }
 
+    /// Construct ax + by + c as a parameter. Reuse a single native coordinate
+    /// when a coefficient is known zero or the abscissa is exact.
     pub(crate) fn affine_parameter(
         &self,
         [a, b, c]: &[Real; 3],
@@ -390,6 +429,9 @@ impl PolynomialPoint2 {
             .map(CurveParameter2::from_selected_fiber))
     }
 
+    /// Enclose a native point by refining its base and ordinate and mapping the box
+    /// forward through its ancestry. Joint points enclose the two mapped coordinate
+    /// queries directly. An undecided refinement or bound can prevent publication.
     pub(crate) fn bounds(&self, steps: usize, policy: &CurveContext) -> Classification<Aabb2> {
         let PolynomialPointAuthority2::Fiber { base, fiber } = &self.authority else {
             return self.joint_bounds(steps, policy);

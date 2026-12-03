@@ -3258,14 +3258,16 @@ invalid graph references/selectors/guards, metadata limits and repeated shared
 coefficient dependencies. Definition identity only accelerates serialization;
 the encoder owns its memoized inputs until that one encoding finishes.
 
-The current seven implicit-region offset/chamfer/fillet frontier fixtures remain
-unsupported. Circle-section controls on the original polynomial boundaries do
-succeed, including endpoints without a coordinate view. These observations
-motivate the coefficient carrier; they do not complete those operations.
-Promotion and root-refinement counters are not total work, coefficient growth,
-expression size, retained/temporary memory or cancellation bounds. Broad
-qualification, final evidence admission and full pre-push checks are separate
-gates; this entry alone is not implementation evidence.
+The October probe recorded seven unsupported operations and five passing controls.
+On the December implementation the original chamfer calls succeed for the
+parabola cap, the elliptic cap and its algebraically cut corner.
+Both nonzero round offsets and both circular fillets still return an exact-operation
+blocker with reason `Unsupported`. All five controls pass, including the two
+circle sections. The maintained region tests check the chamfer geometry, its
+setbacks and subsequent operations. [Polynomial region admission fixtures](tests/polynomial_region_admission.rs)
+
+Promotion and root-refinement counters measure calls to those primitives. They
+give no total bound on arithmetic, coefficient growth, memory or cancellation.
 
 **2026-10-29 selected-coefficient root admission:** Eight focused curve cases,
 the native wire regression and affected solver/archive cases pass. All 25
@@ -3278,10 +3280,10 @@ the 325-row capability matrix and hygiene. Ignored cases remain separately
 reported in the raw commands. The finalized integrated predecessor and its
 evidence history are retained; only the three receipt files change afterward.
 
-Evidence: docs/evidence/2026-10-29-hypercurve-closure-selected-coefficient-roots, SHA-256 b1bd56cb33bf1770f7d27863ebf24ab995eb3fe5ea6fb2d3fdd6053e3641678b. Original failures, complete source
-attribution, shared-definition replay, completion costs and the seven remaining
-region-operation blockers are retained. Those blockers are not completed
-support. This local admission does not replace full pre-push qualification.
+The archived admission retains the original failures, source attribution,
+shared-definition replay and completion costs for that revision. The record
+digest is `b1bd56cb33bf1770f7d27863ebf24ab995eb3fe5ea6fb2d3fdd6053e3641678b`.
+[October admission record](https://github.com/timschmidt/csgrs-evidence/blob/f9373479078afb36b85094ee23402696d83bf191/docs/evidence/2026-10-29-hypercurve-closure-selected-coefficient-roots/admission.json)
 
 
 ## Review: polynomial probe contacts (P12-P19/P35)

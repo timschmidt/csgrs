@@ -21,7 +21,10 @@ pub(crate) use rational_image::RationalPointImage2;
 /// A point need not have independent `Real` coordinates. Predicates reuse its
 /// retained supports, selected roots, and correlations directly.
 #[derive(Clone, Debug, PartialEq)]
-pub struct CurvePoint2(pub(crate) CurvePointData2);
+pub struct CurvePoint2(
+    /// Exact coordinates or retained evidence consumed by point predicates.
+    pub(crate) CurvePointData2,
+);
 
 /// Lazy endpoint projection sharing its carrier definition. The carrier owns
 /// no reverse reference, so cached points cannot create allocation cycles.
@@ -226,8 +229,12 @@ point_from_evidence! {
 pub(crate) enum CurvePointData2 {
     /// The contact point is represented directly by [`Real`](crate::Real) coordinates.
     Exact(Point2),
-    /// A correlated point selected on a rational polynomial plane curve.
-    Polynomial(std::sync::Arc<crate::polynomial_point::PolynomialPoint2>),
+    /// A point on a selected polynomial fiber, a root over selected
+    /// coefficients, or a pair of rational queries in a common field.
+    Polynomial(
+        /// Shares the defining relations and any rational map ancestry.
+        std::sync::Arc<crate::polynomial_point::PolynomialPoint2>,
+    ),
     /// A shared rational map of an exact point, retaining its original poles.
     RationalImage(std::sync::Arc<RationalPointImage2>),
     /// The contact point is retained as exact algebraic point evidence.
