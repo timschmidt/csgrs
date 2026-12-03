@@ -150,6 +150,7 @@ pub trait LinearBackend {
 pub struct DenseLinearBackend;
 
 impl LinearBackend for DenseLinearBackend {
+    /// Solve the dense damped normal equations in binary64 and report pivot diagnostics. Input shapes and finite arithmetic are checked before returning a proposal.
     fn solve_damped_normal(
         &self,
         jacobian: &[Vec<f64>],
@@ -210,6 +211,7 @@ impl LinearBackend for DenseLinearBackend {
         ))
     }
 
+    /// Compute the Gauss–Newton direction and a trust-radius dogleg proposal. A failed dense solve propagates its pivot diagnostic.
     fn solve_dogleg(
         &self,
         jacobian: &[Vec<f64>],
@@ -260,6 +262,7 @@ impl LinearBackend for DenseLinearBackend {
         ))
     }
 
+    /// Multiply the supplied square inverse-Hessian estimate by the negative gradient and clip the binary64 direction to the floored step limit.
     fn solve_bfgs_direction(
         &self,
         inverse_hessian: &[Vec<f64>],

@@ -993,6 +993,8 @@ pub fn trivariate_restrict_to_box_bounds(
     }
 }
 
+/// Reduce shared axis factors, then accept common-component quotients while their total storage bidegree decreases.
+/// A shared budget denial stops the search. The caller verifies the proposed factor by tensor division.
 #[cold]
 #[inline(never)]
 fn bivariate_remove_common_factors(
@@ -1075,6 +1077,8 @@ pub fn trivariate_normalize_and_divide_linear_axis_factor(
     )
 }
 
+/// Lift two bivariate slices at the proposed scale, assemble a linear-axis factor and return it with its verified tensor quotient.
+/// An unusable lift or failed divisibility gives no proposal. A budget failure propagates.
 #[allow(clippy::too_many_arguments)]
 fn trivariate_rational_multi_affine_factor_from_scale(
     polynomial: &TrivariatePolynomial,

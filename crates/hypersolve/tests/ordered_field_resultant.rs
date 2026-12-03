@@ -1,4 +1,5 @@
 //! Elimination must retain selected coefficient fields for its next consumer.
+/// Share the test policies and recursive-field constructors.
 #[path = "support/recursive_quadratic.rs"]
 #[allow(dead_code)]
 mod support;
@@ -12,12 +13,14 @@ use hypersolve::{
 };
 use support::{TestContext, constant_tensor};
 
+/// Require a decided result from an explicitly selected field computation.
 fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
     match value {
         Classification::Decided(value) => value,
         other => panic!("exact result: {other:?}"),
     }
 }
+/// Construct the constant field with no selected generators.
 fn base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
         RecursiveQuadraticField::base(
@@ -28,6 +31,7 @@ fn base() -> SelectedPolynomialField {
         .unwrap(),
     )
 }
+/// Eliminate over a quintic extension, isolate both output roots and replay the positive square root in its extension.
 #[test]
 fn selected_quintic_coefficients_feed_elimination_and_another_selection() {
     for policy in [TestContext::strict(), TestContext::approximate()] {
@@ -110,12 +114,14 @@ fn selected_quintic_coefficients_feed_elimination_and_another_selection() {
 }
 
 use hypersolve::selected_polynomial_field::SelectedPolynomialValue as Value;
+/// Prove equality of field values by signing their difference.
 fn same(a: &Value, b: &Value, policy: &TestContext) {
     assert_eq!(
         decided(a.subtract(b).unwrap().sign(policy).unwrap()),
         RealSign::Zero
     );
 }
+/// Convolve two nonempty ascending coefficient sequences for the factored oracle.
 fn product(a: &[Value], b: &[Value], field: &SelectedPolynomialField) -> Vec<Value> {
     let mut result = vec![field.constant(0.into()).unwrap(); a.len() + b.len() - 1];
     for (i, a) in a.iter().enumerate() {
@@ -125,11 +131,13 @@ fn product(a: &[Value], b: &[Value], field: &SelectedPolynomialField) -> Vec<Val
     }
     result
 }
+/// Construct a nonnegative power in the value’s field by repeated multiplication.
 fn power(value: &Value, n: usize) -> Value {
     (0..n).fold(value.field().constant(1.into()).unwrap(), |a, _| {
         a.multiply(value).unwrap()
     })
 }
+/// Select the root of x⁵ + 5x + 5 between −1 and zero and return its field and generator.
 fn selected(policy: &TestContext) -> (SelectedPolynomialField, Value) {
     let q = base();
     let field = decided(
@@ -147,6 +155,7 @@ fn selected(policy: &TestContext) -> (SelectedPolynomialField, Value) {
     let a = field.generator().unwrap();
     (field, a)
 }
+/// Expand the factors t − rᵢ(s) into an ascending bivariate coefficient grid.
 fn factor_product(roots: &[Vec<Value>], field: &SelectedPolynomialField) -> Vec<Vec<Value>> {
     let zero = || field.constant(0.into()).unwrap();
     let mut result = vec![vec![field.constant(1.into()).unwrap()]];
@@ -169,6 +178,7 @@ fn factor_product(roots: &[Vec<Value>], field: &SelectedPolynomialField) -> Vec<
     }
     result
 }
+/// Check both elimination axes and scales against pairwise root differences over two dependent extensions.
 #[test]
 fn factored_systems_keep_exact_scales_and_dependent_coefficient_fields() {
     let policy = TestContext::strict();
@@ -258,6 +268,7 @@ fn factored_systems_keep_exact_scales_and_dependent_coefficient_fields() {
         assert_eq!(second_axis.len(), expected.len());
     }
 }
+/// Verify signed substitution of an extension-field value into a degree-17 operand.
 #[test]
 fn degree_seventeen_supports_do_not_require_scalar_projection() {
     let policy = TestContext::strict();
@@ -288,6 +299,7 @@ fn degree_seventeen_supports_do_not_require_scalar_projection() {
     same(&actual[2], &c(0), &policy);
     same(&actual[3], &c(1), &policy);
 }
+/// Check zero operands, constant identities, shared factors and a leading term that vanishes on the selection.
 #[test]
 fn zero_constants_common_components_and_cancelled_leading_terms_are_exact() {
     let policy = TestContext::strict();
@@ -334,13 +346,19 @@ use hypersolve::work_budget::{
 };
 use hypersolve::{OrderedFieldPolynomialContext, OrderedFieldResultantError};
 use std::{cell::Cell, cmp::Ordering};
+/// Cancel on either zero embedding or multiplication in a selected coefficient field.
 struct CancellingContext<'a> {
+    /// Field authority that performs operations and sign decisions.
     inner: SelectedPolynomialContext<'a, TestContext>,
+    /// Cancellation observed by the enclosing resultant attempt.
     token: CancellationToken,
+    /// Select zero embedding as the trigger. Otherwise multiplication triggers cancellation.
     at_zero: bool,
 }
 impl OrderedFieldPolynomialContext<Value> for CancellingContext<'_> {
+    /// Propagate the selected-field error with its test policy diagnostics.
     type Error = SelectedPolynomialError<support::TestError>;
+    /// Embed the scalar, then cancel on a successfully embedded zero when configured.
     fn constant(&mut self, v: &Real) -> Result<Value, Self::Error> {
         let value = self.inner.constant(v)?;
         if self.at_zero && v.definitely_zero() {
@@ -348,9 +366,11 @@ impl OrderedFieldPolynomialContext<Value> for CancellingContext<'_> {
         }
         Ok(value)
     }
+    /// Add through the selected-field context.
     fn add(&mut self, a: &Value, b: &Value) -> Result<Value, Self::Error> {
         self.inner.add(a, b)
     }
+    /// Multiply in the selected field, then signal cancellation in multiply-triggered fixtures.
     fn multiply(&mut self, a: &Value, b: &Value) -> Result<Value, Self::Error> {
         let v = self.inner.multiply(a, b)?;
         if !self.at_zero {
@@ -358,19 +378,24 @@ impl OrderedFieldPolynomialContext<Value> for CancellingContext<'_> {
         }
         Ok(v)
     }
+    /// Apply the exact scalar through the wrapped field.
     fn scale(&mut self, a: &Value, b: &Real) -> Result<Value, Self::Error> {
         self.inner.scale(a, b)
     }
+    /// Delegate common positive scaling to the underlying context.
     fn normalize_positive_scale(&mut self, v: &mut [Value]) {
         self.inner.normalize_positive_scale(v);
     }
+    /// Use the wrapped selected-field sign decision.
     fn sign(&mut self, v: &Value) -> Result<Ordering, Self::Error> {
         self.inner.sign(v)
     }
+    /// Forward the cheap sign probe and preserve an unresolved result.
     fn sign_if_separated(&mut self, v: &Value) -> Result<Option<Ordering>, Self::Error> {
         self.inner.sign_if_separated(v)
     }
 }
+/// Cancel as the field constructs the final zero and require refusal before publication.
 #[test]
 fn cancellation_during_the_last_zero_construction_does_not_publish_success() {
     let policy = TestContext::strict();
@@ -404,6 +429,7 @@ fn cancellation_during_the_last_zero_construction_does_not_publish_success() {
         "a completed zero cannot escape after cancellation is observed in its construction"
     );
 }
+/// Check denied promotion, cancellation before and during elimination, and exact coefficients on retry.
 #[test]
 fn actual_entry_denial_mid_computation_cancellation_and_retry() {
     let policy = TestContext::strict();
@@ -476,6 +502,7 @@ fn actual_entry_denial_mid_computation_cancellation_and_retry() {
     same(&result[0], &a.scale(&(-1).into()).unwrap(), &policy);
     same(&result[2], &c(1), &policy);
 }
+/// Pair an empty first equation with coefficients from a foreign field and require their validation error.
 #[test]
 fn an_empty_operand_does_not_hide_an_invalid_coefficient_field() {
     let policy = TestContext::strict();
@@ -496,14 +523,18 @@ fn an_empty_operand_does_not_hide_an_invalid_coefficient_field() {
     ));
 }
 
+/// Encode and decode the selected-field definition for process replay.
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 #[path = "support/selected_polynomial_replay.rs"]
 mod codec;
+/// Round-trip six related values through a fresh process and recompute the resultant and its root isolation.
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 #[test]
 fn eliminated_coefficients_replay_cold_and_reselect_their_dependent_root() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialDefinition;
+    /// Environment variable carrying the fixture path to the replay process.
     const INPUT: &str = "HYPERSOLVE_FIELD_RESULTANT_REPLAY";
+    /// Rebuild the quintic and square-root extension, compare coefficients and check deterministic re-encoding.
     fn verify(wire: &str) {
         let policy = TestContext::strict();
         let definition = codec::decode(wire);
@@ -620,6 +651,7 @@ fn eliminated_coefficients_replay_cold_and_reselect_their_dependent_root() {
     );
 }
 
+/// Eliminate after the degree-five relation of a repeated defining polynomial cancels a leading coefficient.
 #[test]
 fn repeated_selected_definitions_trim_zero_leading_coefficients_by_value() {
     let policy = TestContext::strict();
@@ -667,6 +699,7 @@ fn repeated_selected_definitions_trim_zero_leading_coefficients_by_value() {
     same(&result[1], &c(-1), &policy);
     assert_eq!(field.defining_polynomial().unwrap().len(), 11);
 }
+/// Pass the zero projection of a real-empty common equation to isolation and require the identically-zero outcome.
 #[test]
 fn zero_resultants_do_not_assert_real_components_or_finite_root_sets() {
     let policy = TestContext::strict();
@@ -701,6 +734,7 @@ fn zero_resultants_do_not_assert_real_components_or_finite_root_sets() {
     );
     assert!(report.intervals.is_empty());
 }
+/// Join positive fifth and seventh roots, eliminate over the joint field and reselect their sum.
 #[test]
 fn independent_coefficient_fields_join_without_coordinate_materialization() {
     let policy = TestContext::strict();
@@ -760,11 +794,15 @@ fn independent_coefficient_fields_join_without_coordinate_materialization() {
     same(&root, &root.field().lift(&sum).unwrap(), &policy);
 }
 
+/// Perform exact rational fixture arithmetic under a finite callback allowance.
 struct CountedRationalField {
+    /// Number of coefficient callbacks admitted for this attempt.
     calls: usize,
+    /// Maximum callbacks allowed before the fixture refuses the operation.
     limit: usize,
 }
 impl CountedRationalField {
+    /// Charge one admitted call or return the fixture limit diagnostic.
     fn tick(&mut self) -> Result<(), &'static str> {
         if self.calls == self.limit {
             return Err("declared coefficient callback allowance reached");
@@ -774,33 +812,42 @@ impl CountedRationalField {
     }
 }
 impl OrderedFieldPolynomialContext<Real> for CountedRationalField {
+    /// Identify a callback-limit refusal or an undecided sign.
     type Error = &'static str;
+    /// Charge one slot and clone the scalar into the coefficient sequence.
     fn constant(&mut self, v: &Real) -> Result<Real, Self::Error> {
         self.tick()?;
         Ok(v.clone())
     }
+    /// Charge one slot for exact coefficient addition.
     fn add(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         self.tick()?;
         Ok(a + b)
     }
+    /// Charge one slot for exact coefficient multiplication.
     fn multiply(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         self.tick()?;
         Ok(a * b)
     }
+    /// Charge one slot for multiplication by a real scalar.
     fn scale(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         self.tick()?;
         Ok(a * b)
     }
+    /// Preserve the fixture’s original coefficient scale.
     fn normalize_positive_scale(&mut self, _: &mut [Real]) {}
+    /// Charge one slot and compare the coefficient with zero.
     fn sign(&mut self, v: &Real) -> Result<Ordering, Self::Error> {
         self.tick()?;
         v.partial_cmp(&Real::zero())
             .ok_or("undecided exact rational sign")
     }
+    /// Use the same charged comparison as the authoritative rational sign.
     fn sign_if_separated(&mut self, v: &Real) -> Result<Option<Ordering>, Self::Error> {
         self.sign(v).map(Some)
     }
 }
+/// Compute the constant 2²⁵⁷ within the callback allowance.
 #[test]
 fn constant_eliminated_polynomials_keep_high_degree_completion_compact() {
     // Res_t(t^257-s^3, 2) = 2^257. A constant substitution must
@@ -821,6 +868,7 @@ fn constant_eliminated_polynomials_keep_high_degree_completion_compact() {
     .unwrap();
     assert_eq!(result, vec![Real::from(2).powi(257.into()).unwrap()]);
 }
+/// Validate sparse corners of a 1,025-square bounding box within 10,000 callbacks.
 #[test]
 fn ragged_storage_is_not_expanded_to_its_bounding_rectangle() {
     let mut first = vec![vec![]; 1025];
@@ -841,6 +889,7 @@ fn ragged_storage_is_not_expanded_to_its_bounding_rectangle() {
     assert_eq!(result, vec![Real::zero()]);
 }
 
+/// Compare both operand orders with independent convolution of a linear polynomial raised to power 17.
 #[test]
 fn constant_in_the_eliminated_axis_preserves_the_full_retained_polynomial_power() {
     let policy = TestContext::strict();
@@ -865,6 +914,7 @@ fn constant_in_the_eliminated_axis_preserves_the_full_retained_polynomial_power(
     }
 }
 
+/// Check homogeneous substitution and the swap sign for a linear operand with a nonconstant leading term.
 #[test]
 fn linear_elimination_preserves_nonconstant_leading_coefficients_and_scale() {
     let policy = TestContext::strict();
@@ -916,6 +966,7 @@ fn linear_elimination_preserves_nonconstant_leading_coefficients_and_scale() {
         }
     }
 }
+/// Check both determinant paths against pairwise root differences at degrees two through five.
 #[test]
 fn native_and_selected_coefficient_bezout_schedules_keep_factored_magnitudes() {
     use hypersolve::{
@@ -999,6 +1050,7 @@ fn native_and_selected_coefficient_bezout_schedules_keep_factored_magnitudes() {
     }
 }
 
+/// Locate the executable for an independent test-process replay.
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 #[path = "support/replay_binary.rs"]
 mod replay_binary;

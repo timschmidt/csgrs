@@ -1,6 +1,6 @@
 //! Ordered variables and symbolic residual rows shared by analysis, candidate replay and numerical proposals.
 
-use hyperreal::Real;
+use hyperreal::{Real, RealSign};
 
 use crate::analysis::ProblemAnalysis;
 use crate::symbolic::{Expr, SymbolId};
@@ -118,6 +118,19 @@ pub enum ConstraintKind {
     /// this row. Numerical distance to the feasible set is only a proposal
     /// metric and can vanish on the excluded boundary.
     GreaterThan,
+}
+
+impl ConstraintKind {
+    /// Test a certified sign of the raw, unweighted residual against this relation.
+    /// Exact replay of a soft objective checks equality to zero.
+    pub(crate) const fn accepts_sign(self, sign: RealSign) -> bool {
+        match self {
+            Self::Equality | Self::Soft => matches!(sign, RealSign::Zero),
+            Self::LessOrEqual => !matches!(sign, RealSign::Positive),
+            Self::GreaterOrEqual => !matches!(sign, RealSign::Negative),
+            Self::GreaterThan => matches!(sign, RealSign::Positive),
+        }
+    }
 }
 
 /// A named symbolic residual and its evaluation and proposal conventions.

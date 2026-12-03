@@ -45,6 +45,7 @@ impl Point2 {
 }
 
 impl From<VariableId> for crate::symbolic::SymbolId {
+    /// Preserve the variable table index when naming its corresponding expression symbol.
     fn from(value: VariableId) -> Self {
         Self(value.0)
     }

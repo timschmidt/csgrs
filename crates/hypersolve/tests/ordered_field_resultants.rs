@@ -1,5 +1,6 @@
 //! Resultants retain exact selected coefficient fields and typed resource limits.
 
+/// Share the selected-field fixture constructors and certainty-tracking policies.
 #[path = "support/recursive_quadratic.rs"]
 #[allow(dead_code)]
 mod support;
@@ -17,10 +18,13 @@ use hypersolve::selected_polynomial_field::{SelectedPolynomialContext, SelectedP
 use std::cmp::Ordering;
 use support::*;
 
+/// Use exact scalar arithmetic with an optional sign failure for bounded elimination.
 struct Scalars {
+    /// Return a coefficient error on sign requests when set.
     fail: bool,
 }
 
+/// Check the first nonzero perturbation coefficient for separated, common and zero operands.
 #[test]
 fn formal_perturbation_separates_common_support_from_isolated_contacts() {
     let mut field = Scalars { fail: false };
@@ -55,6 +59,7 @@ fn formal_perturbation_separates_common_support_from_isolated_contacts() {
     );
 }
 
+/// Check the degree-drop fiber at x = 0 and the order-two term from a repeated common root.
 #[test]
 fn perturbation_preserves_degree_drop_boundary_and_repeated_common_support() {
     let mut field = Scalars { fail: false };
@@ -90,6 +95,7 @@ fn perturbation_preserves_degree_drop_boundary_and_repeated_common_support() {
     assert_eq!(report.coefficients, vec![Real::one()]);
 }
 
+/// Verify single and double common factors and their residual projections through degree 13.
 #[test]
 fn perturbation_retains_multiple_common_factors_and_arbitrary_source_degree() {
     use hypersolve::{BivariatePolynomial, bivariate_arithmetic::bivariate_multiply};
@@ -156,6 +162,7 @@ fn perturbation_retains_multiple_common_factors_and_arbitrary_source_degree() {
     );
 }
 
+/// Check the exact callback threshold, matrix limit, field refusal and retry.
 #[test]
 fn perturbation_counts_inner_field_work_and_retries_after_exhaustion() {
     let f = p(&[&[0, 0, -2, 1], &[2, -1]]);
@@ -204,6 +211,7 @@ fn perturbation_counts_inner_field_work_and_retries_after_exhaustion() {
     ));
 }
 
+/// Check the coefficients a² and −1 over a selected quintic without consuming approximation.
 #[test]
 fn perturbation_retains_an_independently_selected_irreducible_quintic_field() {
     for policy in [TestContext::strict(), TestContext::approximate()] {
@@ -257,13 +265,19 @@ fn perturbation_retains_an_independently_selected_irreducible_quintic_field() {
     }
 }
 
+/// Count coefficient calls and cancel from inside a specified callback.
 struct CancellingScalars {
+    /// Underlying scalar operations with configurable sign failure.
     inner: Scalars,
+    /// Token shared with the enclosing computation.
     token: hypersolve::work_budget::CancellationToken,
+    /// Number of coefficient callbacks entered so far.
     calls: usize,
+    /// One-based callback index that signals cancellation.
     at: usize,
 }
 impl CancellingScalars {
+    /// Count this call and signal cancellation when it reaches the requested index.
     fn tick(&mut self) {
         self.calls += 1;
         if self.calls == self.at {
@@ -272,36 +286,45 @@ impl CancellingScalars {
     }
 }
 impl OrderedFieldPolynomialContext<Real> for CancellingScalars {
+    /// Propagate the wrapped scalar fixture diagnostic.
     type Error = &'static str;
+    /// Count an embedding before delegating it.
     fn constant(&mut self, v: &Real) -> Result<Real, Self::Error> {
         self.tick();
         self.inner.constant(v)
     }
+    /// Count an addition before delegating it.
     fn add(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         self.tick();
         self.inner.add(a, b)
     }
+    /// Count a product before delegating it.
     fn multiply(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         self.tick();
         self.inner.multiply(a, b)
     }
+    /// Count an exact scaling before delegating it.
     fn scale(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         self.tick();
         self.inner.scale(a, b)
     }
+    /// Count a full sign probe before delegating it.
     fn sign(&mut self, a: &Real) -> Result<Ordering, Self::Error> {
         self.tick();
         self.inner.sign(a)
     }
+    /// Count a separated-sign probe before delegating it.
     fn sign_if_separated(&mut self, a: &Real) -> Result<Option<Ordering>, Self::Error> {
         self.tick();
         self.inner.sign_if_separated(a)
     }
+    /// Fail the test if elimination attempts projective normalization.
     fn normalize_positive_scale(&mut self, _: &mut [Real]) {
         panic!("retain actual coefficients")
     }
 }
 
+/// Observe cancellation during arithmetic and final scanning, then reproduce the unbudgeted polynomial on retry.
 #[test]
 fn perturbation_does_not_publish_after_cancellation_in_the_final_coefficient_scan() {
     use hypersolve::work_budget::{
@@ -338,19 +361,25 @@ fn perturbation_does_not_publish_after_cancellation_in_the_final_coefficient_sca
     assert_eq!(retry.coefficients, complete.coefficients);
 }
 impl OrderedFieldPolynomialContext<Real> for Scalars {
+    /// Report a deliberately refused sign or an unresolved scalar comparison.
     type Error = &'static str;
+    /// Embed by retaining the original exact scalar.
     fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
         Ok(value.clone())
     }
+    /// Add the two exact scalar coefficients.
     fn add(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         Ok(a + b)
     }
+    /// Multiply the two exact scalar coefficients.
     fn multiply(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         Ok(a * b)
     }
+    /// Multiply by the supplied exact scalar.
     fn scale(&mut self, value: &Real, scale: &Real) -> Result<Real, Self::Error> {
         Ok(value * scale)
     }
+    /// Refuse when configured, otherwise compare the exact coefficient with zero.
     fn sign(&mut self, value: &Real) -> Result<Ordering, Self::Error> {
         if self.fail {
             Err("coefficient authority")
@@ -358,19 +387,23 @@ impl OrderedFieldPolynomialContext<Real> for Scalars {
             value.partial_cmp(&Real::zero()).ok_or("undecided")
         }
     }
+    /// Use the full scalar comparison for the separated-sign fixture hook.
     fn sign_if_separated(&mut self, value: &Real) -> Result<Option<Ordering>, Self::Error> {
         self.sign(value).map(Some)
     }
+    /// Fail the test if a determinant calculation discards a common scale.
     fn normalize_positive_scale(&mut self, _: &mut [Real]) {
         panic!("a determinant must retain actual coefficient values")
     }
 }
+/// Embed ragged integer rows in the exact scalar coefficient grid.
 fn p(rows: &[&[i32]]) -> Vec<Vec<Real>> {
     rows.iter()
         .map(|r| r.iter().copied().map(Real::from).collect())
         .collect()
 }
 
+/// Check determinant sign, leading scales, zero inputs and constant powers against explicit resultants.
 #[test]
 fn exact_resultant_values_degeneracies_and_orientation() {
     let mut field = Scalars { fail: false };
@@ -444,6 +477,7 @@ fn exact_resultant_values_degeneracies_and_orientation() {
     );
 }
 
+/// Distinguish matrix, callback and field errors and replay at the precise successful call count.
 #[test]
 fn resource_and_coefficient_failures_never_become_partial_polynomials() {
     let f = p(&[&[0, 1], &[-1]]);
@@ -504,6 +538,7 @@ fn resource_and_coefficient_failures_never_become_partial_polynomials() {
     ));
 }
 
+/// Verify the coefficients of x² − a in the field of the selected quintic root.
 #[test]
 fn selected_quintic_coefficients_remain_in_their_original_field() {
     let base = SelectedPolynomialField::from_recursive(
@@ -543,6 +578,7 @@ fn selected_quintic_coefficients_remain_in_their_original_field() {
     zero(&result.coefficients[2].subtract(&c(1)).unwrap());
 }
 
+/// Use the GCD of two exponents to predict the binomial coefficients, signs and repeated factors.
 #[test]
 fn power_resultants_preserve_all_factors_and_their_multiplicities() {
     let mut field = Scalars { fail: false };
@@ -582,4 +618,43 @@ fn power_resultants_preserve_all_factors_and_their_multiplicities() {
             );
         }
     }
+}
+
+/// Cancellation in the last degree probe precedes the matrix admission decision.
+#[test]
+fn matrix_admission_preserves_cancellation_from_the_last_coefficient() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let token = CancellationToken::new();
+    let mut field = CancellingScalars {
+        inner: Scalars { fail: false },
+        token: token.clone(),
+        calls: 0,
+        at: 4,
+    };
+    let y = p(&[&[0, 1]]);
+    let config = Config {
+        max_matrix_entries: 0,
+        ..Config::default()
+    };
+    let outcome = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        let result = resultant(&y, &y, config, &mut field);
+        assert!(matches!(result, Err(Error::BudgetExhausted)), "{result:?}");
+    });
+    assert_eq!(outcome.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(field.calls, 4);
+    assert!(matches!(
+        resultant(&y, &y, config, &mut field),
+        Err(Error::MatrixLimit {
+            required: 4,
+            limit: 0
+        })
+    ));
+    assert_eq!(
+        resultant(&y, &y, Config::default(), &mut field)
+            .unwrap()
+            .coefficients,
+        [Real::zero()]
+    );
 }

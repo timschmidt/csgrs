@@ -1,18 +1,16 @@
 //! Exact curve-substitution carriers for resultant-based handoffs.
 //!
-//! This module keeps curve-specific algebraic rewrites explicit before a
-//! resultant is built. Bernstein control nets are converted to power basis by
-//! the exact Bernstein expansion used in CAGD texts such as the Bernstein/de Casteljau construction. Rational parametric curves retain homogeneous
-//! numerator/weight polynomials so intersection code can cross-multiply
-//! equations instead of dividing by a possibly vanishing weight. This is the
-//! the exactness boundary EGC boundary: preserve structure and report the algebraic transform,
-//! then let downstream geometry replay decide topology.
+//! Bernstein control points and B-spline blossoms supply coefficients for exact
+//! polynomial elimination. Rational curves retain their homogeneous numerators
+//! and weight so downstream consumers can check denominator guards and replay
+//! selected contacts against the original curve.
 
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
 use crate::curve_resultant::PolynomialParametricCurve2;
 
-const MAX_INTERNAL_BEZIER_POWER_BASIS_DEGREE: usize = 32;
+/// Largest degree on the native path with fixed-width binomial products.
+const NATIVE_BERNSTEIN_MAX_DEGREE: usize = 32;
 
 /// Exact 2D control point used by curve substitution helpers.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,7 +108,7 @@ impl RationalParametricCurve2 {
 /// Configuration for Bernstein-to-power-basis substitution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BezierPowerBasisSubstitutionConfig {
-    /// Maximum Bernstein degree this bounded exact package may expand.
+    /// Largest admitted degree. Above 32 the expansion uses exact forward differences.
     pub max_degree: usize,
 }
 
@@ -119,11 +117,12 @@ pub struct BezierPowerBasisSubstitutionConfig {
 pub struct BsplineKnotSpanSubstitutionConfig {
     /// Precision bound used when knot ordering and zero denominators are certified.
     pub min_precision: i32,
-    /// Maximum B-spline degree this bounded exact package may expand.
+    /// Largest admitted degree. Span extraction evaluates a separate blossom for each Bézier control.
     pub max_degree: usize,
 }
 
 impl Default for BsplineKnotSpanSubstitutionConfig {
+    /// Admit degrees through eight and use the predicate refinement limit for knot decisions.
     fn default() -> Self {
         Self {
             min_precision: hyperlimit::PredicatePolicy::MAX_REFINEMENT_PRECISION,
@@ -133,6 +132,7 @@ impl Default for BsplineKnotSpanSubstitutionConfig {
 }
 
 impl Default for BezierPowerBasisSubstitutionConfig {
+    /// Admit Bernstein nets through degree eight.
     fn default() -> Self {
         Self { max_degree: 8 }
     }
@@ -264,7 +264,7 @@ pub fn substitute_bezier_power_basis(
     }
 
     let degree = control_points.len() - 1;
-    if degree > config.max_degree || degree > MAX_INTERNAL_BEZIER_POWER_BASIS_DEGREE {
+    if degree > config.max_degree {
         return BezierPowerBasisSubstitutionReport {
             status: BezierPowerBasisSubstitutionStatus::DegreeExceeded,
             degree: Some(degree),
@@ -273,21 +273,34 @@ pub fn substitute_bezier_power_basis(
         };
     }
 
-    let mut x_coefficients = vec![Real::zero(); degree + 1];
-    let mut y_coefficients = vec![Real::zero(); degree + 1];
-    for power in 0..=degree {
-        for (basis_index, point) in control_points.iter().enumerate().take(power + 1) {
-            let mut scale = Real::from(
-                (binomial(degree, basis_index)
-                    * binomial(degree - basis_index, power - basis_index)) as i64,
-            );
-            if (power - basis_index) % 2 == 1 {
-                scale = -scale;
+    let (x_coefficients, y_coefficients) = if degree <= NATIVE_BERNSTEIN_MAX_DEGREE {
+        let mut x_coefficients = vec![Real::zero(); degree + 1];
+        let mut y_coefficients = vec![Real::zero(); degree + 1];
+        for power in 0..=degree {
+            for (basis_index, point) in control_points.iter().enumerate().take(power + 1) {
+                let mut scale = Real::from(
+                    (binomial(degree, basis_index)
+                        * binomial(degree - basis_index, power - basis_index))
+                        as i64,
+                );
+                if (power - basis_index) % 2 == 1 {
+                    scale = -scale;
+                }
+                x_coefficients[power] += point.x.clone() * scale.clone();
+                y_coefficients[power] += point.y.clone() * scale;
             }
-            x_coefficients[power] += point.x.clone() * scale.clone();
-            y_coefficients[power] += point.y.clone() * scale;
         }
-    }
+        (x_coefficients, y_coefficients)
+    } else {
+        let (x, y): (Vec<_>, Vec<_>) = control_points
+            .iter()
+            .map(|p| (p.x.clone(), p.y.clone()))
+            .unzip();
+        (
+            bernstein_scalar_power_basis(&x),
+            bernstein_scalar_power_basis(&y),
+        )
+    };
 
     BezierPowerBasisSubstitutionReport {
         status: BezierPowerBasisSubstitutionStatus::Constructed,
@@ -306,10 +319,7 @@ pub fn substitute_bezier_power_basis(
 /// `sum_i w_i P_i B_i^n(t) / sum_i w_i B_i^n(t)`. This function expands the
 /// three Bernstein polynomials `w_i*x_i`, `w_i*y_i`, and `w_i` into power
 /// basis and returns a [`RationalParametricCurve2`] without ever dividing by
-/// the weight. This is the homogeneous rational Bezier construction described
-/// by the Bernstein/de Casteljau construction, used here as a the exactness boundary-style
-/// exact proposal package: denominator/domain validity remains a replay
-/// obligation for downstream curve code.
+/// the weight. Consumers must check the weight on the selected domain.
 pub fn substitute_rational_bezier_power_basis(
     control_points: &[RationalCurveControlPoint2],
     config: BezierPowerBasisSubstitutionConfig,
@@ -324,7 +334,7 @@ pub fn substitute_rational_bezier_power_basis(
     }
 
     let degree = control_points.len() - 1;
-    if degree > config.max_degree || degree > MAX_INTERNAL_BEZIER_POWER_BASIS_DEGREE {
+    if degree > config.max_degree {
         return RationalBezierPowerBasisSubstitutionReport {
             status: RationalBezierPowerBasisSubstitutionStatus::DegreeExceeded,
             degree: Some(degree),
@@ -345,9 +355,9 @@ pub fn substitute_rational_bezier_power_basis(
         .iter()
         .map(|point| point.weight.clone())
         .collect::<Vec<_>>();
-    let x_numerator = bernstein_scalars_to_power_basis(&weighted_x);
-    let y_numerator = bernstein_scalars_to_power_basis(&weighted_y);
-    let weight = bernstein_scalars_to_power_basis(&weights);
+    let x_numerator = bernstein_scalar_power_basis(&weighted_x);
+    let y_numerator = bernstein_scalar_power_basis(&weighted_y);
+    let weight = bernstein_scalar_power_basis(&weights);
 
     RationalBezierPowerBasisSubstitutionReport {
         status: RationalBezierPowerBasisSubstitutionStatus::Constructed,
@@ -367,10 +377,7 @@ pub fn substitute_rational_bezier_power_basis(
 /// `s = (t - knots[span_index]) / (knots[span_index + 1] - knots[span_index])`.
 /// Control extraction evaluates the B-spline blossom at
 /// `a^(p-j), b^j`, where `a` and `b` are the span endpoints and `p` is the
-/// degree. This is the standard de Boor/blossom relationship for B-splines;
-/// using the standard B-spline construction. The function is report-bearing because the exact EGC
-/// discipline requires knot ordering, span length, and exact divisions to be
-/// explicit evidence, not hidden preconditions.
+/// degree. Knot ordering, span length and exact division have distinct failure statuses.
 pub fn substitute_bspline_knot_span_power_basis(
     control_points: &[PolynomialCurvePoint2],
     knots: &[Real],
@@ -388,8 +395,7 @@ pub fn substitute_bspline_knot_span_power_basis(
             None,
         );
     }
-    if degree == 0 || degree > config.max_degree || degree > MAX_INTERNAL_BEZIER_POWER_BASIS_DEGREE
-    {
+    if degree == 0 || degree > config.max_degree {
         return bspline_span_report(
             BsplineKnotSpanSubstitutionStatus::InvalidDegree,
             degree,
@@ -399,7 +405,12 @@ pub fn substitute_bspline_knot_span_power_basis(
             None,
         );
     }
-    if knots.len() != control_points.len() + degree + 1 {
+    if control_points
+        .len()
+        .checked_add(degree)
+        .and_then(|n| n.checked_add(1))
+        != Some(knots.len())
+    {
         return bspline_span_report(
             BsplineKnotSpanSubstitutionStatus::InvalidKnotVectorLength,
             degree,
@@ -545,11 +556,8 @@ pub fn substitute_bspline_knot_span_power_basis(
 /// lifts them to homogeneous coordinates `(w_i*x_i, w_i*y_i, w_i)` and applies
 /// the same blossom/de Boor span extraction used by
 /// [`substitute_bspline_knot_span_power_basis`]. The returned curve is a
-/// [`RationalParametricCurve2`] over the normalized local span parameter; it
-/// intentionally does not divide by the extracted weight polynomial. This is
-/// the standard NURBS homogeneous construction from the standard homogeneous NURBS construction, kept at the exact-computation boundary so
-/// denominator/domain validity is replay evidence owned by downstream curve
-/// code, not an implicit side effect of substitution.
+/// [`RationalParametricCurve2`] over the normalized local span parameter.
+/// Its weight retains the denominator guard for replay on that domain.
 pub fn substitute_nurbs_knot_span_power_basis(
     control_points: &[RationalCurveControlPoint2],
     knots: &[Real],
@@ -567,8 +575,7 @@ pub fn substitute_nurbs_knot_span_power_basis(
             None,
         );
     }
-    if degree == 0 || degree > config.max_degree || degree > MAX_INTERNAL_BEZIER_POWER_BASIS_DEGREE
-    {
+    if degree == 0 || degree > config.max_degree {
         return nurbs_span_report(
             BsplineKnotSpanSubstitutionStatus::InvalidDegree,
             degree,
@@ -578,7 +585,12 @@ pub fn substitute_nurbs_knot_span_power_basis(
             None,
         );
     }
-    if knots.len() != control_points.len() + degree + 1 {
+    if control_points
+        .len()
+        .checked_add(degree)
+        .and_then(|n| n.checked_add(1))
+        != Some(knots.len())
+    {
         return nurbs_span_report(
             BsplineKnotSpanSubstitutionStatus::InvalidKnotVectorLength,
             degree,
@@ -656,19 +668,19 @@ pub fn substitute_nurbs_knot_span_power_basis(
         homogeneous_bezier_control_points.push(point);
     }
 
-    let x_numerator = bernstein_scalars_to_power_basis(
+    let x_numerator = bernstein_scalar_power_basis(
         &homogeneous_bezier_control_points
             .iter()
             .map(|point| point.x_numerator.clone())
             .collect::<Vec<_>>(),
     );
-    let y_numerator = bernstein_scalars_to_power_basis(
+    let y_numerator = bernstein_scalar_power_basis(
         &homogeneous_bezier_control_points
             .iter()
             .map(|point| point.y_numerator.clone())
             .collect::<Vec<_>>(),
     );
-    let weight = bernstein_scalars_to_power_basis(
+    let weight = bernstein_scalar_power_basis(
         &homogeneous_bezier_control_points
             .iter()
             .map(|point| point.weight.clone())
@@ -689,6 +701,7 @@ pub fn substitute_nurbs_knot_span_power_basis(
     )
 }
 
+/// Collect the requested span, its known domain and any extracted controls, publishing power coefficients only on success.
 fn bspline_span_report(
     status: BsplineKnotSpanSubstitutionStatus,
     degree: usize,
@@ -707,6 +720,7 @@ fn bspline_span_report(
     }
 }
 
+/// Collect the homogeneous controls reached before completion or failure and the optional normalized-span power basis.
 fn nurbs_span_report(
     status: BsplineKnotSpanSubstitutionStatus,
     degree: usize,
@@ -725,6 +739,7 @@ fn nurbs_span_report(
     }
 }
 
+/// Evaluate one polar-form value on a validated span by de Boor interpolation. Separate zero knot differences from failed sign or division decisions.
 fn bspline_blossom_point(
     control_points: &[PolynomialCurvePoint2],
     knots: &[Real],
@@ -765,6 +780,7 @@ fn bspline_blossom_point(
     Ok(work[degree].clone())
 }
 
+/// Apply the validated de Boor steps to (wx, wy, w), preserving zero weights and reporting failed knot divisions.
 fn bspline_blossom_homogeneous_point(
     control_points: &[RationalCurveControlPoint2],
     knots: &[Real],
@@ -818,6 +834,7 @@ fn bspline_blossom_homogeneous_point(
 mod basis;
 pub use basis::{bernstein_scalar_power_basis, bspline_span_basis_power_basis};
 
+/// Expand a nonempty Bernstein sequence of native degree in ascending powers, including trailing zeros.
 fn bernstein_scalars_to_power_basis(values: &[Real]) -> Vec<Real> {
     let degree = values.len() - 1;
     let mut coefficients = vec![Real::zero(); degree + 1];
@@ -836,6 +853,7 @@ fn bernstein_scalars_to_power_basis(values: &[Real]) -> Vec<Real> {
     coefficients
 }
 
+/// Compute a binomial coefficient for the native degree range, returning zero for k greater than n.
 fn binomial(n: usize, k: usize) -> u64 {
     if k > n {
         return 0;
@@ -848,24 +866,135 @@ fn binomial(n: usize, k: usize) -> u64 {
     result
 }
 
+/// Exact coefficient, domain and downstream elimination checks for polynomial and rational spans.
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
 
+    /// Embed a fixture integer exactly.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Construct a planar control with exact integer coordinates.
     fn point(x: i64, y: i64) -> PolynomialCurvePoint2 {
         PolynomialCurvePoint2::new(real(x), real(y))
     }
 
+    /// Pair integer control coordinates with the original homogeneous weight.
     fn weighted(x: i64, y: i64, weight: i64) -> RationalCurveControlPoint2 {
         RationalCurveControlPoint2::new(real(x), real(y), real(weight))
     }
 
+    /// The last Bernstein basis function is t⁴⁸. Alternating controls give (1−2t)⁴⁸.
+    /// Check both identities on the whole polynomial and on a clamped spline span.
+    #[test]
+    fn configured_high_degree_substitution_preserves_homogeneous_weights() {
+        use crate::{
+            CurveIntersectionResultantConfig, CurveIntersectionResultantStatus,
+            CurveResultantParameter, resultant_parametric_curve_intersection,
+            resultant_rational_parametric_curve_intersection,
+        };
+        let degree = 48;
+        let projection = CurveIntersectionResultantConfig {
+            max_resultant_degree: degree,
+            ..Default::default()
+        };
+        let axis = CurveResultantParameter::First;
+        let line = PolynomialParametricCurve2::new(vec![real(0), real(1)], vec![real(0)]);
+
+        let controls = (0..=degree)
+            .map(|i| point(i64::from(i == degree), if i % 2 == 0 { 1 } else { -1 }))
+            .collect::<Vec<_>>();
+        let weighted = controls
+            .iter()
+            .map(|p| RationalCurveControlPoint2::new(p.x.clone(), p.y.clone(), p.y.clone()))
+            .collect::<Vec<_>>();
+        let bezier = BezierPowerBasisSubstitutionConfig { max_degree: degree };
+        let span = BsplineKnotSpanSubstitutionConfig {
+            max_degree: degree,
+            ..Default::default()
+        };
+        let knots = [vec![real(-3); degree + 1], vec![real(2); degree + 1]].concat();
+        let mut monomial = vec![Real::zero(); degree + 1];
+        monomial[degree] = Real::one();
+        let mut alternating = vec![Real::one()];
+        for _ in 0..degree {
+            let mut next = vec![Real::zero(); alternating.len() + 1];
+            for (i, c) in alternating.iter().enumerate() {
+                next[i] += c;
+                next[i + 1] -= c * real(2);
+            }
+            alternating = next;
+        }
+        let curve = substitute_bezier_power_basis(&controls, bezier);
+        assert_eq!(
+            curve.status,
+            BezierPowerBasisSubstitutionStatus::Constructed
+        );
+        let spline =
+            substitute_bspline_knot_span_power_basis(&controls, &knots, degree, degree, span);
+        assert_eq!(spline.span_domain, Some((real(-3), real(2))));
+        for curve in [curve.power_basis.unwrap(), spline.power_basis.unwrap()] {
+            assert_eq!(curve.x_coefficients, monomial);
+            assert_eq!(curve.y_coefficients, alternating);
+            let report = resultant_parametric_curve_intersection(&curve, &line, axis, projection);
+            assert_eq!(report.status, CurveIntersectionResultantStatus::Constructed);
+            assert_eq!(report.resultant_coefficients, alternating);
+        }
+        let rational = substitute_rational_bezier_power_basis(&weighted, bezier);
+        let nurbs = substitute_nurbs_knot_span_power_basis(&weighted, &knots, degree, degree, span);
+        assert_eq!(nurbs.span_domain, Some((real(-3), real(2))));
+        let mut one = vec![Real::zero(); degree + 1];
+        one[0] = Real::one();
+        for curve in [
+            rational.homogeneous_power_basis.unwrap(),
+            nurbs.homogeneous_power_basis.unwrap(),
+        ] {
+            assert_eq!(curve.x_numerator, monomial);
+            assert_eq!(curve.y_numerator, one);
+            assert_eq!(curve.weight, alternating);
+            // Its affine ordinate is 1/W, so the y=0 section eliminates to one.
+            let report = resultant_rational_parametric_curve_intersection(
+                &curve,
+                &RationalParametricCurve2::from_polynomial(&line),
+                axis,
+                projection,
+            );
+            assert_eq!(report.status, CurveIntersectionResultantStatus::Constructed);
+            assert_eq!(report.resultant_coefficients, [Real::one()]);
+        }
+    }
+
+    /// An unrepresentable control-count plus knot order is a dimension failure before blossom indexing.
+    #[test]
+    fn knot_count_overflow_is_an_invalid_knot_vector() {
+        let config = BsplineKnotSpanSubstitutionConfig {
+            max_degree: usize::MAX,
+            ..Default::default()
+        };
+        let knots = [real(0), real(1)];
+        let polynomial =
+            substitute_bspline_knot_span_power_basis(&[point(0, 0)], &knots, usize::MAX, 0, config);
+        let rational = substitute_nurbs_knot_span_power_basis(
+            &[weighted(0, 0, 1)],
+            &knots,
+            usize::MAX,
+            0,
+            config,
+        );
+        assert_eq!(
+            polynomial.status,
+            BsplineKnotSpanSubstitutionStatus::InvalidKnotVectorLength
+        );
+        assert_eq!(rational.status, polynomial.status);
+        assert!(polynomial.power_basis.is_none());
+        assert!(rational.homogeneous_power_basis.is_none());
+    }
+
+    /// Check the complete ascending coefficient vectors of a quadratic control net.
     #[test]
     fn quadratic_bezier_substitution_expands_exact_power_basis() {
         let report = substitute_bezier_power_basis(
@@ -882,6 +1011,7 @@ mod tests {
         assert_eq!(curve.y_coefficients, vec![real(0), real(4), real(-4)]);
     }
 
+    /// Separate an empty net from refusal at the configured degree.
     #[test]
     fn bezier_substitution_reports_empty_and_degree_limit() {
         let empty =
@@ -902,6 +1032,7 @@ mod tests {
         assert!(too_large.power_basis.is_none());
     }
 
+    /// Expand a nonunit middle weight and check both numerators and denominator.
     #[test]
     fn rational_quadratic_bezier_substitution_expands_homogeneous_power_basis() {
         let report = substitute_rational_bezier_power_basis(
@@ -919,6 +1050,7 @@ mod tests {
         assert_eq!(curve.weight, vec![real(1), real(2), real(-2)]);
     }
 
+    /// Check the empty and degree-limit outcomes before publishing a homogeneous curve.
     #[test]
     fn rational_bezier_substitution_reports_empty_and_degree_limit() {
         let empty = substitute_rational_bezier_power_basis(
@@ -941,6 +1073,7 @@ mod tests {
         assert!(too_large.homogeneous_power_basis.is_none());
     }
 
+    /// Recover the middle span and check its normalized Bézier controls and power coefficients.
     #[test]
     fn quadratic_bspline_span_extracts_middle_bezier_segment_exactly() {
         let controls = [point(0, 0), point(1, 2), point(3, 2), point(4, 0)];
@@ -976,6 +1109,7 @@ mod tests {
         assert_eq!(curve.y_coefficients, vec![real(0), real(4), real(-2)]);
     }
 
+    /// Check invalid knot length, knot order, span indices and a repeated active span.
     #[test]
     fn bspline_span_reports_bad_knots_ranges_and_zero_spans() {
         let controls = [point(0, 0), point(1, 0), point(2, 0)];
@@ -1039,6 +1173,7 @@ mod tests {
         );
     }
 
+    /// Check all three homogeneous coordinates of an extracted weighted span.
     #[test]
     fn quadratic_nurbs_span_extracts_homogeneous_bezier_segment_exactly() {
         let controls = [
@@ -1084,6 +1219,7 @@ mod tests {
         assert_eq!(curve.weight, vec![real(1), real(2), real(-1)]);
     }
 
+    /// Exercise the knot preconditions shared with polynomial span extraction.
     #[test]
     fn nurbs_span_reuses_bspline_validation_statuses() {
         let controls = [weighted(0, 0, 1), weighted(1, 0, 1)];
@@ -1113,6 +1249,7 @@ mod tests {
     }
 
     proptest! {
+        /// Compare linear polynomial coefficients with the exact start point and endpoint differences.
         #[test]
         fn generated_linear_bezier_substitution_matches_endpoint_delta(
             x0 in -32_i16..=32,
@@ -1137,6 +1274,7 @@ mod tests {
             prop_assert_eq!(curve.y_coefficients, vec![real(y0), real(y1 - y0)]);
         }
 
+        /// Check numerator endpoint differences after weighting and the unreduced linear denominator.
         #[test]
         fn generated_linear_rational_bezier_substitution_keeps_homogeneous_weights(
             x0 in -16_i16..=16,
@@ -1169,6 +1307,7 @@ mod tests {
             prop_assert_eq!(curve.weight, vec![real(w0), real(w1 - w0)]);
         }
 
+        /// Check controls and power coefficients for a clamped linear segment.
         #[test]
         fn generated_linear_bspline_span_matches_segment_endpoints(
             x0 in -32_i16..=32,
@@ -1199,6 +1338,7 @@ mod tests {
             prop_assert_eq!(curve.y_coefficients, vec![real(y0), real(y1 - y0)]);
         }
 
+        /// Compare the weighted linear span with explicit homogeneous endpoint differences.
         #[test]
         fn generated_linear_nurbs_span_matches_homogeneous_segment(
             x0 in -16_i16..=16,

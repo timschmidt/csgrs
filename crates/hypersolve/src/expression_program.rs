@@ -50,7 +50,10 @@ pub enum UnaryOperation {
     /// Negation.
     Neg,
     /// Integer power. Nonpositive exponents require a nonzero base.
-    PowI(i64),
+    PowI(
+        /// Signed exponent of the source operation, including the full i64 range.
+        i64,
+    ),
     /// Nonnegative square root on nonnegative real operands.
     Sqrt,
     /// Sine of a real angle in radians.
@@ -76,9 +79,15 @@ pub enum UnaryOperation {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ExpressionNode {
     /// An authoritative exact scalar definition.
-    Constant(Real),
+    Constant(
+        /// Exact scalar retained in the executable definition.
+        Real,
+    ),
     /// A variable whose identifier occurs in the ordered binding table.
-    Variable(SymbolRef),
+    Variable(
+        /// Source symbol, resolved by identifier against the program’s ordered bindings.
+        SymbolRef,
+    ),
     /// A unary operation on an earlier node.
     Unary {
         /// Operation to evaluate.
@@ -192,9 +201,15 @@ impl ExpressionBudget {
 #[derive(Clone, Debug)]
 pub enum ExpressionError {
     /// Two binding slots name the same variable.
-    DuplicateVariable(SymbolId),
+    DuplicateVariable(
+        /// Identifier encountered a second time in the ordered variable list.
+        SymbolId,
+    ),
     /// A source variable has no binding slot.
-    UnboundVariable(SymbolId),
+    UnboundVariable(
+        /// Requested identifier absent from the program’s binding table.
+        SymbolId,
+    ),
     /// An operand is not an earlier node (including cycles and forward edges).
     InvalidReference {
         /// Index of the node being validated.
@@ -234,7 +249,10 @@ pub enum ExpressionError {
     },
     /// Native matrix construction failure, preserving the lattice diagnostic.
     #[cfg(feature = "interval-lattice")]
-    Lattice(hyperlattice::IntervalLatticeError),
+    Lattice(
+        /// Original error from constructing the interval Jacobian matrix.
+        hyperlattice::IntervalLatticeError,
+    ),
     /// The configured definition-entry limit was exceeded.
     SizeExhausted,
     /// The next graph work charge could not be admitted.
@@ -281,12 +299,14 @@ pub enum ExpressionError {
 }
 
 impl fmt::Display for ExpressionError {
+    /// Format the diagnostic variant and its payload with the expression-program prefix.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "expression program: {self:?}")
     }
 }
 
 impl std::error::Error for ExpressionError {
+    /// Expose the underlying scalar, interval or lattice failure when present.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             #[cfg(feature = "interval-lattice")]

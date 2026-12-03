@@ -148,6 +148,26 @@ fn eliminated_constants_obey_the_source_relation() {
             let mut constraint = Constraint::equality("comparison", residual);
             constraint.kind = kind;
             problem.add_constraint(constraint);
+            let mut literal = Problem::default();
+            let mut row = Constraint::equality("constant comparison", Expr::int(c));
+            row.kind = kind;
+            literal.add_constraint(row);
+            let block = hypersolve::SolverBlock::new(&literal.analyze());
+            assert_eq!(block.facts().constant_row_count, 1);
+            assert_eq!(
+                block.facts().has_exact_constant_contradiction(),
+                !satisfies,
+                "literal {c} with {kind:?}"
+            );
+            use hypersolve::SolverBlockRowKind;
+            let expected = match (satisfies, c) {
+                (false, _) => SolverBlockRowKind::ConstantCertifiedContradiction,
+                (true, 0) => SolverBlockRowKind::ConstantCertifiedZero,
+                (true, _) => SolverBlockRowKind::ConstantSatisfiedInequality,
+            };
+            assert_eq!(block.rows()[0].kind, expected);
+            assert!(expected.is_direct());
+            assert!(!expected.needs_nonlinear_proposal());
             let analysis = problem.analyze();
             let report = eliminate_affine_rows_with_substitution_classes(&analysis, &classes);
             let mut ctx = EvaluationContext::default();

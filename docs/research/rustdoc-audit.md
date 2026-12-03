@@ -41375,14 +41375,91 @@ Hypercurve benchmark dependencies `curvo` and `i_overlay`. Workspace formatting,
 the repository retention budget and the 15 audit-tool tests passed. The file
 inventory observed all 4,642 tracked paths, including 3,049 Rust files.
 
+## Ordered-field elimination, curve substitution and solver scheduling (3 December 2026)
+
+Started from `1ad709450` on main and rustdoc. Reviewed the ordered-field
+resultant engine, its bounded wrapper and the formal perturbation in
+`crates/hypersolve/src/ordered_field_resultant.rs` and its two submodules.
+Traced both projection paths to Hypercurve’s mapped chord section consumer,
+which checks the selected branch after elimination. Reviewed both resultant
+integration test sources, including factor multiplicity, original scales,
+fresh-process replay, cancellation and precise callback limits. Their private
+Rustdoc inventories contain 92 and 75 ordinary declarations respectively,
+including their support modules, and 29 handwritten trait members each.
+All have attached documentation. Seven derived members in each inventory
+have no locally attached prose. The expanded harnesses retain documentation
+on their 16 and 11 registered tests.
+
+Three independent witnesses failed on the starting implementation.
+
+- The last coefficient sign probe could cancel immediately before the bounded
+  matrix-size decision. The resultant now checks shared exhaustion there.
+  The regression observes the inner and outer failures, the uncancelled
+  matrix limit, and a successful retry on the same input.
+- Scheduling a literal inequality as if it were an equality certified a false
+  contradiction for −1 ≤ 0 and accepted zero for strict positivity. Solver
+  blocks and affine substitution now apply the same rule to the unweighted
+  sign. The regression checks the scheduling class, contradiction count and
+  direct handling for all five relations at −1, 0 and +1 against an independent
+  truth table. Candidate replay and affine elimination are checked separately.
+- All four curve-substitution entry points refused degree 48 with an explicit
+  allowance of 48. The exact forward-difference scalar converter now handles
+  degrees above the native expansion range. The fixture constructs the last
+  Bernstein basis function and the signed coefficients of (1−2t)⁴⁸, checks a
+  clamped span on [−3,2], and consumes both polynomial and homogeneous outputs
+  in intersection elimination. The rational denominator has a root at 1/2.
+  A second test covers unrepresentable knot-vector lengths before indexing.
+
+Reviewed the source of the remaining private declarations in both host library
+inventories, including field inverses and scaling, blossom extraction,
+bivariate factor reduction, Jacobian graph construction and regularity,
+Taylor error payloads and proposal-backend trait implementations. Review of
+these declarations does not grant whole-file credit for their surrounding
+implementation or configuration-specific tests.
+
+Reviewed the `EqualRadius2`, `Concentric2`, `Horizontal` and `Vertical` arms
+of sketch lowering. Radius equality compares the two scalar handles. Concentricity
+compares the two planar center coordinates. The orientation rows compare y and
+x respectively. Entity preflight owns positivity and nonzero-length checks.
+
+Recomputed the Horner and strict-Clippy archive manifests for
+`INTERVAL_REFACTOR_PROGRESS.md`. The cold tensor peak grew by 80 bytes under
+consuming translation and 16 bytes with the inline change in each of eight
+processes. Each comparison has 12,800 observations per variant. The second
+archive contains all 46 successful command records and their matching output
+digests. Its release audit lists 42 requirements with no missing commands.
+These measurements and historical lint outcomes describe the archived revisions.
+
+Private host library JSON with hidden items now attaches documentation to
+all **6,722 ordinary declarations and 200 handwritten trait members** with
+all features enabled, and all **6,058 ordinary declarations and 134 handwritten
+trait members** with defaults disabled. The respective 1,587 and 1,449 derived
+members still have no locally attached prose. The two inventories previously
+had 70 and 37 undocumented ordinary declarations. Anonymous records, derived
+semantics, non-library targets and other configurations remain separate review
+obligations. To recheck the authored-item result on a fresh private library
+JSON, use `scripts/check_rustdoc_items.py` and inspect the `role` of every
+entry in its `missing` array. Any `declaration` or `trait implementation member`
+in that array is a regression for the corresponding host configuration.
+
+The focused all-feature run passed 690 library and 73 integration tests.
+Another 13 scheduling, sketch and Horner checks and 13 downstream Hypercurve mapped
+section tests passed. The defaults-disabled run passed 14 curve-substitution
+tests and 15 resultant and substitution tests. The degree-48 composition,
+knot-length overflow, cancellation and constant relation regressions also
+passed in a 32-bit WASI Preview 1 guest. Both private HTML builds, all-feature
+all-target Hypersolve Clippy, workspace formatting and the audit-tool tests
+passed. The inventory read all 4,642 tracked paths, including 3,049 Rust files.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-16: Horner requalification rejects persistent stack growth”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `EqualRadius2`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Current firmware final images — 2026-11-16”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ParallelLines2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
-Continue with owning-crate implementations and remaining build/support files.
+Continue with Hypersolve’s unit-test configurations, including the large
+selected-fiber fixture module, and owning-crate implementations and remaining build/support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

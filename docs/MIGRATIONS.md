@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Configured curve degree and constant solver rows (2026-12-03)
+
+The Bézier, rational Bézier, B-spline span and NURBS span substitutions
+accept degrees above 32 when allowed by the caller’s `max_degree`.
+The default limit remains eight. The high-degree expansion uses exact forward
+differences. Span extraction returns coefficients in the normalized local
+parameter and retains the original knot interval. Rational output retains its
+homogeneous weight, including its zeros. An unrepresentable knot-vector
+length yields `InvalidKnotVectorLength` for an admitted degree.
+
+Handle `SolverBlockRowKind::ConstantSatisfiedInequality` when matching solver
+rows. Its nonzero residual satisfies the inequality. A zero residual that
+violates strict positivity now yields `ConstantCertifiedContradiction`.
+`ConstantCertifiedZero` denotes an accepted zero. Raw constant sign counts in
+problem analysis still describe the residual itself.
+
+Bounded ordered-field resultant admission reports `BudgetExhausted` if the
+last coefficient sign probe cancels before the matrix-size check. A fresh
+attempt evaluates the configured matrix allowance again.
+
 ## Selected algebraic fiber intervals and resource failures (2026-12-03)
 
 A closed fiber count accepts a singleton interval. It counts a multiple root

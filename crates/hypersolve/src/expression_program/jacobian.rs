@@ -26,8 +26,11 @@ use crate::{Expr, SymbolId};
 /// are not evidence of the association.
 #[derive(Clone, Debug)]
 pub struct JacobianProgram {
+    /// Original graph whose outputs and domain guards precede the generated partials.
     source: ExpressionProgram,
+    /// Distinct binding identifiers in derivative-column order.
     variables: Arc<[SymbolId]>,
+    /// Executable graph containing the source outputs and each requested derivative column.
     program: ExpressionProgram,
 }
 
@@ -206,12 +209,17 @@ impl ExpressionProgram {
     }
 }
 
+/// Append nodes to a shared expression definition under its final output and graph resource allowance.
 pub(super) struct Builder<'a> {
+    /// Working binding, node and output tables prior to final validation.
     pub(super) definition: ExpressionDefinition,
+    /// Final output count reserved in definition-size checks, including roots still to be appended.
     pub(super) outputs: usize,
+    /// Shared work, entry and cancellation authority for graph generation.
     pub(super) budget: &'a mut ExpressionBudget,
 }
 impl Builder<'_> {
+    /// Check entry capacity and charge work before appending a node and returning its index.
     pub(super) fn push(&mut self, node: ExpressionNode) -> Result<usize, ExpressionError> {
         self.budget.entries(&[
             self.definition.variables.len(),
@@ -224,6 +232,7 @@ impl Builder<'_> {
         self.definition.nodes.push(node);
         Ok(index)
     }
+    /// Multiply a local partial and its input derivative, reusing the designated zero and one nodes.
     pub(super) fn chain(
         &mut self,
         partial: usize,
@@ -245,6 +254,7 @@ impl Builder<'_> {
             })
         }
     }
+    /// Differentiate a local operator template, compile it and import its nodes with operand references bound to the source graph.
     pub(super) fn partial(
         &mut self,
         template: Expr,
@@ -288,6 +298,7 @@ impl Builder<'_> {
     }
 }
 
+/// Build the symbolic binary expression used by local differentiation and graph replay.
 pub(super) fn binary(operation: BinaryOperation, left: Expr, right: Expr) -> Expr {
     match operation {
         BinaryOperation::Add => left + right,
@@ -296,6 +307,7 @@ pub(super) fn binary(operation: BinaryOperation, left: Expr, right: Expr) -> Exp
         BinaryOperation::Div => left / right,
     }
 }
+/// Build the symbolic unary expression with the original operation and integer exponent, where applicable.
 pub(super) fn unary(operation: UnaryOperation, value: Expr) -> Expr {
     match operation {
         UnaryOperation::Neg => -value,

@@ -2,6 +2,7 @@
 
 use super::*;
 
+/// Remove trailing coefficients proved zero in the selected parent field. An unresolved sign stops inversion with its error.
 fn trim<C: SelectedAlgebraContext>(
     polynomial: &mut Vec<SelectedPolynomialValue>,
     policy: &C,
@@ -15,8 +16,8 @@ fn trim<C: SelectedAlgebraContext>(
     Ok(())
 }
 
-// `divisor` is monic by the caller's exact reciprocal proof. Removing the
-// highest coefficient is therefore an exact cancellation, not a zero guess.
+/// Divide ascending coefficients by a nonempty monic divisor in the parent field.
+/// Each leading term cancels exactly, leaving a remainder below the divisor degree.
 fn monic_div_rem(
     mut polynomial: Vec<SelectedPolynomialValue>,
     divisor: &[SelectedPolynomialValue],
@@ -42,6 +43,9 @@ fn monic_div_rem(
     Ok((quotient, polynomial))
 }
 
+/// Use an extended Euclidean computation against the defining polynomial to invert an extension value globally.
+/// A shared factor can prevent global inversion even when the value is nonzero on its selected root.
+/// In that case the caller can retain the local quotient. Arithmetic and strict sign failures propagate.
 pub(super) fn reciprocal<C: SelectedAlgebraContext>(
     value: &SelectedPolynomialValue,
     policy: &C,

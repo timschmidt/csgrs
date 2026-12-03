@@ -18,6 +18,7 @@ pub struct OrderedFieldResultantConfig {
 }
 
 impl Default for OrderedFieldResultantConfig {
+    /// Allow one million coefficient calls and 262,144 Sylvester matrix entries.
     fn default() -> Self {
         Self {
             max_coefficient_operations: 1_000_000,
@@ -30,7 +31,10 @@ impl Default for OrderedFieldResultantConfig {
 #[derive(Debug)]
 pub enum BoundedOrderedFieldResultantError<E> {
     /// The caller's exact coefficient authority declined.
-    Coefficient(E),
+    Coefficient(
+        /// Unmodified error from the supplied coefficient field.
+        E,
+    ),
     /// The configured coefficient-context call allowance was reached.
     OperationLimit {
         /// Configured allowance.
@@ -61,15 +65,21 @@ pub struct OrderedFieldResultant<C> {
     pub coefficient_operations: usize,
 }
 
+/// Bounded elimination failure with the original coefficient error as its payload.
 type Error<E> = BoundedOrderedFieldResultantError<E>;
 
+/// Charge calls to a shared coefficient authority across admission, elimination and output scans.
 pub(super) struct Counted<'a, F> {
+    /// Borrow the caller’s field so intermediate coefficients retain their original dependencies.
     pub(super) field: &'a mut F,
+    /// Maximum permitted coefficient callbacks for this attempt.
     pub(super) limit: usize,
+    /// Callback slots consumed, including the current call if its arithmetic fails.
     pub(super) calls: usize,
 }
 
 impl<F> Counted<'_, F> {
+    /// Check shared exhaustion and the local call limit before incrementing the callback count.
     fn tick<E>(&mut self) -> Result<(), Error<E>> {
         if crate::work_budget::exhaustion().is_some() {
             return Err(Error::BudgetExhausted);
@@ -83,39 +93,48 @@ impl<F> Counted<'_, F> {
 }
 
 impl<C, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContext<C> for Counted<'_, F> {
+    /// Distinguish callback refusal from either the local cap or the enclosing work scope.
     type Error = Error<F::Error>;
 
+    /// Charge one callback to embed an exact scalar.
     fn constant(&mut self, value: &Real) -> Result<C, Self::Error> {
         self.tick()?;
         self.field.constant(value).map_err(Error::Coefficient)
     }
+    /// Charge one callback to add coefficients in their source field.
     fn add(&mut self, a: &C, b: &C) -> Result<C, Self::Error> {
         self.tick()?;
         self.field.add(a, b).map_err(Error::Coefficient)
     }
+    /// Charge one callback to multiply coefficients in their source field.
     fn multiply(&mut self, a: &C, b: &C) -> Result<C, Self::Error> {
         self.tick()?;
         self.field.multiply(a, b).map_err(Error::Coefficient)
     }
+    /// Charge one callback to apply an exact real scale.
     fn scale(&mut self, value: &C, scale: &Real) -> Result<C, Self::Error> {
         self.tick()?;
         self.field.scale(value, scale).map_err(Error::Coefficient)
     }
+    /// Charge one callback for the authoritative sign of a coefficient.
     fn sign(&mut self, value: &C) -> Result<Ordering, Self::Error> {
         self.tick()?;
         self.field.sign(value).map_err(Error::Coefficient)
     }
+    /// Charge the separated-sign probe even if it returns no decision.
     fn sign_if_separated(&mut self, value: &C) -> Result<Option<Ordering>, Self::Error> {
         self.tick()?;
         self.field
             .sign_if_separated(value)
             .map_err(Error::Coefficient)
     }
+    /// Forward projective normalization if requested. Resultant evaluation preserves the original scale and never invokes this hook.
     fn normalize_positive_scale(&mut self, values: &mut [C]) {
         // Resultants preserve actual values. The shared engine never calls
         // projective normalization; the retained context's contract is intact.
         self.field.normalize_positive_scale(values);
     }
+    /// Expose the underlying replay limit without consuming a coefficient operation.
     fn remainder_elimination_budget(&self) -> Option<usize> {
         self.field.remainder_elimination_budget()
     }
@@ -129,7 +148,8 @@ impl<C, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContext<C> fo
 ///
 /// The call counter does not bound a field operation, coefficient growth,
 /// retained or temporary heap bytes, or cancellation latency inside the field.
-/// Failed calls retain no failed cache state and can be retried with new limits.
+/// After the degree scan, observed cancellation or a prior shared denial takes
+/// precedence over the matrix-size check. Local counters are fresh on retry.
 pub fn resultant_bivariate_ordered_field<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     first: &[Vec<C>],
     second: &[Vec<C>],
@@ -150,6 +170,10 @@ pub fn resultant_bivariate_ordered_field<C: Clone, F: OrderedFieldPolynomialCont
                 }
             }
         }
+    }
+    // The final sign callback can cancel after its entry check.
+    if crate::work_budget::exhaustion().is_some() {
+        return Err(Error::BudgetExhausted);
     }
     if let [Some(m), Some(n)] = degrees {
         let dimension = m.checked_add(n).ok_or(Error::SizeOverflow)?;

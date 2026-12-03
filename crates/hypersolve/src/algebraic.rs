@@ -91,6 +91,7 @@ pub struct AlgebraicRootRefinementComparisonConfig {
 }
 
 impl Default for AlgebraicRootRefinementComparisonConfig {
+    /// Select the certified stages of APPROXIMATE_512, allowing sixteen rounds of one bisection per root.
     fn default() -> Self {
         Self {
             policy: PredicatePolicy::APPROXIMATE_512,

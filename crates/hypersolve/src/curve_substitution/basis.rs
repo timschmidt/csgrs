@@ -15,7 +15,7 @@ pub fn bernstein_scalar_power_basis(values: &[Real]) -> Vec<Real> {
     let Some(degree) = values.len().checked_sub(1) else {
         return Vec::new();
     };
-    if degree <= MAX_INTERNAL_BEZIER_POWER_BASIS_DEGREE {
+    if degree <= NATIVE_BERNSTEIN_MAX_DEGREE {
         // Share the existing native conversion and its arithmetic order on
         // the degree range where its fixed-width binomial products are safe.
         return bernstein_scalars_to_power_basis(values);

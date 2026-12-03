@@ -93,16 +93,24 @@ pub enum TaylorError {
         lane: Option<usize>,
     },
     /// Native interval resource, domain or representation failure.
-    Interval(hyperinterval::IntervalError),
+    Interval(
+        /// Native interval arithmetic failure encountered while building the enclosure.
+        hyperinterval::IntervalError,
+    ),
     /// Original validation, resource, cancellation or scalar diagnostic.
-    Expression(ExpressionError),
+    Expression(
+        /// Source program failure, including its work, domain or binding diagnostic.
+        ExpressionError,
+    ),
 }
 impl fmt::Display for TaylorError {
+    /// Format the construction failure together with its variant and payload.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Taylor construction: {self:?}")
     }
 }
 impl std::error::Error for TaylorError {
+    /// Expose the original interval or expression diagnostic when construction wrapped one.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Expression(error) => Some(error),
@@ -112,6 +120,7 @@ impl std::error::Error for TaylorError {
     }
 }
 impl From<ExpressionError> for TaylorError {
+    /// Preserve a source expression failure during Taylor construction.
     fn from(error: ExpressionError) -> Self {
         Self::Expression(error)
     }
@@ -412,6 +421,7 @@ fn derive(
 }
 
 impl From<hyperinterval::IntervalError> for TaylorError {
+    /// Preserve an interval arithmetic failure during Taylor construction.
     fn from(error: hyperinterval::IntervalError) -> Self {
         Self::Interval(error)
     }

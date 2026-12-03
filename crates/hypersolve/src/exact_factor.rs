@@ -743,6 +743,8 @@ pub fn quadratic_bernstein_to_power([start, control, end]: [&Real; 3]) -> [Real;
     ]
 }
 
+/// Enumerate a positive integer’s divisors in ascending order, counting its square root once.
+/// The rational-root search limits the input before this trial-division scan.
 fn positive_divisors(value: u64) -> Vec<u64> {
     let mut low = Vec::new();
     let mut high = Vec::new();

@@ -21,14 +21,19 @@ pub enum TaylorPolynomialError {
         node: usize,
     },
     /// Original domain, precision, resource, cancellation or scalar diagnostic.
-    Taylor(TaylorError),
+    Taylor(
+        /// Failure of the underlying Taylor enclosure used by this polynomial operation.
+        TaylorError,
+    ),
 }
 impl fmt::Display for TaylorPolynomialError {
+    /// Format the polynomial-map failure and its diagnostic payload.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Taylor polynomial map: {self:?}")
     }
 }
 impl std::error::Error for TaylorPolynomialError {
+    /// Expose the underlying Taylor failure for construction and evaluation diagnostics.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Taylor(e) => Some(e),
@@ -37,16 +42,19 @@ impl std::error::Error for TaylorPolynomialError {
     }
 }
 impl From<TaylorError> for TaylorPolynomialError {
+    /// Wrap an originating Taylor-model failure.
     fn from(e: TaylorError) -> Self {
         Self::Taylor(e)
     }
 }
 impl From<ExpressionError> for TaylorPolynomialError {
+    /// Retain the expression failure through the nested Taylor diagnostic.
     fn from(e: ExpressionError) -> Self {
         Self::Taylor(e.into())
     }
 }
 impl From<hyperinterval::IntervalError> for TaylorPolynomialError {
+    /// Retain the interval arithmetic failure through the nested Taylor diagnostic.
     fn from(e: hyperinterval::IntervalError) -> Self {
         Self::Taylor(e.into())
     }

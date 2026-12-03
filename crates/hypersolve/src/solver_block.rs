@@ -17,9 +17,11 @@ use crate::symbolic::ExprDegree;
 pub enum SolverBlockRowKind {
     /// Source row is disabled and not part of the active solve.
     Inactive,
-    /// Active constant row proved exactly zero before iteration.
+    /// The constant is exactly zero and the source relation accepts zero.
     ConstantCertifiedZero,
-    /// Active constant row proved nonzero before iteration.
+    /// A nonzero constant lies on the admitted side of an inequality.
+    ConstantSatisfiedInequality,
+    /// The constant violates its source relation, including zero on a strict positive row.
     ConstantCertifiedContradiction,
     /// Active constant row whose sign cannot be certified structurally.
     ConstantUnknown,
@@ -39,6 +41,7 @@ impl SolverBlockRowKind {
         matches!(
             self,
             Self::Inactive
+                | Self::ConstantSatisfiedInequality
                 | Self::ConstantCertifiedZero
                 | Self::ConstantCertifiedContradiction
                 | Self::ConstantUnknown
@@ -75,7 +78,7 @@ pub struct SolverBlockFacts {
     pub active_row_count: usize,
     /// Disabled source constraints.
     pub inactive_row_count: usize,
-    /// Active rows solved or rejected by constant facts.
+    /// Active constant rows, including those with unresolved signs.
     pub constant_row_count: usize,
     /// Active constant rows that are exact contradictions.
     pub constant_contradiction_count: usize,
@@ -112,7 +115,9 @@ impl SolverBlockFacts {
 /// Solver scheduling layer built from a problem analysis.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SolverBlock {
+    /// Scheduling decisions in source order, including disabled rows.
     rows: Vec<SolverBlockRow>,
+    /// Aggregate row classes and active Jacobian dependency count.
     facts: SolverBlockFacts,
 }
 
@@ -142,6 +147,7 @@ impl SolverBlock {
                 structural_jacobian_nonzeros += facts.dependent_columns.len();
                 match kind {
                     SolverBlockRowKind::ConstantCertifiedZero
+                    | SolverBlockRowKind::ConstantSatisfiedInequality
                     | SolverBlockRowKind::ConstantCertifiedContradiction
                     | SolverBlockRowKind::ConstantUnknown => constant_row_count += 1,
                     SolverBlockRowKind::AffineForm => affine_form_row_count += 1,
@@ -201,18 +207,20 @@ impl SolverBlock {
     }
 }
 
+/// Classify the source relation before scheduling affine or nonlinear work. Unknown constant signs require later replay.
 fn classify_row(facts: &ConstraintFacts, has_affine_form: bool) -> SolverBlockRowKind {
     if !facts.active {
         return SolverBlockRowKind::Inactive;
     }
     if facts.is_constant_row() {
-        if facts.is_known_zero_constant_row() {
-            return SolverBlockRowKind::ConstantCertifiedZero;
-        }
-        if facts.is_known_nonzero_constant_row() {
-            return SolverBlockRowKind::ConstantCertifiedContradiction;
-        }
-        return SolverBlockRowKind::ConstantUnknown;
+        return match facts.residual_constant_sign {
+            None => SolverBlockRowKind::ConstantUnknown,
+            Some(sign) if !facts.kind.accepts_sign(sign) => {
+                SolverBlockRowKind::ConstantCertifiedContradiction
+            }
+            Some(hyperreal::RealSign::Zero) => SolverBlockRowKind::ConstantCertifiedZero,
+            Some(_) => SolverBlockRowKind::ConstantSatisfiedInequality,
+        };
     }
     if facts.is_affine_row() {
         return if has_affine_form {

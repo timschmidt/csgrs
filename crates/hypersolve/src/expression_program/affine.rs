@@ -28,9 +28,13 @@ pub struct AffineParameterization {
 /// alone do not establish the transformation's meaning.
 #[derive(Clone, Debug)]
 pub struct AffineProgram {
+    /// Original validated graph retained for replay.
     source: ExpressionProgram,
+    /// Selected binding, scale and offset defining the change of parameter.
     parameterization: Arc<AffineParameterization>,
+    /// Executable transformed graph with output scaling applied.
     program: ExpressionProgram,
+    /// Transformed node for each original node before output scaling.
     mapping: Arc<[usize]>,
 }
 impl AffineProgram {

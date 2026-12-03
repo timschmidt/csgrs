@@ -14,7 +14,10 @@ use crate::{CurveResultantParameter, OrderedFieldPolynomialContext};
 #[derive(Debug)]
 pub enum OrderedFieldResultantError<E> {
     /// The caller's arithmetic, embedding or exact-sign authority declined.
-    Context(E),
+    Context(
+        /// Original error returned by the coefficient operation.
+        E,
+    ),
     /// Checked dimensions or a fallible temporary allocation were unavailable.
     /// This is not a configured degree limit or a geometric zero.
     StorageUnavailable,
@@ -23,8 +26,10 @@ pub enum OrderedFieldResultantError<E> {
     BudgetExhausted,
 }
 
+/// Result of a working polynomial operation, preserving the original field error type.
 type Result<T, E> = std::result::Result<T, OrderedFieldResultantError<E>>;
 
+/// Observe an earlier resource denial or a pending cancellation without charging another promotion.
 fn check<E>() -> Result<(), E> {
     if crate::work_budget::exhaustion().is_some() {
         Err(OrderedFieldResultantError::BudgetExhausted)
@@ -33,6 +38,7 @@ fn check<E>() -> Result<(), E> {
     }
 }
 
+/// Reserve capacity for the requested entries. Return a storage error on a capacity or allocation failure.
 fn reserve<T, E>(size: usize) -> Result<Vec<T>, E> {
     let mut values = Vec::new();
     values
@@ -41,6 +47,7 @@ fn reserve<T, E>(size: usize) -> Result<Vec<T>, E> {
     Ok(values)
 }
 
+/// Remove trailing coefficients whose exact sign is zero. A failed sign decision stops the scan.
 fn trim<C, F: OrderedFieldPolynomialContext<C>>(
     values: &mut Vec<C>,
     field: &mut F,
@@ -110,11 +117,17 @@ fn oriented<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     Ok(result)
 }
 
-struct PolynomialArithmetic<'a, F>(&'a mut F);
+/// Ring operations on ascending retained-variable coefficients. An empty vector represents zero.
+struct PolynomialArithmetic<'a, F>(
+    /// The same base-field authority validates coefficients and performs arithmetic throughout elimination.
+    &'a mut F,
+);
 impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>>
     for PolynomialArithmetic<'_, F>
 {
+    /// Propagate coefficient, checked storage and shared work failures through the determinant.
     type Error = OrderedFieldResultantError<F::Error>;
+    /// Embed a scalar as a constant polynomial, using the empty representation for known zero.
     fn constant(&mut self, value: &Real) -> Result<Vec<C>, F::Error> {
         check()?;
         if value.definitely_zero() {
@@ -127,6 +140,7 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
             ])
         }
     }
+    /// Add overlapping coefficients in the field and copy the longer operand’s remaining terms.
     fn add(&mut self, a: &Vec<C>, b: &Vec<C>) -> Result<Vec<C>, F::Error> {
         check()?;
         let mut result = reserve(a.len().max(b.len()))?;
@@ -143,6 +157,7 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
         }
         Ok(result)
     }
+    /// Convolve ascending coefficients with checked output length and cancellation checks between products.
     fn multiply(&mut self, a: &Vec<C>, b: &Vec<C>) -> Result<Vec<C>, F::Error> {
         check()?;
         if a.is_empty() || b.is_empty() {
@@ -185,6 +200,7 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
             })
             .collect()
     }
+    /// Apply the supplied scalar to each coefficient, preserving exact determinant magnitude.
     fn scale(&mut self, value: &Vec<C>, scale: &Real) -> Result<Vec<C>, F::Error> {
         check()?;
         value
@@ -197,6 +213,7 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
             })
             .collect()
     }
+    /// Negate the polynomial by scaling each coefficient by minus one.
     fn negate(&mut self, value: Vec<C>) -> Result<Vec<C>, F::Error> {
         self.scale(&value, &Real::from(-1))
     }
@@ -205,10 +222,12 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
 impl<C: Clone, F: OrderedFieldPolynomialContext<C>> crate::resultant::BezoutArithmetic<Vec<C>>
     for PolynomialArithmetic<'_, F>
 {
+    /// Form the Bézout entry difference by adding the negative of the second polynomial.
     fn subtract(&mut self, a: &Vec<C>, b: &Vec<C>) -> Result<Vec<C>, F::Error> {
         let negative = self.scale(b, &Real::from(-1))?;
         self.add(a, &negative)
     }
+    /// Permit skipping a term only when every coefficient has a separated proof of zero.
     fn is_zero(&mut self, values: &Vec<C>) -> Result<bool, F::Error> {
         for value in values {
             check()?;
@@ -226,6 +245,7 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> crate::resultant::BezoutArit
 }
 
 impl<F> PolynomialArithmetic<'_, F> {
+    /// Evaluate a nonempty degree-d polynomial at a projective pair (a,b) as the sum of cᵢ aⁱ bᵈ⁻ⁱ.
     fn homogeneous_value<C: Clone>(
         &mut self,
         coefficients: &[Vec<C>],
@@ -246,6 +266,7 @@ impl<F> PolynomialArithmetic<'_, F> {
         }
         Ok(sum)
     }
+    /// Raise a retained-variable polynomial to a nonnegative integer power by repeated squaring.
     fn power<C: Clone>(
         &mut self,
         mut value: Vec<C>,

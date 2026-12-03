@@ -16,9 +16,13 @@ use crate::expression_program::JacobianProgram;
 /// and arguments through the validated constructors and `enclose_regular`.
 #[derive(Clone, Debug)]
 pub struct RegularJacobianEnclosure {
+    /// Source-bound derivative program whose regularity was checked.
     program: JacobianProgram,
+    /// Owned Cartesian input bounds in source binding order.
     arguments: Vec<DyadicInterval>,
+    /// Requested dyadic grid for evaluation of the graph.
     precision: i32,
+    /// Enclosures of source outputs followed by partials in column-major order.
     values: Vec<DyadicInterval>,
 }
 impl RegularJacobianEnclosure {
@@ -128,6 +132,7 @@ impl JacobianProgram {
     }
 }
 impl DyadicArithmetic<'_> {
+    /// Check the open smooth domains of sqrt, asin, acos and acosh when required. Other operations rely on their ordinary interval guards.
     pub(super) fn regular_input(
         &mut self,
         operation: UnaryOperation,

@@ -1357,13 +1357,7 @@ fn classify_eliminated_affine_row(
         return;
     };
     report.reduced_zero_rows += usize::from(sign == RealSign::Zero);
-    let satisfied = match kind {
-        ConstraintKind::Equality | ConstraintKind::Soft => sign == RealSign::Zero,
-        ConstraintKind::LessOrEqual => sign != RealSign::Positive,
-        ConstraintKind::GreaterOrEqual => sign != RealSign::Negative,
-        ConstraintKind::GreaterThan => sign == RealSign::Positive,
-    };
-    if satisfied {
+    if kind.accepts_sign(sign) {
         report.reduced_satisfied_constant_rows += 1;
     } else {
         report.reduced_contradiction_rows += 1;

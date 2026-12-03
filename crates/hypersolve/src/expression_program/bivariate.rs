@@ -61,6 +61,7 @@ impl ExpressionProgram {
     }
 }
 
+/// Append nested Horner evaluation at two existing nodes. Empty rows and the empty grid contribute zero. Every generated node uses the builder’s shared allowance.
 fn append_bivariate(
     builder: &mut Builder<'_>,
     polynomial: &BivariatePolynomial,

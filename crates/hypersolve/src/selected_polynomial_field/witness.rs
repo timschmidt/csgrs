@@ -5,6 +5,8 @@ use crate::{
     AlgebraicRootRepresentation, AlgebraicRootValidationReport, AlgebraicRootValidationStatus,
 };
 
+/// Recover a scalar from retained recursive witnesses or a parameter-independent extension quotient.
+/// A missing witness or failed scalar division declines this optional representation.
 pub(super) fn represented(value: &SelectedPolynomialValue) -> Option<Real> {
     match &value.0.coordinates {
         Coordinates::Recursive(scalar) => (scalar
@@ -27,6 +29,8 @@ pub(super) fn represented(value: &SelectedPolynomialValue) -> Option<Real> {
     }
 }
 
+/// Seek a native linear or quadratic root strictly inside the open selector, then replay the original equation in the parent field.
+/// Missing or undecided optional evidence declines compression. A resource denial or hard field error propagates.
 pub(super) fn parent_image<C: SelectedAlgebraContext>(
     parent: &SelectedPolynomialField,
     defining: &[SelectedPolynomialValue],

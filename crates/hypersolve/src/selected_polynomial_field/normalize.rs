@@ -2,10 +2,9 @@
 
 use super::*;
 
-// Every denominator here is positive at the selected tuple, by the private
-// value constructors. Clearing them multiplies the whole polynomial by one
-// positive factor. Recursing through the parent coefficients removes another
-// common positive factor; no coefficient is independently rescaled.
+/// Lift the tuple to one selected field and clear its positive denominators together.
+/// Normalize parent coefficients under a single common scale before rebuilding each numerator.
+/// Incompatible fields or failed arithmetic return an error before publishing the tuple.
 pub(super) fn positive_scale(
     field: &SelectedPolynomialField,
     values: &[SelectedPolynomialValue],
@@ -84,8 +83,8 @@ pub(super) fn positive_scale(
     }
 }
 
-// Prefix/suffix products avoid rebuilding every other-denominator product for
-// each coefficient. The products are reduced in the same admitted field.
+/// Multiply each numerator by the product of the other denominators in input order.
+/// Prefix and suffix products use the supplied multiplication and propagate its first failure.
 fn clear_denominators<T: Clone>(
     parts: Vec<(T, T)>,
     one: T,

@@ -344,6 +344,7 @@ pub struct RootIsolationConfig {
 }
 
 impl Default for RootIsolationConfig {
+    /// Use APPROXIMATE_512 with no width target and no optional singleton bisections.
     fn default() -> Self {
         Self {
             policy: PredicatePolicy::APPROXIMATE_512,
@@ -580,6 +581,7 @@ pub struct BernsteinSubdivisionConfig {
 }
 
 impl Default for BernsteinSubdivisionConfig {
+    /// Use APPROXIMATE_512 and permit up to 32 subdivision levels.
     fn default() -> Self {
         Self {
             policy: PredicatePolicy::APPROXIMATE_512,

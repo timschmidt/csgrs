@@ -9,16 +9,24 @@ use super::*;
 #[derive(Clone, Debug)]
 pub enum TaylorOperand {
     /// An original source certificate.
-    Model(Arc<TaylorModel>),
+    Model(
+        /// Shared base certificate retaining the original parameters and certified domain.
+        Arc<TaylorModel>,
+    ),
     /// A generated model, including its whole stage history.
-    Polynomial(TaylorPolynomialModel),
+    Polynomial(
+        /// Operand with its source association, generated stages and final range.
+        TaylorPolynomialModel,
+    ),
 }
 impl From<Arc<TaylorModel>> for TaylorOperand {
+    /// Share the supplied source certificate as an operand for subsequent joins.
     fn from(model: Arc<TaylorModel>) -> Self {
         Self::Model(model)
     }
 }
 impl From<TaylorPolynomialModel> for TaylorOperand {
+    /// Move a generated model into the operand, retaining its complete stage history.
     fn from(model: TaylorPolynomialModel) -> Self {
         Self::Polynomial(model)
     }
