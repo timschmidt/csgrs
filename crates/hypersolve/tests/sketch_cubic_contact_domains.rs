@@ -1,0 +1,175 @@
+//! Candidate-domain regressions for oriented cubic tangency, G2 and parametric C2.
+
+#[path = "../fuzz/fuzz_targets/support/projected_cubic_g2.rs"]
+mod projected_cubic_g2;
+
+#[path = "support/sketch_contact.rs"]
+mod sketch_contact;
+
+use hypersolve::{SketchEntityHandle, SketchLineEndpoint, SketchSolveProblem};
+use sketch_contact::check_replay;
+
+/// Make an XY workplane through the origin with the identity frame.
+fn xy(s: &mut SketchSolveProblem) -> SketchEntityHandle {
+    let origin = s.add_point3d("origin", 0.into(), 0.into(), 0.into());
+    let normal = s.add_normal3d("q", 1.into(), 0.into(), 0.into(), 0.into());
+    s.add_workplane("XY", origin, normal)
+}
+
+/// At t = 0 the planar velocity is (3,0). Spatial controls also move in Z,
+/// so collapsing the XY velocity leaves a regular spatial curve.
+fn cubic(s: &mut SketchSolveProblem, name: &str, spatial: bool) -> SketchEntityHandle {
+    let [a, b, c, d] = [0, 1, 2, 3].map(|x: i32| {
+        let n = format!("{name}{x}");
+        if spatial {
+            s.add_point3d(n, x.into(), 0.into(), x.into())
+        } else {
+            s.add_point2d(n, x.into(), 0.into())
+        }
+    });
+    if spatial {
+        s.add_cubic3(name, a, b, c, d)
+    } else {
+        s.add_cubic2(name, a, b, c, d)
+    }
+}
+
+/// Both the selected line direction and the curve derivative must survive projection.
+#[test]
+fn cubic_line_requires_both_measured_directions() {
+    use SketchLineEndpoint::Start;
+    for (spatial_line, spatial_cubic) in [(false, false), (true, false), (true, true)] {
+        let mut s = SketchSolveProblem::new();
+        let a = cubic(&mut s, "a", spatial_cubic);
+        let t = s.add_parameter("t", 0.into());
+        let h = if spatial_line {
+            let plane = xy(&mut s);
+            let p = s.add_point3d("p", 0.into(), 0.into(), 0.into());
+            let q = s.add_point3d("end", 1.into(), 0.into(), 1.into());
+            let l = s.add_line_segment3("line", p, q);
+            if spatial_cubic {
+                s.add_projected_cubic_curve_line_tangent3("contact", plane, a, t, l, Start)
+            } else {
+                s.add_projected_cubic_line_tangent3("contact", plane, a, t, l, Start)
+            }
+        } else {
+            let p = s.add_point2d("p", 0.into(), 0.into());
+            let q = s.add_point2d("end", 1.into(), 0.into());
+            let l = s.add_line_segment2("line", p, q);
+            s.add_cubic_line_tangent2("contact", a, t, l, Start)
+        };
+        for name in ["a1.x", "end.x"] {
+            for x in [0, -1] {
+                check_replay(&s, h, &[(name, x)], &[3 + usize::from(spatial_line)]);
+            }
+        }
+    }
+}
+
+/// Equal zero curvature is defined for the two straight regular jets. Vanishing
+/// speed invalidates G1 and G2 even when all denominator-cleared equations vanish.
+#[test]
+fn cubic_pairs_require_regular_oriented_tangents_for_g1_and_g2() {
+    for spatial in [false, true] {
+        for g2 in [false, true] {
+            let mut s = SketchSolveProblem::new();
+            let a = cubic(&mut s, "a", spatial);
+            let b = cubic(&mut s, "b", spatial);
+            let t = s.add_parameter("t", 0.into());
+            let h = match (spatial, g2) {
+                (true, true) => {
+                    let p = xy(&mut s);
+                    s.add_projected_cubic_curve_cubic_curve_g2_continuity3("contact", p, a, t, b, t)
+                }
+                (true, false) => {
+                    let p = xy(&mut s);
+                    s.add_projected_cubic_curve_cubic_curve_tangent3("contact", p, a, t, b, t)
+                }
+                (false, true) => s.add_cubic_cubic_g2_continuity2("contact", a, t, b, t),
+                (false, false) => s.add_cubic_cubic_tangent2("contact", a, t, b, t),
+            };
+            let orientation = 3 + usize::from(spatial);
+            for name in ["a1.x", "b1.x"] {
+                for x in [0, -1] {
+                    check_replay(&s, h, &[(name, x)], &[orientation]);
+                }
+            }
+            if g2 {
+                check_replay(&s, h, &[("a2.y", 1), ("b2.y", -1)], &[orientation + 2]);
+            }
+        }
+    }
+}
+
+/// C2 compares the two parameterized jets. Equal stationary jets with nonzero
+/// acceleration satisfy its coordinate equations in XY and in projection.
+#[test]
+fn equal_stationary_jets_admit_parametric_c2() {
+    for spatial in [false, true] {
+        let mut s = SketchSolveProblem::new();
+        let a = cubic(&mut s, "a", spatial);
+        let b = cubic(&mut s, "b", spatial);
+        let t = s.add_parameter("t", 0.into());
+        let h = if spatial {
+            let plane = xy(&mut s);
+            s.add_projected_cubic_curve_cubic_curve_c2_continuity3("join", plane, a, t, b, t)
+        } else {
+            s.add_cubic_cubic_c2_continuity2("join", a, t, b, t)
+        };
+        check_replay(&s, h, &[("a1.x", 0), ("b1.x", 0)], &[]);
+    }
+}
+
+/// The nonconstant cubic x(t) = 3t(2t−1)² returns to the origin at t = 1/2.
+/// Its zero velocity makes curvature undefined even though both curvature numerators vanish.
+#[test]
+fn interior_stationary_point_cannot_certify_a_g2_construction() {
+    let mut s = SketchSolveProblem::new();
+    let [p, q, r, u] =
+        [0_i32, 1, -2, 3].map(|x| s.add_point2d(format!("p{x}"), x.into(), 0.into()));
+    let a = s.add_cubic2("fold", p, q, r, u);
+    let b = cubic(&mut s, "b", false);
+    let half = hyperreal::Rational::from(1) / hyperreal::Rational::from(2);
+    let t = s.add_parameter("t", half.into());
+    let zero = s.add_parameter("zero", 0.into());
+    s.add_cubic_cubic_g2_continuity2("join", a, t, b, zero);
+    let certificate = hypersolve::certify_sketch_construction(&s);
+    assert_eq!(
+        certificate.status,
+        hypersolve::SketchConstructionCertificateStatus::ReplayRejected
+    );
+    let replay = certificate.residual_replay;
+    assert_eq!(replay.certified_violation_rows, 1);
+    assert_eq!(replay.certified_satisfied_rows, 5);
+    assert!(matches!(
+        replay.rows[3].status,
+        hypersolve::CertifiedCandidateStatus::CertifiedViolation { .. }
+    ));
+}
+
+/// Reproduce the projected G2 fuzz packet with a vertical unit control step.
+/// Moving the next control along the line changes speed while preserving zero curvature.
+#[test]
+fn projected_vertical_g2_allows_positive_changes_of_speed() {
+    // Original fuzz packet with mode 2, dx = 0, dy = 1 and a unit displacement.
+    let mut packet = [0; 30];
+    packet[0] = 2;
+    packet[11] = 4;
+    packet[12] = 5;
+    projected_cubic_g2::check_packet(&packet);
+    let mut s = SketchSolveProblem::new();
+    let plane = xy(&mut s);
+    let [a, b, c, join, e, f, g] = [0_i32, 1, 2, 3, 4, 5, 6]
+        .map(|y| s.add_point3d(format!("p{y}"), 0.into(), y.into(), 0.into()));
+    let first = s.add_cubic3("first", a, b, c, join);
+    let second = s.add_cubic3("second", join, e, f, g);
+    let one = s.add_parameter("one", 1.into());
+    let zero = s.add_parameter("zero", 0.into());
+    let h = s.add_projected_cubic_curve_cubic_curve_g2_continuity3(
+        "join", plane, first, one, second, zero,
+    );
+    check_replay(&s, h, &[("p4.y", 5)], &[]);
+    check_replay(&s, h, &[("p4.y", 3)], &[4]);
+    check_replay(&s, h, &[("p4.y", 2)], &[4]);
+    check_replay(&s, h, &[("p4.x", 1)], &[3, 5]);
+}

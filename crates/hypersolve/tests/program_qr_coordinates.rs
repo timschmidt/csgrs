@@ -1,13 +1,16 @@
+//! Exact factors, strict proof outcomes and resource boundaries for unpivoted QR coordinates.
 #![cfg(feature = "qr-coordinates")]
 use hyperreal::Real;
 use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionProgram, QrCoordinateRequest},
 };
+/// Allocate a fresh structural entry and work allowance for each independent construction.
 fn budget() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
 #[test]
+/// Check the exact fifths in Q and both positive diagonal lengths against a 3–4–5 basis.
 fn exact_rotated_frame_is_built_without_an_authored_inverse() {
     let [x, y] = [SymbolId(0), SymbolId(1)];
     let source =
@@ -39,12 +42,14 @@ fn exact_rotated_frame_is_built_without_an_authored_inverse() {
     );
     assert_eq!(qr.reconstruction_evidence().len(), 4);
 }
+/// Compile an n-output zero field over n ordered symbols, including the empty program.
 fn source(n: usize) -> ExpressionProgram {
     let variables: Vec<_> = (0..n)
         .map(|i| SymbolId(u32::try_from(i).unwrap()))
         .collect();
     ExpressionProgram::compile(&vec![Expr::int(0); n], &variables, &mut budget()).unwrap()
 }
+/// Associate the supplied matrix with consecutive variables and a zero origin.
 fn request(basis: Vec<Vec<Real>>) -> QrCoordinateRequest {
     let n = basis.len();
     QrCoordinateRequest {
@@ -55,10 +60,12 @@ fn request(basis: Vec<Vec<Real>>) -> QrCoordinateRequest {
         origin: vec![Real::zero(); n],
     }
 }
+/// Form an exact rational coefficient from integers with a nonzero denominator.
 fn ratio(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 #[test]
+/// Compare Q, R and residual lengths with independent rational values and inspect every strict receipt.
 fn three_dimensional_decomposition_has_independent_exact_expected_factors() {
     let basis = vec![
         vec![12.into(), (-51).into(), 4.into()],
@@ -113,6 +120,7 @@ fn three_dimensional_decomposition_has_independent_exact_expected_factors() {
     assert_eq!(qr.reconstruction_evidence().len(), 9);
 }
 #[test]
+/// Exercise a radical reflection, negative axis, nearly dependent rational columns and the empty frame.
 fn algebraic_reflections_near_dependence_and_unit_dimension_keep_exact_meaning() {
     let qr = source(2)
         .qr_coordinates(
@@ -168,6 +176,7 @@ fn algebraic_reflections_near_dependence_and_unit_dimension_keep_exact_meaning()
     );
 }
 #[test]
+/// Check that dependence, undecided zero identities, malformed rows and binding errors stay distinguishable.
 fn dependent_unknown_and_malformed_inputs_have_distinct_outcomes() {
     use hypersolve::expression_program::{
         CoordinateError, ExpressionError, QrCoordinateError as E,
@@ -235,6 +244,7 @@ fn dependent_unknown_and_malformed_inputs_have_distinct_outcomes() {
     ));
 }
 #[test]
+/// Exercise the exact work threshold, insufficient entries, cancellation and reuse of the original source.
 fn final_work_entry_exhaustion_cancellation_and_retry_preserve_atomicity() {
     use hypersolve::expression_program::{
         CoordinateError, ExpressionError, QrCoordinateError as E,

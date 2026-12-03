@@ -1,3 +1,4 @@
+//! Compare endpoint jets of affine planar cubics, including matching constant controls.
 #![no_main]
 
 use hyperreal::Real;

@@ -1,14 +1,14 @@
 //! Exact contact domains for circular arcs paired with cubic jets or another selected arc.
 
-#[path = "support/arc_contact.rs"]
-mod arc_contact;
+#[path = "support/sketch_contact.rs"]
+mod sketch_contact;
 
-use arc_contact::check_replay;
 use hypersolve::{
     SketchArcEndpoint::Start,
     SketchArcTangencyBranch, SketchConstraintHandle, SketchSolveProblem,
     SketchTangentOrientation::{self, Clockwise, CounterClockwise},
 };
+use sketch_contact::check_replay;
 
 /// Controls with velocity (0,6) and radial acceleration −6 at parameter zero.
 /// At radius six the speed and acceleration terms in the contact equation cancel.

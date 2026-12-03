@@ -1184,16 +1184,11 @@ pub enum SketchConstraintKind {
         /// Signed orientation branch for the outgoing cubic tangent.
         orientation: SketchTangentOrientation,
     },
-    /// 2D cubic-Bezier tangent to a selected line endpoint at a retained parameter.
+    /// Constrain the selected line endpoint to the cubic point at the retained parameter.
     ///
-    /// Lowering evaluates the retained cubic point and derivative exactly in
-    /// Bernstein form, constrains the selected line endpoint to the curve
-    /// point, emits `B'(t) x line_tangent == 0`, and emits
-    /// `B'(t) . line_tangent >= 0` for the same-direction tangent branch.
-    /// No derivative or line vector is normalized. Degenerate tangents and the
-    /// usual segment domain for `t` remain explicit preflight/domain
-    /// obligations, following the exact-geometric-computation model. The derivative control-net formula is the standard
-    /// de Casteljau/Bernstein construction; see the Bernstein/de Casteljau construction.
+    /// The line direction points from that endpoint toward the other endpoint. Replay
+    /// requires zero cross product and strictly positive dot product with the Bernstein
+    /// derivative. Use a parameter range constraint to restrict evaluation to the segment.
     CubicLineTangent2 {
         /// Retained 2D cubic Bezier entity.
         cubic: SketchEntityHandle,
@@ -1204,19 +1199,11 @@ pub enum SketchConstraintKind {
         /// Endpoint of the line used for incidence and outgoing tangent.
         line_endpoint: SketchLineEndpoint,
     },
-    /// Projected 3D line endpoint tangent to a retained 2D cubic Bezier.
+    /// Constrain a projected line endpoint and outgoing direction against a planar cubic.
     ///
-    /// Lowering proves the workplane unit-quaternion guard, projects the
-    /// selected 3D line endpoint and outgoing 3D line tangent into exact
-    /// workplane `U/V` coordinates, evaluates the retained cubic point and
-    /// derivative exactly in Bernstein form, then emits endpoint incidence,
-    /// tangent-support, and same-direction branch rows. No projected tangent,
-    /// cubic derivative, or workplane axis is normalized. This keeps the
-    /// source frame, curve, parameter, endpoint, and branch as retained proof
-    /// objects in the sense of the exact-geometric-computation model. The workplane frame follows the unit-quaternion construction, the Bernstein derivative follows the Bernstein/de Casteljau construction,
-    /// the Bernstein/de Casteljau construction, and the retained
-    /// line/curve tangency vocabulary follows the geometric-constraint literature, "Geometric
-    /// Constraint Solver".
+    /// Replay checks the unit workplane frame and endpoint incidence in its U/V coordinates.
+    /// The projected line direction and the planar derivative must have zero cross product
+    /// and strictly positive dot product. A line normal to the plane fails this branch.
     ProjectedCubicLineTangent3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1229,19 +1216,11 @@ pub enum SketchConstraintKind {
         /// Endpoint of the 3D line used for incidence and outgoing tangent.
         line_endpoint: SketchLineEndpoint,
     },
-    /// Projected 3D line endpoint tangent to a retained 3D cubic Bezier.
+    /// Constrain a spatial cubic and a selected line endpoint in workplane coordinates.
     ///
-    /// Lowering proves the workplane unit-quaternion guard, projects the
-    /// selected 3D line endpoint and outgoing line tangent, projects the 3D
-    /// cubic control net relative to the same workplane origin, evaluates the
-    /// projected cubic point and derivative exactly in Bernstein form, then
-    /// replays endpoint incidence, tangent support, and same-direction branch
-    /// rows. Projection is linear, so differentiating the projected control
-    /// net is the same exact polynomial proof as projecting the 3D derivative;
-    /// no vector is normalized. This does so by retaining the frame, curve, parameter, line
-    /// endpoint, and branch as proof objects. The workplane frame follows
-    /// the unit-quaternion construction, and the
-    /// Bernstein derivative follows the Bernstein/de Casteljau construction.
+    /// Replay checks the unit frame and projects the cubic controls and outgoing line into U/V.
+    /// The endpoint must coincide with the projected cubic point. The projected derivative
+    /// and line direction must have zero cross product and strictly positive dot product.
     ProjectedCubicCurveLineTangent3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1254,18 +1233,11 @@ pub enum SketchConstraintKind {
         /// Endpoint of the 3D line used for incidence and outgoing tangent.
         line_endpoint: SketchLineEndpoint,
     },
-    /// Projected G1 tangency between two retained 3D cubic Bezier carriers.
+    /// Require oriented G1 contact between two projected spatial cubics.
     ///
-    /// Lowering proves the workplane unit-quaternion guard, projects both 3D
-    /// cubic control nets relative to the same workplane origin, evaluates
-    /// both projected cubic points and derivatives exactly in Bernstein form,
-    /// then replays point incidence, derivative support, and same-direction
-    /// branch rows. Projection is linear, so the derivative of each projected
-    /// control net is the exact projected derivative; no derivative vector,
-    /// workplane axis, or angle is normalized. This keeps the frame, two
-    /// curves, two retained parameters, and the orientation branch as proof
-    /// objects in the exact-geometric-computation model. The
-    /// quaternion frame follows the unit-quaternion construction, and the Bernstein derivative follows the Bernstein/de Casteljau construction.
+    /// Replay checks the unit frame and compares positions and derivatives at the retained
+    /// parameters in workplane coordinates. Positions must coincide. Zero cross product and
+    /// strictly positive dot product certify collinear, nonzero, equally oriented velocities.
     ProjectedCubicCurveCubicCurveTangent3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1278,20 +1250,10 @@ pub enum SketchConstraintKind {
         /// Parameter on the second cubic.
         second_parameter: SketchParameterHandle,
     },
-    /// Projected parametric C2 continuity between two retained 3D cubic Beziers.
+    /// Require parametric C2 contact between two projected spatial cubics.
     ///
-    /// Lowering proves the workplane unit-quaternion guard, projects both 3D
-    /// cubic control nets relative to the same retained workplane origin, and
-    /// evaluates point, first derivative, and second derivative exactly in
-    /// Bernstein form at the retained parameters. It then emits coordinate
-    /// equality rows for `B_a(t_a) = B_b(t_b)`,
-    /// `B_a'(t_a) = B_b'(t_b)`, and `B_a''(t_a) = B_b''(t_b)` in projected
-    /// `U/V` coordinates. This is intentionally parametric C2, not geometric
-    /// G2 curvature continuity, and it performs no speed, curvature, or frame
-    /// normalization through primitive floats. The retained proof-object model
-    /// follows the exact-geometric-computation model; the
-    /// quaternion workplane frame follows the unit-quaternion construction; and the Bernstein derivative control nets
-    /// follow the Bernstein/de Casteljau construction.
+    /// Replay checks the unit frame and equates the two U/V positions, velocities and
+    /// accelerations at the retained parameters. Matching stationary jets satisfy these rows.
     ProjectedCubicCurveCubicCurveC2Continuity3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1304,20 +1266,11 @@ pub enum SketchConstraintKind {
         /// Parameter on the second cubic.
         second_parameter: SketchParameterHandle,
     },
-    /// Projected geometric G2 continuity between retained 3D cubic Beziers.
+    /// Require regular oriented G2 contact between two projected spatial cubics.
     ///
-    /// Lowering proves the workplane unit-quaternion guard, projects both 3D
-    /// cubic control nets into exact workplane `U/V` coordinates, and evaluates
-    /// point, first derivative, and second derivative in Bernstein form at the
-    /// retained parameters. It emits point coincidence, same-direction tangent
-    /// branch rows, and the denominator-cleared signed-curvature equality
-    /// `cross(Ba',Ba'')^2 * |Bb'|^6 - cross(Bb',Bb'')^2 * |Ba'|^6 == 0`,
-    /// plus `cross(Ba',Ba'') * cross(Bb',Bb'') >= 0` for the same signed
-    /// curvature branch. This is geometric G2, not parametric C2; no speed,
-    /// curvature, or frame vector is normalized. The retained proof-object
-    /// model follows the exact-geometric-computation model; the
-    /// quaternion frame follows the unit-quaternion construction; and the Bernstein derivative control nets follow
-    /// the Bernstein/de Casteljau construction.
+    /// Replay checks the unit frame and applies the planar signed-curvature equations of
+    /// [`SketchConstraintKind::CubicCubicG2Continuity2`] to the projected jets. Each
+    /// projected velocity must be nonzero, even when the spatial velocity is normal to the plane.
     ProjectedCubicCurveCubicCurveG2Continuity3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1330,17 +1283,11 @@ pub enum SketchConstraintKind {
         /// Parameter on the second cubic.
         second_parameter: SketchParameterHandle,
     },
-    /// 2D cubic-Bezier tangent to another cubic Bezier at retained parameters.
+    /// Require oriented G1 contact at the retained parameters of two planar cubics.
     ///
-    /// Lowering evaluates both retained cubic points and derivatives exactly
-    /// in Bernstein form, emits coordinate coincidence for the two curve
-    /// points, and certifies a same-direction derivative branch with
-    /// `B_a'(t_a) x B_b'(t_b) == 0` and
-    /// `B_a'(t_a) . B_b'(t_b) >= 0`. This is a retained differential
-    /// constraint, not a sampled curve heuristic. Degenerate derivative and
-    /// segment-domain assumptions stay in explicit preflight/domain reports,
-    /// while the
-    /// derivative formula follows the Bernstein/de Casteljau model.
+    /// The two Bernstein positions must coincide. The derivatives for increasing parameter
+    /// must have zero cross product and strictly positive dot product. Parameter ranges
+    /// are separate sketch constraints.
     CubicCubicTangent2 {
         /// First retained 2D cubic Bezier entity.
         first: SketchEntityHandle,
@@ -1351,18 +1298,12 @@ pub enum SketchConstraintKind {
         /// Parameter on the second cubic.
         second_parameter: SketchParameterHandle,
     },
-    /// Geometric G2 curvature continuity between two retained 2D cubic Beziers.
+    /// Require oriented G1 contact and equal signed curvature between two planar cubics.
     ///
-    /// Lowering evaluates both cubic points, first derivatives, and second
-    /// derivatives exactly in Bernstein form. It emits point coincidence,
-    /// same-direction tangent branch rows, and a polynomial signed-curvature
-    /// equality:
-    /// `cross(Ba',Ba'')^2 * |Bb'|^6 - cross(Bb',Bb'')^2 * |Ba'|^6 == 0`,
-    /// plus `cross(Ba',Ba'') * cross(Bb',Bb'') >= 0` for the same signed
-    /// curvature branch. This is geometric G2, not parametric C2; no speed or
-    /// curvature value is normalized through primitive floats. Degenerate
-    /// derivative assumptions stay explicit, while the derivative control nets follow
-    /// the Bernstein/de Casteljau construction.
+    /// For velocities v and w and respective accelerations a and b, replay requires
+    /// `cross(v,a)² |w|⁶ = cross(w,b)² |v|⁶` and `cross(v,a) cross(w,b) ≥ 0`.
+    /// The strictly positive G1 dot product excludes zero speeds before these equations
+    /// can certify contact. Both curvatures may be zero.
     CubicCubicG2Continuity2 {
         /// First retained 2D cubic Bezier entity.
         first: SketchEntityHandle,
@@ -1373,15 +1314,10 @@ pub enum SketchConstraintKind {
         /// Parameter on the second cubic.
         second_parameter: SketchParameterHandle,
     },
-    /// Parametric C2 continuity between two retained 2D cubic Beziers.
+    /// Require equal parameterized jets at the retained parameters of two planar cubics.
     ///
-    /// Lowering evaluates both cubic points, first derivatives, and second
-    /// derivatives exactly in Bernstein form, then emits coordinate equality
-    /// rows for `B_a(t_a) = B_b(t_b)`, `B_a'(t_a) = B_b'(t_b)`, and
-    /// `B_a''(t_a) = B_b''(t_b)`. This is intentionally parametric C2, not a
-    /// sampled or normalized geometric-curvature test. Segment-domain and
-    /// degeneracy assumptions remain explicit obligations, following the exact-geometric-computation model, while the derivative
-    /// control nets follow the Bernstein/de Casteljau construction.
+    /// Replay equates both coordinates of position, velocity and acceleration.
+    /// The two velocities may vanish, including when the common acceleration is nonzero.
     CubicCubicC2Continuity2 {
         /// First retained 2D cubic Bezier entity.
         first: SketchEntityHandle,
@@ -2130,25 +2066,25 @@ pub enum SketchResidualFormKind {
     CubicLineTangentEndpointIncidencePolynomial,
     /// Exact cubic derivative/line tangent cross-product proof row.
     CubicLineTangentCrossProductPredicate,
-    /// Exact cubic derivative/line tangent dot-product branch predicate.
+    /// Exact cubic derivative/line tangent strictly positive dot-product branch predicate.
     CubicLineTangentDotProductPredicate,
     /// Exact projected endpoint coordinate-incidence row for cubic-line tangency.
     ProjectedCubicLineTangentEndpointIncidencePolynomial,
     /// Exact projected cubic derivative/line tangent cross-product proof row.
     ProjectedCubicLineTangentCrossProductPredicate,
-    /// Exact projected cubic derivative/line tangent dot-product branch predicate.
+    /// Exact projected cubic derivative/line tangent strictly positive dot-product branch predicate.
     ProjectedCubicLineTangentDotProductPredicate,
     /// Exact projected 3D cubic endpoint incidence row for cubic-line tangency.
     ProjectedCubicCurveLineTangentEndpointIncidencePolynomial,
     /// Exact projected 3D cubic derivative/line tangent cross-product proof row.
     ProjectedCubicCurveLineTangentCrossProductPredicate,
-    /// Exact projected 3D cubic derivative/line tangent dot-product branch predicate.
+    /// Exact projected 3D cubic derivative/line tangent strictly positive dot-product branch predicate.
     ProjectedCubicCurveLineTangentDotProductPredicate,
     /// Exact projected 3D cubic/cubic point incidence proof row.
     ProjectedCubicCurveCubicCurveTangentPointIncidencePolynomial,
     /// Exact projected 3D cubic/cubic derivative cross-product proof row.
     ProjectedCubicCurveCubicCurveTangentCrossProductPredicate,
-    /// Exact projected 3D cubic/cubic derivative dot-product branch predicate.
+    /// Exact projected 3D cubic/cubic derivative strictly positive dot-product branch predicate.
     ProjectedCubicCurveCubicCurveTangentDotProductPredicate,
     /// Exact projected 3D cubic/cubic C2 point coordinate equality proof row.
     ProjectedCubicCurveCubicCurveC2PointPolynomial,
@@ -2160,7 +2096,7 @@ pub enum SketchResidualFormKind {
     ProjectedCubicCurveCubicCurveG2PointIncidencePolynomial,
     /// Exact projected 3D cubic/cubic G2 tangent cross-product proof row.
     ProjectedCubicCurveCubicCurveG2TangentCrossProductPredicate,
-    /// Exact projected 3D cubic/cubic G2 tangent dot-product branch predicate.
+    /// Exact projected 3D cubic/cubic G2 tangent strictly positive dot-product branch predicate.
     ProjectedCubicCurveCubicCurveG2TangentDotProductPredicate,
     /// Exact projected 3D cubic/cubic G2 signed-curvature magnitude proof row.
     ProjectedCubicCurveCubicCurveG2CurvatureMagnitudePolynomial,
@@ -2170,13 +2106,13 @@ pub enum SketchResidualFormKind {
     CubicCubicTangentPointIncidencePolynomial,
     /// Exact cubic/cubic derivative cross-product proof row.
     CubicCubicTangentCrossProductPredicate,
-    /// Exact cubic/cubic derivative dot-product branch predicate.
+    /// Exact cubic/cubic derivative strictly positive dot-product branch predicate.
     CubicCubicTangentDotProductPredicate,
     /// Exact cubic/cubic G2 point coordinate-incidence proof row.
     CubicCubicG2PointIncidencePolynomial,
     /// Exact cubic/cubic G2 derivative cross-product proof row.
     CubicCubicG2TangentCrossProductPredicate,
-    /// Exact cubic/cubic G2 derivative dot-product branch predicate.
+    /// Exact cubic/cubic G2 derivative strictly positive dot-product branch predicate.
     CubicCubicG2TangentDotProductPredicate,
     /// Exact cubic/cubic G2 signed-curvature magnitude proof row.
     CubicCubicG2CurvatureMagnitudePolynomial,
@@ -3315,13 +3251,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a retained 2D cubic-Bezier/line tangent relation.
+    /// Constrain the selected line endpoint to the cubic point at the retained parameter.
     ///
-    /// The selected line endpoint is constrained to the exact cubic point at
-    /// `parameter`, and the outgoing line direction is constrained to the same
-    /// direction as the exact cubic derivative. Segment-domain and
-    /// nondegenerate-tangent assumptions are explicit sketch obligations, not
-    /// hidden normalizations.
+    /// See [`SketchConstraintKind::CubicLineTangent2`] for the replay equations.
     pub fn add_cubic_line_tangent2(
         &mut self,
         name: impl Into<String>,
@@ -3333,11 +3265,9 @@ impl SketchSolveProblem {
         tangency::cubic_line_tangent2(self, name, cubic, parameter, line, line_endpoint).handle
     }
 
-    /// Add a retained 2D cubic-Bezier/cubic-Bezier tangent relation.
+    /// Require oriented G1 contact at the retained parameters of two planar cubics.
     ///
-    /// The two exact cubic points are constrained to coincide and their exact
-    /// derivatives are constrained to the same tangent branch. Segment-domain
-    /// and nonzero-derivative assumptions remain explicit obligations.
+    /// See [`SketchConstraintKind::CubicCubicTangent2`] for the replay equations.
     pub fn add_cubic_cubic_tangent2(
         &mut self,
         name: impl Into<String>,
@@ -3350,10 +3280,9 @@ impl SketchSolveProblem {
             .handle
     }
 
-    /// Add retained geometric G2 curvature continuity between two cubics.
+    /// Require oriented G1 contact and equal signed curvature between two planar cubics.
     ///
-    /// The proof package keeps point/tangent replay and adds exact
-    /// signed-curvature equality after clearing speed denominators.
+    /// See [`SketchConstraintKind::CubicCubicG2Continuity2`] for the replay equations.
     pub fn add_cubic_cubic_g2_continuity2(
         &mut self,
         name: impl Into<String>,
@@ -3373,11 +3302,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a retained parametric C2 continuity relation between two cubics.
+    /// Require equal parameterized jets at the retained parameters of two planar cubics.
     ///
-    /// The proof package equates exact point, first derivative, and second
-    /// derivative coordinates. This keeps parameterization explicit instead of
-    /// smuggling geometric curvature normalization into lowering.
+    /// See [`SketchConstraintKind::CubicCubicC2Continuity2`] for the replay equations.
     pub fn add_cubic_cubic_c2_continuity2(
         &mut self,
         name: impl Into<String>,
@@ -3700,11 +3627,9 @@ impl SketchSolveProblem {
             .handle
     }
 
-    /// Add projected 3D line/cubic tangency at a retained cubic parameter.
+    /// Constrain a projected line endpoint and outgoing direction against a planar cubic.
     ///
-    /// The selected 3D line endpoint and outgoing tangent are projected into
-    /// the workplane and replayed against the exact 2D cubic point and
-    /// derivative. The same-direction tangent branch is explicit.
+    /// See [`SketchConstraintKind::ProjectedCubicLineTangent3`] for the replay equations.
     pub fn add_projected_cubic_line_tangent3(
         &mut self,
         name: impl Into<String>,
@@ -3726,11 +3651,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add projected 3D line/3D-cubic tangency at a retained cubic parameter.
+    /// Constrain a spatial cubic and a selected line endpoint in workplane coordinates.
     ///
-    /// The selected 3D line endpoint, line tangent, and cubic control net are
-    /// projected into the workplane before exact Bernstein point/derivative
-    /// replay. The same-direction tangent branch is explicit.
+    /// See [`SketchConstraintKind::ProjectedCubicCurveLineTangent3`] for the replay equations.
     pub fn add_projected_cubic_curve_line_tangent3(
         &mut self,
         name: impl Into<String>,
@@ -3752,11 +3675,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add projected G1 tangency between retained 3D cubic Bezier carriers.
+    /// Require oriented G1 contact between two projected spatial cubics.
     ///
-    /// Both cubic control nets are projected into the retained workplane, then
-    /// exact Bernstein point/derivative replay emits point incidence,
-    /// derivative collinearity, and same-direction branch rows.
+    /// See [`SketchConstraintKind::ProjectedCubicCurveCubicCurveTangent3`] for the replay equations.
     pub fn add_projected_cubic_curve_cubic_curve_tangent3(
         &mut self,
         name: impl Into<String>,
@@ -3778,11 +3699,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add projected parametric C2 continuity between retained 3D cubics.
+    /// Require parametric C2 contact between two projected spatial cubics.
     ///
-    /// Both 3D cubic control nets are projected into the retained workplane,
-    /// then exact Bernstein replay emits projected point, velocity, and
-    /// acceleration equality rows.
+    /// See [`SketchConstraintKind::ProjectedCubicCurveCubicCurveC2Continuity3`] for the replay equations.
     pub fn add_projected_cubic_curve_cubic_curve_c2_continuity3(
         &mut self,
         name: impl Into<String>,
@@ -3804,11 +3723,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add projected geometric G2 continuity between retained 3D cubics.
+    /// Require regular oriented G2 contact between two projected spatial cubics.
     ///
-    /// Both 3D cubic control nets are projected into the retained workplane,
-    /// then exact Bernstein replay emits projected point, tangent branch, and
-    /// denominator-cleared signed-curvature equality rows.
+    /// See [`SketchConstraintKind::ProjectedCubicCurveCubicCurveG2Continuity3`] for the replay equations.
     pub fn add_projected_cubic_curve_cubic_curve_g2_continuity3(
         &mut self,
         name: impl Into<String>,
@@ -9029,7 +8946,7 @@ impl SketchSolveProblem {
                     format!("{} cubic tangent orientation", constraint.name),
                     parts.tangent_dot,
                     SketchResidualStrategy::CubicLineTangent,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }
@@ -9092,7 +9009,7 @@ impl SketchSolveProblem {
                     format!("{} projected cubic tangent orientation", constraint.name),
                     parts.tangent.tangent_dot,
                     SketchResidualStrategy::ProjectedCubicLineTangent,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }
@@ -9154,7 +9071,7 @@ impl SketchSolveProblem {
                     format!("{} projected 3D cubic tangent orientation", constraint.name),
                     parts.tangent.tangent_dot,
                     SketchResidualStrategy::ProjectedCubicCurveLineTangent,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }
@@ -9222,7 +9139,7 @@ impl SketchSolveProblem {
                     ),
                     parts.tangent.tangent_dot,
                     SketchResidualStrategy::ProjectedCubicCurveCubicCurveTangent,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }
@@ -9438,8 +9355,7 @@ impl SketchSolveProblem {
             } => {
                 // This is the curve/curve differential package: exact
                 // Bernstein point coincidence plus unnormalized derivative
-                // cross/dot predicates. Degenerate derivative handling stays
-                // a reportable domain/preflight concern.
+                // cross/dot predicates. Strict orientation excludes stationary derivatives.
                 let Some(parts) = self.cubic_cubic_tangent_exprs(
                     first,
                     first_parameter,
@@ -9475,7 +9391,7 @@ impl SketchSolveProblem {
                     format!("{} cubic tangent orientation", constraint.name),
                     parts.tangent_dot,
                     SketchResidualStrategy::CubicCubicTangent,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
             }
@@ -9524,7 +9440,7 @@ impl SketchSolveProblem {
                     format!("{} g2 cubic tangent orientation", constraint.name),
                     parts.tangent_dot,
                     SketchResidualStrategy::CubicCubicG2Continuity,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
                 self.push_residual(
@@ -9552,8 +9468,7 @@ impl SketchSolveProblem {
                 second,
                 second_parameter,
             } => {
-                // Parametric C2 continuity is deliberately stricter than
-                // geometric smoothness. It equates point, velocity, and
+                // Parametric C2 equates point, velocity, and
                 // acceleration vectors exactly, preserving the retained
                 // parameterization as proof input.
                 let Some(parts) = self.cubic_cubic_c2_exprs(
@@ -9723,7 +9638,7 @@ impl SketchSolveProblem {
                     format!("{} projected 3D g2 tangent orientation", constraint.name),
                     parts.g2.tangent_dot,
                     SketchResidualStrategy::ProjectedCubicCurveCubicCurveG2Continuity,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
                 self.push_residual(

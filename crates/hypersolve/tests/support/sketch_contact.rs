@@ -64,6 +64,13 @@ pub(super) fn check_replay(
                 | Form::ProjectedArcCubicCurveTangentOrientationPredicate
                 | Form::ProjectedArcCubicCurveSecondOrderOrientationPredicate
                 | Form::ArcArcTangentRadiusBranchPredicate
+                | Form::CubicLineTangentDotProductPredicate
+                | Form::ProjectedCubicLineTangentDotProductPredicate
+                | Form::ProjectedCubicCurveLineTangentDotProductPredicate
+                | Form::CubicCubicTangentDotProductPredicate
+                | Form::ProjectedCubicCurveCubicCurveTangentDotProductPredicate
+                | Form::CubicCubicG2TangentDotProductPredicate
+                | Form::ProjectedCubicCurveCubicCurveG2TangentDotProductPredicate
         );
         assert_eq!(row.kind == hypersolve::ConstraintKind::GreaterThan, strict);
     }

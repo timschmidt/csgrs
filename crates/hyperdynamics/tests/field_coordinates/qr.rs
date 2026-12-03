@@ -1,12 +1,16 @@
+//! Source-bound field, Picard, Taylor, endpoint transport and fresh-process QR checks.
 use super::*;
 use hyperdynamics::field::coordinates::{QrCoordinateField, QrFieldError};
 use hyperreal::Real;
+/// Return a scaled 3–4–5 rotation whose columns diagonalize the saddle field.
 fn basis() -> Vec<Vec<Real>> {
     vec![vec![3.into(), (-4).into()], vec![4.into(), 3.into()]]
 }
+/// Build exact field coefficients from integer numerators and nonzero denominators.
 fn ratio(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Build the source saddle whose QR-frame velocity is (x, −y).
 fn rotated() -> ExpressionField<2> {
     let x = Expr::anonymous_symbol(X);
     let y = Expr::anonymous_symbol(Y);
@@ -19,6 +23,7 @@ fn rotated() -> ExpressionField<2> {
     )
 }
 #[test]
+/// Check the diagonalized field and Jacobian, including exact evaluations under the retained variable order.
 fn qr_frame_derivatives_follow_independent_exact_diagonalization() {
     let f = rotated();
     let qr = f
@@ -81,6 +86,7 @@ fn qr_frame_derivatives_follow_independent_exact_diagonalization() {
     assert_eq!(qr.chart().original_field().identity(), f.identity());
 }
 #[test]
+/// Certify the long equilibrium step in QR coordinates, transport its endpoint and continue in a translated chart.
 fn qr_frame_certifies_a_long_step_and_its_endpoint_is_transported() {
     use hyperdynamics::field::picard::PicardFailure;
     let f = rotated();
@@ -145,12 +151,14 @@ fn qr_frame_certifies_a_long_step_and_its_endpoint_is_transported() {
         Some(&[d(0, 0), d(0, 0)])
     );
 }
+/// Express source velocity (2,1) in the 3–4–5 frame centered at (10,−3).
 fn constant_chart() -> QrCoordinateField<2> {
     field(&[Expr::int(2), Expr::int(1)], vec![X, Y])
         .in_qr_coordinates(basis(), vec![10.into(), (-3).into()], &mut budget())
         .unwrap()
 }
 #[test]
+/// Check a tight rejected proposal, a widened certified set, an empty initial box and the zero-dimensional unit.
 fn uncertain_initial_set_empty_unit_and_tight_candidate_rejection() {
     let qr = constant_chart();
     let tight_candidate = PicardProposal {
@@ -223,6 +231,7 @@ fn uncertain_initial_set_empty_unit_and_tight_candidate_rejection() {
     assert!(!step.source_end_enclosure().unwrap().is_empty());
 }
 #[test]
+/// Check the last work unit, rank failure, cancellation and reconstruction with a fresh budget.
 fn field_construction_final_cutoff_and_original_errors_are_preserved() {
     let f = field::<2>(&[Expr::int(2), Expr::int(1)], vec![X, Y]);
     let mut full = budget();
@@ -270,6 +279,7 @@ fn field_construction_final_cutoff_and_original_errors_are_preserved() {
         .unwrap();
 }
 
+/// Require containment of the independent point and a lane width of at most 2⁻⁴⁸.
 fn tight(lane: &DyadicInterval, expected: &DyadicInterval) {
     let mut work = hyperinterval::DyadicBudget::new(16384, 1_000_000_000);
     assert!(expected.subset_of(lane, &mut work).unwrap());
@@ -283,6 +293,7 @@ fn tight(lane: &DyadicInterval, expected: &DyadicInterval) {
 }
 #[cfg(feature = "taylor-flow")]
 #[test]
+/// Transport a second-order Taylor endpoint to a new origin, take another step and check the physical bounds.
 fn qr_generated_taylor_endpoints_reframe_and_continue() {
     use hyperdynamics::field::taylor_flow::FlowTaylorStatus;
     let qr = constant_chart();
@@ -349,6 +360,7 @@ fn qr_generated_taylor_endpoints_reframe_and_continue() {
 }
 #[cfg(feature = "dispatch-trace")]
 #[test]
+/// Read the stored factors and proof records under dispatch tracing and require zero new decisions.
 fn qr_evidence_getters_do_not_repeat_predicates() {
     use hyperreal::dispatch_trace;
     let qr = constant_chart();
@@ -369,7 +381,9 @@ fn qr_evidence_getters_do_not_repeat_predicates() {
 }
 #[cfg(feature = "serde")]
 #[test]
+/// Reconstruct a serialized field and QR basis in two child processes and compare proofs and remaining work.
 fn qr_field_replays_in_fresh_processes_without_serialized_certificates() {
+    /// Carry the field definition and QR request from the parent into the selected replay test.
     const KEY: &str = "HYPERDYNAMICS_QR_REPLAY";
     if let Ok(data) = std::env::var(KEY) {
         let (definition, request): (

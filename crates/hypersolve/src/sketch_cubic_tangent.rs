@@ -1,14 +1,9 @@
-//! Exact cubic-Bezier point and tangent expressions for sketch constraints.
+//! Bernstein position, velocity and acceleration expressions for planar cubic constraints.
 //!
-//! This module keeps the differential part of retained cubic constraints out
-//! of the general sketch handle/diagnostic layer. The formulas are Bernstein
-//! polynomials: point evaluation uses the cubic basis, tangent evaluation uses
-//! the derivative control net `3(P1-P0), 3(P2-P1), 3(P3-P2)`, and second
-//! derivative evaluation uses the quadratic derivative control net
-//! `6(P2-2P1+P0), 6(P3-2P2+P1)`. Keeping these expressions symbolic follows
-//! the exact-geometric-computation model: curve construction and parameter choice remain retained
-//! objects, while exact replay certifies the incidence and tangent rows. The
-//! Bernstein/de Casteljau model follows the Bernstein/de Casteljau construction.
+//! The three successive control differences scaled by three form the quadratic
+//! velocity control net. The two second differences scaled by six form the linear
+//! acceleration control net. Spatial cubic constraints project controls into a
+//! workplane before calling the same evaluator.
 
 use crate::symbolic::Expr;
 

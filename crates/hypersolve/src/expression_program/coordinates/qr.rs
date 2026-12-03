@@ -51,14 +51,19 @@ pub enum QrCoordinateError {
         outcome: PredicateOutcome<Sign>,
     },
     /// Original shape, binding, strict inverse, graph or exact scalar diagnostic.
-    Coordinate(CoordinateError),
+    Coordinate(
+        /// Carry the original binding, shape, inverse, budget or scalar diagnostic.
+        CoordinateError,
+    ),
 }
 impl fmt::Display for QrCoordinateError {
+    /// Include the error variant and its retained diagnostic in the message.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "exact QR coordinates: {self:?}")
     }
 }
 impl std::error::Error for QrCoordinateError {
+    /// Expose the wrapped coordinate error when chart admission or scalar evaluation failed.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Coordinate(error) => Some(error),
@@ -67,28 +72,38 @@ impl std::error::Error for QrCoordinateError {
     }
 }
 impl From<CoordinateError> for QrCoordinateError {
+    /// Preserve the diagnostic returned by coordinate admission.
     fn from(error: CoordinateError) -> Self {
         Self::Coordinate(error)
     }
 }
 impl From<ExpressionError> for QrCoordinateError {
+    /// Preserve graph validation, budget and cancellation errors through the coordinate layer.
     fn from(error: ExpressionError) -> Self {
         Self::Coordinate(error.into())
     }
 }
 impl From<Problem> for QrCoordinateError {
+    /// Retain the exact scalar error from dot products, roots or reciprocals.
     fn from(error: Problem) -> Self {
         Self::Coordinate(CoordinateError::Scalar(error))
     }
 }
 
 #[derive(Debug)]
+/// Share a completed factorization, its replay inputs and the decisions that admitted it.
 struct QrData {
+    /// Retain the ordered basis, source variable binding and origin supplied by the caller.
     request: QrCoordinateRequest,
+    /// Bind Q and its certified transpose inverse to the transformed expression program.
     coordinates: CoordinateProgram,
+    /// Store row-major R with positive residual lengths on the diagonal.
     upper: Vec<Vec<Real>>,
+    /// Store the squared residual lengths before the square root for each column.
     squared_norms: Vec<Real>,
+    /// Keep the strict positivity decisions that permitted normalization in column order.
     norm_evidence: Vec<PredicateOutcome<Sign>>,
+    /// Keep one certified zero for each entry of Q times R minus the input in row-major order.
     reconstruction_evidence: Vec<PredicateOutcome<Sign>>,
 }
 /// Exact M=Q*R with upper-triangular R and positive diagonal, bound to a source.
@@ -105,7 +120,10 @@ struct QrData {
 /// No universal rank decision or practical bound is promised for arbitrary Real
 /// inputs. A positive-dimensional dependent basis does not produce a partial frame.
 #[derive(Clone, Debug)]
-pub struct QrCoordinateProgram(Arc<QrData>);
+pub struct QrCoordinateProgram(
+    /// Share the admitted frame and its proof records across clones.
+    Arc<QrData>,
+);
 impl QrCoordinateProgram {
     /// Original basis, origin and variable order.
     pub fn request(&self) -> &QrCoordinateRequest {

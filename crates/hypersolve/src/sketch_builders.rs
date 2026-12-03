@@ -425,15 +425,10 @@ pub mod tangency {
         }
     }
 
-    /// Add a retained 2D cubic-Bezier/line tangent relation.
+    /// Constrain the selected line endpoint to the cubic point at the retained parameter.
     ///
-    /// The selected line endpoint is constrained to the exact cubic point
-    /// `B(t)`, and the line's outgoing tangent is constrained to the same
-    /// direction as the exact cubic derivative `B'(t)`. The proof package uses
-    /// unnormalized cross and dot predicates, so degenerate curve derivatives,
-    /// degenerate line tangents, and segment-domain policy remain explicit
-    /// report-bearing obligations. Accordingly, the derivative control-net formula
-    /// follows the Bernstein/de Casteljau curve model.
+    /// Returns the retained constraint handle and strategy metadata for
+    /// [`SketchConstraintKind::CubicLineTangent2`].
     pub fn cubic_line_tangent2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -457,16 +452,10 @@ pub mod tangency {
         }
     }
 
-    /// Add projected 3D line/cubic tangency at a retained cubic parameter.
+    /// Constrain a projected line endpoint and outgoing direction against a planar cubic.
     ///
-    /// The selected 3D line endpoint is projected into the retained workplane
-    /// and constrained to the exact cubic point `B(t)`. The projected outgoing
-    /// line direction is constrained to share support and orientation with the
-    /// exact cubic derivative `B'(t)`. The workplane unit guard, endpoint
-    /// incidence, tangent cross product, and same-direction branch are all
-    /// exact replay rows, under the exact-decision discipline; the frame uses the unit-quaternion construction's
-    /// unit-quaternion rotation matrix and the curve derivative uses the Bernstein/de Casteljau construction's
-    /// Bernstein/de Casteljau construction.
+    /// Returns the retained constraint handle and strategy metadata for
+    /// [`SketchConstraintKind::ProjectedCubicLineTangent3`].
     pub fn projected_cubic_line_tangent3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -492,14 +481,10 @@ pub mod tangency {
         }
     }
 
-    /// Add projected 3D line/3D-cubic tangency at a retained cubic parameter.
+    /// Constrain a spatial cubic and a selected line endpoint in workplane coordinates.
     ///
-    /// The selected 3D line endpoint, outgoing line direction, and retained
-    /// 3D cubic control net are projected into the workplane before exact
-    /// Bernstein point/derivative replay. The package keeps the unit-frame
-    /// guard, endpoint incidence, tangent cross product, and same-direction
-    /// branch as exact proof rows, under the exact-decision discipline, the unit-quaternion construction's
-    /// quaternion frame, and the Bernstein/de Casteljau construction.
+    /// Returns the retained constraint handle and strategy metadata for
+    /// [`SketchConstraintKind::ProjectedCubicCurveLineTangent3`].
     pub fn projected_cubic_curve_line_tangent3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -525,14 +510,10 @@ pub mod tangency {
         }
     }
 
-    /// Add projected G1 tangency between retained 3D cubic Bezier carriers.
+    /// Require oriented G1 contact between two projected spatial cubics.
     ///
-    /// Both retained 3D control nets are projected into the workplane before
-    /// exact Bernstein point/derivative replay. The package keeps the
-    /// unit-frame guard, point incidence, derivative cross product, and
-    /// same-direction branch as exact proof rows, under the exact-decision discipline,
-    /// the unit-quaternion frame, and the Bernstein/de Casteljau
-    /// construction.
+    /// Returns the retained constraint handle and strategy metadata for
+    /// [`SketchConstraintKind::ProjectedCubicCurveCubicCurveTangent3`].
     pub fn projected_cubic_curve_cubic_curve_tangent3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -558,14 +539,10 @@ pub mod tangency {
         }
     }
 
-    /// Add projected parametric C2 continuity between retained 3D cubics.
+    /// Require parametric C2 contact between two projected spatial cubics.
     ///
-    /// The retained 3D control nets are projected into the workplane before
-    /// exact Bernstein point, first-derivative, and second-derivative replay.
-    /// This is a strict parameterization-preserving package, not a geometric
-    /// curvature-normalized G2 test. It follows the exact-decision discipline, the unit-quaternion construction's
-    /// quaternion frame, and the Bernstein/de Casteljau derivative
-    /// construction.
+    /// Returns the retained constraint handle and strategy metadata for
+    /// [`SketchConstraintKind::ProjectedCubicCurveCubicCurveC2Continuity3`].
     pub fn projected_cubic_curve_cubic_curve_c2_continuity3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -591,12 +568,10 @@ pub mod tangency {
         }
     }
 
-    /// Add projected geometric G2 continuity between retained 3D cubics.
+    /// Require regular oriented G2 contact between two projected spatial cubics.
     ///
-    /// The retained 3D control nets are projected into the workplane before
-    /// exact Bernstein point, tangent, and second-derivative replay. Signed
-    /// curvature is compared after clearing speed denominators, following the exactness boundary, the unit-quaternion frame, and the Bernstein/de Casteljau
-    /// derivative construction.
+    /// Returns the retained constraint handle and strategy metadata for
+    /// [`SketchConstraintKind::ProjectedCubicCurveCubicCurveG2Continuity3`].
     pub fn projected_cubic_curve_cubic_curve_g2_continuity3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -622,15 +597,10 @@ pub mod tangency {
         }
     }
 
-    /// Add a retained 2D cubic-Bezier/cubic-Bezier tangent relation.
+    /// Require oriented G1 contact at the retained parameters of two planar cubics.
     ///
-    /// The two curve points `B_a(t_a)` and `B_b(t_b)` are constrained to
-    /// coincide, and the exact derivatives are constrained to have common
-    /// support and the same orientation branch. This is the curve/curve
-    /// analogue of G1 tangency: no sampled nearest point, derivative
-    /// normalization, or primitive-float angle is trusted as evidence. The
-    /// package follows the exact-geometric-computation model and
-    /// the Bernstein derivative construction.
+    /// Returns the retained constraint handle and strategy metadata for
+    /// [`SketchConstraintKind::CubicCubicTangent2`].
     pub fn cubic_cubic_tangent2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -654,14 +624,10 @@ pub mod tangency {
         }
     }
 
-    /// Add retained geometric G2 curvature continuity between two cubics.
+    /// Require oriented G1 contact and equal signed curvature between two planar cubics.
     ///
-    /// The package keeps point coincidence and same-direction tangent replay,
-    /// then compares signed curvature without dividing by speed:
-    /// `cross(Ba',Ba'')^2 * |Bb'|^6 - cross(Bb',Bb'')^2 * |Ba'|^6 == 0`
-    /// plus a same-sign branch predicate. This is geometric G2, not
-    /// parametric C2. The proof split follows the exact-geometric-computation model, and the first/second derivative vectors follow
-    /// the Bernstein/de Casteljau control-net formulas.
+    /// Returns the retained constraint handle and strategy metadata for
+    /// [`SketchConstraintKind::CubicCubicG2Continuity2`].
     pub fn cubic_cubic_g2_continuity2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -685,14 +651,10 @@ pub mod tangency {
         }
     }
 
-    /// Add a retained parametric C2 continuity relation between two cubics.
+    /// Require equal parameterized jets at the retained parameters of two planar cubics.
     ///
-    /// The generated proof package equates the exact cubic point, first
-    /// derivative, and second derivative vectors at retained parameters. This
-    /// is deliberately stronger than geometric G2 continuity: it preserves the
-    /// parameterization as source evidence instead of normalizing speed or
-    /// curvature through primitive floats. The package follows the exact-geometric-computation model and the Bernstein derivative
-    /// control-net formulas.
+    /// Returns the retained constraint handle and strategy metadata for
+    /// [`SketchConstraintKind::CubicCubicC2Continuity2`].
     pub fn cubic_cubic_c2_continuity2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

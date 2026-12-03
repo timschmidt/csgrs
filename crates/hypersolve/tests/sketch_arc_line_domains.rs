@@ -1,7 +1,7 @@
 //! Candidate-dependent domains of oriented planar and workplane arc-line contact.
 
-#[path = "support/arc_contact.rs"]
-mod arc_contact;
+#[path = "support/sketch_contact.rs"]
+mod sketch_contact;
 
 use hypersolve::{
     SketchArcEndpoint, SketchConstraintHandle, SketchLineEndpoint, SketchSolveProblem,
@@ -51,7 +51,7 @@ fn contact(projected: bool, rise: i32) -> (SketchSolveProblem, SketchConstraintH
 /// Check a rebound line operand against the contact authored at rise three.
 fn check_replay(projected: bool, bindings: &[(&str, i32)], expected: &[usize]) {
     let (sketch, handle) = contact(projected, 3);
-    arc_contact::check_replay(&sketch, handle, bindings, expected);
+    sketch_contact::check_replay(&sketch, handle, bindings, expected);
 }
 
 /// At zero tangent, perpendicularity and incidence still hold but the orientation disappears.

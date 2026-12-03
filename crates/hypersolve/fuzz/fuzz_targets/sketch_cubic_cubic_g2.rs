@@ -1,3 +1,4 @@
+//! Check the exact tangent and zero-curvature proof rows of two regular affine cubics.
 #![no_main]
 
 use hyperreal::{Real, RealSign};

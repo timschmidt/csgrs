@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Regular cubic tangency and signed curvature (2026-12-03)
+
+Regenerate lowered constraints and certificates for cubic-line tangency,
+cubic-cubic G1 and cubic-cubic G2, including their workplane projections.
+The orientation row now requires a strictly positive dot product between the
+two measured directions. A collapsed line or a stationary cubic derivative
+fails this row, including when projection removes the entire spatial direction.
+The proof forms retain their indices and source expressions.
+
+G2 still admits two regular straight jets with different positive speeds and
+zero signed curvature. Parametric C2 compares position, velocity and
+acceleration coordinate by coordinate and admits matching stationary jets.
+
 ## Oriented arc-cubic and arc-arc contact replay (2026-12-03)
 
 Regenerate certificates and lowered rows for both orders of arc-cubic contact,

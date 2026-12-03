@@ -1,3 +1,4 @@
+//! Join two affine cubics at retained parameters and vary their positive relative speed.
 #![no_main]
 
 use hyperreal::Real;

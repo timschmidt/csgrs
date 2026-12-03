@@ -1,3 +1,4 @@
+//! Replay an affine planar cubic and an outgoing line with a positive multiple of its velocity.
 #![no_main]
 
 use hyperreal::Real;

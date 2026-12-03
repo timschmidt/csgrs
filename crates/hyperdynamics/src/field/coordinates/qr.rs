@@ -6,16 +6,24 @@ use hypersolve::expression_program::{QrCoordinateError, QrCoordinateProgram, QrC
 #[derive(Clone, Debug)]
 pub enum QrFieldError {
     /// Original shape, rank, orthogonality, reconstruction or resource failure.
-    Qr(QrCoordinateError),
+    Qr(
+        /// Keep the column or reconstruction evidence returned by the factorization.
+        QrCoordinateError,
+    ),
     /// Original field interpretation, graph or derivative failure.
-    Field(FieldError),
+    Field(
+        /// Keep the field or expression error from preparing the transformed field.
+        FieldError,
+    ),
 }
 impl fmt::Display for QrFieldError {
+    /// Include the originating field or QR diagnostic in the displayed message.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "QR field: {self:?}")
     }
 }
 impl std::error::Error for QrFieldError {
+    /// Return the original typed error for callers following the error chain.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Qr(error) => Some(error),
@@ -24,6 +32,7 @@ impl std::error::Error for QrFieldError {
     }
 }
 impl From<ExpressionError> for QrFieldError {
+    /// Classify field graph budget and cancellation failures during chart assembly.
     fn from(error: ExpressionError) -> Self {
         Self::Field(error.into())
     }
@@ -36,7 +45,9 @@ impl From<ExpressionError> for QrFieldError {
 /// Replay the original field, basis and origin, never serialized proof flags.
 #[derive(Clone, Debug)]
 pub struct QrCoordinateField<const N: usize> {
+    /// Share the original request, verified factors and strict decisions.
     factorization: QrCoordinateProgram,
+    /// Associate the original field, transformed field and certified coordinate map.
     chart: CoordinateField<N>,
 }
 impl<const N: usize> QrCoordinateField<N> {

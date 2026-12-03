@@ -39195,10 +39195,65 @@ Continuous sketch review resumes at `CubicLineTangent2`. Compare the planar
 and projected cubic-line and cubic-cubic branches with their measured
 derivatives. Repository-wide coverage remains open under the full-check waiver.
 
+## Regular cubic contact and exact QR coordinate construction (2026-12-03)
+
+Hypersolve owns the candidate-specific domain of cubic tangency and signed
+curvature (P6, P11, P19). On `84b3f3aee`, rebinding the first control step to
+zero produced a satisfied candidate for planar cubic-line and cubic-cubic
+G1 contact. The same inclusive dot-product row appeared in seven planar or
+projected G1 and G2 lowerings. Zero cross product and strictly positive dot
+product certify a common oriented direction, including after projection. This
+also supplies both nonzero speeds for denominator-cleared G2 curvature. Its
+curvature-sign product may be zero. Parametric C2 admits matching stationary
+jets. The Bernstein second derivative uses a linear control net.
+
+| Reviewed scope | Evidence |
+| --- | --- |
+| `crates/hypersolve/src/sketch.rs` and `crates/hypersolve/src/sketch_builders.rs` | Nine planar and projected cubic-line and cubic-cubic constraint variants, builders and convenience methods. Compared retained forms and generated rows through both continuity orders. Whole-file semantic review of the sketch owner continues at `EqualAngleLines2`. |
+| `crates/hypersolve/src/sketch_cubic_tangent.rs` | Whole file. Compared position, first derivative and second derivative polynomials, including the unconstrained parameter and the projected control-net consumers. |
+| `crates/hypersolve/tests/sketch_cubic_contact_domains.rs` and `crates/hypersolve/tests/support/sketch_contact.rs` | Whole files. Collapse or reverse each direction separately, keep a nonzero normal spatial velocity, certify stationary parametric C2 and reject an interior stationary G2 construction at one half. Check opposite curvatures, vertical positive speed changes, row attribution and retry. The arc-line and arc-curve test targets now share the renamed helper. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_cubic_curve_g2.rs` and `crates/hypersolve/fuzz/fuzz_targets/support/projected_cubic_g2.rs` | A 30-byte packet with vertical unit direction and a positive unit Y perturbation reproduced a false harness failure. The integer oracle now checks incidence, collinearity, dot sign and both curvature rows separately. The vertical regression passes the original packet through the same harness in ordinary Cargo tests and separately asserts the affected proof rows after speed and direction edits. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_line_tangent.rs`, `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_cubic_tangent.rs`, `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_cubic_g2.rs`, `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_cubic_c2.rs` | Documented the affine planar input families. Executed the retained row and proof-form assertions. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_line_tangent.rs`, `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_line_tangent.rs`, `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_cubic_curve_tangent.rs`, `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_cubic_curve_c2.rs` | Documented the projected harnesses and their signed little-endian decoder. Replayed the regular, perturbed and wrong-kind paths. |
+| `crates/hypersolve/src/expression_program/coordinates/qr.rs` and `crates/hyperdynamics/src/field/coordinates/qr.rs` | Whole files. Traced unpivoted modified Gram–Schmidt, positive residual lengths, certified inverse, independent row-major reconstruction, final budget checks, shared field association and typed error sources. Documented private and tuple fields and authored trait members. |
+| `crates/hypersolve/tests/program_qr_coordinates.rs` and `crates/hyperdynamics/tests/field_coordinates/qr.rs` | Whole files. Checked exact factors, dependent and unresolved norms, empty dimension, graph cutoffs, cancellation, strict receipts, interval widths, field and Jacobian evaluation, Picard and Taylor continuation, getter dispatch and fresh-process field replay. |
+| `crates/hyperdynamics/benches/qr_coordinates.rs` | Whole file. Documented both source fields, their segment counts and independent endpoint expectations, the preparation and evolution workloads and the two Criterion entry points. |
+
+Verified all 277 archived files for the QR stage at
+`3c19d8596988b451f181167f9ff57b8cbf6afd39` against the evidence index.
+Recomputed the six timing ranges from the 18 trial medians and checked the
+allocation and native-work observations. For the rotated saddle, the archive
+records two identity segments and one QR segment, with 54,030 and 24,226
+allocated bytes respectively. The constant-flow runs each used one segment
+and allocated 21,828 and 26,076 bytes. Both QR runs consumed more native work.
+The current benchmark exercised the same source endpoints, width limits
+and segment counts in test mode. The timing and allocation observations
+belong to the archived revision.
+
+Native validation passed 217 smoke tests, 131 properties, eight arc contact
+regressions, five cubic contact regressions, five core QR tests and all 28
+field-coordinate tests. All 137 sketch callbacks and six QR benchmark cases
+completed in test mode. WASI Preview 1 passed five cubic contact, five core QR
+and five portable field QR tests. All nine cubic fuzz harnesses passed focused
+Clippy, private Rustdoc and fixed-input replay. The projected G2 harness
+also checked all 567 encoded direction/displacement combinations in its
+perturbation mode.
+
+The all-feature private inventory including hidden items counted documented
+declarations of 1,165/1,165 for the sketch owner, 104/104 for the builders,
+6/6 for the Bernstein evaluator, and 39/39 and 12/12 for the QR owners.
+The two QR owners also document all five and three authored trait members.
+The corresponding compiler-derived members without attached local prose
+number 237, six, three, nine and four. Inspected private HTML for the cubic
+domain, QR fields, test helpers and benchmark entry points. Test rendering
+used scratch copies with test attributes removed and Cargo's original
+feature and dependency arguments. Repository-wide semantic coverage and
+other configurations remain open under the session-specific full-check waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Retain exact QR coordinate construction”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Retain whole-horizon trajectory Taylor composition”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
