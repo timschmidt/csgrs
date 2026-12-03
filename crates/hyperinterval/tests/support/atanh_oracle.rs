@@ -6,6 +6,7 @@ use rug::{Float, Rational, float::Round};
 
 use crate::q;
 
+/// Compare one finite bound with the directed 512-bit MPFR value for the exact dyadic input.
 fn check_endpoint(input: i64, exponent: i32, bound: Rational, direction: Round) {
     // All source mantissas are i64 and transfer exactly at 512 bits.
     let mut limit = Float::with_val(512, q(&input, exponent));

@@ -1,3 +1,4 @@
+//! Enclose demanded expression nodes over a Cartesian product of dyadic intervals.
 use hyperinterval::{DomainCoverage, DyadicBudget, DyadicInterval, IntervalError, RangeEnclosure};
 use hyperreal::Real;
 
@@ -6,8 +7,10 @@ use super::{
     UnaryOperation,
 };
 
+/// Additional smooth-domain checks for source-bound Jacobian enclosures.
 mod regularity;
 pub use regularity::RegularJacobianEnclosure;
+/// Read column-major partials as interval matrix entries.
 #[cfg(feature = "interval-lattice")]
 mod matrix;
 #[cfg(feature = "interval-lattice")]
@@ -71,10 +74,9 @@ impl ExpressionProgram {
         )
     }
 
-    // Keep interval effects specialized: copying and each operation can fail
-    // under the arithmetic budget. The shared generic traversal candidate grew
-    // the accepted point evaluator's artifacts and failed its retention gate.
-    // Graph references and use counts still share the source's validation.
+    /// Evaluate the validated graph in output order and visit left operands first.
+    /// A shared value is copied under the dyadic budget and moved on its last use.
+    /// Marked unary nodes must also meet the requested regularity condition.
     fn evaluate_dyadic(
         &self,
         values: &[DyadicInterval],
@@ -178,17 +180,27 @@ impl ExpressionProgram {
     }
 }
 
+/// Requested rounding grid and shared native arithmetic account for one evaluation.
 struct DyadicArithmetic<'a> {
+    /// Binary grid exponent for constants and operations that round outward.
     precision: i32,
+    /// Per-stage magnitude limit and remaining arithmetic work.
     budget: &'a mut DyadicBudget,
 }
 
+/// Distinguish a native arithmetic error from inability to certify the whole operand domain.
 enum DyadicFailure {
-    Native(IntervalError),
+    /// Error returned by the underlying dyadic operation.
+    Native(
+        /// Native cause retained for node attribution.
+        IntervalError,
+    ),
+    /// The native image covers only part of the operand enclosure.
     DomainNotCertified,
 }
 
 impl From<IntervalError> for DyadicFailure {
+    /// Preserve the native error until the traversal attaches its node index.
     fn from(error: IntervalError) -> Self {
         Self::Native(error)
     }
@@ -240,6 +252,7 @@ pub(crate) fn unary_image(
         Err(DyadicFailure::Native(error)) => Err(error),
     }
 }
+/// Extract the range only after proving that the image covers the entire operand box.
 fn complete<T>(image: RangeEnclosure<T>) -> Result<T, DyadicFailure> {
     if image.domain == DomainCoverage::Complete {
         Ok(image.range)
@@ -249,23 +262,28 @@ fn complete<T>(image: RangeEnclosure<T>) -> Result<T, DyadicFailure> {
 }
 
 impl DyadicArithmetic<'_> {
+    /// Attach the failing node to a constant, binding, copy or comparison error.
     fn copy_error(node: usize, source: IntervalError) -> ExpressionError {
         ExpressionError::Enclosure { node, source }
     }
+    /// Attribute a domain refusal or native arithmetic failure to its operation node.
     fn operation_error(node: usize, error: DyadicFailure) -> ExpressionError {
         match error {
             DyadicFailure::Native(source) => ExpressionError::Enclosure { node, source },
             DyadicFailure::DomainNotCertified => ExpressionError::DomainNotCertified { node },
         }
     }
+    /// Enclose the exact scalar constant at the requested precision.
     fn constant(&mut self, value: &Real) -> Result<DyadicInterval, IntervalError> {
         DyadicInterval::from_real(value, self.precision, self.budget)
     }
+    /// Copy a retained interval on its original grid under the native magnitude and work limits.
     fn copy(&mut self, value: &DyadicInterval) -> Result<DyadicInterval, IntervalError> {
         // Native exponent one copies on the original grid and charges its
         // mantissas. Calling Clone here would escape arithmetic accounting.
         value.checked_pow(1, self.budget)
     }
+    /// Evaluate one unary node with its original domain guard, including exclusion of zero to the zeroth power.
     fn unary(
         &mut self,
         operation: UnaryOperation,
@@ -314,6 +332,7 @@ impl DyadicArithmetic<'_> {
             UnaryOperation::Atanh => Ok(complete(value.atanh(p, b)?)?.finite_range(b)?),
         }
     }
+    /// Use exact dyadic sums, differences and products, and outward grid division with its denominator guard.
     fn binary(
         &mut self,
         operation: BinaryOperation,
@@ -329,6 +348,7 @@ impl DyadicArithmetic<'_> {
     }
 }
 
+/// Consume one counted reference. Move the final use out of its slot or make a charged copy for a shared use.
 fn consume_dyadic_operand(
     cache: &mut [Option<DyadicInterval>],
     uses: &mut [usize],

@@ -1,25 +1,32 @@
-//! Monotone inverse images assembled from certified native scalar images.
+//! Outward ranges of principal inverse trigonometric and hyperbolic functions on dyadic intervals.
 use crate::{
     DomainCoverage, DyadicBudget, DyadicInterval, ExtendedInterval, IntervalError, RangeEnclosure,
 };
 use num_bigint::BigInt;
 use num_traits::{One, Zero};
 
+/// Outward finite hull paired with coverage of the original argument interval.
 type FiniteImage = RangeEnclosure<DyadicInterval>;
 
+/// Principal scalar function whose monotonicity and domain select the endpoint evaluation.
 #[derive(Clone, Copy)]
 enum Function {
+    /// Increasing inverse sine on the closed interval from −1 to 1.
     Asin,
+    /// Decreasing inverse cosine on the closed interval from −1 to 1.
     Acos,
+    /// Increasing inverse hyperbolic cosine for arguments at least one.
     Acosh,
+    /// Increasing inverse hyperbolic tangent between its two open poles.
     Atanh,
 }
 
 impl DyadicInterval {
     /// Outward principal inverse-sine image, on the requested dyadic grid.
     ///
-    /// The real domain is [-1,1]. Excluded members report Partial coverage;
-    /// no defined member returns EmptyDomain. Empty maps to empty/Complete.
+    /// The real domain is `[-1, 1]`. A source extending beyond it reports partial
+    /// coverage. A nonempty source disjoint from it gives `EmptyDomain`.
+    /// An empty source yields an empty image with complete coverage.
     /// Endpoint monotonicity and `2*atan(x/(1+sqrt(1-x*x)))` certify the image,
     /// including both endpoints. Bounds need not be tight. All arithmetic
     /// shares the supplied DyadicBudget; its accounting exclusions still apply.
@@ -31,7 +38,7 @@ impl DyadicInterval {
         self.inverse_finite(Function::Asin, precision, budget)
     }
 
-    /// Outward principal inverse-cosine image, with domain [-1,1].
+    /// Outward principal inverse-cosine image, with domain `[-1, 1]`.
     ///
     /// Uses decreasing endpoint order and `pi/2 - asin(x)`. Coverage, empty,
     /// budget and non-tight enclosure semantics are those of [`Self::asin`].
@@ -43,7 +50,7 @@ impl DyadicInterval {
         self.inverse_finite(Function::Acos, precision, budget)
     }
 
-    /// Outward principal inverse-hyperbolic-cosine image, with domain [1,infinity).
+    /// Outward principal inverse-hyperbolic-cosine image, on inputs at least one.
     ///
     /// Uses monotonicity and `log(x + sqrt(x-1)*sqrt(x+1))`. Coverage, empty,
     /// budget and non-tight enclosure semantics are those of [`Self::asin`].
@@ -55,6 +62,7 @@ impl DyadicInterval {
         self.inverse_finite(Function::Acosh, precision, budget)
     }
 
+    /// Clip the argument, evaluate its distinct endpoints, and take the outward bounds in monotonic order.
     fn inverse_finite(
         &self,
         function: Function,
@@ -167,6 +175,7 @@ impl DyadicInterval {
     }
 }
 
+/// Clip a nonempty source to the closed domain or its closure and record the lost portion. The atanh caller resolves the two open endpoints.
 fn restrict(
     source: &DyadicInterval,
     function: Function,
@@ -194,6 +203,7 @@ fn restrict(
     Ok(RangeEnclosure { range, domain })
 }
 
+/// Charge for copying the signed mantissa before constructing its exact dyadic singleton.
 fn copy_point(
     n: &BigInt,
     exponent: i32,
@@ -203,6 +213,7 @@ fn copy_point(
     DyadicInterval::point(n.clone(), exponent)
 }
 
+/// Enclose one admitted finite endpoint on the requested grid. Exact zeros bypass transcendental evaluation. Interior formulas share the caller’s work budget.
 fn endpoint(
     n: &BigInt,
     exponent: i32,

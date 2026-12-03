@@ -1,3 +1,4 @@
+//! Dyadic images of owned expression graphs, including their original domains, binding order and resource limits.
 #![cfg(feature = "interval-program")]
 
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
@@ -8,25 +9,32 @@ use hypersolve::{
     work_budget::CancellationToken,
 };
 
+/// Allocate an independent graph entry and traversal budget for one fixture call.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 1_000_000)
 }
+/// Supply a fresh mantissa-size and work budget to the dyadic interpreter.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16_384, 1_000_000_000_000)
 }
+/// Construct the closed interval with integer mantissas and a common binary exponent.
 fn d(a: i64, b: i64, exponent: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), exponent).unwrap()
 }
+/// Use the anonymous symbol with binding identity zero.
 fn x() -> Expr {
     Expr::anonymous_symbol(SymbolId(0))
 }
+/// Use a second binding identity to distinguish variable order from expression order.
 fn y() -> Expr {
     Expr::anonymous_symbol(SymbolId(1))
 }
+/// Compile the ordered outputs with the supplied binding order under a fresh graph budget.
 fn compile(source: &[Expr], variables: &[SymbolId]) -> ExpressionProgram {
     ExpressionProgram::compile(source, variables, &mut graph()).unwrap()
 }
 
+/// Check exact values of every expression constructor, extreme integer powers, and coarse-grid base-ten logs.
 #[test]
 fn every_operation_contains_an_independent_exact_value() {
     let cases = [
@@ -56,6 +64,7 @@ fn every_operation_contains_an_independent_exact_value() {
         let values = program
             .eval_dyadic(&[d(4, 4, 0)], precision, &mut graph(), &mut arithmetic())
             .unwrap();
+        assert_eq!(values.len(), cases.len());
         for (value, (_, expected)) in values.iter().zip(&cases) {
             assert!(
                 value
@@ -83,6 +92,7 @@ fn every_operation_contains_an_independent_exact_value() {
     }
 }
 
+/// Use independent signed endpoint extrema for 588 affine boxes and consume each range in a second graph.
 #[test]
 fn affine_boxes_match_independent_extrema_and_feed_further_operations() {
     let next = compile(&[-x() + Expr::int(5)], &[SymbolId(0)]);
@@ -115,6 +125,7 @@ fn affine_boxes_match_independent_extrema_and_feed_further_operations() {
     }
 }
 
+/// Check the original reciprocal and zero-power domains even when their values would cancel.
 #[test]
 fn source_guards_survive_zero_factors_and_zero_powers() {
     // The native set convention is intentionally different from Expr's grammar.
@@ -157,6 +168,7 @@ fn source_guards_survive_zero_factors_and_zero_powers() {
     }
 }
 
+/// Separate a proved empty domain from an uncertified one, including a lost dependency in interval multiplication.
 #[test]
 fn partial_domains_and_dependency_overestimation_never_certify_full_coverage() {
     for (source, input) in [
@@ -201,6 +213,7 @@ fn partial_domains_and_dependency_overestimation_never_certify_full_coverage() {
     );
 }
 
+/// An empty axis gives one empty image per output. A product of zero axes still admits a constant.
 #[test]
 fn empty_products_and_binding_validation_have_distinct_semantics() {
     let program = compile(&[x(), Expr::int(2)], &[SymbolId(0)]);
@@ -230,6 +243,7 @@ fn empty_products_and_binding_validation_have_distinct_semantics() {
     );
 }
 
+/// Distinguish graph, arithmetic-work, size and cancellation failures and recover the same image on retry and replay.
 #[test]
 fn both_budgets_cancellation_and_retry_are_preserved() {
     let program = compile(&[x().sqrt() + Expr::int(1)], &[SymbolId(0)]);
@@ -295,6 +309,7 @@ fn both_budgets_cancellation_and_retry_are_preserved() {
     );
 }
 
+/// Bound the cubic with an irrational constant and compare its formal derivative with exact integer extrema.
 #[test]
 fn symbolic_constants_and_existing_derivatives_keep_the_exact_source() {
     let source = x().powi(3) + Expr::real(Real::from(2).sqrt().unwrap());
@@ -319,9 +334,38 @@ fn symbolic_constants_and_existing_derivatives_keep_the_exact_source() {
             .strictly_left_of(&upper, &mut arithmetic())
             .unwrap()
     );
+    // The endpoints must enclose 1 + sqrt(2) and 8 + sqrt(2).
+    // Compare squared positive differences so the oracle needs no root evaluation.
+    let (lo, hi, exponent) = image[0].bounds().unwrap();
+    let mut budget = arithmetic();
+    let lo = DyadicInterval::point(lo.clone(), exponent)
+        .unwrap()
+        .sub(&d(1, 1, 0), &mut budget)
+        .unwrap();
+    let hi = DyadicInterval::point(hi.clone(), exponent)
+        .unwrap()
+        .sub(&d(8, 8, 0), &mut budget)
+        .unwrap();
+    let two = d(2, 2, 0);
+    assert!(d(0, 0, 0).strictly_left_of(&hi, &mut budget).unwrap());
+    assert!(
+        lo.square(&mut budget)
+            .unwrap()
+            .compare_singleton(&two, &mut budget)
+            .unwrap()
+            .is_le()
+    );
+    assert!(
+        hi.square(&mut budget)
+            .unwrap()
+            .compare_singleton(&two, &mut budget)
+            .unwrap()
+            .is_ge()
+    );
     assert_eq!(program.definition().variables, [SymbolId(0)]);
 }
 
+/// Check shared uses, output order, exact work thresholds and the first demanded failure after replay.
 #[test]
 fn shared_dag_outputs_and_failure_order_follow_the_source() {
     use hypersolve::expression_program::{
@@ -439,6 +483,7 @@ fn shared_dag_outputs_and_failure_order_follow_the_source() {
     );
 }
 
+/// Pass products near both exponent limits to a second graph and compare with exact interval negation.
 #[test]
 fn normalized_product_extremes_feed_subsequent_expression_programs() {
     let product = compile(&[x() * y()], &[SymbolId(0), SymbolId(1)]);

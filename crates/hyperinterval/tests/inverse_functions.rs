@@ -1,17 +1,21 @@
+//! Coverage, unbounded limits, composition and independently rounded references for principal dyadic inverse functions.
 #![cfg(feature = "dyadic")]
 
 use hyperinterval::{
     DomainCoverage, DyadicBudget, DyadicInterval, ExtendedIntervalView, IntervalError,
 };
 
+/// Supply the reference run with a fresh arithmetic size and work allowance.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(16_384, 1_000_000_000_000)
 }
 
+/// Construct a closed dyadic source with a common exponent for both integer endpoints.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
 
+/// Check empty inputs at extreme grids, exact special values and disjoint real domains.
 #[test]
 fn empty_exact_values_and_excluded_domains() {
     for precision in [i32::MIN, -64, 0, i32::MAX] {
@@ -92,6 +96,7 @@ fn empty_exact_values_and_excluded_domains() {
     }
 }
 
+/// Compare clipped ranges and verify both half-unbounded images and the entire atanh image.
 #[test]
 fn coverage_and_unbounded_limits_are_not_silently_finite() {
     for function in [DyadicInterval::asin, DyadicInterval::acos] {
@@ -122,6 +127,7 @@ fn coverage_and_unbounded_limits_are_not_silently_finite() {
     );
 }
 
+/// Find the exact work threshold on the fixture and consume its ranges in sine and exponential images.
 #[test]
 fn images_are_consumable_and_budgets_retry_without_cached_exhaustion() {
     let source = d(-1, 1, -1);
@@ -153,15 +159,18 @@ fn images_are_consumable_and_budgets_retry_without_cached_exhaustion() {
     assert!(!exponential.range.is_empty());
 }
 
+/// Directed rational rounding and exact reconstruction of a dyadic endpoint.
 #[cfg(not(target_env = "msvc"))]
 #[path = "support/grid_oracle.rs"]
 mod grid_oracle;
 #[cfg(not(target_env = "msvc"))]
 use grid_oracle::q;
+/// Release MPFR’s per-thread caches when an oracle worker exits.
 #[cfg(not(target_env = "msvc"))]
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr_cache;
 
+/// Compare finite ranges against directed 512-bit MPFR bounds on four output grids, reversing the endpoints for acos.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn directed_mpfr_endpoint_oracle_across_domains_and_grids() {
@@ -241,10 +250,12 @@ fn directed_mpfr_endpoint_oracle_across_domains_and_grids() {
     }
 }
 
+/// Independent checks of atanh clipping, unbounded sides and finite endpoint enclosure.
 #[cfg(not(target_env = "msvc"))]
 #[path = "support/atanh_oracle.rs"]
 mod atanh_oracle;
 
+/// Cross both poles at four dyadic input resolutions with all ordered endpoint pairs.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn atanh_one_grid_step_either_side_of_each_pole() {
