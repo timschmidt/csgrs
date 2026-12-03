@@ -1,0 +1,173 @@
+//! Retained point-pair distance forms and their independently evaluated candidate comparisons.
+use hyperreal::Real;
+use hypersolve::{
+    ConstraintKind, SketchEntityHandle, SketchGeneratedRowStatus, SketchResidualFormKind,
+    SketchResidualFormRole, SketchResidualFormsStatus, SketchResidualStrategy, SketchSolveProblem,
+    certify_candidate, context_from_problem,
+};
+
+/// Check the closed range around a 3-4-5 displacement in both dimensions, including
+/// boundary equality, single-sided violation and an unrestricted range.
+#[test]
+fn point_distance_range_forms_preserve_each_inclusive_comparison() {
+    for spatial in [false, true] {
+        for (lower, upper, accepted) in [
+            (Some(5), Some(5), true),
+            (Some(3), Some(7), true),
+            (Some(6), None, false),
+            (None, Some(4), false),
+            (None, None, true),
+        ] {
+            let mut sketch = SketchSolveProblem::new();
+            let (a, b) = if spatial {
+                (
+                    sketch.add_point3d("a", 1.into(), 2.into(), 3.into()),
+                    sketch.add_point3d("b", 4.into(), 2.into(), 7.into()),
+                )
+            } else {
+                (
+                    sketch.add_point2d("a", 1.into(), 2.into()),
+                    sketch.add_point2d("b", 4.into(), 6.into()),
+                )
+            };
+            let h = sketch.add_point_point_distance_range(
+                "gap",
+                a,
+                b,
+                lower.map(Real::from),
+                upper.map(Real::from),
+            );
+            let report = sketch.residual_forms_for_constraint(h);
+            let lowering = sketch.lower_to_problem();
+            let context = context_from_problem(&lowering.problem);
+            assert!(report.diagnostics.is_empty());
+            if lower.is_none() && upper.is_none() {
+                assert_eq!(report.status, SketchResidualFormsStatus::ReferenceOnly);
+                assert!(report.forms.is_empty() && lowering.problem.constraints.is_empty());
+                assert_eq!(
+                    lowering.rows[0].status,
+                    SketchGeneratedRowStatus::ReferenceOnly
+                );
+                continue;
+            }
+            assert_eq!(report.status, SketchResidualFormsStatus::Generated);
+            let expected: Vec<_> = [
+                (
+                    lower,
+                    ConstraintKind::GreaterOrEqual,
+                    SketchResidualFormKind::SquaredDistanceLowerBound,
+                ),
+                (
+                    upper,
+                    ConstraintKind::LessOrEqual,
+                    SketchResidualFormKind::SquaredDistanceUpperBound,
+                ),
+            ]
+            .into_iter()
+            .filter_map(|(bound, relation, kind)| bound.map(|b| (25 - b * b, relation, kind)))
+            .collect();
+            assert_eq!(report.forms.len(), expected.len());
+            assert_eq!(lowering.rows.len(), expected.len());
+            for (i, (value, relation, kind)) in expected.into_iter().enumerate() {
+                let form = &report.forms[i];
+                let row = &lowering.problem.constraints[i];
+                assert_eq!(lowering.rows[i].constraint, h);
+                assert_eq!(row.kind, relation);
+                assert_eq!(form.kind, kind);
+                assert_eq!(form.role, SketchResidualFormRole::ExactProof);
+                assert_eq!(
+                    form.strategy,
+                    Some(SketchResidualStrategy::BoundedSquaredDistance)
+                );
+                assert_eq!(form.residual, row.residual);
+                assert_eq!(
+                    form.residual.eval_real(context.bindings()).unwrap(),
+                    Real::from(value)
+                );
+            }
+            assert_eq!(
+                certify_candidate(&lowering.problem.analyze(), &context).all_satisfied(),
+                accepted
+            );
+        }
+    }
+}
+
+/// Even an unrestricted range resolves both operands and rejects mixed point dimensions.
+#[test]
+fn unrestricted_point_distance_forms_validate_their_operands() {
+    let mut sketch = SketchSolveProblem::new();
+    let a = sketch.add_point2d("a", 0.into(), 0.into());
+    let b = sketch.add_point3d("b", 0.into(), 0.into(), 0.into());
+    let missing = SketchEntityHandle(999);
+    for (left, right) in [(a, b), (missing, missing)] {
+        let h = sketch.add_point_point_distance_range("unbounded", left, right, None, None);
+        let report = sketch.residual_forms_for_constraint(h);
+        assert_eq!(report.status, SketchResidualFormsStatus::InvalidInputs);
+        assert!(report.forms.is_empty());
+        let rows: Vec<_> = sketch
+            .lower_to_problem()
+            .rows
+            .into_iter()
+            .filter(|row| row.constraint == h)
+            .collect();
+        assert_eq!(report.diagnostics, rows);
+        if left == missing {
+            assert_eq!(rows.len(), 2);
+            assert!(
+                rows.iter()
+                    .all(|row| row.status == SketchGeneratedRowStatus::MissingEntity(missing))
+            );
+        } else {
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                rows[0].status,
+                SketchGeneratedRowStatus::WrongEntityKind {
+                    handle: b,
+                    expected: "matching point dimension"
+                }
+            );
+        }
+    }
+}
+
+/// At a negative target the squared magnitude equation can certify while the optional
+/// square-root proposal has a nonzero residual. Projection measures only the UV displacement.
+#[test]
+fn distance_proposals_retain_the_signed_target() {
+    for projected in [false, true] {
+        let mut sketch = SketchSolveProblem::new();
+        let target = sketch.add_distance("target", (-5).into());
+        let h = if projected {
+            let a = sketch.add_point3d("a", 0.into(), 0.into(), 0.into());
+            let b = sketch.add_point3d("b", 3.into(), 4.into(), 12.into());
+            let q = sketch.add_normal3d("normal", 1.into(), 0.into(), 0.into(), 0.into());
+            let plane = sketch.add_workplane("XY", a, q);
+            sketch.add_projected_point_point_distance("gap", plane, a, b, target)
+        } else {
+            let a = sketch.add_point2d("a", 0.into(), 0.into());
+            let b = sketch.add_point2d("b", 3.into(), 4.into());
+            sketch.add_point_point_distance("gap", a, b, target)
+        };
+        let lowering = sketch.lower_to_problem();
+        let context = context_from_problem(&lowering.problem);
+        assert!(certify_candidate(&lowering.problem.analyze(), &context).all_satisfied());
+        let report = sketch.residual_forms_for_constraint(h);
+        assert_eq!(report.status, SketchResidualFormsStatus::Generated);
+        let (proposal, proofs) = report.forms.split_last().unwrap();
+        assert_eq!(proofs.len(), if projected { 2 } else { 1 });
+        for proof in proofs {
+            assert_eq!(proof.role, SketchResidualFormRole::ExactProof);
+            assert_eq!(
+                proof.residual.eval_real(context.bindings()).unwrap(),
+                Real::zero()
+            );
+        }
+        assert_eq!(proposal.role, SketchResidualFormRole::ProposalOnly);
+        assert_eq!(proposal.strategy, None);
+        assert_eq!(
+            proposal.residual.eval_real(context.bindings()).unwrap(),
+            Real::from(10)
+        );
+    }
+}

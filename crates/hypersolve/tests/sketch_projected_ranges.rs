@@ -1,4 +1,4 @@
-//! Projected ranges with both limits omitted still refer to authored sketch entities.
+//! Reference validation, exact metric bounds and structural sign diagnostics for projected sketch constraints.
 use hyperreal::Real;
 use hypersolve::{
     SketchConstraintHandle, SketchConstructionCertificateStatus, SketchEntityHandle,
@@ -187,4 +187,130 @@ fn projected_distance_range_uses_the_supporting_line() {
         SketchConstructionCertificateStatus::ReplayRejected
     );
     assert_eq!(rejected.residual_replay.certified_violation_rows, 1);
+}
+
+include!("support/hidden_positive.rs");
+
+/// A positive coefficient can lack a structural sign certificate. Keep that outcome
+/// distinct from a proved negative bound across ordinary ranges and projected metrics.
+#[test]
+fn unresolved_metric_bounds_preserve_the_lowering_diagnostic() {
+    let hidden = hidden_positive();
+    assert_eq!(hidden.structural_facts().sign, None);
+    for (bound, expected) in [
+        (hidden, SketchGeneratedRowStatus::UnresolvedExactBound),
+        (Real::from(-1), SketchGeneratedRowStatus::InvalidExactBound),
+    ] {
+        let mut sketch = SketchSolveProblem::new();
+        let a = sketch.add_point3d("a", 0.into(), 0.into(), 0.into());
+        let b = sketch.add_point3d("b", 1.into(), 0.into(), 0.into());
+        let line = sketch.add_line_segment3("line", a, b);
+        let q = sketch.add_normal3d("normal", 1.into(), 0.into(), 0.into(), 0.into());
+        let frame = sketch.add_workplane("XY", a, q);
+        let handles = [
+            sketch.add_point_point_distance_range("spatial pair", a, b, Some(bound.clone()), None),
+            sketch.add_projected_point_point_distance_range(
+                "pair",
+                frame,
+                a,
+                b,
+                Some(bound.clone()),
+                None,
+            ),
+            sketch.add_projected_point_line_distance_range(
+                "point-line",
+                frame,
+                a,
+                line,
+                None,
+                Some(bound.clone()),
+            ),
+            sketch.add_projected_line_length_range3(
+                "length",
+                frame,
+                line,
+                Some(bound.clone()),
+                None,
+            ),
+            sketch.add_projected_point_distance_ratio3(
+                "pair ratio",
+                frame,
+                (a, b),
+                (a, b),
+                bound.clone(),
+                1.into(),
+            ),
+            sketch.add_projected_length_ratio_lines3(
+                "line ratio",
+                frame,
+                line,
+                line,
+                1.into(),
+                bound,
+            ),
+        ];
+        let lowering = sketch.lower_to_problem();
+        assert!(lowering.problem.constraints.is_empty());
+        assert_eq!(lowering.rows.len(), handles.len());
+        for (handle, row) in handles.into_iter().zip(lowering.rows) {
+            assert_eq!(row.constraint, handle);
+            assert_eq!(row.status, expected);
+            assert_eq!(row.residual_index, None);
+            let report = sketch.residual_forms_for_constraint(handle);
+            assert!(report.forms.is_empty());
+            assert_eq!(report.diagnostics, [row]);
+            if expected == SketchGeneratedRowStatus::UnresolvedExactBound {
+                assert_eq!(
+                    report.status,
+                    SketchResidualFormsStatus::UnresolvedExactBound
+                );
+            } else {
+                assert_eq!(report.status, SketchResidualFormsStatus::InvalidInputs);
+            }
+        }
+    }
+}
+
+/// Positive endpoints can each pass the sign check while their relative order still
+/// requires refinement. Report the pair, preserving validation before operand lookup.
+#[test]
+fn unresolved_endpoint_order_identifies_the_pair_before_geometry_lookup() {
+    let lower = Real::pi();
+    let upper = Real::from(hyperreal::Rational::fraction(103_993, 33_102).unwrap());
+    for bound in [&lower, &upper] {
+        assert_eq!(
+            bound.structural_facts().sign,
+            Some(hyperreal::RealSign::Positive)
+        );
+    }
+    assert_eq!(
+        (upper.clone() - lower.clone()).structural_facts().sign,
+        None
+    );
+    let mut sketch = SketchSolveProblem::new();
+    let missing = SketchEntityHandle(999);
+    let handle = sketch.add_projected_point_point_distance_range(
+        "separation",
+        missing,
+        missing,
+        missing,
+        Some(lower),
+        Some(upper),
+    );
+    let report = sketch.residual_forms_for_constraint(handle);
+    assert_eq!(
+        report.status,
+        SketchResidualFormsStatus::UnresolvedExactBound
+    );
+    assert!(report.forms.is_empty());
+    let lowering = sketch.lower_to_problem();
+    assert!(lowering.problem.constraints.is_empty());
+    assert_eq!(report.diagnostics, lowering.rows);
+    assert_eq!(report.diagnostics.len(), 1);
+    assert_eq!(report.diagnostics[0].name, "separation");
+    assert_eq!(report.diagnostics[0].constraint, handle);
+    assert_eq!(
+        report.diagnostics[0].status,
+        SketchGeneratedRowStatus::UnresolvedExactBound
+    );
 }

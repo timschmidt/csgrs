@@ -4,6 +4,7 @@ use hyperreal::{Rational, Real, RealSign};
 use hypersolve::RealInterval;
 use hypersolve::real_interval::rational_interval_bernstein_strict_sign;
 
+/// Compare the two product enclosures on [-1,1] and square each result to expose the difference downstream.
 #[test]
 fn straddling_products_are_conservative_but_not_a_drop_in_tight_hull() {
     let source = RealInterval {
@@ -33,6 +34,7 @@ fn straddling_products_are_conservative_but_not_a_drop_in_tight_hull() {
     println!("generated square=[0,4]; tight rational generated square=[0,1]");
 }
 
+/// Enumerate 784 ordered interval pairs and compare both carriers with all four exact corner products.
 #[test]
 fn ordered_rational_products_contain_independent_integer_corner_extrema() {
     let mut cases = 0;
@@ -71,6 +73,7 @@ fn ordered_rational_products_contain_independent_integer_corner_extrema() {
     assert_eq!(wider, 81);
 }
 
+/// Multiply symmetric radical endpoints, square the result and establish a strict sign after translation.
 #[test]
 fn nonrational_endpoints_retain_exact_symbolic_enclosures_through_composition() {
     let root = Real::from(2).sqrt().unwrap();
@@ -97,6 +100,7 @@ fn nonrational_endpoints_retain_exact_symbolic_enclosures_through_composition() 
     assert_eq!(shifted.strict_nonzero_sign(), Some(RealSign::Positive));
 }
 
+/// Check positive and negative denominators and reject divisors that contain or touch zero.
 #[test]
 fn quotient_domains_and_generated_bounds_remain_explicit() {
     let source = RealInterval {
@@ -125,6 +129,7 @@ fn quotient_domains_and_generated_bounds_remain_explicit() {
     assert!(RealInterval::from_values::<0>([]).is_none());
 }
 
+/// Use independently known quadratic minima to test subdivision, sign reversal and loss of strictness at a zero.
 #[test]
 fn bernstein_certification_is_a_polynomial_contract_not_controlwise_strict_sign() {
     // Degree-two Bernstein controls [1, 0, 1] yield 2(t-1/2)^2 + 1/2.
@@ -173,4 +178,23 @@ fn bernstein_certification_is_a_polynomial_contract_not_controlwise_strict_sign(
         None
     );
     assert_eq!(rational_interval_bernstein_strict_sign(vec![]), None);
+}
+
+/// Grid exponent one has spacing two. The image of the nonnegative part of [-1,9]
+/// runs from zero to three, so the closed outward enclosure ends at four.
+#[test]
+fn square_root_intersects_the_domain_before_outward_grid_rounding() {
+    let source = RealInterval {
+        lower: (-1).into(),
+        upper: 9.into(),
+    };
+    let exact = source.nonnegative_square_root(None).unwrap();
+    assert_eq!((exact.lower, exact.upper), (Real::zero(), 3.into()));
+    let coarse = source.nonnegative_square_root(Some(1)).unwrap();
+    assert_eq!((coarse.lower, coarse.upper), (Real::zero(), 4.into()));
+    let negative = RealInterval {
+        lower: (-4).into(),
+        upper: (-1).into(),
+    };
+    assert!(negative.nonnegative_square_root(Some(1)).is_none());
 }

@@ -40090,11 +40090,90 @@ observations, including final retention of 0, 104, 208 or 312 bytes after
 releasing the source, and the linked probes' byte and text sizes. These costs
 describe the archived implementations and workloads.
 
+## Sketch distance proofs and release documentation metadata (3 December 2026)
+
+On `f627d9606` an exact positive value with an unavailable structural sign
+produced `UnresolvedExactBound` during lowering but `InvalidInputs` at the top
+of the retained form report. Ordinary point-pair distance ranges already
+lowered inclusive inequalities, while requesting their forms returned
+`UnsupportedConstraint` for both regular and invalid operands.
+
+Reviewed the distance forms in `crates/hypersolve/src/sketch.rs` through
+`ProjectedPointPointDistanceRange`, the two other projected range validators
+and both projected ratios. A signed target of −5 at separation five satisfies
+the squared-distance equality while the optional square-root proposal evaluates
+to ten. The projected equality uses UV displacement, and its frame has a
+separate unit equation. The point-to-radius and supporting-line-to-radius
+equalities square the retained radius. The supporting-line distance also needs
+a strictly positive projected direction. Comparing two projected point pairs
+uses neither a target scalar nor a radius.
+
+Ordinary distance bounds now have one expression producer for both public
+paths. Lower and upper forms identify their inclusive comparison. The
+unrestricted case resolves both point handles and checks their dimensions
+without constructing an unused distance polynomial. Bound validation still
+precedes operand lookup. All six supported metric range and ratio extractors
+that validate scalar bounds at construction distinguish unresolved signs or
+order from proved invalid inputs (P6/P11/P19). The diagnostic retains the
+source and strategy. The status and new public form kinds are listed in the
+migration guide.
+
+Reviewed `crates/hypersolve/tests/sketch_point_distance_forms.rs` and
+`crates/hypersolve/tests/sketch_projected_ranges.rs`. Verified lower and upper
+forms against independent squared distances, mixed dimensions, two missing
+references, unrestricted and single-sided ranges, and a 2⁻²⁰⁴⁸ positive
+coefficient hidden by a trigonometric identity. A separate case compares
+positive π and 103993/33102 whose relative order the structural check cannot
+establish. All nine cases passed on native and WASI Preview 1. The native
+smoke, generated residual property, metric-domain and supporting-distance
+targets passed a further 356 cases. Twelve affected benchmark workloads
+completed in test mode, and the public minimum-distance doctest passed.
+
+Reviewed the complete metadata reader and its compiled fixture in
+`scripts/release-docs.py` and `scripts/test-release-docs.py`. The original
+checker built both fixture packages when the second specified
+`package.metadata.docs = false`. The release planner now validates both
+nested tables before starting any build. The fixture verifies eight malformed
+parent or child declarations, default configurations, per-package features,
+argument boundaries, rendered HTML and the warning gate. It passed on Rust
+1.95.0 and stable. All 21 current local release documentation configurations
+built and produced their crate index. HyperDRC received its declared docsrs
+cfg and every invocation retained the warning gate. This run used workspace
+sources and the release script's Hypervoxel patch.
+
+Recomputed the positive transmission, release documentation and symbolic
+endpoint archive digests in `INTERVAL_REFACTOR_PROGRESS.md` (85, 116 and
+37 files). Verified all seven native result, identity and allocation records
+against the rejected and restored builds, and reproduced all seven archived
+WASM transcript hashes from the native results and identities. The final
+candidate grew by 880 native and 965 WASM bytes. The restored digests match
+the baseline. Checked both historical release runs against their 21 recorded
+documentation commands, verified package names and 27 successful clients.
+The symbolic endpoint archive records 1,519 owner cases in 63 summaries and
+three successful curve filters.
+
+Reviewed the migration oracles in
+`crates/hypersolve/tests/real_interval_migration_contract.rs` and the public
+square-root contract in `crates/hypersolve/src/real_interval.rs`. Grid spacing
+and temporary integer size are distinct. On [−1,9] the exact nonnegative
+square root spans [0,3], while spacing two gives [0,4]. The six adapter
+tests, six Hyperinterval rational tests and three downstream Hypercurve
+witnesses passed on native. The six adapter cases also passed on WASI Preview 1.
+The adapter corpus includes the 784 independent
+integer-corner comparisons and the 81 wider symbolic enclosures.
+
+Minimal and all-feature private Hypersolve inventories each found prose on
+all 1,184 sketch declarations and all 23 symbolic interval declarations.
+The inventories also emit 217 and three derived members respectively.
+Supplemental private renders exposed all 17 authored fixture functions across
+the two range suites and the migration oracle suite, including shared test
+support. Generated-item counts remain separate from semantic review.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Positive transmission interval chain: rejected at native and WASM size gates”.
-Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the generic distance forms.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Dyadic products: exact normalization at exponent storage limits”.
+Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `ProjectedLineCircleTangent3` arm.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

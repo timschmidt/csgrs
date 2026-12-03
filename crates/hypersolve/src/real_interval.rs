@@ -282,10 +282,12 @@ impl RealInterval {
     /// required endpoint sign yields `None`. With a precision, the result uses
     /// outward dyadic bounds when they can be certified.
     ///
-    /// Interval arithmetic needs only outward bounds.  Retaining an exact
-    /// `sqrt(Real)` endpoint causes every later product and comparison to
-    /// replay that radical DAG; a certified dyadic enclosure carries the
-    /// identical proof obligation with substantially smaller arithmetic.
+    /// With `None`, positive endpoints retain their exact scalar roots. For a grid
+    /// exponent `p <= 0`, the rational path scales the numerator by `2^(-2p)` before
+    /// integer square root. A nonrational radicand is first enclosed on the requested
+    /// grid. A coarser positive exponent uses a certified grid enclosure of the scalar
+    /// root. The grid exponent sets the spacing, with no independent bound on temporary
+    /// integer size or total work.
     pub fn nonnegative_square_root(&self, precision: Option<i32>) -> Option<Self> {
         let zero = Real::zero();
         if Self::compare_to_zero(&self.upper)? == Ordering::Less {

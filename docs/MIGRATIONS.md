@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Sketch distance range forms (2026-12-03)
+
+`residual_forms_for_constraint` now exposes the inclusive bounds on ordinary
+planar or spatial point-pair distance. Each supplied bound yields a form in
+lower-then-upper order. `SquaredDistanceLowerBound` requires a nonnegative
+residual and `SquaredDistanceUpperBound` a nonpositive one. A range with
+neither bound returns `ReferenceOnly` once both point references and their
+dimensions have been checked. Existing lowered row indices and comparisons
+are preserved.
+
+Exhaustive matches on `SketchResidualFormsStatus` must also handle
+`UnresolvedExactBound`. It means the structural check could not establish a
+required sign or ordering. Previously the projected range and ratio extractors
+reported `InvalidInputs` even though the diagnostic row identified an
+unresolved bound. Proven invalid bounds and invalid references still report
+`InvalidInputs`.
+
 ## Supporting lines in sketch incidence (2026-12-03)
 
 Planar and workplane-projected point-on-line constraints now append a

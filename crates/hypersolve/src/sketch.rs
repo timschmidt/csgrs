@@ -2125,6 +2125,10 @@ pub enum SketchResidualFormKind {
     PositiveCircleRadius,
     /// Squared center separation required to be positive for isolated internal circle contact.
     PositiveCenterSeparationSquared,
+    /// Squared planar or spatial separation minus the squared lower bound. Require a nonnegative value.
+    SquaredDistanceLowerBound,
+    /// Squared planar or spatial separation minus the squared upper bound. Require a nonpositive value.
+    SquaredDistanceUpperBound,
 }
 
 /// Proof role for a retained residual form.
@@ -2159,12 +2163,15 @@ pub enum SketchResidualFormsStatus {
         /// Requested handle with no entry in the sketch constraint table.
         SketchConstraintHandle,
     ),
-    /// No proof package was needed for a reference constraint or a validated unrestricted projected range.
+    /// No proof package was needed for a reference constraint or a validated unrestricted distance or length range.
     ReferenceOnly,
     /// This constraint family has no retained multi-form package yet.
     UnsupportedConstraint,
-    /// An operand, entity dimension or bound failed validation. Inspect the diagnostics for its handle or bound status.
+    /// A reference, entity dimension or known scalar bound violates the constraint's input requirements.
     InvalidInputs,
+    /// A required bound sign or ordering has no structural certificate. The diagnostic identifies
+    /// the first unresolved check, and extraction stops before constructing proof or proposal forms.
+    UnresolvedExactBound,
 }
 
 /// Report containing retained residual forms for one source constraint.
@@ -2178,6 +2185,29 @@ pub struct SketchResidualFormsReport {
     pub forms: Vec<SketchResidualForm>,
     /// Validation diagnostics, when form construction could not proceed.
     pub diagnostics: Vec<SketchGeneratedRow>,
+}
+
+impl SketchResidualFormsReport {
+    /// Retain the validation rows that stopped extraction, distinguishing unresolved bounds from invalid operands.
+    fn validation_failure(
+        constraint: SketchConstraintHandle,
+        diagnostics: Vec<SketchGeneratedRow>,
+    ) -> Self {
+        let status = if diagnostics
+            .iter()
+            .any(|row| row.status == SketchGeneratedRowStatus::UnresolvedExactBound)
+        {
+            SketchResidualFormsStatus::UnresolvedExactBound
+        } else {
+            SketchResidualFormsStatus::InvalidInputs
+        };
+        Self {
+            constraint,
+            status,
+            forms: Vec::new(),
+            diagnostics,
+        }
+    }
 }
 
 /// Result of lowering a semantic sketch into generic residual rows.
@@ -2611,6 +2641,20 @@ impl SketchSolveProblem {
     /// Bound the separation of two points of equal dimension. Lowering checks the structural signs of
     /// the bounds and their order before squaring, and distinguishes invalid bounds from unresolved
     /// signs. Omitting both bounds retains the validated operands as a reference-only row.
+    ///
+    /// A pair separated by five units satisfies an inclusive minimum of five.
+    ///
+    /// ```
+    /// use hypersolve::{SketchResidualFormKind, SketchSolveProblem, certify_candidate, context_from_problem};
+    /// let mut sketch = SketchSolveProblem::new();
+    /// let a = sketch.add_point2d("origin", 0.into(), 0.into());
+    /// let b = sketch.add_point2d("point", 3.into(), 4.into());
+    /// let h = sketch.add_point_point_distance_range("clearance", a, b, Some(5.into()), None);
+    /// let forms = sketch.residual_forms_for_constraint(h);
+    /// assert_eq!(forms.forms[0].kind, SketchResidualFormKind::SquaredDistanceLowerBound);
+    /// let model = sketch.lower_to_problem().problem;
+    /// assert!(certify_candidate(&model.analyze(), &context_from_problem(&model)).all_satisfied());
+    /// ```
     pub fn add_point_point_distance_range(
         &mut self,
         name: impl Into<String>,
@@ -3877,7 +3921,7 @@ impl SketchSolveProblem {
     /// [`Self::lower_to_problem`] for executable row comparisons and candidate
     /// replay. A family can support lowering without exposing a form package.
     /// A reference constraint returns before inspecting its operands. A supported
-    /// projected range with neither bound validates its operands before returning
+    /// distance or length range with neither bound validates its operands before returning
     /// [`SketchResidualFormsStatus::ReferenceOnly`].
     pub fn residual_forms_for_constraint(
         &self,
@@ -3948,6 +3992,49 @@ impl SketchSolveProblem {
                             residual: true_distance,
                         },
                     ],
+                    diagnostics,
+                }
+            }
+            SketchConstraintKind::PointPointDistanceRange {
+                a,
+                b,
+                ref lower,
+                ref upper,
+            } => {
+                let mut diagnostics = Vec::new();
+                let Some(residuals) = self.point_distance_range_residuals(
+                    constraint,
+                    a,
+                    b,
+                    lower.as_ref(),
+                    upper.as_ref(),
+                    &mut diagnostics,
+                ) else {
+                    return SketchResidualFormsReport::validation_failure(handle, diagnostics);
+                };
+                let mut forms = Vec::new();
+                for (residual, kind) in residuals.into_iter().zip([
+                    SketchResidualFormKind::SquaredDistanceLowerBound,
+                    SketchResidualFormKind::SquaredDistanceUpperBound,
+                ]) {
+                    if let Some(residual) = residual {
+                        forms.push(SketchResidualForm {
+                            kind,
+                            role: SketchResidualFormRole::ExactProof,
+                            strategy: Some(SketchResidualStrategy::BoundedSquaredDistance),
+                            residual,
+                        });
+                    }
+                }
+                let status = if forms.is_empty() {
+                    SketchResidualFormsStatus::ReferenceOnly
+                } else {
+                    SketchResidualFormsStatus::Generated
+                };
+                SketchResidualFormsReport {
+                    constraint: handle,
+                    status,
+                    forms,
                     diagnostics,
                 }
             }
@@ -4154,12 +4241,7 @@ impl SketchSolveProblem {
                     SketchResidualStrategy::BoundedSquaredProjectedDistance,
                     &mut diagnostics,
                 ) {
-                    return SketchResidualFormsReport {
-                        constraint: handle,
-                        status: SketchResidualFormsStatus::InvalidInputs,
-                        forms: Vec::new(),
-                        diagnostics,
-                    };
+                    return SketchResidualFormsReport::validation_failure(handle, diagnostics);
                 }
                 let Some(build_parts) = self.prepare_projected_point_range(
                     workplane,
@@ -4421,12 +4503,7 @@ impl SketchSolveProblem {
                     SketchResidualStrategy::BoundedSquaredProjectedPointLineDistance,
                     &mut diagnostics,
                 ) {
-                    return SketchResidualFormsReport {
-                        constraint: handle,
-                        status: SketchResidualFormsStatus::InvalidInputs,
-                        forms: Vec::new(),
-                        diagnostics,
-                    };
+                    return SketchResidualFormsReport::validation_failure(handle, diagnostics);
                 }
                 let Some(build_parts) = self.prepare_projected_point_line_range(
                     workplane,
@@ -4788,12 +4865,7 @@ impl SketchSolveProblem {
                     SketchResidualStrategy::BoundedSquaredProjectedLineLength,
                     &mut diagnostics,
                 ) {
-                    return SketchResidualFormsReport {
-                        constraint: handle,
-                        status: SketchResidualFormsStatus::InvalidInputs,
-                        forms: Vec::new(),
-                        diagnostics,
-                    };
+                    return SketchResidualFormsReport::validation_failure(handle, diagnostics);
                 }
                 let Some(build_parts) = self.prepare_projected_line_length_range(
                     workplane,
@@ -4863,12 +4935,7 @@ impl SketchSolveProblem {
                     SketchResidualStrategy::SquaredProjectedLineLengthRatio,
                     &mut diagnostics,
                 ) {
-                    return SketchResidualFormsReport {
-                        constraint: handle,
-                        status: SketchResidualFormsStatus::InvalidInputs,
-                        forms: Vec::new(),
-                        diagnostics,
-                    };
+                    return SketchResidualFormsReport::validation_failure(handle, diagnostics);
                 }
                 let Some(parts) = self.projected_line_length_equality_exprs(
                     workplane,
@@ -4930,12 +4997,7 @@ impl SketchSolveProblem {
                     SketchResidualStrategy::SquaredProjectedPointDistanceRatio,
                     &mut diagnostics,
                 ) {
-                    return SketchResidualFormsReport {
-                        constraint: handle,
-                        status: SketchResidualFormsStatus::InvalidInputs,
-                        forms: Vec::new(),
-                        diagnostics,
-                    };
+                    return SketchResidualFormsReport::validation_failure(handle, diagnostics);
                 }
                 let Some(parts) = self.projected_equal_point_point_distances_exprs(
                     workplane,
@@ -7251,47 +7313,35 @@ impl SketchSolveProblem {
                 ref lower,
                 ref upper,
             } => {
-                // the exact-geometric-computation model treats
-                // exact predicates as the correctness boundary. For distance
-                // ranges that means validating the retained distance bounds
-                // before lowering to polynomial squared-distance inequalities.
-                if !validate_distance_bounds(constraint, lower.as_ref(), upper.as_ref(), rows) {
-                    return;
-                }
-                let (Some(a), Some(b)) = (
-                    self.point_coordinates(a, constraint, rows),
-                    self.point_coordinates(b, constraint, rows),
+                let Some([lower_residual, upper_residual]) = self.point_distance_range_residuals(
+                    constraint,
+                    a,
+                    b,
+                    lower.as_ref(),
+                    upper.as_ref(),
+                    rows,
                 ) else {
                     return;
                 };
-                if a.len() != b.len() {
-                    rows.push(wrong_entity_row(
-                        constraint,
-                        b.handle,
-                        "matching point dimension",
-                    ));
-                    return;
-                }
-                let squared_distance = squared_distance(&a.exprs, &b.exprs);
-                if let Some(lower) = lower {
+                if let Some(residual) = lower_residual {
                     self.push_residual_with_kind(
                         problem,
                         rows,
                         constraint,
                         format!("{} lower distance", constraint.name),
-                        squared_distance.clone() - Expr::real(lower.clone() * lower.clone()),
+                        residual,
                         SketchResidualStrategy::BoundedSquaredDistance,
                         ConstraintKind::GreaterOrEqual,
                         Real::one(),
                     );
                 }
-                if let Some(upper) = upper {
+                if let Some(residual) = upper_residual {
                     self.push_residual_with_kind(
                         problem,
                         rows,
                         constraint,
                         format!("{} upper distance", constraint.name),
-                        squared_distance - Expr::real(upper.clone() * upper.clone()),
+                        residual,
                         SketchResidualStrategy::BoundedSquaredDistance,
                         ConstraintKind::LessOrEqual,
                         Real::one(),
@@ -11404,6 +11454,45 @@ impl SketchSolveProblem {
             }
         };
         self.point2_coordinates(center, constraint, rows)
+    }
+
+    /// Check bounds before looking up both points in operand order. Return the lower and upper
+    /// squared-distance differences for the supplied bounds. Two absent bounds still validate
+    /// the dimensions and references and require no distance polynomial.
+    fn point_distance_range_residuals(
+        &self,
+        constraint: &SketchConstraint,
+        a: SketchEntityHandle,
+        b: SketchEntityHandle,
+        lower: Option<&Real>,
+        upper: Option<&Real>,
+        rows: &mut Vec<SketchGeneratedRow>,
+    ) -> Option<[Option<Expr>; 2]> {
+        if !validate_distance_bounds(constraint, lower, upper, rows) {
+            return None;
+        }
+        let (Some(a), Some(b)) = (
+            self.point_coordinates(a, constraint, rows),
+            self.point_coordinates(b, constraint, rows),
+        ) else {
+            return None;
+        };
+        if a.len() != b.len() {
+            rows.push(wrong_entity_row(
+                constraint,
+                b.handle,
+                "matching point dimension",
+            ));
+            return None;
+        }
+        if lower.is_none() && upper.is_none() {
+            return Some([None, None]);
+        }
+        let squared = squared_distance(&a.exprs, &b.exprs);
+        Some([
+            lower.map(|bound| squared.clone() - Expr::real(bound.clone() * bound.clone())),
+            upper.map(|bound| squared - Expr::real(bound.clone() * bound.clone())),
+        ])
     }
 
     /// Resolve the retained geometry in lookup order. Build the projected polynomial only when a bound uses it.
