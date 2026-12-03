@@ -1,3 +1,5 @@
+//! Certified sign and reciprocal decisions shared by algebraic polynomial kernels.
+
 use core::cmp::Ordering;
 
 use hyperlimit::{PredicateOutcome, PredicatePolicy, Sign, compare_reals};
@@ -14,6 +16,7 @@ pub(crate) fn strict_sign_after_refinement(value: &Real, min_precision: i32) -> 
     strict_sign_after_refinement_failure(value)
 }
 
+/// Retry the scalar sign through the strict predicate cascade. Return no sign if its proof stages decline.
 #[cold]
 pub(crate) fn strict_sign_after_refinement_failure(value: &Real) -> Option<RealSign> {
     match hyperlimit::classify_real_sign(value, PredicatePolicy::STRICT) {
@@ -50,6 +53,7 @@ pub(crate) fn reciprocal_after_certified_nonzero(value: &Real) -> Result<Real, P
     }
 }
 
+/// Use the caller’s existing nonzero proof to construct an exact inverse after ordinary inversion declined.
 #[cold]
 fn reciprocal_after_certified_nonzero_fallback(value: &Real) -> Result<Real, Problem> {
     value.inverse_ref_assuming_nonzero()
@@ -65,9 +69,10 @@ pub(crate) fn reciprocal_with_policy(value: &Real, policy: PredicatePolicy) -> O
     }
 }
 
+/// Require a certified strict inequality with zero before constructing an inverse under that proof.
 #[cold]
 fn reciprocal_with_policy_fallback(value: &Real, policy: PredicatePolicy) -> Option<Real> {
-    match compare_reals(value, &Real::zero(), policy).value() {
+    match compare_reals(value, &Real::zero(), policy.certified_only()).value() {
         Some(Ordering::Less | Ordering::Greater) => value.inverse_ref_assuming_nonzero().ok(),
         Some(Ordering::Equal) | None => None,
     }

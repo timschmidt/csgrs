@@ -41162,11 +41162,88 @@ and 12,208-byte text growth, and both Taylor coefficient probes' stack change
 from 312 to 328 bytes. Both maintained array cleanup tests passed, including
 the nested drop order. Size, timing and stack measurements describe the archived builds.
 
+## Certified root decisions, zero equations and cubic ray multiplicity (2026-12-03)
+
+Reviewed the Sturm, Descartes and Bernstein evidence paths in
+`crates/hypersolve/src/root_isolation.rs`, selected-root and tuple signs in
+`crates/hypersolve/src/root_sign.rs`, signed branches in
+`crates/hypersolve/src/algebraic_sqrt.rs` and the reciprocal proof boundary in
+`crates/hypersolve/src/policy_division.rs`. Exact signs and degree decisions
+used in root certificates now respect the certified stages of the requested
+policy. The scalar test residual is exactly 2⁻²⁰⁴⁸ by the sine addition
+identity. Before the fix it could move a root onto an excluded endpoint or
+admit a false point witness. Tuple substitution now checks the current
+equation and point evidence. A nonpoint selection still requires the caller’s
+certified singleton count.
+
+Reviewed the affected representation status and sign classifier in
+`crates/hypersolve/src/algebraic.rs`. The zero polynomial has all real
+arguments as solutions. Its dedicated status survives isolation, variation
+bounds, subdivision and represented-root conversion. The finite cubic-ray
+consumer in `crates/hyperpath/src/curve_cell.rs` distinguishes coincidence
+from an empty intersection. The same consumer formerly certified a triple
+root of t³ + 2⁻²⁰⁴⁸ at zero. Its degree and multiplicity decisions now use
+certified comparisons. New controls exercise both policies, coincidence, a
+nonzero constant and the genuine triple root of t³.
+
+A selected radicand can be nonzero even if its isolating interval straddles
+zero. A strict Sturm count can now select the appropriate half before
+transporting the square-root branch. The regression uses the repeated
+factor (x−2)², excludes a foreign root at −3, and checks the reflected
+negative case. The selected image is consumed again. The independent scalar
+and tuple regressions live in
+`crates/hypersolve/tests/root_predicate_evidence.rs`.
+
+The all-feature private library inventory contains 247 ordinary declarations
+in root isolation, 24 in root signs, 25 in square roots and eight in policy
+division. All have documentation in both measured native configurations.
+Hypersolve as a whole still has 393 ordinary declarations without Rustdoc
+with all features and 360 with defaults disabled. These counts exclude test
+targets and separately classified trait implementation members.
+
+Square substitution reserves its coefficient array before consuming the source.
+A lazy repeated input exercises both a count overflow and an unrepresentable
+byte size without allocating either array. The solver distinguishes unavailable
+storage from invalid evidence. Hypercurve carries the storage outcome through
+its chord speed, analytic parallel, pair, chord and parameter consumers. The
+single-field direction path also propagates exhausted rational-image work.
+A reached promotion limit survives the chord shortcut, and a fresh attempt
+constructs the direction and speed. This retry and four adjacent Hypercurve
+contact and radical consumer tests passed.
+
+All 687 Hypersolve library tests, 217 smoke tests and seven root evidence
+integration tests passed with all features. All seven evidence tests also
+passed with defaults disabled, as did the storage boundary regression. The 14
+Hypersolve atlas tests, five Hyperpath library tests and 20 cubic arrangement
+tests passed. Private HTML documentation for Hypersolve, Hyperpath and
+Hypercurve and Hypersolve library JSON built in both feature configurations
+with warnings denied. All-target Clippy passed for Hypersolve and Hyperpath.
+Hypercurve library Clippy passed with all features and warnings denied.
+
+Reviewed three more arms of `SketchSolveProblem::lower_constraint` and their
+form reports. The projected comparisons between segment length, point
+distance and two point-to-line distances retain the positive guard on each
+supporting direction used as a denominator. Seven focused sketch tests
+passed, covering both exact rows and degenerate directions. The following
+planar equal-length row subtracts squared endpoint displacements after both
+line references resolve. The generated quarter-turn equality test passed, and
+the smoke suite covers a shorter segment and invalid entity handles.
+
+Verified the path-dynamics retirement and flow-noise reconsideration archives
+(301 files / 22,253,496 bytes and 2,645 files / 9,032,213 bytes). The first
+records 43 preserved accounts plus a test binary with 432 bytes of file
+growth and 224 bytes of text growth. The confirm run shows 1.37%, 2.81%
+and 2.78% regressions in clearance, parsing and import. The second archive
+has 42 restored hashes matching the fixed baseline. Ten of its 39 timing
+cases have adverse separated intervals in both blocks. The current Interface
+diagonal projection transcript and the automatic two-rate noise horizon
+regression both passed. The timing observations refer to the archived builds.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-16: retire unaccepted path-dynamics prototypes; retain canonical witness”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedEqualLengthPointLineDistance3`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-16: retained machine interval ownership fails current runtime gate”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `LengthRatioLines2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

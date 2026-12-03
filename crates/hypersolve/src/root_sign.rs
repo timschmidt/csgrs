@@ -29,8 +29,8 @@ use crate::tensor_resultant::{DenseTensorPolynomial, compact_exact_coefficients}
 
 /// Signs a tensor polynomial at a caller-certified tuple of exact roots.
 ///
-/// Stored exact point witnesses are substituted without imposing a rational
-/// payload requirement. If at most one selected root remains, its original
+/// Replay each source’s current local evidence before substituting its exact
+/// point witness. The witness may have a nonrational scalar payload. If at most one selected root remains, its original
 /// equation and isolator supply the Sturm-Tarski proof. A fully evaluated
 /// tensor uses a STRICT scalar sign. More unresolved axes or unavailable exact
 /// decisions return `None`; callers retain the original tuple for other proofs.
@@ -44,7 +44,7 @@ pub fn sign_at_selected_tuple(
     }
     let mut selected = None;
     for source in sources {
-        if !source.is_valid() || source.interval.distinct_root_count != 1 {
+        if !source.has_valid_local_evidence() {
             return None;
         }
         if source.exact_point_witness().is_none() && selected.replace(source).is_some() {
@@ -170,6 +170,7 @@ pub fn ordered_field_count_roots<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     )
 }
 
+/// Normalize the defining equation and count distinct open-interval roots by variations of the derivative remainder chain.
 fn count_roots_at_endpoints<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     defining: &[C],
     bounds: [FieldEndpoint<'_, C>; 2],
@@ -206,6 +207,7 @@ fn count_roots_at_endpoints<C: Clone, F: OrderedFieldPolynomialContext<C>>(
 
 // Shared signed remainder chain for root counting and selected-root signs.
 // Strictly positive pseudo-remainder scales preserve both Sturm variations.
+/// Accumulate sign changes independently at each endpoint, skipping zero values and preserving field errors.
 fn field_remainder_variations<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     first: Vec<C>,
     second: Vec<C>,
@@ -232,6 +234,7 @@ fn field_remainder_variations<C: Clone, F: OrderedFieldPolynomialContext<C>>(
 
 // One recurrence serves both streaming queries and retained isolation chains.
 // The caller has normalized first; every subsequent polynomial is visited once.
+/// Visit the derivative or query numerator and each successive nonzero signed remainder until termination or budget refusal.
 fn visit_signed_remainders<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     mut first: Vec<C>,
     mut second: Vec<C>,
@@ -341,9 +344,13 @@ pub fn ordered_field_vanishes_at_selected_root<C: Clone, F: OrderedFieldPolynomi
 }
 
 /// Leading-term eliminations left for one selected-root replay.
-struct RemainderBudget(Option<usize>);
+struct RemainderBudget(
+    /// Remaining leading-term eliminations, or an unlimited schedule.
+    Option<usize>,
+);
 
 impl RemainderBudget {
+    /// Start a replay with the field’s elimination allowance, which may be unlimited.
     const fn new(limit: Option<usize>) -> Self {
         Self(limit)
     }
@@ -371,6 +378,7 @@ impl RemainderBudget {
     }
 }
 
+/// Evaluate by Horner scaling at an external real point and ask the coefficient field for the resulting sign.
 pub(crate) fn field_polynomial_sign<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     point: &Real,
@@ -490,6 +498,7 @@ fn sign_on_refined_singleton(
 ) -> Option<Ordering> {
     use hyperreal::Rational;
 
+    /// Collect one outward dyadic enclosure per coefficient at the requested precision.
     fn enclose(values: &[Real], precision: i32) -> Option<Vec<[Rational; 2]>> {
         values
             .iter()
@@ -497,6 +506,7 @@ fn sign_on_refined_singleton(
             .collect()
     }
 
+    /// Evaluate the coefficient boxes by interval Horner arithmetic over the entire argument box.
     fn evaluate(polynomial: &[[Rational; 2]], point: &[Rational; 2]) -> [Rational; 2] {
         let mut value = [Rational::zero(), Rational::zero()];
         for [lower, upper] in polynomial.iter().rev() {
@@ -508,6 +518,7 @@ fn sign_on_refined_singleton(
         value
     }
 
+    /// Read a strict sign or singleton zero from the interval endpoints.
     fn separated([lower, upper]: &[Rational; 2]) -> Option<Ordering> {
         if lower.is_positive() {
             Some(Ordering::Greater)
@@ -601,6 +612,7 @@ fn sign_on_refined_singleton(
     None
 }
 
+/// Convert the signed difference of endpoint variations into a single-root query sign.
 fn chain_sign(chain: &[Vec<Real>], lower: &Real, upper: &Real) -> Option<Ordering> {
     query_sign_from_variations(variations(chain, lower)?, variations(chain, upper)?)
 }
@@ -649,6 +661,7 @@ fn sign_with_coarser_singleton(
     None
 }
 
+/// Accept differences of −1, 0 or 1, the possible Tarski sums for a singleton root.
 fn query_sign_from_variations(lower: usize, upper: usize) -> Option<Ordering> {
     match (lower.checked_sub(upper), upper.checked_sub(lower)) {
         (Some(1), _) => Some(Ordering::Greater),
@@ -658,10 +671,12 @@ fn query_sign_from_variations(lower: usize, upper: usize) -> Option<Ordering> {
     }
 }
 
+/// Compare the exact scalar with zero using strict proof stages.
 fn sign(value: &Real) -> Option<Ordering> {
     compare_reals(value, &Real::zero(), PredicatePolicy::STRICT).value()
 }
 
+/// Reduce the numerator modulo the defining equation and retain sign-preserving normalized negative remainders.
 fn field_signed_sequence(mut first: Vec<Real>, mut second: Vec<Real>) -> Option<Vec<Vec<Real>>> {
     first = compact_exact_coefficients(first);
     let mut chain = vec![first.clone()];
@@ -703,6 +718,7 @@ fn field_signed_sequence(mut first: Vec<Real>, mut second: Vec<Real>) -> Option<
     }
 }
 
+/// Evaluate each chain member at the endpoint and count changes between consecutive nonzero signs.
 fn variations(chain: &[Vec<Real>], point: &Real) -> Option<usize> {
     let mut previous = None;
     let mut count = 0;
@@ -716,11 +732,13 @@ fn variations(chain: &[Vec<Real>], point: &Real) -> Option<usize> {
     Some(count)
 }
 
+/// Selected-root, field arithmetic and tuple substitution regressions.
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// Use a narrow interval Newton image to separate tiny signed residuals after cancellation.
     #[test]
     fn certified_newton_signs_overcome_large_field_cancellation() {
         let inner = Real::from(5).sqrt().unwrap();
@@ -767,6 +785,7 @@ mod tests {
         }
     }
 
+    /// A Newton filter that cannot separate zero still permits exact replay at a simple or repeated root.
     #[test]
     fn newton_uncertainty_retains_zero_and_repeated_root_proofs() {
         let interval = IsolatedRootInterval {
@@ -798,6 +817,7 @@ mod tests {
         );
     }
 
+    /// An inconclusive fixed-budget enclosure of a nonrational query yields to algebraic sign determination.
     #[test]
     fn dyadic_filter_budget_does_not_limit_exact_query_precision() {
         let unit = Real::from(5).sqrt().unwrap();
@@ -826,6 +846,7 @@ mod tests {
         }
     }
 
+    /// A 4,096-bit dyadic coefficient supplies the precision needed to resolve both query orientations.
     #[test]
     fn long_rational_queries_extend_the_filter_precision() {
         let defining = [-2, 0, 0, 1].map(Real::from);
@@ -847,6 +868,7 @@ mod tests {
         }
     }
 
+    /// Adding a large multiple of the defining polynomial leaves a small linear sign at either repeated root.
     #[test]
     fn nonrational_query_quotients_preserve_tiny_signs_on_repeated_conjugates() {
         let inner = Real::from(5).sqrt().unwrap();
@@ -892,6 +914,7 @@ mod tests {
         }
     }
 
+    /// The zero query vanishes even when the defining polynomial has an unresolved leading coefficient.
     #[test]
     fn zero_query_does_not_require_an_unused_leading_degree_decision() {
         let epsilon = Real::one() - Real::from(2).powi_i64(-600).unwrap().cos();
@@ -911,6 +934,7 @@ mod tests {
         );
     }
 
+    /// Select the positive real zero of 2t³−1 as the unbound tuple axis.
     fn selected_cubic_root() -> AlgebraicRootRepresentation {
         AlgebraicRootRepresentation {
             constraint_index: 23,
@@ -935,6 +959,7 @@ mod tests {
         }
     }
 
+    /// Substitute signed radical witnesses on either axis and retain the sign at the remaining cubic root.
     #[test]
     fn tuple_signs_bind_arbitrary_exact_points_in_either_axis() {
         let source = selected_cubic_root();
@@ -974,6 +999,7 @@ mod tests {
         );
     }
 
+    /// Reject a dimension mismatch, two nonpoint axes or an inconsistent singleton count.
     #[test]
     fn tuple_signs_decline_unresolved_axes_and_invalid_evidence() {
         let source = selected_cubic_root();
@@ -988,27 +1014,34 @@ mod tests {
         assert_eq!(sign_at_selected_tuple(&polynomial, &[source, point]), None);
     }
 
+    /// Exact-real coefficient operations for testing ordered-field replay.
     struct RealContext;
 
     impl OrderedFieldPolynomialContext<Real> for RealContext {
+        /// Report an unresolved sign.
         type Error = ();
 
+        /// Retain the exact scalar as a field coefficient.
         fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
             Ok(value.clone())
         }
 
+        /// Add two coefficients in the underlying scalar field.
         fn add(&mut self, left: &Real, right: &Real) -> Result<Real, Self::Error> {
             Ok(left + right)
         }
 
+        /// Form the exact product of field coefficients.
         fn multiply(&mut self, left: &Real, right: &Real) -> Result<Real, Self::Error> {
             Ok(left * right)
         }
 
+        /// Multiply a coefficient by the supplied real scalar.
         fn scale(&mut self, value: &Real, scale: &Real) -> Result<Real, Self::Error> {
             Ok(value * scale)
         }
 
+        /// Remove common positive rational content when the coefficients admit integer normalization.
         fn normalize_positive_scale(&mut self, coefficients: &mut [Real]) {
             if let Some(normalized) =
                 crate::integer_interpolation::primitive_integer_polynomial(coefficients)
@@ -1017,15 +1050,18 @@ mod tests {
             }
         }
 
+        /// Require a decided sign for a mandatory field predicate.
         fn sign(&mut self, value: &Real) -> Result<Ordering, Self::Error> {
             sign(value).ok_or(())
         }
 
+        /// Expose an unresolved sign to the optional filter.
         fn sign_if_separated(&mut self, value: &Real) -> Result<Option<Ordering>, Self::Error> {
             Ok(sign(value))
         }
     }
 
+    /// Multiply the monic linear factors for the specified integer roots, including duplicates.
     fn integer_polynomial_from_roots(roots: &[i32]) -> Vec<Real> {
         let mut polynomial = vec![Real::one()];
         for root in roots {
@@ -1039,6 +1075,7 @@ mod tests {
         polynomial
     }
 
+    /// Distinguish a shared selected root, a shared foreign factor and a coprime predicate.
     #[test]
     fn selected_root_vanishing_uses_the_common_divisor() {
         // (t - 1)(t - 3)(t^2 - 2), selected root 1 in (1/2, 5/4).
@@ -1084,6 +1121,7 @@ mod tests {
     }
 
     proptest! {
+        /// Compare the signed query of a generated factored relation with substitution of its known integer root.
         #[test]
         fn generated_signs_match_exact_evaluation_at_the_owned_root(
             selected in -3_i32..=3,
@@ -1125,13 +1163,17 @@ mod tests {
         }
     }
 
+    /// Rescale the defining relation and query while bounding intermediate rational coefficients.
     #[test]
     fn ordered_field_replay_bounds_irrelevant_polynomial_scale() {
+        /// Rational coefficient context with a per-value bit ceiling.
         #[derive(Default)]
         struct BoundedField {
+            /// Largest numerator or denominator bit length observed in this query.
             maximum_bits: u64,
         }
         impl BoundedField {
+            /// Track numerator and denominator bit lengths, rejecting nonrational values and growth beyond 256 bits.
             fn retain(&mut self, value: Real) -> Result<Real, &'static str> {
                 let rational = value.exact_rational_ref().ok_or("rational fixture")?;
                 self.maximum_bits = self
@@ -1145,26 +1187,34 @@ mod tests {
             }
         }
         impl OrderedFieldPolynomialContext<Real> for BoundedField {
+            /// Describe an invalid coefficient, unresolved sign or exceeded bit ceiling.
             type Error = &'static str;
 
+            /// Retain the exact scalar as a field coefficient and check its bit length.
             fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
                 self.retain(value.clone())
             }
+            /// Add two coefficients in the underlying scalar field and check its bit length.
             fn add(&mut self, left: &Real, right: &Real) -> Result<Real, Self::Error> {
                 self.retain(left + right)
             }
+            /// Form the exact product of field coefficients and check its bit length.
             fn multiply(&mut self, left: &Real, right: &Real) -> Result<Real, Self::Error> {
                 self.retain(left * right)
             }
+            /// Multiply a coefficient by the supplied real scalar and check its bit length.
             fn scale(&mut self, value: &Real, scale: &Real) -> Result<Real, Self::Error> {
                 self.retain(value * scale)
             }
+            /// Remove common positive rational content when the coefficients admit integer normalization.
             fn normalize_positive_scale(&mut self, coefficients: &mut [Real]) {
                 RealContext.normalize_positive_scale(coefficients);
             }
+            /// Require a decided sign for a mandatory field predicate.
             fn sign(&mut self, value: &Real) -> Result<Ordering, Self::Error> {
                 sign(value).ok_or("exact rational sign")
             }
+            /// Require a decided sign for the admitted rational coefficient.
             fn sign_if_separated(&mut self, value: &Real) -> Result<Option<Ordering>, Self::Error> {
                 self.sign(value).map(Some)
             }
@@ -1206,6 +1256,7 @@ mod tests {
         }
     }
 
+    /// Retain the selected positive nested radical when a narrow endpoint separation needs a coarser proof.
     #[test]
     fn narrow_nested_root_isolators_reuse_a_certified_coarser_bracket() {
         let alpha = Real::one() + Real::from(2).sqrt().unwrap();
@@ -1236,6 +1287,7 @@ mod tests {
         }
     }
 
+    /// Select the source on narrow dyadic enclosures of π and exp(1/3) without assuming endpoint signs.
     #[test]
     fn narrow_isolators_replay_before_initial_endpoint_signs_are_available() {
         for (root, threshold) in [
@@ -1279,6 +1331,7 @@ mod tests {
         }
     }
 
+    /// A nearby second root with the opposite query sign prevents reuse of a larger bracket.
     #[test]
     fn coarser_brackets_must_not_admit_a_foreign_root() {
         let delta = Real::from(2).powi_i64(-300).unwrap();
@@ -1310,6 +1363,7 @@ mod tests {
         );
     }
 
+    /// Replay the sign on each conjugate of √2, including its repeated-factor presentation.
     #[test]
     fn signs_select_the_owned_conjugate_and_allow_repeated_roots() {
         for defining in [
@@ -1369,6 +1423,7 @@ mod tests {
         }
     }
 
+    /// Exercise an irrational linear relation and the ownership rules at exact endpoints.
     #[test]
     fn exact_real_coefficients_and_endpoint_ownership_remain_explicit() {
         let alpha = Real::from(2).sqrt().unwrap();
@@ -1415,6 +1470,7 @@ mod tests {
         );
     }
 
+    /// Select the positive fourth root of two in a reducible relation across both signs of the defining scale.
     #[test]
     fn ordered_field_query_preserves_proper_factors_and_tiny_signs() {
         let radical = Real::from(2_i8).sqrt().unwrap();
@@ -1453,6 +1509,7 @@ mod tests {
         }
     }
 
+    /// Unproved coefficient and interval assumptions prevent an ordered-field sign certificate.
     #[test]
     fn ordered_field_query_declines_unknown_degrees_and_invalid_selection() {
         let epsilon = Real::one() - Real::from(2_i8).powi_i64(-600).unwrap().cos();

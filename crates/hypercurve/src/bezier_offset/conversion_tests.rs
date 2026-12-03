@@ -7087,6 +7087,47 @@ fn algebraic_chord_rejects_a_certified_zero_length() {
     );
 }
 
+/// A single-field chord that runs out of promotion work must retain the stop.
+/// A fresh unrestricted attempt can still construct its direction and speed.
+#[test]
+fn single_field_chord_speed_preserves_resource_stops() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    let policy = CurveContext::STRICT;
+    let BezierParameter2::Algebraic(parameter) =
+        algebraic_parameter(vec![-r!(1 / 2), Real::zero(), Real::one()])
+    else {
+        panic!("the positive root of 2t²−1 must remain selected");
+    };
+    let line = LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap();
+    let curve = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
+        QuadraticBezier2::from_line_segment(line),
+    ))
+    .unwrap();
+    let start = crate::tests::decided(
+        curve
+            .point_at_algebraic_parameter(&parameter, &policy)
+            .unwrap(),
+    );
+    let chord = crate::tests::decided(
+        BezierAlgebraicChord2::try_new(start.into(), pt!(1, 1).into(), &policy).unwrap(),
+    );
+    let stopped = with_budget(WorkBudget::ZERO, || {
+        assert!(consume(WorkKind::AlgebraicPromotion, 1).is_err());
+        assert!(matches!(
+            represented_single_field_chord_direction_speed(&chord),
+            Some(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted
+            ))
+        ));
+    });
+    assert!(stopped.result.is_err());
+    assert!(matches!(
+        represented_chord_direction_speed(&chord, &policy).unwrap(),
+        Classification::Decided(_)
+    ));
+}
+
 #[test]
 fn algebraic_chord_retains_independent_endpoint_fields_under_both_policies() {
     let half = r!(1 / 2);

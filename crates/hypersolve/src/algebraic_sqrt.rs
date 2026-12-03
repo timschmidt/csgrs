@@ -8,7 +8,7 @@
 
 use std::cmp::Ordering;
 
-use hyperlimit::PredicatePolicy;
+use hyperlimit::{PredicatePolicy, compare_reals};
 use hyperreal::Real;
 
 use crate::algebraic::{
@@ -17,8 +17,9 @@ use crate::algebraic::{
     refine_reversed_algebraic_root_ownership, represented_root_sign_admitted,
     validate_algebraic_root_representation,
 };
-use crate::root_isolation::IsolatedRootInterval;
+use crate::root_isolation::{IsolatedRootInterval, UnivariateSturmSequence};
 
+/// Dyadic enclosure exponent and padding scale for a positive nonrational square root of an exact point.
 const SQRT_WITNESS_INTERVAL_PRECISION: i32 = -128;
 
 /// Status for constructing one signed square-root algebraic image.
@@ -36,6 +37,8 @@ pub enum AlgebraicRootSquareRootStatus {
     NonzeroZeroBranch,
     /// Exact sign classification did not decide.
     UndecidedSign,
+    /// The coefficient array for the squared-argument polynomial could not be sized or reserved.
+    StorageUnavailable,
     /// The constructed representation failed exact validation.
     InvalidTransformedEvidence,
 }
@@ -60,7 +63,8 @@ pub struct AlgebraicRootSquareRootReport {
 /// to the exact zero root. Nonzero branch zero is rejected rather than used as
 /// approximate construction evidence. Every construction predicate is
 /// evaluated under `STRICT`; approximate equality is a terminal decision
-/// policy and never selects a square-root image.
+/// policy and never selects a square-root image. If a singleton crosses zero and its
+/// sign is unresolved from the bounds, a strict Sturm count separates its two halves.
 pub fn square_root_algebraic_root_representation(
     root: &AlgebraicRootRepresentation,
     branch: i8,
@@ -85,6 +89,9 @@ pub fn square_root_algebraic_root_representation(
         );
     }
     let Some(sign) = represented_root_sign_admitted(root, PredicatePolicy::STRICT) else {
+        if let Some(split) = split_straddling_singleton_at_zero(root) {
+            return square_root_algebraic_root_representation(&split, branch);
+        }
         return report(
             branch,
             AlgebraicRootSquareRootStatus::UndecidedSign,
@@ -158,15 +165,17 @@ pub fn square_root_algebraic_root_representation(
     let polynomial_coefficients = if let Some(source_root) = root.exact_point_witness() {
         vec![-source_root.clone(), Real::zero(), Real::one()]
     } else {
-        let Some(polynomial) = compose_polynomial_at_square(&root.polynomial_coefficients) else {
-            return report(
-                branch,
-                AlgebraicRootSquareRootStatus::InvalidTransformedEvidence,
-                None,
-                "square-root image polynomial degree exceeds addressable storage",
-            );
-        };
-        polynomial
+        match compose_polynomial_at_square(root.polynomial_coefficients.iter()) {
+            Ok(polynomial) => polynomial,
+            Err(status) => {
+                return report(
+                    branch,
+                    status,
+                    None,
+                    "could not form the square-root image coefficient array",
+                );
+            }
+        }
     };
     // Square root is injective on the positive half-axis. Exact mapped bounds
     // preserve the source singleton, so P(y²) needs no new Sturm chain. An
@@ -201,16 +210,51 @@ pub fn square_root_algebraic_root_representation(
     }
 }
 
-fn compose_polynomial_at_square(polynomial: &[Real]) -> Option<Vec<Real>> {
-    let output_len = polynomial.len().checked_mul(2)?.checked_sub(1)?;
-    let mut composed = Vec::with_capacity(output_len);
-    for (power, coefficient) in polynomial.iter().enumerate() {
+/// Restrict a caller-owned singleton (a,b] crossing zero to (a,0] or (0,b].
+/// A certified count on the positive half selects the side, including at repeated
+/// roots. Both possible outputs have zero as an endpoint, so this split occurs once.
+fn split_straddling_singleton_at_zero(
+    source: &AlgebraicRootRepresentation,
+) -> Option<AlgebraicRootRepresentation> {
+    let policy = PredicatePolicy::STRICT;
+    let zero = Real::zero();
+    if source.exact_point_witness().is_some()
+        || compare_reals(&source.interval.lower, &zero, policy).value()? != Ordering::Less
+        || compare_reals(&source.interval.upper, &zero, policy).value()? != Ordering::Greater
+    {
+        return None;
+    }
+    let sturm = UnivariateSturmSequence::new(&source.polynomial_coefficients, policy)?;
+    let count = sturm.count_distinct_roots(&zero, &source.interval.upper, policy)?;
+    let mut split = source.clone();
+    match count {
+        0 => split.interval.upper = zero,
+        1 => split.interval.lower = zero,
+        _ => return None,
+    }
+    Some(split)
+}
+
+/// Substitute x = y² by interleaving exact zeros. Check the coefficient count and
+/// reserve the result before consuming the source in ascending power order.
+fn compose_polynomial_at_square<'a>(
+    polynomial: impl ExactSizeIterator<Item = &'a Real>,
+) -> Result<Vec<Real>, AlgebraicRootSquareRootStatus> {
+    use AlgebraicRootSquareRootStatus::{InvalidEvidence, StorageUnavailable};
+    let length = polynomial.len();
+    let degree = length.checked_sub(1).ok_or(InvalidEvidence)?;
+    let output_len = length.checked_add(degree).ok_or(StorageUnavailable)?;
+    let mut composed = Vec::new();
+    composed
+        .try_reserve_exact(output_len)
+        .map_err(|_| StorageUnavailable)?;
+    for (power, coefficient) in polynomial.enumerate() {
         if power != 0 {
             composed.push(Real::zero());
         }
         composed.push(coefficient.clone());
     }
-    Some(composed)
+    Ok(composed)
 }
 
 /// Maps an interval whose selected root was already proved positive.
@@ -243,7 +287,7 @@ fn signed_sqrt_interval_for_positive_source(
             branch,
         ));
     }
-    // Without an exact witness, `represented_root_sign == Greater` proves
+    // For a source without an exact witness, the admitted positive sign proves
     // this lower endpoint is nonnegative, including the zero-touching case.
     Some(signed_sqrt_interval_from_positive_bounds(
         source.lower.clone().sqrt().ok()?,
@@ -252,6 +296,7 @@ fn signed_sqrt_interval_for_positive_source(
     ))
 }
 
+/// Intersect a padded lower bound with the known nonnegative half-axis.
 fn nonnegative_dyadic_bound(bound: hyperreal::Rational) -> Real {
     if bound.is_negative() {
         Real::zero()
@@ -260,6 +305,7 @@ fn nonnegative_dyadic_bound(bound: hyperreal::Rational) -> Real {
     }
 }
 
+/// Reflect and exchange the two bounds for the negative sheet. The caller has already established endpoint ownership.
 fn signed_sqrt_interval_from_positive_bounds(
     positive_lower: Real,
     positive_upper: Real,
@@ -278,6 +324,7 @@ fn signed_sqrt_interval_from_positive_bounds(
     }
 }
 
+/// Select the same canonical linear zero for every admitted branch at radicand zero.
 fn transformed_zero(
     source: &AlgebraicRootRepresentation,
     branch: i8,
@@ -285,6 +332,7 @@ fn transformed_zero(
     transformed_exact_root(source, branch, Real::zero())
 }
 
+/// Retain the source identifiers and encode the known image as the unique root of y minus its exact value.
 fn transformed_exact_root(
     source: &AlgebraicRootRepresentation,
     branch: i8,
@@ -304,6 +352,7 @@ fn transformed_exact_root(
     }
 }
 
+/// Record a failed branch construction and its diagnostic with any supplied representation.
 fn report(
     branch: i8,
     status: AlgebraicRootSquareRootStatus,
@@ -318,9 +367,9 @@ fn report(
     }
 }
 
+/// Check signed branches, half-open neighbor ownership, polynomial substitution and replay of the produced image.
 #[cfg(test)]
 mod tests {
-    use hyperlimit::compare_reals;
     use hyperreal::Rational;
     use num::bigint::{BigInt, BigUint};
     use proptest::prelude::*;
@@ -333,20 +382,24 @@ mod tests {
     };
     use crate::symbolic::SymbolId;
 
+    /// Embed a signed integer as an exact coefficient.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Build an exact nonnegative ratio with a positive denominator for close-root fixtures.
     fn ratio_big(numerator: BigUint, denominator: &BigUint) -> Real {
         Real::new(
             Rational::from_bigint_fraction(BigInt::from(numerator), denominator.clone()).unwrap(),
         )
     }
 
+    /// Construct 2 raised to the negative exponent without a floating-point conversion.
     fn dyadic(exponent: usize) -> Real {
         ratio_big(BigUint::from(1_u8), &(BigUint::from(1_u8) << exponent))
     }
 
+    /// Select the positive root of x² − 2 in (1,2] without a stored point witness.
     fn positive_sqrt_two() -> AlgebraicRootRepresentation {
         AlgebraicRootRepresentation {
             constraint_index: 0,
@@ -366,6 +419,7 @@ mod tests {
         }
     }
 
+    /// Use x minus an integer and supply that integer as a point witness.
     fn exact_witness(value: i64) -> AlgebraicRootRepresentation {
         let value = real(value);
         AlgebraicRootRepresentation {
@@ -386,6 +440,7 @@ mod tests {
         }
     }
 
+    /// Select 2 + 2⁻ᵏ while excluding the distinct root 2 − 2⁻ᵏ with a lower bound of two.
     fn source_above_a_close_neighbor(separation_exponent: usize) -> AlgebraicRootRepresentation {
         let unit = dyadic(separation_exponent);
         let first = real(2) - unit.clone();
@@ -405,6 +460,7 @@ mod tests {
         source
     }
 
+    /// Both signed fourth roots of two retain the quartic relation and opposite certified signs.
     #[test]
     fn signed_square_root_images_keep_exact_branch_isolators() {
         for branch in [-1, 1] {
@@ -434,6 +490,7 @@ mod tests {
         }
     }
 
+    /// Distinguish a negative source, a zero branch on a positive source and an invalid branch index.
     #[test]
     fn square_root_rejects_negative_and_nonzero_zero_branches() {
         let mut negative = positive_sqrt_two();
@@ -457,6 +514,61 @@ mod tests {
         );
     }
 
+    /// A singleton crossing zero may still select a nonzero root. The repeated factor
+    /// (x−2)² supplies the positive radicand and the other root, −3, lies outside.
+    #[test]
+    fn square_root_splits_a_straddling_singleton_at_zero() {
+        for (sign, lower, upper) in [(1, -1, 3), (-1, -3, 1)] {
+            let mut source = positive_sqrt_two();
+            // Substitute sign*x into x³ − x² − 8x + 12.
+            source.polynomial_coefficients = vec![real(12), real(-8 * sign), real(-1), real(sign)];
+            source.interval.lower = real(lower);
+            source.interval.upper = real(upper);
+            for branch in [-1, 0, 1] {
+                let result = square_root_algebraic_root_representation(&source, branch);
+                if sign < 0 {
+                    assert_eq!(
+                        result.status,
+                        AlgebraicRootSquareRootStatus::NegativeRadicand
+                    );
+                } else if branch == 0 {
+                    assert_eq!(
+                        result.status,
+                        AlgebraicRootSquareRootStatus::NonzeroZeroBranch
+                    );
+                } else {
+                    assert_eq!(result.status, AlgebraicRootSquareRootStatus::Transformed);
+                    let image = result.representation.unwrap();
+                    let expected = real(i64::from(branch)) * real(2).sqrt().unwrap();
+                    assert_eq!(
+                        represented_root_sign(&image, PredicatePolicy::STRICT),
+                        Some(branch.cmp(&0))
+                    );
+                    assert_eq!(
+                        compare_reals(
+                            &Real::eval_poly(&image.polynomial_coefficients, &expected),
+                            &Real::zero(),
+                            PredicatePolicy::STRICT
+                        )
+                        .value(),
+                        Some(Ordering::Equal)
+                    );
+                    assert_eq!(
+                        compare_reals(&image.interval.lower, &expected, PredicatePolicy::STRICT)
+                            .value(),
+                        Some(Ordering::Less)
+                    );
+                    assert_eq!(
+                        compare_reals(&expected, &image.interval.upper, PredicatePolicy::STRICT)
+                            .value(),
+                        Some(Ordering::Less)
+                    );
+                }
+            }
+        }
+    }
+
+    /// Reversed bounds invalidate a previously admitted source even with a retained validation receipt.
     #[test]
     fn square_root_replays_cached_source_validation_strictly() {
         let mut stale = positive_sqrt_two();
@@ -472,6 +584,7 @@ mod tests {
         assert!(report.representation.is_none());
     }
 
+    /// Both signed images remain constructible when a nearby conjugate requires a narrow source bracket.
     #[test]
     fn square_root_transports_the_selected_source_isolator() {
         let source = source_above_a_close_neighbor(200);
@@ -495,6 +608,7 @@ mod tests {
         }
     }
 
+    /// Square each transported endpoint back to its exact boundary at 4,200-bit separation.
     #[test]
     fn square_root_exact_bounds_do_not_absorb_arbitrarily_close_foreign_roots() {
         let source = source_above_a_close_neighbor(4200);
@@ -530,6 +644,7 @@ mod tests {
         }
     }
 
+    /// The decreasing branch retains an owned endpoint root and excludes a foreign lower source root.
     #[test]
     fn negative_square_root_preserves_excluded_and_selected_endpoint_ownership() {
         // (x-1)(x-4), selecting the owned upper endpoint 4 and excluding 1.
@@ -569,6 +684,7 @@ mod tests {
         );
     }
 
+    /// Substitute an irrational exact source value into the defining quadratic of either branch.
     #[test]
     fn square_root_of_an_arbitrary_exact_witness_keeps_its_quadratic_relation() {
         let value = real(2).sqrt().unwrap();
@@ -597,6 +713,7 @@ mod tests {
         }
     }
 
+    /// A rational square yields a linear carrier for each signed point witness.
     #[test]
     fn nonzero_exact_witness_keeps_an_exact_square_root_witness() {
         let source = exact_witness(4);
@@ -618,6 +735,7 @@ mod tests {
         }
     }
 
+    /// Select either root of the quadratic image of two even when its source equation has a repeated factor.
     #[test]
     fn irrational_square_root_of_an_exact_witness_uses_an_isolator() {
         let mut source = exact_witness(2);
@@ -650,6 +768,7 @@ mod tests {
         }
     }
 
+    /// Every permitted branch at zero yields a validated zero point.
     #[test]
     fn every_zero_square_root_branch_canonicalizes_exactly() {
         let mut zero = positive_sqrt_two();
@@ -673,13 +792,32 @@ mod tests {
         }
     }
 
+    /// A repeated constant supplies a valid lazy input of known length without allocating it.
+    /// Exercise both coefficient-count overflow and a representable count whose byte size is too large.
+    #[test]
+    fn square_image_rejects_unavailable_storage_before_reading_coefficients() {
+        let one = Real::one();
+        for length in [usize::MAX, usize::MAX / 2] {
+            let coefficients = std::iter::repeat_n(&one, length);
+            assert_eq!(
+                compose_polynomial_at_square(coefficients),
+                Err(AlgebraicRootSquareRootStatus::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            compose_polynomial_at_square(std::iter::empty()),
+            Err(AlgebraicRootSquareRootStatus::InvalidEvidence)
+        );
+    }
+
     proptest! {
+        /// Generated power polynomials preserve each even coefficient under square substitution and have zero odd coefficients.
         #[test]
         fn square_composition_places_every_source_coefficient_exactly(
             coefficients in prop::collection::vec(-32_i64..33, 2..20),
         ) {
             let polynomial = coefficients.iter().copied().map(real).collect::<Vec<_>>();
-            let composed = compose_polynomial_at_square(&polynomial).unwrap();
+            let composed = compose_polynomial_at_square(polynomial.iter()).unwrap();
             prop_assert_eq!(composed.len(), polynomial.len() * 2 - 1);
             for (power, coefficient) in composed.iter().enumerate() {
                 if power % 2 == 0 {
@@ -690,6 +828,7 @@ mod tests {
             }
         }
 
+        /// Generated positive ratios preserve the source identifiers and an independently checkable signed image.
         #[test]
         fn exact_rational_source_shortcut_retains_an_independent_unit_isolator(
             numerator in 1_i64..64,

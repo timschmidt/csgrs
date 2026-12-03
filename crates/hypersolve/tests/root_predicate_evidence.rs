@@ -1,0 +1,248 @@
+//! Policy transitions and source replay for unqualified algebraic root evidence.
+use hyperlimit::PredicatePolicy;
+use hyperreal::Real;
+use hypersolve::{
+    AlgebraicRootRepresentation, DenseTensorPolynomial, IsolatedRootInterval,
+    IsolatedRootRefinementStatus, RootIsolationConfig, UnivariateSturmPoint,
+    UnivariateSturmSequence, polynomial_has_one_distinct_root_in_open_interval,
+    refine_isolated_univariate_polynomial_interval, represented_root_sign, sign_at_selected_tuple,
+};
+use std::cmp::Ordering;
+
+include!("support/hidden_positive.rs");
+
+/// For P(x)=x the variations at a negative point and at one differ by one.
+/// A terminal rounded zero at the negative point would move the root to an excluded endpoint.
+#[test]
+fn sturm_endpoints_keep_a_tiny_negative_point_distinct_from_zero() {
+    let polynomial = [Real::zero(), Real::one()];
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        let sturm = UnivariateSturmSequence::new(&polynomial, policy).unwrap();
+        let lower = -hidden_positive();
+        assert!(matches!(
+            sturm.classify_point(&lower, policy),
+            None | Some(UnivariateSturmPoint::NonRoot(1))
+        ));
+        assert!(matches!(
+            sturm.count_distinct_roots(&lower, &Real::one(), policy),
+            None | Some(1)
+        ));
+        assert!(matches!(
+            polynomial_has_one_distinct_root_in_open_interval(
+                &polynomial,
+                &lower,
+                &Real::one(),
+                policy
+            ),
+            None | Some(true)
+        ));
+        assert_eq!(
+            sturm.classify_point(&Real::zero(), policy),
+            Some(UnivariateSturmPoint::Root)
+        );
+        assert_eq!(
+            sturm.count_distinct_roots(&Real::zero(), &Real::one(), policy),
+            Some(0)
+        );
+    }
+}
+
+/// The point zero is inside the box, but P(0) = 2^-2048 excludes it as an exact witness.
+#[test]
+fn refinement_declines_the_rounded_root_of_a_linear_polynomial() {
+    let interval = IsolatedRootInterval {
+        lower: Real::from(-1),
+        upper: Real::one(),
+        exact_root: Some(Real::zero()),
+        distinct_root_count: 1,
+    };
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        let report = refine_isolated_univariate_polynomial_interval(
+            &[hidden_positive(), Real::one()],
+            &interval,
+            RootIsolationConfig {
+                policy,
+                ..Default::default()
+            },
+        );
+        assert!(matches!(
+            report.status,
+            IsolatedRootRefinementStatus::Undecided
+                | IsolatedRootRefinementStatus::NonUnitIsolation
+        ));
+        assert!(report.refined_interval.is_none());
+    }
+}
+
+/// The represented point itself is exact even when its sign needs more precision.
+#[test]
+fn represented_point_sign_never_publishes_a_rounded_zero() {
+    let root = AlgebraicRootRepresentation::from_exact_value(&hidden_positive());
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        assert!(matches!(
+            represented_root_sign(&root, policy),
+            None | Some(Ordering::Greater)
+        ));
+    }
+}
+
+/// Replacing the equation or the point after construction invalidates the sign evidence.
+#[test]
+fn tuple_substitution_replays_the_current_point() {
+    let polynomial =
+        DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::zero(), Real::one()]).unwrap();
+    let source = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    let evaluate = |root: &AlgebraicRootRepresentation| {
+        sign_at_selected_tuple(&polynomial, std::slice::from_ref(root))
+    };
+    assert_eq!(evaluate(&source), Some(Ordering::Greater));
+    let mut stale = source.clone();
+    stale.polynomial_coefficients[0] = Real::one();
+    assert_eq!(evaluate(&stale), None);
+    stale = source;
+    stale.interval.exact_root = Some(Real::from(-1));
+    assert_eq!(evaluate(&stale), None);
+}
+
+/// Both literal zero and a canceled variable vanish at every point of the interval.
+/// Neither admits a finite variation upper bound, multiplicity or root census.
+#[test]
+fn a_zero_equation_has_no_finite_root_count() {
+    use hypersolve::{
+        BernsteinSubdivisionConfig, Expr, Problem, SymbolId,
+        count_bernstein_univariate_polynomial_interval_expr,
+        count_descartes_univariate_polynomial_expr, isolate_univariate_polynomial_expr,
+        subdivide_bernstein_univariate_polynomial_interval_expr,
+    };
+    let mut problem = Problem::default();
+    let x = Expr::anonymous_symbol(SymbolId::from(problem.add_variable("x", Real::zero())));
+    for zero in [Expr::int(0), Expr::Sub(Box::new(x.clone()), Box::new(x))] {
+        let policy = PredicatePolicy::STRICT;
+        let isolation = isolate_univariate_polynomial_expr(3, &zero, &problem, policy);
+        assert_eq!(
+            isolation.status,
+            hypersolve::RootIsolationStatus::IdenticallyZero
+        );
+        assert_eq!(isolation.degree, None);
+        assert!(isolation.intervals.is_empty());
+        assert!(isolation.multiplicity.is_none());
+        let represented = hypersolve::represent_univariate_algebraic_roots_from_reports(
+            &problem.analyze(),
+            &[isolation],
+            policy,
+        );
+        assert_eq!(represented.len(), 1);
+        assert_eq!(
+            represented[0].status,
+            hypersolve::AlgebraicRootRepresentationStatus::IdenticallyZero
+        );
+        assert!(represented[0].roots.is_empty());
+        let counts = count_descartes_univariate_polynomial_expr(3, &zero, &problem, policy);
+        assert_eq!(
+            counts.status,
+            hypersolve::DescartesRootCountStatus::IdenticallyZero
+        );
+        assert_eq!(
+            (
+                counts.positive_variations,
+                counts.negative_variations,
+                counts.zero_root_multiplicity
+            ),
+            (None, None, None)
+        );
+        let bound = count_bernstein_univariate_polynomial_interval_expr(
+            3,
+            &zero,
+            &problem,
+            Real::zero(),
+            Real::one(),
+            policy,
+        );
+        assert_eq!(
+            bound.status,
+            hypersolve::BernsteinRootCountStatus::IdenticallyZero
+        );
+        assert_eq!(
+            (
+                bound.root_at_lower,
+                bound.root_at_upper,
+                bound.variation_bound
+            ),
+            (Some(true), Some(true), None)
+        );
+        let subdivision = subdivide_bernstein_univariate_polynomial_interval_expr(
+            3,
+            &zero,
+            &problem,
+            Real::zero(),
+            Real::one(),
+            BernsteinSubdivisionConfig::default(),
+        );
+        assert_eq!(
+            subdivision.status,
+            hypersolve::BernsteinSubdivisionStatus::IdenticallyZero
+        );
+        assert!(subdivision.intervals.is_empty());
+    }
+}
+
+/// A nonzero constant excludes every root. When its sign is hidden, neither
+/// the constant shortcut nor degree trimming can publish a rounded zero.
+#[test]
+fn constant_rows_retain_their_zero_decision() {
+    use hypersolve::{
+        BernsteinRootCountStatus, Expr, Problem, RootIsolationStatus,
+        count_bernstein_univariate_polynomial_interval_expr, isolate_univariate_polynomial_expr,
+    };
+    let problem = Problem::default();
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        for (value, known) in [(Real::pi(), true), (hidden_positive(), false)] {
+            let expr = Expr::real(value);
+            let isolation = isolate_univariate_polynomial_expr(0, &expr, &problem, policy);
+            let count = count_bernstein_univariate_polynomial_interval_expr(
+                0,
+                &expr,
+                &problem,
+                Real::zero(),
+                Real::one(),
+                policy,
+            );
+            if known || count.status == BernsteinRootCountStatus::Counted {
+                assert_eq!(isolation.status, RootIsolationStatus::NoRealRoots);
+                assert_eq!(count.status, BernsteinRootCountStatus::Counted);
+                assert_eq!(
+                    (
+                        count.root_at_lower,
+                        count.root_at_upper,
+                        count.variation_bound
+                    ),
+                    (Some(false), Some(false), Some(0))
+                );
+            } else {
+                assert_eq!(isolation.status, RootIsolationStatus::Undecided);
+                assert_eq!(count.status, BernsteinRootCountStatus::Undecided);
+                assert_eq!(
+                    (
+                        count.root_at_lower,
+                        count.root_at_upper,
+                        count.variation_bound
+                    ),
+                    (None, None, None)
+                );
+            }
+        }
+    }
+}
+
+/// A tiny nonzero leading coefficient keeps the square-free part linear.
+/// Its normalization may require a decision beyond the chosen precision.
+#[test]
+fn square_free_degree_requires_certified_leading_zeros() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let reduce = |lead| hypersolve::square_free_part(vec![Real::one(), lead], policy);
+        assert_eq!(reduce(Real::one()).unwrap().len(), 2);
+        if let Some(square_free) = reduce(hidden_positive()) {
+            assert_eq!(square_free.len(), 2);
+        }
+    }
+}

@@ -459,6 +459,8 @@ pub enum AlgebraicRootRepresentationStatus {
     Represented,
     /// The row was supported and certified to have no real roots.
     NoRealRoots,
+    /// The equation vanishes identically and has no isolated roots.
+    IdenticallyZero,
     /// The upstream isolation row was unsupported or undecided.
     UnsupportedIsolationStatus,
     /// The isolation report did not identify a solver symbol.
@@ -3044,11 +3046,18 @@ fn represent_one_report(
     report: &UnivariateRootIsolationReport,
     policy: PredicatePolicy,
 ) -> AlgebraicRootRepresentationReport {
-    if report.status == RootIsolationStatus::NoRealRoots {
+    let locus = match report.status {
+        RootIsolationStatus::NoRealRoots => Some(AlgebraicRootRepresentationStatus::NoRealRoots),
+        RootIsolationStatus::IdenticallyZero => {
+            Some(AlgebraicRootRepresentationStatus::IdenticallyZero)
+        }
+        _ => None,
+    };
+    if let Some(status) = locus {
         return representation_report(
             report.constraint_index,
             report.symbol,
-            AlgebraicRootRepresentationStatus::NoRealRoots,
+            status,
             Vec::new(),
             None,
         );
@@ -3830,7 +3839,7 @@ fn apply_refined_interval(
 /// witness, isolating interval, and defining polynomial.
 ///
 /// Cached-valid input is replayed under [`PredicatePolicy::STRICT`] before the
-/// requested policy is used for the sign decision. Rational witnesses,
+/// certified stages of the requested policy are used for the sign decision. Rational witnesses,
 /// endpoints, and constant terms stay in their rational payloads.
 ///
 /// A unit isolator touching zero is resolved from its `(lower, upper]`
@@ -3846,10 +3855,13 @@ pub fn represented_root_sign(
     represented_root_sign_admitted(root, policy)
 }
 
+/// Determine the sign from an admitted point, half-open bounds or the constant term.
+/// A nonpoint isolator crossing zero can leave the sign unresolved.
 pub(crate) fn represented_root_sign_admitted(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
 ) -> Option<Ordering> {
+    let policy = policy.certified_only();
     if let Some(value) = root.exact_point_witness() {
         return algebraic_value_sign(value, policy);
     }

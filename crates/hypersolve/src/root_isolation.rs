@@ -3,9 +3,8 @@
 //! This module is a proof package, not a numerical proposal engine. It extracts
 //! exact-rational univariate polynomial residuals, reduces repeated factors,
 //! and isolates distinct real roots with Sturm sign-variation counts over
-//! rational intervals. The boundary remains explicit: algebraic isolation
-//! constructs certified exact intervals, while ordinary candidate replay
-//! decides whether a solver assignment is acceptable.
+//! rational intervals. All root and degree decisions use the certified stages
+//! of the supplied predicate policy. Candidate replay carries its own policy and receipt.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -29,7 +28,9 @@ use crate::interval::rational_interval_product;
 use crate::model::{ConstraintKind, Problem};
 use crate::symbolic::{Expr, SymbolId};
 
+/// Maximum number of additional source contractions attempted while separating an image root.
 pub(crate) const ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS: usize = 8;
+/// Bisection allowance for each contraction of an algebraic image source.
 pub(crate) const ALGEBRAIC_IMAGE_REFINEMENT_STEPS: usize = 8;
 
 /// Multiplicity evidence found before Sturm isolation.
@@ -47,11 +48,13 @@ pub enum RootMultiplicityStatus {
 /// Status for one univariate root-isolation row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RootIsolationStatus {
+    /// Every coefficient vanishes. Every real argument is a root and no finite count exists.
+    IdenticallyZero,
     /// Every distinct real root was isolated.
     Isolated,
     /// Roots were isolated after removing repeated factors.
     MultipleRoot,
-    /// The row is nonconstant and has no real roots.
+    /// The nonzero polynomial has no real roots.
     NoRealRoots,
     /// The row is outside the exact-rational univariate package.
     UnsupportedCoefficient,
@@ -82,6 +85,7 @@ pub struct IsolatedRootInterval {
 /// when the source polynomial has repeated factors.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnivariateSturmSequence {
+    /// Ascending coefficients of the source and successive signed remainders, in evaluation order.
     polynomials: Vec<Vec<Real>>,
 }
 
@@ -92,7 +96,10 @@ pub enum UnivariateSturmPoint {
     Root,
     /// The source polynomial is nonzero and the chain has this many sign
     /// variations after zero-valued remainder members are omitted.
-    NonRoot(usize),
+    NonRoot(
+        /// Sign changes after omitting zero chain members at this nonroot.
+        usize,
+    ),
 }
 
 /// Decides whether a polynomial is nonnegative throughout a closed interval.
@@ -158,6 +165,8 @@ pub fn certify_univariate_polynomial_nonnegative(
     Some(true)
 }
 
+/// Sign immediately inside an endpoint. The first nonvanishing Taylor derivative fixes the sign,
+/// with odd derivatives reversed on approach from the left.
 fn polynomial_inward_sign(
     polynomial: &[Real],
     point: &Real,
@@ -191,6 +200,7 @@ impl UnivariateSturmSequence {
     /// Constructs the complete exact chain, or returns `None` when a required
     /// coefficient sign or division cannot be certified under `policy`.
     pub fn new(polynomial: &[Real], policy: PredicatePolicy) -> Option<Self> {
+        let policy = policy.certified_only();
         if polynomial.is_empty() {
             return None;
         }
@@ -219,7 +229,7 @@ impl UnivariateSturmSequence {
         point: &Real,
         policy: PredicatePolicy,
     ) -> Option<UnivariateSturmPoint> {
-        let evaluation = evaluate_sturm_at(self, point, policy)?;
+        let evaluation = evaluate_sturm_at(self, point, policy.certified_only())?;
         Some(if evaluation.polynomial_sign == Ordering::Equal {
             UnivariateSturmPoint::Root
         } else {
@@ -235,7 +245,7 @@ impl UnivariateSturmSequence {
         upper: &Real,
         policy: PredicatePolicy,
     ) -> Option<usize> {
-        sturm_count(self, lower, upper, policy)
+        sturm_count(self, lower, upper, policy.certified_only())
     }
 }
 
@@ -363,6 +373,8 @@ pub struct AlgebraicRootCandidateReport {
 /// Status for Descartes-sign root-count bounds.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DescartesRootCountStatus {
+    /// Every coefficient vanishes. Every real argument is a root and no finite count exists.
+    IdenticallyZero,
     /// Descartes variation bounds were computed exactly.
     Counted,
     /// The expression is outside the exact-rational univariate package.
@@ -407,6 +419,8 @@ pub struct DescartesRootCountReport {
 /// Status for Bernstein interval root-count bounds.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BernsteinRootCountStatus {
+    /// Every coefficient vanishes. Every real argument is a root and no finite count exists.
+    IdenticallyZero,
     /// Bernstein variation bounds were computed exactly.
     Counted,
     /// The interval is invalid, usually because `lower >= upper`.
@@ -486,6 +500,8 @@ pub struct BernsteinSubdivisionInterval {
 /// Status for recursive Bernstein subdivision of one row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BernsteinSubdivisionStatus {
+    /// Every coefficient vanishes. Every real argument is a root and no finite count exists.
+    IdenticallyZero,
     /// Subdivision completed within the configured depth.
     Completed,
     /// At least one interval still had multiple possible roots, or had not yet
@@ -614,8 +630,9 @@ pub fn isolate_univariate_polynomial_expr_with_config(
     constraint_index: usize,
     expression: &Expr,
     problem: &Problem,
-    config: RootIsolationConfig,
+    mut config: RootIsolationConfig,
 ) -> UnivariateRootIsolationReport {
+    config.policy = config.policy.certified_only();
     let policy = config.policy;
     let extracted = match collect_univariate_polynomial(expression) {
         Some(extracted) => extracted,
@@ -631,25 +648,16 @@ pub fn isolate_univariate_polynomial_expr_with_config(
             );
         }
     };
-    let Some(symbol) = extracted.symbol else {
-        return root_isolation_report(
-            constraint_index,
-            None,
-            Some(0),
-            RootIsolationStatus::NoRealRoots,
-            Some(RootMultiplicityStatus::SquareFree),
-            Vec::new(),
-            Some("constant polynomial row has no isolated variable roots".to_owned()),
-        );
-    };
-    if !problem
-        .variables
-        .iter()
-        .any(|variable| variable.symbol == symbol)
+    let symbol = extracted.symbol;
+    if let Some(id) = symbol
+        && !problem
+            .variables
+            .iter()
+            .any(|variable| variable.symbol == id)
     {
         return root_isolation_report(
             constraint_index,
-            Some(symbol),
+            symbol,
             None,
             RootIsolationStatus::UnsupportedCoefficient,
             None,
@@ -660,7 +668,7 @@ pub fn isolate_univariate_polynomial_expr_with_config(
     let Some(poly) = trim_polynomial(extracted.coefficients, policy) else {
         return root_isolation_report(
             constraint_index,
-            Some(symbol),
+            symbol,
             None,
             RootIsolationStatus::Undecided,
             None,
@@ -670,14 +678,20 @@ pub fn isolate_univariate_polynomial_expr_with_config(
     };
     let degree = poly.len().saturating_sub(1);
     if degree == 0 {
+        let status = match trimmed_polynomial_is_zero(&poly, policy) {
+            Some(true) => RootIsolationStatus::IdenticallyZero,
+            Some(false) => RootIsolationStatus::NoRealRoots,
+            None => RootIsolationStatus::Undecided,
+        };
+        let nonzero = status == RootIsolationStatus::NoRealRoots;
         return root_isolation_report(
             constraint_index,
-            Some(symbol),
-            Some(degree),
-            RootIsolationStatus::NoRealRoots,
-            Some(RootMultiplicityStatus::SquareFree),
+            symbol,
+            nonzero.then_some(0),
+            status,
+            nonzero.then_some(RootMultiplicityStatus::SquareFree),
             Vec::new(),
-            Some("constant polynomial row has no isolated variable roots".to_owned()),
+            None,
         );
     }
     if poly
@@ -686,7 +700,7 @@ pub fn isolate_univariate_polynomial_expr_with_config(
     {
         return root_isolation_report(
             constraint_index,
-            Some(symbol),
+            symbol,
             Some(degree),
             RootIsolationStatus::UnsupportedCoefficient,
             None,
@@ -701,7 +715,7 @@ pub fn isolate_univariate_polynomial_expr_with_config(
         None => {
             return root_isolation_report(
                 constraint_index,
-                Some(symbol),
+                symbol,
                 Some(degree),
                 RootIsolationStatus::Undecided,
                 None,
@@ -724,7 +738,7 @@ pub fn isolate_univariate_polynomial_expr_with_config(
             None => {
                 return root_isolation_report(
                     constraint_index,
-                    Some(symbol),
+                    symbol,
                     Some(degree),
                     RootIsolationStatus::Undecided,
                     Some(multiplicity),
@@ -749,7 +763,7 @@ pub fn isolate_univariate_polynomial_expr_with_config(
         None => {
             return root_isolation_report(
                 constraint_index,
-                Some(symbol),
+                symbol,
                 Some(degree),
                 RootIsolationStatus::Undecided,
                 Some(multiplicity),
@@ -770,7 +784,7 @@ pub fn isolate_univariate_polynomial_expr_with_config(
     };
     root_isolation_report(
         constraint_index,
-        Some(symbol),
+        symbol,
         Some(degree),
         status,
         Some(multiplicity),
@@ -814,9 +828,10 @@ pub(crate) enum IntervalOwnership {
 pub(crate) fn refine_interval_with_ownership(
     polynomial: &[Real],
     interval: &IsolatedRootInterval,
-    config: RootIsolationConfig,
+    mut config: RootIsolationConfig,
     ownership: IntervalOwnership,
 ) -> IsolatedRootRefinementReport {
+    config.policy = config.policy.certified_only();
     let policy = config.policy;
     if interval.distinct_root_count != 1 {
         return root_refinement_report(
@@ -1136,8 +1151,9 @@ pub(crate) fn refine_interval_with_ownership(
 pub(crate) fn refine_owned_isolated_univariate_polynomial_interval(
     polynomial: &[Real],
     interval: &IsolatedRootInterval,
-    config: RootIsolationConfig,
+    mut config: RootIsolationConfig,
 ) -> IsolatedRootRefinementReport {
+    config.policy = config.policy.certified_only();
     if interval.distinct_root_count == 1
         && interval.exact_root.is_none()
         && let Some(trimmed) = trim_polynomial_slice(polynomial, config.policy)
@@ -1153,6 +1169,8 @@ pub(crate) fn refine_owned_isolated_univariate_polynomial_interval(
     refine_isolated_univariate_polynomial_interval(polynomial, interval, config)
 }
 
+/// Bisect an admitted singleton bracket with opposite endpoint signs. Compare each midpoint
+/// to the known upper sign and retain an exact midpoint root immediately.
 fn refine_owned_one_root_interval(
     polynomial: &[Real],
     interval: &IsolatedRootInterval,
@@ -1333,6 +1351,7 @@ pub fn count_descartes_univariate_polynomial_expr(
     problem: &Problem,
     policy: PredicatePolicy,
 ) -> DescartesRootCountReport {
+    let policy = policy.certified_only();
     let extracted = match collect_univariate_polynomial(expression) {
         Some(extracted) => extracted,
         None => {
@@ -1348,26 +1367,16 @@ pub fn count_descartes_univariate_polynomial_expr(
             );
         }
     };
-    let Some(symbol) = extracted.symbol else {
-        return descartes_report(
-            constraint_index,
-            None,
-            Some(0),
-            DescartesRootCountStatus::Counted,
-            Some(0),
-            Some(0),
-            Some(0),
-            Some("constant polynomial row has no variable roots".to_owned()),
-        );
-    };
-    if !problem
-        .variables
-        .iter()
-        .any(|variable| variable.symbol == symbol)
+    let symbol = extracted.symbol;
+    if let Some(id) = symbol
+        && !problem
+            .variables
+            .iter()
+            .any(|variable| variable.symbol == id)
     {
         return descartes_report(
             constraint_index,
-            Some(symbol),
+            symbol,
             None,
             DescartesRootCountStatus::UnsupportedCoefficient,
             None,
@@ -1382,7 +1391,7 @@ pub fn count_descartes_univariate_polynomial_expr(
         None => {
             return descartes_report(
                 constraint_index,
-                Some(symbol),
+                symbol,
                 None,
                 DescartesRootCountStatus::Undecided,
                 None,
@@ -1392,10 +1401,22 @@ pub fn count_descartes_univariate_polynomial_expr(
             );
         }
     };
+    if zero_root_multiplicity == extracted.coefficients.len() {
+        return descartes_report(
+            constraint_index,
+            symbol,
+            None,
+            DescartesRootCountStatus::IdenticallyZero,
+            None,
+            None,
+            None,
+            None,
+        );
+    }
     let Some(poly) = trim_polynomial(extracted.coefficients, policy) else {
         return descartes_report(
             constraint_index,
-            Some(symbol),
+            symbol,
             None,
             DescartesRootCountStatus::Undecided,
             Some(zero_root_multiplicity),
@@ -1404,13 +1425,25 @@ pub fn count_descartes_univariate_polynomial_expr(
             Some("could not decide polynomial degree".to_owned()),
         );
     };
+    if poly.len() == 1 {
+        return descartes_report(
+            constraint_index,
+            symbol,
+            Some(0),
+            DescartesRootCountStatus::Counted,
+            Some(0),
+            Some(0),
+            Some(0),
+            None,
+        );
+    }
     if poly
         .iter()
         .any(|coefficient| coefficient.exact_rational_ref().is_none())
     {
         return descartes_report(
             constraint_index,
-            Some(symbol),
+            symbol,
             Some(poly.len().saturating_sub(1)),
             DescartesRootCountStatus::UnsupportedCoefficient,
             Some(zero_root_multiplicity),
@@ -1424,7 +1457,7 @@ pub fn count_descartes_univariate_polynomial_expr(
         None => {
             return descartes_report(
                 constraint_index,
-                Some(symbol),
+                symbol,
                 Some(poly.len().saturating_sub(1)),
                 DescartesRootCountStatus::Undecided,
                 Some(zero_root_multiplicity),
@@ -1445,7 +1478,7 @@ pub fn count_descartes_univariate_polynomial_expr(
         None => {
             return descartes_report(
                 constraint_index,
-                Some(symbol),
+                symbol,
                 Some(poly.len().saturating_sub(1)),
                 DescartesRootCountStatus::Undecided,
                 Some(zero_root_multiplicity),
@@ -1457,7 +1490,7 @@ pub fn count_descartes_univariate_polynomial_expr(
     };
     descartes_report(
         constraint_index,
-        Some(symbol),
+        symbol,
         Some(poly.len().saturating_sub(1)),
         DescartesRootCountStatus::Counted,
         Some(zero_root_multiplicity),
@@ -1506,6 +1539,7 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
     upper: Real,
     policy: PredicatePolicy,
 ) -> BernsteinRootCountReport {
+    let policy = policy.certified_only();
     match compare_reals(&lower, &upper, policy).value() {
         Some(Ordering::Less) => {}
         Some(Ordering::Equal | Ordering::Greater) => {
@@ -1558,35 +1592,16 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
             );
         }
     };
-    let Some(symbol) = extracted.symbol else {
-        return bernstein_report(
-            constraint_index,
-            None,
-            Some(0),
-            lower,
-            upper,
-            BernsteinRootCountStatus::Counted,
-            vec![
-                extracted
-                    .coefficients
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(Real::zero),
-            ],
-            Some(false),
-            Some(false),
-            Some(0),
-            Some("constant polynomial row has no variable roots".to_owned()),
-        );
-    };
-    if !problem
-        .variables
-        .iter()
-        .any(|variable| variable.symbol == symbol)
+    let symbol = extracted.symbol;
+    if let Some(id) = symbol
+        && !problem
+            .variables
+            .iter()
+            .any(|variable| variable.symbol == id)
     {
         return bernstein_report(
             constraint_index,
-            Some(symbol),
+            symbol,
             None,
             lower,
             upper,
@@ -1601,7 +1616,7 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
     let Some(poly) = trim_polynomial(extracted.coefficients, policy) else {
         return bernstein_report(
             constraint_index,
-            Some(symbol),
+            symbol,
             None,
             lower,
             upper,
@@ -1613,13 +1628,35 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
             Some("could not decide polynomial degree".to_owned()),
         );
     };
+    if poly.len() == 1 {
+        let zero = trimmed_polynomial_is_zero(&poly, policy);
+        let status = match zero {
+            Some(true) => BernsteinRootCountStatus::IdenticallyZero,
+            Some(false) => BernsteinRootCountStatus::Counted,
+            None => BernsteinRootCountStatus::Undecided,
+        };
+        let degree = (zero == Some(false)).then_some(0);
+        return bernstein_report(
+            constraint_index,
+            symbol,
+            degree,
+            lower,
+            upper,
+            status,
+            poly,
+            zero,
+            zero,
+            degree,
+            None,
+        );
+    }
     if poly
         .iter()
         .any(|coefficient| coefficient.exact_rational_ref().is_none())
     {
         return bernstein_report(
             constraint_index,
-            Some(symbol),
+            symbol,
             Some(poly.len().saturating_sub(1)),
             lower,
             upper,
@@ -1637,7 +1674,7 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
             None => {
                 return bernstein_report(
                     constraint_index,
-                    Some(symbol),
+                    symbol,
                     Some(poly.len().saturating_sub(1)),
                     lower,
                     upper,
@@ -1656,7 +1693,7 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
             None => {
                 return bernstein_report(
                     constraint_index,
-                    Some(symbol),
+                    symbol,
                     Some(poly.len().saturating_sub(1)),
                     lower,
                     upper,
@@ -1674,7 +1711,7 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
         None => {
             return bernstein_report(
                 constraint_index,
-                Some(symbol),
+                symbol,
                 Some(poly.len().saturating_sub(1)),
                 lower,
                 upper,
@@ -1692,7 +1729,7 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
         None => {
             return bernstein_report(
                 constraint_index,
-                Some(symbol),
+                symbol,
                 Some(poly.len().saturating_sub(1)),
                 lower,
                 upper,
@@ -1707,7 +1744,7 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
     };
     bernstein_report(
         constraint_index,
-        Some(symbol),
+        symbol,
         Some(poly.len().saturating_sub(1)),
         lower,
         upper,
@@ -1755,8 +1792,9 @@ pub fn subdivide_bernstein_univariate_polynomial_interval_expr(
     problem: &Problem,
     lower: Real,
     upper: Real,
-    config: BernsteinSubdivisionConfig,
+    mut config: BernsteinSubdivisionConfig,
 ) -> BernsteinSubdivisionReport {
+    config.policy = config.policy.certified_only();
     let first = count_bernstein_univariate_polynomial_interval_expr(
         constraint_index,
         expression,
@@ -1773,6 +1811,9 @@ pub fn subdivide_bernstein_univariate_polynomial_interval_expr(
             lower,
             upper,
             match first.status {
+                BernsteinRootCountStatus::IdenticallyZero => {
+                    BernsteinSubdivisionStatus::IdenticallyZero
+                }
                 BernsteinRootCountStatus::InvalidInterval => {
                     BernsteinSubdivisionStatus::InvalidInterval
                 }
@@ -1844,12 +1885,16 @@ pub fn subdivide_bernstein_univariate_polynomial_interval_expr(
 }
 
 #[derive(Clone, Debug)]
+/// Dense ascending coefficients extracted from a scalar expression involving at most one symbol.
 struct ExtractedPolynomial {
+    /// Original variable shared by all nonconstant input terms, even when those terms cancel.
     symbol: Option<SymbolId>,
+    /// Power coefficients before degree trimming.
     coefficients: Vec<Real>,
 }
 
 impl ExtractedPolynomial {
+    /// An expression independent of the model variables has one coefficient and no symbol.
     fn constant(value: Real) -> Self {
         Self {
             symbol: None,
@@ -1857,6 +1902,7 @@ impl ExtractedPolynomial {
         }
     }
 
+    /// Represent the identity x by coefficients zero and one on the specified axis.
     fn symbol(symbol: SymbolId) -> Self {
         Self {
             symbol: Some(symbol),
@@ -1864,6 +1910,7 @@ impl ExtractedPolynomial {
         }
     }
 
+    /// Multiply every coefficient by the exact scale while retaining the source symbol.
     fn scale(mut self, scale: Real) -> Self {
         for coefficient in &mut self.coefficients {
             *coefficient = coefficient.clone() * scale.clone();
@@ -1871,6 +1918,7 @@ impl ExtractedPolynomial {
         self
     }
 
+    /// Align powers and add coefficients when both expressions use a common variable or a constant.
     fn add(self, other: Self) -> Option<Self> {
         let symbol = merge_symbol(self.symbol, other.symbol)?;
         let len = self.coefficients.len().max(other.coefficients.len());
@@ -1887,6 +1935,7 @@ impl ExtractedPolynomial {
         })
     }
 
+    /// Convolve the ascending coefficients and decline operands with different variables.
     fn multiply(self, other: Self) -> Option<Self> {
         let symbol = merge_symbol(self.symbol, other.symbol)?;
         let mut coefficients =
@@ -1903,6 +1952,7 @@ impl ExtractedPolynomial {
         })
     }
 
+    /// Form a nonnegative integer power by repeated multiplication. Exponent zero returns one.
     fn powi(self, exponent: i64) -> Option<Self> {
         if exponent < 0 {
             return None;
@@ -1915,6 +1965,8 @@ impl ExtractedPolynomial {
     }
 }
 
+/// Extract constants, one symbol and polynomial arithmetic. Division requires an invertible
+/// constant denominator. Unsupported functions and distinct symbols return no polynomial.
 fn collect_univariate_polynomial(expression: &Expr) -> Option<ExtractedPolynomial> {
     match expression {
         Expr::Constant(value) => Some(ExtractedPolynomial::constant(value.clone())),
@@ -1946,6 +1998,7 @@ fn collect_univariate_polynomial(expression: &Expr) -> Option<ExtractedPolynomia
     }
 }
 
+/// Propagate the sole variable through constants and reject two distinct variable identities.
 fn merge_symbol(left: Option<SymbolId>, right: Option<SymbolId>) -> Option<Option<SymbolId>> {
     match (left, right) {
         (None, None) => Some(None),
@@ -1955,6 +2008,7 @@ fn merge_symbol(left: Option<SymbolId>, right: Option<SymbolId>) -> Option<Optio
     }
 }
 
+/// Evaluate a dependency-free expression using empty bindings. Any evaluation error declines extraction.
 fn constant_value(expression: &Expr) -> Option<Real> {
     let facts = expression.structural_facts();
     if !facts.dependencies.is_empty() {
@@ -1963,6 +2017,7 @@ fn constant_value(expression: &Expr) -> Option<Real> {
     expression.eval_real(&HashMap::new()).ok()
 }
 
+/// Build a Sturm chain, count the roots within the rational outer bound and subdivide to isolate them.
 fn isolate_square_free_roots(
     polynomial: &[Real],
     config: &RootIsolationConfig,
@@ -1998,15 +2053,24 @@ fn isolate_square_free_roots(
     Some(intervals)
 }
 
+/// One open cell in the square-free bisection tree. Known endpoint roots are owned separately.
 struct SturmIsolationNode {
+    /// Left boundary excluded from the open cell count.
     lower: Real,
+    /// Right boundary excluded from the open cell count.
     upper: Real,
+    /// Whether the source vanishes at the left boundary.
     lower_is_root: bool,
+    /// Whether the source vanishes at the right boundary.
     upper_is_root: bool,
+    /// Distinct roots strictly inside the two bounds.
     root_count: usize,
+    /// Additional singleton splits since separating this cell from the other roots.
     refinement_step: usize,
 }
 
+/// Split a nonempty cell at its exact midpoint, subtract a midpoint root from the left count,
+/// and publish children and any midpoint witness in increasing order.
 fn isolate_interval(
     sturm: &UnivariateSturmSequence,
     node: SturmIsolationNode,
@@ -2093,6 +2157,7 @@ fn isolate_interval(
     )
 }
 
+/// Within the additional step allowance, request a split only when the configured width is exceeded.
 fn should_refine_one_root_interval(
     lower: &Real,
     upper: &Real,
@@ -2112,6 +2177,7 @@ fn should_refine_one_root_interval(
     }
 }
 
+/// Construct signed negative remainders over exact real coefficients until the divisor is constant or divides exactly.
 fn field_sturm_sequence(polynomial: &[Real], policy: PredicatePolicy) -> Option<Vec<Vec<Real>>> {
     let p0 = sign_preserving_primitive_polynomial(polynomial.to_vec(), policy)?;
     if p0.len() == 1 {
@@ -2167,6 +2233,7 @@ fn sign_preserving_primitive_polynomial(
     Some(primitive)
 }
 
+/// Subtract the right-hand variations at both endpoints, declining unresolved signs or an inconsistent difference.
 fn sturm_count(
     sturm: &UnivariateSturmSequence,
     lower: &Real,
@@ -2179,11 +2246,16 @@ fn sturm_count(
 }
 
 #[derive(Clone, Copy)]
+/// Variation count on the right of a point, paired with the source polynomial’s sign at the point.
 struct SturmPointEvaluation {
+    /// Right-hand sign changes, omitting intermediate zeros.
     variations: usize,
+    /// Sign of the first chain member at the point itself.
     polynomial_sign: Ordering,
 }
 
+/// Skip zero signs when counting chain variations. At a common zero, use the right-hand Taylor signs
+/// of all members to retain the half-open endpoint convention.
 fn evaluate_sturm_at(
     sturm: &UnivariateSturmSequence,
     point: &Real,
@@ -2237,6 +2309,7 @@ fn evaluate_sturm_at(
     })
 }
 
+/// Evaluate the ascending polynomial at one exact argument and request the sign of the result.
 fn sign_at(polynomial: &[Real], point: &Real, policy: PredicatePolicy) -> Option<Ordering> {
     let value = Real::eval_poly(polynomial, point);
     compare_reals(&value, &Real::zero(), policy).value()
@@ -2281,6 +2354,7 @@ fn power_of_two_fujiwara_bound(polynomial: &[Real]) -> Option<Real> {
     )))
 }
 
+/// Differentiate ascending power coefficients by multiplying each positive power by its integer exponent.
 fn derivative(polynomial: &[Real]) -> Vec<Real> {
     if polynomial.len() <= 1 {
         return vec![Real::zero()];
@@ -2293,11 +2367,13 @@ fn derivative(polynomial: &[Real]) -> Vec<Real> {
         .collect()
 }
 
+/// Run the Euclidean algorithm over the admitted exact coefficients and normalize the surviving factor to monic form.
 pub(crate) fn polynomial_gcd(
     mut left: Vec<Real>,
     mut right: Vec<Real>,
     policy: PredicatePolicy,
 ) -> Option<Vec<Real>> {
+    let policy = policy.certified_only();
     left = trim_polynomial(left, policy)?;
     right = trim_polynomial(right, policy)?;
     if let Some(gcd) = primitive_integer_polynomial_gcd(&left, &right) {
@@ -2315,6 +2391,7 @@ pub(crate) fn polynomial_gcd(
     monic_normalize(left, policy)
 }
 
+/// Count distinct roots of the square-free common divisor in (lower, upper]. Empty or reversed bounds return false.
 pub(crate) fn polynomials_share_one_root_in_interval(
     left: &[Real],
     right: &[Real],
@@ -2322,6 +2399,7 @@ pub(crate) fn polynomials_share_one_root_in_interval(
     upper: &Real,
     policy: PredicatePolicy,
 ) -> Option<bool> {
+    let policy = policy.certified_only();
     if compare_reals(lower, upper, policy).value()? != Ordering::Less {
         return Some(false);
     }
@@ -2355,6 +2433,7 @@ pub(crate) fn polynomial_vanishes_at_owned_root(
     interval: &IsolatedRootInterval,
     policy: PredicatePolicy,
 ) -> Option<bool> {
+    let policy = policy.certified_only();
     if interval.distinct_root_count != 1 {
         return None;
     }
@@ -2402,6 +2481,8 @@ pub fn polynomial_has_one_distinct_root_in_open_interval(
     polynomial_has_one_distinct_root_with_ownership(polynomial, lower, upper, policy, false, false)
 }
 
+/// Test for a unique distinct root with the supplied endpoint inclusion flags. Definite endpoint roots
+/// are counted separately from open-cell roots.
 pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
     polynomial: &[Real],
     lower: &Real,
@@ -2410,6 +2491,7 @@ pub(crate) fn polynomial_has_one_distinct_root_with_ownership(
     lower_included: bool,
     upper_included: bool,
 ) -> Option<bool> {
+    let policy = policy.certified_only();
     if compare_reals(lower, upper, policy).value()? != Ordering::Less {
         return Some(false);
     }
@@ -2529,6 +2611,7 @@ pub(crate) fn polynomial_has_no_distinct_root_in_closed_interval(
     upper: &Real,
     policy: PredicatePolicy,
 ) -> Option<bool> {
+    let policy = policy.certified_only();
     match compare_reals(lower, upper, policy).value()? {
         Ordering::Greater => return None,
         Ordering::Equal => {
@@ -2555,6 +2638,8 @@ pub(crate) fn polynomial_has_no_distinct_root_in_closed_interval(
     Some(sturm_count(&sturm, lower, upper, policy)? == 0)
 }
 
+/// Enclose a nonempty power polynomial on ordered closed bounds with interval Horner arithmetic.
+/// Return no enclosure if an extremal product comparison is unresolved.
 fn polynomial_interval_enclosure(
     polynomial: &[Real],
     lower: &Real,
@@ -2590,6 +2675,7 @@ fn polynomial_interval_enclosure(
     Some((range_lower, range_upper))
 }
 
+/// Try rational and then exact-real Horner bounds. A bound containing zero leaves root presence open.
 fn polynomial_interval_excludes_zero(
     polynomial: &[Real],
     lower: &Real,
@@ -2608,6 +2694,7 @@ fn polynomial_interval_excludes_zero(
     Some(range_lower_sign == Ordering::Greater || range_upper_sign == Ordering::Less)
 }
 
+/// Certify a strict derivative sign across the interval when the derivative enclosure excludes zero.
 fn polynomial_derivative_interval_excludes_zero(
     polynomial: &[Real],
     lower: &Real,
@@ -2625,6 +2712,7 @@ fn polynomial_derivative_interval_excludes_zero(
     polynomial_interval_excludes_zero(&derivative(polynomial), lower, upper, policy)
 }
 
+/// Test zero exclusion directly on ordered rational bounds with rational coefficients.
 fn exact_rational_polynomial_interval_excludes_zero(
     polynomial: &[Real],
     lower: &Real,
@@ -2649,6 +2737,7 @@ fn exact_rational_polynomial_interval_excludes_zero(
     Some(range_lower.is_positive() || range_upper.is_negative())
 }
 
+/// Fold each rational derivative coefficient into the Horner enclosure as it is needed.
 fn exact_rational_polynomial_derivative_interval_excludes_zero(
     polynomial: &[Real],
     lower: &Real,
@@ -2680,13 +2769,18 @@ fn exact_rational_polynomial_derivative_interval_excludes_zero(
 /// Unlike a selected-root isolator, it may own either, both, or neither endpoint.
 #[derive(Clone)]
 pub(crate) struct AlgebraicImageEnclosure {
+    /// Infimum of the finite image enclosure.
     pub lower: Real,
+    /// Supremum of the finite image enclosure.
     pub upper: Real,
+    /// Whether the enclosure owns its lower endpoint.
     pub lower_included: bool,
+    /// Whether the enclosure owns its upper endpoint.
     pub upper_included: bool,
 }
 
 impl AlgebraicImageEnclosure {
+    /// Form the closed singleton containing the supplied image value.
     pub(crate) fn point(value: Real) -> Self {
         Self {
             lower: value.clone(),
@@ -2825,6 +2919,7 @@ where
     None
 }
 
+/// Count sign changes in the Bernstein controls, reusing endpoint evaluations for linear and quadratic inputs.
 fn polynomial_interval_bernstein_variations(
     polynomial: &[Real],
     lower: &Real,
@@ -2874,6 +2969,7 @@ fn polynomial_interval_bernstein_variations(
     )
 }
 
+/// Count changes between successive nonzero signs, skipping any intervening zeros.
 fn sign_variations_for_orderings(signs: &[Ordering]) -> usize {
     let mut previous = None;
     let mut variations = 0;
@@ -2971,6 +3067,7 @@ fn exact_rational_polynomial_interval_bernstein_variations(
 /// coefficient classification, GCD construction, or exact division could not
 /// be certified under `policy`; it never returns an approximate polynomial.
 pub fn square_free_part(polynomial: Vec<Real>, policy: PredicatePolicy) -> Option<Vec<Real>> {
+    let policy = policy.certified_only();
     let polynomial = trim_polynomial(polynomial, policy)?;
     // Root evidence is unchanged by a nonzero rational content. Keep that
     // content out of the defining polynomial, its boundary evaluations and
@@ -3001,11 +3098,13 @@ pub fn square_free_part(polynomial: Vec<Real>, policy: PredicatePolicy) -> Optio
     trimmed_polynomial_is_zero(&remainder, policy)?.then_some(quotient)
 }
 
+/// Trim both operands with certified coefficient signs before Euclidean division. A zero divisor or unresolved arithmetic declines the quotient.
 pub(crate) fn polynomial_div_rem(
     dividend: Vec<Real>,
     divisor: &[Real],
     policy: PredicatePolicy,
 ) -> Option<(Vec<Real>, Vec<Real>)> {
+    let policy = policy.certified_only();
     let divisor = trim_polynomial(divisor.to_vec(), policy)?;
     let dividend = trim_polynomial(dividend, policy)?;
     polynomial_div_rem_trimmed(dividend, &divisor, policy)
@@ -3019,6 +3118,7 @@ pub(crate) fn polynomial_div_rem_borrowed_divisor(
     divisor: &[Real],
     policy: PredicatePolicy,
 ) -> Option<(Vec<Real>, Vec<Real>)> {
+    let policy = policy.certified_only();
     let divisor = trim_polynomial_slice(divisor, policy)?;
     let dividend = trim_polynomial(dividend, policy)?;
     polynomial_div_rem_trimmed(dividend, divisor, policy)
@@ -3064,13 +3164,16 @@ fn polynomial_div_rem_trimmed(
 /// One polynomial divisor whose leading degree and reciprocal have already
 /// been certified for repeated quotient-ring reductions.
 pub(crate) struct CertifiedPolynomialDivisor {
+    /// Trimmed low-to-high coefficients with a certified nonzero final term.
     coefficients: Vec<Real>,
+    /// Reciprocal reused for each elimination of a high power.
     leading_inverse: Real,
 }
 
 impl CertifiedPolynomialDivisor {
     /// Trims and certifies one nonconstant divisor under `policy`.
     pub(crate) fn new(divisor: &[Real], policy: PredicatePolicy) -> Option<Self> {
+        let policy = policy.certified_only();
         let coefficients = trim_polynomial(divisor.to_vec(), policy)?;
         if coefficients.len() <= 1 {
             return None;
@@ -3128,6 +3231,7 @@ impl CertifiedPolynomialDivisor {
     }
 }
 
+/// Keep the original isolator and work count alongside the optional replacement and diagnostic.
 fn root_refinement_report(
     status: IsolatedRootRefinementStatus,
     original_interval: IsolatedRootInterval,
@@ -3144,6 +3248,7 @@ fn root_refinement_report(
     }
 }
 
+/// Record a proved point root as a closed singleton and retain the isolator from which it was obtained.
 fn exact_root_refinement_report(
     original_interval: &IsolatedRootInterval,
     root: Real,
@@ -3164,6 +3269,7 @@ fn exact_root_refinement_report(
 }
 
 #[inline]
+/// Discard certified high zero coefficients in borrowed storage, retaining a scalar zero for a nonempty zero polynomial.
 fn trim_polynomial_slice(mut polynomial: &[Real], policy: PredicatePolicy) -> Option<&[Real]> {
     while polynomial.len() > 1 {
         let trailing = polynomial.last()?;
@@ -3197,6 +3303,7 @@ fn trimmed_polynomial_is_zero(polynomial: &[Real], policy: PredicatePolicy) -> O
 /// returned canonical coefficient storage. The root set is preserved;
 /// callers needing the polynomial's sign must restore its leading sign.
 pub(crate) fn monic_normalize(polynomial: Vec<Real>, policy: PredicatePolicy) -> Option<Vec<Real>> {
+    let policy = policy.certified_only();
     if polynomial.len() == 1 {
         return Some(if trimmed_polynomial_is_zero(&polynomial, policy)? {
             vec![Real::zero()]
@@ -3218,6 +3325,8 @@ pub(crate) fn monic_normalize(polynomial: Vec<Real>, policy: PredicatePolicy) ->
     Some(normalized)
 }
 
+/// Count consecutive zero coefficients starting at power zero. A count equal to the storage length
+/// identifies the zero polynomial. An unresolved sign declines the count.
 fn leading_zero_multiplicity(polynomial: &[Real], policy: PredicatePolicy) -> Option<usize> {
     let mut multiplicity = 0;
     for coefficient in polynomial {
@@ -3226,9 +3335,10 @@ fn leading_zero_multiplicity(polynomial: &[Real], policy: PredicatePolicy) -> Op
             Ordering::Less | Ordering::Greater => return Some(multiplicity),
         }
     }
-    Some(0)
+    Some(multiplicity)
 }
 
+/// Count successive sign changes across nonzero coefficients in storage order.
 fn sign_variations_for_coefficients(
     coefficients: &[Real],
     policy: PredicatePolicy,
@@ -3250,6 +3360,8 @@ fn sign_variations_for_coefficients(
     Some(variations)
 }
 
+/// Compose the power polynomial with the affine interval chart and convert to Bernstein controls
+/// with their original magnitudes. Empty storage or an unavailable scalar operation yields no controls.
 fn power_to_bernstein_on_interval(
     polynomial: &[Real],
     lower: &Real,
@@ -3288,23 +3400,38 @@ fn power_to_bernstein_on_interval(
     Some(bernstein)
 }
 
+/// Evidence for one restricted polynomial before deciding whether to bisect it.
 struct BernsteinSubdivisionNode {
+    /// Left parameter endpoint.
     lower: Real,
+    /// Right parameter endpoint.
     upper: Real,
+    /// Controls of the polynomial restricted to this node.
     coefficients: BernsteinControls,
+    /// Sign-variation upper bound for interior roots counted with multiplicity.
     variation_bound: usize,
+    /// Whether the first control certifies a zero at the left endpoint.
     root_at_lower: bool,
+    /// Whether the last control certifies a zero at the right endpoint.
     root_at_upper: bool,
 }
 
-// Public coefficient reports retain their exact magnitudes. Subdivision only
-// needs signs and endpoint zeros, so a common positive scale may be omitted.
+/// Controls used for subdivision, where a shared positive factor preserves endpoint zeros and signs.
 enum BernsteinControls {
-    Real(Vec<Real>),
-    Integer(Vec<BigInt>),
+    /// Controls in the exact scalar field.
+    Real(
+        /// Coefficients in Bernstein index order.
+        Vec<Real>,
+    ),
+    /// Rational controls with a common denominator cleared.
+    Integer(
+        /// Integer coefficients sharing one positive scale.
+        Vec<BigInt>,
+    ),
 }
 
 impl BernsteinControls {
+    /// Bisect the controls, clearing rational denominators for repeated or higher-degree splits.
     fn split_midpoint(self, depth: usize) -> Option<(Self, Self)> {
         match self {
             Self::Real(coefficients) => {
@@ -3334,6 +3461,7 @@ impl BernsteinControls {
         }
     }
 
+    /// Determine the sign of the left endpoint from the first control.
     fn first_sign(&self, policy: PredicatePolicy) -> Option<Ordering> {
         match self {
             Self::Real(coefficients) => {
@@ -3343,6 +3471,7 @@ impl BernsteinControls {
         }
     }
 
+    /// Count sign changes across nonzero controls, declining any unresolved scalar sign.
     fn variations(&self, policy: PredicatePolicy) -> Option<usize> {
         match self {
             Self::Real(coefficients) => sign_variations_for_coefficients(coefficients, policy),
@@ -3365,6 +3494,8 @@ impl BernsteinControls {
     }
 }
 
+/// Split an integer de Casteljau tableau at one half. Both child rows have
+/// the same positive scale factor 2^degree relative to ordinary subdivision.
 pub(crate) fn midpoint_subdivide_integer_bernstein(
     mut work: Vec<BigInt>,
 ) -> Option<(Vec<BigInt>, Vec<BigInt>)> {
@@ -3409,6 +3540,8 @@ fn midpoint_subdivide_bernstein(coefficients: &[Real]) -> Option<(Vec<Real>, Vec
     Some((left, right))
 }
 
+/// Emit endpoint roots and terminal intervals depth first. Record an unresolved control sign
+/// or a depth-limited leaf when the requested partition cannot be certified.
 fn subdivide_bernstein_interval(
     node: BernsteinSubdivisionNode,
     config: BernsteinSubdivisionConfig,
@@ -3523,6 +3656,7 @@ fn subdivide_bernstein_interval(
     }
 }
 
+/// Emit a point witness once when adjacent subdivision nodes share the same endpoint.
 fn push_unique_bernstein_endpoint(intervals: &mut Vec<BernsteinSubdivisionInterval>, root: Real) {
     if intervals
         .iter()
@@ -3539,6 +3673,7 @@ fn push_unique_bernstein_endpoint(intervals: &mut Vec<BernsteinSubdivisionInterv
     });
 }
 
+/// Assemble the source index, symbol and degree evidence alongside the isolation outcome and its intervals.
 fn root_isolation_report(
     constraint_index: usize,
     symbol: Option<SymbolId>,
@@ -3560,6 +3695,7 @@ fn root_isolation_report(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Record endpoint incidence and derive parity only when a finite variation bound is available.
 fn bernstein_report(
     constraint_index: usize,
     symbol: Option<SymbolId>,
@@ -3590,6 +3726,7 @@ fn bernstein_report(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Attach a terminal subdivision status and its produced cells to the original row and interval.
 fn bernstein_subdivision_report(
     constraint_index: usize,
     symbol: Option<SymbolId>,
@@ -3613,6 +3750,7 @@ fn bernstein_subdivision_report(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Derive the positive and negative parities independently from the corresponding available variation bounds.
 fn descartes_report(
     constraint_index: usize,
     symbol: Option<SymbolId>,
@@ -3641,6 +3779,7 @@ fn descartes_report(
 #[path = "root_isolation_monic_tests.rs"]
 mod monic_tests;
 
+/// Independent endpoint, root-count, coefficient and interval-partition controls.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3648,10 +3787,12 @@ mod tests {
     use crate::model::Constraint;
     use proptest::prelude::*;
 
+    /// Lift a small integer fixture exactly into the scalar field.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Compare half-open counts, terminal GCDs and point classifications for scaled repeated-root relations.
     #[test]
     fn sturm_counts_repeated_roots_at_owned_partition_boundaries() {
         let alpha = real(2).sqrt().unwrap();
@@ -3701,6 +3842,7 @@ mod tests {
         }
     }
 
+    /// A certified nonzero constant has one chain member, zero variations and zero roots.
     #[test]
     fn nonzero_constant_sturm_chains_need_no_derivative() {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -3735,6 +3877,7 @@ mod tests {
         }
     }
 
+    /// Exercise integer exponent selection on a polynomial with a 300-bit coefficient.
     #[test]
     fn dyadic_fujiwara_bound_is_exact_and_tightens_large_middle_coefficients() {
         let huge = BigInt::one() << 300_usize;
@@ -3763,6 +3906,7 @@ mod tests {
     }
 
     proptest! {
+        /// Check every planted integer root against the computed dyadic extent.
         #[test]
         fn dyadic_fujiwara_bound_contains_generated_rational_roots(
             roots in prop::collection::vec(-64_i16..=64, 1..=6),
@@ -3787,6 +3931,7 @@ mod tests {
         }
     }
 
+    /// A known divisor degree permits reduction without deciding an unrelated correlated scalar zero.
     #[test]
     fn fixed_degree_remainder_does_not_predicate_on_unresolved_correlated_coefficients() {
         let sqrt_two = real(2).sqrt().expect("positive square root");
@@ -3825,6 +3970,7 @@ mod tests {
         assert_eq!(remainder[1], real(2));
     }
 
+    /// Check factor removal for both integer and exact-real coefficient domains.
     #[test]
     fn square_free_part_preserves_rational_and_exact_real_gcd_paths() {
         assert_eq!(
@@ -3851,6 +3997,7 @@ mod tests {
     }
 
     proptest! {
+        /// Reconstruct generated dividend products and compare the quotient and remainder.
         #[test]
         fn polynomial_division_recovers_generated_exact_products(
             divisor in prop::collection::vec(-5_i16..=5, 1..=8),
@@ -3897,6 +4044,7 @@ mod tests {
         }
     }
 
+    /// A degree-80 polynomial with a known interior root exercises binomial factors beyond u64.
     #[test]
     fn fraction_free_bernstein_exceeds_machine_binomial_range_exactly() {
         // (x - 1/2)(x + 1)^79 has exactly one root in (2/5, 3/5). Degree 80
@@ -3928,6 +4076,7 @@ mod tests {
         );
     }
 
+    /// Three control sign changes still allow a single root of a strictly increasing cubic.
     #[test]
     fn open_interval_one_root_falls_back_after_inconclusive_bernstein_bound() {
         // In Bernstein form on [0, 1], this cubic has controls
@@ -3968,6 +4117,7 @@ mod tests {
         );
     }
 
+    /// Check distinct-root decisions for quadratic controls with multiple variations.
     #[test]
     fn quadratic_multiple_bernstein_variation_distinguishes_repeated_root() {
         let cases = [
@@ -3999,6 +4149,7 @@ mod tests {
         }
     }
 
+    /// Separate the interior-root census from zeros on either end of the open interval.
     #[test]
     fn open_interval_one_root_excludes_endpoint_roots_without_discarding_interior_roots() {
         let cases = [
@@ -4033,6 +4184,7 @@ mod tests {
         );
     }
 
+    /// Exercise closed point images and ownership of each boundary in a transported enclosure.
     #[test]
     fn algebraic_image_admission_preserves_enclosure_endpoints_and_exact_points() {
         let source_polynomial = [real(-1), Real::one()];
@@ -4157,6 +4309,7 @@ mod tests {
         );
     }
 
+    /// Compare endpoint contributions under open, closed and half-open ownership.
     #[test]
     fn distinct_root_counts_include_each_owned_endpoint_once() {
         for (coefficients, lower_root, upper_root, interior) in [
@@ -4193,6 +4346,7 @@ mod tests {
         }
     }
 
+    /// Exercise exact-real endpoint and coefficient decisions, including inconclusive signs.
     #[test]
     fn interval_presence_helpers_preserve_exact_real_and_undecided_boundaries() {
         let sqrt_two = real(2).sqrt().expect("positive exact square root");
@@ -4250,6 +4404,7 @@ mod tests {
     }
 
     proptest! {
+        /// Compare interval presence predicates against generated sets of planted distinct roots.
         #[test]
         fn generated_interval_presence_helpers_match_distinct_root_sets(
             roots in prop::collection::vec(-5_i8..=5, 1..=7),
@@ -4333,6 +4488,7 @@ mod tests {
         }
     }
 
+    /// Check isolation and multiplicity outcomes against factored rational equations.
     #[test]
     fn sturm_isolates_distinct_repeated_and_no_real_roots() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -4388,6 +4544,7 @@ mod tests {
         assert!(reports[2].intervals.is_empty());
     }
 
+    /// Ensure an equality depending on two variables retains its unsupported-row outcome.
     #[test]
     fn sturm_rejects_multivariate_rows_explicitly() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -4410,6 +4567,7 @@ mod tests {
         assert!(reports[0].message.is_some());
     }
 
+    /// Check bounded isolation and replay the retained rational candidate against its equality.
     #[test]
     fn bounded_refinement_and_rational_witness_replay_are_explicit() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -4453,6 +4611,7 @@ mod tests {
         }));
     }
 
+    /// Four bisections preserve the positive square root of two inside its original unit-width bracket.
     #[test]
     fn isolated_interval_refinement_separates_nested_quadratic_roots() {
         let report = refine_isolated_univariate_polynomial_interval(
@@ -4477,6 +4636,7 @@ mod tests {
         assert!(refined.upper <= real(2));
     }
 
+    /// Exercise malformed polynomial, interval and root-count evidence at the refinement boundary.
     #[test]
     fn isolated_interval_refinement_rejects_bad_evidence_antagonistically() {
         let bad_count = refine_isolated_univariate_polynomial_interval(
@@ -4510,6 +4670,7 @@ mod tests {
         );
     }
 
+    /// Check both equation membership and interval ownership before retaining a point root.
     #[test]
     fn isolated_interval_refinement_strictly_replays_exact_witnesses() {
         let polynomial = [real(-2), Real::one()];
@@ -4589,6 +4750,7 @@ mod tests {
         assert_eq!(exact.upper, real(2));
     }
 
+    /// A lower endpoint belongs to the adjoining interval and an upper root belongs to this one.
     #[test]
     fn isolated_interval_refinement_uses_half_open_endpoint_ownership() {
         let refine = |polynomial: &[Real]| {
@@ -4678,6 +4840,7 @@ mod tests {
     }
 
     proptest! {
+        /// Refine generated repeated-root equations while preserving their selected distinct root.
         #[test]
         fn isolated_interval_refinement_preserves_generated_repeated_root_carriers(
             numerator in -31_i16..=31,
@@ -4741,6 +4904,7 @@ mod tests {
             );
         }
 
+        /// Compare refined quadratic selections with direct half-open membership of their known roots.
         #[test]
         fn isolated_interval_refinement_matches_generated_half_open_quadratic_counts(
             first_root in -8_i16..=8,
@@ -4840,6 +5004,7 @@ mod tests {
         }
     }
 
+    /// Solve the linear residue after trimming and verify that its root belongs to the supplied bracket.
     #[test]
     fn isolated_interval_refinement_solves_trimmed_linear_carriers_exactly() {
         let refine = |lower, upper| {
@@ -4886,6 +5051,7 @@ mod tests {
         );
     }
 
+    /// Check zero-work admission, exact width attainment and partial narrowing at the bisection cap.
     #[test]
     fn isolated_interval_refinement_obeys_width_and_step_budgets_exactly() {
         let polynomial = [real(-2), Real::zero(), Real::one()];
@@ -4945,6 +5111,7 @@ mod tests {
         );
     }
 
+    /// Replay a selected interval whose defining coefficients require exact-real arithmetic.
     #[test]
     fn isolated_interval_refinement_accepts_exact_real_coefficient_fields() {
         let sqrt_two = real(2).sqrt().expect("positive exact square root");
@@ -4973,6 +5140,7 @@ mod tests {
         );
     }
 
+    /// Check positive and negative variation bounds separately from the multiplicity at zero.
     #[test]
     fn descartes_counts_positive_negative_and_zero_root_bounds() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -5015,6 +5183,7 @@ mod tests {
         );
     }
 
+    /// Check control sign variation and endpoint evaluations on the restricted polynomial.
     #[test]
     fn bernstein_counts_interval_roots_and_endpoint_witnesses() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -5059,6 +5228,7 @@ mod tests {
         );
     }
 
+    /// Check that partition leaves distinguish proved empty cells, endpoint roots, isolated and unresolved cells.
     #[test]
     fn bernstein_subdivision_partitions_empty_endpoint_isolating_and_depth_limit() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -5130,6 +5300,7 @@ mod tests {
         }));
     }
 
+    /// Preserve both roots when a child interval contains an interior zero beside a boundary zero.
     #[test]
     fn bernstein_subdivision_keeps_an_interior_root_beside_an_endpoint_root() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -5160,8 +5331,7 @@ mod tests {
         assert_eq!(exact_roots, vec![real(0), real(2)]);
     }
 
-    // Closed-form boundary sums provide an oracle independent of the
-    // adjacent-sum/de Casteljau implementation being tested.
+    /// Evaluate the child boundary sums from the binomial formula to check the de Casteljau recurrence.
     fn binomial_midpoint_controls(
         coefficients: &[num::BigRational],
     ) -> (Vec<num::BigRational>, Vec<num::BigRational>) {
@@ -5193,6 +5363,7 @@ mod tests {
         (left, right)
     }
 
+    /// Compare integer child controls against scaled binomial boundary sums at every index.
     #[test]
     fn integer_bernstein_subdivision_preserves_one_positive_scale() {
         use num::{BigRational, Signed};
@@ -5265,6 +5436,7 @@ mod tests {
         }
     }
 
+    /// Exercise exact-real subdivision when integer conversion or a control sign is unavailable.
     #[test]
     fn bernstein_subdivision_keeps_nonrational_and_undecided_controls() {
         let coefficients: Vec<_> = [2, -1, 0, 4, -3]
@@ -5287,6 +5459,7 @@ mod tests {
         assert_eq!(undecided.variations(PredicatePolicy::STRICT), None);
     }
 
+    /// Exercise subdivision on nonrational interval bounds and explicit unresolved reports.
     #[test]
     fn bernstein_subdivision_preserves_nonrational_interval_and_unknown_reports() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -5348,6 +5521,7 @@ mod tests {
         assert!(unknown.intervals.is_empty());
     }
 
+    /// Check reported controls before the internal positive rescaling used during subdivision.
     #[test]
     fn bernstein_public_coefficients_keep_actual_magnitudes() {
         let x = Expr::symbol(SymbolId(0), "x");
@@ -5374,6 +5548,7 @@ mod tests {
         );
     }
 
+    /// Compare subdivision leaves with independently factored polynomials, retaining repeated roots.
     #[test]
     fn bernstein_subdivision_partitions_known_rational_root_multisets() {
         let compare = |a: &Real, b: &Real| {
@@ -5500,6 +5675,7 @@ mod tests {
     }
 
     proptest! {
+        /// Compare midpoint child controls with independent interval restriction on generated inputs.
         #[test]
         fn midpoint_de_casteljau_matches_direct_exact_bernstein_conversion(
             a in -8_i16..=8,
@@ -5534,6 +5710,7 @@ mod tests {
             );
         }
 
+        /// Construct quadratics with a known interior zero and check the interval variation result.
         #[test]
         fn bernstein_generated_quadratic_interval_counts_one_interior_root(
             root in -16_i16..=16,
@@ -5571,6 +5748,7 @@ mod tests {
 mod primitive_root_evidence_regression {
     use super::*;
 
+    /// Check primitive root evidence when a product of quadratic and sextic factors is rescaled.
     #[test]
     fn square_free_root_evidence_removes_common_rational_scale() {
         // This is (25t^2-14)(400t^6+300t^4+75t^2-14).
@@ -5623,6 +5801,7 @@ mod primitive_root_evidence_regression {
         }
     }
 
+    /// Remove a repeated linear factor while retaining primitive integer coefficients.
     #[test]
     fn square_free_root_evidence_keeps_primitive_repeated_factor_quotients() {
         // (2t-1)^2(3t+1) -> (2t-1)(3t+1), without a monic

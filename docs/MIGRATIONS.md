@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Univariate root reports for the zero polynomial (2026-12-03)
+
+Handle `IdenticallyZero` in exhaustive matches on `RootIsolationStatus`,
+`AlgebraicRootRepresentationStatus`, `DescartesRootCountStatus`,
+`BernsteinRootCountStatus` and `BernsteinSubdivisionStatus`. This outcome
+covers literal zero and coefficients that cancel exactly. Every point
+satisfies the equation. Isolation supplies no finite list, Descartes supplies
+no finite multiplicity or variation bound, and Bernstein records both endpoints
+as roots of any admitted interval. A nonzero constant still excludes all roots.
+
+Root evidence uses the certified stages of the requested predicate policy.
+A previously rounded root, sign, or multiplicity can now be undecided.
+Candidate certification continues to report the certainty of its own replay.
+
+Handle `AlgebraicRootSquareRootStatus::StorageUnavailable` when the
+coefficient array for a square-root image exceeds addressable or available
+storage. Hypercurve propagates this outcome as `UncertaintyReason::StorageUnavailable`
+from its represented radical classification paths.
+
 ## Tensor resultant coefficients and bounded fiber projection (2026-12-03)
 
 Rank-independent tensor elimination returns the coefficient scale of the norm

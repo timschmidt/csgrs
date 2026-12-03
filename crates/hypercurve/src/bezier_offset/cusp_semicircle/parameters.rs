@@ -188,6 +188,11 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             AlgebraicRootSquareRootStatus::Transformed => radical
                 .representation
                 .expect("an oblique circle/chord contact retains its selected radical"),
+            AlgebraicRootSquareRootStatus::StorageUnavailable => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             AlgebraicRootSquareRootStatus::UndecidedSign => {
                 return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
             }
@@ -382,6 +387,11 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             AlgebraicRootSquareRootStatus::Transformed => radical
                 .representation
                 .expect("an axis circle/chord contact retains its selected radical"),
+            AlgebraicRootSquareRootStatus::StorageUnavailable => {
+                return Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable,
+                ));
+            }
             AlgebraicRootSquareRootStatus::UndecidedSign => {
                 return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
             }

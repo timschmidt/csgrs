@@ -2006,12 +2006,14 @@ fn quadratic_ray_crossing(
     )
 }
 
+/// Classify horizontal-ray intersections using certified degree, root and multiplicity decisions.
 fn cubic_ray_crossing(
     point: &Point2,
     fragment: &CubicBezierRealFragment,
     forward: bool,
     policy: PredicatePolicy,
 ) -> RayCrossingResult {
+    let policy = policy.certified_only();
     let p0 = fragment.curve.start().y.clone() - point.y.clone();
     let p1 = fragment.curve.control0().y.clone() - point.y.clone();
     let p2 = fragment.curve.control1().y.clone() - point.y.clone();
@@ -2197,6 +2199,8 @@ fn algebraic_cubic_ray_crossing(
     RayCrossingResult::Crossings(crossings)
 }
 
+/// Collect isolated parameters of the ray equation. Coincidence and unresolved isolation
+/// cannot supply a finite crossing list. A nonzero constant supplies an empty list.
 fn isolate_cubic_ray_roots(
     polynomial: (Real, Real, Real, Real),
     policy: PredicatePolicy,
@@ -2233,7 +2237,8 @@ fn isolate_cubic_ray_roots(
                 }
             }
             AlgebraicRootRepresentationStatus::NoRealRoots => {}
-            AlgebraicRootRepresentationStatus::UnsupportedIsolationStatus
+            AlgebraicRootRepresentationStatus::IdenticallyZero
+            | AlgebraicRootRepresentationStatus::UnsupportedIsolationStatus
             | AlgebraicRootRepresentationStatus::MissingSymbol
             | AlgebraicRootRepresentationStatus::MissingPolynomial
             | AlgebraicRootRepresentationStatus::InvalidEvidence => return None,
@@ -2254,6 +2259,7 @@ fn cubic_triple_root(
     polynomial: &(Real, Real, Real, Real),
     policy: PredicatePolicy,
 ) -> Option<Real> {
+    let policy = policy.certified_only();
     let (d, b, c, a) = polynomial;
     if compare_reals(a, &Real::zero(), policy).value()? == Ordering::Equal {
         return None;
@@ -3254,4 +3260,39 @@ fn cubic_power_coefficients(p0: &Real, p1: &Real, p2: &Real, p3: &Real) -> [Real
 
 fn cross(first: &Point2, second: &Point2) -> Real {
     first.x.clone() * second.y.clone() - first.y.clone() * second.x.clone()
+}
+
+/// Exact root-set and multiplicity controls for horizontal cubic rays.
+#[cfg(test)]
+mod cubic_ray_tests {
+    use super::*;
+
+    include!("../../hypersolve/tests/support/hidden_positive.rs");
+
+    /// A coincident ray has a continuum of parameters. A disjoint constant has none.
+    #[test]
+    fn finite_ray_roots_distinguish_coincidence_from_empty() {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let coefficients = |d| (d, Real::zero(), Real::zero(), Real::zero());
+            assert!(isolate_cubic_ray_roots(coefficients(Real::zero()), policy).is_none());
+            assert!(
+                isolate_cubic_ray_roots(coefficients(Real::one()), policy)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    /// Adding a nonzero constant to t³ destroys its triple root at the origin.
+    #[test]
+    fn triple_root_identity_requires_certified_zero() {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let coefficients = |d| (d, Real::zero(), Real::zero(), Real::one());
+            assert_eq!(
+                cubic_triple_root(&coefficients(Real::zero()), policy),
+                Some(Real::zero())
+            );
+            assert!(cubic_triple_root(&coefficients(hidden_positive()), policy).is_none());
+        }
+    }
 }

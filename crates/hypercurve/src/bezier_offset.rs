@@ -10013,13 +10013,16 @@ fn represented_chord_parameter_coordinates(
 /// algebraic parameter. Then `dx = (e_x W - X) / W`, `dy` likewise, and
 /// `dx^2 + dy^2 = (D_x^2 + D_y^2) / W^2` are all rational images of that one
 /// root. Independent coordinate roots would instead need a two-root
-/// resultant to recover the identity that couples them.
+/// resultant to recover the identity that couples them. A resource stop propagates
+/// to the caller before it can retry with independent coordinates.
 fn represented_single_field_chord_direction_speed(
     chord: &BezierAlgebraicChord2,
-) -> Option<(
-    [AlgebraicRootRepresentation; 2],
-    AlgebraicRootRepresentation,
-)> {
+) -> Option<
+    Classification<(
+        [AlgebraicRootRepresentation; 2],
+        AlgebraicRootRepresentation,
+    )>,
+> {
     let (exact, algebraic, sign) = match (chord.start(), chord.end()) {
         (
             CurvePoint2(CurvePointData2::Algebraic(start)),
@@ -10060,6 +10063,14 @@ fn represented_single_field_chord_direction_speed(
         &weight_squared,
         strict,
     );
+    if [&dx, &dy, &norm_squared]
+        .iter()
+        .any(|image| image.status == hypersolve::AlgebraicRootRationalImageStatus::BudgetExhausted)
+    {
+        return Some(Classification::Uncertain(
+            UncertaintyReason::BudgetExhausted,
+        ));
+    }
     let transformed = |report: hypersolve::AlgebraicRootRationalImageReport| {
         (report.status == hypersolve::AlgebraicRootRationalImageStatus::Transformed)
             .then_some(report.representation)
@@ -10071,10 +10082,15 @@ fn represented_single_field_chord_direction_speed(
         transformed(norm_squared)?,
     );
     let speed = square_root_algebraic_root_representation(&norm_squared, 1);
-    (speed.status == AlgebraicRootSquareRootStatus::Transformed)
-        .then_some(speed.representation)
-        .flatten()
-        .map(|speed| ([dx, dy], speed))
+    match speed.status {
+        AlgebraicRootSquareRootStatus::Transformed => {
+            Some(Classification::Decided(([dx, dy], speed.representation?)))
+        }
+        AlgebraicRootSquareRootStatus::StorageUnavailable => Some(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        )),
+        _ => None,
+    }
 }
 
 fn represented_chord_direction_speed(
@@ -10101,7 +10117,7 @@ fn represented_chord_direction_speed(
         CurvePoint2(CurvePointData2::Similarity(_) | CurvePointData2::Endpoint(_)) => "similarity",
     };
     if let Some(direction_speed) = represented_single_field_chord_direction_speed(chord) {
-        return Ok(Classification::Decided(direction_speed));
+        return Ok(direction_speed);
     }
     let start = match represented_point_evidence_coordinates(chord.start(), policy)? {
         Classification::Decided(start) => start,
@@ -10189,6 +10205,11 @@ fn represented_chord_direction_speed(
         AlgebraicRootSquareRootStatus::Transformed => speed
             .representation
             .expect("a transformed chord speed retains its representation"),
+        AlgebraicRootSquareRootStatus::StorageUnavailable => {
+            return Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable,
+            ));
+        }
         AlgebraicRootSquareRootStatus::UndecidedSign => {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
