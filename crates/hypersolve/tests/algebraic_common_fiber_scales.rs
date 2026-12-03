@@ -543,3 +543,30 @@ fn negation_reports_refinement_exhaustion_before_publishing() {
         .unwrap();
     AlgebraicField::new(&image).unwrap();
 }
+
+/// For p = 2³¹−1 the first modular image sees x²=0, where x has no inverse.
+/// In characteristic zero, 1/α = α/p on both real sheets of α²=p.
+#[test]
+fn a_bad_modular_image_does_not_remove_a_selected_field_inverse() {
+    let p = i32::MAX;
+    for (lower, upper, sign) in [
+        (46340, 46341, std::cmp::Ordering::Greater),
+        (-46341, -46340, std::cmp::Ordering::Less),
+    ] {
+        let root = declared_root(
+            vec![(-p).into(), 0.into(), 1.into()],
+            lower.into(),
+            upper.into(),
+        );
+        let mut field = AlgebraicField::new(&root).unwrap();
+        let inverse = field
+            .rational_function(&root, vec![1.into()], vec![0.into(), 1.into()])
+            .unwrap();
+        let expected = field
+            .rational_function(&root, vec![0.into(), q(1, p)], vec![1.into()])
+            .unwrap();
+        let residual = field.subtract(&inverse, &expected).unwrap();
+        assert_eq!(field.sign(&inverse).unwrap(), sign);
+        assert_eq!(field.sign(&residual).unwrap(), std::cmp::Ordering::Equal);
+    }
+}

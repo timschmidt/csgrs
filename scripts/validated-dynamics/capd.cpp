@@ -2,17 +2,21 @@
 #include "capd/capdlib.h"
 #include <cmath>
 #include <chrono>
+#include <charconv>
+#include <string_view>
 #include <sstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 
+// Write both finite binary64 endpoints in hexadecimal for lossless decoding.
 static void bounds(const capd::interval& value) {
   if (!std::isfinite(value.leftBound()) || !std::isfinite(value.rightBound()))
     throw std::runtime_error("nonfinite enclosure");
   std::cout << "[\"" << std::hexfloat << value.leftBound() << "\",\""
             << value.rightBound() << "\"]";
 }
+// Preserve state-coordinate order when writing the interval box.
 static void vector(const capd::IVector& value) {
   std::cout << '[';
   for (unsigned i = 0; i < value.dimension(); ++i) {
@@ -21,6 +25,7 @@ static void vector(const capd::IVector& value) {
   }
   std::cout << ']';
 }
+// Select the CAPD expression grammar for each authored vector field.
 static const char* definition(const std::string& name) {
   if (name == "constant") return "var:x;fun:2;";
   if (name == "exponential") return "var:x;fun:x;";
@@ -32,10 +37,12 @@ static const char* definition(const std::string& name) {
   if (name == "two_rate") return "var:x,y;fun:-x,-8*y;";
   throw std::runtime_error("unknown IVP: " + name);
 }
+// Count state coordinates, excluding the independent time variable.
 static unsigned dimension(const std::string& name) {
   if (name == "noncommuting") return 3;
   return name == "oscillator" || name == "oscillator_long" || name == "two_rate" ? 2 : 1;
 }
+// Return the largest admitted duration of a single retained trajectory piece.
 static double stepCap(const std::string& name) {
   if (name == "oscillator_long") return 1.0 / 8.0;
   return name == "two_rate" ? 1.0 / 64.0 : 1.0 / 16.0;
@@ -46,6 +53,7 @@ static double horizon(const std::string& name) {
   if (name == "riccati_long") return 0.5;
   return 0.25;
 }
+// Retain the vector field and its order-12 solver together for fresh or reused integration.
 struct Prepared {
   capd::IMap field;
   capd::IOdeSolver solver;
@@ -56,6 +64,7 @@ struct Prepared {
     solver.setMaxStep(stepCap(name));
   }
 };
+// Expose the time enclosure of each consecutive knot for the external step audit.
 struct AuditedCurve : capd::ITimeMap::SolutionCurve {
   AuditedCurve() : capd::ITimeMap::SolutionCurve(0) {}
   const Domain& timeDomains() const { return domain; }
@@ -69,6 +78,7 @@ struct AuditedCurve : capd::ITimeMap::SolutionCurve {
     }
   }
 };
+// Own the complete piecewise solution from time zero, its initial box, endpoint and tube hull.
 struct Outcome {
   capd::IVector initial, end, tube;
   AuditedCurve solution;
@@ -93,6 +103,7 @@ struct Outcome {
     solution.checkStepCap(cap);
   }
 };
+// Publish one completed case with the retained piece count and every knot enclosure.
 static void record(const std::string& name, bool uncertain, const Outcome& result) {
   std::cout << "{\"kind\":\"certificate\",\"solver\":\"capd\",\"case\":\"" << name
             << (uncertain ? "_box" : "_point")
@@ -111,6 +122,7 @@ static void record(const std::string& name, bool uncertain, const Outcome& resul
   }
   std::cout << "],\"pieces\":" << result.solution.getNumberOfPieces() << "}\n";
 }
+// Compare both interval bounds coordinate by coordinate for fresh and reused runs.
 static bool same(const capd::IVector& a, const capd::IVector& b) {
   if (a.dimension() != b.dimension()) return false;
   for (unsigned i = 0; i < a.dimension(); ++i)
@@ -118,6 +130,7 @@ static bool same(const capd::IVector& a, const capd::IVector& b) {
       return false;
   return true;
 }
+// Time integration and destruction after warmup. Recheck endpoint and tube bounds after each mode.
 static void benchmark(const std::string& name, bool uncertain, unsigned iterations, unsigned samples) {
   Prepared prepared(name);
   capd::IVector referenceEnd(dimension(name)), referenceTube(dimension(name));
@@ -157,13 +170,22 @@ static void benchmark(const std::string& name, bool uncertain, unsigned iteratio
       throw std::runtime_error("history-dependent output: " + name);
   }
 }
+// Accept the same unsigned decimal counts and optional leading plus as the Rust adapter.
+static unsigned measurementCount(std::string_view text, unsigned lower, unsigned upper) {
+  if (!text.empty() && text.front() == '+') text.remove_prefix(1);
+  unsigned value = 0;
+  const auto end = text.data() + text.size();
+  const auto parsed = std::from_chars(text.data(), end, value);
+  if (parsed.ec != std::errc{} || parsed.ptr != end || value < lower || value > upper)
+    throw std::runtime_error("invalid measurement bounds");
+  return value;
+}
+// Emit the point and box certificate for every field, with optional timing samples.
 int main(int argc, char** argv) {
   try {
     if (argc != 1 && argc != 3) throw std::runtime_error("usage: [iterations samples]");
-    const unsigned iterations = argc == 3 ? std::stoul(argv[1]) : 1;
-    const unsigned samples = argc == 3 ? std::stoul(argv[2]) : 0;
-    if (iterations < 1 || iterations > 100000 || samples > 100)
-      throw std::runtime_error("invalid measurement bounds");
+    const unsigned iterations = argc == 3 ? measurementCount(argv[1], 1, 100000) : 1;
+    const unsigned samples = argc == 3 ? measurementCount(argv[2], 0, 100) : 0;
     for (const std::string name : {"constant", "exponential", "riccati", "oscillator", "time_growth", "turnaround", "noncommuting", "two_rate", "oscillator_long", "riccati_long"})
       for (bool uncertain : {false, true}) benchmark(name, uncertain, iterations, samples);
   } catch (const std::exception& error) {

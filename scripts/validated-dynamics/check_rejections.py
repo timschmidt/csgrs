@@ -26,7 +26,10 @@ mutations = {
     "oversized_step": lambda r: (r[0].__setitem__("pieces", 2), r[0].__setitem__(
         "time_domains", [["0", "0", 0], ["1", "1", -3], ["1", "1", -2]])),
 }
+
+
 def case(records, name):
+    """Find the unique named case in the already validated corpus."""
     return next(row for row in records if row["case"] == name)
 
 

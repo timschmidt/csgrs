@@ -1,9 +1,20 @@
+//! Exact integer polynomial kernels for rational resultants, selected fields and root counts.
+//!
+//! Coefficients are stored in ascending powers. Quotients, modular products, inverses and
+//! remainders restore the input scale. Root polynomials can discard positive rational
+//! content, while a GCD also chooses a positive leading sign. Sturm rows retain their signs.
+//! The modular routines propose candidates over small prime fields and replay the required
+//! identities over the integers before returning a reconstructed GCD or inverse.
+
 mod bivariate;
 pub(crate) use bivariate::rational_fiber_subresultants;
 
 use hyperreal::{Rational, Real};
 use num::{BigInt, Integer, One, Signed, Zero};
 
+/// Clear denominators and divide out positive common content across stored rational coefficients.
+/// Preserve sign, order and padding, including an empty slice. A coefficient outside the stored
+/// rational representation declines this path.
 pub(crate) fn primitive_integer_polynomial(polynomial: &[Real]) -> Option<Vec<Real>> {
     let rationals = polynomial
         .iter()
@@ -18,6 +29,8 @@ pub(crate) fn primitive_integer_polynomial(polynomial: &[Real]) -> Option<Vec<Re
     )
 }
 
+/// Return the positive-leading primitive GCD over the rationals, using modular images followed by
+/// a signed pseudo-remainder fallback. Two zero inputs give one zero coefficient.
 pub(crate) fn primitive_integer_polynomial_gcd(left: &[Real], right: &[Real]) -> Option<Vec<Real>> {
     let mut left = primitive_integer_coefficients(left)?;
     let mut right = primitive_integer_coefficients(right)?;
@@ -116,10 +129,9 @@ pub(crate) fn rational_polynomial_product_modulo(
 /// its exact coefficient scale only after all leading powers are removed.
 ///
 /// The dividend is cleared of denominators without removing its integer
-/// content. The exact remainder does not depend on that content, and
-/// computing it costs a gcd of the widest coefficients, which for products of
-/// wide reduced field elements exceeds the cost of the pseudo-division by a
-/// low-degree modulus. The remainder is returned trimmed, with `[0]` for
+/// content. Scaling the dividend scales its remainder. Keeping that content
+/// throughout pseudo-division avoids computing a GCD solely to remove and
+/// later restore the same factor. The remainder is returned trimmed, with `[0]` for
 /// zero, exactly as field division returns it.
 pub(crate) fn rational_polynomial_remainder_modulo(
     polynomial: &[Real],
@@ -148,6 +160,9 @@ pub(crate) fn rational_polynomial_remainder_modulo(
     )
 }
 
+/// Reduce an integer dividend by a trimmed nonconstant modulus. Return the integer remainder
+/// numerator and its nonzero scale. Cancel only content shared with that scale to preserve the
+/// value in the quotient ring.
 fn integer_polynomial_remainder_modulo(
     mut remainder: Vec<BigInt>,
     modulus: &[BigInt],
@@ -307,6 +322,9 @@ pub(crate) fn primitive_integer_signed_remainder_sequence(
     )
 }
 
+/// Start with the primitive first polynomial and append the nonzero second one. Successive rows
+/// are the negatives of sign-preserving pseudo-remainders. Stop at a constant or before a zero
+/// remainder.
 fn primitive_integer_signed_sequence(
     first: Vec<BigInt>,
     second: Vec<BigInt>,
@@ -344,6 +362,8 @@ fn primitive_integer_signed_sequence(
     )
 }
 
+/// Run Euclidean division in the prime field and scale the last nonzero row to monic. The integer
+/// GCD caller admits only degree-preserving reductions of nonzero inputs.
 fn modular_polynomial_gcd(mut left: Vec<u64>, mut right: Vec<u64>, prime: u64) -> Option<Vec<u64>> {
     modular_trim(&mut left);
     modular_trim(&mut right);
@@ -360,6 +380,7 @@ fn modular_polynomial_gcd(mut left: Vec<u64>, mut right: Vec<u64>, prime: u64) -
     Some(left)
 }
 
+/// Return the remainder component of prime-field division by a trimmed nonzero divisor.
 fn modular_polynomial_remainder(
     dividend: Vec<u64>,
     divisor: &[u64],
@@ -368,6 +389,8 @@ fn modular_polynomial_remainder(
     Some(modular_polynomial_div_rem(dividend, divisor, prime)?.1)
 }
 
+/// Divide ascending powers over the selected prime field. The divisor must be trimmed. A zero
+/// divisor declines the division. The quotient and remainder each retain a single zero for zero.
 fn modular_polynomial_div_rem(
     mut dividend: Vec<u64>,
     divisor: &[u64],
@@ -395,6 +418,8 @@ fn modular_polynomial_div_rem(
     Some((quotient, dividend))
 }
 
+/// Use the extended Euclidean recurrence modulo a trimmed nonconstant polynomial over the prime
+/// field. A constant nonzero GCD gives an inverse. A nonunit returns no modular image.
 fn modular_polynomial_inverse(
     polynomial: Vec<u64>,
     modulus: Vec<u64>,
@@ -434,6 +459,7 @@ fn modular_polynomial_inverse(
     Some(previous_coefficient)
 }
 
+/// Raise a residue to a nonnegative power by repeated squaring modulo the supplied prime.
 fn modular_power(mut base: u64, mut exponent: u64, modulus: u64) -> u64 {
     let mut result = 1_u64;
     while exponent != 0 {
@@ -446,10 +472,13 @@ fn modular_power(mut base: u64, mut exponent: u64, modulus: u64) -> u64 {
     result
 }
 
+/// Reduce a full-width product modulo a nonzero modulus using a double-width intermediate.
 fn modular_multiply(left: u64, right: u64, modulus: u64) -> u64 {
     (u128::from(left) * u128::from(right) % u128::from(modulus)) as u64
 }
 
+/// Reduce signed integer limbs in most-significant-first order and return the least nonnegative
+/// residue modulo a nonzero word.
 fn bigint_modulo_u64(value: &BigInt, modulus: u64) -> u64 {
     let modulus_wide = u128::from(modulus);
     let limb_radix = ((u128::from(u64::MAX) + 1) % modulus_wide) as u64;
@@ -465,6 +494,7 @@ fn bigint_modulo_u64(value: &BigInt, modulus: u64) -> u64 {
     }
 }
 
+/// Remove high zero powers, representing the zero residue polynomial by one zero.
 fn modular_trim(polynomial: &mut Vec<u64>) {
     while polynomial.len() > 1 && polynomial.last() == Some(&0) {
         polynomial.pop();
@@ -474,6 +504,7 @@ fn modular_trim(polynomial: &mut Vec<u64>) {
     }
 }
 
+/// Recognize a residue row containing only zeros, including the empty row.
 fn modular_is_zero(polynomial: &[u64]) -> bool {
     polynomial.iter().all(|coefficient| *coefficient == 0)
 }
@@ -545,6 +576,8 @@ fn modular_integer_polynomial_gcd(left: &[BigInt], right: &[BigInt]) -> Option<V
     None
 }
 
+/// Extend coefficientwise Chinese remaindering by a fresh prime. The first image sets the width. A
+/// later width mismatch declines the lift before changing the accumulated residues.
 fn extend_modular_reconstruction(
     reconstruction: &mut Option<(BigInt, Vec<BigInt>)>,
     image: &[u64],
@@ -572,6 +605,8 @@ fn extend_modular_reconstruction(
     Some(())
 }
 
+/// Reconstruct bounded rational coefficients and discard their common scale, choosing a positive
+/// leading coefficient for a GCD candidate.
 fn reconstruct_primitive_rational_polynomial(
     modulus: &BigInt,
     residues: &[BigInt],
@@ -581,6 +616,9 @@ fn reconstruct_primitive_rational_polynomial(
     ))
 }
 
+/// Reconstruct each residue using the square-root uniqueness bound and clear all denominators
+/// together. Return integer numerators over one positive denominator for subsequent identity
+/// replay.
 fn reconstruct_rational_polynomial(
     modulus: &BigInt,
     residues: &[BigInt],
@@ -611,6 +649,9 @@ fn reconstruct_rational_polynomial(
     ))
 }
 
+/// Use extended Euclid to find a reduced signed numerator and positive denominator within the
+/// supplied height bound, satisfying the residue congruence. Return no candidate if either bound
+/// or coprimality fails.
 fn rational_reconstruction(
     residue: &BigInt,
     modulus: &BigInt,
@@ -715,13 +756,17 @@ pub(crate) fn integer_polynomial_product(
     Some(product)
 }
 
+/// Divide in the integer polynomial ring, ignoring high zero powers on both operands. A zero
+/// divisor, nonintegral quotient coefficient or nonzero remainder returns no quotient. Zero
+/// divided by a nonzero polynomial gives one zero coefficient.
 pub(crate) fn integer_polynomial_exact_quotient(
     dividend: &[BigInt],
     divisor: &[BigInt],
 ) -> Option<Vec<BigInt>> {
-    if is_zero_integer_polynomial(divisor) {
-        return None;
-    }
+    let degree = divisor
+        .iter()
+        .rposition(|coefficient| !coefficient.is_zero())?;
+    let divisor = &divisor[..=degree];
     let mut remainder = dividend.to_vec();
     while remainder.len() > 1 && remainder.last().is_some_and(BigInt::is_zero) {
         remainder.pop();
@@ -751,6 +796,8 @@ pub(crate) fn integer_polynomial_exact_quotient(
     is_zero_integer_polynomial(&remainder).then_some(quotient)
 }
 
+/// Search downward through odd candidates for the next reconstruction prime, including the
+/// starting value when eligible. The callers start below 2³¹ and use a bounded schedule.
 fn previous_prime(mut candidate: u64) -> Option<u64> {
     if candidate.is_multiple_of(2) {
         candidate = candidate.checked_sub(1)?;
@@ -763,6 +810,8 @@ fn previous_prime(mut candidate: u64) -> Option<u64> {
     }
 }
 
+/// Check the reconstruction schedule’s odd candidates below 2³¹ by small divisors and five strong
+/// probable-prime bases. Only that range is used by the modular kernels.
 fn is_prime(candidate: u64) -> bool {
     if candidate < 2 {
         return false;
@@ -835,6 +884,9 @@ fn primitive_integer_coefficients(polynomial: &[Real]) -> Option<Vec<BigInt>> {
     )))
 }
 
+/// Eliminate leading terms using their integer GCD, then undo the sign of all leading multipliers.
+/// The returned primitive row is a positive multiple of the rational remainder unless it is zero.
+/// Requires a trimmed nonzero divisor.
 fn primitive_pseudo_remainder(dividend: &[BigInt], divisor: &[BigInt]) -> Option<Vec<BigInt>> {
     if is_zero_integer_polynomial(divisor) {
         return None;
@@ -876,6 +928,7 @@ fn primitive_pseudo_remainder(dividend: &[BigInt], divisor: &[BigInt]) -> Option
     Some(primitive_integer_content_part(remainder))
 }
 
+/// Remove zeros above the degree and use a single zero coefficient for the zero polynomial.
 fn trim_integer_polynomial(mut polynomial: Vec<BigInt>) -> Vec<BigInt> {
     while polynomial.len() > 1 && polynomial.last().is_some_and(BigInt::is_zero) {
         polynomial.pop();
@@ -886,6 +939,7 @@ fn trim_integer_polynomial(mut polynomial: Vec<BigInt>) -> Vec<BigInt> {
     polynomial
 }
 
+/// Remove positive integer content from a trimmed row and preserve its sign.
 fn primitive_integer_content_part(polynomial: Vec<BigInt>) -> Vec<BigInt> {
     let mut polynomial = trim_integer_polynomial(polynomial);
     let content = integer_polynomial_content(&polynomial);
@@ -897,6 +951,7 @@ fn primitive_integer_content_part(polynomial: Vec<BigInt>) -> Vec<BigInt> {
     polynomial
 }
 
+/// Return a primitive polynomial with positive leading coefficient, or a single zero for zero.
 fn primitive_integer_part(polynomial: Vec<BigInt>) -> Vec<BigInt> {
     let mut polynomial = primitive_integer_content_part(polynomial);
     if polynomial
@@ -910,6 +965,8 @@ fn primitive_integer_part(polynomial: Vec<BigInt>) -> Vec<BigInt> {
     polynomial
 }
 
+/// Compute the nonnegative coefficient GCD. Start at a smallest nonzero magnitude by bit length
+/// and stop as soon as the GCD reaches one. An all-zero or empty row has content zero.
 fn integer_polynomial_content(polynomial: &[BigInt]) -> BigInt {
     let Some((smallest_index, smallest)) = polynomial
         .iter()
@@ -938,10 +995,14 @@ fn integer_polynomial_content(polynomial: &[BigInt]) -> BigInt {
     content
 }
 
+/// Test whether every stored integer coefficient is zero. An empty slice also denotes zero.
 fn is_zero_integer_polynomial(polynomial: &[BigInt]) -> bool {
     polynomial.iter().all(BigInt::is_zero)
 }
 
+/// Interpolate values at consecutive integers starting at zero by forward differences. Multiply
+/// through by the degree factorial and remove positive common content. Preserve sample count as
+/// output length, including padding and empty input. Noninteger samples decline this path.
 pub(crate) fn interpolate_integer_samples_up_to_scale(samples: &[Real]) -> Option<Vec<Real>> {
     if samples.is_empty() {
         return Some(Vec::new());
@@ -1002,19 +1063,23 @@ pub(crate) fn interpolate_integer_samples_up_to_scale(samples: &[Real]) -> Optio
     )
 }
 
+/// Independent coefficient and divisibility oracles for the integer kernels.
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// Wrap a signed fixture coefficient as an exact integer scalar.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Construct a fixture coefficient from its exact numerator and positive denominator.
     fn rational(numerator: i64, denominator: u64) -> Real {
         Real::from(Rational::fraction(numerator, denominator).unwrap())
     }
 
+    /// Form a dense reference product and reduce by strict rational field division.
     fn ordinary_product_remainder(left: &[Real], right: &[Real], modulus: &[Real]) -> Vec<Real> {
         let mut product = vec![Real::zero(); left.len() + right.len() - 1];
         for (i, first) in left.iter().enumerate() {
@@ -1028,6 +1093,8 @@ mod tests {
     }
 
     proptest! {
+        /// Compare primitive-integer multiplication and scale restoration with ordinary rational
+        /// field division on generated coefficient vectors.
         #[test]
         fn rational_product_modulo_preserves_the_exact_scale(
             left in prop::collection::vec((-20_i64..=20, 1_u64..=17), 1..10),
@@ -1044,6 +1111,8 @@ mod tests {
             );
         }
 
+        /// Exercise remainders of rational dividends carrying controlled common factors as large
+        /// as 6^300.
         #[test]
         fn rational_remainder_modulo_matches_field_division_with_any_content(
             polynomial in prop::collection::vec((-20_i64..=20, 1_u64..=17), 1..14),
@@ -1078,6 +1147,8 @@ mod tests {
         }
     }
 
+    /// Reduce 4,096-bit numerators against a negative-leading modulus and exercise unsupported
+    /// inputs alongside exact zero.
     #[test]
     fn rational_product_modulo_handles_wide_coefficients_and_guards_its_domain() {
         let values = |count: usize, shift: usize| {
@@ -1124,6 +1195,7 @@ mod tests {
         assert!(rational_polynomial_product_modulo(&[], &right, &modulus).is_none());
     }
 
+    /// Recover x−2 from two rationally rescaled products with coprime cofactors.
     #[test]
     fn primitive_integer_gcd_avoids_rational_coefficient_growth() {
         // (x - 2)(x + 3) and (x - 2)(x² + 1), with unrelated rational
@@ -1142,6 +1214,26 @@ mod tests {
         );
     }
 
+    /// Stored zeros above either polynomial’s degree leave exact integer division unchanged.
+    #[test]
+    fn exact_integer_quotient_accepts_padded_divisors() {
+        let dividend = [-6, -1, 1, 0].map(BigInt::from);
+        for divisor in [vec![-3, 1], vec![-3, 1, 0], vec![-3, 1, 0, 0]] {
+            let divisor: Vec<_> = divisor.into_iter().map(BigInt::from).collect();
+            assert_eq!(
+                integer_polynomial_exact_quotient(&dividend, &divisor),
+                Some(vec![BigInt::from(2), BigInt::one()])
+            );
+        }
+        assert_eq!(integer_polynomial_exact_quotient(&dividend, &[]), None);
+        assert_eq!(
+            integer_polynomial_exact_quotient(&dividend, &[BigInt::zero(), BigInt::zero()]),
+            None
+        );
+    }
+
+    /// Distinguish the zero quotient from a zero divisor, nondivisibility and a nonrational
+    /// coefficient.
     #[test]
     fn exact_quotient_declines_nondivisibility_and_nonrational_coefficients() {
         assert_eq!(
@@ -1157,6 +1249,7 @@ mod tests {
         );
     }
 
+    /// Require a unit GCD for exact sparse polynomials of degree 128 and 127.
     #[test]
     fn modular_gcd_certifies_coprimality_without_integer_coefficient_growth() {
         let mut left = vec![Real::zero(); 129];
@@ -1171,6 +1264,7 @@ mod tests {
         );
     }
 
+    /// Compare signed multi-limb reduction against the independent floor remainder.
     #[test]
     fn limb_modulo_matches_exact_signed_remainders() {
         let wide = (BigInt::one() << 521_usize) + (BigInt::one() << 257_usize) + 123_456_789_u64;
@@ -1184,6 +1278,7 @@ mod tests {
         }
     }
 
+    /// Require the common monic linear factor from the modular GCD path.
     #[test]
     fn modular_gcd_retains_a_shared_factor() {
         let shared = [real(-2), real(1)];
@@ -1195,6 +1290,7 @@ mod tests {
         );
     }
 
+    /// Recover a quadratic common factor whose coefficients require several modular images.
     #[test]
     fn modular_reconstruction_certifies_a_wide_primitive_gcd() {
         let wide = BigInt::one() << 192_usize;
@@ -1205,6 +1301,8 @@ mod tests {
         assert_eq!(modular_integer_polynomial_gcd(&left, &right), Some(factor));
     }
 
+    /// Compare a degree-17 modular inverse with its finite geometric sum and decline zero divisors
+    /// and unsupported inputs.
     #[test]
     fn modular_inverse_reconstructs_wide_coefficients_and_rejects_nonunits() {
         let wide = BigInt::one() << 64_usize;
@@ -1238,6 +1336,8 @@ mod tests {
         assert!(rational_polynomial_inverse_modulo(&[real(2).sqrt().unwrap()], &modulus).is_none());
     }
 
+    /// Compute a direct coefficient convolution as an independent test oracle, preserving zero
+    /// slots.
     fn multiply_integer_polynomials(left: &[BigInt], right: &[BigInt]) -> Vec<BigInt> {
         if left.is_empty() || right.is_empty() {
             return Vec::new();
@@ -1251,6 +1351,8 @@ mod tests {
         product
     }
 
+    /// Compare packed and sparse products with coefficient convolution across sign choices,
+    /// cancellation, padding and operand widths.
     #[test]
     fn packed_integer_products_preserve_signed_coefficients_and_zero_slots() {
         for (left_len, right_len) in [(0, 0), (0, 17), (1, 33), (7, 101), (32, 32), (65, 71)] {
@@ -1302,6 +1404,8 @@ mod tests {
     }
 
     proptest! {
+        /// Generate signed coefficients with wide shifts and compare each product coefficient
+        /// against convolution.
         #[test]
         fn generated_integer_products_match_independent_convolution(
             left in prop::collection::vec(-100_i64..=100, 1..=80),
@@ -1316,6 +1420,8 @@ mod tests {
             );
         }
 
+        /// Multiply integer factors and rescale dividend and divisor independently before
+        /// recovering the known rational quotient.
         #[test]
         fn generated_exact_quotient_preserves_independent_rational_scales(
             divisor in prop::collection::vec(-9_i64..=9, 1..=8),
@@ -1345,6 +1451,8 @@ mod tests {
             );
         }
 
+        /// Compare the inverse of a scaled linear form modulo x²+c with its conjugate divided by
+        /// its norm.
         #[test]
         fn generated_modular_inverse_preserves_rational_scales(
             constant in -9_i64..=9,
@@ -1365,6 +1473,8 @@ mod tests {
             prop_assert_eq!(rational_polynomial_inverse_modulo(&source, &modulus), Some(expected));
         }
 
+        /// Multiply a known primitive factor by distinct monic linear cofactors and recover that
+        /// factor exactly.
         #[test]
         fn generated_primitive_integer_gcd_recovers_shared_factor(
             factor in prop::collection::vec(-5_i64..=5, 1..=4),
@@ -1400,6 +1510,7 @@ mod tests {
         }
     }
 
+    /// Check a cubic and an integer-valued quadratic with fractional power-basis coefficients.
     #[test]
     fn scaled_integer_interpolation_preserves_primitive_power_basis() {
         let samples = [real(5), real(4), real(15), real(50)];
@@ -1411,6 +1522,7 @@ mod tests {
         assert_eq!(scaled, vec![Real::zero(), real(-1), Real::one()]);
     }
 
+    /// Recover the constant one from 23 samples, retaining the 22 high zero slots.
     #[test]
     fn scaled_integer_interpolation_supports_factorials_beyond_i64() {
         let samples = vec![Real::one(); 23];
@@ -1424,6 +1536,7 @@ mod tests {
         );
     }
 
+    /// A noninteger rational sample declines integer interpolation.
     #[test]
     fn scaled_integer_interpolation_rejects_fractional_samples() {
         let fractional = Real::from(Rational::fraction(1, 2).unwrap());

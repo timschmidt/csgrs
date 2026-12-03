@@ -41000,11 +41000,96 @@ binary deltas, compared restored hashes with baselines and checked the
 373,388-byte baseline observer payload against the archived comparison.
 These measurements apply to the historical candidates.
 
+## Integer polynomial division and validated dynamics transcripts (3 December 2026)
+
+Reviewed `crates/hypersolve/src/integer_interpolation.rs` through its unit
+and property tests. The integer kernels supply GCDs and signed remainder
+chains to root isolation, exact polynomial division to Bareiss determinants
+and fiber subresultants, and scaled interpolation to algebraic image
+construction. The modular reconstruction schedule bounds its prime count.
+Rational inverse candidates must replay the Bézout identity in the original
+quotient ring. Primitive GCDs choose a positive leading coefficient, while
+Sturm rows preserve their individual signs.
+
+On `657eb81dd` the integer quotient helper attempted division by zero when
+dividing `x² − x − 6` by `x − 3` with a stored zero at power two. It now
+uses the last nonzero divisor coefficient and recovers `x + 2` with either
+operand padded. The fixture covers more padding than the dividend degree
+and distinguishes an empty or all-zero divisor. This was reproduced at the
+crate-visible helper. Its current rational and determinant callers normally
+supply trimmed divisors. A public selected-field fixture in
+`crates/hypersolve/tests/algebraic_common_fiber_scales.rs` checks the unlucky
+first reconstruction prime p = 2³¹−1. On both real sheets of α²=p, the
+replayed inverse of α equals α/p despite the modular specialization x²=0.
+
+Both all-feature and no-default private library inventories report all 38
+ordinary declarations in the integer source documented. Hypersolve’s missing
+ordinary declarations fell from 560 to 532 with all features and from 527 to
+499 without defaults. Checked all nineteen expanded integer-kernel test
+functions, including the generated coefficient and scale properties.
+
+Reviewed five lowering arms in `crates/hypersolve/src/sketch.rs`, beginning
+with projected point-on-arc and ending with projected point-line distance
+ranges. Checked the shared planar sector predicates, UV incidence, supporting
+direction and unsigned distance guards, squared radius equality, and
+reference-only handling of an unrestricted range. Existing arc-domain
+tests include the antipode of coincident minor endpoints, the closed halves
+of major sweeps, and a rotated workplane with an algebraic radius.
+
+Reviewed the CAPD adapter and the comparison runner, oracle and corruption
+controls in `scripts/validated-dynamics/capd.cpp`,
+`scripts/validated-dynamics/run.py`, `scripts/validated-dynamics/validate.py`
+and `scripts/validated-dynamics/check_rejections.py`. On the parent revision
+CAPD published all twenty preflight records for an iteration argument of
+`4294967297` or `1trailing`. A negative-zero sample count also passed.
+The adapter now parses the complete unsigned count before using it. Seven
+malformed or out-of-range combinations fail before emitting a certificate.
+Preflight transcripts from valid decimal and leading-plus counts
+match the old executable byte for byte.
+
+The comparison oracle previously accepted mixed producers in one complete
+corpus and accepted relabelled methods, orders or encodings for its pinned
+adapters. The maintained witnesses in `scripts/validated-dynamics/test_runner.py`
+and `scripts/validated-dynamics/test_validate.py` exercise these failures.
+Built the pinned native CAPD library and its adapter with external headers
+treated as system headers. Built the locked Rust adapter on 1.95.0. All
+forty current point/box certificates passed the exact endpoint, tube,
+time-domain and width oracle. All nineteen corpus rejection controls and
+all fifteen Python tests passed, including the real CAPD argument test.
+No new timing comparison or upstream CAPD test campaign was run.
+
+Verified the historical 92-file external dynamics and 351-file finer-grid
+archives against the repository manifest. Recomputed all 32 medians in the
+corrected eight-case campaign from 320 archived samples and checked the six
+earlier cases with only two pieces. The regrid candidate’s sixteen external
+medians improved by 3.56–13.09 percent. The wide dyadic logarithm at precision
+−256 regressed by 3.60 percent and by 3.70 percent in confirmation. All
+25 restored executable hashes match the archived baselines. The current
+Hyperinterval canonical-copy regrid test passed with independent work and
+size thresholds.
+
+Verified the 179-file sensitivity and matrix-scaling prototype archive,
+including the 800-byte combined flow-noise growth, eight-byte matrix-only
+reachability growth and the separate example and benchmark entries sharing
+the Taylor-orders name. All 26 restored metadata records match baseline
+sizes and hashes by original executable path. Eight tests on today’s
+flow-sensitivity feature passed, including ordered noncommuting derivatives,
+resource denial and retry. The 93-file extended external comparison archive
+retains the original eight certificate lines per solver byte for byte.
+Recomputed all 64 case/solver/mode medians from its 640 timing samples.
+
+The 681 all-feature Hypersolve library tests, 59 focused integration tests,
+19 defaults-disabled integer-kernel tests and nine downstream Hypercurve
+fiber tests passed. All 37 selected WASI Preview 1 integer, field and arc
+incidence tests passed. Private Rustdoc and all-feature Hypersolve Clippy over
+tests and benches passed with warnings denied. Checked the rendered integer
+module, exact quotient, reconstruction and interpolation pages.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: external validated-dynamics comparison retained”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedPointOnArc3`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: continuous two-rate noise chains qualified; clone candidate restored”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedEqualLengthLines3`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

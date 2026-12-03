@@ -166,15 +166,28 @@ def decode(row, pair):
 
 
 def validate(rows, expected_solver=None):
-    """Check full corpus coverage, exact bounds and any required producer identity."""
+    """Check one producer's full corpus, exact bounds and pinned adapter settings.
+
+    An explicit expected solver binds a preflight or measurement block to its process.
+    Other labeled producers can use the common analytic oracle with either encoding.
+    """
     names = {f"{kind}_{'box' if box else 'point'}": (kind, box) for kind, box in CASES}
     assert len(rows) == len(names), "missing/duplicate corpus records"
     assert {row["case"] for row in rows} == set(names), "wrong corpus"
+    solver = rows[0]["solver"] if expected_solver is None else expected_solver
     result = []
     for row in rows:
         kind, box = names[row["case"]]
         assert row.get("kind", "certificate") == "certificate"
-        assert expected_solver is None or row["solver"] == expected_solver
+        assert row["solver"] == solver, "inconsistent certificate producer"
+        if solver in ("hyperdynamics", "capd"):
+            order = 3 if solver == "hyperdynamics" else 12
+            assert type(row.get("order")) is int and row["order"] == order, "wrong Taylor order"
+            encoding = "dyadic" if solver == "hyperdynamics" else "ieee_hex"
+            assert row["encoding"] == encoding, "wrong adapter interval encoding"
+            if solver == "hyperdynamics":
+                method = "affine_noise" if kind.endswith("_long") else "cartesian"
+                assert row.get("method") == method, "wrong evolution method"
         assert row["status"] == "certified"
         assert type(row["pieces"]) is int and 0 < row["pieces"] <= 256
         assert decode(row, row["start"]) == (0, 0)

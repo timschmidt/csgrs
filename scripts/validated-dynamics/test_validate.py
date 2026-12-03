@@ -10,6 +10,7 @@ FIELDS = ("constant", "exponential", "riccati", "oscillator", "time_growth",
 
 
 def dyadic(pair):
+    """Round a rational interval outward to a 160-bit dyadic test enclosure."""
     scale = 1 << 160
     lo, hi = pair
     return [str(lo * scale // 1), str(-(-hi * scale // 1)), -160]
@@ -32,6 +33,8 @@ def synthetic_corpus():
 
 
 class OracleContract(unittest.TestCase):
+    """Exercise the independent analytic bounds, record encodings and corpus identity."""
+
     def test_all_original_and_extended_fields_have_both_initial_sets(self):
         self.assertEqual(CASES, [(kind, box) for kind in FIELDS for box in (False, True)])
 
@@ -147,6 +150,34 @@ class OracleContract(unittest.TestCase):
         with self.assertRaises(AssertionError):
             validate(rows, "hyperdynamics")
         rows[0]["pieces"] = float(rows[0]["pieces"])
+        with self.assertRaises(AssertionError):
+            validate(rows)
+
+    def test_pinned_adapter_settings_are_part_of_acceptance(self):
+        """Identical enclosures can be labeled with the wrong order, method or encoding."""
+        rows = synthetic_corpus()
+        for row in rows:
+            row.update(solver="hyperdynamics", order=3,
+                       method="affine_noise" if "_long_" in row["case"] else "cartesian")
+        self.assertEqual(len(validate(rows, "hyperdynamics")), 20)
+        for case, field, wrong in [("constant_point", "order", 12),
+                                   ("constant_point", "order", 3.0),
+                                   ("constant_box", "method", "affine_noise"),
+                                   ("oscillator_long_point", "method", "cartesian"),
+                                   ("riccati_long_box", "method", None)]:
+            incorrect = copy.deepcopy(rows)
+            next(r for r in incorrect if r["case"] == case)[field] = wrong
+            with self.subTest(case=case, field=field, wrong=wrong), self.assertRaises(AssertionError):
+                validate(incorrect, "hyperdynamics")
+        for row in rows:
+            row.update(solver="capd", order=12)
+        with self.assertRaises(AssertionError):
+            validate(rows, "capd")
+
+    def test_one_transcript_cannot_combine_two_producers(self):
+        """Replacing one case with a different producer cannot complete the original corpus."""
+        rows = synthetic_corpus()
+        rows[-1]["solver"] = "second_test_only"
         with self.assertRaises(AssertionError):
             validate(rows)
 

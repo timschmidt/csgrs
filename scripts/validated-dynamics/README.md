@@ -69,7 +69,9 @@ The Python oracle checks integer dyadic mantissas and exponents, including
 their JSON types. It decodes hexadecimal endpoints into exact rationals and
 requires each to be representable as a finite binary64 value. The comparison
 runner checks the solver identity of every certificate against its producing
-adapter.
+adapter. Validation also checks the declared Taylor order and encoding for
+each known adapter and the Hyperdynamics evolution method for each case.
+Each input transcript must come from a single producer.
 Graph/scalar work counters describe Hyperdynamics integration only; they exclude
 preparation and the separate tube-publication budget. CAPD has no equivalent
 counters in this adapter. Neither counters nor the runner timeout are a universal
@@ -123,6 +125,11 @@ requires every case/mode/sample exactly once with the configured iteration count
 Optimized Python is rejected because it would disable assertion checks. Avoid other workloads
 during measurement. The runner records compiler versions, source/binary hashes,
 CPU information, affinity, commands, raw samples and exact certificate transcripts.
+
+Run the adapter argument and oracle regressions from this directory with
+`CAPD_COMPARISON_BIN="$CARGO_TARGET_DIR/capd-comparison" python3 -B -m unittest test_runner test_validate`.
+Supply the absolute path to the built CAPD executable. The argument test checks
+that malformed and out-of-range counts fail before integration starts.
 
 This small corpus does not establish broad competitiveness, long-time stability,
 stiff-system behavior, high-degree symbolic support, or equal replay interfaces.
