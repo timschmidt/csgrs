@@ -54,24 +54,31 @@ pub(super) fn check_replay(
         assert_eq!(form.residual, row.residual);
         assert_eq!(form.strategy, source.strategy);
         assert_eq!(form.role, hypersolve::SketchResidualFormRole::ExactProof);
-        let strict = matches!(
-            form.kind,
+        let comparison = match form.kind {
             Form::PositiveArcRadius
-                | Form::ArcLineTangentOrientationPredicate
-                | Form::ProjectedArcLineTangentOrientationPredicate
-                | Form::ArcCubicTangentOrientationPredicate
-                | Form::ArcCubicSecondOrderOrientationPredicate
-                | Form::ProjectedArcCubicCurveTangentOrientationPredicate
-                | Form::ProjectedArcCubicCurveSecondOrderOrientationPredicate
-                | Form::ArcArcTangentRadiusBranchPredicate
-                | Form::CubicLineTangentDotProductPredicate
-                | Form::ProjectedCubicLineTangentDotProductPredicate
-                | Form::ProjectedCubicCurveLineTangentDotProductPredicate
-                | Form::CubicCubicTangentDotProductPredicate
-                | Form::ProjectedCubicCurveCubicCurveTangentDotProductPredicate
-                | Form::CubicCubicG2TangentDotProductPredicate
-                | Form::ProjectedCubicCurveCubicCurveG2TangentDotProductPredicate
-        );
-        assert_eq!(row.kind == hypersolve::ConstraintKind::GreaterThan, strict);
+            | Form::ArcLineTangentOrientationPredicate
+            | Form::ProjectedArcLineTangentOrientationPredicate
+            | Form::ArcCubicTangentOrientationPredicate
+            | Form::ArcCubicSecondOrderOrientationPredicate
+            | Form::ProjectedArcCubicCurveTangentOrientationPredicate
+            | Form::ProjectedArcCubicCurveSecondOrderOrientationPredicate
+            | Form::ArcArcTangentRadiusBranchPredicate
+            | Form::CubicLineTangentDotProductPredicate
+            | Form::ProjectedCubicLineTangentDotProductPredicate
+            | Form::ProjectedCubicCurveLineTangentDotProductPredicate
+            | Form::CubicCubicTangentDotProductPredicate
+            | Form::ProjectedCubicCurveCubicCurveTangentDotProductPredicate
+            | Form::CubicCubicG2TangentDotProductPredicate
+            | Form::ProjectedCubicCurveCubicCurveG2TangentDotProductPredicate => {
+                hypersolve::ConstraintKind::GreaterThan
+            }
+            Form::LineArcSweepLengthBranchPredicate
+            | Form::CubicCubicG2CurvatureSignPredicate
+            | Form::ProjectedCubicCurveCubicCurveG2CurvatureSignPredicate => {
+                hypersolve::ConstraintKind::GreaterOrEqual
+            }
+            _ => hypersolve::ConstraintKind::Equality,
+        };
+        assert_eq!(row.kind, comparison, "{:?}", form.kind);
     }
 }

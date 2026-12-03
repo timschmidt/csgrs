@@ -315,12 +315,8 @@ impl LinearMnaSystem {
         graph.charge(0)?;
         let n = self.unknowns.len();
         graph.charge(self.matrix.len())?;
-        if self.matrix.len() != n || self.rhs.len() != n || self.matrix.iter().any(|r| r.len() != n)
-        {
-            return Err(ResidualError::Circuit(
-                CircuitError::CandidateLengthMismatch,
-            ));
-        }
+        crate::mna::validate_mna_shape(n, &self.matrix, &self.rhs)
+            .map_err(ResidualError::Circuit)?;
         // n shared variable nodes; each row has zero + 3*n product/sum nodes +
         // RHS + subtraction. Check size before cloning any scalar or metadata.
         let nodes_count = n

@@ -40581,11 +40581,89 @@ conversion cases, plus the downstream lattice and scalar bridge checks.
 Seven native dyadic conversion tests passed. The historical code-generation
 measurements retain their original compiler and target scope.
 
+## Equation shape, substitution consistency and second-order contact (3 December 2026)
+
+Reviewed `crates/hypersolve/src/residual_replay.rs` through the inline property
+tests. Dense replay allows rectangular systems, computes all residuals,
+classifies each sign and retains the weakest certainty. An approximate zero
+can contribute to policy-qualified acceptance. Sparse batch replay validates
+and assembles its fixed shape before classifying candidates. Added a two-policy
+fixture for rectangular and zero-equation systems and the sign of an empty
+dot product with nonzero right-hand side.
+
+In `crates/hypercircuit/src/mna.rs` and the complex replay path in
+`crates/hypercircuit/src/ac.rs`, a missing equation could make a candidate
+pass the public circuit replay API on the parent revision. Complex replay could
+also truncate a row or right-hand side. Circuit solves, replay and the interval
+snapshot in `crates/hypercircuit/src/residual.rs` require square systems.
+Reviewed the dimension diagnostic in `crates/hypercircuit/src/error.rs`.
+The public regressions in `crates/hypercircuit/tests/mna_replay_shape.rs`
+check six invalid shapes, repair and retry, a nonreal candidate and the valid
+empty system. The generic solver retains its rectangular domain (P6, P11).
+
+Reviewed `crates/hypersolve/src/direct.rs` from affine and quadratic candidate
+construction through equality-class validation, application and elimination.
+A shared left-hand symbol can induce a compatible equation between the two
+right-hand symbols. The directed rewrite diagnostic previously treated this
+as a contradiction. Weighted paths now establish compatibility and retain the
+source row and offsets when a closing edge disagrees. A strict undecided
+comparison keeps the class from publication or mutation. A successful
+application preserves the expression of an existing bound scalar (P2, P3, P11).
+
+In `crates/hypersolve/tests/substitution_consistency.rs` the four-edge fixture
+has 16 orientations, two input orders and three offsets. Further cases exercise
+a provable trigonometric identity and an unresolved one, checking both the
+class report and the candidate's generation. Affine elimination previously
+counted a negative constant as a contradiction even for a nonpositive
+inequality. The fixture compares each of the five source relations at three
+constant signs against independent expectations and ordinary candidate
+certification. The strict zero case retains both its zero count and violation.
+Caller-visible report changes are recorded in `docs/MIGRATIONS.md`.
+
+In `crates/hypersolve/src/sketch.rs`, checked the planar arc–cubic tangent,
+arc–arc tangent and arc–cubic second-order residual forms, related lowering,
+and projected cubic evaluation in `crates/hypersolve/src/sketch_cubic_tangent.rs`.
+The candidate fixture in `crates/hypersolve/tests/sketch_arc_curve_domains.rs`
+uses an extrapolated contact at parameter two, then rebinds to one and back.
+It checks seven exact signed residuals on both planes. Away from contact, the
+second derivative uses the radial vector at the cubic position even when the
+selected arc endpoint differs. `crates/hypersolve/tests/support/sketch_contact.rs`
+also checks the distinction between strict and inclusive source comparisons.
+
+Host private Rustdoc reports 155 of 155 ordinary declarations documented in
+direct solving (parent 125 of 134) and 68 of 68 in residual replay (parent
+58 of 68), with all features and with defaults disabled. The two updated
+inventories contain 63 and 34 derived members respectively for those modules.
+The circuit MNA source has 57 of 57 ordinary declarations documented and
+18 derived members with interval residuals and dispatch tracing enabled.
+Across Hypersolve, 669 ordinary declarations lack docs with all features and
+636 with defaults disabled. Ordinary declaration counts exclude trait
+implementations and test-only harness items. Examined the expanded harness
+registrations for the 15 inline residual replay tests, four substitution
+tests, six arc–curve tests, three circuit shape tests and ten voxel-frame tests.
+
+Checked both private HTML builds with warnings denied, the owner and circuit
+Clippy test targets, 676 Hypersolve library tests, 18 contact integration cases,
+four public substitution regressions in both configurations, and 25 existing
+direct and substitution integration tests. The five circuit targets passed
+38 cases, including the strict dispatch fixture and interval residual snapshots.
+The three shape regressions also passed with defaults disabled.
+
+Reviewed the rejected matrix candidate and physical SDF cell-frame sections of
+`INTERVAL_REFACTOR_PROGRESS.md`. Regenerated the 70-file and 61-file archive
+digests and checked the discarded matrix binary change and restored outputs.
+Four rectangular lattice tests passed. Reviewed and documented the ten tests
+and three local helpers in `crates/hypersdf/tests/voxel_frame.rs`. All ten
+passed with the adapter and dispatch tracing, including the six exact rational
+comparisons, literal cell bounds in five units, undecided coordinate and
+fresh-process materialization. Verified the archived SDF probe sizes and four
+allocation and timing records. Those measurements apply to the archived build.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: matrix support candidate rejected; rectangular regressions retained”.
-Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `ArcCubicTangent2` arm.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: consume native source-bound enclosures in voxel storage”.
+Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `CubicCubicTangent2` arm.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

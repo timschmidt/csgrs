@@ -1,13 +1,10 @@
-//! Generic exact residual replay helpers.
+//! Replay a proposed solution against a rectangular linear system by evaluating `A*x − b`.
 //!
-//! Dense and sparse numerical solvers and external domain crates may propose a
-//! vector for a small linear system, but the proposal is not proof. This module
-//! replays `A*x - b` with `hyperreal::Real` and reports exact residual signs
-//! before an adapter result can be accepted. That follows the exact
-//! exact-computation rule: represent the mathematical object exactly and make
-//! only error-free decisions. The residual formula is deliberately
-//! plain linear algebra; exact Gaussian/Bareiss solving belongs to
-//! [`crate::direct`], while these helpers are only replay boundaries.
+//! Dense replay retains each sign decision's certainty under the caller's policy.
+//! Sparse replay combines duplicate entries and requires strict sign decisions.
+//! Both return residuals in equation order. With zero equations, every candidate
+//! of the declared width satisfies the system. Replay establishes feasibility
+//! only. Solving a square system and detecting singularity belong to [`crate::direct`].
 
 use std::collections::BTreeMap;
 
@@ -40,12 +37,12 @@ pub enum SparseResidualReplayError {
     UnknownResidual,
 }
 
-/// Exact replay evidence for one dense residual row.
+/// Policy-qualified sign of one exact dense residual.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DenseResidualReplayRow {
     /// Row index in the source dense system.
     pub row_index: usize,
-    /// Certified residual sign.
+    /// Sign selected for this residual under the replay policy.
     pub sign: RealSign,
     /// Evidence strength for the residual sign decision.
     pub certainty: PredicateCertainty,
@@ -83,9 +80,10 @@ pub struct SparseResidualReplayRow {
 pub struct DenseResidualReplayReport {
     /// Residual vector `A*x - b`.
     pub residuals: Vec<Real>,
-    /// Per-row certified residual signs.
+    /// Sign and certainty of each residual in row order.
     pub rows: Vec<DenseResidualReplayRow>,
-    /// True when every residual was certified zero.
+    /// True when every sign was classified as zero. Inspect `certainty` to determine
+    /// whether any zero decision consumed the approximate terminal.
     pub accepted: bool,
     /// Weakest residual-sign evidence consumed by the replay.
     pub certainty: PredicateCertainty,
@@ -113,9 +111,13 @@ pub struct SparseResidualReplayReport {
 /// accepted.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SparseLinearSystem {
+    /// Declared equation count, including rows to which no term was stamped.
     row_count: usize,
+    /// Required candidate length, including columns absent from every row.
     column_count: usize,
+    /// Distinct columns in increasing order within each row. A canceled stamp remains a zero entry.
     row_terms: Vec<Vec<(usize, Real)>>,
+    /// Owned right-hand side in equation order, subtracted after the matrix product.
     rhs: Vec<Real>,
 }
 
@@ -195,9 +197,9 @@ impl SparseLinearSystem {
 
     /// Replay candidates in deterministic input order.
     ///
-    /// The work is independent per candidate, so a future parallel backend can
-    /// split it. The report order and row probes are part of this API contract
-    /// and must remain deterministic.
+    /// Each result includes all decided row signs. A shape or sign failure on any
+    /// candidate returns the error for the entire call. An empty candidate list
+    /// yields zero accepted and zero rejected candidates.
     pub fn replay_batch(
         &self,
         candidates: &[Vec<Real>],
@@ -277,8 +279,9 @@ impl SparseResidualBatchReport {
 /// exactly as a `Real`, and first asks `Real::certified_sign_until` to prove
 /// each sign within the caller's fast refinement bound. If that bound is
 /// exhausted, the selected predicate policy owns the terminal decision.
-/// Nonzero residuals produce a rejected report, not an error; an error means
-/// the input shape is invalid or the selected policy did not decide.
+/// A nonzero sign rejects the candidate. A shape error or undecided sign ends the
+/// call without a report. The refinement bound limits the first sign probe only.
+/// The residual values remain exact if the selected policy consumes an approximation.
 pub fn replay_dense_linear_residuals(
     matrix: &[Vec<Real>],
     rhs: &[Real],
@@ -327,6 +330,7 @@ pub fn replay_dense_linear_residuals(
     })
 }
 
+/// Use bounded certified refinement first, then preserve the policy classifier's sign and certainty.
 fn dense_residual_sign(
     residual: &Real,
     min_precision: i32,
@@ -344,6 +348,7 @@ fn dense_residual_sign(
     }
 }
 
+/// Translate the predicate sign into the scalar sign stored beside the policy receipt.
 const fn real_sign(sign: Sign) -> RealSign {
     match sign {
         Sign::Negative => RealSign::Negative,
@@ -352,6 +357,7 @@ const fn real_sign(sign: Sign) -> RealSign {
     }
 }
 
+/// Keep the weakest consumed evidence across decisions, with approximation weaker than filtering.
 pub(crate) const fn weaker_certainty(
     left: PredicateCertainty,
     right: PredicateCertainty,
@@ -407,6 +413,7 @@ pub fn replay_sparse_linear_residual_batch(
         .replay_batch(candidates, min_precision)
 }
 
+/// Replay the declared dimensions, sorted row entries and RHS retained by sparse assembly.
 fn replay_sparse_rows(
     system: &SparseLinearSystem,
     candidate: &[Real],
@@ -422,8 +429,9 @@ fn replay_sparse_rows(
     )
 }
 
-/// Replay row-wise terms that another exact assembly stage has already
-/// validated and accumulated.
+/// Compute a rectangular matrix product from assembled row entries, subtract the RHS,
+/// then classify signs strictly in row order. Shape and column errors precede sign
+/// classification. Empty rows contribute the negative of their RHS.
 pub(crate) fn replay_assembled_sparse_rows(
     row_count: usize,
     column_count: usize,
@@ -475,6 +483,7 @@ pub(crate) fn replay_assembled_sparse_rows(
     })
 }
 
+/// Require a strict sign for sparse feasibility, including after the initial refinement limit.
 fn strict_sparse_residual_sign(
     residual: &Real,
     min_precision: i32,
@@ -483,6 +492,7 @@ fn strict_sparse_residual_sign(
         .ok_or(SparseResidualReplayError::UnknownResidual)
 }
 
+/// Attach the input ordinal and record all nonzero row indices in replay order.
 fn sparse_batch_replay_from_report(
     candidate_index: usize,
     replay: SparseResidualReplayReport,
@@ -509,16 +519,67 @@ fn sparse_batch_replay_from_report(
     }
 }
 
+/// Exact solutions, rejected vectors, policy transitions and sparse batch ordering.
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
 
+    /// Embed a signed integer coefficient, RHS or candidate entry exactly.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Rectangular equations can constrain only part of the candidate. Empty equation lists
+    /// accept every well-shaped candidate and an empty row still checks its RHS.
+    #[test]
+    fn replay_preserves_rectangular_and_zero_row_systems() {
+        let candidate = [real(3), real(7)];
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let stamp = SparseResidualTerm {
+                row: 0,
+                column: 0,
+                coefficient: real(2),
+            };
+            for (matrix, terms, rhs, expected, accepted) in [
+                (vec![], vec![], vec![], vec![], true),
+                (
+                    vec![vec![real(2), real(0)]],
+                    vec![stamp],
+                    vec![real(6)],
+                    vec![real(0)],
+                    true,
+                ),
+                (
+                    vec![vec![real(0), real(0)]],
+                    vec![],
+                    vec![real(5)],
+                    vec![real(-5)],
+                    false,
+                ),
+            ] {
+                let dense =
+                    replay_dense_linear_residuals(&matrix, &rhs, &candidate, -64, policy).unwrap();
+                let sparse = replay_sparse_linear_residuals(
+                    matrix.len(),
+                    candidate.len(),
+                    &terms,
+                    &rhs,
+                    &candidate,
+                    -64,
+                )
+                .unwrap();
+                assert_eq!(dense.residuals, expected);
+                assert_eq!(sparse.residuals, expected);
+                assert_eq!(dense.certainty, PredicateCertainty::Exact);
+                assert_eq!(dense.accepted, accepted);
+                assert_eq!(sparse.accepted, dense.accepted);
+            }
+        }
+    }
+
+    /// Check both zero rows of a coupled integer system against its known solution.
     #[test]
     fn dense_replay_accepts_exact_solution_and_reports_zero_rows() {
         let report = replay_dense_linear_residuals(
@@ -536,6 +597,7 @@ mod tests {
         assert!(report.rows.iter().all(|row| row.sign == RealSign::Zero));
     }
 
+    /// Require the rejected report to retain the exact residual −1 and its negative sign.
     #[test]
     fn dense_replay_rejects_nonzero_residual_without_hiding_sign() {
         let report = replay_dense_linear_residuals(
@@ -552,6 +614,7 @@ mod tests {
         assert_eq!(report.rows[0].sign, RealSign::Negative);
     }
 
+    /// Reject either a short candidate or a mismatched RHS before certifying rows.
     #[test]
     fn dense_replay_rejects_bad_shapes_antagonistically() {
         assert_eq!(
@@ -578,6 +641,7 @@ mod tests {
         );
     }
 
+    /// Replay the symbolic two-by-two system across policy changes while retaining exact row evidence.
     #[test]
     fn dense_replay_certifies_symbolic_solution_under_both_policies() {
         for first_policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -612,6 +676,7 @@ mod tests {
         }
     }
 
+    /// Move a terminal zero between two rows and check both per-row and aggregate certainty.
     #[test]
     fn dense_replay_obeys_terminal_equality_policy_and_retains_certainty() {
         for terminal_row in 0..2 {
@@ -654,6 +719,7 @@ mod tests {
         }
     }
 
+    /// Sum duplicate stamps before checking both KCL-style equations at their integer solution.
     #[test]
     fn sparse_replay_accepts_exact_solution_and_duplicate_terms() {
         let report = replay_sparse_linear_residuals(
@@ -698,6 +764,7 @@ mod tests {
         assert!(report.rows.iter().all(|row| row.sign == RealSign::Zero));
     }
 
+    /// Preserve the sparse residual −1 and the sign that rejects the candidate.
     #[test]
     fn sparse_replay_rejects_nonzero_residual_without_hiding_sign() {
         let report = replay_sparse_linear_residuals(
@@ -719,6 +786,7 @@ mod tests {
         assert_eq!(report.rows[0].sign, RealSign::Negative);
     }
 
+    /// Distinguish a provable tiny cancellation from a zero requiring a forbidden approximate decision.
     #[test]
     fn sparse_replay_uses_strict_exact_zero_fallback_without_guessing() {
         let expected = crate::test_support::exact_normal_positive();
@@ -758,6 +826,7 @@ mod tests {
         );
     }
 
+    /// Check RHS and candidate widths and preserve the offending out-of-bounds sparse coordinates.
     #[test]
     fn sparse_replay_rejects_bad_shapes_antagonistically() {
         assert_eq!(
@@ -803,6 +872,7 @@ mod tests {
         );
     }
 
+    /// Check duplicate assembly and identify rejected candidates and failing rows in input order.
     #[test]
     fn sparse_batch_replay_preserves_order_and_failed_row_probes() {
         let system = SparseLinearSystem::from_terms(
@@ -875,6 +945,7 @@ mod tests {
         );
     }
 
+    /// Reject a bad candidate in a batch and a mismatched RHS at assembly.
     #[test]
     fn sparse_batch_rejects_bad_candidate_shapes() {
         let system = SparseLinearSystem::from_terms(1, 2, &[], &[real(0)]).unwrap();
@@ -892,6 +963,7 @@ mod tests {
     }
 
     proptest! {
+        /// Generate strictly positive diagonal coefficients and integer solutions for dense replay.
         #[test]
         fn generated_diagonal_systems_replay_exactly(
             a in 1_i16..=32,
@@ -916,6 +988,7 @@ mod tests {
             prop_assert!(report.rows.iter().all(|row| row.sign == RealSign::Zero));
         }
 
+        /// Build two sparse diagonal stamps from a known solution and require certified zero signs.
         #[test]
         fn generated_sparse_diagonal_systems_replay_exactly(
             a in 1_i16..=32,
@@ -944,6 +1017,7 @@ mod tests {
             prop_assert!(report.rows.iter().all(|row| row.sign == RealSign::Zero));
         }
 
+        /// Perturb both coordinates independently and accept the second candidate exactly when both perturbations vanish.
         #[test]
         fn generated_sparse_batches_preserve_candidate_status(
             a in 1_i16..=32,

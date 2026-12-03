@@ -177,3 +177,41 @@ fn arc_arc_contact_checks_both_radius_parameters_and_the_selected_branch() {
         }
     }
 }
+
+/// For B(t) = (6−3(t−2)², 6(t−2)), the supporting circle has regular second-order
+/// contact at t = 2. At t = 1, the cubic and selected arc endpoint have different radii.
+#[test]
+fn second_order_rows_use_the_cubic_acceleration_at_the_candidate_parameter() {
+    let controls = [(-6, -12), (-2, -10), (1, -8), (3, -6)];
+    for projected in [false, true] {
+        let (sketch, handle) = cubic_contact(projected, true, controls, 2.into(), CounterClockwise);
+        let lowered = sketch.lower_to_problem();
+        let t = lowered
+            .problem
+            .variables
+            .iter()
+            .find(|v| v.name == "t")
+            .unwrap()
+            .symbol;
+        let mut candidate = hypersolve::context_from_problem(&lowered.problem);
+        let forms = sketch.residual_forms_for_constraint(handle).forms;
+        for (parameter, expected) in [
+            (2, [0, 0, 0, 0, 36, 0, 6]),
+            (1, [0, -3, -6, 36, 36, 54, 6]),
+            (2, [0, 0, 0, 0, 36, 0, 6]),
+        ] {
+            candidate.bind(t, parameter.into());
+            let actual: Vec<_> = forms[usize::from(projected)..]
+                .iter()
+                .map(|form| form.residual.eval_real(candidate.bindings()).unwrap())
+                .collect();
+            assert_eq!(actual, expected.map(hyperreal::Real::from));
+        }
+        check_replay(
+            &sketch,
+            handle,
+            &[("t", 1)],
+            &[1, 2, 3, 5].map(|i| i + usize::from(projected)),
+        );
+    }
+}

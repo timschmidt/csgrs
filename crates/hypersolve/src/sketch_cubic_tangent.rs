@@ -20,9 +20,9 @@ pub(crate) struct CubicPointTangentExprs {
 
 /// Build exact symbolic point, tangent, and second derivative expressions.
 ///
-/// The parameter is accepted as an expression, not a primitive float. This
-/// function deliberately does not impose `0 <= t <= 1`; segment-domain policy
-/// belongs to explicit sketch parameter domains or range constraints.
+/// The Bernstein polynomial and both derivatives extend to all real parameter values.
+/// A retained parameter domain checks the initial value during preflight. Restricting
+/// candidate replay to the Bézier span requires a range constraint for `0 <= t <= 1`.
 pub(crate) fn cubic_point_tangent_exprs(
     p0: &[Expr; 2],
     p1: &[Expr; 2],

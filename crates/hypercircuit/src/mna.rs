@@ -1,4 +1,7 @@
-//! Linear Modified Nodal Analysis carriers and residual replay.
+//! Modified nodal analysis with one equation per non-ground voltage or introduced branch current.
+//!
+//! Stamping fixes row and column order. Replay uses the stored matrix and right-hand side.
+//! It checks Kirchhoff and source equations in that representation, including after public edits.
 
 use std::collections::BTreeMap;
 
@@ -11,9 +14,15 @@ use crate::{BranchId, CircuitError, CircuitResult, ComponentId, NetId, PartRef};
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum MnaUnknown {
     /// Voltage of a non-ground net.
-    NetVoltage(NetId),
+    NetVoltage(
+        /// Non-ground net whose voltage is measured relative to ground.
+        NetId,
+    ),
     /// Current through an introduced branch, such as a voltage source.
-    BranchCurrent(BranchId),
+    BranchCurrent(
+        /// Introduced current variable paired with the branch voltage equation.
+        BranchId,
+    ),
 }
 
 /// Linear circuit stamp.
@@ -117,7 +126,10 @@ pub struct LinearSolveReport {
 }
 
 impl LinearMnaSystem {
-    /// Builds a dense exact MNA system from known non-ground nets and stamps.
+    /// Allocate a square dense system with the supplied nets first and voltage-source
+    /// branches in stamp order. Ground terminals contribute no row or column.
+    /// Duplicate net or branch IDs and terminals missing from the supplied nets are errors.
+    /// Assembly uses quadratic matrix storage and does not require a nonsingular system.
     pub fn from_stamps(nets: Vec<NetId>, stamps: &[LinearStamp]) -> CircuitResult<Self> {
         let branch_count = stamps
             .iter()
@@ -216,9 +228,11 @@ impl LinearMnaSystem {
         })
     }
 
-    /// Replays a candidate solution through exact residuals.
+    /// Check one value and one complete equation per unknown, then classify every
+    /// entry of `A*x − b` under the strict predicate policy. A decided nonzero
+    /// residual gives a rejected report. An undecided sign gives an error.
     pub fn replay_candidate(&self, candidate: &[Real]) -> CircuitResult<ResidualReplayReport> {
-        if candidate.len() != self.unknowns.len() {
+        if candidate.len() != self.unknowns.len() || self.matrix.len() != self.unknowns.len() {
             return Err(CircuitError::CandidateLengthMismatch);
         }
 
@@ -247,12 +261,7 @@ impl LinearMnaSystem {
     /// through the original equations before it is returned.
     pub fn solve_exact(&self) -> CircuitResult<LinearSolveReport> {
         let dimension = self.unknowns.len();
-        if self.matrix.len() != dimension
-            || self.matrix.iter().any(|row| row.len() != dimension)
-            || self.rhs.len() != dimension
-        {
-            return Err(CircuitError::CandidateLengthMismatch);
-        }
+        validate_mna_shape(dimension, &self.matrix, &self.rhs)?;
         let mut matrix = self.matrix.clone();
         let mut rhs = self.rhs.clone();
         for column in 0..dimension {
@@ -314,12 +323,29 @@ impl LinearMnaSystem {
     }
 }
 
+/// Require exactly one complete equation for each ordered unknown before solving or replaying.
+pub(crate) fn validate_mna_shape<T>(
+    dimension: usize,
+    matrix: &[Vec<T>],
+    rhs: &[T],
+) -> CircuitResult<()> {
+    if matrix.len() != dimension
+        || rhs.len() != dimension
+        || matrix.iter().any(|row| row.len() != dimension)
+    {
+        return Err(CircuitError::CandidateLengthMismatch);
+    }
+    Ok(())
+}
+
+/// Map a grounded terminal to no index and a named terminal to its declared voltage column.
 fn net_index(index: &BTreeMap<&NetId, usize>, net: &Option<NetId>) -> CircuitResult<Option<usize>> {
     net.as_ref()
         .map(|net| index.get(net).copied().ok_or(CircuitError::MissingNet))
         .transpose()
 }
 
+/// Resolve positive then negative terminal, returning the first missing-net error.
 fn net_pair(
     index: &BTreeMap<&NetId, usize>,
     pos: &Option<NetId>,
@@ -328,6 +354,7 @@ fn net_pair(
     Ok((net_index(index, pos)?, net_index(index, neg)?))
 }
 
+/// Add the two-terminal conductance to each non-ground diagonal and subtract it at mutual entries.
 fn stamp_conductance(
     matrix: &mut [Vec<Real>],
     pos: Option<usize>,
@@ -346,6 +373,7 @@ fn stamp_conductance(
     }
 }
 
+/// A current flowing from positive to negative leaves the first RHS and enters the second.
 fn stamp_current(rhs: &mut [Real], pos: Option<usize>, neg: Option<usize>, current: &Real) {
     if let Some(p) = pos {
         rhs[p] = rhs[p].clone() - current;
@@ -355,6 +383,7 @@ fn stamp_current(rhs: &mut [Real], pos: Option<usize>, neg: Option<usize>, curre
     }
 }
 
+/// Couple branch current to terminal KCL and impose the signed terminal voltage in the branch row.
 fn stamp_voltage(
     matrix: &mut [Vec<Real>],
     rhs: &mut [Real],
@@ -374,6 +403,7 @@ fn stamp_voltage(
     rhs[branch] = rhs[branch].clone() + voltage;
 }
 
+/// Add gain times the control voltage difference to the positive output row and subtract it at the negative row.
 fn stamp_vccs(
     matrix: &mut [Vec<Real>],
     pos: Option<usize>,

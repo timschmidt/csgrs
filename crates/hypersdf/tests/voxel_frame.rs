@@ -1,3 +1,5 @@
+//! Verify the optional SDF-to-voxel handoff against physical cell bounds and exact frame comparisons.
+
 #![cfg(feature = "hypervoxel-adapter")]
 use hyperlimit::Point3;
 use hypersdf::{
@@ -5,6 +7,7 @@ use hypersdf::{
 };
 use hypervoxel::{GridFrame, HypervoxelError, LengthUnit, MaterialRegionId};
 
+/// A cell certified filled by a negative x coordinate cannot move to a positive-x frame.
 #[test]
 fn filled_cell_cannot_be_relocated_without_reclassification() {
     let field = Sdf::new(SdfExpr::x());
@@ -32,6 +35,7 @@ use hyperreal::{Rational, Real};
 use hypersdf::{SdfVoxelBatch, SdfVoxelCell, SdfVoxelLengthUnit};
 use hypervoxel::{OccupancyState, VoxelPayload};
 
+/// Build eight anisotropic cells with known integer bounds and material on the lower x slab.
 fn batch() -> SdfVoxelBatch {
     SdfVoxelBatch {
         grid: SdfVoxelCellGrid::new(
@@ -55,6 +59,7 @@ fn batch() -> SdfVoxelBatch {
             .collect(),
     }
 }
+/// Copy the exact source coordinates into a target with the chosen unit and octree depth.
 fn frame(b: &SdfVoxelBatch, units: LengthUnit, depth: u8) -> GridFrame {
     GridFrame::new(
         [
@@ -72,6 +77,7 @@ fn frame(b: &SdfVoxelBatch, units: LengthUnit, depth: u8) -> GridFrame {
     )
     .unwrap()
 }
+/// Require the typed frame or materialization error for a proved mismatch.
 fn invalid(result: Result<hypervoxel::ContinuousFieldVoxelBatch, HypervoxelError>) {
     assert!(matches!(
         result,
@@ -79,6 +85,7 @@ fn invalid(result: Result<hypervoxel::ContinuousFieldVoxelBatch, HypervoxelError
     ));
 }
 
+/// Check literal bounds, material and exact storage in all five units and reject every unequal unit pair.
 #[test]
 fn every_declared_unit_preserves_cells_and_materialization() {
     let units = [
@@ -134,6 +141,7 @@ fn every_declared_unit_preserves_cells_and_materialization() {
     }
 }
 
+/// Perturb one frame coordinate by 2⁻⁶⁰, then retry with the original frame.
 #[test]
 fn all_origin_and_pitch_axes_reject_nearby_distinct_cells() {
     let b = batch();
@@ -160,6 +168,7 @@ fn all_origin_and_pitch_axes_reject_nearby_distinct_cells() {
     }
 }
 
+/// Transport a commuted sum of square roots and an independently built algebraic cell pitch.
 #[test]
 fn independently_constructed_algebraic_coordinates_are_accepted() {
     let mut b = batch();
@@ -184,6 +193,7 @@ fn independently_constructed_algebraic_coordinates_are_accepted() {
 
 #[path = "support/uncertainty.rs"]
 mod uncertainty;
+/// Require the undecided z-coordinate comparison to retain its axis.
 #[test]
 fn undecided_equality_does_not_relocate_evidence() {
     let b = batch();
@@ -203,6 +213,7 @@ fn undecided_equality_does_not_relocate_evidence() {
     ));
 }
 
+/// Reject empty extents, extents larger than the frame, out-of-source addresses and negative pitch.
 #[test]
 fn invalid_grid_or_source_indices_fail_even_when_target_can_hold_them() {
     let b = batch();
@@ -242,6 +253,7 @@ fn invalid_grid_or_source_indices_fail_even_when_target_can_hold_them() {
     ));
 }
 
+/// Sparse intake preserves unknown occupancy and permits missing cells. Exact storage requires a complete cover.
 #[test]
 fn rectangular_partial_and_unknown_batches_remain_explicit() {
     let mut b = batch();
@@ -264,6 +276,7 @@ fn rectangular_partial_and_unknown_batches_remain_explicit() {
     assert!(empty.materialize_exact_sparse_grid().is_err());
 }
 
+/// Validate coordinates even when the source supplies no individual cells.
 #[test]
 fn malformed_empty_batch_does_not_hide_wrong_frame() {
     let mut b = batch();
@@ -275,6 +288,7 @@ fn malformed_empty_batch_does_not_hide_wrong_frame() {
     ));
 }
 
+/// Count the strict rational origin and pitch comparisons for a valid three-dimensional frame.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn rational_frame_admission_uses_six_exact_comparisons() {
@@ -292,6 +306,7 @@ fn rational_frame_admission_uses_six_exact_comparisons() {
     assert_eq!(trace.correlation_summary().approximation_events, 0);
 }
 
+/// Rebuild the five unit fixtures in a child process and require the materialization test to run there.
 #[test]
 fn fresh_process_reconstructs_and_materializes_valid_frames() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())

@@ -707,7 +707,9 @@ impl AcMnaSystem {
         })
     }
 
-    /// Replays one candidate through the original exact complex equations.
+    /// Replay the stored square phasor system in unknown order. Reject a shape mismatch
+    /// before evaluating any row. A proved nonzero real or imaginary residual component
+    /// rejects the candidate and an undecided complex zero test returns an error.
     pub fn replay_candidate(
         &self,
         candidate: &[Phasor],
@@ -715,6 +717,7 @@ impl AcMnaSystem {
         if candidate.len() != self.unknowns.len() {
             return Err(CircuitError::CandidateLengthMismatch);
         }
+        crate::mna::validate_mna_shape(self.unknowns.len(), &self.matrix, &self.rhs)?;
         let mut residuals = Vec::with_capacity(self.unknowns.len());
         let mut accepted = true;
         for (row, rhs) in self.matrix.iter().zip(&self.rhs) {
@@ -741,12 +744,7 @@ impl AcMnaSystem {
     /// Solves and exactly replays this dense complex MNA system.
     pub fn solve_exact(&self) -> Result<AcSolveReport, CircuitError> {
         let dimension = self.unknowns.len();
-        if self.matrix.len() != dimension
-            || self.matrix.iter().any(|row| row.len() != dimension)
-            || self.rhs.len() != dimension
-        {
-            return Err(CircuitError::CandidateLengthMismatch);
-        }
+        crate::mna::validate_mna_shape(dimension, &self.matrix, &self.rhs)?;
         let mut matrix = self.matrix.clone();
         let mut rhs = self.rhs.clone();
         for column in 0..dimension {

@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Circuit replay and equality-substitution diagnostics (2026-12-03)
+
+Real and complex circuit MNA replay require one complete equation per ordered
+unknown. After editing a public matrix, supply a matching right-hand side and
+candidate. A shape mismatch returns `CircuitError::CandidateLengthMismatch`.
+Hypersolve's dense residual replay continues to accept rectangular matrices.
+
+`EqualitySubstitutionProblem::DuplicateLeft` identifies competing rewrites.
+Two equations with the same left-hand symbol can agree. Use
+`has_inconsistency()` for proved conflicts and `has_undecided_offsets()` for
+unresolved comparisons. Exhaustive matches must handle `ConflictingOffset`,
+`UndecidedOffset` and `UndecidedCycle`. Class construction returns its
+validation report when an offset conflicts or remains undecided.
+
+Class application reports `UndecidedBoundMember` and increments
+`undecided_classes` when an existing binding cannot be verified. That class
+receives no writes. Successful applications preserve the expressions of
+existing bindings. Affine elimination reports `reduced_satisfied_constant_rows`
+and counts contradictions according to the source comparison. A zero residual
+on a strict-positive row increments both `reduced_zero_rows` and
+`reduced_contradiction_rows`.
+
 ## Zero polynomial pairs and pseudo-remainder diagnostics (2026-12-03)
 
 Two explicitly stored zero polynomials have an empty Sylvester matrix. Its

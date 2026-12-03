@@ -14,7 +14,7 @@ pub enum CircuitError {
     MissingNet,
     /// A net-voltage or branch-current unknown was declared more than once.
     DuplicateUnknown,
-    /// A replay candidate had the wrong length.
+    /// Candidate or equation dimensions disagree with the ordered MNA unknowns.
     CandidateLengthMismatch,
     /// A replay residual sign could not be certified.
     UnknownResidual,
@@ -40,7 +40,9 @@ impl Display for CircuitError {
             Self::EmptyIdentifier => "circuit identifier is empty",
             Self::MissingNet => "circuit stamp references a missing net",
             Self::DuplicateUnknown => "MNA unknown is declared more than once",
-            Self::CandidateLengthMismatch => "replay candidate has the wrong length",
+            Self::CandidateLengthMismatch => {
+                "MNA candidate or equation dimensions disagree with the unknown count"
+            }
             Self::UnknownResidual => "replay residual could not be certified",
             Self::NegativeResistance => "resistance is negative",
             Self::MissingInstance => "circuit instance is missing",

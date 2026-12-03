@@ -2021,33 +2021,35 @@ pub enum SketchResidualFormKind {
     ProjectedArcCubicCurveSecondOrderRadiusPerpendicularPolynomial,
     /// Signed radial-vector cross measured cubic derivative. Oriented contact requires strict positivity.
     ProjectedArcCubicCurveSecondOrderOrientationPredicate,
-    /// Exact projected differentiated circle-incidence row for second-order contact.
+    /// Half the second derivative of squared circle incidence using the projected cubic position,
+    /// velocity and acceleration in the workplane.
     ProjectedArcCubicCurveSecondOrderContactPolynomial,
-    /// Exact selected endpoint-on-radius proof row for arc-arc tangency.
+    /// Squared center-to-endpoint length minus the squared radius, once per arc in operand order.
     ArcArcTangentEndpointRadiusPolynomial,
-    /// Exact selected endpoint coordinate-incidence proof row for arc-arc tangency.
+    /// One coordinate of the first selected endpoint minus the second, in x then y order.
     ArcArcTangentEndpointIncidencePolynomial,
-    /// Exact radius-vector collinearity proof row for arc-arc tangency.
+    /// Determinant of the first and second center-to-endpoint vectors. Replay requires zero.
     ArcArcTangentRadiusCrossProductPredicate,
     /// Signed dot product of the selected radial vectors. Replay requires strict positivity.
     ArcArcTangentRadiusBranchPredicate,
-    /// Exact selected arc endpoint-on-radius proof row for arc-cubic tangency.
+    /// Squared distance from center to selected endpoint minus the squared radius.
     ArcCubicTangentEndpointRadiusPolynomial,
-    /// Exact cubic point/arc endpoint coordinate-incidence proof row.
+    /// One coordinate of the cubic position minus the selected arc endpoint, in x then y order.
     ArcCubicTangentEndpointIncidencePolynomial,
-    /// Exact radius/cubic-derivative perpendicularity proof row.
+    /// Dot product of the center-to-endpoint vector and cubic velocity. Replay requires zero.
     ArcCubicTangentRadiusPerpendicularPolynomial,
     /// Signed radial-vector cross measured cubic derivative. Oriented contact requires strict positivity.
     ArcCubicTangentOrientationPredicate,
-    /// Exact selected arc endpoint-on-radius proof row for arc-cubic second-order contact.
+    /// Squared distance from center to selected endpoint minus the squared radius at second-order contact.
     ArcCubicSecondOrderEndpointRadiusPolynomial,
-    /// Exact cubic point/arc endpoint coordinate-incidence proof row for arc-cubic second-order contact.
+    /// One coordinate of the cubic position minus the selected endpoint at second-order contact.
     ArcCubicSecondOrderEndpointIncidencePolynomial,
-    /// Exact radius/cubic-derivative perpendicularity proof row for arc-cubic second-order contact.
+    /// First-order tangency equation using the radial vector at the selected endpoint and the cubic velocity.
     ArcCubicSecondOrderRadiusPerpendicularPolynomial,
     /// Signed radial-vector cross measured cubic derivative. Oriented contact requires strict positivity.
     ArcCubicSecondOrderOrientationPredicate,
-    /// Exact differentiated circle-incidence proof row for arc-cubic second-order contact.
+    /// Half the second derivative of squared circle incidence. With cubic position B and circle
+    /// center C, replay requires `B′·B′ + (B−C)·B″ = 0` at the candidate parameter.
     ArcCubicSecondOrderContactPolynomial,
     /// One coordinate of the selected line endpoint minus the cubic position at the retained
     /// parameter.

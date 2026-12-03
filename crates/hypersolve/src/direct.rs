@@ -18,6 +18,7 @@ use crate::certification::{
 };
 use crate::eval::EvaluationContext;
 use crate::model::ConstraintKind;
+use crate::real_interval::{strict_compare_reals, strict_real_sign};
 use crate::symbolic::SymbolId;
 
 /// Exact direct solution for one affine equality row.
@@ -38,8 +39,7 @@ pub struct DirectAffineSolution {
 /// rows already have affine coefficient forms, using exact Gaussian elimination
 /// over [`Real`]. The output remains a candidate assignment: the exact
 /// construction/proof boundary still requires ordinary residual replay before
-/// accepting it. SolveSpace's documented
-/// symbolic/direct solving pipeline.
+/// accepting it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DirectAffineSystemStatus {
     /// The square affine system was solved exactly.
@@ -187,6 +187,30 @@ impl EqualitySubstitutionValidation {
         self.problems.is_empty()
     }
 
+    /// Some common left-hand sides have alternatives whose agreement requires a graph traversal.
+    fn has_alternative_rewrites(&self) -> bool {
+        self.problems.iter().any(|problem| {
+            matches!(
+                problem,
+                EqualitySubstitutionProblem::DuplicateLeft {
+                    same_rewrite: false,
+                    ..
+                }
+            )
+        })
+    }
+
+    /// Return whether consistency of a self edge, cycle or alternative path remains undecided.
+    pub fn has_undecided_offsets(&self) -> bool {
+        self.problems.iter().any(|problem| {
+            matches!(
+                problem,
+                EqualitySubstitutionProblem::UndecidedOffset { .. }
+                    | EqualitySubstitutionProblem::UndecidedCycle { .. }
+            )
+        })
+    }
+
     /// Return whether any reported problem proves algebraic inconsistency.
     pub fn has_inconsistency(&self) -> bool {
         self.problems
@@ -224,9 +248,8 @@ pub struct EqualitySubstitutionClass {
 ///
 /// Applying a class is a construction step, not a proof step: it propagates
 /// exact representative offsets into an [`EvaluationContext`] so the ordinary
-/// residual replay can check the candidate. This is the same boundary the exactness boundary
-/// draws between exact object construction and certified geometric decisions;
-/// see the exact-geometric-computation model.
+/// residual replay can check the candidate. Each rejected class retains its
+/// first conflicting or undecided binding in member order.
 #[derive(Clone, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum EqualitySubstitutionClassApplicationStatus {
@@ -235,6 +258,15 @@ pub enum EqualitySubstitutionClassApplicationStatus {
     Applied {
         /// Bound symbol used to reconstruct the representative value.
         anchor_symbol: SymbolId,
+    },
+    /// Strict comparison could not decide whether a bound member agrees with the anchor.
+    UndecidedBoundMember {
+        /// Member whose binding could not be verified.
+        symbol: SymbolId,
+        /// Value implied by the anchor and member offset.
+        expected: Real,
+        /// Existing value left untouched in the candidate.
+        actual: Real,
     },
     /// No member in the class was bound in the candidate context.
     MissingBoundMember,
@@ -277,12 +309,14 @@ pub struct EqualitySubstitutionClassApplicationReport {
     pub skipped_classes: usize,
     /// Number of classes rejected because existing bindings conflict exactly.
     pub inconsistent_classes: usize,
+    /// Classes left untouched because strict comparison could not decide agreement.
+    pub undecided_classes: usize,
 }
 
 impl EqualitySubstitutionClassApplicationReport {
-    /// Returns true when no class reported an exact binding conflict.
+    /// Returns true when every comparison of bound members succeeded. Unanchored classes are skipped.
     pub fn all_consistent(&self) -> bool {
-        self.inconsistent_classes == 0
+        self.inconsistent_classes == 0 && self.undecided_classes == 0
     }
 }
 
@@ -317,9 +351,11 @@ pub struct EqualitySubstitutionEliminationReport {
     pub affine_rows_considered: usize,
     /// Rewritten rows that still contain at least one reduced variable.
     pub reduced_variable_rows: usize,
-    /// Rows reduced to an exact zero constant.
+    /// Rows reduced to a structurally known zero, including the excluded boundary of a strict inequality.
     pub reduced_zero_rows: usize,
-    /// Rows reduced to an exact nonzero constant contradiction.
+    /// Constant rows whose structural sign satisfies the source relation.
+    pub reduced_satisfied_constant_rows: usize,
+    /// Constant rows whose structural sign violates the source relation.
     pub reduced_contradiction_rows: usize,
     /// Rows reduced to a constant whose exact sign is not structurally known.
     pub reduced_unknown_constant_rows: usize,
@@ -352,8 +388,34 @@ pub enum EqualitySubstitutionProblem {
         first_constraint_index: usize,
         /// Second source constraint index.
         second_constraint_index: usize,
-        /// Whether both rows have exactly the same right-hand symbol and offset.
+        /// True when the same right-hand symbol and equal offsets were proved.
+        /// Different rewrites may still constrain a consistent equality class.
         same_rewrite: bool,
+    },
+    /// Two paths imply certified unequal offsets for the same symbol.
+    ConflictingOffset {
+        /// Source row whose edge closes the incompatible path.
+        constraint_index: usize,
+        /// Offset in the authored equation `left = right + offset`.
+        required: Real,
+        /// Difference of the left and right offsets along the spanning tree.
+        implied: Real,
+    },
+    /// A strict comparison could not establish consistency of a redundant equation.
+    UndecidedOffset {
+        /// Source row whose offset must agree with the rest of the component.
+        constraint_index: usize,
+        /// Authored offset.
+        required: Real,
+        /// Offset implied by the other equations, or zero for a self edge.
+        implied: Real,
+    },
+    /// The first outgoing rewrites form a cycle whose net offset has undecided sign.
+    UndecidedCycle {
+        /// Cycle vertices in traversal order.
+        symbols: Vec<SymbolId>,
+        /// Sum of the cycle offsets, which must vanish for consistency.
+        net_offset: Real,
     },
     /// A directed cycle appears in the substitution graph.
     ///
@@ -378,7 +440,10 @@ impl EqualitySubstitutionProblem {
             Self::SelfSubstitution { consistent, .. } | Self::DirectedCycle { consistent, .. } => {
                 !consistent
             }
-            Self::DuplicateLeft { same_rewrite, .. } => !same_rewrite,
+            Self::ConflictingOffset { .. } => true,
+            Self::DuplicateLeft { .. }
+            | Self::UndecidedOffset { .. }
+            | Self::UndecidedCycle { .. } => false,
         }
     }
 }
@@ -406,14 +471,22 @@ pub enum DirectSolveError {
     },
 }
 
+/// Construction failures for a proposed univariate quadratic root.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DirectQuadraticRootError {
+    /// The leading coefficient is structurally zero, so the quadratic formula does not apply.
     ZeroQuadratic,
+    /// Structural facts do not establish a nonzero leading coefficient.
     UnknownQuadraticSign,
+    /// Scalar division could not form a required quotient.
     UnsupportedDivision,
+    /// Scalar square root could not construct the required real radical.
     UnsupportedSquareRoot,
 }
 
+/// Construct real candidates for `a*x² + b*x + c = 0` in plus/minus formula order.
+/// A structurally negative radicand gives an empty list and a known zero gives one
+/// candidate. Other radicands go through scalar square root. Candidates need replay.
 pub(crate) fn direct_quadratic_roots(
     quadratic: &Real,
     linear: &Real,
@@ -557,9 +630,10 @@ pub fn solve_direct_affine_system(analysis: &ProblemAnalysis<'_>) -> DirectAffin
 
 /// Solve every active one-variable affine equality row exactly.
 ///
-/// This is intentionally conservative. Rows with multiple structurally
-/// nonzero coefficients, non-equality kinds, unknown coefficient signs, or
-/// unsupported exact division are not silently approximated.
+/// Skip inactive, non-equality and non-affine rows. A row with zero coefficients
+/// throughout or a second known nonzero coefficient contributes no candidate.
+/// An undecided coefficient encountered during the scan or a failed division
+/// returns the source error for the batch.
 pub fn solve_direct_affine_equalities(
     analysis: &ProblemAnalysis<'_>,
 ) -> Result<Vec<DirectAffineSolution>, DirectSolveError> {
@@ -603,6 +677,8 @@ pub fn solve_direct_affine_equalities(
     Ok(solutions)
 }
 
+/// Reduce a caller-validated square system by Gauss–Jordan elimination. Select the
+/// first structurally signed nonzero pivot in each column and report its column on failure.
 fn solve_exact_affine_matrix(
     mut matrix: Vec<Vec<Real>>,
     mut rhs: Vec<Real>,
@@ -650,6 +726,7 @@ fn solve_exact_affine_matrix(
     Ok(rhs)
 }
 
+/// Preserve source-row indices and shape at the point where direct affine solving stopped.
 fn direct_affine_system_report(
     status: DirectAffineSystemStatus,
     variable_count: usize,
@@ -668,11 +745,11 @@ fn direct_affine_system_report(
 
 /// Solve univariate quadratic equality rows exactly when possible.
 ///
-/// This is a proposal-stage analogue of SolveSpace's soluble-alone pass for a
-/// bounded nonlinear row. Roots from `a*x^2 + b*x + c = 0` are returned only
-/// after exact discriminant construction, exact square-root construction, and
-/// exact division. Callers must still replay the full problem with ordinary
-/// certification before trusting a root candidate.
+/// Visit active equality rows with a univariate quadratic form. A structurally
+/// zero leading coefficient skips the row. A known negative discriminant gives
+/// an empty candidate list. With zero linear coefficient the shortcut uses
+/// `-c/a` directly. An unresolved leading sign or unsupported scalar operation
+/// returns a source-indexed error. Replay each candidate against the full problem.
 pub fn solve_direct_univariate_quadratic_equalities(
     analysis: &ProblemAnalysis<'_>,
 ) -> Result<Vec<DirectQuadraticSolution>, DirectSolveError> {
@@ -844,11 +921,11 @@ pub fn find_equality_substitutions(
 
 /// Apply exact equality substitutions to a candidate context.
 ///
-/// This is a candidate-update helper, not a proof. It is useful after
-/// `find_equality_substitutions` has identified `x = y + c` rows and the
-/// caller wants a candidate that satisfies those rows before exact replay. The
-/// full residual certification step remains mandatory, preserving the exact
-/// distinction between construction/proposal and certified decision.
+/// Visit edges once in input order. An available right-hand binding immediately
+/// overwrites the left-hand binding, including one written by an earlier edge.
+/// Missing right-hand bindings are skipped. The count measures writes. Use
+/// [`validate_equality_substitutions`] to inspect conflicts and replay the
+/// candidate against the full problem before accepting it.
 pub fn apply_equality_substitutions(
     context: &mut EvaluationContext,
     substitutions: &[EqualitySubstitution],
@@ -871,8 +948,21 @@ pub fn apply_equality_substitutions(
 /// obligation explicit: symbolic reduction may propose cheaper topology, but
 /// contradictions and cycles must be represented exactly instead of hidden in
 /// floating-point iteration. This function checks self-rewrites, duplicate
-/// left-hand sides, and directed cycles with exact offset accumulation.
+/// left-hand sides, and directed cycles with exact offset accumulation. Alternative
+/// outgoing rewrites also require agreement of offsets around undirected cycles.
 pub fn validate_equality_substitutions(
+    substitutions: &[EqualitySubstitution],
+) -> EqualitySubstitutionValidation {
+    let mut validation = validate_directed_rewrites(substitutions);
+    if validation.has_alternative_rewrites() {
+        visit_substitution_components(substitutions, &mut validation, |_, _| {});
+    }
+    validation
+}
+
+/// Diagnose rewrites separately from compatibility of the equations. Follow the first
+/// outgoing edge per symbol to report directed cycles in deterministic discovery order.
+fn validate_directed_rewrites(
     substitutions: &[EqualitySubstitution],
 ) -> EqualitySubstitutionValidation {
     let mut problems = Vec::new();
@@ -880,11 +970,18 @@ pub fn validate_equality_substitutions(
 
     for substitution in substitutions {
         if substitution.left == substitution.right {
-            problems.push(EqualitySubstitutionProblem::SelfSubstitution {
-                constraint_index: substitution.constraint_index,
-                symbol: substitution.left,
-                offset: substitution.offset.clone(),
-                consistent: substitution.offset == Real::zero(),
+            problems.push(match strict_real_sign(&substitution.offset) {
+                Some(sign) => EqualitySubstitutionProblem::SelfSubstitution {
+                    constraint_index: substitution.constraint_index,
+                    symbol: substitution.left,
+                    offset: substitution.offset.clone(),
+                    consistent: sign == RealSign::Zero,
+                },
+                None => EqualitySubstitutionProblem::UndecidedOffset {
+                    constraint_index: substitution.constraint_index,
+                    required: substitution.offset.clone(),
+                    implied: Real::zero(),
+                },
             });
         }
 
@@ -893,7 +990,9 @@ pub fn validate_equality_substitutions(
                 left: substitution.left,
                 first_constraint_index: *constraint_index,
                 second_constraint_index: substitution.constraint_index,
-                same_rewrite: *right == substitution.right && *offset == substitution.offset,
+                same_rewrite: *right == substitution.right
+                    && strict_compare_reals(offset, &substitution.offset)
+                        == Some(std::cmp::Ordering::Equal),
             });
         } else {
             edges.insert(
@@ -923,10 +1022,16 @@ pub fn validate_equality_substitutions(
                     .iter()
                     .cloned()
                     .fold(Real::zero(), |sum, offset| sum + offset);
-                problems.push(EqualitySubstitutionProblem::DirectedCycle {
-                    symbols,
-                    consistent: net_offset == Real::zero(),
-                    net_offset,
+                problems.push(match strict_real_sign(&net_offset) {
+                    Some(sign) => EqualitySubstitutionProblem::DirectedCycle {
+                        symbols,
+                        consistent: sign == RealSign::Zero,
+                        net_offset,
+                    },
+                    None => EqualitySubstitutionProblem::UndecidedCycle {
+                        symbols,
+                        net_offset,
+                    },
                 });
                 break;
             }
@@ -950,29 +1055,67 @@ pub fn validate_equality_substitutions(
 /// `symbol = representative + offset_from_representative`, which is the shape
 /// needed by future union-find and affine-row elimination passes. Consistent
 /// cycles are allowed because they still define one equality class; inconsistent
-/// cycles and conflicting duplicate rewrites return the validation report.
+/// paths or undecided consistency checks return the validation report.
 pub fn equality_substitution_classes(
     substitutions: &[EqualitySubstitution],
 ) -> Result<Vec<EqualitySubstitutionClass>, EqualitySubstitutionValidation> {
-    let validation = validate_equality_substitutions(substitutions);
-    if validation.has_inconsistency() {
+    let mut validation = validate_directed_rewrites(substitutions);
+    if !validation.has_alternative_rewrites()
+        && (validation.has_inconsistency() || validation.has_undecided_offsets())
+    {
         return Err(validation);
     }
+    let mut classes = Vec::new();
+    visit_substitution_components(substitutions, &mut validation, |representative, offsets| {
+        let members = offsets
+            .into_iter()
+            .map(
+                |(symbol, offset_from_representative)| EqualitySubstitutionClassMember {
+                    symbol,
+                    offset_from_representative,
+                },
+            )
+            .collect();
+        classes.push(EqualitySubstitutionClass {
+            representative,
+            members,
+        });
+    });
+    if validation.has_inconsistency() || validation.has_undecided_offsets() {
+        return Err(validation);
+    }
+    Ok(classes)
+}
 
-    let mut adjacency: BTreeMap<SymbolId, Vec<(SymbolId, Real)>> = BTreeMap::new();
-    for substitution in substitutions {
-        adjacency
-            .entry(substitution.left)
-            .or_default()
-            .push((substitution.right, -substitution.offset.clone()));
-        adjacency
-            .entry(substitution.right)
-            .or_default()
-            .push((substitution.left, substitution.offset.clone()));
+/// Propagate offsets from the smallest symbol in each component. A graph with one rewrite
+/// per left-hand symbol already had every cycle checked by the directed pass. Alternative
+/// outgoing rewrites can also close undirected cycles, so compare their non-tree equations.
+fn visit_substitution_components(
+    substitutions: &[EqualitySubstitution],
+    validation: &mut EqualitySubstitutionValidation,
+    mut visit: impl FnMut(SymbolId, BTreeMap<SymbolId, Real>),
+) {
+    let check_chords = validation.has_alternative_rewrites();
+    let mut examined = if check_chords {
+        vec![false; substitutions.len()]
+    } else {
+        Vec::new()
+    };
+    let mut adjacency: BTreeMap<SymbolId, Vec<(SymbolId, Real, usize)>> = BTreeMap::new();
+    for (edge, substitution) in substitutions.iter().enumerate() {
+        adjacency.entry(substitution.left).or_default().push((
+            substitution.right,
+            -substitution.offset.clone(),
+            edge,
+        ));
+        adjacency.entry(substitution.right).or_default().push((
+            substitution.left,
+            substitution.offset.clone(),
+            edge,
+        ));
     }
 
     let mut visited = BTreeSet::new();
-    let mut classes = Vec::new();
     for &start in adjacency.keys() {
         if visited.contains(&start) {
             continue;
@@ -992,50 +1135,47 @@ pub fn equality_substitution_classes(
                 .get(&symbol)
                 .expect("queued symbols must have offsets")
                 .clone();
-            for (neighbor, delta) in neighbors {
+            for (neighbor, delta, edge) in neighbors {
+                if check_chords && std::mem::replace(&mut examined[*edge], true) {
+                    continue;
+                }
                 if visited.insert(*neighbor) {
                     offsets_from_start.insert(*neighbor, symbol_offset.clone() + delta.clone());
                     queue.push_back(*neighbor);
+                } else if check_chords {
+                    let source = &substitutions[*edge];
+                    let implied =
+                        &offsets_from_start[&source.left] - &offsets_from_start[&source.right];
+                    let issue = match strict_compare_reals(&implied, &source.offset) {
+                        Some(std::cmp::Ordering::Equal) => continue,
+                        Some(_) => EqualitySubstitutionProblem::ConflictingOffset {
+                            constraint_index: source.constraint_index,
+                            required: source.offset.clone(),
+                            implied,
+                        },
+                        None => EqualitySubstitutionProblem::UndecidedOffset {
+                            constraint_index: source.constraint_index,
+                            required: source.offset.clone(),
+                            implied,
+                        },
+                    };
+                    validation.problems.push(issue);
                 }
             }
         }
 
-        let representative = offsets_from_start
-            .keys()
-            .copied()
-            .min()
-            .expect("component must contain at least the start symbol");
-        let representative_offset = offsets_from_start
-            .get(&representative)
-            .expect("representative must have an offset")
-            .clone();
-        let members = offsets_from_start
-            .into_iter()
-            .map(
-                |(symbol, offset_from_start)| EqualitySubstitutionClassMember {
-                    symbol,
-                    offset_from_representative: offset_from_start - representative_offset.clone(),
-                },
-            )
-            .collect();
-        classes.push(EqualitySubstitutionClass {
-            representative,
-            members,
-        });
+        visit(start, offsets_from_start);
     }
-
-    Ok(classes)
 }
 
 /// Apply exact equality-substitution classes to a candidate context.
 ///
 /// For each class, any already-bound member can anchor the representative
 /// value because members store `symbol = representative + offset`. The helper
-/// then writes every member's exact value into the context, unless another
-/// already-bound member contradicts the anchor. This mirrors SolveSpace's
-/// symbolic equality-class propagation while keeping the exact construction versus
-/// certification boundary intact: callers still replay residuals with
-/// [`crate::certify_candidate`] before trusting the candidate.
+/// compares all existing bindings with that anchor under strict scalar decisions.
+/// A conflict or undecided comparison leaves the whole class untouched. On success,
+/// existing bindings keep their expressions and missing members receive derived values.
+/// Callers still replay residuals with [`crate::certify_candidate`].
 pub fn apply_equality_substitution_classes(
     context: &mut EvaluationContext,
     classes: &[EqualitySubstitutionClass],
@@ -1044,37 +1184,48 @@ pub fn apply_equality_substitution_classes(
     let mut applied_bindings = 0;
     let mut skipped_classes = 0;
     let mut inconsistent_classes = 0;
+    let mut undecided_classes = 0;
 
     for class in classes {
         let mut anchor: Option<(SymbolId, Real)> = None;
-        let mut inconsistency = None;
+        let mut failed_comparison = None;
 
         for member in &class.members {
             let Some(actual) = context.bindings().get(&member.symbol).cloned() else {
                 continue;
             };
-            let representative_value = actual.clone() - member.offset_from_representative.clone();
             if let Some((_, anchored_representative_value)) = &anchor {
                 let expected = anchored_representative_value.clone()
                     + member.offset_from_representative.clone();
-                if expected != actual {
-                    inconsistency = Some((member.symbol, expected, actual));
-                    break;
-                }
+                failed_comparison = Some(match strict_compare_reals(&expected, &actual) {
+                    Some(std::cmp::Ordering::Equal) => continue,
+                    Some(_) => {
+                        inconsistent_classes += 1;
+                        EqualitySubstitutionClassApplicationStatus::InconsistentBoundMember {
+                            symbol: member.symbol,
+                            expected,
+                            actual,
+                        }
+                    }
+                    None => {
+                        undecided_classes += 1;
+                        EqualitySubstitutionClassApplicationStatus::UndecidedBoundMember {
+                            symbol: member.symbol,
+                            expected,
+                            actual,
+                        }
+                    }
+                });
+                break;
             } else {
-                anchor = Some((member.symbol, representative_value));
+                anchor = Some((member.symbol, actual - &member.offset_from_representative));
             }
         }
 
-        if let Some((symbol, expected, actual)) = inconsistency {
-            inconsistent_classes += 1;
+        if let Some(status) = failed_comparison {
             rows.push(EqualitySubstitutionClassApplicationRow {
                 representative: class.representative,
-                status: EqualitySubstitutionClassApplicationStatus::InconsistentBoundMember {
-                    symbol,
-                    expected,
-                    actual,
-                },
+                status,
                 applied_symbols: Vec::new(),
             });
             continue;
@@ -1092,10 +1243,12 @@ pub fn apply_equality_substitution_classes(
 
         let mut applied_symbols = Vec::new();
         for member in &class.members {
-            context.bind(
-                member.symbol,
-                representative_value.clone() + member.offset_from_representative.clone(),
-            );
+            let value = context
+                .bindings()
+                .get(&member.symbol)
+                .cloned()
+                .unwrap_or_else(|| &representative_value + &member.offset_from_representative);
+            context.bind(member.symbol, value);
             applied_symbols.push(member.symbol);
         }
         applied_bindings += applied_symbols.len();
@@ -1111,6 +1264,7 @@ pub fn apply_equality_substitution_classes(
         applied_bindings,
         skipped_classes,
         inconsistent_classes,
+        undecided_classes,
     }
 }
 
@@ -1139,12 +1293,15 @@ pub fn eliminate_affine_rows_with_substitution_classes(
         }
     }
 
-    let mut rows = Vec::new();
-    let mut affine_rows_considered = 0;
-    let mut reduced_variable_rows = 0;
-    let mut reduced_zero_rows = 0;
-    let mut reduced_contradiction_rows = 0;
-    let mut reduced_unknown_constant_rows = 0;
+    let mut report = EqualitySubstitutionEliminationReport {
+        affine_rows_considered: 0,
+        reduced_variable_rows: 0,
+        reduced_zero_rows: 0,
+        reduced_satisfied_constant_rows: 0,
+        reduced_contradiction_rows: 0,
+        reduced_unknown_constant_rows: 0,
+        rows: Vec::new(),
+    };
     for (constraint_index, constraint) in analysis.problem().constraints.iter().enumerate() {
         if !constraint.active {
             continue;
@@ -1152,7 +1309,7 @@ pub fn eliminate_affine_rows_with_substitution_classes(
         let Some(affine) = &analysis.affine_residuals()[constraint_index] else {
             continue;
         };
-        affine_rows_considered += 1;
+        report.affine_rows_considered += 1;
         let mut constant = affine.constant().clone();
         let mut coefficients = BTreeMap::<SymbolId, Real>::new();
         for (column, coefficient) in affine.coefficients().iter().enumerate() {
@@ -1172,47 +1329,44 @@ pub fn eliminate_affine_rows_with_substitution_classes(
             .into_iter()
             .filter(|(_, coefficient)| coefficient.structural_facts().sign != Some(RealSign::Zero))
             .collect::<Vec<_>>();
-        classify_eliminated_affine_row(
-            &constant,
-            &coefficients,
-            &mut reduced_variable_rows,
-            &mut reduced_zero_rows,
-            &mut reduced_contradiction_rows,
-            &mut reduced_unknown_constant_rows,
-        );
-        rows.push(EliminatedAffineRow {
+        let row = EliminatedAffineRow {
             constraint_index,
             constant,
             coefficients,
-        });
+        };
+        classify_eliminated_affine_row(&row, constraint.kind, &mut report);
+        report.rows.push(row);
     }
 
-    EqualitySubstitutionEliminationReport {
-        affine_rows_considered,
-        reduced_variable_rows,
-        reduced_zero_rows,
-        reduced_contradiction_rows,
-        reduced_unknown_constant_rows,
-        rows,
-    }
+    report
 }
 
+/// Count the source relation's truth at a reduced constant using its raw structural sign.
+/// The zero counter also includes zero residuals that violate strict positivity.
 fn classify_eliminated_affine_row(
-    constant: &Real,
-    coefficients: &[(SymbolId, Real)],
-    reduced_variable_rows: &mut usize,
-    reduced_zero_rows: &mut usize,
-    reduced_contradiction_rows: &mut usize,
-    reduced_unknown_constant_rows: &mut usize,
+    row: &EliminatedAffineRow,
+    kind: ConstraintKind,
+    report: &mut EqualitySubstitutionEliminationReport,
 ) {
-    if !coefficients.is_empty() {
-        *reduced_variable_rows += 1;
+    if !row.coefficients.is_empty() {
+        report.reduced_variable_rows += 1;
         return;
     }
-    match constant.structural_facts().sign {
-        Some(RealSign::Zero) => *reduced_zero_rows += 1,
-        Some(RealSign::Positive | RealSign::Negative) => *reduced_contradiction_rows += 1,
-        None => *reduced_unknown_constant_rows += 1,
+    let Some(sign) = row.constant.structural_facts().sign else {
+        report.reduced_unknown_constant_rows += 1;
+        return;
+    };
+    report.reduced_zero_rows += usize::from(sign == RealSign::Zero);
+    let satisfied = match kind {
+        ConstraintKind::Equality | ConstraintKind::Soft => sign == RealSign::Zero,
+        ConstraintKind::LessOrEqual => sign != RealSign::Positive,
+        ConstraintKind::GreaterOrEqual => sign != RealSign::Negative,
+        ConstraintKind::GreaterThan => sign == RealSign::Positive,
+    };
+    if satisfied {
+        report.reduced_satisfied_constant_rows += 1;
+    } else {
+        report.reduced_contradiction_rows += 1;
     }
 }
 
@@ -1222,7 +1376,8 @@ fn classify_eliminated_affine_row(
 /// them as a directed rewrite system can loop. SolveSpace-style substitution
 /// passes therefore need this diagnostic before choosing a representative or
 /// union-find strategy. This function is structural only; it does not decide
-/// feasibility.
+/// feasibility. If a symbol has multiple outgoing rewrites, only its last
+/// supplied edge participates in this traversal.
 pub fn find_equality_substitution_cycles(
     substitutions: &[EqualitySubstitution],
 ) -> Vec<EqualitySubstitutionCycle> {
