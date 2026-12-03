@@ -39674,11 +39674,83 @@ The cache-test fixtures have separate package and verification entries.
 Checked today's release script and ran its consumer-artifact selection
 regression. Historical release builds and timing campaigns were not rerun.
 
+## Sparse elimination evidence and scalar comparison oracles (3 December 2026)
+
+Reviewed the dense and sparse routines, generic determinant arithmetic,
+resource exits and tests in `crates/hypersolve/src/bareiss.rs`, and the entry
+classification, row permutation, fill accounting and tests in
+`crates/hypersolve/src/sparse_pattern.rs`. The relevant contracts are
+fraction-free construction, predicate certainty, source identity and explicit
+failure. On the previous revision, a block-diagonal integer system solved to
+the expected coordinates but returned pivot values 2, 1, ½. Its successive
+leading minors are 2, 2, 2. Dormant rows now retain their last working scale.
+The solve uses that row directly for back substitution, and materializes the
+canonical upper row for elimination and publication. A generated four-by-four
+fixture verifies every published coefficient, including implicit zeros, by
+independent Laplace expansion after the reported swaps.
+
+Reviewed `crates/hypersolve/tests/sparse_bareiss_evidence.rs` and
+`crates/hypersolve/fuzz/fuzz_targets/sparse_pattern_preserving_bareiss.rs`.
+The regressions cover a swapped unresolved source entry, fill over absent
+and explicitly zero coordinates, a later unresolved update, and independent
+symbolic equations. The polynomial determinant formerly bypassed pending
+exhaustion on empty, scalar and structurally singular inputs. Its regression
+checks the original resource reason and a fresh unrestricted retry.
+
+Audited the constructors, private helpers, 22 positive recipes, eight public
+kinds, 484 ordered pairs and opaque expression generator in
+`crates/hypersolve/tests/real_representations.rs`. All solver comparisons now
+require certified equality or a certified zero difference. The independent
+equation y = e exposed why rescaling before back substitution can lose an
+available equality proof. The regression requires exact coordinates and
+source replay across all 22 first-pivot recipes.
+
+Revisited the earlier finding in
+`crates/hyperlattice/tests/real_representations.rs`. The π versus rational
+midpoint regression checks that the two values have overlapping bounds and
+a certified inequality. The carrier suite now rejects that pair. For
+undecided equality and difference sign, its finite consistency checks still
+allow intersecting certified bounds. Requiring proof for every carrier
+comparison left cases unresolved, including a π fixture and a πe/log fixture.
+
+Followed all 79 `SketchResidualStrategy` tags in
+`crates/hypersolve/src/sketch.rs` through semantic lowering. Checked strategy
+attribution for principal residuals, auxiliary guards and projection frames,
+and the status and source mapping through `SketchGeneratedRow`. An unrestricted
+range can legitimately yield a reference-only diagnostic. Replay at the
+candidate supplies the satisfaction decision.
+
+Verified the 77-file Continuous Hyperdynamics CI archive at
+`0a454dbc3c32312a34172ed795f8db8e30f2a1a2` for
+`INTERVAL_REFACTOR_PROGRESS.md`. Compared the two sets of nine recorded
+command bodies with the historical workflow. Each toolchain recorded 128
+debug and 128 release integration tests and 29 benchmark smoke successes.
+The no-feature and doctest commands ran zero tests. The current workflow also
+exercises WASI and stable reachability fuzzing.
+
+Minimal-feature and all-feature private Rustdoc JSON for the two solver modules
+showed prose on all 152 declarations and seven authored trait implementation
+members in each configuration. Rustdoc emitted 45 derived members without
+attached prose. Warnings-denied private HTML built for Hypersolve and
+Hyperlattice. Supplementary private renders retaining the source bodies of the
+three integration fixtures, with test registration removed, covered all 16
+test functions across those fixtures. Function-local helpers are reviewed in
+source.
+
+Native checks passed 30 Bareiss and seven sparse-pattern unit cases, the five
+polynomial determinant cases, two residual properties, the singularity and
+sparse evidence suites, and both crates’ representation suites with all
+features. WASI passed the 30 and seven unit cases and both five-case
+Hypersolve integration fixtures. Six sparse certification benchmark smoke
+cases completed. A seeded AddressSanitizer/libFuzzer run completed 1,024
+inputs. The affected library and integration Clippy checks passed. These
+checks establish no latency or memory improvement.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-14 — Continuous Hyperdynamics feature and runtime gates”.
-Continue the sketch source review at `SketchResidualStrategy`. Review the remaining dense and sparse Bareiss routines in their own right.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-14 — Sensitivity-retained Taylor noise queries”.
+Continue the sketch source review at `SketchResidualFormKind`.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

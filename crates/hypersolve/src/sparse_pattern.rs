@@ -1,12 +1,8 @@
-//! Exact sparse linear-system pattern audits.
+//! Symbolic fill and pivot scheduling for a square sparse matrix.
 //!
-//! This module preserves sparse caller shape and reports the symbolic
-//! elimination pattern consumed by Hypersolve's pattern-preserving Bareiss
-//! backend. The fill rule follows sparse Gaussian-elimination graph ideas from
-//! fill-reducing sparse elimination while keeping scheduling and exact numeric
-//! proof separate: a structural schedule is evidence, not a solution
-//! certificate. See fraction-free elimination and the exact-geometric-
-//! computation model.
+//! Classify each accumulated input coefficient, then eliminate on occupied
+//! positions. A scheduled fill can cancel during numeric elimination. A
+//! schedule with pivots in every column still requires a numeric solve.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,17 +56,19 @@ pub struct SparsePatternEntry {
 pub struct SymbolicSparseEliminationStep {
     /// Pivot column.
     pub pivot: usize,
-    /// Row selected as the pivot row.
+    /// Working row selected before this step’s swap, if the active column has a candidate.
     pub selected_row: Option<usize>,
     /// Whether a structural row swap was needed.
     pub row_swap: Option<(usize, usize)>,
-    /// Status of the original accumulated pivot entry when known.
+    /// Status of the original entry in the selected source row and pivot column.
+    /// An unsupplied coordinate reached by fill has no status. A supplied zero
+    /// retains its source status even when fill makes its position active.
     pub pivot_status: Option<SparsePatternEntryStatus>,
     /// Rows whose pivot-column entry caused a symbolic elimination update.
     pub eliminated_rows: Vec<usize>,
     /// New symbolic fill entries introduced by this step.
     pub fill_in: Vec<(usize, usize)>,
-    /// Active structural nonzero count after this step.
+    /// Occupied positions after this step, including retained upper rows and possible fill.
     pub active_nonzeros_after_step: usize,
 }
 
@@ -116,8 +114,8 @@ impl SymbolicSparseFactorizationReport {
 /// fill simulation uses the standard sparse-elimination pattern rule: when a
 /// row is eliminated by a pivot row, the row's trailing structure is unioned
 /// with the pivot row's trailing structure. This uses sparse triangular
-/// factorization scheduling while leaving numeric fraction-free
-/// updates to [`crate::solve_sparse_linear_system_bareiss`].
+/// factorization scheduling. [`crate::solve_sparse_linear_system_bareiss_pattern_preserving`]
+/// performs the numeric updates and strictly checks the actual pivots.
 pub fn analyze_sparse_bareiss_elimination_pattern(
     row_count: usize,
     column_count: usize,
@@ -165,6 +163,7 @@ pub fn analyze_sparse_bareiss_elimination_pattern(
         });
     }
 
+    let mut source_rows: Vec<_> = (0..row_count).collect();
     let mut steps = Vec::new();
     let mut fill_in_positions = BTreeSet::<(usize, usize)>::new();
     let mut structurally_singular = false;
@@ -189,12 +188,10 @@ pub fn analyze_sparse_bareiss_elimination_pattern(
             None
         } else {
             swap_active_rows(&mut active, pivot, selected_row);
+            source_rows.swap(pivot, selected_row);
             Some((pivot, selected_row))
         };
-        let pivot_status = entry_status
-            .get(&(selected_row, pivot))
-            .or_else(|| entry_status.get(&(pivot, pivot)))
-            .cloned();
+        let pivot_status = entry_status.get(&(source_rows[pivot], pivot)).cloned();
 
         let pivot_trailing = active
             .iter()
@@ -239,6 +236,7 @@ pub fn analyze_sparse_bareiss_elimination_pattern(
     })
 }
 
+/// Retain unresolved source coefficients conservatively after the strict sign cascade.
 fn classify_entry(value: &Real, min_precision: i32) -> SparsePatternEntryStatus {
     match crate::policy_division::strict_sign_after_refinement(value, min_precision) {
         Some(RealSign::Zero) => SparsePatternEntryStatus::CertifiedZero,
@@ -247,6 +245,7 @@ fn classify_entry(value: &Real, min_precision: i32) -> SparsePatternEntryStatus 
     }
 }
 
+/// Exchange only the occupied coordinates of two working rows in the ordered pattern.
 fn swap_active_rows(active: &mut BTreeSet<(usize, usize)>, left: usize, right: usize) {
     let left_positions = active
         .range((left, 0)..=(left, usize::MAX))
@@ -268,15 +267,18 @@ fn swap_active_rows(active: &mut BTreeSet<(usize, usize)>, left: usize, right: u
 }
 
 #[cfg(test)]
+/// Check structural pivoting, duplicate cancellation, fill and unresolved input signs.
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
 
+    /// Lift a fixture coefficient into exact scalar arithmetic.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Duplicate terms at (2, 0) cancel before elimination introduces fill at (1, 2).
     #[test]
     fn sparse_pattern_audit_reports_fill_and_zero_cancellation() {
         let report = analyze_sparse_bareiss_elimination_pattern(
@@ -330,6 +332,7 @@ mod tests {
             && entry.status == SparsePatternEntryStatus::CertifiedZero));
     }
 
+    /// Malformed dimensions and out-of-range terms produce distinct shape diagnostics.
     #[test]
     fn sparse_pattern_audit_rejects_bad_shapes_and_bounds() {
         assert_eq!(
@@ -352,6 +355,7 @@ mod tests {
         );
     }
 
+    /// A strict predicate certifies the normal-derived input while the opaque zero stays active and unresolved.
     #[test]
     fn sparse_pattern_uses_strict_exact_fallback_without_guessing() {
         let positive = crate::test_support::exact_normal_positive();
@@ -391,6 +395,7 @@ mod tests {
         );
     }
 
+    /// A cyclic permutation uses seven swaps and ends with the original eight entries on the diagonal.
     #[test]
     fn sparse_pattern_row_swaps_touch_only_active_cyclic_entries() {
         let order = 8_usize;
@@ -421,6 +426,7 @@ mod tests {
     }
 
     proptest! {
+        /// Positive diagonal matrices require no fill and retain exactly their supplied positions.
         #[test]
         fn generated_diagonal_patterns_have_no_fill(values in proptest::collection::vec(1_i16..=16, 1..8)) {
             let terms = values

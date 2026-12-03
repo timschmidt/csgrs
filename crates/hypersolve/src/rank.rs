@@ -164,7 +164,7 @@ fn undecided_report(
 }
 
 /// Search square minors in descending order. One nonzero minor settles an order.
-/// moving down requires proof that every minor at the current order vanishes.
+/// Moving down requires proof that every minor at the current order vanishes.
 fn exact_matrix_rank(matrix: &[Vec<Real>], min_precision: i32) -> Result<usize, BareissError> {
     let row_count = matrix.len();
     let column_count = matrix.first().map(Vec::len).unwrap_or(0);

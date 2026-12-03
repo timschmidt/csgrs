@@ -1,11 +1,13 @@
+//! Generate a two-row triangular system with positive diagonal, split the
+//! second pivot across duplicate terms, and check its fraction-free pivot
+//! and exact solution against integer arithmetic.
 #![no_main]
 
 use hyperreal::Real;
-use hypersolve::{
-    SparseResidualTerm, solve_sparse_linear_system_bareiss_pattern_preserving,
-};
+use hypersolve::{SparseResidualTerm, solve_sparse_linear_system_bareiss_pattern_preserving};
 use libfuzzer_sys::fuzz_target;
 
+/// Embed a bounded packet value as an exact scalar.
 fn real(value: i64) -> Real {
     Real::from(value)
 }
@@ -42,6 +44,7 @@ fuzz_target!(|data: [i16; 6]| {
     let rhs = [real(a * x + b * y), real(c * y)];
     let report = solve_sparse_linear_system_bareiss_pattern_preserving(2, 2, &terms, &rhs, -64)
         .expect("generated triangular system is nonsingular");
+    assert_eq!(report.pivots[1].value, real(a * c));
     assert_eq!(report.solution, vec![real(x), real(y)]);
     assert!(report.sparse_residual_replay.accepted);
 });

@@ -1,11 +1,10 @@
-//! Fraction-free exact dense linear algebra.
+//! Exact determinants and linear solves for square dense and sparse systems.
 //!
-//! This module is a small exact counterpart to the primitive-float linear
-//! adapter in [`crate::linalg`]. It uses the Bareiss fraction-free elimination
-//! recurrence to keep intermediate values exact while delaying normalization:
-//! `a'ij = (pivot * aij - aik * akj) / previous_pivot`. This remains in the
-//! exact object layer: numerical solvers may propose, but exact arithmetic and
-//! certified sign decisions own the proof boundary.
+//! Each Bareiss entry update divides the cross difference by the preceding
+//! pivot. Sparse rows can defer a common scale across untouched columns.
+//! The dense determinant also supports a pivot-free recurrence. Solve reports
+//! carry candidate coordinates, pivot evidence and the residual replay of
+//! the original equations. Dense solve decisions retain their policy certainty.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -70,9 +69,15 @@ pub enum SparseBareissError {
         column: usize,
     },
     /// The materialized exact dense Bareiss solve failed.
-    DenseSolve(BareissError),
+    DenseSolve(
+        /// Dense elimination or replay failure after materialization.
+        BareissError,
+    ),
     /// Symbolic sparse pattern analysis failed.
-    Pattern(SparsePatternError),
+    Pattern(
+        /// Failure while validating the source pattern.
+        SparsePatternError,
+    ),
     /// The sparse exact solve requires a fully certified symbolic pattern.
     UncertifiedPattern,
     /// Exact division in sparse fraction-free elimination was unsupported.
@@ -85,9 +90,9 @@ pub enum SparseBareissError {
         /// Pivot column where no nonzero pivot remained.
         pivot: usize,
     },
-    /// A sparse pivot sign could not be certified.
+    /// A pivot search or sparse entry zero test remained unresolved during elimination.
     UndecidedPivot {
-        /// Pivot column where sign certification failed.
+        /// Elimination step whose sign decision remained unresolved.
         pivot: usize,
     },
     /// Exact sparse back substitution could not divide by a certified pivot.
@@ -96,24 +101,28 @@ pub enum SparseBareissError {
         row: usize,
     },
     /// Exact sparse residual replay of the solved candidate failed.
-    SparseReplay(SparseResidualReplayError),
+    SparseReplay(
+        /// Failure validating the sparse residual replay.
+        SparseResidualReplayError,
+    ),
 }
 
-/// One certified pivot selected during Bareiss elimination.
+/// A selected elimination pivot. A policy-controlled dense solve qualifies its decisions
+/// in the enclosing solve report.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BareissPivot {
     /// Pivot column.
     pub pivot: usize,
-    /// Source row swapped into the pivot position.
+    /// Working row index before this step’s swap. Apply earlier swaps to recover source identity.
     pub row: usize,
-    /// Exact pivot value before the Bareiss update.
+    /// Leading minor of the row-permuted coefficient matrix through this pivot.
     pub value: Real,
 }
 
 /// Exact determinant construction selected after shape validation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BareissDeterminantMethod {
-    /// Fraction-free Bareiss elimination completed with certified pivots.
+    /// Used the fraction-free update, including the empty and scalar determinant cases.
     FractionFree,
     /// A pivot-free Faddeev-LeVerrier construction handled an unresolved pivot
     /// or unsupported fraction-free intermediate.
@@ -127,7 +136,7 @@ pub struct BareissDeterminantReport {
     pub determinant: Real,
     /// Number of row swaps applied during elimination.
     pub swaps: usize,
-    /// Certified pivots used before the final determinant value.
+    /// Row choices made before the final determinant check. The pivot-free method has an empty list.
     pub pivots: Vec<BareissPivot>,
     /// Exact construction used to produce the determinant expression.
     pub method: BareissDeterminantMethod,
@@ -136,7 +145,7 @@ pub struct BareissDeterminantReport {
 /// Exact dense linear solve report built from Bareiss determinants.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BareissSolveReport {
-    /// Exact solution vector.
+    /// Candidate coordinates in source column order. Inspect the replay and overall certainty.
     pub solution: Vec<Real>,
     /// Determinant report for the coefficient matrix.
     pub determinant: BareissDeterminantReport,
@@ -151,7 +160,7 @@ pub struct BareissSolveReport {
 /// Exact dense linear solve report for several right-hand sides sharing one matrix.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BareissMultiRhsSolveReport {
-    /// Exact solution vector for each right-hand side, in input order.
+    /// Candidate coordinates per right-hand side, in input order. See the replays and overall certainty.
     pub solutions: Vec<Vec<Real>>,
     /// Shared determinant report for the coefficient matrix.
     pub determinant: BareissDeterminantReport,
@@ -163,15 +172,9 @@ pub struct BareissMultiRhsSolveReport {
     pub certainty: PredicateCertainty,
 }
 
-/// Exact sparse-input linear solve report.
-///
-/// This is the first production solve surface for sparse caller input. It does
-/// not claim to be a pattern-preserving sparse LU: the sparse terms are
-/// validated and accumulated exactly into a dense matrix, solved through
-/// Bareiss fraction-free determinants, then replayed against the original
-/// sparse terms. The report keeps that materialization visible so callers can
-/// audit the proof boundary instead of mistaking this for a hidden numeric
-/// sparse adapter.
+/// Sparse-input solution with the exact dense matrix used for elimination.
+/// The dense report checks its own equations, and a second replay uses the
+/// original sparse terms with duplicate coordinates accumulated.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SparseBareissSolveReport {
     /// Declared row count.
@@ -187,17 +190,10 @@ pub struct SparseBareissSolveReport {
     pub sparse_residual_replay: SparseResidualReplayReport,
 }
 
-/// Exact sparse Bareiss solve report that preserves row sparsity.
-///
-/// Unlike [`SparseBareissSolveReport`], this report is not the dense
-/// materialization path. It performs Bareiss fraction-free elimination directly
-/// on sparse row maps, records introduced fill, solves the resulting sparse
-/// triangular system exactly, and replays the solution against the original
-/// sparse terms. The symbolic pattern audit is retained so callers can inspect
-/// the structural schedule that bounded the numeric updates. This follows the
-/// sparse elimination pattern model while keeping the numerical
-/// recurrence in Bareiss's exact fraction-free form and the exact proof
-/// boundary.
+/// Triangular factorization and source-order solution from sparse row maps.
+/// Row swaps and numeric cancellations can change the symbolic schedule.
+/// The numeric pivots and upper rows record the actual elimination. Fill
+/// coordinates use working positions at the step when each fill appeared.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SparsePatternPreservingBareissSolveReport {
     /// Declared row count.
@@ -221,9 +217,8 @@ pub struct SparsePatternPreservingBareissSolveReport {
 /// Exact sparse Bareiss solve report using a deterministic minimum-degree
 /// symmetric row/column permutation.
 ///
-/// The permutation changes only the elimination schedule. The returned
-/// solution is restored to source-column order and replayed against the
-/// original sparse system, so ordering remains outside the proof boundary.
+/// Pivot and fill positions from the inner solve use its permuted working
+/// indices. The outer solution and its residual replay use the source order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SparseMinimumDegreeBareissSolveReport {
     /// Certified symbolic pattern of the source matrix.
@@ -241,6 +236,7 @@ pub struct SparseMinimumDegreeBareissSolveReport {
     pub source_residual_replay: SparseResidualReplayReport,
 }
 
+/// Divide by an already admitted nonzero pivot, trying exact integer division before scalar division.
 fn bareiss_quotient(numerator: Real, previous_pivot: &Real) -> Option<Real> {
     if let (Some(numerator), Some(previous_pivot)) = (
         numerator.exact_rational_ref(),
@@ -258,6 +254,7 @@ fn bareiss_quotient(numerator: Real, previous_pivot: &Real) -> Option<Real> {
     }
 }
 
+/// Compute (pivot × value − eliminand × pivot-row entry) / divisor, with a fused integer fast path.
 fn bareiss_update(
     pivot: &Real,
     value: &Real,
@@ -320,18 +317,27 @@ fn integer_scaled_rational_matrix(matrix: &[Vec<Real>]) -> Option<(Vec<Vec<Real>
 /// Ring operations used by the one pivot-free determinant recurrence.
 /// Integer reciprocals are exact central scalars; no pivot division is used.
 pub(crate) trait DeterminantArithmetic<V> {
+    /// Failure returned by coefficient-domain operations.
     type Error;
+    /// Embed a scalar constant, including zero and one, in the coefficient domain.
     fn constant(&mut self, value: &Real) -> Result<V, Self::Error>;
+    /// Sum two coefficient-domain values.
     fn add(&mut self, first: &V, second: &V) -> Result<V, Self::Error>;
+    /// Multiply two coefficient-domain values in the indicated order.
     fn multiply(&mut self, first: &V, second: &V) -> Result<V, Self::Error>;
+    /// Multiply by a central exact scalar, including the negative reciprocal of the current step.
     fn scale(&mut self, value: &V, scale: &Real) -> Result<V, Self::Error>;
+    /// Return the additive inverse of an owned value.
     fn negate(&mut self, value: V) -> Result<V, Self::Error>;
+    /// Add the characteristic coefficient to a diagonal entry, propagating any arithmetic failure.
     fn add_assign(&mut self, value: &mut V, increment: &V) -> Result<(), Self::Error> {
         *value = self.add(value, increment)?;
         Ok(())
     }
 }
 
+/// Evaluate a square determinant by Faddeev–LeVerrier using exact rational scalings.
+/// The empty determinant is one. Arithmetic failures propagate from the supplied coefficient domain.
 pub(crate) fn pivot_free_determinant_with<V: Clone, A: DeterminantArithmetic<V>>(
     matrix: &[Vec<V>],
     arithmetic: &mut A,
@@ -391,30 +397,39 @@ pub(crate) fn pivot_free_determinant_with<V: Clone, A: DeterminantArithmetic<V>>
     unreachable!("a nonempty determinant construction executes at least one step")
 }
 
+/// Scalar implementation of the pivot-free recurrence with exact Real expressions.
 struct RealDeterminantArithmetic;
 impl DeterminantArithmetic<Real> for RealDeterminantArithmetic {
+    /// Scalar expression construction requires no fallible coefficient conversion here.
     type Error = std::convert::Infallible;
+    /// Share an exact scalar constant.
     fn constant(&mut self, value: &Real) -> Result<Real, Self::Error> {
         Ok(value.clone())
     }
+    /// Construct the sum of two scalar expressions.
     fn add(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         Ok(a + b)
     }
+    /// Construct the product of two scalar expressions.
     fn multiply(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         Ok(a * b)
     }
+    /// Apply the rational step factor without materializing a floating value.
     fn scale(&mut self, value: &Real, scale: &Real) -> Result<Real, Self::Error> {
         Ok(value * scale)
     }
+    /// Negate the constant term to recover an odd-order determinant.
     fn negate(&mut self, value: Real) -> Result<Real, Self::Error> {
         Ok(-value)
     }
+    /// Use scalar addition assignment for the characteristic-coefficient update.
     fn add_assign(&mut self, value: &mut Real, increment: &Real) -> Result<(), Self::Error> {
         // Preserve the original rational in-place fast path and dispatch.
         *value += increment.clone();
         Ok(())
     }
 }
+/// Return a scalar determinant expression with empty pivot history and zero row swaps.
 fn pivot_free_determinant(matrix: &[Vec<Real>]) -> BareissDeterminantReport {
     let determinant = pivot_free_determinant_with(matrix, &mut RealDeterminantArithmetic)
         .unwrap_or_else(|never| match never {});
@@ -434,8 +449,9 @@ fn pivot_free_determinant(matrix: &[Vec<Real>]) -> BareissDeterminantReport {
 /// or a fraction-free intermediate is unavailable, a pivot-free exact
 /// Faddeev-LeVerrier construction completes the determinant without making a
 /// topology decision.
-/// Rational matrices clear denominators once per row before elimination;
-/// determinant and pivot evidence are restored to the original row scales.
+/// For rational matrices of order at least three containing fractions, rows are
+/// reduced to primitive integers. Determinant and pivot values retain the source scale.
+/// A nonsquare matrix returns a shape error. The empty determinant is one.
 pub fn determinant_bareiss(
     matrix: &[Vec<Real>],
     min_precision: i32,
@@ -968,6 +984,7 @@ fn solve_dense_linear_system_bareiss_cramer(
     })
 }
 
+/// Replace one matrix column at a time by the RHS and multiply each determinant by the shared inverse.
 fn solve_cramer_coordinates(
     matrix: &[Vec<Real>],
     rhs: &[Real],
@@ -991,15 +1008,10 @@ fn solve_cramer_coordinates(
     Ok((solution, numerators))
 }
 
-/// Solves a square sparse linear system with exact Bareiss materialization.
-///
-/// Sparse terms encode `A[row, column] += coefficient`, with repeated entries
-/// accumulated exactly. After shape validation, this function materializes the
-/// square matrix and delegates construction to
-/// [`solve_dense_linear_system_bareiss`]. The returned solution is then replayed
-/// through [`crate::replay_sparse_linear_residuals`] against the original sparse
-/// terms. This is a the exactness boundary-aligned proof surface for sparse caller input; a true
-/// pattern-preserving exact sparse factorization remains a separate backend.
+/// Accumulate duplicate sparse coordinates into a square dense matrix, solve
+/// under strict predicate policy and replay the candidate against the source terms.
+/// Requires a square shape and one RHS value per row. Returns typed shape, index,
+/// dense solve and sparse replay errors. Dense matrix storage is quadratic in the order.
 pub fn solve_sparse_linear_system_bareiss(
     row_count: usize,
     column_count: usize,
@@ -1049,18 +1061,16 @@ pub fn solve_sparse_linear_system_bareiss(
     })
 }
 
-/// Solves a square sparse system with sparse fraction-free Bareiss updates.
+/// Factor a square system on sparse row maps and replay its RHS in source order.
+/// The symbolic audit must certify the accumulated input entries and find a
+/// structural pivot in each column. Numeric pivots, entry zero tests and residual
+/// signs use strict predicates. A numeric singularity can follow a successful
+/// pattern audit.
 ///
-/// Terms encode `A[row, column] += coefficient`. Duplicate terms are
-/// accumulated exactly; certified zeros are removed from the active sparse
-/// rows. Before numeric elimination, the same input is audited by
-/// [`crate::analyze_sparse_bareiss_elimination_pattern`]. Entry and pivot signs
-/// use the caller's fast refinement bound followed by the strict exact
-/// predicate cascade; signs still unknown afterward and structural
-/// singularity are refused. The numeric phase then applies Bareiss's
-/// recurrence only over row map unions that can become nonzero, preserving
-/// fill as explicit report evidence rather than hiding it inside a dense
-/// matrix.
+/// Rows that skip an elimination step carry their last pivot scale until the
+/// next update or pivot selection. Published upper entries are bordered minors
+/// of the row-permuted input. Integer input therefore has integer upper entries.
+/// Fill and scalar coefficient growth can be substantial even for sparse input.
 pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
     row_count: usize,
     column_count: usize,
@@ -1102,8 +1112,12 @@ pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
         })
         .collect::<Vec<_>>();
     let mut rhs_work = rhs.to_vec();
-    let mut previous_pivot = Real::one();
-    let mut pivots = Vec::with_capacity(row_count.saturating_sub(1));
+    let unit = Real::one();
+    // A dormant row still represents its equation at the scale of its last
+    // update. None denotes the original unit scale.
+    let mut last_update: Vec<Option<usize>> = vec![None; row_count];
+    let mut upper_rows = Vec::with_capacity(row_count);
+    let mut pivots: Vec<BareissPivot> = Vec::with_capacity(row_count);
     let mut fill_in_positions = BTreeSet::<(usize, usize)>::new();
 
     for pivot in 0..row_count {
@@ -1113,8 +1127,25 @@ pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
         if pivot_row != pivot {
             rows.swap(pivot_row, pivot);
             rhs_work.swap(pivot_row, pivot);
+            last_update.swap(pivot_row, pivot);
         }
-        let pivot_value = rows[pivot]
+        // Retain the row at its native scale for back substitution. Multiplying
+        // an independent equation by an unrelated symbolic pivot can obscure
+        // an otherwise structural identity in its candidate coordinates.
+        let mut pivot_row_map = rows[pivot].clone();
+        let mut pivot_rhs = rhs_work[pivot].clone();
+        if last_update[pivot] != pivot.checked_sub(1) {
+            let previous = &pivots[pivot - 1].value;
+            let divisor = last_update[pivot].map_or(&unit, |step| &pivots[step].value);
+            for value in pivot_row_map
+                .values_mut()
+                .chain(std::iter::once(&mut pivot_rhs))
+            {
+                *value = bareiss_quotient(previous * &*value, divisor)
+                    .ok_or(SparseBareissError::UnsupportedDivision { pivot })?;
+            }
+        }
+        let pivot_value = pivot_row_map
             .get(&pivot)
             .cloned()
             .ok_or(SparseBareissError::Singular { pivot })?;
@@ -1123,19 +1154,26 @@ pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
             row: pivot_row,
             value: pivot_value.clone(),
         });
-        if pivot == row_count - 1 {
-            break;
-        }
-
-        let pivot_row_map = rows[pivot].clone();
-        let pivot_rhs = rhs_work[pivot].clone();
+        upper_rows.push(
+            pivot_row_map
+                .iter()
+                .map(|(&column, coefficient)| SparseResidualTerm {
+                    row: pivot,
+                    column,
+                    coefficient: coefficient.clone(),
+                })
+                .collect(),
+        );
         for row_index in (pivot + 1)..row_count {
             let Some(eliminand) = rows[row_index].remove(&pivot) else {
                 continue;
             };
-            if is_certified_zero(&eliminand, min_precision)? {
+            if is_certified_zero(&eliminand, min_precision, pivot)? {
                 continue;
             }
+            // In the cross difference the factor skipped by this row cancels
+            // the global previous pivot. Divide by the row's own old scale.
+            let divisor = last_update[row_index].map_or(&unit, |step| &pivots[step].value);
             let update_columns = rows[row_index]
                 .keys()
                 .copied()
@@ -1156,10 +1194,10 @@ pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
                     &row_value,
                     &eliminand,
                     &pivot_column_value,
-                    &previous_pivot,
+                    divisor,
                 )
                 .ok_or(SparseBareissError::UnsupportedDivision { pivot })?;
-                if is_certified_zero(&updated, min_precision)? {
+                if is_certified_zero(&updated, min_precision, pivot)? {
                     rows[row_index].remove(&column);
                 } else {
                     if !rows[row_index].contains_key(&column) {
@@ -1173,11 +1211,11 @@ pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
                 &rhs_work[row_index],
                 &eliminand,
                 &pivot_rhs,
-                &previous_pivot,
+                divisor,
             )
             .ok_or(SparseBareissError::UnsupportedDivision { pivot })?;
+            last_update[row_index] = Some(pivot);
         }
-        previous_pivot = pivot_value;
     }
 
     let solution = sparse_back_substitution(&rows, &rhs_work)?;
@@ -1190,23 +1228,6 @@ pub fn solve_sparse_linear_system_bareiss_pattern_preserving(
         min_precision,
     )
     .map_err(SparseBareissError::SparseReplay)?;
-    let upper_rows = rows
-        .iter()
-        .enumerate()
-        .flat_map(|(row, entries)| {
-            entries
-                .iter()
-                .map(move |(column, coefficient)| SparseResidualTerm {
-                    row,
-                    column: *column,
-                    coefficient: coefficient.clone(),
-                })
-        })
-        .fold(vec![Vec::new(); row_count], |mut rows, term| {
-            rows[term.row].push(term);
-            rows
-        });
-
     Ok(SparsePatternPreservingBareissSolveReport {
         row_count,
         column_count,
@@ -1302,6 +1323,8 @@ pub fn solve_sparse_linear_system_bareiss_minimum_degree(
     })
 }
 
+/// Eliminate the lowest-degree active vertex of the symmetrized graph, joining its neighbors.
+/// Source indices break ties and the result maps elimination positions to source indices.
 fn minimum_degree_symmetric_permutation(
     order: usize,
     positions: impl IntoIterator<Item = (usize, usize)>,
@@ -1381,6 +1404,7 @@ fn select_pivot_row_for_solve(
     }
 }
 
+/// Choose the first certified nonzero entry below or on the diagonal. A column of certified zeros returns None.
 fn select_pivot_row(
     matrix: &[Vec<Real>],
     pivot: usize,
@@ -1403,6 +1427,7 @@ fn select_pivot_row(
     }
 }
 
+/// Search occupied entries in working-row order. A later nonzero may settle an earlier unresolved comparison.
 fn select_sparse_pivot_row(
     rows: &[BTreeMap<usize, Real>],
     pivot: usize,
@@ -1413,7 +1438,7 @@ fn select_sparse_pivot_row(
         let Some(value) = entries.get(&pivot) else {
             continue;
         };
-        match sparse_certified_sign(value, min_precision) {
+        match sparse_certified_sign(value, min_precision, pivot) {
             Ok(RealSign::Negative | RealSign::Positive) => return Ok(Some(row)),
             Ok(RealSign::Zero) => {}
             Err(SparseBareissError::UndecidedPivot { .. }) => saw_unknown = true,
@@ -1427,6 +1452,7 @@ fn select_sparse_pivot_row(
     }
 }
 
+/// Visit upper rows in reverse order, subtract the known trailing contributions and divide by the admitted diagonal.
 fn sparse_back_substitution(
     rows: &[BTreeMap<usize, Real>],
     rhs: &[Real],
@@ -1452,18 +1478,29 @@ fn sparse_back_substitution(
     Ok(solution)
 }
 
-fn is_certified_zero(value: &Real, min_precision: i32) -> Result<bool, SparseBareissError> {
-    match sparse_certified_sign(value, min_precision)? {
+/// Decide whether an entry can be removed while preserving exact numeric fill.
+fn is_certified_zero(
+    value: &Real,
+    min_precision: i32,
+    pivot: usize,
+) -> Result<bool, SparseBareissError> {
+    match sparse_certified_sign(value, min_precision, pivot)? {
         RealSign::Zero => Ok(true),
         RealSign::Negative | RealSign::Positive => Ok(false),
     }
 }
 
-fn sparse_certified_sign(value: &Real, min_precision: i32) -> Result<RealSign, SparseBareissError> {
+/// Try bounded scalar refinement then the strict predicate cascade, recording the current elimination step on failure.
+fn sparse_certified_sign(
+    value: &Real,
+    min_precision: i32,
+    pivot: usize,
+) -> Result<RealSign, SparseBareissError> {
     crate::policy_division::strict_sign_after_refinement(value, min_precision)
-        .ok_or(SparseBareissError::UndecidedPivot { pivot: 0 })
+        .ok_or(SparseBareissError::UndecidedPivot { pivot })
 }
 
+/// Use bounded certified refinement for a dense pivot candidate. The column search supplies the final error index.
 fn certified_sign(value: &Real, min_precision: i32) -> Result<RealSign, BareissError> {
     match value.certified_sign_until(min_precision) {
         CertifiedRealSign::Known { sign, .. } => Ok(sign),
@@ -1471,6 +1508,7 @@ fn certified_sign(value: &Real, min_precision: i32) -> Result<RealSign, BareissE
     }
 }
 
+/// Try the requested scalar refinement bound before consulting the caller’s sign policy. Keep any terminal qualification.
 fn certified_sign_with_policy(
     value: &Real,
     min_precision: i32,
@@ -1514,6 +1552,7 @@ fn nonzero_determinant_certainty(
     }
 }
 
+/// Multiply by the reciprocal of a denominator whose nonzero status the caller has already decided.
 fn quotient_after_nonzero(numerator: Real, denominator: &Real) -> Result<Real, hyperreal::Problem> {
     denominator
         .inverse_ref_assuming_nonzero()
@@ -1531,6 +1570,7 @@ fn sparse_quotient_after_division_failure(
     quotient_after_nonzero(numerator, denominator)
 }
 
+/// Translate shape and unresolved-residual failures into solve diagnostics.
 fn map_dense_replay_error(error: crate::residual_replay::DenseResidualReplayError) -> BareissError {
     match error {
         crate::residual_replay::DenseResidualReplayError::DimensionMismatch => {
@@ -1542,18 +1582,23 @@ fn map_dense_replay_error(error: crate::residual_replay::DenseResidualReplayErro
     }
 }
 
-/// Exact determinant over `Z[t]`, with quadratic matrix storage. Bareiss
-/// division is exact in the polynomial ring; every quotient is checked before
-/// publication. Row swaps preserve the determinant's authored sign.
+/// Fraction-free determinant over `Z[t]`, with quadratic matrix storage.
+/// Each flat row-major entry stores coefficients in ascending powers. A
+/// shape mismatch, failed exact polynomial operation or observed resource
+/// denial returns None. The empty determinant is one and a missing pivot
+/// gives zero. Polls before shortcuts and between updates, and observes
+/// the largest coefficient bit length of each computed quotient.
 pub(crate) fn determinant_integer_polynomial_matrix(
     entries: &[Vec<BigInt>],
     dimension: usize,
 ) -> Option<Vec<BigInt>> {
+    /// Remove high zero coefficients. The internal empty vector denotes the zero polynomial.
     fn trim(polynomial: &mut Vec<BigInt>) {
         while polynomial.last().is_some_and(BigInt::is_zero) {
             polynomial.pop();
         }
     }
+    /// Compute a·b − c·d in ascending integer coefficients and trim exact cancellation.
     fn cross_difference(
         a: &[BigInt],
         b: &[BigInt],
@@ -1570,7 +1615,9 @@ pub(crate) fn determinant_integer_polynomial_matrix(
         Some(result)
     }
 
-    if entries.len() != dimension.checked_mul(dimension)? {
+    if entries.len() != dimension.checked_mul(dimension)?
+        || crate::work_budget::exhaustion().is_some()
+    {
         return None;
     }
     if dimension == 0 {
@@ -1632,19 +1679,23 @@ pub(crate) fn determinant_integer_polynomial_matrix(
 }
 
 #[cfg(test)]
+/// Check determinant minors, pivot and RHS permutations, sparse fill, solve evidence and resource failures.
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
 
+    /// Lift a signed integer into exact scalar arithmetic.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Construct an exact rational test coefficient with a nonzero denominator.
     fn fraction(numerator: i64, denominator: u64) -> Real {
         Real::from(hyperreal::Rational::fraction(numerator, denominator).unwrap())
     }
 
+    /// Expand recursively along the first row as an independent small-matrix oracle.
     fn laplace_determinant(matrix: &[Vec<Real>]) -> Real {
         if matrix.is_empty() {
             return Real::one();
@@ -1667,6 +1718,7 @@ mod tests {
         determinant
     }
 
+    /// Build a hub-and-leaf matrix with all-ones solution for the positive orders used here.
     fn arrowhead_system(order: usize) -> (Vec<SparseResidualTerm>, Vec<Real>) {
         let mut terms = Vec::with_capacity(order.saturating_mul(3));
         terms.push(SparseResidualTerm {
@@ -1700,6 +1752,7 @@ mod tests {
         (terms, rhs)
     }
 
+    /// A zero leading entry forces one swap and a negative determinant.
     #[test]
     fn bareiss_determinant_reports_swaps_and_exact_value() {
         let report =
@@ -1711,6 +1764,7 @@ mod tests {
         assert_eq!(report.pivots[0].row, 1);
     }
 
+    /// Check the original rational leading minors after clearing unequal row denominators and pivoting.
     #[test]
     fn rational_row_scales_preserve_original_pivots_through_swaps() {
         let matrix = vec![
@@ -1752,6 +1806,7 @@ mod tests {
         );
     }
 
+    /// Integer and nonrational inputs both bypass rational row normalization.
     #[test]
     fn integer_and_arbitrary_real_matrices_keep_their_native_determinant_path() {
         let integers = vec![vec![real(1), real(2), real(3)]; 3];
@@ -1766,6 +1821,7 @@ mod tests {
         assert_eq!(determinant_bareiss(&exact, -64).unwrap().determinant, root);
     }
 
+    /// A small matrix of fractions has determinant 17/210 on the scalar path.
     #[test]
     fn bareiss_determinant_retains_general_rational_fallback() {
         let report = determinant_bareiss(
@@ -1780,6 +1836,7 @@ mod tests {
         assert_eq!(report.determinant, fraction(17, 210));
     }
 
+    /// Check the characteristic-coefficient signs against fixed determinants of orders zero through three.
     #[test]
     fn pivot_free_determinant_matches_closed_forms_through_order_three() {
         assert_eq!(pivot_free_determinant(&[]).determinant, real(1));
@@ -1802,6 +1859,7 @@ mod tests {
         );
     }
 
+    /// An unresolved bounded pivot triggers the pivot-free determinant while a strict solve can certify its sign.
     #[test]
     fn bareiss_determinant_uses_pivot_free_exact_fallback_before_policy_decision() {
         let [_lower, upper] = Real::pi()
@@ -1846,6 +1904,7 @@ mod tests {
         ));
     }
 
+    /// Compare unresolved strict residuals with a policy-qualified candidate on the same transcendental system.
     #[test]
     fn bareiss_solve_obeys_terminal_residual_policy() {
         let e = Real::e();
@@ -1869,6 +1928,7 @@ mod tests {
         assert_eq!(approximate.certainty, PredicateCertainty::Approximate);
     }
 
+    /// Verify solution, determinant and Cramer numerators against a two-equation system.
     #[test]
     fn bareiss_solve_replays_exact_solution() {
         let report = solve_dense_linear_system_bareiss(
@@ -1895,6 +1955,7 @@ mod tests {
         );
     }
 
+    /// A pivot row exchange carries the RHS and preserves the source determinant sign.
     #[test]
     fn bareiss_solve_swaps_augmented_rhs_with_the_pivot_row() {
         let report = solve_dense_linear_system_bareiss(
@@ -1912,6 +1973,7 @@ mod tests {
         assert!(report.residual_replay.accepted);
     }
 
+    /// Check both solutions, numerator vectors and independent replays from shared elimination.
     #[test]
     fn bareiss_multi_rhs_solve_shares_elimination_and_replays_each_solution() {
         let matrix = [vec![real(2), real(1)], vec![real(1), real(-1)]];
@@ -1944,6 +2006,7 @@ mod tests {
         }
     }
 
+    /// A forced pivot swap must move the corresponding entry of every RHS column.
     #[test]
     fn bareiss_multi_rhs_solve_swaps_every_augmented_column() {
         let report = solve_dense_linear_system_bareiss_multi_rhs(
@@ -1962,6 +2025,7 @@ mod tests {
         assert!(report.residual_replays.iter().all(|replay| replay.accepted));
     }
 
+    /// Distinguish invalid matrix or RHS shapes from a proved singular square matrix.
     #[test]
     fn bareiss_rejects_bad_shapes_and_singular_solves() {
         assert_eq!(
@@ -2000,6 +2064,7 @@ mod tests {
         );
     }
 
+    /// Sum duplicated source entries and check the materialized system and the original sparse equations.
     #[test]
     fn sparse_bareiss_solve_accumulates_terms_and_replays_sparse_input() {
         let report = solve_sparse_linear_system_bareiss(
@@ -2045,6 +2110,7 @@ mod tests {
         assert!(report.sparse_residual_replay.accepted);
     }
 
+    /// Check both symbolic and numeric fill, the solution and independent source replay.
     #[test]
     fn sparse_pattern_preserving_bareiss_tracks_fill_and_replays_solution() {
         let terms = vec![
@@ -2117,6 +2183,7 @@ mod tests {
         assert_eq!(report.upper_rows.len(), 3);
     }
 
+    /// Reject an invalid coordinate and a pattern with a missing structural pivot.
     #[test]
     fn sparse_pattern_preserving_bareiss_rejects_singular_and_bad_terms() {
         assert_eq!(
@@ -2151,6 +2218,7 @@ mod tests {
         );
     }
 
+    /// Back substitution reuses a strict nonzero proof for a pivot whose sign is costly to rediscover.
     #[test]
     fn sparse_bareiss_reuses_strictly_certified_nonzero_pivot() {
         let pivot = crate::test_support::exact_normal_positive();
@@ -2175,6 +2243,7 @@ mod tests {
         assert!(report.sparse_residual_replay.accepted);
     }
 
+    /// A minimum-degree schedule reduces arrowhead fill while preserving the all-ones source solution.
     #[test]
     fn minimum_degree_sparse_bareiss_reduces_arrowhead_fill_and_replays_source_order() {
         let order = 8;
@@ -2205,6 +2274,7 @@ mod tests {
         );
     }
 
+    /// Distinguish malformed sparse coordinates from a singular dense materialization.
     #[test]
     fn sparse_bareiss_rejects_bad_shapes_bounds_and_singular_systems() {
         assert_eq!(
@@ -2251,6 +2321,7 @@ mod tests {
     }
 
     proptest! {
+        /// Compare rational determinants and every permuted leading pivot minor to Laplace expansion.
         #[test]
         fn rational_determinants_and_pivot_minors_match_independent_laplace_expansion(
             entries in prop::collection::vec((-12_i64..13, 1_u64..15), 16),
@@ -2269,6 +2340,49 @@ mod tests {
             }
         }
 
+        /// Each retained upper coefficient is a bordered minor of the permuted source.
+        /// Sparse inputs exercise row swaps and different numbers of skipped updates.
+        #[test]
+        fn sparse_upper_coefficients_match_independent_minors(
+            entries in prop::collection::vec(prop_oneof![2 => Just(0_i64), 3 => -4_i64..=4], 16),
+        ) {
+            let mut matrix: Vec<Vec<_>> = entries.chunks(4)
+                .map(|row| row.iter().copied().map(real).collect()).collect();
+            prop_assume!(laplace_determinant(&matrix) != Real::zero());
+            let mut terms = Vec::new();
+            for (row, values) in matrix.iter().enumerate() {
+                for (column, coefficient) in values.iter().enumerate() {
+                    if coefficient != &Real::zero() {
+                        terms.push(SparseResidualTerm {row, column, coefficient: coefficient.clone()});
+                    }
+                }
+            }
+            let rhs: Vec<_> = matrix.iter().map(|row|
+                row.iter().enumerate().fold(Real::zero(), |sum,(column, a)| sum + a * real(column as i64 + 1))
+            ).collect();
+            let report = solve_sparse_linear_system_bareiss_pattern_preserving(4, 4, &terms, &rhs, -64).unwrap();
+            prop_assert_eq!(report.solution, vec![real(1),real(2),real(3),real(4)]);
+            prop_assert!(report.sparse_residual_replay.accepted);
+            for pivot in &report.pivots {
+                let k = pivot.pivot;
+                matrix.swap(k, pivot.row);
+                for j in k..4 {
+                    let minor = matrix[..=k].iter().map(|source| {
+                        let mut row = source[..k].to_vec();
+                        row.push(source[j].clone());
+                        row
+                    }).collect::<Vec<_>>();
+                    let expected = laplace_determinant(&minor);
+                    let stored = report.upper_rows[k].iter().find(|term| term.column == j);
+                    prop_assert_eq!(stored.map(|term| term.coefficient.clone()).unwrap_or_else(Real::zero), expected.clone());
+                    if j == k {
+                        prop_assert_eq!(&pivot.value, &expected);
+                    }
+                }
+            }
+        }
+
+        /// An arbitrary off-diagonal term leaves the product of diagonal entries as the determinant.
         #[test]
         fn generated_triangular_determinants_match_diagonal_product(
             a in 1_i16..=16,
@@ -2286,6 +2400,7 @@ mod tests {
             prop_assert_eq!(report.determinant, real(a * b));
         }
 
+        /// Generate RHS entries from a known solution and verify the recovered coordinates and residuals.
         #[test]
         fn generated_diagonal_systems_solve_and_replay_exactly(
             a in 1_i16..=16,
@@ -2308,6 +2423,7 @@ mod tests {
             prop_assert!(report.residual_replay.accepted);
         }
 
+        /// Check generated invertible two-by-two systems against independently prescribed solutions.
         #[test]
         fn generated_nonsingular_two_by_two_systems_solve_and_replay_exactly(
             a in -8_i16..=8,
@@ -2342,6 +2458,7 @@ mod tests {
             prop_assert!(report.residual_replay.accepted);
         }
 
+        /// Recover a known solution from signed integer diagonal terms via dense materialization.
         #[test]
         fn generated_sparse_diagonal_systems_solve_and_replay_exactly(
             a in 1_i16..=16,
@@ -2368,6 +2485,7 @@ mod tests {
             prop_assert!(report.sparse_residual_replay.accepted);
         }
 
+        /// Recover a known diagonal solution without introducing numeric fill.
         #[test]
         fn generated_pattern_preserving_diagonal_systems_solve_and_replay_exactly(
             a in 1_i16..=16,
@@ -2396,6 +2514,7 @@ mod tests {
         }
     }
 
+    /// The 81-bit constant term must fail a 64-bit cap and succeed on a larger-budget retry.
     #[test]
     fn determinant_beyond_a_coefficient_bit_limit_is_unavailable() {
         use crate::work_budget::{WorkKind, with_coefficient_bit_limit};
@@ -2421,6 +2540,34 @@ mod tests {
         assert_eq!(allowed.result.unwrap(), Some(expected));
     }
 
+    /// An exhausted caller cannot consume a determinant from an early return,
+    /// including an empty matrix, a scalar or a missing first pivot.
+    #[test]
+    fn polynomial_determinant_shortcuts_observe_prior_exhaustion() {
+        use crate::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        for (n, entries) in [
+            (0, vec![]),
+            (1, vec![vec![BigInt::one()]]),
+            (2, vec![vec![]; 4]),
+        ] {
+            let denied = with_budget(WorkBudget::ZERO, || {
+                assert!(consume(WorkKind::RootRefinement, 1).is_err());
+                assert!(determinant_integer_polynomial_matrix(&entries, n).is_none());
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            let expected = if n == 2 {
+                BigInt::zero()
+            } else {
+                BigInt::one()
+            };
+            assert_eq!(
+                determinant_integer_polynomial_matrix(&entries, n),
+                Some(vec![expected])
+            );
+        }
+    }
+
+    /// Preserve unavailability on cancellation or exhausted units and reproduce the unrestricted polynomial.
     #[test]
     fn cancelled_polynomial_determinant_is_unavailable_not_zero() {
         use crate::work_budget::{

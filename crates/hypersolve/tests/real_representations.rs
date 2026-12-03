@@ -9,9 +9,7 @@
 use std::collections::HashMap;
 
 use hyperlimit::{PredicateOutcome, PredicatePolicy, Sign};
-use hyperreal::{
-    CertifiedRealEquality, CertifiedRealSign, Rational, Real, RealSign, StructuralKind,
-};
+use hyperreal::{CertifiedRealSign, Rational, Real, RealSign, StructuralKind};
 use hypersolve::jacobian::{symbolic_jacobian, symbolic_jacobian_with_analysis};
 use hypersolve::predicates::StructuralPredicateBackend;
 use hypersolve::{
@@ -24,21 +22,30 @@ use hypersolve::{
     solve_sparse_linear_system_bareiss, solve_sparse_linear_system_bareiss_pattern_preserving,
 };
 
+/// Require certified predicate decisions for exact solver checks.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
+/// Exercise the policy that permits a qualified terminal decision at 512 bits.
 const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
+/// Binary refinement floor for bounded scalar proofs and residual replay.
 const MIN_PRECISION: i32 = -512;
 
+/// One positive scalar exercised through symbolic, direct and replay consumers.
 #[derive(Clone)]
 struct RepresentationCase {
+    /// Private class name checked against the scalar diagnostic.
     certificate: &'static str,
+    /// Public category expected from symbolic analysis of this recipe.
     public_kind: StructuralKind,
+    /// Exact nonzero coefficient used in the linear and nonlinear fixtures.
     value: Real,
 }
 
+/// Construct a fixed exact test ratio, requiring a nonzero denominator.
 fn fraction(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
 }
 
+/// Build representatives for the 22 finite certificate classes from exact scalar operations.
 fn representation_cases() -> Vec<RepresentationCase> {
     let pi = Real::pi();
     let e = Real::e();
@@ -167,6 +174,7 @@ fn representation_cases() -> Vec<RepresentationCase> {
     ]
 }
 
+/// Assign each public structural kind a slot in the coverage mask.
 fn structural_kind_index(kind: StructuralKind) -> usize {
     match kind {
         StructuralKind::ExactRational => 0,
@@ -180,6 +188,7 @@ fn structural_kind_index(kind: StructuralKind) -> usize {
     }
 }
 
+/// Require a certified zero sign at the fixture precision.
 fn assert_zero(value: &Real, context: &str) {
     assert!(
         matches!(
@@ -193,32 +202,16 @@ fn assert_zero(value: &Real, context: &str) {
     );
 }
 
+/// Require a certificate for equality or for the zero difference of the operands.
 fn assert_same_real(left: &Real, right: &Real, context: &str) {
-    if matches!(
-        left.certified_eq_until(right, MIN_PRECISION),
-        CertifiedRealEquality::Equal { .. }
-    ) || matches!(
-        (left - right).certified_sign_until(MIN_PRECISION),
-        CertifiedRealSign::Known {
-            sign: RealSign::Zero,
-            ..
-        }
-    ) {
-        return;
+    match left.certified_eq_until(right, MIN_PRECISION).as_bool() {
+        Some(true) => (),
+        Some(false) => panic!("{context}: certified unequal values {left:?} and {right:?}"),
+        None => assert_zero(&(left - right), context),
     }
-
-    let [left_lower, left_upper] = left
-        .certified_rational_interval(MIN_PRECISION)
-        .unwrap_or_else(|| panic!("{context}: left value is not bounded"));
-    let [right_lower, right_upper] = right
-        .certified_rational_interval(MIN_PRECISION)
-        .unwrap_or_else(|| panic!("{context}: right value is not bounded"));
-    assert!(
-        left_lower <= right_upper && right_lower <= left_upper,
-        "{context}: certified intervals for equal expressions do not overlap"
-    );
 }
 
+/// Bind x=2 in the source equation coefficient × x − 2 × coefficient = 0.
 fn affine_problem(coefficient: &Real) -> (Problem, EvaluationContext) {
     let mut problem = Problem::default();
     let variable = problem.add_variable("x", Real::from(2));
@@ -232,6 +225,7 @@ fn affine_problem(coefficient: &Real) -> (Problem, EvaluationContext) {
     (problem, context)
 }
 
+/// Check the 22 recipe labels and exhaust the eight public structural kinds.
 #[test]
 fn finite_real_certificate_inventory_is_current() {
     let cases = representation_cases();
@@ -260,6 +254,7 @@ fn finite_real_certificate_inventory_is_current() {
     assert_eq!(observed_kinds, [true; 8], "missing public Real kind");
 }
 
+/// Exercise each coefficient through analysis, predicates, Jacobians, solve and replay.
 #[test]
 fn every_real_certificate_crosses_solver_analysis_and_proof_surfaces() {
     let structural_backend = StructuralPredicateBackend;
@@ -477,6 +472,7 @@ fn every_real_certificate_crosses_solver_analysis_and_proof_surfaces() {
     assert_eq!((pattern_solved, pattern_explicitly_unknown), (22, 0));
 }
 
+/// Check expression identities and dense and sparse replay for all 484 ordered pairs.
 #[test]
 fn every_ordered_pair_of_real_certificates_crosses_expression_and_replay() {
     let cases = representation_cases();
@@ -506,9 +502,6 @@ fn every_ordered_pair_of_real_certificates_crosses_expression_and_replay() {
                 let actual = expression
                     .eval_real(&bindings)
                     .unwrap_or_else(|error| panic!("{context_label}: {error:?}"));
-                // Equivalent computable DAGs are not required to canonicalize
-                // to Hyperreal's structural zero class. Their certified
-                // enclosures must still agree with mathematical zero.
                 assert_same_real(&actual, &Real::zero(), &context_label);
             }
 
@@ -556,6 +549,7 @@ fn every_ordered_pair_of_real_certificates_crosses_expression_and_replay() {
     assert_eq!(exercised, 22 * 22, "ordered-pair matrix is incomplete");
 }
 
+/// Build three opaque seed expressions and a fourth with one to eight additional operations.
 fn opaque_graph_values(depth_seed: u8, opcode_seed: u8) -> Vec<Real> {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
@@ -583,6 +577,7 @@ fn opaque_graph_values(depth_seed: u8, opcode_seed: u8) -> Vec<Real> {
     values
 }
 
+/// Require an enclosure and certify the bound identity for each opaque graph.
 #[test]
 fn variable_depth_opaque_dags_cross_solver_evaluation_and_certification() {
     for depth in 0..=7 {
@@ -604,5 +599,42 @@ fn variable_depth_opaque_dags_cross_solver_evaluation_and_certification() {
             let report = certify_candidate(&analysis, &context);
             assert!(report.all_satisfied(), "{context_label}: {report:?}");
         }
+    }
+}
+
+/// Appending the independent equation y=e must preserve its strict replay
+/// with any supported first pivot v, even though the published second pivot is v.
+#[test]
+fn sparse_deferred_scaling_preserves_independent_coordinates() {
+    for case in representation_cases() {
+        let v = case.value;
+        let terms = [
+            SparseResidualTerm {
+                row: 0,
+                column: 0,
+                coefficient: v.clone(),
+            },
+            SparseResidualTerm {
+                row: 1,
+                column: 1,
+                coefficient: Real::one(),
+            },
+        ];
+        let report = solve_sparse_linear_system_bareiss_pattern_preserving(
+            2,
+            2,
+            &terms,
+            &[v.clone(), Real::e()],
+            MIN_PRECISION,
+        )
+        .unwrap_or_else(|error| panic!("{}: {error:?}", case.certificate));
+        assert!(
+            report.sparse_residual_replay.accepted,
+            "{}",
+            case.certificate
+        );
+        assert_same_real(&report.solution[0], &Real::one(), case.certificate);
+        assert_same_real(&report.solution[1], &Real::e(), case.certificate);
+        assert_same_real(&report.pivots[1].value, &v, case.certificate);
     }
 }

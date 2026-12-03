@@ -1614,18 +1614,22 @@ pub struct SketchConstraint {
     pub metadata: SketchRoundTripMetadata,
 }
 
-/// Residual proof strategy selected while lowering a semantic constraint.
+/// Construction used to express a semantic constraint in the lowered problem.
+/// Several equations and domain guards may share a strategy tag. A projected
+/// constraint can also emit a separately tagged unit-frame guard. The row
+/// status records whether lowering succeeded, and candidate replay checks
+/// satisfaction at the supplied parameter values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchResidualStrategy {
-    /// Linear coordinate equality.
+    /// Equal coordinates for coincidence or a horizontal or vertical alignment.
     CoordinateEquality,
-    /// Squared Euclidean distance polynomial.
+    /// Equate squared separation to the squared target, admitting either target sign.
     SquaredDistance,
     /// Squared Euclidean distance inequality for bounded-distance constraints.
     BoundedSquaredDistance,
     /// Squared projected-distance inequality for bounded projected-distance constraints.
     BoundedSquaredProjectedDistance,
-    /// Unit-quaternion guard for retained workplane projection rows.
+    /// Require the projection frame’s quaternion to have squared norm one.
     WorkplaneUnitQuaternion,
     /// Squared distance after exact projection onto a retained workplane.
     SquaredProjectedDistance,
@@ -1705,7 +1709,7 @@ pub enum SketchResidualStrategy {
     ProjectedCubicBezierIncidence,
     /// Exact workplane-projected 3D cubic-Bezier coordinate incidence package.
     ProjectedCubicCurveIncidence,
-    /// Scalar parameter bound.
+    /// Emit one inclusive inequality per supplied bound. An unrestricted range emits no equation.
     ParameterRange,
     /// Scalar nondecreasing parameter relation.
     ParameterOrdering,
@@ -1799,7 +1803,7 @@ pub enum SketchGeneratedRowStatus {
         /// Expected entity family.
         expected: &'static str,
     },
-    /// The source constraint is diagnostic/reference-only and emitted no row.
+    /// No equation was needed, including for reference constraints and unrestricted bounds.
     ReferenceOnly,
     /// The source exact bound is invalid for this relation.
     InvalidExactBound,
@@ -1815,17 +1819,17 @@ impl SketchGeneratedRowStatus {
     }
 }
 
-/// Provenance for one residual row produced from a high-level sketch
-/// constraint.
+/// Connect one lowered equation or diagnostic to its source sketch constraint.
+/// A constraint that emits several equations appears in several records.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SketchGeneratedRow {
     /// Source sketch constraint.
     pub constraint: SketchConstraintHandle,
-    /// Residual index in the lowered [`Problem`], when generated.
+    /// Index in the lowered problem’s constraint list for a generated equation.
     pub residual_index: Option<usize>,
-    /// Source name assigned to the residual row.
+    /// Diagnostic label, which can include the row’s role within the source constraint.
     pub name: String,
-    /// Selected proof strategy.
+    /// Construction selected for this row or diagnostic, when available.
     pub strategy: Option<SketchResidualStrategy>,
     /// Generation status.
     pub status: SketchGeneratedRowStatus,

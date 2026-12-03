@@ -3,8 +3,8 @@
 //! The 22 positive recipes name the current private Hyperreal certificate variants
 //! and cover its eight public structural kinds. Selected carrier operations and all
 //! 484 ordered recipe pairs are exercised, not every value or operation in those
-//! families. Tests use both structural assertions and `assert_same_real`, whose
-//! fallback accepts overlapping enclosures rather than proving equality.
+//! families. Tests use both structural assertions and `assert_consistent_real`, whose
+//! fallback checks overlapping enclosures when equality and difference sign are both undecided.
 //!
 //! Feature-gated tests inspect serialized tags and exercise three Arbitrary byte
 //! patterns. These checks do not establish general exact replay, fresh-process
@@ -14,7 +14,7 @@ use hyperlattice::{
     Complex, HomogeneousPoint3, Matrix3, Matrix4, Point2, Point3, ProjectivePlane3, Rational, Real,
     Vector2, Vector3, Vector4, dot2, intersect_three_planes, squared_distance2, wedge2,
 };
-use hyperreal::{CertifiedRealEquality, CertifiedRealSign, RealSign, StructuralKind};
+use hyperreal::{RealSign, StructuralKind};
 
 /// One positive scalar recipe with its expected private tag and coarser public kind.
 ///
@@ -243,54 +243,64 @@ fn native_scalar_domains_keep_invalid_certificates_across_all_representations() 
     }
 }
 
-/// Accept an exact equality/zero certificate, otherwise require overlapping rational enclosures.
-///
-/// First tries certified equality at precision -160, then the difference's sign at
-/// that precision. If neither proves equality, requests both rational enclosures at
-/// -160 and asserts nonempty overlap; missing bounds panic with the supplied context.
-/// A NotEqual result or a nonzero difference does not cause immediate rejection.
-/// Thus this helper can accept distinct sufficiently close values. It is a finite
-/// consistency check, not an exact equality oracle or a uniform error tolerance.
-fn assert_same_real(left: &Real, right: &Real, context: &str) {
-    if matches!(
-        left.certified_eq_until(right, -160),
-        CertifiedRealEquality::Equal { .. }
-    ) || matches!(
-        (left - right).certified_sign_until(-160),
-        CertifiedRealSign::Known {
-            sign: RealSign::Zero,
-            ..
-        }
-    ) {
-        return;
+/// Check whether the bounded scalar evidence is consistent with an expected identity.
+/// A certified difference rules it out. For two undecided predicates, require
+/// both enclosures to exist and intersect at the suite's binary precision floor.
+fn consistent_real(left: &Real, right: &Real) -> bool {
+    if let Some(equal) = left.certified_eq_until(right, -160).as_bool() {
+        return equal;
     }
+    if let Some(sign) = (left - right).certified_sign_until(-160).sign() {
+        return sign == RealSign::Zero;
+    }
+    match (
+        left.certified_rational_interval(-160),
+        right.certified_rational_interval(-160),
+    ) {
+        (Some([lo, hi]), Some([other_lo, other_hi])) => lo <= other_hi && other_lo <= hi,
+        _ => false,
+    }
+}
 
-    let [left_lower, left_upper] = left
-        .certified_rational_interval(-160)
-        .unwrap_or_else(|| panic!("{context}: left value must be bounded"));
-    let [right_lower, right_upper] = right
-        .certified_rational_interval(-160)
-        .unwrap_or_else(|| panic!("{context}: right value must be bounded"));
+/// Identify the failing representation recipe when a scalar comparison fails.
+fn assert_consistent_real(left: &Real, right: &Real, context: &str) {
     assert!(
-        left_lower <= right_upper && right_lower <= left_upper,
-        "{context}: certified intervals for equal expressions do not overlap"
+        consistent_real(left, right),
+        "{context}: inconsistent scalar values {left:?} and {right:?}"
     );
 }
 
-/// Apply assert_same_real to three corresponding lanes, retaining its enclosure-overlap fallback.
+/// A fine rational midpoint shares a coarse enclosure with π, but its
+/// rationality proves that it differs from π.
+#[test]
+fn overlapping_bounds_cannot_override_proved_inequality() {
+    let pi = Real::pi();
+    let [lo, hi] = pi.certified_rational_interval(-200).unwrap();
+    let midpoint = (lo + hi) / Rational::from(2);
+    let [lo, hi] = pi.certified_rational_interval(-160).unwrap();
+    assert!(lo <= midpoint && midpoint <= hi);
+    let rational = Real::from(midpoint);
+    assert_eq!(
+        pi.certified_eq_until(&rational, -160).as_bool(),
+        Some(false)
+    );
+    assert!(!consistent_real(&pi, &rational));
+}
+
+/// Apply assert_consistent_real to three corresponding lanes, retaining its enclosure-overlap fallback.
 ///
 /// No vector-level norm or exact equality certificate is asserted.
 fn assert_vector3(left: &Vector3, right: &Vector3, context: &str) {
     for axis in 0..3 {
-        assert_same_real(&left[axis], &right[axis], context);
+        assert_consistent_real(&left[axis], &right[axis], context);
     }
 }
 
-/// Apply assert_same_real in x, y, z order, retaining its enclosure-overlap fallback.
+/// Apply assert_consistent_real in x, y, z order, retaining its enclosure-overlap fallback.
 fn assert_point3(left: &Point3, right: &Point3, context: &str) {
-    assert_same_real(&left.x, &right.x, context);
-    assert_same_real(&left.y, &right.y, context);
-    assert_same_real(&left.z, &right.z, context);
+    assert_consistent_real(&left.x, &right.x, context);
+    assert_consistent_real(&left.y, &right.y, context);
+    assert_consistent_real(&left.z, &right.z, context);
 }
 
 /// Exercise selected scalar, complex, vector, point, matrix, and projective operations for each recipe.
@@ -321,7 +331,7 @@ fn every_real_certificate_crosses_every_lattice_carrier() {
         observed_kinds[structural_kind_index(case.public_kind)] = true;
 
         let complex = Complex::new(value.clone(), Real::one());
-        assert_same_real(
+        assert_consistent_real(
             &complex.norm_squared(),
             &(value * value + Real::one()),
             context,
@@ -329,18 +339,18 @@ fn every_real_certificate_crosses_every_lattice_carrier() {
         assert_eq!(complex.clone().powi(1).expect("positive power"), complex);
         let complex_round_trip =
             (complex.clone() / complex.clone()).expect("representative complex is nonzero");
-        assert_same_real(&complex_round_trip.re, &Real::one(), context);
-        assert_same_real(&complex_round_trip.im, &Real::zero(), context);
+        assert_consistent_real(&complex_round_trip.re, &Real::one(), context);
+        assert_consistent_real(&complex_round_trip.im, &Real::zero(), context);
 
         let vector2 = Vector2::new([value.clone(), Real::one()]);
         let reverse2 = Vector2::new([Real::one(), value.clone()]);
-        assert_same_real(&vector2.dot(&reverse2), &reverse2.dot(&vector2), context);
-        assert_same_real(
+        assert_consistent_real(&vector2.dot(&reverse2), &reverse2.dot(&vector2), context);
+        assert_consistent_real(
             &dot2([&vector2[0], &vector2[1]], [&reverse2[0], &reverse2[1]]),
             &vector2.dot(&reverse2),
             context,
         );
-        assert_same_real(
+        assert_consistent_real(
             &wedge2([&vector2[0], &vector2[1]], [&reverse2[0], &reverse2[1]]),
             &vector2.wedge(&reverse2),
             context,
@@ -356,7 +366,7 @@ fn every_real_certificate_crosses_every_lattice_carrier() {
 
         let vector3 = Vector3::new([value.clone(), Real::one(), Real::from(2)]);
         let reverse3 = Vector3::new([Real::from(2), value.clone(), Real::one()]);
-        assert_same_real(&vector3.dot(&reverse3), &reverse3.dot(&vector3), context);
+        assert_consistent_real(&vector3.dot(&reverse3), &reverse3.dot(&vector3), context);
         assert_vector3(
             &vector3.cross(&reverse3),
             &-reverse3.cross(&vector3),
@@ -369,8 +379,8 @@ fn every_real_certificate_crosses_every_lattice_carrier() {
         let point2 = Point2::new(value.clone(), Real::one());
         let translated2 = point2.clone() + Vector2::new([Real::from(2), Real::from(-3)]);
         let displacement = translated2 - point2.clone();
-        assert_same_real(&displacement[0], &Real::from(2), context);
-        assert_same_real(&displacement[1], &Real::from(-3), context);
+        assert_consistent_real(&displacement[0], &Real::from(2), context);
+        assert_consistent_real(&displacement[1], &Real::from(-3), context);
         assert_eq!(
             Point2::centroid(std::slice::from_ref(&point2)),
             Some(point2)
@@ -390,7 +400,7 @@ fn every_real_certificate_crosses_every_lattice_carrier() {
 
         let diagonal_entries = [value.clone(), Real::from(2), Real::from(3)];
         let diagonal3 = Matrix3::diagonal(diagonal_entries.clone());
-        assert_same_real(&diagonal3.determinant(), &(value * Real::from(6)), context);
+        assert_consistent_real(&diagonal3.determinant(), &(value * Real::from(6)), context);
         let matrix3_round_trip = diagonal3.clone()
             * Matrix3::diagonal_inverse(diagonal_entries)
                 .expect("all diagonal entries are nonzero");
@@ -400,7 +410,7 @@ fn every_real_certificate_crosses_every_lattice_carrier() {
                 reason = "Clippy 1.100 extended this lint; the index loop is kept so generated code is unchanged"
             )]
             for column in 0..3 {
-                assert_same_real(
+                assert_consistent_real(
                     &matrix3_round_trip[row][column],
                     &Matrix3::identity()[row][column],
                     context,
@@ -458,19 +468,19 @@ fn every_ordered_pair_of_real_certificates_crosses_lattice_arithmetic() {
             let context = format!("{} with {}", left.certificate, right.certificate);
             let lhs2 = Vector2::new([left.value.clone(), right.value.clone()]);
             let rhs2 = Vector2::new([right.value.clone(), left.value.clone()]);
-            assert_same_real(&lhs2.dot(&rhs2), &rhs2.dot(&lhs2), &context);
-            assert_same_real(&lhs2.wedge(&rhs2), &-rhs2.wedge(&lhs2), &context);
+            assert_consistent_real(&lhs2.dot(&rhs2), &rhs2.dot(&lhs2), &context);
+            assert_consistent_real(&lhs2.wedge(&rhs2), &-rhs2.wedge(&lhs2), &context);
 
             let lhs3 = Vector3::new([left.value.clone(), right.value.clone(), Real::one()]);
             let rhs3 = Vector3::new([right.value.clone(), Real::one(), left.value.clone()]);
-            assert_same_real(&lhs3.dot(&rhs3), &rhs3.dot(&lhs3), &context);
+            assert_consistent_real(&lhs3.dot(&rhs3), &rhs3.dot(&lhs3), &context);
 
             let complex_left = Complex::new(left.value.clone(), right.value.clone());
             let complex_right = Complex::new(right.value.clone(), left.value.clone());
             let forward = &complex_left * &complex_right;
             let reverse = &complex_right * &complex_left;
-            assert_same_real(&forward.re, &reverse.re, &context);
-            assert_same_real(&forward.im, &reverse.im, &context);
+            assert_consistent_real(&forward.re, &reverse.re, &context);
+            assert_consistent_real(&forward.im, &reverse.im, &context);
 
             let matrix = Matrix3::new([
                 [left.value.clone(), Real::one(), Real::zero()],
@@ -517,7 +527,7 @@ fn serialized_certificate_tags_make_the_private_inventory_drift_detecting() {
             "{} round trip",
             case.certificate
         );
-        assert_same_real(&restored, &case.value, case.certificate);
+        assert_consistent_real(&restored, &case.value, case.certificate);
     }
 
     let error = serde_json::from_value::<Real>(serde_json::json!({

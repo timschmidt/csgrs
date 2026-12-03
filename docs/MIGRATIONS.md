@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Sparse Bareiss evidence (2026-12-03)
+
+Callers that persist triangular coefficients or pivots should regenerate them
+for sparse systems with skipped elimination steps. Each upper entry now has
+the fraction-free scale of its bordered minor, including in disconnected
+blocks. The solution remains in source-column order. Symbolic pivot status
+refers to the original entry in the selected source row after earlier swaps.
+A fill pivot may have no such entry. An unresolved numeric entry test carries
+the elimination step at which it failed.
+
 ## Solver singularity, simplex limits and collision evidence (2026-12-03)
 
 A dense Bareiss solve now reports the failed elimination column when it proves
