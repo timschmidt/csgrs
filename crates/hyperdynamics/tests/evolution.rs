@@ -1,3 +1,4 @@
+//! Finite-horizon composition and explicit failure of source-bound dyadic steps.
 #![cfg(feature = "field")]
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition, FieldError,
@@ -12,24 +13,33 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionError, ExpressionProgram},
     work_budget::CancellationToken,
 };
+/// Time input placed after the reversed state bindings.
 const T: SymbolId = SymbolId(100);
+/// First state coordinate for the scalar or oscillator field.
 const X: SymbolId = SymbolId(0);
+/// Velocity coordinate in the planar oscillator.
 const V: SymbolId = SymbolId(1);
+/// Form a closed interval with integer endpoints.
 fn d(a: i64, b: i64) -> DyadicInterval {
     scaled(a, b, 0)
 }
+/// Form a closed interval whose endpoint coefficients share a power of two.
 fn scaled(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Start an independent field operation with default limits.
 fn b() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Supply arithmetic work for checking reference enclosures outside the integrator.
 fn scalar() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Refer to the first state coordinate in an expression.
 fn x() -> Expr {
     Expr::anonymous_symbol(X)
 }
+/// Compile in reversed source order and retain the original state order for reconstruction.
 fn definition<const N: usize>(outputs: &[Expr]) -> FieldDefinition {
     let states: Vec<_> = (0..N).map(|i| SymbolId(i as u32)).collect();
     let mut variables = states.clone();
@@ -47,9 +57,11 @@ fn definition<const N: usize>(outputs: &[Expr]) -> FieldDefinition {
         state: states,
     }
 }
+/// Rebuild the source-bound field and Jacobian from the fixture definition.
 fn field<const N: usize>(outputs: &[Expr]) -> ExpressionField<N> {
     ExpressionField::from_definition(definition::<N>(outputs), &mut b()).unwrap()
 }
+/// Start evolution at exact time zero with the given initial lanes and horizon.
 fn request<const N: usize>(
     end: DyadicInterval,
     initial: [DyadicInterval; N],
@@ -60,6 +72,7 @@ fn request<const N: usize>(
         initial: BoxN::new(initial).unwrap(),
     }
 }
+/// Check that accepted segments compose and reconstruct each expansion and halving from its predecessor.
 fn complete<const N: usize>(r: &EvolutionReport<N>) {
     assert!(
         matches!(r.status(), EvolutionStatus::Completed),
@@ -143,6 +156,7 @@ fn complete<const N: usize>(r: &EvolutionReport<N>) {
     }
 }
 
+/// Check both ends of an uncertain constant flow through a shortened final step and subsequent integration.
 #[test]
 fn constant_uncertainty_exact_horizon_cap_and_endpoint_reuse() {
     for c in -3..=3 {
@@ -186,14 +200,17 @@ fn constant_uncertainty_exact_horizon_cap_and_endpoint_reuse() {
     }
 }
 
+/// Read the rational value of a certified singleton dyadic time.
 fn rational_point(d: &DyadicInterval) -> Rational {
     let r = d.to_rational(&mut scalar()).unwrap();
     assert!(r.is_singleton());
     r.lower().unwrap().clone()
 }
+/// Round the reference rational outward on the grid with exponent −80.
 fn enclosure(r: &Rational) -> DyadicInterval {
     DyadicInterval::from_rational(r, -80, &mut scalar()).unwrap()
 }
+/// Require the reported interval to contain the independently derived enclosure.
 fn included(value: &DyadicInterval, container: &DyadicInterval) {
     assert!(
         value.subset_of(container, &mut scalar()).unwrap(),
@@ -201,6 +218,7 @@ fn included(value: &DyadicInterval, container: &DyadicInterval) {
     );
 }
 
+/// Validate the affine integral, forced halving, exponential and oscillator Taylor bounds, and rational Riccati flow.
 #[test]
 fn time_affine_oscillator_and_riccati_have_independent_analytic_controls() {
     let f = field::<1>(&[Expr::int(2) * Expr::anonymous_symbol(T) + Expr::int(3)]);
@@ -341,6 +359,7 @@ fn time_affine_oscillator_and_riccati_have_independent_analytic_controls() {
     }
 }
 
+/// Exercise step and halving limits, retained domain failures and refusal to certify a singular horizon.
 #[test]
 fn stopped_horizons_retain_certified_prefix_and_every_rejection() {
     let f = field::<1>(&[Expr::int(1)]);
@@ -426,6 +445,7 @@ fn stopped_horizons_retain_certified_prefix_and_every_rejection() {
     );
 }
 
+/// Check input-validation order for unit and empty states and a zero-duration identity.
 #[test]
 fn zero_horizon_empty_unit_and_invalid_inputs_are_distinct() {
     let f = field::<0>(&[]);
@@ -487,6 +507,7 @@ fn zero_horizon_empty_unit_and_invalid_inputs_are_distinct() {
     assert!(identity.attempts().is_empty());
 }
 
+/// Measure shared counters and withhold whole-horizon success on final-check failure, cancellation or exhausted entries.
 #[test]
 fn aggregate_work_limits_final_check_cancellation_and_retry() {
     let f = field::<1>(&[Expr::int(1)]);
@@ -534,7 +555,12 @@ fn aggregate_work_limits_final_check_cancellation_and_retry() {
             ..p
         }),
     );
-    assert!(matches!(graph.status(), EvolutionStatus::Stopped(_)));
+    assert!(matches!(
+        graph.status(),
+        EvolutionStatus::Stopped(EvolutionFailure::Field(FieldError::Expression(
+            ExpressionError::WorkExhausted
+        )))
+    ));
     assert!(graph.end_enclosure().is_none());
     let mut two = EnclosureBudget::new(EnclosurePolicy {
         graph_work: 2 * gw,
@@ -575,9 +601,11 @@ fn aggregate_work_limits_final_check_cancellation_and_retry() {
     complete(&f.integrate(req, options, &mut b()));
 }
 
+/// Compare reconstructed attempts and certified endpoints in a fresh process and check a changed request.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_replay_rebuilds_all_attempts_and_rejects_changed_requests() {
+    /// Serialize each attempt’s proposal, provenance and completed evidence alongside the final result.
     fn signature(r: &EvolutionReport<1>) -> String {
         complete(r);
         let attempts: Vec<_> = r
@@ -618,6 +646,7 @@ fn fresh_process_replay_rebuilds_all_attempts_and_rejects_changed_requests() {
         ))
         .unwrap()
     }
+    /// Pass only replay inputs to the receiver.
     const KEY: &str = "HYPERDYNAMICS_EVOLUTION_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         let (source, request, options, policy): (
@@ -677,6 +706,7 @@ fn fresh_process_replay_rebuilds_all_attempts_and_rejects_changed_requests() {
     assert_eq!(signature(&original), expected);
 }
 
+/// Check crossing time zero, a zero accepted-step allowance and overflow at the smallest representable halving.
 #[test]
 fn negative_start_time_and_unrepresentable_halving_keep_exact_semantics() {
     let f = field::<1>(&[Expr::int(1)]);
@@ -732,6 +762,7 @@ fn negative_start_time_and_unrepresentable_halving_keep_exact_semantics() {
     assert!(underflow.end_enclosure().is_none());
 }
 
+/// Select the native receiver executable or configured WASI replay driver.
 #[cfg(feature = "serde")]
 #[path = "support/replay.rs"]
 mod replay;

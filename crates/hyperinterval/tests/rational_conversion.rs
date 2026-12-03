@@ -1,13 +1,16 @@
+//! Outward grid bounds and work admission for canonical and unreduced rational inputs.
 #![cfg(all(feature = "dyadic", feature = "rational"))]
 
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError, RationalInterval};
 use hyperreal::Rational;
 use num_bigint::{BigInt, BigUint};
 
+/// Supply a fresh budget for a reference conversion or an independent retry.
 fn budget() -> DyadicBudget {
     DyadicBudget::new(16_384, 1_000_000_000_000)
 }
 
+/// Compare floor and ceiling against Euclidean integer division, then consume the dyadic result in native set and subtraction operations.
 #[test]
 fn rational_grid_bounds_match_independent_integer_extrema_and_compose() {
     for n in -20_i128..=20 {
@@ -58,6 +61,7 @@ fn rational_grid_bounds_match_independent_integer_extrema_and_compose() {
     }
 }
 
+/// Check rejection before copying large inputs, exact work thresholds and extreme grid exponents.
 #[test]
 fn rational_conversion_limits_precede_copies_and_retry_is_independent() {
     for bits in [128_usize, 4096, 131072] {
@@ -111,6 +115,7 @@ fn rational_conversion_limits_precede_copies_and_retry_is_independent() {
     }
 }
 
+/// Convert lazy line-intersection coordinates before and after reading their canonical forms and compare the remaining work.
 #[test]
 fn lazy_rational_conversion_keeps_stored_parts_and_cache_independent_cost() {
     let line = hyperreal::ExactDyadicLine2::from_f64([0.0, 0.0], [6.0, 6.0]).unwrap();
@@ -143,6 +148,7 @@ fn lazy_rational_conversion_keeps_stored_parts_and_cache_independent_cost() {
     );
 }
 
+/// Pin zero refinement and canonicalization dispatch for exact rational coordinates and an oversized coefficient.
 #[cfg(all(feature = "hyperreal", feature = "dispatch-trace"))]
 #[test]
 fn rational_bridge_does_not_dispatch_refinement_or_canonicalization() {

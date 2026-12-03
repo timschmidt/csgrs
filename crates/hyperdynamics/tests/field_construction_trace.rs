@@ -1,3 +1,4 @@
+//! Construction receipts for fields with reordered time and state bindings.
 #![cfg(all(feature = "field", feature = "dispatch-trace", feature = "serde"))]
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
@@ -8,6 +9,7 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// Pin constructor dispatch counts, rational temporaries, graph work and structural identity for constant, linear and rational fields.
 #[test]
 fn validated_source_construction_preserves_dispatch_and_work() {
     let [time, x, v] = [SymbolId(100), SymbolId(0), SymbolId(1)];

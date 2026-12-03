@@ -45,14 +45,19 @@ pub enum PicardFailure {
     /// Final endpoint inclusion was not established.
     EndNotCertified,
     /// Native validation, domain, regularity, resource or cancellation failure.
-    Field(FieldError),
+    Field(
+        /// Diagnostic returned by the rejected field or enclosure operation.
+        FieldError,
+    ),
 }
 impl fmt::Display for PicardFailure {
+    /// Include the failing stage or nested diagnostic in the step description.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Picard step: {self:?}")
     }
 }
 impl std::error::Error for PicardFailure {
+    /// Expose the field diagnostic for native evaluation or admission failures.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Field(error) => Some(error),
@@ -61,21 +66,25 @@ impl std::error::Error for PicardFailure {
     }
 }
 impl From<FieldError> for PicardFailure {
+    /// Carry the field diagnostic into the rejected step.
     fn from(error: FieldError) -> Self {
         Self::Field(error)
     }
 }
 impl From<ExpressionError> for PicardFailure {
+    /// Preserve the expression stage and its failure through the field diagnostic.
     fn from(error: ExpressionError) -> Self {
         Self::Field(error.into())
     }
 }
 impl From<IntervalError> for PicardFailure {
+    /// Preserve a scalar arithmetic or admission failure.
     fn from(error: IntervalError) -> Self {
         Self::Field(error.into())
     }
 }
 impl From<IntervalLatticeError> for PicardFailure {
+    /// Preserve the Cartesian enclosure error, including its scalar cause.
     fn from(error: IntervalLatticeError) -> Self {
         Self::Field(error.into())
     }
@@ -89,7 +98,10 @@ pub enum PicardStatus {
     /// The initial set is empty; no existence claim is made.
     Empty,
     /// The proposal failed or its proof is unavailable. This is not no-solution evidence.
-    Rejected(PicardFailure),
+    Rejected(
+        /// First failed requirement in this proposal.
+        PicardFailure,
+    ),
 }
 
 /// Retained intermediate enclosures, including those from a rejected proposal.
@@ -97,13 +109,21 @@ pub enum PicardStatus {
 /// inclusions, not by themselves a trajectory certificate.
 #[derive(Clone, Debug, Default)]
 pub struct PicardEvidence<const N: usize> {
+    /// Hull of the validated start and end times.
     time: Option<DyadicInterval>,
+    /// Positive singleton step length shared by the contraction and endpoint checks.
     duration: Option<DyadicInterval>,
+    /// Source values on the time interval and candidate after the regularity check.
     image: Option<IntervalVector<DyadicInterval, N>>,
+    /// State partials from the same regular evaluation, in output and state order.
     jacobian: Option<IntervalMatrix<DyadicInterval, N, N>>,
+    /// Initial box plus the field image scaled by all elapsed times in the step.
     picard_image: Option<BoxN<DyadicInterval, N>>,
+    /// Infinity norm enclosure of the candidate’s state Jacobian.
     lipschitz: Option<DyadicInterval>,
+    /// Duration times the norm bound used in the strict comparison with one.
     contraction: Option<DyadicInterval>,
+    /// Initial box plus the full-duration contribution, retained even if its inclusion check fails.
     end: Option<BoxN<DyadicInterval, N>>,
 }
 impl<const N: usize> PicardEvidence<N> {
@@ -148,10 +168,15 @@ impl<const N: usize> PicardEvidence<N> {
 /// rejected partial stages are available separately through `evidence`.
 #[derive(Clone, Debug)]
 pub struct PicardReport<const N: usize> {
+    /// Exact source and coordinate mapping used to evaluate this proposal.
     identity: FieldIdentity,
+    /// Owned proposal, including the original initial set and candidate.
     proposal: PicardProposal<N>,
+    /// Admission and rounding policy in effect on entry.
     policy: EnclosurePolicy,
+    /// Intermediate enclosures installed as each stage finishes.
     evidence: PicardEvidence<N>,
+    /// Outcome gating access to the certified tube and endpoint.
     status: PicardStatus,
 }
 impl<const N: usize> PicardReport<N> {
@@ -217,6 +242,7 @@ impl<const N: usize> ExpressionField<N> {
         report
     }
 
+    /// Check forward time, regularity, self-inclusion and strict contraction on one shared budget. Retain completed stages through the final endpoint check.
     fn verify_step(
         &self,
         proposal: &PicardProposal<N>,

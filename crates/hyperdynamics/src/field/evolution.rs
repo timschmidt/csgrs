@@ -34,6 +34,7 @@ pub struct EvolutionOptions {
     pub maximum_expansions: u32,
 }
 impl Default for EvolutionOptions {
+    /// Use the remaining horizon as the initial duration, with up to 256 segments, 16 halvings per segment and four expansions per duration.
     fn default() -> Self {
         Self {
             maximum_step: None,
@@ -66,10 +67,15 @@ pub enum CandidateSource {
 /// One actual invocation of the source-bound step verifier.
 #[derive(Clone, Debug)]
 pub struct EvolutionAttempt<const N: usize> {
+    /// Index of the next accepted segment at the time of this attempt.
     segment: usize,
+    /// Number of exact duration halvings since starting this segment.
     halvings: u32,
+    /// Number of candidate expansions at this duration.
     expansions: u32,
+    /// Recipe identifying the candidate seed or its preceding attempt.
     source: CandidateSource,
+    /// Complete one-step result, including stages reached by a rejected proposal.
     report: PicardReport<N>,
 }
 impl<const N: usize> EvolutionAttempt<N> {
@@ -117,16 +123,24 @@ pub enum EvolutionFailure {
     /// Exact strict progress could not be established.
     NonProgress,
     /// A step failure for which the proposal search has no retry rule.
-    Step(PicardFailure),
+    Step(
+        /// First local verification failure outside the search retry rules.
+        PicardFailure,
+    ),
     /// Native preparation, resource or cancellation failure.
-    Field(FieldError),
+    Field(
+        /// Diagnostic from preparation, arithmetic or shared admission.
+        FieldError,
+    ),
 }
 impl fmt::Display for EvolutionFailure {
+    /// Identify the failed evolution stage and its diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "dyadic evolution: {self:?}")
     }
 }
 impl std::error::Error for EvolutionFailure {
+    /// Expose a nested step or native field failure when present.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Step(e) => Some(e),
@@ -136,21 +150,25 @@ impl std::error::Error for EvolutionFailure {
     }
 }
 impl From<FieldError> for EvolutionFailure {
+    /// Preserve the field preparation failure in the horizon report.
     fn from(e: FieldError) -> Self {
         Self::Field(e)
     }
 }
 impl From<ExpressionError> for EvolutionFailure {
+    /// Keep a graph validation, work or cancellation failure as a typed source.
     fn from(e: ExpressionError) -> Self {
         Self::Field(e.into())
     }
 }
 impl From<IntervalError> for EvolutionFailure {
+    /// Keep a scalar arithmetic or admission failure as a typed source.
     fn from(e: IntervalError) -> Self {
         Self::Field(e.into())
     }
 }
 impl From<IntervalLatticeError> for EvolutionFailure {
+    /// Preserve a Cartesian enclosure failure during proposal construction.
     fn from(e: IntervalLatticeError) -> Self {
         Self::Field(e.into())
     }
@@ -166,7 +184,10 @@ pub enum EvolutionStatus {
     /// Successful empty initial-set evolution, after input validation.
     Empty,
     /// Only the explicitly retained prefix, if any, is certified.
-    Stopped(EvolutionFailure),
+    Stopped(
+        /// Failure that ended the whole-horizon search.
+        EvolutionFailure,
+    ),
 }
 
 /// Immutable source-bound evolution with ordered attempts and accepted segments.
@@ -177,12 +198,19 @@ pub enum EvolutionStatus {
 /// reachable-set equality or cross-segment correlation is claimed.
 #[derive(Clone, Debug)]
 pub struct EvolutionReport<const N: usize> {
+    /// Original field graph with its coordinate interpretation.
     identity: FieldIdentity,
+    /// Initial uncertainty and exact requested time endpoints.
     request: EvolutionRequest<N>,
+    /// Search limits supplied for this horizon.
     options: EvolutionOptions,
+    /// Graph and scalar admission policy shared throughout this attempt.
     policy: EnclosurePolicy,
+    /// Verifier calls in execution order, including the rejected candidates.
     attempts: Vec<EvolutionAttempt<N>>,
+    /// Indices of admitted contiguous steps in the attempt list.
     segments: Vec<usize>,
+    /// Outcome after search and the final horizon check.
     status: EvolutionStatus,
 }
 impl<const N: usize> EvolutionReport<N> {
@@ -286,8 +314,8 @@ impl<const N: usize> ExpressionField<N> {
         report
     }
 
-    // Reachability selects a tighter untrusted proposal. The search and
-    // source-bound verifier remain shared with the original public entry point.
+    /// Expand by width growth beyond the initial box when constructing a reachability
+    /// candidate. Every attempted step still goes through the source-bound verifier.
     #[cfg(feature = "reachability")]
     pub(super) fn integrate_displacement(
         &self,
@@ -311,6 +339,7 @@ impl<const N: usize> ExpressionField<N> {
         report
     }
 
+    /// Advance the contiguous certified prefix under the shared budget. Rebuild the seed after each exact halving and check the final time before publishing completion.
     fn evolve<#[cfg(feature = "reachability")] const DISPLACEMENT: bool>(
         &self,
         report: &mut EvolutionReport<N>,
@@ -513,6 +542,7 @@ impl<const N: usize> ExpressionField<N> {
     }
 }
 
+/// Copy a state through its hull with the empty box, charging the graph and dyadic counters.
 pub(super) fn copy_state<const N: usize>(
     state: &BoxN<DyadicInterval, N>,
     budget: &mut EnclosureBudget,
@@ -521,8 +551,8 @@ pub(super) fn copy_state<const N: usize>(
     Ok(state.hull(&BoxN::empty()?, &mut budget.arithmetic)?)
 }
 
-// Domain overestimation can improve on a smaller interval. Resource failures,
-// unavailable representations and invalid inputs are not relabeled as retries.
+/// Identify failures that a smaller duration or a different candidate may resolve.
+/// Domain retries cover an empty scalar domain, a zero-containing divisor or a pole.
 fn retryable(reason: &PicardFailure) -> bool {
     matches!(
         reason,

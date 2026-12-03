@@ -1,3 +1,4 @@
+//! Locate the executable used to reconstruct a serialized field in a fresh process.
 use std::{io, path::PathBuf};
 
 /// Fresh native replays use the current test executable. The conformance

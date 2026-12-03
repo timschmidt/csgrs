@@ -1,3 +1,4 @@
+//! Exact physical-time mapping and normalization of source-bound field proofs.
 #![cfg(feature = "field")]
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
@@ -14,20 +15,27 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionError, ExpressionProgram},
     work_budget::CancellationToken,
 };
+/// Physical time symbol, distinct from the state indices.
 const T: SymbolId = SymbolId(100);
+/// First state coordinate for the scalar fixtures.
 const X: SymbolId = SymbolId(0);
+/// Construct an exact fraction from a signed numerator and positive denominator.
 fn q(n: i64, d: u64) -> Rational {
     Rational::fraction(n, d).unwrap()
 }
+/// Enclose an initial state between two integer endpoints.
 fn d(a: i64, b: i64) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), 0).unwrap()
 }
+/// Start an independent field attempt with the default policy.
 fn b() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Provide arithmetic work for converting reference bounds outside the field budget.
 fn scalar() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Bind a graph with reversed state inputs and an interleaved time variable.
 fn field<const N: usize>(outputs: &[Expr]) -> ExpressionField<N> {
     let state: Vec<_> = (0..N).map(|i| SymbolId(i as u32)).collect();
     let mut variables = state.clone();
@@ -49,12 +57,14 @@ fn field<const N: usize>(outputs: &[Expr]) -> ExpressionField<N> {
     )
     .unwrap()
 }
+/// Limit a normalized step to one quarter of the chart.
 fn quarter_steps() -> EvolutionOptions {
     EvolutionOptions {
         maximum_step: Some(DyadicInterval::point(1.into(), -2).unwrap()),
         ..Default::default()
     }
 }
+/// Convert both dyadic endpoints exactly before checking the reference rational value.
 fn contains(interval: &DyadicInterval, expected: &Rational) {
     assert!(
         interval
@@ -64,6 +74,7 @@ fn contains(interval: &DyadicInterval, expected: &Rational) {
         "{expected:?} outside {interval:?}"
     );
 }
+/// Check source identity, affine endpoint mapping and segment adjacency through the requested horizon.
 fn complete<const N: usize>(r: &ClockEvolution<N>) {
     assert!(
         matches!(r.status(), ClockStatus::Completed),
@@ -98,6 +109,7 @@ fn complete<const N: usize>(r: &ClockEvolution<N>) {
     assert_eq!(&start, clock.end());
 }
 
+/// Translate uncertain initial states through two constant fields and check the exact endpoints of both horizons.
 #[test]
 fn rational_physical_coverage_uncertainty_and_endpoint_composition() {
     for c in -3..=3 {
@@ -137,6 +149,7 @@ fn rational_physical_coverage_uncertainty_and_endpoint_composition() {
     }
 }
 
+/// Check each mapped step against the integral of affine time forcing or the rational Riccati solution.
 #[test]
 fn physical_time_affine_and_nonlinear_flows_have_independent_controls() {
     let source = field::<1>(&[Expr::int(2) * Expr::anonymous_symbol(T) + Expr::int(3)]);
@@ -176,6 +189,7 @@ fn physical_time_affine_and_nonlinear_flows_have_independent_controls() {
     contains(&r.end_enclosure().unwrap().lanes().unwrap()[0], &q(6, 5));
 }
 
+/// Preserve positive durations below ordinary floating resolution and clocks with a 512-bit integer part.
 #[test]
 fn close_and_large_physical_times_are_not_demoted() {
     let power = |n| (0..n).fold(Rational::one(), |a, _| a * Rational::from(2));
@@ -196,6 +210,7 @@ fn close_and_large_physical_times_are_not_demoted() {
     }
 }
 
+/// Separate identity, empty input, invalid step options, a singular source and the inhabited zero-dimensional state.
 #[test]
 fn zero_horizon_empty_unit_and_invalid_inputs_keep_distinct_meanings() {
     let source = field::<1>(&[Expr::int(1) / Expr::anonymous_symbol(X)]);
@@ -256,6 +271,7 @@ fn zero_horizon_empty_unit_and_invalid_inputs_keep_distinct_meanings() {
     assert!(!unit.end_enclosure().unwrap().is_empty());
 }
 
+/// Measure admission at construction and final mapping and preserve a stopped run’s certified physical prefix.
 #[test]
 fn construction_and_materialization_share_admission_and_preserve_failure_scope() {
     let source = field::<1>(&[Expr::int(1)]);
@@ -392,9 +408,11 @@ fn construction_and_materialization_share_admission_and_preserve_failure_scope()
     complete(&f.integrate(initial, quarter_steps(), &mut b()));
 }
 
+/// Regenerate the physical clock and normalized proofs, then exercise a changed end and an invalid source reference.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_replay_rebuilds_clock_and_rejects_invalid_source() {
+    /// Serialize the regenerated chart, attempted steps and mapped prefix for cross-process comparison.
     fn signature(r: &ClockEvolution<1>) -> String {
         complete(r);
         let attempts: Vec<_> = r
@@ -436,6 +454,7 @@ fn fresh_process_replay_rebuilds_clock_and_rejects_invalid_source() {
         ))
         .unwrap()
     }
+    /// Carry only the field, initial set, options and policy to the replay process.
     const KEY: &str = "HYPERDYNAMICS_RATIONAL_TIME_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         let (definition, initial, options, policy): (
@@ -511,6 +530,7 @@ fn fresh_process_replay_rebuilds_clock_and_rejects_invalid_source() {
     assert_eq!(signature(&original), expected);
 }
 
+/// Select the binary used for independent clock reconstruction.
 #[cfg(feature = "serde")]
 #[path = "support/replay.rs"]
 mod replay;

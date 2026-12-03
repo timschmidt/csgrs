@@ -12,9 +12,11 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
+/// Make an exact closed interval with integer endpoints.
 fn d(a: i64, b: i64) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), 0).unwrap()
 }
+/// Evaluate the forced oscillator and its Jacobian, compose two certified steps and integrate dyadic and rational horizons.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [time, x, v] = [SymbolId(0), SymbolId(1), SymbolId(2)];
     let source = ExpressionProgram::compile(

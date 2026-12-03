@@ -26,8 +26,11 @@ pub struct RationalTimeDefinition {
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct RationalClock {
+    /// Physical origin of the normalized chart.
     start: Rational,
+    /// Requested physical horizon, validated against the origin.
     end: Rational,
+    /// Exact nonnegative scale obtained by subtracting start from end.
     duration: Rational,
 }
 impl RationalClock {
@@ -53,14 +56,19 @@ pub enum ClockError {
     /// Materialized physical coverage did not match the requested horizon.
     ClockMismatch,
     /// Source validation, native admission, resource or cancellation failure.
-    Field(FieldError),
+    Field(
+        /// Underlying source, graph or arithmetic diagnostic.
+        FieldError,
+    ),
 }
 impl fmt::Display for ClockError {
+    /// Format the rational clock diagnostic with its variant and details.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "rational clock: {self:?}")
     }
 }
 impl std::error::Error for ClockError {
+    /// Expose a nested field error when clock construction or mapping reached that layer.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Field(e) => Some(e),
@@ -69,26 +77,34 @@ impl std::error::Error for ClockError {
     }
 }
 impl From<FieldError> for ClockError {
+    /// Retain the original field diagnostic for error chaining.
     fn from(e: FieldError) -> Self {
         Self::Field(e)
     }
 }
 impl From<ExpressionError> for ClockError {
+    /// Wrap the expression admission error through the field layer.
     fn from(e: ExpressionError) -> Self {
         Self::Field(e.into())
     }
 }
 impl From<IntervalError> for ClockError {
+    /// Wrap the scalar arithmetic or admission error through the field layer.
     fn from(e: IntervalError) -> Self {
         Self::Field(e.into())
     }
 }
 
+/// Shared association between the physical source, its chart and the field in normalized time.
 #[derive(Debug)]
 struct RationalTimeData<const N: usize> {
+    /// Physical source graph and time/state symbol order before substitution.
     original: FieldIdentity,
+    /// Validated affine map from normalized to physical time.
     clock: RationalClock,
+    /// Source-bound substitution and output scaling for the chain rule.
     transformation: AffineProgram,
+    /// Field used by the dyadic integrator in the chart.
     normalized: ExpressionField<N>,
 }
 
@@ -100,6 +116,7 @@ struct RationalTimeData<const N: usize> {
 /// heap; the existing resource exclusions remain explicit.
 #[derive(Clone, Debug)]
 pub struct RationalTimeField<const N: usize> {
+    /// Shared immutable chart and both source identities.
     data: Arc<RationalTimeData<N>>,
 }
 impl<const N: usize> ExpressionField<N> {
@@ -236,11 +253,16 @@ impl<const N: usize> RationalTimeField<N> {
 }
 #[cfg(feature = "serde")]
 impl<const N: usize> serde::Serialize for RationalTimeField<N> {
+    /// Write the original identity and rational endpoints so replay can rebuild the chart.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        /// Borrow the physical definition for serialization without copying its graph.
         #[derive(serde::Serialize)]
         struct DefinitionRef<'a> {
+            /// Original graph and coordinate bindings.
             source: &'a FieldIdentity,
+            /// Exact physical origin supplied to reconstruction.
             start: &'a Rational,
+            /// Exact physical endpoint supplied to reconstruction.
             end: &'a Rational,
         }
         DefinitionRef {
@@ -257,16 +279,24 @@ impl<const N: usize> serde::Serialize for RationalTimeField<N> {
 #[derive(Clone, Debug)]
 pub enum ClockFailure {
     /// The normalized integrator did not certify the complete horizon.
-    Evolution(EvolutionFailure),
+    Evolution(
+        /// Failure retained from the normalized integrator.
+        EvolutionFailure,
+    ),
     /// Physical evidence materialization failed after normalized integration.
-    Mapping(ClockError),
+    Mapping(
+        /// Failure while materializing or checking exact segment times.
+        ClockError,
+    ),
 }
 impl fmt::Display for ClockFailure {
+    /// Format the failed stage and its diagnostic for the physical horizon.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "physical evolution: {self:?}")
     }
 }
 impl std::error::Error for ClockFailure {
+    /// Expose the normalized evolution or physical mapping cause.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Evolution(e) => Some(e),
@@ -284,14 +314,20 @@ pub enum ClockStatus {
     /// Successful empty evolution after validation.
     Empty,
     /// Only explicitly materialized prefix evidence is available.
-    Stopped(ClockFailure),
+    Stopped(
+        /// First failure governing whole-horizon access.
+        ClockFailure,
+    ),
 }
 
 /// A certified normalized segment bound to its exact physical time interval.
 #[derive(Clone, Copy, Debug)]
 pub struct RationalSegment<'a, const N: usize> {
+    /// Clock and source binding shared by all segments of this report.
     field: &'a RationalTimeField<N>,
+    /// Materialized exact physical interval corresponding to this accepted step.
     time: &'a RationalInterval,
+    /// Certified dyadic step in normalized time.
     proof: &'a PicardReport<N>,
 }
 impl<'a, const N: usize> RationalSegment<'a, N> {
@@ -326,10 +362,15 @@ impl<'a, const N: usize> RationalSegment<'a, N> {
 /// or generated transformation is deserialized as a proof.
 #[derive(Clone, Debug)]
 pub struct ClockEvolution<const N: usize> {
+    /// Original and normalized definitions linked by the physical clock.
     field: RationalTimeField<N>,
+    /// All attempted normalized steps, including failures.
     normalized: EvolutionReport<N>,
+    /// Contiguous physical intervals in accepted-step order, up to the last successful mapping.
     physical: Vec<RationalInterval>,
+    /// First failure translating segment times or validating their final endpoint.
     mapping_error: Option<ClockError>,
+    /// Physical outcome, with a stopped normalized evolution taking failure precedence.
     status: ClockStatus,
 }
 impl<const N: usize> ClockEvolution<N> {
@@ -388,6 +429,7 @@ impl<const N: usize> ClockEvolution<N> {
             ClockStatus::Stopped(_) => None,
         }
     }
+    /// Map each accepted step endpoint to exact physical time using the remaining budget. Keep completed intervals if a later mapping or final equality check fails.
     fn materialize(&mut self, budget: &mut EnclosureBudget) -> Result<(), ClockError> {
         budget.graph.charge(0)?;
         for segment in self.normalized.segments() {

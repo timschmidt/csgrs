@@ -1,3 +1,4 @@
+//! Source-bound field images, Jacobians and one-step existence certificates.
 #![cfg(feature = "field")]
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
@@ -14,16 +15,22 @@ use hypersolve::{
     },
     work_budget::CancellationToken,
 };
+/// Independent time coordinate in the source graphs.
 const T: SymbolId = SymbolId(10);
+/// First state symbol, assigned independently of its source input position.
 const X: SymbolId = SymbolId(20);
+/// Second state symbol for reordered multivariate fields.
 const V: SymbolId = SymbolId(30);
+/// Build the closed integer-endpoint interval used for exact box comparisons.
 fn d(a: i64, b: i64) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), 0).unwrap()
 }
+/// Supply a fresh default enclosure budget for an independent attempt.
 fn b() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
 
+/// Check aggregate graph entries, exact work consumption and cancellation across compile and replay.
 #[test]
 fn graph_adapter_shares_entry_limits_and_work_across_source_replay() {
     let policy = EnclosurePolicy {
@@ -76,6 +83,7 @@ fn graph_adapter_shares_entry_limits_and_work_across_source_replay() {
     ));
 }
 
+/// Refuse the oversized constant before either field output is published and retry under the default policy.
 #[test]
 fn rational_constants_obey_native_size_limits_and_retry_through_field_operations() {
     let exact = 1_000_000_000_000_i64;
@@ -114,9 +122,11 @@ fn rational_constants_obey_native_size_limits_and_retry_through_field_operations
         IntervalMatrix::new([[d(0, 0)]]).unwrap()
     );
 }
+/// Refer to the graph input with the supplied symbol identity.
 fn variable(id: SymbolId) -> Expr {
     Expr::anonymous_symbol(id)
 }
+/// Compile the given source order and bind its field outputs to the requested state order and time.
 fn definition(outputs: &[Expr], variables: &[SymbolId], state: &[SymbolId]) -> FieldDefinition {
     let source = ExpressionProgram::compile(
         outputs,
@@ -130,12 +140,14 @@ fn definition(outputs: &[Expr], variables: &[SymbolId], state: &[SymbolId]) -> F
         state: state.to_vec(),
     }
 }
+/// Build a time-dependent affine output with separate coefficients for both state variables.
 fn affine(a: i64, c: i64, e: i64, k: i64) -> Expr {
     Expr::int(a) * variable(T)
         + Expr::int(c) * variable(X)
         + Expr::int(e) * variable(V)
         + Expr::int(k)
 }
+/// Compute affine extrema by selecting the minimizing and maximizing endpoint of each independent term.
 fn extrema(terms: &[(i64, i64, i64)], k: i64) -> DyadicInterval {
     let mut lo = k;
     let mut hi = k;
@@ -146,6 +158,7 @@ fn extrema(terms: &[(i64, i64, i64)], k: i64) -> DyadicInterval {
     d(lo, hi)
 }
 
+/// Compare field images and Jacobians against exact extrema and coefficients with permuted input bindings.
 #[test]
 fn reordered_time_and_state_bindings_have_independent_affine_images() {
     for a in -2..=2 {
@@ -191,6 +204,7 @@ fn reordered_time_and_state_bindings_have_independent_affine_images() {
     }
 }
 
+/// Exercise a cubic derivative, a square-root endpoint and the original domain guard of a zero power.
 #[test]
 fn nonlinear_fields_keep_the_source_domain_and_distinguish_derivative_failure() {
     let field = ExpressionField::<1>::from_definition(
@@ -250,6 +264,7 @@ fn nonlinear_fields_keep_the_source_domain_and_distinguish_derivative_failure() 
     );
 }
 
+/// Distinguish empty operands from the inhabited Cartesian product with no state coordinates.
 #[test]
 fn canonical_empty_and_zero_dimensional_unit_products_remain_distinct() {
     let unit = ExpressionField::<0>::from_definition(definition(&[], &[T], &[]), &mut b()).unwrap();
@@ -299,6 +314,7 @@ fn canonical_empty_and_zero_dimensional_unit_products_remain_distinct() {
     ));
 }
 
+/// Reject malformed graph references, coordinate aliases and incompatible source or state dimensions.
 #[test]
 fn shape_bindings_and_source_references_are_validated_before_use() {
     let base = definition(&[variable(X), variable(V)], &[T, X, V], &[X, V]);
@@ -365,6 +381,7 @@ fn shape_bindings_and_source_references_are_validated_before_use() {
     ));
 }
 
+/// Measure exact combined work, exercise cancellation and precision changes, and repeat the same Jacobian query.
 #[test]
 fn policy_transitions_work_boundaries_cancellation_and_retry_preserve_identity() {
     let data = definition(&[variable(X).powi(2)], &[T, X], &[X]);
@@ -495,6 +512,7 @@ fn policy_transitions_work_boundaries_cancellation_and_retry_preserve_identity()
     assert_eq!(field.jacobian(&time, &state, &mut b()).unwrap(), expected);
 }
 
+/// Rebind a shared graph to a different state order and compare both identities and images.
 #[test]
 fn identity_includes_coordinate_order_and_remains_immutable_after_reconstruction() {
     let original = definition(
@@ -523,9 +541,11 @@ fn identity_includes_coordinate_order_and_remains_immutable_after_reconstruction
     );
 }
 
+/// Recompile the received square-plus-radical field and check its image and state partial before comparing serialized results.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_replay_revalidates_source_and_regenerates_field_partials() {
+    /// Pass the serialized field definition to the receiver process.
     const KEY: &str = "HYPERDYNAMICS_FIELD_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
         let definition: FieldDefinition = serde_json::from_str(&encoded).unwrap();
@@ -533,6 +553,15 @@ fn fresh_process_replay_revalidates_source_and_regenerates_field_partials() {
         let state = BoxN::new([d(1, 2)]).unwrap();
         let image = field.image(&d(0, 1), &state, &mut b()).unwrap();
         let jacobian = field.jacobian(&d(0, 1), &state, &mut b()).unwrap();
+        // At x=1 and x=2 the exact endpoints are 1+√2 and 4+√2.
+        let range = image.lanes().unwrap()[0]
+            .to_rational(&mut DyadicBudget::new(16384, 1_000_000))
+            .unwrap();
+        let lo = range.lower().unwrap() - hyperreal::Rational::one();
+        let hi = range.upper().unwrap() - hyperreal::Rational::from(4);
+        let two = hyperreal::Rational::from(2);
+        assert!(lo <= hyperreal::Rational::zero() || &lo * &lo <= two);
+        assert!(hi > hyperreal::Rational::zero() && &hi * &hi >= two);
         assert_eq!(jacobian.rows(), Some(&[[d(2, 4)]]));
         println!(
             "FIELD_REPLAY={}",
@@ -576,12 +605,15 @@ fn fresh_process_replay_revalidates_source_and_regenerates_field_partials() {
     assert_eq!(field.identity(), replay.identity());
 }
 
+/// One-step integral enclosures, source regularity and admission at the final proof stage.
 mod picard {
     use super::*;
     use hyperdynamics::field::picard::{PicardFailure, PicardProposal, PicardReport, PicardStatus};
+    /// Build a closed interval from integer coefficients of a shared power of two.
     fn scaled(a: i64, b: i64, e: i32) -> DyadicInterval {
         DyadicInterval::new(a.into(), b.into(), e).unwrap()
     }
+    /// Require a certified step with both trajectory and endpoint enclosures.
     fn certified<const N: usize>(report: &PicardReport<N>) {
         assert!(
             matches!(report.status(), PicardStatus::Certified),
@@ -591,6 +623,7 @@ mod picard {
         assert!(report.end_enclosure().is_some());
         assert!(report.tube().is_some());
     }
+    /// Carry initial uncertainty through consecutive constant-velocity steps and check their exact translated endpoints.
     #[test]
     fn constant_flows_retain_uncertainty_and_compose_exact_endpoints() {
         for c in -3_i64..=3 {
@@ -645,6 +678,7 @@ mod picard {
             }
         }
     }
+    /// Check validated steps against integrated time forcing, oscillator bounds and the rational Riccati solution.
     #[test]
     fn time_dependence_oscillator_and_riccati_have_independent_controls() {
         let field = ExpressionField::<1>::from_definition(
@@ -766,6 +800,7 @@ mod picard {
             PicardStatus::Rejected(PicardFailure::SelfMapNotCertified)
         ));
     }
+    /// Separate source regularity, contraction, self-map and domain failures from proven trajectories.
     #[test]
     fn regularity_and_proposal_failures_do_not_become_trajectory_claims() {
         let time_root = ExpressionField::<1>::from_definition(
@@ -849,6 +884,7 @@ mod picard {
             PicardStatus::Rejected(PicardFailure::Field(_))
         ));
     }
+    /// Validate forward time even for empty inputs and certify the inhabited zero-dimensional step.
     #[test]
     fn empty_initial_and_zero_dimensional_unit_steps_remain_distinct() {
         let field =
@@ -886,6 +922,7 @@ mod picard {
             PicardStatus::Rejected(PicardFailure::InitialOutsideCandidate)
         ));
     }
+    /// Exhaust graph and scalar work separately, including after the endpoint has been computed, then retry.
     #[test]
     fn aggregate_limits_and_last_contribution_failure_precede_certification() {
         let field = ExpressionField::<1>::from_definition(
@@ -938,9 +975,12 @@ mod picard {
             "last contribution must have been materialized"
         );
         assert!(last.end_enclosure().is_none());
+        assert!(last.tube().is_none());
         assert!(matches!(
             last.status(),
-            PicardStatus::Rejected(PicardFailure::Field(_))
+            PicardStatus::Rejected(PicardFailure::Field(FieldError::Lattice(
+                hyperlattice_interval::IntervalLatticeError::Scalar(IntervalError::WorkExhausted)
+            )))
         ));
         let mut two = EnclosureBudget::new(EnclosurePolicy {
             graph_work: 2 * gw,
@@ -965,9 +1005,11 @@ mod picard {
         ));
         certified(&field.certify_step(proposal, &mut b()));
     }
+    /// Regenerate each proof stage in the receiver and reject a changed candidate or a malformed source.
     #[cfg(feature = "serde")]
     #[test]
     fn picard_replay_reexecutes_source_and_candidate_validation_in_a_fresh_process() {
+        /// Serialize source, proposal, policy and completed enclosures after checking certification.
         fn signature(report: &PicardReport<1>) -> String {
             certified(report);
             let e = report.evidence();
@@ -986,6 +1028,7 @@ mod picard {
             ))
             .unwrap()
         }
+        /// Pass proof inputs to the process that repeats certification.
         const KEY: &str = "HYPERDYNAMICS_PICARD_REPLAY";
         if let Ok(encoded) = std::env::var(KEY) {
             let (definition, proposal, policy): (
@@ -1017,7 +1060,15 @@ mod picard {
                 .unwrap();
         let original = field.certify_step(proposal.clone(), &mut b());
         let expected = signature(&original);
-        let child=std::process::Command::new(crate::replay::binary().unwrap()).args(["--exact","picard::picard_replay_reexecutes_source_and_candidate_validation_in_a_fresh_process","--nocapture"]).env(KEY,encoded).output().unwrap();
+        let child = std::process::Command::new(crate::replay::binary().unwrap())
+            .args([
+                "--exact",
+                "picard::picard_replay_reexecutes_source_and_candidate_validation_in_a_fresh_process",
+                "--nocapture",
+            ])
+            .env(KEY, encoded)
+            .output()
+            .unwrap();
         assert!(
             child.status.success(),
             "{}",
@@ -1042,6 +1093,7 @@ mod picard {
     }
 }
 
+/// Select the native test executable or configured replay driver.
 #[cfg(feature = "serde")]
 #[path = "support/replay.rs"]
 mod replay;
