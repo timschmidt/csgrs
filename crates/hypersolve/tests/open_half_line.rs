@@ -1,3 +1,5 @@
+//! Check the open boundary in exact point, residual-ball and active-set decisions.
+
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
 use hypersolve::{
@@ -6,6 +8,7 @@ use hypersolve::{
     context_from_problem,
 };
 
+/// Rebind on either side of zero and at zero under both active masks and ball policies.
 #[test]
 fn strict_and_closed_rows_replay_current_bindings_and_active_masks() {
     for (kind, strict) in [
@@ -35,7 +38,8 @@ fn strict_and_closed_rows_replay_current_bindings_and_active_masks() {
                         radius: Real::zero(),
                     }],
                     policy,
-                );
+                )
+                .unwrap();
                 assert_eq!(ball.all_satisfied(), inside);
                 assert_eq!(ball.has_certified_violation(), !inside);
             }
@@ -53,6 +57,7 @@ fn strict_and_closed_rows_replay_current_bindings_and_active_masks() {
     }
 }
 
+/// A subterminal positive offset from a trigonometric identity and its negative have opposite exact signs.
 #[test]
 fn point_ball_cannot_turn_an_unresolved_strict_sign_into_a_violation() {
     let positive = (Real::e() + Real::one()).sin()
@@ -73,7 +78,8 @@ fn point_ball_cannot_turn_an_unresolved_strict_sign_into_a_violation() {
                     radius: Real::zero(),
                 }],
                 policy,
-            );
+            )
+            .unwrap();
             assert!(
                 ball.has_only_uncertainty()
                     || (ball.all_satisfied() == inside && ball.has_certified_violation() != inside)

@@ -49,7 +49,7 @@ impl ExactAffineTransform {
         }
     }
 
-    /// Maps one exact point.
+    /// Apply each matrix row to the point and add its translation component.
     pub fn map_point(&self, point: &[Real; 3]) -> [Real; 3] {
         [
             self.map_axis(0, point),
@@ -62,7 +62,9 @@ impl ExactAffineTransform {
     ///
     /// This uses Arvo's transform-box construction from Graphics Gems: for
     /// each output coordinate, add the smaller/larger contribution of every
-    /// source-axis endpoint instead of transforming all eight corners.
+    /// source-axis endpoint instead of transforming all eight corners. Reversed
+    /// endpoint pairs give the same hull. An undecided term comparison returns
+    /// [`HypervoxelError::UnknownScalarOrdering`] before publishing any extrema.
     pub fn map_bounds(&self, bounds: &CellBounds) -> HypervoxelResult<ExactAabb3> {
         let mut min = self.translation.0.clone();
         let mut max = self.translation.0.clone();
@@ -87,6 +89,7 @@ impl ExactAffineTransform {
         Ok(ExactAabb3 { min, max })
     }
 
+    /// Evaluate one of the three output coordinates in matrix-column order.
     fn map_axis(&self, axis: usize, point: &[Real; 3]) -> Real {
         self.translation[axis].clone()
             + self.matrix[axis][0].clone() * point[0].clone()
@@ -95,6 +98,7 @@ impl ExactAffineTransform {
     }
 }
 
+/// Compare endpoint contributions under the strict policy and retain the field label on failure.
 fn certified_cmp(left: &Real, right: &Real, field: &'static str) -> HypervoxelResult<Ordering> {
     match hyperlimit::compare_reals(left, right, hyperlimit::PredicatePolicy::STRICT).value() {
         Some(ordering) => Ok(ordering),

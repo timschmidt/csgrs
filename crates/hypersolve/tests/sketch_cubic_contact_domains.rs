@@ -173,3 +173,68 @@ fn projected_vertical_g2_allows_positive_changes_of_speed() {
     check_replay(&s, h, &[("p4.y", 2)], &[4]);
     check_replay(&s, h, &[("p4.x", 1)], &[3, 5]);
 }
+
+/// At zero, B(t) = (3t, 3t²) and B(2t) have the same nonzero signed curvature.
+/// Their parameter velocities and accelerations differ by factors of two and four.
+#[test]
+fn speed_rescaling_preserves_curved_g2_but_changes_c2() {
+    for spatial in [false, true] {
+        let mut s = SketchSolveProblem::new();
+        let mut parabola = |scale: i32| {
+            let name = format!("parabola{scale}");
+            let [a, b, c, d] = [(0, 0), (1, 0), (2, 1), (3, 3)].map(|(x, y)| {
+                let label = format!("{name}.{x}");
+                if spatial {
+                    s.add_point3d(
+                        label,
+                        (x * scale).into(),
+                        (y * scale * scale).into(),
+                        (x + scale).into(),
+                    )
+                } else {
+                    s.add_point2d(label, (x * scale).into(), (y * scale * scale).into())
+                }
+            });
+            if spatial {
+                s.add_cubic3(name, a, b, c, d)
+            } else {
+                s.add_cubic2(name, a, b, c, d)
+            }
+        };
+        let a = parabola(1);
+        let b = parabola(2);
+        let t = s.add_parameter("t", 0.into());
+        let (g2, c2) = if spatial {
+            let plane = xy(&mut s);
+            (
+                s.add_projected_cubic_curve_cubic_curve_g2_continuity3("g2", plane, a, t, b, t),
+                s.add_projected_cubic_curve_cubic_curve_c2_continuity3("c2", plane, a, t, b, t),
+            )
+        } else {
+            (
+                s.add_cubic_cubic_g2_continuity2("g2", a, t, b, t),
+                s.add_cubic_cubic_c2_continuity2("c2", a, t, b, t),
+            )
+        };
+        let lowering = s.lower_to_problem();
+        let ctx = hypersolve::context_from_problem(&lowering.problem);
+        for (handle, expected) in [(g2, [0, 0, 0, 18, 0, 2592]), (c2, [0, 0, -3, 0, 0, -18])] {
+            let forms = s.residual_forms_for_constraint(handle).forms;
+            let values: Vec<_> = forms[usize::from(spatial)..]
+                .iter()
+                .map(|form| form.residual.eval_real(ctx.bindings()).unwrap())
+                .collect();
+            assert_eq!(values, expected.map(hyperreal::Real::from));
+        }
+        let replay = hypersolve::certify_candidate(&lowering.problem.analyze(), &ctx);
+        let rejected: Vec<_> = replay
+            .rows
+            .iter()
+            .filter(|row| row.status.is_certified_violation())
+            .map(|row| row.constraint_index)
+            .collect();
+        let c2_start = 6 + 2 * usize::from(spatial);
+        assert_eq!(rejected, [c2_start + 2, c2_start + 5]);
+        assert_eq!(replay.certified_satisfied_rows, replay.rows.len() - 2);
+    }
+}

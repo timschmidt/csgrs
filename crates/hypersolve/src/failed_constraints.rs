@@ -1,14 +1,10 @@
 //! Exact failed-constraint and redundancy diagnostics.
 //!
-//! Candidate certification answers whether each active residual row is
-//! satisfied, violated, unknown, or domain-failed. CAD/sketch solver APIs also
-//! need a source-row diagnostic list for failed-constraint displays and
-//! SolveSpace-style status reporting. This module builds that list without
-//! introducing tolerances: it combines exact residual replay with exact affine
-//! rank checks. That follows the exact-geometric-computation boundary:
-//! numerical iteration may propose a candidate, but failure explanations must
-//! be certified or explicitly undecided. The rank
-//! redundancy test uses Bareiss-backed affine rank reports; see fraction-free elimination.
+//! Attribute replay failures to their source rows and check affine equality
+//! redundancy by comparing coefficient and augmented ranks after row removal.
+//! Removal searches keep the candidate bindings fixed and rerun diagnostics
+//! on copies of the problem with selected constraints deactivated. Search
+//! cardinality and scalar precision impose no total work or memory bound.
 
 use crate::analysis::ProblemAnalysis;
 use crate::certification::{
@@ -37,9 +33,9 @@ pub enum FailedConstraintStatus {
     /// The row only carries lossy proposal evidence; exact replay has not been
     /// performed for it.
     DidNotConvergeOnly,
-    /// Exact replay hit a domain/evaluation failure.
+    /// Residual evaluation failed or the supplied ball radius was invalid.
     DomainFailure,
-    /// Exact replay completed but bounded sign refinement did not decide.
+    /// Replay has an undecided sign or a ball decision with approximate certainty.
     BoundedUnknown,
 }
 
@@ -102,13 +98,8 @@ pub struct FailedConstraintReport {
 
 /// Result of deactivating one blocking row during failed-constraint search.
 ///
-/// This is the first exact removal-search layer for SolveSpace-like failed
-/// constraint diagnostics. It does not claim a globally minimal unsat core;
-/// it only answers the cheap and deterministic question "does removing this
-/// one blocking row clear the current candidate under exact replay?" the exact
-/// exact-geometric-computation boundary still applies: every probe reruns
-/// exact residual diagnostics instead of trusting numerical convergence
-/// labels.
+/// Deactivation preserves the candidate bindings. Clearing all blocking rows
+/// can include deactivating the last active row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FailedConstraintRemovalStatus {
     /// Removing this single row clears every blocking diagnostic row.
@@ -573,6 +564,8 @@ pub fn search_failed_constraint_single_removals_with_config(
     }
 }
 
+/// Enumerate increasing indices into the blocking list. At each complete selection,
+/// clone the problem, deactivate the selected source rows and replay the same bindings.
 #[allow(clippy::too_many_arguments)]
 fn collect_failed_constraint_set_removal_probes(
     analysis: &ProblemAnalysis<'_>,
@@ -658,9 +651,12 @@ pub fn diagnose_failed_constraints_with_config(
 /// Emit failed-constraint diagnostics from an already-built certification
 /// report.
 ///
-/// This overload lets callers preserve proposal-only reports, such as
-/// [`crate::report_lossy_adapter_only_candidate`], while still getting the same
-/// source-row diagnostic shape used by exact replay.
+/// Supply the report from the same problem revision and active constraints.
+/// This function consumes the supplied receipts and looks up the corresponding
+/// source facts by constraint index. It does not re-evaluate the candidate.
+/// A proved zero on an affine equality or soft row permits a removal rank
+/// check, including a certified ball zero. Proposal-only and unresolved receipts
+/// retain their own diagnostic status.
 pub fn diagnose_failed_constraints_from_certification(
     analysis: &ProblemAnalysis<'_>,
     certification: CandidateCertificationReport,
@@ -694,9 +690,10 @@ pub fn diagnose_failed_constraints_from_certification(
                 continue;
             }
             if !matches!(
-                certification_row.status,
-                CertifiedCandidateStatus::CertifiedZero { .. }
-            ) {
+                certification_row.kind,
+                ConstraintKind::Equality | ConstraintKind::Soft
+            ) || !certification_row.status.is_certified_satisfied()
+            {
                 continue;
             }
             let Some(rank_without_row) = rank_without_source_row(
@@ -726,6 +723,8 @@ pub fn diagnose_failed_constraints_from_certification(
     build_report(rows, certification, affine_rank)
 }
 
+/// Interpret one supplied receipt. Only a proved violation of a source row with
+/// structurally constant degree establishes a contradiction for every candidate.
 fn failure_status(
     analysis: &ProblemAnalysis<'_>,
     row: &CertifiedCandidateRow,
@@ -754,6 +753,7 @@ fn failure_status(
     }
 }
 
+/// Reanalyze a copy with one active affine equality or soft row disabled.
 fn rank_without_source_row(
     analysis: &ProblemAnalysis<'_>,
     constraint_index: usize,
@@ -775,6 +775,7 @@ fn rank_without_source_row(
     Some(analyze_exact_affine_rank(&reduced_analysis, min_precision))
 }
 
+/// Retain replay and rank evidence and count blocking, redundant and failed rows by cause.
 fn build_report(
     rows: Vec<FailedConstraintRow>,
     certification: CandidateCertificationReport,

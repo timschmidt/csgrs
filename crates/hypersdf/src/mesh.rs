@@ -273,25 +273,31 @@ struct GridShape {
 }
 
 impl fast_surface_nets::ndshape::Shape<3> for GridShape {
+    /// Surface Nets addresses samples with 32-bit coordinates and linear indices.
     type Coord = u32;
 
+    /// Return the three sample counts in x, y, z order.
     fn as_array(&self) -> [Self::Coord; 3] {
         [self.nx, self.ny, self.nz]
     }
 
+    /// Return the point count whose product was checked before constructing this shape.
     fn size(&self) -> Self::Coord {
         self.nx * self.ny * self.nz
     }
 
+    /// Return the checked point count as a host slice length.
     fn usize(&self) -> usize {
         (self.nx * self.ny * self.nz) as usize
     }
 
+    /// Map an in-range coordinate to its x-fast index in the complete sample buffer.
     fn linearize(&self, coords: [Self::Coord; 3]) -> u32 {
         let [x, y, z] = coords;
         (z * self.ny + y) * self.nx + x
     }
 
+    /// Recover x, y and z by quotient and remainder along the two fastest axes.
     fn delinearize(&self, index: u32) -> [Self::Coord; 3] {
         let x = index % self.nx;
         let yz = index / self.nx;

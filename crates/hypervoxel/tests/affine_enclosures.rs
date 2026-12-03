@@ -1,6 +1,9 @@
+//! Qualify exact affine box extrema and their optional source-preserving dyadic enclosure.
+
 use hyperreal::Real;
 use hypervoxel::{CellBounds, ExactAffineTransform, HypervoxelError};
 
+/// Require the explicit affine term ordering failure and, with native intervals, enclose the true x image {3}.
 #[test]
 fn finite_coefficient_can_have_undecided_exact_order() {
     // Independent sine addition identity, deliberately outside the scalar
@@ -65,18 +68,22 @@ fn finite_coefficient_can_have_undecided_exact_order() {
     }
 }
 
+/// Exercise complete interval reports through their original transform, source and output bounds.
 #[cfg(feature = "interval-enclosure")]
 mod native {
     use super::*;
     use hyperlattice::interval::hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
     use hyperlattice::{IntervalLatticeError, IntervalMatrix, IntervalVector};
 
+    /// Supply fresh scalar size and work limits for independent attempts.
     fn budget() -> DyadicBudget {
         DyadicBudget::new(4096, 1_000_000_000)
     }
+    /// Build a closed interval on the specified binary grid.
     fn interval(lo: i64, hi: i64, exponent: i32) -> DyadicInterval {
         DyadicInterval::new(lo.into(), hi.into(), exponent).unwrap()
     }
+    /// Return the exact three-dimensional unit cube.
     fn unit() -> CellBounds {
         CellBounds {
             min: [0.into(), 0.into(), 0.into()],
@@ -84,6 +91,7 @@ mod native {
         }
     }
 
+    /// Enumerate eight integer corners for each of 17 matrices and check all extrema with both endpoint orders.
     #[test]
     fn generated_integer_maps_match_independent_corner_extrema() {
         for seed in -8_i64..=8 {
@@ -139,6 +147,7 @@ mod native {
         }
     }
 
+    /// Check radical and fractional lanes, collapse along a singular axis and a singleton source.
     #[test]
     fn rational_algebraic_and_singular_images_keep_exact_sources() {
         let q = Real::from(hyperreal::Rational::fraction(1, 3).unwrap());
@@ -183,6 +192,7 @@ mod native {
         );
     }
 
+    /// Mutate the original map and source, then feed the retained enclosure into a second interval map.
     #[test]
     fn retained_definition_is_immutable_and_output_is_composable() {
         let mut transform = ExactAffineTransform::identity();
@@ -213,6 +223,7 @@ mod native {
         );
     }
 
+    /// Charge exactly the measured work, exhaust one unit early and retry after both size and work failures.
     #[test]
     fn budget_failures_preserve_typed_causes_and_independent_retry() {
         let transform = ExactAffineTransform::identity();
@@ -259,6 +270,7 @@ mod native {
         );
     }
 
+    /// Execute the radical and singular-map witness in a child process with freshly constructed sources.
     #[test]
     fn fresh_process_reconstructs_the_definition_and_bounds() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())

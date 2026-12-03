@@ -1,14 +1,10 @@
 //! Exact candidate replay and certification for solver results.
 //!
-//! Numeric nonlinear methods are useful proposal engines, but in an exact
-//! geometry stack the proposed coordinates are not a proof. This module replays
-//! residuals through analysis exact solver structure and asks `hyperreal` for
-//! certified signs before accepting or rejecting each row. Combinatorial
-//! decisions should consume exact or certified information
-//! or return explicit uncertainty, not primitive-float tolerances. The
-//! candidate/proof split mirrors the architecture of SolveSpace's symbolic
-//! residual/Jacobian layer with numerical Newton iteration, but makes the
-//! post-iteration trust boundary explicit.
+//! Replay active residuals at the supplied bindings in source order. Equality
+//! and soft rows require zero. Inequalities use a normalized sign convention
+//! in which negative points into the allowed half-line. Optional ball replay
+//! can qualify an entire residual range. Only exact or filtered decisions
+//! contribute to the counts of proved satisfaction and violation.
 
 use hyperlimit::{Certainty, PredicatePolicy, Sign, classify_ball_sign};
 use hyperreal::{CertifiedRealSign, Real, RealSign, RealSignCertificate};
@@ -30,6 +26,7 @@ pub struct CandidateCertificationConfig {
 }
 
 impl Default for CandidateCertificationConfig {
+    /// Use the common predicate refinement floor, currently −512.
     fn default() -> Self {
         Self {
             min_precision: PredicatePolicy::MAX_REFINEMENT_PRECISION,
@@ -62,9 +59,10 @@ pub enum CertifiedCandidateStatus {
         /// Precision floor used for the bounded proof attempt.
         min_precision: i32,
     },
-    /// A residual ball enclosure certified the row.
+    /// Hyperlimit returned a uniform sign for the residual ball under the selected policy.
+    /// An approximate receipt counts as unresolved in the certification summary.
     BallCertified {
-        /// Sign proved for every value in the ball.
+        /// Sign returned for the ball, qualified by the accompanying certainty.
         sign: RealSign,
         /// Certainty supplied by the Hyperlimit predicate cascade.
         certainty: Certainty,
@@ -82,9 +80,7 @@ pub enum CertifiedCandidateStatus {
     /// requested for this row.
     ///
     /// This is an explicit non-certificate. It records the selected numerical
-    /// adapter boundary so callers cannot accidentally treat primitive-float
-    /// convergence as exact residual truth. That separation is the exact core
-    /// exact-geometric-computation rule applied to solver outputs; see the exact-geometric-computation model.
+    /// adapter and contributes to the proposal-only and unknown counts.
     LossyAdapterOnly {
         /// Proposal engine requested by the caller.
         requested: ProposalEngineKind,
@@ -158,7 +154,9 @@ pub struct CertifiedCandidateRow {
     pub status: CertifiedCandidateStatus,
 }
 
-/// Report for replaying a candidate solution against a analysis problem.
+/// Replay of active rows in source order, with counts derived from their statuses.
+/// Summary methods read the stored counters. Editing public fields can invalidate
+/// their agreement with the rows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CandidateCertificationReport {
     /// Per-active-row certification results.
@@ -167,11 +165,11 @@ pub struct CandidateCertificationReport {
     pub certified_satisfied_rows: usize,
     /// Count of rows proved violated.
     pub certified_violation_rows: usize,
-    /// Count of rows still explicitly uncertain.
+    /// Count of bounded unknowns, approximate ball decisions and proposal-only rows.
     pub bounded_unknown_rows: usize,
     /// Count of rows carrying only lossy proposal-adapter evidence.
     pub lossy_adapter_only_rows: usize,
-    /// Count of rows that failed during exact replay.
+    /// Count of expression evaluation failures and invalid ball radii.
     pub domain_failure_rows: usize,
 }
 
@@ -184,8 +182,32 @@ pub struct CandidateResidualBall {
     pub radius: Real,
 }
 
+/// A requested residual ball has no corresponding active row in this replay.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ResidualBallIndexError {
+    /// Position of the first invalid selector in the supplied ball slice.
+    pub ball_index: usize,
+    /// Requested zero-based ordinal among active rows.
+    pub active_row: usize,
+    /// Number of active rows available in the analyzed problem.
+    pub active_row_count: usize,
+}
+
+impl std::fmt::Display for ResidualBallIndexError {
+    /// Identify the selector and the active-row table it indexed.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "residual ball {} selects active row {} in a replay with {} active rows",
+            self.ball_index, self.active_row, self.active_row_count
+        )
+    }
+}
+
+impl std::error::Error for ResidualBallIndexError {}
+
 impl CandidateCertificationReport {
-    /// Returns true only when every active row has a proof of satisfaction.
+    /// Check that the report has at least one active row and counts every row as proved satisfied.
     pub fn all_satisfied(&self) -> bool {
         !self.rows.is_empty() && self.certified_satisfied_rows == self.rows.len()
     }
@@ -220,6 +242,8 @@ pub fn certify_candidate_with_config(
     report_from_rows(replay_rows(analysis, context, config))
 }
 
+/// Evaluate unweighted residuals in active source order, retaining source indices and
+/// expression failures. Successful evaluations keep the normalized scalar and its decision.
 fn replay_rows(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
@@ -303,25 +327,54 @@ pub fn report_lossy_adapter_only_candidate(
 
 /// Replay a candidate and certify selected rows with exact residual balls.
 ///
-/// Ball enclosures are a standard interval-analysis shape; here they are only
-/// accepted when `hyperlimit` can certify the sign of the whole ball. This is
-/// the proof-producing filter layer required at the exactness boundary, not a tolerance test.
+/// Select by ordinal among active rows. An absent ordinal returns the selector's
+/// input position and the active-row count. Other rows retain point replay.
+/// Selected rows with a center take ball decisions in input order, so a later
+/// selector for the same row replaces the earlier decision. A row without a
+/// center retains its evaluation failure. Approximate ball decisions keep their
+/// receipt and count as unresolved.
+///
+/// ```
+/// use hypersolve::{CandidateResidualBall, Constraint, EvaluationContext, Expr, PredicatePolicy,
+///     Problem, ResidualBallIndexError, certify_candidate_with_residual_balls};
+///
+/// let mut problem = Problem::default();
+/// let mut inactive = Constraint::equality("inactive", Expr::int(3));
+/// inactive.active = false;
+/// problem.add_constraint(inactive);
+/// problem.add_constraint(Constraint::equality("balance", Expr::zero()));
+/// let analysis = problem.analyze();
+/// let report = certify_candidate_with_residual_balls(
+///     &analysis, &EvaluationContext::default(),
+///     &[CandidateResidualBall { active_row: 0, radius: 0.into() }], PredicatePolicy::STRICT,
+/// )?;
+/// assert_eq!(report.rows[0].constraint_index, 1);
+/// assert!(report.all_satisfied());
+/// # Ok::<(), ResidualBallIndexError>(())
+/// ```
 pub fn certify_candidate_with_residual_balls(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
     balls: &[CandidateResidualBall],
     policy: PredicatePolicy,
-) -> CandidateCertificationReport {
+) -> Result<CandidateCertificationReport, ResidualBallIndexError> {
     let mut rows = replay_rows(analysis, context, CandidateCertificationConfig::default());
-    for ball in balls {
-        let Some(row) = rows.get_mut(ball.active_row) else {
-            continue;
-        };
+    let active_row_count = rows.len();
+    for (ball_index, ball) in balls.iter().enumerate() {
+        let row = rows
+            .get_mut(ball.active_row)
+            .ok_or(ResidualBallIndexError {
+                ball_index,
+                active_row: ball.active_row,
+                active_row_count,
+            })?;
         apply_residual_ball(row, &ball.radius, policy);
     }
-    report_from_rows(rows)
+    Ok(report_from_rows(rows))
 }
 
+/// Replace a point decision with the ball sign at its normalized center. Strict-positive
+/// constraints disable the approximate terminal. Rows without a center keep their status.
 pub(crate) fn apply_residual_ball(
     row: &mut CertifiedCandidateRow,
     radius: &Real,
@@ -380,6 +433,7 @@ pub(crate) fn apply_residual_ball(
     row.status = status;
 }
 
+/// Negate a lower-bound residual so every inequality's feasible interior has negative sign.
 fn normalize_residual(value: Real, kind: ConstraintKind) -> Real {
     match kind {
         ConstraintKind::Equality | ConstraintKind::LessOrEqual | ConstraintKind::Soft => value,
@@ -387,6 +441,7 @@ fn normalize_residual(value: Real, kind: ConstraintKind) -> Real {
     }
 }
 
+/// Interpret a normalized scalar sign using the source row's open or closed boundary.
 fn classify_signed_residual(
     signed: &Real,
     kind: ConstraintKind,
@@ -419,6 +474,7 @@ fn classify_signed_residual(
     }
 }
 
+/// Summarize row decisions, counting proposal-only evidence in both adapter and unknown totals.
 fn report_from_rows(rows: Vec<CertifiedCandidateRow>) -> CandidateCertificationReport {
     let mut report = CandidateCertificationReport {
         rows,
@@ -442,6 +498,7 @@ fn report_from_rows(rows: Vec<CertifiedCandidateRow>) -> CandidateCertificationR
     report
 }
 
+/// Refresh all counters after interval replay replaces one or more point decisions.
 pub(crate) fn recompute_report_counts(report: &mut CandidateCertificationReport) {
     report.certified_satisfied_rows = report
         .rows

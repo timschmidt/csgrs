@@ -14,9 +14,15 @@ use crate::transform::{SdfTransform, SdfTransformError};
 #[derive(Clone, Debug, PartialEq)]
 pub enum SdfExpr {
     /// Exact scalar constant field.
-    Constant(hyperreal::Real),
+    Constant(
+        /// Value returned at every query point.
+        hyperreal::Real,
+    ),
     /// Coordinate extraction field.
-    Coordinate(SdfCoordinate),
+    Coordinate(
+        /// Axis whose component is read at the current evaluation point.
+        SdfCoordinate,
+    ),
     /// Exact linear scalar field `coefficients dot point + offset`.
     ///
     /// The coefficient vector is retained as a `hyperlattice::Vector3` so
@@ -29,43 +35,90 @@ pub enum SdfExpr {
         offset: hyperreal::Real,
     },
     /// Analytic primitive with a retained exact classifier.
-    Primitive(SdfPrimitive),
+    Primitive(
+        /// Geometry defining the scalar value and any specialized point or cell predicates.
+        SdfPrimitive,
+    ),
     /// CSG union, represented by `min(left, right)`.
-    Union(Box<SdfExpr>, Box<SdfExpr>),
+    Union(
+        /// First candidate for the pointwise minimum.
+        Box<SdfExpr>,
+        /// Second field evaluated at the same point before the minimum decision.
+        Box<SdfExpr>,
+    ),
     /// CSG intersection, represented by `max(left, right)`.
-    Intersection(Box<SdfExpr>, Box<SdfExpr>),
+    Intersection(
+        /// First candidate for the pointwise maximum.
+        Box<SdfExpr>,
+        /// Second field evaluated at the same point before the maximum decision.
+        Box<SdfExpr>,
+    ),
     /// Exact scalar addition.
-    Add(Box<SdfExpr>, Box<SdfExpr>),
+    Add(
+        /// First summand evaluated at the query point.
+        Box<SdfExpr>,
+        /// Field whose value is added to the first summand.
+        Box<SdfExpr>,
+    ),
     /// Exact scalar subtraction.
-    Sub(Box<SdfExpr>, Box<SdfExpr>),
+    Sub(
+        /// Minuend field evaluated at the query point.
+        Box<SdfExpr>,
+        /// Subtrahend field evaluated at the same point.
+        Box<SdfExpr>,
+    ),
     /// Exact scalar multiplication.
-    Mul(Box<SdfExpr>, Box<SdfExpr>),
+    Mul(
+        /// First scalar factor evaluated at the query point.
+        Box<SdfExpr>,
+        /// Field whose value multiplies the first factor.
+        Box<SdfExpr>,
+    ),
     /// Exact absolute value.
-    Abs(Box<SdfExpr>),
+    Abs(
+        /// Field whose sign selects its value or its negation.
+        Box<SdfExpr>,
+    ),
     /// Exact principal square root.
     ///
     /// Negative child values are outside the scalar domain and therefore
     /// become unknown predicate evidence at query time, instead of being
     /// rounded or clamped into a preview value.
-    Sqrt(Box<SdfExpr>),
+    Sqrt(
+        /// Radicand field. Scalar evaluation propagates the square-root domain error.
+        Box<SdfExpr>,
+    ),
     /// Exact sine of a scalar child field.
     ///
     /// Scalar point evaluation delegates to `hyperreal::Real::sin`, preserving
-    /// exact pi-rational shortcuts and computable certificates. Cell intervals
-    /// remain explicit unknown until a certified trig range reducer is attached.
-    Sin(Box<SdfExpr>),
+    /// exact pi-rational shortcuts and computable certificates. The optional
+    /// enclosure program evaluates whole-cell sine ranges. The legacy interval
+    /// evaluator declines this node.
+    Sin(
+        /// Field giving the angle in radians at each point.
+        Box<SdfExpr>,
+    ),
     /// Exact cosine of a scalar child field.
     ///
     /// Point classification may use exact/computable `Real` signs, while cell
     /// classification refuses to infer topology from primitive-float samples.
-    Cos(Box<SdfExpr>),
+    Cos(
+        /// Field giving the angle in radians at each point.
+        Box<SdfExpr>,
+    ),
     /// Exact tangent of a scalar child field.
     ///
     /// `hyperreal::Real::tan` rejects poles. Rejected point values become
     /// explicit unknowns instead of silently clamped scalar evidence.
-    Tan(Box<SdfExpr>),
+    Tan(
+        /// Angle field in radians. A pole can prevent scalar construction.
+        Box<SdfExpr>,
+    ),
     /// CSG complement, represented by `-field`.
-    Complement(Box<SdfExpr>),
+    Complement(
+        /// Field whose sign is reversed at the same query point.
+        Box<SdfExpr>,
+    ),
     /// Exact scalar offset, represented by `field - amount`.
     Offset {
         /// Child expression.
@@ -132,7 +185,7 @@ impl SdfExpr {
         Self::Primitive(SdfPrimitive::plane(plane))
     }
 
-    /// Construct a sphere expression.
+    /// Retain the center and squared radius for the field `|point − center|² − radius_squared`.
     pub fn sphere(center: hyperlimit::Point3, radius_squared: hyperreal::Real) -> Self {
         Self::Primitive(SdfPrimitive::sphere(center, radius_squared))
     }
@@ -199,7 +252,8 @@ impl SdfExpr {
         ))
     }
 
-    /// Construct a finite slab around an oriented plane.
+    /// Retain the slab field `abs(plane(point)) − half_width`. The half-width is in
+    /// plane-evaluation units and measures Euclidean distance for a unit normal.
     pub fn slab(plane: hyperlimit::Plane3, half_width: hyperreal::Real) -> Self {
         Self::Primitive(SdfPrimitive::slab(plane, half_width))
     }
@@ -259,7 +313,8 @@ impl SdfExpr {
         Self::Complement(Box::new(self))
     }
 
-    /// Construct an exact scalar offset expression.
+    /// Shift the zero level to `child(point) = amount`. The amount is measured in
+    /// field values and has distance units when the child is a signed distance.
     pub fn offset(self, amount: hyperreal::Real) -> Self {
         Self::Offset {
             child: Box::new(self),

@@ -40659,11 +40659,117 @@ comparisons, literal cell bounds in five units, undecided coordinate and
 fresh-process materialization. Verified the archived SDF probe sizes and four
 allocation and timing records. Those measurements apply to the archived build.
 
+## Residual-ball selectors, redundancy evidence and cubic jets (3 December 2026)
+
+Reviewed `crates/hypersolve/src/certification.rs` from source-row normalization
+through ball classification and summary counts. On the parent revision a ball
+aimed at source index one, when that row was the only active row, could be
+silently discarded and the point candidate reported as satisfied. The API now
+returns the first absent active ordinal, its position in the input and the
+active-row count (P6, P19). The public example distinguishes source index one
+from active ordinal zero. Checked the re-export in `crates/hypersolve/src/lib.rs`,
+the generated ordinals in `crates/hypersolve/src/interval.rs` and the documented
+transition in `crates/hypersolve/README.md` and `docs/MIGRATIONS.md`.
+
+Reviewed `crates/hypersolve/src/failed_constraints.rs`, including how fixed
+candidate bindings, deactivated source rows and coefficient and augmented
+ranks enter the single, pair, bounded-set and minimal-cardinality reports.
+A second regression produced just one redundant row for two dependent affine
+equations when a residual ball had proved zero on the first equation. The
+diagnostic now considers both rows and retains each original receipt and the
+rank of the reduced system. `crates/hypersolve/tests/residual_certainty.rs`
+checks equality and soft rows under both policies, inactive source rows, the
+empty selector domain, maximum ordinal, retry, and the existing last-selector
+precedence in both input orders. An approximate ball receipt remains unknown.
+Checked its consumers in `crates/hypersolve/src/solver_contract_tests.rs`,
+`crates/hypersolve/tests/open_half_line.rs` and the affected smoke cases.
+
+The two host Hypersolve inventories each show all 61 ordinary declarations in
+certification and all 86 in failed-constraint diagnostics documented. Both
+authored certification trait members have docs. There are 21 and 34 derived
+members respectively. Ordinary gaps across the crate fell from 669 to 659
+with all features, and from 636 to 626 with defaults disabled.
+
+In `crates/hypersolve/src/sketch.rs`, checked planar cubic–cubic tangent, G2
+and C2 forms, and projected C2 and G2 forms, through their scalar construction
+and lowering. `crates/hypersolve/tests/sketch_cubic_contact_domains.rs` now
+checks the signed curvature of the parabola (3t, 3t²) after doubling its
+parameter speed. The six G2 rows evaluate to 0, 0, 0, 18, 0 and 2592. The
+first x derivative and second y derivative fail C2 by −3 and −18 respectively.
+Both conclusions hold when the spatial curves have different heights over XY.
+The 14 contact, residual-certainty and half-line cases passed on native and
+WASI Preview 1. Their expanded host harnesses register six, six and two
+tests. The 676 all-feature library tests, the public selector doctest and the
+focused interval and failed-constraint integration tests passed.
+
+## Source-bound voxel ranges and affine enclosure review (3 December 2026)
+
+Checked the native voxel intake and transformed box sections of
+`INTERVAL_REFACTOR_PROGRESS.md` against the 3,197-file and 141-file evidence
+archives. Both listing digests matched. Reviewed the historical native cost
+records, adverse SDF benchmark repeats and exact-map baseline comparisons.
+They qualify the archived revisions.
+
+Reviewed all of `crates/hypersdf/src/hypervoxel_adapter/enclosure.rs` and
+`crates/hypersdf/tests/voxel_enclosures.rs`. A successful complete frame always
+has at least one cell. Each proof retains its program, address and outward
+coordinate box. Export materializes the occupancy on that frame and keeps
+unknown cells explicit. Thirteen native cases passed, including reconstruction
+in a child process, last-unit work exhaustion, cancellation and retry. The
+expanded host harness includes all thirteen cases. Checked the remaining
+expression payloads in `crates/hypersdf/src/expr.rs` against evaluation in
+`crates/hypersdf/src/evaluation.rs` and both cell evaluators. Documented the
+matrix inversion error in `crates/hypersdf/src/transform.rs` and the six
+Surface Nets shape trait members in `crates/hypersdf/src/mesh.rs`.
+
+Each of the eight host library feature combinations has attached documentation
+on every ordinary declaration and every explicitly implemented trait member.
+The dispatch-trace flag leaves the counts in each row unchanged.
+
+| Hypersdf host features (each with and without dispatch tracing) | Ordinary declarations | Authored trait members | Derived members without attached prose |
+| --- | ---: | ---: | ---: |
+| Neither optional adapter nor enclosure program | 909 | 8 | 237 |
+| Hypervoxel adapter only | 914 | 8 | 237 |
+| Enclosure program only | 995 | 15 | 254 |
+| Both | 1,033 | 21 | 264 |
+
+Reviewed the crate root, gated exports, fixture helpers and 53 inline tests in
+`crates/hypersdf/src/lib.rs`. Checked the expanded host harness against the
+authored test docs, including two provenance cases in `crates/hypersdf/src/sdf.rs`
+and one each in `crates/hypersdf/src/status.rs` and `crates/hypersdf/src/voxel.rs`.
+All 57 library tests passed both with all features and with defaults disabled.
+Inspected rendered expression payloads and the private grid shape. These counts
+cover the named host items. Other targets and the behavior of generated APIs
+still need separate review.
+
+Reviewed `crates/hypervoxel/src/affine.rs`,
+`crates/hypervoxel/src/affine_enclosure.rs`,
+`crates/hypervoxel/tests/affine_enclosures.rs` and
+`crates/hypervoxel/examples/affine_enclosure.rs`. The exact extrema require
+ordering two contributions per source axis. The enclosing path can instead
+bound each coefficient and endpoint while retaining both original definitions.
+The enabled suite passed all six cases, including 17 generated integer maps
+against eight-corner extrema. The default build reproduced the exact-order
+blocker and the feature-enabled example ran successfully. Cargo emitted the
+previously recorded nested workspace manifest warnings for unused settings
+and redundant homepages. The feature-enabled private inventory contains 22
+documented ordinary declarations across both affine modules and five derived
+members without attached prose.
+
+Checked the next historical record in `INTERVAL_REFACTOR_PROGRESS.md` against
+the machine-profile and firmware-lowering archive at `1c01b6c73`. Its 639
+files, 880,428 bytes and manifest digest matched. All 31 final harness files
+match the Interface source tree at `f5341f3` byte for byte. The five-test
+transcript includes fresh-process lowering and both calibration and integer
+microstep outcomes for 2,048 axis, step and fraction combinations. Checked
+the two saved-corpus outcome tables and the bounded campaign invocation counts
+against the original logs. These are historical host measurements.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: consume native source-bound enclosures in voxel storage”.
-Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `CubicCubicTangent2` arm.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-15: reject static-arity machine interval products”.
+Continue the sketch source review at `SketchSolveProblem::residual_forms_for_constraint`, beginning with the `ArcLineTangent2` arm.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

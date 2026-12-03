@@ -512,8 +512,10 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
 
 ### Certification
 
-- `certify_candidate`, `certify_candidate_with_config`, and
-  `certify_candidate_with_residual_balls` replay candidate rows.
+- `certify_candidate` and `certify_candidate_with_config` replay active rows
+  at the candidate bindings. `certify_candidate_with_residual_balls` applies
+  the requested balls by zero-based active-row ordinal. Handle its
+  `ResidualBallIndexError` before using the report.
 - `certify_candidate_domains` preflights division, powers, square root,
   logarithm, inverse circular functions, and inverse hyperbolic functions.
 - Interval APIs certify exact residual ranges over candidate boxes.

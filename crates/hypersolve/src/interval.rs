@@ -548,12 +548,10 @@ pub fn certify_affine_interval_candidate(
     if residual_balls.is_empty() {
         return Ok(certify_candidate(analysis, context));
     }
-    Ok(certify_candidate_with_residual_balls(
-        analysis,
-        context,
-        &residual_balls,
-        policy,
-    ))
+    Ok(
+        certify_candidate_with_residual_balls(analysis, context, &residual_balls, policy)
+            .expect("ball ordinals come from the same active constraint traversal"),
+    )
 }
 
 fn affine_box_radius(
@@ -1470,6 +1468,7 @@ fn certify_mixed_degree_balls(
         certify_candidate(analysis, context)
     } else {
         certify_candidate_with_residual_balls(analysis, context, quadratic_balls, policy)
+            .expect("quadratic ball ordinals index the same active constraint traversal")
     };
     if !radii.is_empty()
         && analysis.facts().affine_form_active_rows != 0

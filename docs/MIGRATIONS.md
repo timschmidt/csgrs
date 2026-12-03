@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Residual-ball row selection (2026-12-03)
+
+`certify_candidate_with_residual_balls` now returns
+`Result<CandidateCertificationReport, ResidualBallIndexError>`. Propagate the
+error or inspect its `ball_index`, `active_row` and `active_row_count` fields.
+Previously an absent ordinal could silently leave the point candidate certified
+without considering the requested ball.
+
+Number the active constraints in source order starting at zero. For example,
+if source constraint 0 is inactive and source constraint 1 is active, select
+ordinal 0 to enclose constraint 1. A repeated valid ordinal applies its balls
+in input order and retains the last decision. An empty selection requests
+ordinary point replay. Failed-constraint diagnostics now include rank-redundant
+affine equality and soft rows when a residual ball proves zero. The diagnostic
+retains the ball receipt and the rank after removing the row.
+
 ## Circuit replay and equality-substitution diagnostics (2026-12-03)
 
 Real and complex circuit MNA replay require one complete equation per ordered

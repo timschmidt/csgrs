@@ -30,7 +30,8 @@ pub enum SdfTransform {
     ///
     /// The transformed field evaluates as `child(inverse * point)`. Both the
     /// source matrix and its exact inverse are retained so repeated
-    /// classification does not rediscover the inverse at every query.
+    /// classification does not rediscover the inverse at every query. Constructing
+    /// this variant directly requires the caller to supply a matching inverse.
     Affine {
         /// Exact child-to-world affine matrix.
         matrix: Matrix4,
@@ -47,7 +48,8 @@ impl SdfTransform {
 
     /// Construct an invertible affine transform.
     ///
-    /// Only homogeneous matrices with last row `[0, 0, 0, 1]` are accepted.
+    /// The supplied matrix and computed inverse must both have structurally
+    /// recognized bottom rows `[0, 0, 0, 1]`.
     /// Projective transforms are deliberately rejected until the SDF model has
     /// explicit denominator-domain reports. The inverse is computed once using
     /// `hyperlattice` exact matrix inversion and retained with the transform.
@@ -162,7 +164,10 @@ pub enum SdfTransformError {
     /// The supplied matrix is not a homogeneous affine transform.
     NonAffineMatrix,
     /// The exact matrix inverse could not be constructed.
-    SingularMatrix(Problem),
+    SingularMatrix(
+        /// Failure returned by inversion of the supplied homogeneous matrix.
+        Problem,
+    ),
     /// The inverse did not retain affine homogeneous form.
     NonAffineInverse,
 }

@@ -3,6 +3,7 @@ use hyperlattice::interval::hyperinterval::DyadicBudget;
 use hyperreal::Real;
 use hypervoxel::{CellBounds, ExactAffineTransform};
 
+/// Enclose the unit cube after scaling x by √2 and translating it by three.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let transform = ExactAffineTransform::new(
         [

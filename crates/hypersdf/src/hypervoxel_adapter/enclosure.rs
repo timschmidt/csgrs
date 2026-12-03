@@ -21,6 +21,7 @@ pub struct SdfVoxelEnclosureOptions {
     pub max_cells: usize,
 }
 impl Default for SdfVoxelEnclosureOptions {
+    /// Use a binary grid exponent of −48 and allow up to 4,096 finest-depth cells.
     fn default() -> Self {
         Self {
             precision: -48,
@@ -33,7 +34,10 @@ impl Default for SdfVoxelEnclosureOptions {
 #[derive(Clone, Debug)]
 pub enum SdfVoxelEnclosureError {
     /// Source range, graph work/size, domain or cancellation diagnostic.
-    Program(SdfProgramError),
+    Program(
+        /// Cause returned by source evaluation or graph accounting.
+        SdfProgramError,
+    ),
     /// A frame endpoint could not be enclosed within the arithmetic contract.
     Coordinate {
         /// Exact cell whose coordinate conversion failed.
@@ -44,10 +48,16 @@ pub enum SdfVoxelEnclosureError {
         source: IntervalError,
     },
     /// Original grid-address or cell-bounds error.
-    Grid(HypervoxelError),
+    Grid(
+        /// Cause returned by address or bounds construction.
+        HypervoxelError,
+    ),
     /// The retained or exported record buffer could not be reserved.
     /// This preserves allocator/capacity failure; it is not an interval result.
-    Storage(std::collections::TryReserveError),
+    Storage(
+        /// Reservation failure for the complete record vector.
+        std::collections::TryReserveError,
+    ),
     /// Complete traversal would exceed the declared cell-record capacity.
     Capacity {
         /// Configured maximum cell records.
@@ -57,11 +67,13 @@ pub enum SdfVoxelEnclosureError {
     },
 }
 impl fmt::Display for SdfVoxelEnclosureError {
+    /// Display the failed stage and its diagnostic fields.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "SDF voxel enclosure: {self:?}")
     }
 }
 impl std::error::Error for SdfVoxelEnclosureError {
+    /// Expose the underlying failure for every variant except the local cell limit.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Program(e) => Some(e),
@@ -73,16 +85,19 @@ impl std::error::Error for SdfVoxelEnclosureError {
     }
 }
 impl From<ExpressionError> for SdfVoxelEnclosureError {
+    /// Retain graph exhaustion or cancellation inside the program error.
     fn from(e: ExpressionError) -> Self {
         Self::Program(SdfProgramError::Expression(e))
     }
 }
 impl From<SdfProgramError> for SdfVoxelEnclosureError {
+    /// Keep the source-program failure and its cause.
     fn from(e: SdfProgramError) -> Self {
         Self::Program(e)
     }
 }
 impl From<HypervoxelError> for SdfVoxelEnclosureError {
+    /// Keep the error issued by the grid authority.
     fn from(e: HypervoxelError) -> Self {
         Self::Grid(e)
     }
@@ -137,7 +152,8 @@ impl SdfVoxelEnclosureBatch {
     pub fn cells(&self) -> &[SdfVoxelEnclosureCell] {
         &self.cells
     }
-    /// Shared original implicit field and validated program association.
+    /// Original program shared by the cell proofs. Even at depth zero, complete traversal
+    /// retains one cell from which to recover the source.
     pub fn source(&self) -> &SdfProgram {
         self.cells[0].enclosure.source()
     }

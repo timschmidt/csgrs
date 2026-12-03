@@ -1,3 +1,5 @@
+//! Carry a numerical proposal into exact domain, root-basin and candidate checks.
+
 use crate::jacobian::{FiniteDifferenceConfig, finite_difference_jacobian};
 use crate::{
     Constraint, DenseLinearBackend, DomainCheckStatus, Expr, LinearAdapterPrecision, LinearBackend,
@@ -8,6 +10,7 @@ use crate::{
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
 
+/// Compare a damped step, an exact root and a displaced candidate while warming the same scalar proof caches.
 #[test]
 fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() {
     let mut problem = Problem::default();
@@ -149,7 +152,8 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
                 radius: Real::zero(),
             }],
             policy,
-        );
+        )
+        .unwrap();
         assert_eq!(residual.rows.len(), 2);
         let row = residual.rows[0].clone();
         assert_eq!(row.constraint_index, 0);

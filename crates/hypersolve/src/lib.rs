@@ -191,7 +191,7 @@ pub use branches::{
 };
 pub use certification::{
     CandidateCertificationConfig, CandidateCertificationReport, CandidateResidualBall,
-    CertifiedCandidateRow, CertifiedCandidateStatus, certify_candidate,
+    CertifiedCandidateRow, CertifiedCandidateStatus, ResidualBallIndexError, certify_candidate,
     certify_candidate_with_config, certify_candidate_with_residual_balls,
     report_lossy_adapter_only_candidate,
 };

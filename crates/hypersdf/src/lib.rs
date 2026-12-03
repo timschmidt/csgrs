@@ -82,6 +82,7 @@ pub use voxel::{
     SdfVoxelOccupancy,
 };
 
+/// Exercises exact field queries, retained evidence, and the explicitly lossy preview adapters.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,14 +90,17 @@ mod tests {
     use hyperlimit::{Plane3, Point3};
     use hyperreal::Real;
 
+    /// Embeds a signed integer fixture exactly in the scalar field.
     fn r(value: i32) -> Real {
         Real::from(value)
     }
 
+    /// Builds a point from three exact integer coordinates.
     fn p(x: i32, y: i32, z: i32) -> Point3 {
         Point3::new(r(x), r(y), r(z))
     }
 
+    /// Checks the two open half-spaces and the zero plane on the oriented z axis.
     #[test]
     fn plane_point_classification_uses_oriented_halfspace() {
         let plane = Plane3::new(p(0, 0, 1), r(0));
@@ -116,6 +120,7 @@ mod tests {
         );
     }
 
+    /// Checks the center, surface, and exterior of the sphere with squared radius four.
     #[test]
     fn sphere_point_classification_is_square_root_free() {
         let sdf = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(4)));
@@ -134,6 +139,7 @@ mod tests {
         );
     }
 
+    /// Keeps the face of the unit half-width box distinct from its interior and exterior.
     #[test]
     fn box_point_classification_preserves_boundary() {
         let sdf = Sdf::new(SdfExpr::aabb(p(-1, -1, -1), p(1, 1, 1)));
@@ -152,6 +158,7 @@ mod tests {
         );
     }
 
+    /// Checks the core face and the outer zero level two units beyond it, including singleton cells.
     #[test]
     fn rounded_box_point_and_cell_classification_is_square_root_free() {
         let rounded = Sdf::new(SdfExpr::rounded_aabb(p(-1, -1, -1), p(1, 1, 1), r(4)));
@@ -189,6 +196,7 @@ mod tests {
         assert_eq!(interval.upper, r(0));
     }
 
+    /// Checks membership at and beyond the core face when the rounding radius vanishes.
     #[test]
     fn zero_radius_rounded_box_preserves_core_boundary() {
         let rounded = Sdf::new(SdfExpr::rounded_aabb(p(-1, -1, -1), p(1, 1, 1), r(0)));
@@ -203,6 +211,7 @@ mod tests {
         );
     }
 
+    /// Checks point signs and the range of |z| − 2 on a cell crossing the midplane.
     #[test]
     fn slab_point_and_cell_classification_is_exact() {
         let slab = Sdf::new(SdfExpr::slab(Plane3::new(p(0, 0, 1), r(0)), r(2)));
@@ -241,6 +250,7 @@ mod tests {
         assert_eq!(interval.upper, r(1));
     }
 
+    /// Exercises the lateral surface, end cap, and cell bounds of a capped radius-five cylinder.
     #[test]
     fn cylinder_point_and_cell_classification_is_exact() {
         let cylinder = Sdf::new(SdfExpr::cylinder(SdfCoordinate::Z, p(0, 0, 0), r(25), r(3)));
@@ -291,6 +301,7 @@ mod tests {
         assert_eq!(interval.upper, r(-2));
     }
 
+    /// Checks the spherical cap at z = 8 and its squared field range from z = 7 to 8.
     #[test]
     fn capsule_point_and_cell_classification_is_exact() {
         let capsule = Sdf::new(SdfExpr::capsule(SdfCoordinate::Z, p(0, 0, 0), r(25), r(3)));
@@ -329,6 +340,7 @@ mod tests {
         assert_eq!(interval.upper, r(0));
     }
 
+    /// Checks the torus hole, tube interior, and singleton zero enclosure at the outer equator.
     #[test]
     fn torus_point_and_cell_classification_is_exact() {
         let torus = Sdf::new(SdfExpr::torus(SdfCoordinate::Z, p(0, 0, 0), r(9), r(1)));
@@ -358,6 +370,7 @@ mod tests {
         assert_eq!(interval.upper, r(0));
     }
 
+    /// Requires unknown membership and an absent cell range for a zero major radius.
     #[test]
     fn invalid_torus_domain_is_unknown_not_outside() {
         let torus = Sdf::new(SdfExpr::torus(SdfCoordinate::Z, p(0, 0, 0), r(0), r(1)));
@@ -375,6 +388,7 @@ mod tests {
         );
     }
 
+    /// Requires unknown membership and an absent cell range for a negative segment half-length.
     #[test]
     fn invalid_capsule_domain_is_unknown_not_outside() {
         let capsule = Sdf::new(SdfExpr::capsule(SdfCoordinate::Z, p(0, 0, 0), r(25), r(-3)));
@@ -392,6 +406,7 @@ mod tests {
         );
     }
 
+    /// Requires unknown membership and an absent cell range for a negative squared cylinder radius.
     #[test]
     fn invalid_cylinder_domain_is_unknown_not_outside() {
         let cylinder = Sdf::new(SdfExpr::cylinder(
@@ -414,6 +429,7 @@ mod tests {
         );
     }
 
+    /// Requires unknown membership and an absent cell range for a negative squared rounding radius.
     #[test]
     fn invalid_rounded_box_domain_is_unknown_not_outside() {
         let rounded = Sdf::new(SdfExpr::rounded_aabb(p(-1, -1, -1), p(1, 1, 1), r(-4)));
@@ -431,6 +447,7 @@ mod tests {
         );
     }
 
+    /// Requires unknown membership and an absent cell range for a negative slab half-width.
     #[test]
     fn invalid_slab_half_width_is_unknown_not_outside() {
         let slab = Sdf::new(SdfExpr::slab(Plane3::new(p(0, 0, 1), r(0)), r(-1)));
@@ -447,6 +464,7 @@ mod tests {
         );
     }
 
+    /// Distinguishes boxes inside, outside, and crossing the radius-ten sphere.
     #[test]
     fn primitive_cell_classification_is_conservative() {
         let sphere = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(100)));
@@ -466,6 +484,7 @@ mod tests {
         );
     }
 
+    /// Checks union, intersection at the tangency, and complement for two touching spheres.
     #[test]
     fn csg_union_intersection_and_complement_classify_points() {
         let left = SdfExpr::sphere(p(-2, 0, 0), r(4));
@@ -488,6 +507,7 @@ mod tests {
         );
     }
 
+    /// Checks that batching preserves scalar reports and input order for box queries.
     #[test]
     fn batch_point_and_cell_classification_matches_scalar() {
         let sdf = Sdf::new(SdfExpr::aabb(p(-5, -5, -5), p(5, 5, 5)));
@@ -510,6 +530,7 @@ mod tests {
         assert_eq!(cell_batch, cell_scalar);
     }
 
+    /// Checks sphere membership and a contained world-space cell after moving the center to x = 10.
     #[test]
     fn translated_expression_replays_child_queries_exactly() {
         let moved = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(4)).translate(p(10, 0, 0)));
@@ -528,6 +549,7 @@ mod tests {
         );
     }
 
+    /// Checks that swapping x and y carries the zero level of x − 3 to y = 3.
     #[test]
     fn affine_transform_replays_points_and_cells_exactly() {
         let swap_xy = Matrix4([
@@ -570,6 +592,7 @@ mod tests {
         assert_eq!(sdf.facts().lipschitz_status, SdfLipschitzStatus::LocalOnly);
     }
 
+    /// Rejects a projective bottom row and a linear part with duplicate rows.
     #[test]
     fn affine_transform_rejects_non_affine_or_singular_matrices() {
         let non_affine = Matrix4([
@@ -589,6 +612,7 @@ mod tests {
         assert!(SdfExpr::x().affine_transform(singular).is_err());
     }
 
+    /// Checks the field ranges [−2, 3] for the plane and [−16, −9] for the squared sphere field.
     #[test]
     fn interval_reports_cover_plane_and_sphere_cells() {
         let plane = Sdf::new(SdfExpr::plane(Plane3::new(p(0, 0, 1), r(0))));
@@ -604,6 +628,7 @@ mod tests {
         assert_eq!(sphere_bounds.upper, r(-9));
     }
 
+    /// Checks box field values on a coordinate axis and the enclosure of an off-center cell.
     #[test]
     fn aabb_scalar_and_interval_use_exact_max_halfspace_field() {
         let sdf = Sdf::new(SdfExpr::aabb(p(-5, -5, -5), p(5, 5, 5)));
@@ -623,6 +648,7 @@ mod tests {
         assert_eq!(interval.upper, r(-1));
     }
 
+    /// Checks the shifted box field through its zero at x = 7 and the adjacent cell interval.
     #[test]
     fn offset_expression_classifies_through_exact_scalar_signs() {
         let sdf = Sdf::new(SdfExpr::aabb(p(-5, -5, -5), p(5, 5, 5)).offset(r(2)));
@@ -654,6 +680,7 @@ mod tests {
         );
     }
 
+    /// Checks point signs for constant fields and the x coordinate.
     #[test]
     fn constants_and_coordinate_variables_classify_exactly() {
         let constant = Sdf::new(SdfExpr::constant(r(-3)));
@@ -677,6 +704,7 @@ mod tests {
         );
     }
 
+    /// Checks that reversing the input corners still encloses the y-coordinate range.
     #[test]
     fn coordinate_interval_normalizes_reversed_cell_bounds() {
         let y = Sdf::new(SdfExpr::y());
@@ -693,6 +721,7 @@ mod tests {
         );
     }
 
+    /// Checks the range, retained coefficients, and dot-product preview of 2x − 3y + 5z − 7.
     #[test]
     fn linear_vector3_field_retains_exact_vector_coefficients() {
         let sdf = Sdf::new(SdfExpr::linear(Vector3([r(2), r(-3), r(5)]), r(-7)));
@@ -724,6 +753,7 @@ mod tests {
         assert!(shader.source.expect("shader").contains("dot(vec3"));
     }
 
+    /// Checks the retained offset, gradient and Lipschitz metadata, and GLSL coordinate of z − 1.
     #[test]
     fn variable_facts_and_shader_export_are_available() {
         let expr = SdfExpr::z().offset(r(1));
@@ -745,6 +775,7 @@ mod tests {
         assert!(shader.source.expect("shader").contains("p.z"));
     }
 
+    /// Compares plane, squared-sphere, and xy + z² gradients with independent exact vectors.
     #[test]
     fn gradient_reports_exact_symbolic_vectors_where_certified() {
         let plane = Sdf::new(SdfExpr::plane(Plane3::new(p(2, -3, 5), r(7))));
@@ -770,6 +801,7 @@ mod tests {
         );
     }
 
+    /// Checks that a tied union and a box center carry no certified gradient vector.
     #[test]
     fn gradient_reports_unknown_at_csg_ties_and_piecewise_branches() {
         let tied = Sdf::new(SdfExpr::x().union(SdfExpr::y()));
@@ -781,6 +813,7 @@ mod tests {
         assert!(box_field.gradient_point(&p(0, 0, 0)).gradient.is_none());
     }
 
+    /// Distinguishes an unnormalized exact normal from zero-gradient and undecided cases.
     #[test]
     fn normal_reports_require_certified_nonzero_gradients() {
         let plane = Sdf::new(SdfExpr::plane(Plane3::new(p(2, 0, 0), r(0))));
@@ -801,6 +834,7 @@ mod tests {
         assert!(unknown.normal.is_none());
     }
 
+    /// Checks local bounds for a linear field, sphere, and product, and the unsupported tangent case.
     #[test]
     fn local_lipschitz_reports_certified_exact_bounds_where_supported() {
         let linear = Sdf::new(SdfExpr::linear(Vector3([r(3), r(4), r(0)]), r(0)));
@@ -823,6 +857,7 @@ mod tests {
         assert!(unsupported.bound.is_none());
     }
 
+    /// Checks the zero factor and the cell product range [1, 9] for (x + 2)(y − 1).
     #[test]
     fn arithmetic_nodes_classify_and_interval_exactly() {
         let expr = SdfExpr::x()
@@ -844,6 +879,7 @@ mod tests {
         assert_eq!(interval.upper, r(9));
     }
 
+    /// Checks that a cell spanning x = 0 attains the minimum of |x| − 2.
     #[test]
     fn abs_node_uses_exact_interval_sign_splits() {
         let sdf = Sdf::new(SdfExpr::x().abs().offset(r(2)));
@@ -864,6 +900,7 @@ mod tests {
         assert_eq!(interval.upper, r(1));
     }
 
+    /// Checks the arithmetic operators and coordinate in the GLSL preview of (x + y)|z|.
     #[test]
     fn arithmetic_nodes_export_to_shader_preview() {
         let sdf = Sdf::new(
@@ -880,6 +917,7 @@ mod tests {
         assert!(source.contains("abs(p.z)"));
     }
 
+    /// Checks signs and cell enclosures for √(x + 4) − 2, including an invalid radicand.
     #[test]
     fn sqrt_node_preserves_domain_and_exact_signs() {
         let sdf = Sdf::new(
@@ -920,6 +958,7 @@ mod tests {
         );
     }
 
+    /// Checks that GLSL preview preserves the nesting of square root and absolute value.
     #[test]
     fn sqrt_node_exports_to_shader_preview() {
         let sdf = Sdf::new(SdfExpr::x().abs().sqrt());
@@ -929,6 +968,7 @@ mod tests {
         assert!(report.source.expect("shader").contains("sqrt(abs(p.x))"));
     }
 
+    /// Checks symbolic trigonometric zeros, an undefined tangent, and the legacy varying-sine cell result.
     #[test]
     fn trig_nodes_use_hyperreal_exact_point_signs_and_unknown_cell_ranges() {
         let pi = Real::pi();
@@ -978,6 +1018,7 @@ mod tests {
         );
     }
 
+    /// Checks consistency of sampling, meshing, projection replay, and differential reports.
     #[test]
     fn reports_self_validate_summary_fields() {
         let sdf = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(4)));
@@ -1015,6 +1056,7 @@ mod tests {
         );
     }
 
+    /// Checks that shifting a box field adds one exact parameter and preserves its global bound status.
     #[test]
     fn offset_amount_is_counted_as_retained_parameter() {
         let base = Sdf::new(SdfExpr::aabb(p(-1, -1, -1), p(1, 1, 1)));
@@ -1030,6 +1072,7 @@ mod tests {
         );
     }
 
+    /// Checks structural counts and differential metadata for a complemented translated sphere.
     #[test]
     fn structural_facts_count_nodes_and_transform_parameters() {
         let sdf = Sdf::new(
@@ -1050,6 +1093,7 @@ mod tests {
         assert_eq!(sdf.facts().lipschitz_status, SdfLipschitzStatus::LocalOnly);
     }
 
+    /// Checks the signs and lowered f32 values of three sphere samples and their preview status.
     #[test]
     fn preview_sampling_reports_lossy_non_topological_boundary() {
         let sdf = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(25)));
@@ -1069,6 +1113,7 @@ mod tests {
         assert!(report.is_self_consistent());
     }
 
+    /// Checks traversal order and f64 values in a six-point grid straddling a plane.
     #[test]
     fn grid_preview_sampling_constructs_exact_points_then_lowers() {
         let sdf = Sdf::new(SdfExpr::plane(Plane3::new(p(0, 0, 1), r(0))));
@@ -1093,6 +1138,7 @@ mod tests {
         assert_eq!(report.samples.samples[4].value, Some(1.0));
     }
 
+    /// Requires an empty-dimension error before producing grid preview samples.
     #[test]
     fn grid_preview_sampling_rejects_empty_dimensions() {
         let sdf = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(1)));
@@ -1105,6 +1151,7 @@ mod tests {
         );
     }
 
+    /// Checks edge crossings and empty mesh buffers for a one-dimensional sampling grid.
     #[test]
     fn mesh_preview_report_counts_crossings_without_topology_on_degenerate_grid() {
         let sdf = Sdf::new(SdfExpr::plane(Plane3::new(p(1, 0, 0), r(0))));
@@ -1121,6 +1168,7 @@ mod tests {
         assert_eq!(report.triangle_count, 0);
     }
 
+    /// Checks finite Surface Nets vertices and normals and triangle counts on a sampled plane.
     #[test]
     fn mesh_preview_runs_fast_surface_nets_as_preview_only_adapter() {
         let sdf = Sdf::new(SdfExpr::plane(Plane3::new(p(1, 0, 0), r(0))));
@@ -1150,6 +1198,7 @@ mod tests {
         }));
     }
 
+    /// Checks the preview qualification and GLSL field operations of an offset translated sphere.
     #[test]
     fn shader_export_reports_preview_only_glsl_source() {
         let sdf = Sdf::new(
@@ -1168,6 +1217,7 @@ mod tests {
         assert!(source.contains("- 2.0"));
     }
 
+    /// Requires an invalid shader identifier to produce a diagnostic and no source.
     #[test]
     fn shader_export_rejects_invalid_function_names() {
         let sdf = Sdf::new(SdfExpr::aabb(p(-1, -1, -1), p(1, 1, 1)));
@@ -1178,6 +1228,7 @@ mod tests {
         assert!(report.unsupported_nodes[0].contains("invalid GLSL"));
     }
 
+    /// Checks a sphere boundary proposal and its squared displacement, and rejects an interior proposal.
     #[test]
     fn projection_replay_accepts_only_boundary_candidates() {
         let sdf = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(25)));
@@ -1205,6 +1256,7 @@ mod tests {
         );
     }
 
+    /// Checks ordered whole-cell classifications for the interior, surface, and exterior of a sphere.
     #[test]
     fn batch_cells_preserve_conservative_classification() {
         let sdf = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(100)));
@@ -1218,6 +1270,7 @@ mod tests {
         assert_eq!(cells[2].location, SdfCellLocation::ConservativeOutside);
     }
 
+    /// Checks eight filled cells and the retained millimeter frame in an exact box grid.
     #[test]
     fn voxel_batch_classifies_exact_cell_grid() {
         let sdf = Sdf::new(SdfExpr::aabb(p(-1, -1, -1), p(3, 3, 3)));
@@ -1238,6 +1291,7 @@ mod tests {
         );
     }
 
+    /// Checks all twelve cells of a rectangular grid and the absence of a corresponding octree depth.
     #[test]
     fn voxel_batch_accepts_non_octree_dimensions_without_claiming_depth() {
         let sdf = Sdf::new(SdfExpr::x());
@@ -1250,6 +1304,7 @@ mod tests {
         assert_eq!(grid.hypervoxel_depth(), None);
     }
 
+    /// Checks distinct errors for an empty dimension and zero pitch along the y axis.
     #[test]
     fn voxel_batch_rejects_empty_or_nonpositive_frames_before_classification() {
         let sdf = Sdf::new(SdfExpr::x());
@@ -1266,6 +1321,7 @@ mod tests {
         );
     }
 
+    /// Checks that an invalid squared sphere radius propagates through point, cell, and preview queries.
     #[test]
     fn negative_squared_radius_is_invalid_domain_not_outside() {
         let sdf = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(-1)));

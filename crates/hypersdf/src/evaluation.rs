@@ -51,6 +51,7 @@ impl SdfEvaluationError {
 }
 
 impl fmt::Display for SdfEvaluationError {
+    /// Name the operation and include its scalar cause or unresolved predicate stage when available.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidDomain { operation } => write!(f, "invalid domain for {operation}"),
@@ -67,6 +68,7 @@ impl fmt::Display for SdfEvaluationError {
 }
 
 impl std::error::Error for SdfEvaluationError {
+    /// Expose the original Hyperreal error for fallible scalar arithmetic.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Scalar { source, .. } => Some(source),

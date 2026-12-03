@@ -11077,7 +11077,8 @@ fn residual_ball_certification_uses_hyperlimit_filter_boundary() {
             radius: real(1),
         }],
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
 
     assert_eq!(report.certified_violation_rows, 1);
     assert!(matches!(
@@ -11111,7 +11112,8 @@ fn negative_residual_ball_certifies_inequality_satisfaction() {
             radius: real(1),
         }],
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
 
     assert!(report.all_satisfied());
     assert!(matches!(
@@ -11145,7 +11147,8 @@ fn residual_ball_certification_preserves_approximate_policy_certainty() {
             radius: Real::zero(),
         }],
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
 
     assert!(matches!(
         report.rows[0].status,
@@ -11173,7 +11176,8 @@ fn residual_ball_certification_rejects_negative_radius() {
             radius: real(-1),
         }],
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
 
     assert!(matches!(
         report.rows[0].status,

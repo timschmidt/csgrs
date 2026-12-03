@@ -2083,43 +2083,43 @@ pub enum SketchResidualFormKind {
     ProjectedCubicCurveCubicCurveTangentCrossProductPredicate,
     /// Exact projected 3D cubic/cubic derivative strictly positive dot-product branch predicate.
     ProjectedCubicCurveCubicCurveTangentDotProductPredicate,
-    /// Exact projected 3D cubic/cubic C2 point coordinate equality proof row.
+    /// One coordinate of the first projected position minus the second, in x then y order.
     ProjectedCubicCurveCubicCurveC2PointPolynomial,
-    /// Exact projected 3D cubic/cubic C2 first-derivative equality proof row.
+    /// First minus second projected velocity component, each differentiated in its own parameter.
     ProjectedCubicCurveCubicCurveC2FirstDerivativePolynomial,
-    /// Exact projected 3D cubic/cubic C2 second-derivative equality proof row.
+    /// First minus second projected acceleration component, each differentiated twice in its own parameter.
     ProjectedCubicCurveCubicCurveC2SecondDerivativePolynomial,
-    /// Exact projected 3D cubic/cubic G2 point incidence proof row.
+    /// One coordinate of the first projected position minus the second at their respective parameters.
     ProjectedCubicCurveCubicCurveG2PointIncidencePolynomial,
-    /// Exact projected 3D cubic/cubic G2 tangent cross-product proof row.
+    /// Determinant of the two projected velocities in operand order. Replay requires zero.
     ProjectedCubicCurveCubicCurveG2TangentCrossProductPredicate,
-    /// Exact projected 3D cubic/cubic G2 tangent strictly positive dot-product branch predicate.
+    /// Dot product of the two projected velocities. Strict positivity selects regular, codirected contact.
     ProjectedCubicCurveCubicCurveG2TangentDotProductPredicate,
-    /// Exact projected 3D cubic/cubic G2 signed-curvature magnitude proof row.
+    /// Squared projected curvature numerators scaled by the opposite speed to the sixth power, first term minus second.
     ProjectedCubicCurveCubicCurveG2CurvatureMagnitudePolynomial,
-    /// Exact projected 3D cubic/cubic G2 signed-curvature branch predicate.
+    /// Product of the signed projected curvature numerators. Nonnegativity permits two straight jets.
     ProjectedCubicCurveCubicCurveG2CurvatureSignPredicate,
-    /// Exact cubic/cubic point coordinate-incidence proof row.
+    /// One coordinate of the first position minus the second at their respective parameters.
     CubicCubicTangentPointIncidencePolynomial,
-    /// Exact cubic/cubic derivative cross-product proof row.
+    /// Determinant of the two velocities in operand order. Replay requires zero.
     CubicCubicTangentCrossProductPredicate,
-    /// Exact cubic/cubic derivative strictly positive dot-product branch predicate.
+    /// Dot product of the two velocities. Replay requires strict positivity.
     CubicCubicTangentDotProductPredicate,
-    /// Exact cubic/cubic G2 point coordinate-incidence proof row.
+    /// One coordinate of the first position minus the second at their respective parameters.
     CubicCubicG2PointIncidencePolynomial,
-    /// Exact cubic/cubic G2 derivative cross-product proof row.
+    /// Determinant of the two velocities in operand order. Replay requires zero.
     CubicCubicG2TangentCrossProductPredicate,
-    /// Exact cubic/cubic G2 derivative strictly positive dot-product branch predicate.
+    /// Dot product of the two velocities. Strict positivity selects regular, codirected contact.
     CubicCubicG2TangentDotProductPredicate,
-    /// Exact cubic/cubic G2 signed-curvature magnitude proof row.
+    /// Squared curvature numerators scaled by the opposite speed to the sixth power, first term minus second.
     CubicCubicG2CurvatureMagnitudePolynomial,
-    /// Exact cubic/cubic G2 signed-curvature branch predicate.
+    /// Product of the signed curvature numerators. Nonnegativity permits two straight jets.
     CubicCubicG2CurvatureSignPredicate,
-    /// Exact cubic/cubic C2 point coordinate equality proof row.
+    /// One coordinate of the first position minus the second, in x then y order.
     CubicCubicC2PointPolynomial,
-    /// Exact cubic/cubic C2 first-derivative coordinate equality proof row.
+    /// First minus second velocity component, each differentiated in its own parameter.
     CubicCubicC2FirstDerivativePolynomial,
-    /// Exact cubic/cubic C2 second-derivative coordinate equality proof row.
+    /// First minus second acceleration component, each differentiated twice in its own parameter.
     CubicCubicC2SecondDerivativePolynomial,
     /// Exact midpoint-on-workplane proof row for 3D workplane symmetry.
     WorkplaneSymmetryMidpointPlanePolynomial,

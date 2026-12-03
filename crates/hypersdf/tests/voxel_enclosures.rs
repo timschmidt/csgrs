@@ -1,9 +1,12 @@
+//! Exercise whole-cell range evidence from native SDF evaluation through exact voxel storage.
+
 #![cfg(all(feature = "enclosure-program", feature = "hypervoxel-adapter"))]
 use hyperinterval::DyadicBudget;
 use hypersdf::{Sdf, SdfExpr, SdfProgram};
 use hypersolve::expression_program::ExpressionBudget;
 use hypervoxel::GridFrame;
 use std::sync::Arc;
+/// Depth zero still contains one finest cell and retains its source proof.
 #[test]
 fn native_source_classifies_a_complete_voxel_frame() {
     let mut graph = ExpressionBudget::new(10000, 1000000);
@@ -34,32 +37,40 @@ use hypersdf::{
 };
 use hypersolve::{expression_program::ExpressionError, work_budget::CancellationToken};
 use hypervoxel::{LengthUnit, MaterialRegionId, OccupancyState, VoxelCell};
+/// Give each independent attempt a fresh graph entry and work allowance.
 fn graph() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Give endpoint conversion and field evaluation a shared dyadic coefficient and work allowance.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000_000)
 }
+/// Compile the authored field into a source-bound program for cell replay.
 fn program(expr: SdfExpr) -> SdfProgram {
     SdfProgram::compile(Arc::new(Sdf::new(expr)), &mut graph()).unwrap()
 }
+/// Request a binary grid exponent of −24 and at most 512 cells.
 fn options() -> Options {
     Options {
         precision: -24,
         max_cells: 512,
     }
 }
+/// Construct the exact closed interval with integer endpoints scaled by 2ᵉ.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Run a complete frame with fresh graph and dyadic budgets.
 fn report(p: &SdfProgram, f: GridFrame) -> SdfVoxelEnclosureBatch {
     p.classify_voxel_grid(f, options(), &mut graph(), &mut arithmetic())
         .unwrap()
 }
+/// Use an exact rational pitch without a primitive-float conversion.
 fn ratio(a: i64, b: u64) -> Real {
     Rational::fraction(a, b).unwrap().into()
 }
 
+/// Certify the sign of −(sin x + cos y) throughout eight cells and recover the material at each address.
 #[test]
 fn trigonometric_whole_cells_complete_where_legacy_is_unknown() {
     let p = program(SdfExpr::x().sin().add_expr(SdfExpr::y().cos()).complement());
@@ -117,6 +128,7 @@ fn trigonometric_whole_cells_complete_where_legacy_is_unknown() {
     assert_eq!(grid.frame().units(), LengthUnit::Millimeter);
 }
 
+/// Use the coefficient signs of an affine field to compute both extrema at known corners of each physical cell.
 #[test]
 fn literal_polynomial_ranges_and_reconstructed_address_bounds_agree() {
     let p = program(
@@ -179,6 +191,7 @@ fn literal_polynomial_ranges_and_reconstructed_address_bounds_agree() {
     assert_eq!(intake.materialize_exact_sparse_grid().unwrap().len(), 8);
 }
 
+/// A singleton zero certifies boundary. A range touching zero remains unknown, including after editing exported cells.
 #[test]
 fn exact_zero_and_zero_overlap_have_different_storage_admission() {
     let f = GridFrame::new(
@@ -232,6 +245,7 @@ fn exact_zero_and_zero_overlap_have_different_storage_admission() {
     );
 }
 
+/// Check outward coordinate conversion on radical bounds and the exact inverse-map field on a second frame.
 #[test]
 fn algebraic_frames_and_transformed_sources_retain_their_meaning() {
     let f = GridFrame::new(
@@ -280,6 +294,7 @@ fn algebraic_frames_and_transformed_sources_retain_their_meaning() {
         .unwrap();
 }
 
+/// Separate cell capacity, graph entries and work, and coordinate conversion errors before retrying a valid frame.
 #[test]
 fn capacity_size_work_and_conversion_failures_leave_retry_independent() {
     let p = program(SdfExpr::x());
@@ -362,6 +377,7 @@ fn capacity_size_work_and_conversion_failures_leave_retry_independent() {
     assert_eq!(report(&p, f).cells().len(), 8);
 }
 
+/// Measure the complete graph and scalar charges and test the last unit of construction and export work.
 #[test]
 fn final_work_charge_is_required_for_complete_publication() {
     let p = program(SdfExpr::x());
@@ -408,6 +424,7 @@ fn final_work_charge_is_required_for_complete_publication() {
     assert_eq!(report(&p, f).cells().len(), 8);
 }
 
+/// Cancel classification and export separately, then reuse the original source and completed proof with fresh budgets.
 #[test]
 fn cancellation_before_evaluation_and_between_evaluation_and_export() {
     let p = program(SdfExpr::constant((-1).into()));
@@ -441,6 +458,7 @@ fn cancellation_before_evaluation_and_between_evaluation_and_export() {
     assert_eq!(report(&p, f).cells().len(), 8);
 }
 
+/// Launch the trigonometric whole-cell fixture in a fresh process and verify the child executed it.
 #[test]
 fn fresh_process_reconstructs_native_source_before_storage() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -459,6 +477,7 @@ fn fresh_process_reconstructs_native_source_before_storage() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
+/// Distinguish a wholly negative square-root domain from a cell straddling zero and retry on a valid domain.
 #[test]
 fn whole_domain_failure_aborts_instead_of_publishing_partial_occupancy() {
     let p = program(SdfExpr::x().sqrt());
@@ -495,6 +514,7 @@ fn whole_domain_failure_aborts_instead_of_publishing_partial_occupancy() {
     assert_eq!(retry.cells().len(), 8);
 }
 
+/// Share the compiled source between two threads while cancelling only one evaluation.
 #[test]
 fn independent_concurrent_attempts_keep_source_and_cancellation_separate() {
     let p = program(SdfExpr::constant((-1).into()));
@@ -528,6 +548,7 @@ fn independent_concurrent_attempts_keep_source_and_cancellation_separate() {
     });
 }
 
+/// Admit the 2⁶³-cell count on a 64-bit host and require reservation failure before traversal.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn impossible_record_buffer_is_a_typed_storage_failure() {
@@ -548,6 +569,7 @@ fn impossible_record_buffer_is_a_typed_storage_failure() {
     assert_eq!(report(&p, GridFrame::unit(0).unwrap()).cells().len(), 1);
 }
 
+/// Materialize a positive constant field as empty storage and classify its retained frame again.
 #[test]
 fn complete_outside_report_materializes_successful_empty_geometry() {
     let p = program(SdfExpr::constant(1.into()));

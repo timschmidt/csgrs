@@ -12,9 +12,13 @@ use crate::{CellBounds, ExactAffineTransform, HypervoxelResult};
 /// Original endpoints and transform remain immutable and authoritative.
 #[derive(Clone, Debug)]
 pub struct AffineBoundsEnclosure {
+    /// Exact matrix and translation used to construct the enclosure.
     transform: ExactAffineTransform,
+    /// Authored endpoint order on each axis, including reversed pairs.
     source: CellBounds,
+    /// Binary spacing exponent requested when enclosing each input scalar.
     precision: i32,
+    /// Cartesian product enclosing every transformed point of the source box.
     bounds: BoxN<DyadicInterval, 3>,
 }
 impl AffineBoundsEnclosure {
