@@ -1,23 +1,31 @@
+//! Exact plane-section fixtures in the unit parameter square and their native BRep replay checks.
+
 use hyperbrep::*;
 use hypercurve::{Curve2, RationalMap2};
 use hypersolve::BivariatePolynomial;
 use std::cmp::Ordering;
 
+/// Construct an exact rational fixture scalar from integers with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Construct a bivariate power polynomial with outer index in u and inner index in v.
 fn polynomial(rows: Vec<Vec<Real>>) -> BivariatePolynomial {
     BivariatePolynomial::new(rows)
 }
+/// Return the unit weight polynomial for an unweighted graph patch.
 fn one() -> BivariatePolynomial {
     polynomial(vec![vec![1.into()]])
 }
+/// Return the first parameter u as a homogeneous coordinate numerator.
 fn x() -> BivariatePolynomial {
     polynomial(vec![vec![0.into()], vec![1.into()]])
 }
+/// Return the second parameter v as a homogeneous coordinate numerator.
 fn y() -> BivariatePolynomial {
     polynomial(vec![vec![0.into(), 1.into()]])
 }
+/// Return the squared distance from (1/2, 1/2) minus 1/16 on the unit parameter square.
 fn circle() -> BivariatePolynomial {
     polynomial(vec![
         vec![q(7, 16), (-1).into(), 1.into()],
@@ -25,10 +33,13 @@ fn circle() -> BivariatePolynomial {
         vec![1.into()],
     ])
 }
+/// Compute a binomial coefficient for the small fixture degrees, with 0 ≤ k ≤ n ≤ 8.
 fn binomial(n: usize, k: usize) -> i32 {
     (0..k).fold(1, |value, i| value * (n - i) as i32 / (i + 1) as i32)
 }
-// Independent power-to-Bernstein identity supplies exact authored test nets.
+/// Build a rational Bézier patch from three homogeneous numerators and a weight on the unit square.
+/// The power-to-Bernstein identity supplies the control net independently of section recovery.
+/// Fixture degrees are at most eight on each axis and every Bernstein weight must be nonzero.
 fn tensor(coordinates: [BivariatePolynomial; 3], weight: BivariatePolynomial) -> Surface {
     let polynomials = [
         coordinates[0].clone(),
@@ -83,9 +94,11 @@ fn tensor(coordinates: [BivariatePolynomial; 3], weight: BivariatePolynomial) ->
     }
     Surface::rational_bezier(points, weights).unwrap()
 }
+/// Construct the oriented xy-plane with the identity parameter frame.
 fn plane() -> Surface {
     Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap()
 }
+/// Extract every curve branch of a curve-only section and fail on another intersection outcome.
 fn branches(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve> {
     match result {
         SurfaceSurfaceIntersection::Curve(c) => vec![*c],
@@ -93,6 +106,7 @@ fn branches(result: SurfaceSurfaceIntersection) -> Vec<SurfaceIntersectionCurve>
         other => panic!("expected complete curve branches, got {other:?}"),
     }
 }
+/// At each section endpoint check both surface images, plane incidence when applicable, and a finite point box.
 fn check_correspondence(section: &SurfaceIntersectionCurve, first: &Surface, second: &Surface) {
     let source = section.second_pcurve().materialize().unwrap();
     assert!(source.curve().polynomial_branch().is_some());
@@ -122,6 +136,7 @@ fn check_correspondence(section: &SurfaceIntersectionCurve, first: &Surface, sec
         spatial.bounds().unwrap();
     }
 }
+/// Write the native archive under its fixture tag when the evidence directory is configured.
 fn artifact(tag: &str, archive: &str) {
     if let Some(directory) = std::env::var_os("HYPERBREP_PLANE_TENSOR_ARTIFACT_DIR") {
         std::fs::create_dir_all(&directory).unwrap();
@@ -133,6 +148,7 @@ fn artifact(tag: &str, archive: &str) {
     }
 }
 
+/// Rebuild every edge in archive order and validate both complete surface images with their recorded affine parameter maps.
 fn revalidate_recorded_images(model: &Model, correspondences: &[(Real, Real)], label: &str) {
     let mut builder = ModelBuilder::new();
     let surfaces = model
@@ -172,6 +188,8 @@ fn revalidate_recorded_images(model: &Model, correspondences: &[(Real, Real)], l
     builder.finish().unwrap();
 }
 
+/// Store both images per section, replay and validate them, then repeat after a nonsingular affine map.
+/// Return the first restored model so callers can exercise its original geometry.
 fn model_and_replay(sections: &[SurfaceIntersectionCurve], surface: &Surface, tag: &str) -> Model {
     let mut builder = ModelBuilder::new();
     let mut correspondences = Vec::new();
@@ -284,6 +302,7 @@ fn model_and_replay(sections: &[SurfaceIntersectionCurve], surface: &Surface, ta
     restored
 }
 
+/// Check the four cardinal points of an interior circle and require the plane intersection to succeed.
 pub fn original_full_interior_loop() {
     // z=(u-1/2)^2+(v-1/2)^2-1/16. Its zero set is a complete
     // radius-1/4 circle strictly inside [0,1]^2, with no boundary seed.
@@ -329,6 +348,7 @@ pub fn original_full_interior_loop() {
     );
 }
 
+/// Require both circle branches and verify both surface images after reversal, restriction and archive replay.
 pub fn full_loops_and_nonlinear_weighted_images() {
     for weighted in [false, true] {
         let nx = if weighted {
@@ -416,6 +436,7 @@ pub fn full_loops_and_nonlinear_weighted_images() {
     }
 }
 
+/// Count the branches of a cubic, cusp and node, then check rational and selected algebraic isolated contacts.
 pub fn noncircular_singular_and_isolated_sections() {
     let equations = [
         polynomial(vec![
@@ -491,6 +512,7 @@ pub fn noncircular_singular_and_isolated_sections() {
     assert_eq!(model.to_json().unwrap(), archive);
 }
 
+/// Reject an original denominator zero after cancellation and exercise degree and version guards on native input.
 pub fn rational_image_poles_and_replay_guards() {
     let surface = tensor([x(), y(), circle()], one());
     let sections = branches(plane().intersect_surface(&surface).unwrap());
@@ -546,6 +568,7 @@ pub fn rational_image_poles_and_replay_guards() {
     ));
 }
 
+/// Exercise a folded projection, retry a denied intersection under both policies and reject an interior image mismatch.
 pub fn image_refusal_budget_and_recovery() {
     let folded = polynomial(vec![vec![q(1, 4)], vec![(-1).into()], vec![1.into()]]);
     let surface = tensor([folded, y(), circle()], one());
@@ -639,6 +662,7 @@ pub fn image_refusal_budget_and_recovery() {
     }
 }
 
+/// Distinguish an isolated center, two concentric loops and the two branches of a radius-10⁻¹² loop.
 pub fn disconnected_mixed_and_near_coincident_sections() {
     use hypersolve::bivariate_arithmetic::bivariate_multiply;
     let norm = polynomial(vec![
@@ -705,6 +729,7 @@ pub fn disconnected_mixed_and_near_coincident_sections() {
     model_and_replay(&sections, &surface, "tiny-interior-loop");
 }
 
+/// Check disjoint and contained patches, boundary contacts, repeated horizontal sections and a vertical component.
 pub fn empty_contained_boundary_and_solver_frontier() {
     use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
     for value in [-1, 1] {
@@ -914,14 +939,18 @@ pub fn empty_contained_boundary_and_solver_frontier() {
     );
 }
 
+/// Revalidate both images of a double horizontal section and intersect the reloaded edge with a transverse plane.
 pub fn repeated_section_native_replay_is_cold() {
+    /// Select stdin or an external archive path for this fixture in the receiving process.
     const INPUT: &str = "HYPERBREP_MULTIPLICITY_REPLAY_INPUT";
+    /// Verify the horizontal double section, its two pcurves and the exact recut after decoding.
     fn consume(text: &str) {
         let model = RawModel::from_json(text, &ArchiveLimits::default())
             .unwrap()
             .validate()
             .unwrap();
         assert_eq!(model.to_json().unwrap(), text);
+        assert_eq!(model.curves().count(), 1);
         let pcurves = model.pcurves().collect::<Vec<_>>();
         assert_eq!(pcurves.len(), 2);
         for pcurve in pcurves {
@@ -958,55 +987,40 @@ pub fn repeated_section_native_replay_is_cold() {
             );
         }
     }
-    if let Some(path) = std::env::var_os(INPUT) {
-        consume(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
-    let surface = tensor(
-        [
-            x(),
-            y(),
-            polynomial(vec![vec![q(1, 4), (-1).into(), 1.into()]]),
-        ],
-        one(),
-    );
-    let sections = branches(plane().intersect_surface(&surface).unwrap());
-    assert_eq!(sections.len(), 1);
-    assert_eq!(sections[0].polynomial_contact_exponent(), Some(2));
-    let model = model_and_replay(&sections, &surface, "repeated-section-cold-source");
-    let text = model.to_json().unwrap();
-    consume(&text);
-    let path = std::env::temp_dir().join(format!(
-        "hyperbrep-multiplicities-{}.json",
-        std::process::id()
-    ));
-    std::fs::write(&path, text).unwrap();
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "repeated_section_native_replay_is_cold",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        result.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
+    super::model_replay::in_both(
+        "repeated_section_native_replay_is_cold",
+        INPUT,
+        || {
+            let surface = tensor(
+                [
+                    x(),
+                    y(),
+                    polynomial(vec![vec![q(1, 4), (-1).into(), 1.into()]]),
+                ],
+                one(),
+            );
+            let sections = branches(plane().intersect_surface(&surface).unwrap());
+            assert_eq!(sections.len(), 1);
+            assert_eq!(sections[0].polynomial_contact_exponent(), Some(2));
+            let model = model_and_replay(&sections, &surface, "repeated-section-cold-source");
+            model.to_json().unwrap()
+        },
+        consume,
     );
 }
 
+/// Reload a double vertical section, revalidate its two parameter curves and recut it at the exact midpoint.
 pub fn vertical_section_native_replay_is_cold() {
+    /// Select stdin or an external archive path for this fixture in the receiving process.
     const INPUT: &str = "HYPERBREP_VERTICAL_REPLAY_INPUT";
+    /// Verify the vertical double section, its two pcurves and the exact recut after decoding.
     fn consume(text: &str) {
         let model = RawModel::from_json(text, &ArchiveLimits::default())
             .unwrap()
             .validate()
             .unwrap();
         assert_eq!(model.to_json().unwrap(), text);
+        assert_eq!(model.curves().count(), 1);
         assert_eq!(model.pcurves().count(), 2);
         for pcurve in model.pcurves() {
             assert_eq!(
@@ -1045,40 +1059,24 @@ pub fn vertical_section_native_replay_is_cold() {
             );
         }
     }
-    if let Some(path) = std::env::var_os(INPUT) {
-        consume(&std::fs::read_to_string(path).unwrap());
-        return;
-    }
-    let surface = tensor(
-        [
-            x(),
-            y(),
-            polynomial(vec![vec![q(1, 4)], vec![(-1).into()], vec![1.into()]]),
-        ],
-        one(),
-    );
-    let sections = branches(plane().intersect_surface(&surface).unwrap());
-    assert_eq!(sections.len(), 1);
-    assert_eq!(sections[0].polynomial_contact_exponent(), Some(2));
-    let model = model_and_replay(&sections, &surface, "vertical-section-cold-source");
-    let text = model.to_json().unwrap();
-    consume(&text);
-    let path = std::env::temp_dir().join(format!("hyperbrep-vertical-{}.json", std::process::id()));
-    std::fs::write(&path, text).unwrap();
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "vertical_section_native_replay_is_cold",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        result.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
+    super::model_replay::in_both(
+        "vertical_section_native_replay_is_cold",
+        INPUT,
+        || {
+            let surface = tensor(
+                [
+                    x(),
+                    y(),
+                    polynomial(vec![vec![q(1, 4)], vec![(-1).into()], vec![1.into()]]),
+                ],
+                one(),
+            );
+            let sections = branches(plane().intersect_surface(&surface).unwrap());
+            assert_eq!(sections.len(), 1);
+            assert_eq!(sections[0].polynomial_contact_exponent(), Some(2));
+            let model = model_and_replay(&sections, &surface, "vertical-section-cold-source");
+            model.to_json().unwrap()
+        },
+        consume,
     );
 }

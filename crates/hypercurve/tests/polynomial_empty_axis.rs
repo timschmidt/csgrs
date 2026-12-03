@@ -3,6 +3,7 @@ use hypercurve::PolynomialCurveSet2;
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
 
+/// Retain the equation and domain for three root-free graphs through fiber queries and reconstruction.
 #[test]
 fn empty_axis_topology_enters_the_native_curve_set() {
     let domain = BivariateCurveDomain {
@@ -40,6 +41,7 @@ fn empty_axis_topology_enters_the_native_curve_set() {
     }
 }
 
+/// Recover the vertical component of x, xy and x(x²+y²), including its branch splits at the origin.
 #[test]
 fn whole_vertical_topology_enters_a_complete_native_curve_collection() {
     let domain = BivariateCurveDomain {

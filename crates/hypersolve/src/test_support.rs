@@ -1,9 +1,9 @@
+//! Shared exact scalar fixtures and reference interval kernels for solver unit tests.
+
 use hyperreal::Real;
 
-// Exactly 2^-3000, retained as a symbolic geometric expression. Tests require
-// the intended value and domain behavior, not a particular layer at which its
-// proof becomes available: scalar normal forms may improve independently of
-// the solver's strict predicate fallback.
+/// Return exactly 2⁻³⁰⁰⁰ through two cancelling geometric expressions involving π and √2.
+/// The sign is positive regardless of which scalar proof recognizes the cancellation.
 pub(crate) fn exact_normal_positive() -> Real {
     let root_two = Real::from(2).sqrt().unwrap();
     let root_two_over_pi = (root_two.clone() / Real::pi()).unwrap();
@@ -20,6 +20,8 @@ pub(crate) fn exact_normal_positive() -> Real {
     contact - domain + Real::from(2).powi_i64(-3000).unwrap()
 }
 
+/// Check the rational certificate for sin²(e)+cos²(e)−1, then return a separate
+/// sine addition identity to exercise symbolic zero at a predicate policy boundary.
 pub(crate) fn terminal_zero() -> Real {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
@@ -35,7 +37,9 @@ pub(crate) fn terminal_zero() -> Real {
         - Real::e().cos() * Real::one().sin()
 }
 
-/// Finite rational/sign/degeneracy corpus, plus declined symbolic inputs.
+/// Pair each of 26 polynomials with the 25 ordered pairs drawn from
+/// {−7/3, −1/3, 0, 1/3, 7/3} and two windows with a π endpoint.
+/// The 702 cases cover reversed bounds, singletons and symbolic coefficients.
 pub(crate) fn rational_horner_cases() -> Vec<(Vec<Real>, Real, Real)> {
     use hyperreal::Rational;
     let mut polynomials = vec![vec![], vec![Real::zero()], vec![Real::one()]];
@@ -93,12 +97,15 @@ pub(crate) fn rational_horner_cases() -> Vec<(Vec<Real>, Real, Real)> {
     cases
 }
 
+/// Run each Horner backend in a fresh process and compare its ordered trace lines.
+/// Require the expected count from the legacy backend before accepting agreement.
 #[cfg(feature = "dispatch-trace")]
 pub(crate) fn compare_horner_processes(
     test: &str,
     expected_windows: usize,
     run: impl FnOnce(bool),
 ) {
+    /// Select the implementation inside the named libtest receiver.
     const KEY: &str = "HYPERSOLVE_HORNER_BACKEND";
     if let Ok(backend) = std::env::var(KEY) {
         assert!(backend == "legacy" || backend == "shared");
@@ -129,7 +136,8 @@ pub(crate) fn compare_horner_processes(
     assert_eq!(new, old);
 }
 
-// Frozen kernel from 8f5c14723 for interval migration differentials.
+/// Compute the exact bounds of a product of two nonempty closed rational intervals.
+/// The sign-partitioned reference kernel from 8f5c14723 supplies the migration oracle.
 pub(crate) fn legacy_rational_interval_product(
     left_lower: &hyperreal::Rational,
     left_upper: &hyperreal::Rational,

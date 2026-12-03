@@ -1,10 +1,15 @@
 //! Disjoint plane/tensor sources remain disjoint after exact native replay.
+#[path = "support/model_replay.rs"]
+mod model_replay;
+
 use hyperbrep::*;
 
+/// Represent half a signed integer exactly for the quadratic control net.
 fn half(value: i32) -> Real {
     (Real::from(value) / Real::from(2)).unwrap()
 }
 
+/// Build a unit-weight graph patch with quadratic Bernstein heights in u, constant across v.
 fn graph(heights: [Real; 3]) -> Surface {
     let points = (0..3)
         .map(|j| {
@@ -16,6 +21,7 @@ fn graph(heights: [Real; 3]) -> Surface {
     Surface::rational_bezier(points, vec![vec![Real::one(); 3]; 3]).unwrap()
 }
 
+/// Require exactly two surfaces and a successful empty intersection in both operand orders.
 fn check_model(model: &Model) {
     let surfaces = model.surfaces().map(|s| s.geometry()).collect::<Vec<_>>();
     assert_eq!(surfaces.len(), 2);
@@ -29,6 +35,7 @@ fn check_model(model: &Model) {
     ));
 }
 
+/// Check disjointness and deterministic serialization before and after an invertible affine map.
 fn check_archive(archive: &str) {
     let model = RawModel::from_json(archive, &ArchiveLimits::default())
         .unwrap()
@@ -67,49 +74,47 @@ fn check_archive(archive: &str) {
     assert_eq!(replayed.to_json().unwrap(), bytes);
 }
 
+/// Prove disjointness in the authored frame and serialize both original operands.
+fn graph_archive(heights: [Real; 3]) -> String {
+    let surface = graph(heights);
+    let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+    assert!(matches!(
+        plane.intersect_surface(&surface).unwrap(),
+        SurfaceSurfaceIntersection::None
+    ));
+    assert!(matches!(
+        surface.intersect_surface(&plane).unwrap(),
+        SurfaceSurfaceIntersection::None
+    ));
+    let mut builder = ModelBuilder::new();
+    builder.surface(surface).unwrap();
+    builder.surface(plane).unwrap();
+    let model = builder.finish().unwrap();
+    model.to_json().unwrap()
+}
+
+/// Replay each strictly signed graph in its own process and intersect the restored surfaces again.
 #[test]
 fn empty_axis_sections_replay_in_a_fresh_process_and_intersect_again() {
+    /// External callers may still supply a native JSON document inline.
     const CHILD: &str = "HYPERBREP_EMPTY_AXIS_SECTION_CHILD";
-    if let Ok(archive) = std::env::var(CHILD) {
-        check_archive(&archive);
+    /// Complete libtest name used by the archive receiver.
+    const CASE: &str = "empty_axis_sections_replay_in_a_fresh_process_and_intersect_again";
+    let input = std::env::var_os(CHILD);
+    if let Some(document) = input.as_ref().filter(|document| !document.is_empty()) {
+        check_archive(document.to_str().expect("native JSON must be UTF-8"));
         return;
     }
-    // Quadratic Bernstein coefficients independently describe u^2+1, u-3,
-    // and (u-2)^2. Their values never vanish on the full [0,1]^2 source box.
+    // The three Bernstein nets represent u²+1, u−3 and (u−2)² on [0,1].
+    // Each new receiver consumes just the one archive sent to its stdin.
     for heights in [
         [1.into(), 1.into(), 2.into()],
         [(-3).into(), half(-5), (-2).into()],
         [4.into(), 2.into(), 1.into()],
     ] {
-        let surface = graph(heights);
-        let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
-        assert!(matches!(
-            plane.intersect_surface(&surface).unwrap(),
-            SurfaceSurfaceIntersection::None
-        ));
-        assert!(matches!(
-            surface.intersect_surface(&plane).unwrap(),
-            SurfaceSurfaceIntersection::None
-        ));
-        let mut builder = ModelBuilder::new();
-        builder.surface(surface).unwrap();
-        builder.surface(plane).unwrap();
-        let model = builder.finish().unwrap();
-        let archive = model.to_json().unwrap();
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "empty_axis_sections_replay_in_a_fresh_process_and_intersect_again",
-                "--exact",
-                "--nocapture",
-            ])
-            .env(CHILD, &archive)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
+        model_replay::in_both(CASE, CHILD, || graph_archive(heights), check_archive);
+        if input.is_some() {
+            return;
+        }
     }
 }

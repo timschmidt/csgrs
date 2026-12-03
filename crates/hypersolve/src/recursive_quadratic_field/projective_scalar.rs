@@ -244,7 +244,7 @@ impl RecursiveQuadraticProjectiveScalar {
             8,
             512,
             "recursive-projective-scalar-image",
-            |_, refinement_steps| self.interval(refinement_steps),
+            |_, refinement_steps, _| self.interval(refinement_steps),
         )
         .map(|value| crate::compact_algebraic_root_low_degree_witness(&value).unwrap_or(value)))
     }

@@ -1253,6 +1253,73 @@ fn ratios_with_a_denominator_isolator_containing_zero_are_undecided() {
 
 // Dense values.
 
+/// An explicit selected √2 inside a wider isolator fixes the active axis.
+/// A proposed external witness must still agree with the selected root.
+#[test]
+fn dense_tensor_enclosures_use_the_replayed_source_point() {
+    let mut source = sqrt2();
+    let value = sqrt(2);
+    source.interval.exact_root = Some(value.clone());
+    assert!(source.has_valid_local_evidence());
+    let identity = tensor(&[2, 1], ints(&[0, 1]));
+    let sources = std::slice::from_ref(&source);
+    let bounds = dense_tensor_interval(&identity, sources).unwrap();
+    assert_equal(&bounds.lower, &value);
+    assert_equal(&bounds.upper, &value);
+    assert!(
+        dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
+            &identity,
+            sources,
+            Some(&[Some(-value)]),
+            None,
+        )
+        .is_none()
+    );
+}
+
+/// At x=±√2 the conjugate images z=x²+εx satisfy (z−2)²=2ε².
+/// The 64-bit box contains both roots. More dyadic precision, with no
+/// further subdivision of x, determines the selected side of 2.
+#[test]
+fn dense_tensor_refinement_separates_close_images_of_an_exact_source_point() {
+    for (mut source, point, exponent) in
+        [(sqrt2(), sqrt(2), 100), (negative_sqrt2(), -sqrt(2), 180)]
+    {
+        source.interval.lower = point.clone();
+        source.interval.upper = point.clone();
+        source.interval.exact_root = Some(point.clone());
+        assert!(source.has_valid_local_evidence());
+        let epsilon = int(2).powi_i64(-exponent).unwrap();
+        let image = tensor(&[3, 1], vec![int(0), epsilon.clone(), int(1)]);
+        let sources = std::slice::from_ref(&source);
+        assert_eq!(
+            uncertain(represented_dense_value_with_coefficient_precision(
+                &image, sources, -64
+            )),
+            UncertaintyReason::Predicate
+        );
+        let expected = int(2) + &epsilon * &point;
+        let constant = int(4) - int(2) * &epsilon * &epsilon;
+        let coefficients = [rational(&constant), rational(&int(-4)), rational(&int(1))];
+        let fine = decided(represented_dense_value_with_coefficient_precision(
+            &image, sources, -256,
+        ));
+        assert_selects_root_of_rationals(&fine, &expected, &coefficients);
+        let denied = work_budget::with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                uncertain(represented_dense_value_refined(&image, sources)),
+                UncertaintyReason::BudgetExhausted
+            );
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let refined = decided(represented_dense_value_refined(&image, sources));
+        assert_selects_root_of_rationals(&refined, &expected, &coefficients);
+    }
+}
+
 /// At the selected upper endpoint x=1 the image 1−x² is zero. Its initial
 /// closed enclosure `[0,1]` also contains the image 7/16 of the foreign root −3/4.
 #[test]

@@ -37970,18 +37970,100 @@ rendered with documentation in temporary copies with test attributes removed.
 The repository inventory remains 4,606 tracked files, 3,014 Rust files and
 76 Cargo manifests. These totals include files awaiting semantic review.
 
+## Retained root witnesses, dyadic image refinement and cold BRep replay (2 December 2026)
+
+Hypersolve owns the enclosure and selection of polynomial images of represented
+roots (P2, P6, P15, P19 and P20). Three regressions reproduced on
+`4f29b8482` before the corresponding implementation changes.
+
+- A selected √2 with an explicit point and wider outer bounds produced a
+  positive-width identity image. Dense interval evaluation now uses the source
+  point after strict replay. An external point still has to match the selected
+  root. The public-entry test also supplies the conflicting conjugate −√2.
+- For z=x²+εx at x=√2 and ε=2⁻¹⁰⁰, the first two automatic evaluations used
+  the same 64-bit bounds. The method returned predicate uncertainty although
+  a finer single evaluation separated the image. When the source isolators
+  stay fixed, the retry now increases dyadic precision independently of the
+  subdivision depth. The tests use (z−2)²=2ε², both source signs and a second
+  separation at ε=2⁻¹⁸⁰. They check zero-budget refusal and a successful retry.
+- Compaction missed the stored rational root of (1009x−1)(x²+1) in [−40,2].
+  The high-degree path now replays a stored rational point against the original
+  equation before constructing its monic linear factor. The test checks the
+  factor, exact point and all three source identifiers, and rejects a changed
+  witness and constant equations.
+
+Whole-file review of `crates/hypersolve/src/algebraic_tensor_image.rs` covered
+the tagged norm, removal of target-wide factors, selected source constraints,
+exact point and affine substitutions, square-free elimination, interval
+ownership, modular rejection and exact replay of low-degree factors. The
+tagged result enumerates candidates for replay against the selected tuple.
+The unit-module review covered its seven fixture builders and 29 cases.
+Private Rustdoc JSON on the harness copy found prose on all 71 authored
+declarations and six derived methods without separate attached prose. The
+status and report type pages describe their generated cloning, equality
+and debug formatting.
+`crates/hypersolve/src/test_support.rs` supplies the deep positive and symbolic
+zero controls, 702 Horner inputs, fresh-process dispatch comparisons and
+the frozen rational interval-product reference.
+
+The shared retry in `crates/hypersolve/src/represented_root.rs` and its callback
+in `crates/hypersolve/src/recursive_quadratic_field/projective_scalar.rs`
+were reviewed for this change. `crates/hypersolve/tests/represented_roots.rs`
+retains the new public witnesses. Callers consuming an unrounded interval
+continue to control source and subordinate-radical subdivision.
+
+Whole-file review of `crates/hyperbrep/tests/plane_tensor_sections.rs` and
+`crates/hyperbrep/tests/support/plane_tensor_sections.rs` covered exact
+power-to-Bernstein construction, complete surface-image validation, affine
+archive replay and transverse recuts of double horizontal and vertical
+sections. Both cold tests previously checked only the child exit status.
+They now require the existing model-replay receiver's confirmation after it
+validates one spatial curve, both pcurves and the exact recut. A missing
+receiver is a dedicated negative test. The same failure mode existed in
+`crates/hyperbrep/tests/empty_plane_sections.rs`. Its three strictly signed
+patches now each run in a confirmed receiver. The original inline native JSON
+entry remains available. Whole-file review also covered this target and
+`crates/hypercurve/tests/polynomial_empty_axis.rs`, including empty fiber
+queries, topology reconstruction and the three vertical-component controls.
+The historical integration review reached “Empty polynomial sources through
+consumers”.
+
+### Validation
+
+The release suites passed 169 represented-root and recursive-field cases, 29
+tensor-image unit cases and four interval migration differentials. The five
+dense-tensor public tests also passed with default features disabled. The
+downstream suites passed 19 Hypercurve and 11 HyperBRep cases. The capability
+driver separately confirmed all twelve named zero-distance, multiplicity and
+polynomial-axis witnesses within their published limits.
+
+Hypersolve private Rustdoc built with warnings denied under all features and
+with default features disabled. Temporary harness copies exposed test functions
+for private rendering. All 118 registrations across the tensor-image module,
+represented roots, BRep plane sections and polynomial empty-axis target matched
+their source declarations and documented function pages. The JSON inventories
+for the BRep targets and plane-section support contained attached documentation
+on every emitted named declaration. Function-local test items were read in the
+source. The file inventory found 4,606 tracked paths, 3,014 Rust files and 76
+Cargo manifests. Remaining semantic review includes three partially reviewed
+files from the main integration.
+
+Formatting, strict Clippy for the affected Hypersolve, Hypercurve and
+HyperBRep targets, both audit-script test suites and the tracked-file budget
+passed. Validation used the owner's focused-check waiver.
+
 ## Next work
 
 The integration register still has three partial files. Resume the Hypercurve
-future-work ledger at “Zero-distance chord bounds”.
+future-work ledger at “Dilation of regions with holes”.
 Resume the interval progress ledger
 at the symbolic derivative prerequisites for owned fields. The remaining straight-skeleton implementation review is
 tracked separately in that register. Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.
-In Hypersolve, continue the represented-root review at the source-refinement
-retry and fixed-enclosure termination paths. Complete the remaining tagged-norm,
-low-degree compaction and test-helper review in the tensor-image module.
+In Hypersolve, continue the represented-root review at dense tuple sign
+refinement, policy observation and the callers supplying the selected-algebra
+context. Cross-check the exact and approximate sign paths against their receipts.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

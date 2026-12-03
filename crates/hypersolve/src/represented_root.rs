@@ -202,19 +202,21 @@ fn represented_tensor_coordinate(
 
 /// Refines selected source isolators until one exact tensor-image root is
 /// separated in the closed image enclosure. Double the requested refinement
-/// depth after an inconclusive attempt. Repeating the same source intervals
-/// and image bounds, or overflowing the step count, returns predicate
-/// uncertainty. An exhausted work budget is reported separately.
+/// depth after an inconclusive attempt. When the source intervals stay fixed,
+/// request finer dyadic bounds before treating a repeated image enclosure as
+/// stalled. The callback receives the source refinement depth and a negative
+/// binary precision for any outward rounding. An exhausted work budget is
+/// reported separately from stalled bounds or an unrepresentable step count.
 pub(crate) fn represented_tensor_coordinate_refined(
     relation: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
     initial_refinement_steps: usize,
     _hot_refinement_limit: usize,
     _trace_operation: &'static str,
-    mut image_interval: impl FnMut(&[AlgebraicRootRepresentation], usize) -> Option<RealInterval>,
+    mut image_interval: impl FnMut(&[AlgebraicRootRepresentation], usize, i32) -> Option<RealInterval>,
 ) -> Classification<AlgebraicRootRepresentation> {
     let mut refinement_steps = initial_refinement_steps;
-    let mut previous = None;
+    let mut previous: Option<(Vec<AlgebraicRootRepresentation>, RealInterval, i32)> = None;
     #[cfg(feature = "dispatch-trace")]
     if initial_refinement_steps > _hot_refinement_limit {
         hyperreal::dispatch_trace::record(
@@ -234,7 +236,16 @@ pub(crate) fn represented_tensor_coordinate_refined(
         if crate::work_budget::exhaustion().is_some() {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
-        if let Some(mut interval) = image_interval(&refined_sources, refinement_steps) {
+        let same_sources = previous
+            .as_ref()
+            .filter(|(old_sources, _, _)| old_sources == &refined_sources);
+        let requested_bits = refinement_steps.max(64).min(i32::MAX as usize) as i32;
+        let enclosure_bits = same_sources.map_or(requested_bits, |(_, _, old_bits)| {
+            requested_bits.max(old_bits.saturating_mul(2))
+        });
+        if let Some(mut interval) =
+            image_interval(&refined_sources, refinement_steps, -enclosure_bits)
+        {
             // A retained exact `Real` expression can collapse interval
             // arithmetic to one non-rational endpoint before its canonical
             // univariate polynomial has been replayed. Replaying that endpoint
@@ -245,21 +256,16 @@ pub(crate) fn represented_tensor_coordinate_refined(
             // isolation under STRICT; no approximation selects the root.
             if strict_compare_reals(&interval.lower, &interval.upper) == Some(Ordering::Equal)
                 && interval.lower.exact_rational_normal_form().is_none()
+                && let Some([lower, upper]) =
+                    interval.lower.certified_rational_interval(-enclosure_bits)
             {
-                let precision = refinement_steps.max(64).min(i32::MAX as usize) as i32;
-                if let Some([lower, upper]) = interval.lower.certified_rational_interval(-precision)
-                {
-                    interval = RealInterval {
-                        lower: Real::new(lower),
-                        upper: Real::new(upper),
-                    };
-                }
+                interval = RealInterval {
+                    lower: Real::new(lower),
+                    upper: Real::new(upper),
+                };
             }
-            let unchanged = previous
-                .as_ref()
-                .is_some_and(|(old_sources, old_interval)| {
-                    old_sources == &refined_sources && old_interval == &interval
-                });
+            let unchanged =
+                same_sources.is_some_and(|(_, old_interval, _)| old_interval == &interval);
             #[cfg(test)]
             if relation.dimensions().len() == 4
                 && std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some()
@@ -286,7 +292,7 @@ pub(crate) fn represented_tensor_coordinate_refined(
                 }
                 Classification::Uncertain(_) => {}
             }
-            previous = Some((refined_sources, interval));
+            previous = Some((refined_sources, interval, enclosure_bits));
         }
         let Some(next_steps) = (if refinement_steps == 0 {
             Some(4)
@@ -423,7 +429,7 @@ pub fn represented_affine_coordinate(
         0,
         256,
         "represented-affine-image-separation",
-        |refined_sources, _| {
+        |refined_sources, _, _| {
             let mut interval = RealInterval {
                 lower: affine_offset.clone(),
                 upper: affine_offset.clone(),
@@ -465,8 +471,9 @@ pub fn dense_tensor_interval_with_coefficient_precision(
 /// Evaluate a tensor enclosure with optional scalar witnesses for its axes.
 /// A supplied point can narrow its source interval only after strict equality
 /// with the selected root. A conflicting point yields `None`. When equality
-/// remains undecided, use the original certified bounds. Each source requires
-/// upstream isolation and replayable local evidence, even for a constant image.
+/// remains undecided, use the source's own replayed point witness or isolating
+/// bounds. Each source requires upstream isolation and replayable local
+/// evidence, even for a constant image.
 pub fn dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -484,7 +491,10 @@ pub fn dense_tensor_interval_with_coefficient_precision_and_source_witnesses(
     let stored_zero = dense_tensor_is_stored_zero(polynomial);
     let mut source_intervals = Vec::with_capacity(if stored_zero { 0 } else { sources.len() });
     for (index, source) in sources.iter().enumerate() {
-        let mut bounds = (&source.interval.lower, &source.interval.upper);
+        let mut bounds = match source.exact_point_witness() {
+            Some(point) => (point, point),
+            None => (&source.interval.lower, &source.interval.upper),
+        };
         if let Some(value) = source_real_witnesses.and_then(|witnesses| witnesses[index].as_ref()) {
             match crate::algebraic::admitted_exact_point_is_represented_root(
                 value,
@@ -723,8 +733,10 @@ fn represented_dense_value(
 }
 
 /// Isolate a tensor value by refining the selected axes until its enclosure
-/// separates the intended output root. A source-free scalar becomes an exact
-/// point. Malformed axes or sources return unsupported.
+/// separates the intended output root. When the source bounds stay fixed,
+/// request finer outward rounding of the image. Repeated bounds can leave the
+/// predicate undecided. A reached work limit reports budget exhaustion.
+/// A source-free scalar becomes an exact point. Malformed axes or sources return unsupported.
 pub fn represented_dense_value_refined(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -758,13 +770,8 @@ pub fn represented_dense_value_refined(
         0,
         256,
         "represented-dense-image-separation",
-        |refined, refinement_steps| {
-            let coefficient_bits = refinement_steps.max(64).min(i32::MAX as usize) as i32;
-            dense_tensor_interval_with_coefficient_precision(
-                polynomial,
-                refined,
-                Some(-coefficient_bits),
-            )
+        |refined, _, precision| {
+            dense_tensor_interval_with_coefficient_precision(polynomial, refined, Some(precision))
         },
     )
 }
@@ -909,7 +916,7 @@ fn represented_tensor_nested_value_refined(
         initial_refinement_steps,
         hot_refinement_limit,
         trace_operation,
-        |refined_sources, refinement_steps| {
+        |refined_sources, refinement_steps, _| {
             let refined_radical = refined_represented_root(signed_radical, refinement_steps);
             represented_tensor_nested_interval(
                 retained,
@@ -1891,7 +1898,7 @@ pub fn represented_tensor_nested_ratio(
         128,
         64,
         "represented-nested-ratio-image-separation",
-        |refined_sources, refinement_steps| {
+        |refined_sources, refinement_steps, _| {
             let refined_radical = refined_represented_root(signed_radical, refinement_steps);
             let numerator = represented_tensor_nested_interval(
                 numerator_retained,
@@ -2026,7 +2033,7 @@ pub fn represented_tensor_ratio(
         256,
         128,
         "represented-ratio-image-separation",
-        |refined_sources, _| {
+        |refined_sources, _, _| {
             let numerator = dense_tensor_interval(numerator, refined_sources)?;
             let denominator = dense_tensor_interval(denominator, refined_sources)?;
             numerator.divide(&denominator)

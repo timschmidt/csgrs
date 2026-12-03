@@ -3712,6 +3712,11 @@ curved solid operations remain open. The parallel tiny-source zero-distance
 correction is not included in this source. Failed experiments, compile-only
 attempts and the interrupted review run remain in the evidence record.
 
+The December integration review exercised the zero-distance and repeated-support
+fixtures together. The two cold BRep section tests now require a receipt from
+the child after it revalidates both pcurves and recuts the single restored edge.
+The selected model replay helper transfers these archives through stdin.
+
 ## Empty polynomial sources through consumers (2026-10-29)
 
 Empty first-coordinate polynomial topology now enters the native curve set,
@@ -3723,6 +3728,8 @@ archive, repeats the queries, applies a nonsingular affine map, saves/reloads
 and queries again. Exact sign expectations establish disjointness independently;
 deterministic serialization is checked separately. The child-test selector was
 audited on the qualified binary to exclude a zero-test successful exit.
+The maintained fixture now requires a confirmation from each child after
+its transformed archive passes both intersection orders.
 
 All eight focused groups and all 24 affected qualification groups pass.
 The latter include full Hypersolve (1,311 passed),

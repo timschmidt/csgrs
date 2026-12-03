@@ -3,9 +3,9 @@
 //! Binary algebraic arithmetic is useful for genuinely independent values,
 //! but repeatedly applying it to coordinates that share selected source roots
 //! loses correlation and multiplies eliminant degrees.  This module keeps the
-//! complete relation as one dense tensor, eliminates each already selected
-//! source axis exactly, square-frees only the final univariate eliminant, and
-//! selects the authored image with an exact isolating interval.
+//! complete relation as one dense tensor. It substitutes selected values and
+//! proved affine dependencies, eliminates remaining axes using square-free
+//! source constraints, and isolates the image in the square-free output polynomial.
 //!
 //! Construction is always `STRICT`.  `APPROXIMATE_512` is a terminal equality
 //! policy and is deliberately absent from this API.
@@ -35,10 +35,11 @@ use crate::tensor_resultant::{
     compact_exact_coefficients, resultant_tensor_polynomial_univariate_constraint,
 };
 
-/// Status for constructing one correlated tensor image.
+/// Outcome of constructing one correlated tensor image. Cloning preserves the
+/// variant, equality compares the variant, and debug formatting names it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AlgebraicTensorImageStatus {
-    /// The image has an exact final polynomial and singleton isolator.
+    /// The final polynomial and selector represent one root, possibly in a positive-width isolator.
     Transformed,
     /// One selected source root failed STRICT structural validation.
     InvalidSourceEvidence,
@@ -61,6 +62,9 @@ pub enum AlgebraicTensorImageStatus {
 }
 
 /// Exact construction report for a correlated selected-root tensor image.
+/// Cloning retains the evidence fields. Equality compares their stored values,
+/// including source metadata and diagnostics. Use a root comparison to decide
+/// equality of represented numbers. Debug formatting includes the evidence.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicTensorImageReport {
     /// Final construction status.
@@ -319,7 +323,8 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
 /// or an exactly proved low-degree factor of a higher-degree polynomial.
 ///
 /// Low-degree roots come directly from the coefficients, independent of the
-/// isolating interval's width. For higher degrees, approximation only proposes
+/// isolating interval's width. A higher-degree source with a retained rational
+/// point can use it directly after strict replay. Otherwise approximation proposes
 /// a rational linear or quadratic factor; exact division and STRICT interval
 /// validation prove it. Quadratic proposals use both zero and the polynomial
 /// root mean as their center, retaining translated factors without expansion.
@@ -328,7 +333,7 @@ pub fn project_selected_tensor_fiber_via_tagged_norm(
 pub fn compact_algebraic_root_low_degree_witness(
     root: &AlgebraicRootRepresentation,
 ) -> Option<AlgebraicRootRepresentation> {
-    if !root.is_valid() {
+    if !root.is_valid() || root.polynomial_coefficients.len() < 2 {
         return None;
     }
     // Candidate selection relies on a STRICT isolating interval. Prove it
@@ -342,6 +347,17 @@ pub fn compact_algebraic_root_low_degree_witness(
                 == AlgebraicRootValidationStatus::Valid
         })
     };
+    if root.polynomial_coefficients.len() > 3
+        && let Some(point) = root
+            .exact_point_witness()
+            .filter(|point| point.exact_rational_ref().is_some())
+    {
+        if !strictly_valid() {
+            return None;
+        }
+        let factor = [-point, Real::one()];
+        return compact_selected_root_from_candidates(root, &factor, [point.clone()]);
+    }
     let direct = (|| -> Option<Vec<Real>> {
         match root.polynomial_coefficients.as_slice() {
             [constant, linear] => Some(vec![(-constant / linear).ok()?]),
@@ -1198,6 +1214,7 @@ fn report(
     }
 }
 
+/// Regression fixtures for conjugate selection, exact compaction, elimination and typed exhaustion.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1209,10 +1226,12 @@ mod tests {
     };
     use crate::symbolic::SymbolId;
 
+    /// Lift a signed fixture integer into the exact coefficient field.
     fn real(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Select positive √n in (1,n] for fixture integers n > 1 without storing its point value.
     fn square_root(square: i64) -> AlgebraicRootRepresentation {
         AlgebraicRootRepresentation {
             constraint_index: square as usize,
@@ -1232,6 +1251,7 @@ mod tests {
         }
     }
 
+    /// Give an integer its monic linear polynomial and singleton selector.
     fn exact_root(value: i64) -> AlgebraicRootRepresentation {
         AlgebraicRootRepresentation {
             constraint_index: value.unsigned_abs() as usize,
@@ -1251,6 +1271,7 @@ mod tests {
         }
     }
 
+    /// Retain the quadratic equation together with the explicit positive square root.
     fn exact_square_root(square: i64) -> AlgebraicRootRepresentation {
         let mut root = square_root(square);
         let value = real(square).sqrt().expect("a positive integer has a root");
@@ -1263,6 +1284,7 @@ mod tests {
         root
     }
 
+    /// Locate a coefficient from its in-range power tuple using last-axis-fastest storage.
     fn flat_index(dimensions: &[usize], exponents: &[usize]) -> usize {
         dimensions
             .iter()
@@ -1272,6 +1294,7 @@ mod tests {
             })
     }
 
+    /// Accept zero only while it satisfies the proposed image polynomial inside the isolator.
     #[test]
     fn exact_small_rational_image_candidates_require_exact_replay() {
         let tenth = (Real::one() / real(10)).unwrap();
@@ -1302,6 +1325,42 @@ mod tests {
         );
     }
 
+    /// A retained rational root has an exact linear equation regardless of its
+    /// denominator or the width of the upstream isolator.
+    #[test]
+    fn compaction_reuses_a_witness_outside_the_rational_proposal_search() {
+        // (1009x−1)(x²+1) has only one real root, so a wide box is legitimate.
+        let witness = (Real::one() / real(1009)).unwrap();
+        let mut root = exact_root(17);
+        root.interval_index = 5;
+        root.polynomial_coefficients = [-1, 1009, -1, 1009].map(real).into();
+        root.interval.lower = real(-40);
+        root.interval.upper = real(2);
+        root.interval.exact_root = Some(witness.clone());
+        let compact = compact_algebraic_root_low_degree_witness(&root)
+            .expect("the stored exact witness already selects the rational root");
+        assert_eq!(
+            compact.polynomial_coefficients,
+            vec![-witness.clone(), Real::one()]
+        );
+        assert_eq!(compact.interval.lower, witness);
+        assert_eq!(compact.interval.upper, witness);
+        assert_eq!(compact.exact_point_witness(), Some(&witness));
+
+        assert_eq!(compact.symbol, root.symbol);
+        assert_eq!(compact.constraint_index, root.constraint_index);
+        assert_eq!(compact.interval_index, root.interval_index);
+
+        for constant_equation in [vec![], vec![Real::zero()], vec![Real::one()]] {
+            let mut invalid = root.clone();
+            invalid.polynomial_coefficients = constant_equation;
+            assert!(compact_algebraic_root_low_degree_witness(&invalid).is_none());
+        }
+        root.interval.exact_root = Some(Real::one());
+        assert!(compact_algebraic_root_low_degree_witness(&root).is_none());
+    }
+
+    /// Recover both roots of translated and scaled quadratics in wide and narrow isolators, preserving provenance.
     #[test]
     fn selected_low_degree_witness_does_not_depend_on_interval_precision() {
         for denominator in [11, 13, 17, 1009] {
@@ -1370,6 +1429,7 @@ mod tests {
         }
     }
 
+    /// Select linear and quadratic roots over exact radical coefficients and distinguish the two sheets by a point witness.
     #[test]
     fn selected_low_degree_witness_accepts_exact_nonrational_coefficients() {
         let sqrt_two = real(2).sqrt().unwrap();
@@ -1432,6 +1492,7 @@ mod tests {
         }
     }
 
+    /// Collapse repeated rational roots and check which boundary root a positive-width selector owns.
     #[test]
     fn selected_quadratic_witness_preserves_repeated_and_endpoint_roots() {
         for (polynomial, expected, lower, upper) in [
@@ -1469,6 +1530,7 @@ mod tests {
         );
     }
 
+    /// Reduce an axis modulo the linear factor recovered from a scaled square with rational root.
     #[test]
     fn selected_rational_quadratic_witness_eliminates_its_tensor_axis() {
         let third = (Real::one() / real(3)).unwrap();
@@ -1518,6 +1580,7 @@ mod tests {
         }
     }
 
+    /// Recover the linear factor for 1/2 and decline it when a changed constant destroys incidence.
     #[test]
     fn selected_root_rational_compaction_requires_exact_replay() {
         let half = (Real::one() / real(2)).unwrap();
@@ -1548,6 +1611,7 @@ mod tests {
         assert!(compact_algebraic_root_low_degree_witness(&nonroot).is_none());
     }
 
+    /// Select the negative root of x²−3/4 and decline the proposed factor after perturbing the cubic.
     #[test]
     fn selected_root_quadratic_compaction_requires_exact_factor() {
         let three_quarters = (real(3) / real(4)).unwrap();
@@ -1583,6 +1647,7 @@ mod tests {
         assert!(compact_algebraic_root_low_degree_witness(&nonfactor).is_none());
     }
 
+    /// Extract both sheets of a translated quadratic from degree eight and reject a nonfactor and an excluded endpoint.
     #[test]
     fn translated_quadratic_compaction_preserves_selected_factor_and_ownership() {
         let q = |n, d| (real(n) / real(d)).unwrap();
@@ -1659,6 +1724,7 @@ mod tests {
         }
     }
 
+    /// Construct the relation z − c − Σxᵢ on the source axes followed by the output axis.
     fn sum_relation(count: usize, constant: Real) -> DenseTensorPolynomial {
         let dimensions = vec![2; count + 1];
         let mut coefficients = vec![Real::zero(); dimensions.iter().product()];
@@ -1674,6 +1740,7 @@ mod tests {
         DenseTensorPolynomial::try_new(dimensions, coefficients).unwrap()
     }
 
+    /// Build (x−y)(8t³−1), whose fiber is target-wide when the two source values coincide.
     fn opposite_conjugate_cubic_fiber_relation() -> DenseTensorPolynomial {
         // (x - y) * (8 t^3 - 1). The selected tuple
         // (sqrt(2), -sqrt(2)) owns one cubic fiber, while the two foreign
@@ -1691,6 +1758,7 @@ mod tests {
         DenseTensorPolynomial::try_new(dimensions, coefficients).unwrap()
     }
 
+    /// Check the coefficients of (z−√7)³−√5 after an exact arithmetic chain and retain the source identifiers.
     #[test]
     fn tensor_images_replay_nonrational_coefficients_after_repeated_arithmetic() {
         let sqrt_five = real(5).sqrt().unwrap();
@@ -1748,6 +1816,7 @@ mod tests {
         assert_eq!(represented.symbol, SymbolId(29));
     }
 
+    /// Scale a radical sum relation by a large rational or its negative reciprocal and compare its normalized eliminant.
     #[test]
     fn tensor_images_remove_irrelevant_wide_rational_content() {
         let sources = [exact_square_root(2), exact_square_root(3)];
@@ -1782,6 +1851,7 @@ mod tests {
         }
     }
 
+    /// Check tag placement at ranks three through six against explicit subtraction and squaring.
     #[test]
     fn direct_tag_difference_square_matches_tensor_arithmetic() {
         assert!(squared_tag_difference_tensor(3, 0).is_none());
@@ -1805,6 +1875,7 @@ mod tests {
         }
     }
 
+    /// Transpose a rectangular coefficient grid into the primitive fiber and reject inconsistent dimensions.
     #[test]
     fn flat_first_parameter_handoff_matches_public_primitive_component() {
         let rows = vec![
@@ -1827,6 +1898,7 @@ mod tests {
         );
     }
 
+    /// Retain t=1/2 when equal conjugates have a target-wide fiber, including repeated source constraints.
     #[test]
     fn tagged_norm_projects_nonzero_selected_fiber_past_foreign_wide_components() {
         let positive = square_root(2);
@@ -1886,6 +1958,7 @@ mod tests {
         );
     }
 
+    /// Compare simple and cubed linear source constraints and reject missing axes or invalid evidence.
     #[test]
     fn tagged_norm_reuses_a_square_free_exact_witness_carrier() {
         let relation = DenseTensorPolynomial::try_new(
@@ -1950,6 +2023,7 @@ mod tests {
         );
     }
 
+    /// Verify the positive sum of four square roots against the returned quadratic over exact coefficients.
     #[test]
     fn tensor_image_represents_four_correlated_selected_roots() {
         let sources = [2_i64, 3, 5, 7].map(square_root);
@@ -1986,6 +2060,7 @@ mod tests {
         );
     }
 
+    /// Check the linear eliminant for 2+3+5 and the quadratic for the mixed sum 2+√2.
     #[test]
     fn tensor_image_substitutes_exact_source_axes_before_elimination() {
         let exact_sources = [exact_root(2), exact_root(3), exact_root(5)];
@@ -2026,6 +2101,7 @@ mod tests {
         );
     }
 
+    /// Replay √2+√3 against the constructed quadratic when both input roots have point witnesses.
     #[test]
     fn tensor_image_retains_carriers_for_a_complete_nonrational_point_tuple() {
         let report = represent_algebraic_tensor_image(
@@ -2052,6 +2128,7 @@ mod tests {
         );
     }
 
+    /// Refuse entry, elimination and refinement under separate budgets, then reproduce the complete reference result.
     #[test]
     fn tensor_promotion_budget_is_typed_and_retryable() {
         use crate::work_budget::{WorkBudget, WorkKind, with_budget};
@@ -2128,6 +2205,7 @@ mod tests {
         assert_eq!(completed.result.unwrap(), expected);
     }
 
+    /// Check the coefficients of (z−√11)²−2 by strict scalar comparison.
     #[test]
     fn tensor_image_retains_exact_real_coefficient_fields() {
         let sqrt_eleven = real(11).sqrt().expect("positive exact square root");
@@ -2151,6 +2229,7 @@ mod tests {
         }));
     }
 
+    /// Sum the same selection of √2 twice and require the eliminant z²−8.
     #[test]
     fn tensor_image_identifies_duplicate_selected_source_axes_exactly() {
         let source = square_root(2);
@@ -2172,6 +2251,7 @@ mod tests {
         );
     }
 
+    /// Count the duplicate cubic axis before an undecided coefficient prevents the remaining resultant.
     #[test]
     fn tensor_image_counts_collapsed_axes_before_a_later_elimination_failure() {
         let source = AlgebraicRootRepresentation {
@@ -2216,6 +2296,7 @@ mod tests {
         );
     }
 
+    /// Compare the sum of two distinct cubic selections before and after squaring their shared defining equation.
     #[test]
     fn tensor_image_reuses_square_free_constraint_for_selected_conjugates() {
         let polynomial = vec![Real::one(), real(-3), Real::zero(), Real::one()];
@@ -2265,6 +2346,7 @@ mod tests {
         );
     }
 
+    /// Recover z²−6z+1 for the sum of √2 and its translate by three.
     #[test]
     fn tensor_image_collapses_certified_affine_selected_source_axes() {
         let source = square_root(2);
@@ -2292,6 +2374,7 @@ mod tests {
         );
     }
 
+    /// Square the difference of two roots related by translation and require a linear equation with witness nine.
     #[test]
     fn tensor_image_materializes_an_enclosed_exact_linear_eliminant() {
         let source = square_root(2);
@@ -2330,6 +2413,7 @@ mod tests {
         assert_eq!(representation.interval.exact_root, Some(real(9)));
     }
 
+    /// Recover the linear zero factor of z(z−√2) in a box that excludes the other roots.
     #[test]
     fn tensor_image_materializes_a_unique_cardinal_factor_of_a_nonlinear_eliminant() {
         let source = square_root(2);
@@ -2362,6 +2446,7 @@ mod tests {
         assert_eq!(representation.interval.exact_root, Some(Real::zero()));
     }
 
+    /// Keep the squared separation of distinct quartic selections positive despite a foreign zero on the interval boundary.
     #[test]
     fn tensor_image_does_not_select_an_extraneous_cardinal_conjugate_image() {
         let coefficients = [23775_i64, 141480, -110296, -47200, -10000]
@@ -2429,6 +2514,7 @@ mod tests {
         );
     }
 
+    /// Distinguish a box containing both conjugates from a missing source tuple.
     #[test]
     fn tensor_image_rejects_nonisolating_and_misshaped_evidence() {
         let source = square_root(2);
@@ -2453,6 +2539,7 @@ mod tests {
         );
     }
 
+    /// Check a rational product, a false quadratic factor and a coefficient outside the modular filter domain.
     #[test]
     fn modular_divisibility_never_excludes_an_exact_factor() {
         let r = |numerator: i64, denominator: u64| {

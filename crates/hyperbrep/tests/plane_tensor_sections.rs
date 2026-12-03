@@ -1,43 +1,69 @@
+//! Integration cases for plane sections of rational tensor-product Bézier surfaces.
+
+#[path = "support/model_replay.rs"]
+mod model_replay;
+/// Exact surface fixtures, image validation and native archive checks.
 #[path = "support/plane_tensor_sections.rs"]
 mod support;
 
+/// Check the four cardinal points of an interior circle and require the plane intersection to succeed.
 #[test]
 fn original_full_interior_loop() {
     support::original_full_interior_loop();
 }
+/// Require both circle branches and verify both surface images after reversal, restriction and archive replay.
 #[test]
 fn full_loops_and_nonlinear_weighted_images() {
     support::full_loops_and_nonlinear_weighted_images();
 }
+/// Count the branches of a cubic, cusp and node, then check rational and selected algebraic isolated contacts.
 #[test]
 fn noncircular_singular_and_isolated_sections() {
     support::noncircular_singular_and_isolated_sections();
 }
+/// Reject an original denominator zero after cancellation and exercise degree and version guards on native input.
 #[test]
 fn rational_image_poles_and_replay_guards() {
     support::rational_image_poles_and_replay_guards();
 }
+/// Exercise a folded projection, retry a denied intersection under both policies and reject an interior image mismatch.
 #[test]
 fn image_refusal_budget_and_recovery() {
     support::image_refusal_budget_and_recovery();
 }
 
+/// Distinguish an isolated center, two concentric loops and the two branches of a radius-10⁻¹² loop.
 #[test]
 fn disconnected_mixed_and_near_coincident_sections() {
     support::disconnected_mixed_and_near_coincident_sections();
 }
 
+/// Check disjoint and contained patches, boundary contacts, repeated horizontal sections and a vertical component.
 #[test]
 fn empty_contained_boundary_and_solver_frontier() {
     support::empty_contained_boundary_and_solver_frontier();
 }
 
+/// Revalidate both images of a double horizontal section and intersect the reloaded edge with a transverse plane.
 #[test]
 fn repeated_section_native_replay_is_cold() {
     support::repeated_section_native_replay_is_cold();
 }
 
+/// Reload a double vertical section, revalidate its two parameter curves and recut it at the exact midpoint.
 #[test]
 fn vertical_section_native_replay_is_cold() {
     support::vertical_section_native_replay_is_cold();
+}
+
+/// A successful libtest exit with an unmatched filter must fail the cold-replay check.
+#[test]
+#[should_panic(expected = "missing verified selected model HYPERBREP_MISSING_SECTION_RECEIVER")]
+fn cold_replay_requires_the_selected_receiver() {
+    model_replay::in_child(
+        "unregistered_section_receiver",
+        "HYPERBREP_MISSING_SECTION_RECEIVER",
+        String::new,
+        |_| {},
+    );
 }
