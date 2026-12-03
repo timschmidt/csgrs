@@ -221,6 +221,38 @@ fn uncertain_shear_composes_the_exact_derivative_and_tube() {
     }
 }
 
+/// On the same half-unit grid the shear derivative equals elapsed time.
+/// Its odd numerators require progressively more bits as the horizon grows.
+#[test]
+fn fixed_fractional_precision_preserves_growing_shear_coefficients() {
+    let field = field::<2>(&[s(1), Expr::int(0)]);
+    let source = evolve(
+        &field,
+        request(scaled(15, 15, -1), [d(0, 0), d(0, 0)]),
+        step(-1),
+    );
+    completed(&source);
+    let policy = EnclosurePolicy {
+        precision: -1,
+        ..Default::default()
+    };
+    let result = source
+        .sensitivity(
+            SensitivityOptions { terms: 2 },
+            &mut EnclosureBudget::new(policy),
+        )
+        .unwrap();
+    assert_eq!(result.steps().len(), 15);
+    for (index, bits) in [(0, 1), (2, 2), (14, 4)] {
+        let coefficient = &entries(result.steps()[index].global_end())[0][1];
+        let numerator = i64::try_from(index + 1).unwrap();
+        assert_eq!(coefficient, &scaled(numerator, numerator, -1));
+        let (lower, upper, exponent) = coefficient.bounds().unwrap();
+        assert_eq!(exponent, -1);
+        assert_eq!((lower.bits(), upper.bits()), (bits, bits));
+    }
+}
+
 /// Check exponential, rational Riccati and signed trigonometric derivative entries at native segment ends.
 #[test]
 fn exponential_riccati_and_oscillator_contain_independent_derivatives() {

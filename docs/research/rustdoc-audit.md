@@ -38665,6 +38665,29 @@ Clippy passed with warnings denied. The superseded debug run was stopped
 during the high-degree case after 625 passes and the already reproduced
 point-witness fixture failure.
 
+## Flow sensitivity and whole-library inventory (3 December 2026)
+
+Reviewed `crates/hyperdynamics/src/field/sensitivity.rs` in full. Traced the
+Picard terms and contraction tail, local and global derivatives, native and
+chart-coordinate windows, QR frame transitions, identity/empty handling, and
+publication of stopped prefixes. Documented the private matrix fields, source
+adapters, retained-storage accounting, scalar conversion and error payloads.
+The fixed-chart adapter follows the native proof even if a later Cartesian
+projection failed. The QR adapter exposes only completed windows.
+
+Outward regridding controls fractional precision. A growing derivative can
+still require larger integer coefficients. The regression in
+`crates/hyperdynamics/tests/flow_sensitivity.rs` uses the exact shear
+x′ = y, y′ = 0. With the derivation fixed at exponent −1, the off-diagonal
+entry grows from 1/2 to 3/2 and 15/2. It checks the exact values, common
+exponent and both endpoint bit counts. Sixteen all-feature release tests,
+eight minimal tests and the pendulum example passed. The example’s computed
+determinant enclosure contained one. Warnings-denied private HTML passed with
+all features and the isolated sensitivity feature. The all-feature JSON
+inventory reports 75/75 declarations and 23/23 explicit trait members with
+attached docs in this file, up from 31/75 and 0/23. Its 13 derived members
+have no attached item-specific text.
+
 The host all-feature private inventories also expose open work across the two
 libraries. Counts below are items with attached Rustdoc divided by emitted
 items whose span belongs to the crate’s own `src/` tree. These count compiler
@@ -38674,12 +38697,12 @@ items, standalone targets and semantic review require separate checks.
 | Crate | Declarations | Handwritten trait implementation members | Derived trait members |
 | --- | ---: | ---: | ---: |
 | Hypersolve | 5,132 / 6,626 | 88 / 196 | 0 / 1,491 |
-| Hyperdynamics | 1,022 / 1,129 | 81 / 136 | 0 / 282 |
+| Hyperdynamics | 1,066 / 1,129 | 104 / 136 | 0 / 282 |
 
 Largest declaration gaps in those inventories include
 `crates/hypersolve/src/sketch.rs` (273), `crates/hypersolve/src/algebraic_fiber.rs`
-(144), `crates/hyperdynamics/src/field/sensitivity.rs` (44) and
-`crates/hyperdynamics/src/field/taylor_flow/adaptive.rs` (25).
+(144), `crates/hyperdynamics/src/field/taylor_flow/adaptive.rs` (25) and
+`crates/hyperdynamics/src/field/coordinates/evolution.rs` (14).
 Derived members can inherit text from their traits.
 
 ## Next work

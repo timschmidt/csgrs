@@ -12,9 +12,10 @@
 //! The segment's certified contraction bound `q = h·sup‖A‖∞ < 1` bounds the
 //! omitted norm after `p` terms by `q^(p+1)/(p+1)!/(1-q)`, which every entry
 //! receives as a signed radius. Outward native arithmetic encloses rounding, and
-//! products are regridded outward to the policy grid so bit sizes stay bounded
-//! over long horizons. At an intermediate time `t ≤ h` the k-th term is the
-//! same box scaled by `(t/h)^k ∈ [0, 1]`, so hulling each nonconstant term with
+//! products are regridded outward to the policy grid after composition. This
+//! limits fractional precision. Coefficient magnitudes can grow along the horizon.
+//! At intermediate time `t ≤ h` the k-th term lies in the endpoint term enclosure
+//! scaled by `(t/h)^k ∈ [0, 1]`, so hulling each nonconstant term with
 //! zero covers the whole segment. Local transition matrices multiply prior
 //! global sensitivities on the left, following the chain rule along each
 //! trajectory.
@@ -58,6 +59,7 @@ pub struct SensitivityOptions {
     pub terms: usize,
 }
 impl Default for SensitivityOptions {
+    /// Retain up to eight nonconstant terms per certified segment.
     fn default() -> Self {
         Self { terms: 8 }
     }
@@ -69,16 +71,24 @@ impl Default for SensitivityOptions {
 #[derive(Clone, Debug)]
 pub enum SensitivityError<F = EvolutionFailure> {
     /// The source stopped before certifying any positive-duration segment.
-    Source(F),
+    Source(
+        /// Stop reason reported by the source evolution.
+        F,
+    ),
     /// Shared structural, native arithmetic or cancellation failure.
-    Field(FieldError),
+    Field(
+        /// Underlying field, graph or native arithmetic diagnostic.
+        FieldError,
+    ),
 }
 impl<F: fmt::Debug> fmt::Display for SensitivityError<F> {
+    /// Include the sensitivity operation and the original typed failure in the message.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "flow sensitivity: {self:?}")
     }
 }
 impl<F: std::error::Error + 'static> std::error::Error for SensitivityError<F> {
+    /// Return the underlying evolution or field error for diagnostic traversal.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Source(e) => Some(e),
@@ -87,6 +97,7 @@ impl<F: std::error::Error + 'static> std::error::Error for SensitivityError<F> {
     }
 }
 
+/// Square Cartesian enclosure of initial-state partial derivatives on the native dyadic grid.
 type Matrix<const N: usize> = IntervalMatrix<DyadicInterval, N, N>;
 
 /// Evidence for one certified native segment, in source segment order.
@@ -97,11 +108,17 @@ type Matrix<const N: usize> = IntervalMatrix<DyadicInterval, N, N>;
 /// the original request's source initial state.
 #[derive(Clone, Debug)]
 pub struct SensitivityStep<const N: usize> {
+    /// Identity followed by the computed endpoint terms in increasing series order.
     terms: Vec<Matrix<N>>,
+    /// Enclose the omitted operator norm from zero to its certified upper bound.
     tail: DyadicInterval,
+    /// Transition across this segment relative to its own starting coordinates.
     local_end: Matrix<N>,
+    /// Transition enclosure for every intermediate time of this segment in those coordinates.
     local_tube: Matrix<N>,
+    /// Endpoint derivative after composing preceding segments and transporting to the source chart.
     global_end: Matrix<N>,
+    /// Intermediate-time derivative relative to the request’s original source state.
     global_tube: Matrix<N>,
 }
 impl<const N: usize> SensitivityStep<N> {
@@ -136,25 +153,35 @@ impl<const N: usize> SensitivityStep<N> {
     }
 }
 
+/// Decide which matrix, if any, certifies the entire request.
 #[derive(Clone, Copy, Debug)]
 enum Horizon {
+    /// Publish the last global endpoint, falling back to the initial matrix for no steps.
     Completed,
+    /// Publish the initial matrix for zero duration or an empty initial set.
     Initial,
+    /// Only completed prefix steps carry derivative evidence.
     Stopped,
 }
 
 /// Immutable sensitivity evidence that shares its authoritative evolution.
 ///
 /// `S` is the source evolution: [`EvolutionReport`] by default, or a Taylor,
-/// adaptive Taylor, fixed-chart or QR evolution when those features are enabled.
+/// adaptive Taylor, affine-noise, fixed-chart or QR evolution when those features are enabled.
 /// Read the source's status and reached time through [`Self::source`].
 #[derive(Clone, Debug)]
 pub struct FlowSensitivity<const N: usize, S = EvolutionReport<N>> {
+    /// Shared evolution supplying the native segments and any exact coordinate charts.
     source: Arc<S>,
+    /// Series truncation request used when deriving the steps.
     options: SensitivityOptions,
+    /// Precision and resource policy of this derivation.
     policy: EnclosurePolicy,
+    /// Identity for an inhabited initial state, or the empty matrix for an empty source.
     initial: Matrix<N>,
+    /// Publication status for the whole-horizon matrix.
     horizon: Horizon,
+    /// Derivative evidence in certified segment order, including any completed prefix.
     steps: Vec<SensitivityStep<N>>,
 }
 impl<const N: usize, S> FlowSensitivity<N, S> {
@@ -197,18 +224,30 @@ struct Window<'a, const N: usize> {
     entry: Option<&'a [Vec<Real>]>,
     /// Exact matrix taking this window's coordinates to source coordinates.
     chart: Option<&'a [Vec<Real>]>,
+    /// Native Picard proofs for this window, visited in trajectory order.
     segments: Box<dyn ExactSizeIterator<Item = &'a PicardReport<N>> + 'a>,
 }
 
+/// Borrow the source stop reason while classifying the time horizon and initial set.
 enum Status<'a, F> {
+    /// The certified source reached the requested endpoint.
     Completed,
+    /// Zero duration gives the identity derivative at the initial state.
     Identity,
+    /// The initial set has no trajectories.
     Empty,
-    Stopped(&'a F),
+    /// A stopped evolution can still supply its certified prefix.
+    Stopped(
+        /// Source-specific reason retained if the prefix has no certified segment.
+        &'a F,
+    ),
 }
 
+/// Present each supported evolution as certified Picard windows with optional exact charts.
 trait Source<const N: usize> {
+    /// Original stop diagnostic retained when no certified segment is available.
     type Failure: Clone;
+    /// Classify the certified time span and distinguish empty data from zero duration.
     fn horizon(&self) -> Status<'_, Self::Failure>;
     /// Exact inverse of the request's chart, from source to chart coordinates.
     fn inverse(&self) -> Option<&[Vec<Real>]> {
@@ -218,6 +257,7 @@ trait Source<const N: usize> {
     fn windows(&self) -> impl Iterator<Item = Window<'_, N>>;
 }
 
+/// Group native-coordinate segments in one window with identity coordinate maps.
 fn native<'a, const N: usize>(
     segments: impl ExactSizeIterator<Item = &'a PicardReport<N>> + 'a,
 ) -> Window<'a, N> {
@@ -229,7 +269,9 @@ fn native<'a, const N: usize>(
 }
 
 impl<const N: usize> Source<N> for EvolutionReport<N> {
+    /// Retain the native evolution’s stop reason.
     type Failure = EvolutionFailure;
+    /// Read the Picard evolution’s completion or stop status.
     fn horizon(&self) -> Status<'_, EvolutionFailure> {
         match self.status() {
             EvolutionStatus::Completed => Status::Completed,
@@ -238,6 +280,7 @@ impl<const N: usize> Source<N> for EvolutionReport<N> {
             EvolutionStatus::Stopped(e) => Status::Stopped(e),
         }
     }
+    /// Visit all certified segments as one native-coordinate window.
     fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
         core::iter::once(native(self.segments()))
     }
@@ -272,6 +315,7 @@ impl<const N: usize> EvolutionReport<N> {
 }
 
 #[cfg(feature = "taylor-evolution")]
+/// Adapt the Picard proofs retained by fixed-order Taylor segments.
 mod taylor {
     use super::*;
     use crate::field::taylor_flow::evolution::{
@@ -279,7 +323,9 @@ mod taylor {
     };
 
     impl<const N: usize> Source<N> for FlowTaylorEvolution<N> {
+        /// Preserve the stop diagnostic from the fixed-order Taylor evolution.
         type Failure = FlowTaylorEvolutionFailure;
+        /// Use the completion, empty, identity or stopped status of the fixed-order Taylor evolution.
         fn horizon(&self) -> Status<'_, FlowTaylorEvolutionFailure> {
             match self.status() {
                 FlowTaylorEvolutionStatus::Completed => Status::Completed,
@@ -288,6 +334,7 @@ mod taylor {
                 FlowTaylorEvolutionStatus::Stopped(e) => Status::Stopped(e),
             }
         }
+        /// Present the Picard proofs of the Taylor segments in one native window.
         fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
             core::iter::once(native(self.segments().map(|s| s.picard())))
         }
@@ -312,6 +359,7 @@ mod taylor {
 }
 
 #[cfg(feature = "adaptive-taylor")]
+/// Use the accepted adaptive Taylor segments in their original time order.
 mod adaptive {
     use super::*;
     use crate::field::taylor_flow::adaptive::{
@@ -319,7 +367,9 @@ mod adaptive {
     };
 
     impl<const N: usize> Source<N> for AdaptiveTaylorEvolution<N> {
+        /// Preserve the stop diagnostic from the adaptive Taylor controller.
         type Failure = AdaptiveTaylorFailure;
+        /// Use the completion, empty, identity or stopped status of the adaptive Taylor controller.
         fn horizon(&self) -> Status<'_, AdaptiveTaylorFailure> {
             match self.status() {
                 AdaptiveTaylorStatus::Completed => Status::Completed,
@@ -328,6 +378,7 @@ mod adaptive {
                 AdaptiveTaylorStatus::Stopped(e) => Status::Stopped(e),
             }
         }
+        /// Present the Picard proofs of the accepted adaptive steps in one native window.
         fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
             core::iter::once(native(self.segments().map(|s| s.picard())))
         }
@@ -350,20 +401,25 @@ mod adaptive {
 }
 
 #[cfg(feature = "coordinates")]
+/// Transport native derivative matrices through the certified fixed chart.
 mod chart {
     use super::*;
     use crate::field::coordinates::CoordinateEvolution;
 
     impl<const N: usize> Source<N> for CoordinateEvolution<N> {
+        /// Preserve the stop diagnostic from the underlying native evolution.
         type Failure = EvolutionFailure;
         // The derivative needs the native proofs and the exact chart, not the
         // Cartesian source projections, so it follows the native status.
+        /// Use the completion, empty, identity or stopped status of the underlying native evolution.
         fn horizon(&self) -> Status<'_, EvolutionFailure> {
             self.native().horizon()
         }
+        /// Borrow the initial inverse chart for the final chain-rule transport.
         fn inverse(&self) -> Option<&[Vec<Real>]> {
             Some(&self.chart().transformation().change().from_source)
         }
+        /// Yield one window with the forward chart and the native segment order.
         fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
             core::iter::once(Window {
                 entry: None,
@@ -393,6 +449,7 @@ mod chart {
 }
 
 #[cfg(feature = "qr-evolution")]
+/// Compose chosen native windows and certified changes of QR frame.
 mod qr {
     use super::*;
     use crate::field::coordinates::qr_evolution::{
@@ -400,7 +457,9 @@ mod qr {
     };
 
     impl<const N: usize> Source<N> for QrEvolution<N> {
+        /// Preserve the stop diagnostic from the QR evolution.
         type Failure = QrEvolutionFailure;
+        /// Use the completion, empty, identity or stopped status of the QR evolution.
         fn horizon(&self) -> Status<'_, QrEvolutionFailure> {
             match self.status() {
                 QrEvolutionStatus::Completed => Status::Completed,
@@ -409,9 +468,11 @@ mod qr {
                 QrEvolutionStatus::Stopped(e) => Status::Stopped(e),
             }
         }
+        /// Borrow the initial inverse chart for the final chain-rule transport.
         fn inverse(&self) -> Option<&[Vec<Real>]> {
             Some(&self.chart().transformation().change().from_source)
         }
+        /// Yield the chosen branches of completed windows with their certified frame transitions.
         fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
             self.completed_windows().iter().map(|window| {
                 let branch = window.chosen().expect("completed window choice");
@@ -459,6 +520,7 @@ mod qr {
 }
 
 #[cfg(feature = "flow-noise-evolution")]
+/// Use the certified Picard tube underlying each accepted affine-noise refinement.
 mod noise {
     use super::*;
     use crate::field::taylor_flow::noise::evolution::{
@@ -466,7 +528,9 @@ mod noise {
     };
 
     impl<const N: usize> Source<N> for FlowNoiseEvolution<N> {
+        /// Preserve the stop diagnostic from the affine-noise evolution.
         type Failure = FlowNoiseEvolutionFailure;
+        /// Use the completion, empty, identity or stopped status of the affine-noise evolution.
         fn horizon(&self) -> Status<'_, FlowNoiseEvolutionFailure> {
             match self.status() {
                 FlowNoiseEvolutionStatus::Completed => Status::Completed,
@@ -475,6 +539,7 @@ mod noise {
                 FlowNoiseEvolutionStatus::Stopped(e) => Status::Stopped(e),
             }
         }
+        /// Present one native window over the Picard proofs retained by the noise refinements.
         fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
             core::iter::once(native(self.segments().map(|s| {
                 s.evidence()
@@ -504,6 +569,7 @@ mod noise {
     }
 }
 
+/// Preserve the original stop reason on an uncertified prefix and share the source on derivation.
 fn run<const N: usize, S: Source<N>>(
     source: &Arc<S>,
     options: SensitivityOptions,
@@ -517,13 +583,15 @@ fn run<const N: usize, S: Source<N>>(
     derive(Arc::clone(source), options, budget).map_err(SensitivityError::Field)
 }
 
+/// Turn overflow in a logical work or storage count into the field’s expression-size error.
 fn size(value: Option<usize>) -> Result<usize, FieldError> {
     value.ok_or(ExpressionError::SizeExhausted.into())
 }
 
-// Apply a fallible scalar map to every entry, in row-major order, stopping at
-// the first error. Matrix scaling stays private here: the public owner method
-// was measured and rejected on latency (docs/research/matrix-scale-reconsideration.md).
+/// Apply the scalar operation in row-major order until its first error. Return an
+/// empty matrix for empty input and discard all partial entries on failure.
+/// The evaluation of public matrix scaling is recorded in
+/// `docs/research/matrix-scale-reconsideration.md`.
 fn map<const N: usize>(
     matrix: &Matrix<N>,
     budget: &mut DyadicBudget,
@@ -550,6 +618,7 @@ fn map<const N: usize>(
     }
 }
 
+/// Enclose each entry on the requested binary grid with the shared arithmetic allowance.
 fn regrid<const N: usize>(
     matrix: &Matrix<N>,
     precision: i32,
@@ -558,6 +627,7 @@ fn regrid<const N: usize>(
     map(matrix, budget, |x, b| x.regrid(precision, b))
 }
 
+/// Compute the ordered interval matrix product and enclose each result on the policy grid.
 fn product<const N: usize>(
     left: &Matrix<N>,
     right: &Matrix<N>,
@@ -567,6 +637,7 @@ fn product<const N: usize>(
     regrid(&left.mul_matrix(right, budget)?, precision, budget)
 }
 
+/// Construct a square matrix from row and column indices, preserving native empty-set semantics.
 fn constant<const N: usize>(
     entry: impl Fn(usize, usize) -> DyadicInterval,
 ) -> Result<Matrix<N>, FieldError> {
@@ -575,7 +646,8 @@ fn constant<const N: usize>(
     }))?)
 }
 
-// Outward policy-grid enclosure of an exact square matrix validated by its chart.
+/// Enclose a previously validated square chart matrix on the policy grid. Charge
+/// the coefficient count before conversion and propagate the first native error.
 fn exact<const N: usize>(
     rows: &[Vec<Real>],
     budget: &mut EnclosureBudget,
@@ -601,6 +673,8 @@ fn exact<const N: usize>(
     }
 }
 
+/// Accumulate the Peano–Baker terms, certified tail and chained source-coordinate matrices.
+/// Publish after the final cancellation check. Any arithmetic or structural error drops local output.
 fn derive<const N: usize, S: Source<N>>(
     source: Arc<S>,
     options: SensitivityOptions,
@@ -786,6 +860,7 @@ fn derive<const N: usize, S: Source<N>>(
     })
 }
 
+/// Check cumulative retained entries plus scratch, charge new records and update the count on success.
 fn retain(
     budget: &mut EnclosureBudget,
     retained: &mut usize,

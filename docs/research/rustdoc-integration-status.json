@@ -351,8 +351,8 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "27300f72ea147834f4e30ea9209fb048d35871611fdb1420791822efbe597e6a",
       "review_base_revision": "3598a9cc1",
-      "reviewed_sha256": "bc0818b084a25e871f25b65d95e27ba1fd6fedbabab97a845c3814a843bac0d6",
-      "generated_scope": "Reviewed all source-specific derivative assertions, analytic series brackets, conjugations, budget boundaries and fresh replays. Exclusion tests now compare the complete closed rational reference interval with the exact dyadic output. Verified all-feature and minimal sensitivity harnesses."
+      "reviewed_sha256": "af064f382a2eaa4acebe3569362048e587a751c0a7fe0da0f94eb9dbe0feea7a",
+      "generated_scope": "Reviewed all source-specific derivative assertions, analytic series brackets, conjugations, budget boundaries and fresh replays. Exclusion tests now compare the complete closed rational reference interval with the exact dyadic output. Verified all-feature and minimal sensitivity harnesses. Checked the fixed-grid shear regression at three horizons. It requires the exact dyadic numerator to grow from one to four bits at a fixed binary exponent."
     },
     {
       "path": "crates/hyperdynamics/tests/qr_evolution.rs",
