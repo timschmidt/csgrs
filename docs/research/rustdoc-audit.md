@@ -39603,11 +39603,82 @@ production sizes. Reran the three current `validation_contracts` tests in the
 sibling Interface checkout at `ef5061183`. The original production Trunk
 build and historical timing campaign were not rerun.
 
+## Cubic incidence, singularity evidence and convex distance (3 December 2026)
+
+Reviewed the remaining sketch constraint variants from `PointOnCubic2` through
+`StayNearParameter`, their builders, lowering and candidate consumers in
+`crates/hypersolve/src/sketch.rs` and `crates/hypersolve/src/sketch_builders.rs`.
+Checked the reference flag against its early exit and the active flag against
+candidate row selection. The cubic regression uses the independent power curve
+(3t, t³) at t = 2. It covers planar controls, a projected spatial query,
+projected spatial controls, a translated and rotated frame, independent normal
+displacements, coordinate rebinding and the explicit upper-bound row. The
+source parameter domain and the lowered candidate range have distinct consumers.
+Reviewed `crates/hypersolve/tests/sketch_cubic_incidence_domains.rs` and the
+shared form/replay assertions in `crates/hypersolve/tests/support/sketch_contact.rs`.
+
+In `crates/hypersolve/src/sketch_domains.rs`, public preflight already removes
+terminal approximation before any comparison. A separate conjunction error
+lost a proved violation whenever endpoint order was undecided. The new bounded
+and angular cases in `crates/hypersolve/tests/sketch_preflight_certainty.rs`
+exercise this after warming the approximate predicate and retry both policies.
+
+Reviewed the single and multi-RHS pivot searches, final determinant checks
+and Cramer fallback in `crates/hypersolve/src/bareiss.rs` (P6, P8, P9).
+Before the fix a matrix with determinant exactly 2⁻²⁰⁴⁸ returned a certified
+singularity. A deficient early column also reported the final pivot.
+`crates/hypersolve/tests/bareiss_singularity.rs` now checks both policies,
+every diagonal pivot position, one RHS and empty or populated RHS batches.
+Existing approximate residual replay retains its qualification.
+
+Reviewed all of `crates/hypersolve/src/rank.rs` and its consumers in failed-row
+diagnosis and removal analysis. The affine equation εx + y = 0 has rank one
+for every ε. With ε = 2⁻²⁰⁴⁸ hidden by an exact trigonometric identity, the
+previous implementation abandoned the rank search on its first scalar minor.
+It now tries the remaining minors of that same order. Adding y = 0 makes ε
+the determinant of the two-by-two coefficient matrix. The paired regression
+requires an undecided report when its sign remains unresolved.
+
+Read all of `crates/hypersolve/src/simplex_projection.rs` and
+`crates/hyperphysics/src/gjk.rs`, including face selection, affine dependence,
+barycentric reconstruction, exact support witnesses, typed errors, partial
+reports and the unit fixtures. Reproduced a vertex-limit error reporting a
+maximum greater than the rejected count. GJK formerly used the default
+projection precision on a coarse query and abandoned a provable separating
+plane when support equality was unresolved. The independent horizontal segment
+fixture certifies both source witnesses and distance one. A second fixture
+checks the change in unresolved distance orderings at two precision floors.
+
+Private Rustdoc JSON, with minimal and all features, found prose on all 42
+simplex declarations, 37 sketch-domain declarations, 51 GJK declarations
+and the three authored trait members across these modules. The compiler emits
+12, 12 and 15 derived trait members respectively without attached prose.
+The rank module has docs on all 22 declarations and six derived members with
+no attached prose. Supplementary private renders with test registration removed
+included the original bodies of all 12 tests in the three edited integration
+fixtures. Three rank smoke cases and eight failed-constraint cases passed,
+along with warnings-denied private HTML and affected Clippy checks.
+The 23 selected WASI cases passed, including the 32-bit mask limit. Native
+checks exercised the corresponding fixtures, 28 Bareiss-related unit cases,
+the cubic-contact and physics contact suites, and the exact-equilibrium QR case.
+All 119 sketch smoke and 83 sketch property cases selected by `sketch_` passed.
+
+Verified `INTERVAL_REFACTOR_PROGRESS.md` against the 509-file QR evolution
+record at `1cd0dfd4642ae5683dcf927483e9d685765544e0`. Recomputed the six
+historical medians from the stored samples and compared the allocation rows.
+Checked today's frame comparison, tie selection and optional backoff. Verified
+the 169-file interval release record at `af7e90818a8fe92f9d50f5dc4778468cae533c27`.
+Matched all three raw log hashes, the package, verify and doc rows for all 21
+shipped packages, the 26 named clients and all 21 pairs of clean archive hashes.
+The cache-test fixtures have separate package and verification entries.
+Checked today's release script and ran its consumer-artifact selection
+regression. Historical release builds and timing campaigns were not rerun.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-14 automatic QR evolution: bounded selection retained with explicit costs”.
-Continue the sketch constraint review at `PointOnCubic2`.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-14 — Continuous Hyperdynamics feature and runtime gates”.
+Continue the sketch source review at `SketchResidualStrategy`. Review the remaining dense and sparse Bareiss routines in their own right.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

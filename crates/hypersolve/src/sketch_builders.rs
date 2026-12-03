@@ -830,14 +830,8 @@ pub mod incidence {
         }
     }
 
-    /// Add a point-on-cubic-Bezier incidence relation at a retained parameter.
-    ///
-    /// Lowering emits one exact Bernstein-coordinate equation per axis:
-    /// `point - ((1-t)^3*p0 + 3(1-t)^2*t*p1 + 3(1-t)*t^2*p2 + t^3*p3)`.
-    /// The builder deliberately does not clamp or sample `t`; callers express
-    /// segment-domain policy with explicit parameter domains or range
-    /// constraints. That separation follows the exact-geometric-computation model and the Bernstein curve model:
-    /// retain the curve/parameter object, then certify the polynomial rows.
+    /// Retain a [cubic incidence constraint](SketchConstraintKind::PointOnCubic2)
+    /// and return its handle, source operands and lowering strategy.
     pub fn point_on_cubic2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -859,13 +853,8 @@ pub mod incidence {
         }
     }
 
-    /// Add projected 3D point-on-cubic-Bezier incidence at a retained parameter.
-    ///
-    /// Lowering proves the workplane unit frame, projects the 3D point into
-    /// exact `U/V` coordinates, and replays the retained 2D cubic's Bernstein
-    /// point equations at the exact sketch parameter. This keeps projection
-    /// and curve evaluation as explicit proof rows in the exact sense; the frame
-    /// follows the unit-quaternion construction, and the cubic basis follows the Bernstein/de Casteljau construction.
+    /// Retain a [cubic incidence constraint](SketchConstraintKind::ProjectedPointOnCubic3)
+    /// and return its handle, source operands and lowering strategy.
     pub fn projected_point_on_cubic3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -889,14 +878,8 @@ pub mod incidence {
         }
     }
 
-    /// Add projected 3D point-on-3D-cubic-Bezier incidence.
-    ///
-    /// The point and retained 3D cubic control net are projected through the
-    /// workplane frame before exact Bernstein-coordinate replay. This keeps
-    /// the 3D curve, point, parameter, and projection frame as retained source
-    /// objects, under the exact-decision discipline; the unit-quaternion frame and
-    /// the Bernstein/de Casteljau curve construction supply the exact
-    /// polynomial rows.
+    /// Retain a [cubic incidence constraint](SketchConstraintKind::ProjectedPointOnCubicCurve3)
+    /// and return its handle, source operands and lowering strategy.
     pub fn projected_point_on_cubic_curve3(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -2039,12 +2022,8 @@ pub mod symmetry {
 pub mod ranges {
     use super::*;
 
-    /// Add an exact scalar parameter range.
-    ///
-    /// The lower bound lowers to `parameter - lower >= 0`; the upper bound
-    /// lowers to `parameter - upper <= 0`. Bounds are exact `Real` values, not
-    /// solver-private tolerances, preserving the exact report-bearing decision
-    /// boundary.
+    /// Retain the [scalar relation](SketchConstraintKind::ParameterRange) and return its handle,
+    /// source operands and lowering strategy.
     pub fn parameter_range(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -2066,11 +2045,8 @@ pub mod ranges {
         }
     }
 
-    /// Add an exact nondecreasing relation between two scalar parameters.
-    ///
-    /// The relation lowers to `upper - lower >= 0`, giving generic
-    /// monotonicity checks a retained sketch object while preserving the
-    /// the exactness boundary-style exact replay boundary for the actual sign decision.
+    /// Retain the [scalar relation](SketchConstraintKind::ParameterOrdering) and return its handle,
+    /// source operands and lowering strategy.
     pub fn parameter_ordering(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -2087,12 +2063,8 @@ pub mod ranges {
         }
     }
 
-    /// Add an exact minimum margin between two ordered scalar parameters.
-    ///
-    /// The relation lowers to `upper - lower - margin >= 0` after exact
-    /// nonnegative-margin validation. This keeps generic design-rule margins
-    /// report-bearing without embedding fabrication or EDA semantics in
-    /// `hypersolve`.
+    /// Retain the [scalar relation](SketchConstraintKind::ParameterMargin) and return its handle,
+    /// source operands and lowering strategy.
     pub fn parameter_margin(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -2119,12 +2091,8 @@ pub mod ranges {
 pub mod objective {
     use super::*;
 
-    /// Add a soft stay-near objective for one parameter.
-    ///
-    /// Soft rows remain ordinary residual rows with [`crate::ConstraintKind::Soft`].
-    /// They can guide proposal engines, but exact certification still reports
-    /// whether the active candidate satisfies the row exactly, is uncertain, or
-    /// only carries proposal evidence.
+    /// Retain the [scalar relation](SketchConstraintKind::StayNearParameter) and return its handle,
+    /// source operands and lowering strategy.
     pub fn stay_near_parameter(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,

@@ -33,12 +33,12 @@ pub enum BareissError {
     DimensionMismatch,
     /// A pivot sign could not be certified within the requested bound.
     UndecidedPivot {
-        /// Pivot column where sign certification failed.
+        /// Elimination column, or the final column of a determinant whose sign was unresolved.
         pivot: usize,
     },
     /// The matrix determinant is certified zero.
     Singular {
-        /// Pivot column where no nonzero pivot remained.
+        /// Column with no nonzero pivot, or the final column when the determinant check proves singularity.
         pivot: usize,
     },
     /// Exact division in the fraction-free recurrence was unsupported.
@@ -558,7 +558,8 @@ pub fn determinant_bareiss(
 /// current exact scalar package cannot represent an intermediate augmented
 /// division. The returned candidate is immediately replayed through
 /// [`crate::replay_dense_linear_residuals`] so the report carries both the
-/// construction evidence and the exact `A*x-b` proof.
+/// construction evidence and the policy-qualified `A*x-b` replay. A zero
+/// established only by terminal approximation leaves singularity undecided.
 pub fn solve_dense_linear_system_bareiss(
     matrix: &[Vec<Real>],
     rhs: &[Real],
@@ -594,9 +595,7 @@ pub fn solve_dense_linear_system_bareiss(
             Err(error) => return Err(error),
         };
         let Some(pivot_row) = pivot_row else {
-            return Err(BareissError::Singular {
-                pivot: n.saturating_sub(1),
-            });
+            return Err(BareissError::Singular { pivot });
         };
         if pivot_row != pivot {
             work.swap(pivot_row, pivot);
@@ -713,7 +712,9 @@ pub fn solve_dense_linear_system_bareiss(
 /// its Cramer numerators and an independent exact residual replay. If an
 /// augmented intermediate cannot be represented by the current exact scalar
 /// package, the implementation falls back to the determinant construction for
-/// each right-hand side without weakening the returned evidence.
+/// each right-hand side. Each replay retains its policy qualification. A zero
+/// established only by terminal approximation leaves singularity undecided,
+/// including for an empty batch, which still checks the matrix.
 pub fn solve_dense_linear_system_bareiss_multi_rhs(
     matrix: &[Vec<Real>],
     right_hand_sides: &[Vec<Real>],
@@ -751,9 +752,7 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
             Err(error) => return Err(error),
         };
         let Some(pivot_row) = pivot_row else {
-            return Err(BareissError::Singular {
-                pivot: n.saturating_sub(1),
-            });
+            return Err(BareissError::Singular { pivot });
         };
         if pivot_row != pivot {
             work.swap(pivot_row, pivot);
@@ -883,6 +882,7 @@ pub fn solve_dense_linear_system_bareiss_multi_rhs(
     })
 }
 
+/// Share the fallback determinant and inverse across RHS columns and replay each solution.
 fn solve_dense_linear_system_bareiss_multi_rhs_cramer(
     matrix: &[Vec<Real>],
     right_hand_sides: &[Vec<Real>],
@@ -934,6 +934,7 @@ fn solve_dense_linear_system_bareiss_multi_rhs_cramer(
     })
 }
 
+/// Use determinant substitution when augmented elimination cannot finish and replay the candidate.
 fn solve_dense_linear_system_bareiss_cramer(
     matrix: &[Vec<Real>],
     rhs: &[Real],
@@ -1346,6 +1347,8 @@ fn minimum_degree_symmetric_permutation(
     permutation
 }
 
+/// Search the active column for a nonzero pivot and retain its decision certainty.
+/// An exhausted search proves a zero column only if every zero was certified.
 fn select_pivot_row_for_solve(
     matrix: &[Vec<Real>],
     pivot: usize,
@@ -1358,16 +1361,14 @@ fn select_pivot_row_for_solve(
         Err(error) => return Err(error),
     }
 
-    let mut zero_certainty = PredicateCertainty::Exact;
     let mut saw_unknown = false;
     for (row, matrix_row) in matrix.iter().enumerate().skip(pivot) {
         match certified_sign_with_policy(&matrix_row[pivot], min_precision, policy) {
             Ok((RealSign::Negative | RealSign::Positive, certainty)) => {
                 return Ok((Some(row), certainty));
             }
-            Ok((RealSign::Zero, certainty)) => {
-                zero_certainty = weaker_certainty(zero_certainty, certainty);
-            }
+            Ok((RealSign::Zero, PredicateCertainty::Exact | PredicateCertainty::Filtered)) => {}
+            Ok((RealSign::Zero, PredicateCertainty::Approximate)) => saw_unknown = true,
             Err(BareissError::UndecidedPivot { .. }) => saw_unknown = true,
             Err(error) => return Err(error),
         }
@@ -1376,7 +1377,7 @@ fn select_pivot_row_for_solve(
     if saw_unknown {
         Err(BareissError::UndecidedPivot { pivot })
     } else {
-        Ok((None, zero_certainty))
+        Ok((None, PredicateCertainty::Exact))
     }
 }
 
@@ -1493,6 +1494,7 @@ fn certified_sign_with_policy(
     }
 }
 
+/// Authorize division under the selected policy. Only a certified zero can establish singularity.
 fn nonzero_determinant_certainty(
     determinant: &Real,
     min_precision: i32,
@@ -1500,7 +1502,12 @@ fn nonzero_determinant_certainty(
     pivot: usize,
 ) -> Result<PredicateCertainty, BareissError> {
     match certified_sign_with_policy(determinant, min_precision, policy) {
-        Ok((RealSign::Zero, _)) => Err(BareissError::Singular { pivot }),
+        Ok((RealSign::Zero, PredicateCertainty::Exact | PredicateCertainty::Filtered)) => {
+            Err(BareissError::Singular { pivot })
+        }
+        Ok((RealSign::Zero, PredicateCertainty::Approximate)) => {
+            Err(BareissError::UndecidedPivot { pivot })
+        }
         Ok((RealSign::Negative | RealSign::Positive, certainty)) => Ok(certainty),
         Err(BareissError::UndecidedPivot { .. }) => Err(BareissError::UndecidedPivot { pivot }),
         Err(error) => Err(error),

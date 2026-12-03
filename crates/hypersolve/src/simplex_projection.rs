@@ -15,13 +15,15 @@ use crate::{BareissError, PredicatePolicy, solve_dense_linear_system_bareiss};
 /// Configuration for exact small-simplex projection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SimplexProjectionConfig {
-    /// Maximum accepted vertex count. Exhaustive face enumeration is `O(2^n)`.
+    /// Requested vertex cap. Enumeration inspects `2^n - 1` subsets and requires `n < usize::BITS`.
     pub max_vertices: usize,
-    /// Minimum binary precision used by certified sign decisions.
+    /// Binary refinement floor for barycentric signs and distance orderings. The strict
+    /// linear solver can try additional certified predicates for an unresolved pivot.
     pub min_precision: i32,
 }
 
 impl Default for SimplexProjectionConfig {
+    /// Admit up to eight vertices and use the predicate layer’s default refinement floor.
     fn default() -> Self {
         Self {
             max_vertices: 8,
@@ -37,11 +39,11 @@ pub enum SimplexProjectionError {
     EmptySimplex,
     /// Vertex coordinate dimensions differ or are zero.
     DimensionMismatch,
-    /// The configured exhaustive face limit was exceeded.
+    /// The supplied vertices exceed the configured cap or the face-mask width.
     VertexLimitExceeded {
         /// Supplied vertex count.
         vertex_count: usize,
-        /// Configured maximum.
+        /// Smaller of the configured cap and `usize::BITS - 1`.
         max_vertices: usize,
     },
 }
@@ -51,7 +53,7 @@ pub enum SimplexProjectionError {
 pub enum SimplexProjectionStatus {
     /// Every relevant sign/order decision was certified.
     Certified,
-    /// At least one feasible face or distance ordering was undecidable.
+    /// A face solve, weight sign or distance comparison remained unresolved.
     Unknown,
 }
 
@@ -60,7 +62,8 @@ pub enum SimplexProjectionStatus {
 pub struct SimplexProjectionReport {
     /// Certification status.
     pub status: SimplexProjectionStatus,
-    /// Closest point to the origin among certified face candidates.
+    /// Feasible point in the hull. When certified, this minimizes distance to the origin.
+    /// Otherwise its distance is an upper bound on the minimum.
     pub closest_point: Vec<Real>,
     /// Squared Euclidean distance of `closest_point`.
     pub squared_distance: Real,
@@ -85,7 +88,12 @@ pub fn project_origin_onto_simplex(
     project_origin_onto_simplex_with_config(vertices, SimplexProjectionConfig::default())
 }
 
-/// Project the origin onto a small convex simplex with explicit limits.
+/// Minimize squared Euclidean distance over the convex hull of the supplied vertices.
+/// All vertices must have the same positive dimension. Repetitions and affine
+/// dependencies are allowed. Each nonempty subset supplies a candidate affine
+/// projection. Negative weights exclude it, and singular systems defer to smaller
+/// subsets. Equal distances retain the first candidate in ascending subset-mask
+/// order. Unresolved solves or comparisons qualify the returned feasible witness.
 pub fn project_origin_onto_simplex_with_config(
     vertices: &[Vec<Real>],
     config: SimplexProjectionConfig,
@@ -96,10 +104,11 @@ pub fn project_origin_onto_simplex_with_config(
     if dimension == 0 || vertices.iter().any(|vertex| vertex.len() != dimension) {
         return Err(SimplexProjectionError::DimensionMismatch);
     }
-    if vertices.len() > config.max_vertices || vertices.len() >= usize::BITS as usize {
+    let max_vertices = config.max_vertices.min(usize::BITS as usize - 1);
+    if vertices.len() > max_vertices {
         return Err(SimplexProjectionError::VertexLimitExceeded {
             vertex_count: vertices.len(),
-            max_vertices: config.max_vertices,
+            max_vertices,
         });
     }
 
@@ -165,20 +174,34 @@ pub fn project_origin_onto_simplex_with_config(
     })
 }
 
+/// One feasible convex combination whose squared norm participates in the minimum search.
 struct FaceCandidate {
+    /// Weighted sum in the original coordinate space.
     point: Vec<Real>,
+    /// Squared Euclidean norm of the retained point.
     squared_distance: Real,
+    /// One barycentric weight per input vertex, zero outside this subset.
     weights: Vec<Real>,
+    /// Source indices whose certified weights are positive.
     active_vertices: Vec<usize>,
 }
 
+/// Outcome for the affine projection onto the span of one vertex subset.
 enum FaceSolve {
-    Candidate(FaceCandidate),
+    /// A replayed stationary point with nonnegative barycentric weights.
+    Candidate(
+        /// Feasible affine minimizer in source vertex order.
+        FaceCandidate,
+    ),
+    /// A negative weight excludes this affine minimizer from the face.
     Outside,
+    /// Affine dependence prevents a unique barycentric solution on this subset.
     Singular,
+    /// The solver or a weight predicate could not certify a decision.
     Unknown,
 }
 
+/// Use the vertex itself with unit weight, which requires no linear solve.
 fn single_vertex_candidate(vertices: &[Vec<Real>], index: usize) -> FaceCandidate {
     let point = vertices[index].clone();
     let mut weights = vec![Real::zero(); vertices.len()];
@@ -191,6 +214,7 @@ fn single_vertex_candidate(vertices: &[Vec<Real>], index: usize) -> FaceCandidat
     }
 }
 
+/// Solve the Gram system with a sum-to-one multiplier, then check each weight before constructing the point.
 fn solve_face(vertices: &[Vec<Real>], indices: &[usize], min_precision: i32) -> FaceSolve {
     let count = indices.len();
     let mut matrix = vec![vec![Real::zero(); count + 1]; count + 1];
@@ -252,6 +276,7 @@ fn solve_face(vertices: &[Vec<Real>], indices: &[usize], min_precision: i32) -> 
     })
 }
 
+/// Accumulate an exact scalar product for equal-dimension vectors supplied by the caller.
 fn dot(left: &[Real], right: &[Real]) -> Real {
     left.iter()
         .zip(right)
@@ -260,10 +285,12 @@ fn dot(left: &[Real], right: &[Real]) -> Real {
         })
 }
 
+/// Return the exact squared distance to the origin without extracting a square root.
 fn squared_norm(point: &[Real]) -> Real {
     dot(point, point)
 }
 
+/// Order squared distances only when the sign of their difference is certified.
 fn compare_real(left: &Real, right: &Real, min_precision: i32) -> Option<Ordering> {
     match certified_sign(&(left - right), min_precision)? {
         RealSign::Negative => Some(Ordering::Less),
@@ -272,26 +299,55 @@ fn compare_real(left: &Real, right: &Real, min_precision: i32) -> Option<Orderin
     }
 }
 
+/// Refine to the requested binary floor, preserving an unresolved sign.
 fn certified_sign(value: &Real, min_precision: i32) -> Option<RealSign> {
     value.refine_sign_until(min_precision)
 }
 
 #[cfg(test)]
+/// Exact barycentric and admission fixtures for exhaustive subset enumeration.
 mod tests {
     use super::*;
 
+    /// Lift a signed integer fixture coordinate into exact arithmetic.
     fn r(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Build an exact vertex in the dimension of the integer slice.
     fn point(values: &[i64]) -> Vec<Real> {
         values.iter().copied().map(r).collect()
     }
 
+    /// Construct an exact expected weight from a ratio with nonzero denominator.
     fn q(numerator: i64, denominator: i64) -> Real {
         (r(numerator) / r(denominator)).unwrap()
     }
 
+    /// Both the configured enumeration limit and the native mask width constrain admission.
+    #[test]
+    fn vertex_limit_reports_the_effective_maximum() {
+        let width = usize::BITS as usize;
+        for (count, configured, effective) in [(2, 1, 1), (width, usize::MAX, width - 1)] {
+            let vertices = vec![point(&[0]); count];
+            assert_eq!(
+                project_origin_onto_simplex_with_config(
+                    &vertices,
+                    SimplexProjectionConfig {
+                        max_vertices: configured,
+                        ..Default::default()
+                    }
+                )
+                .unwrap_err(),
+                SimplexProjectionError::VertexLimitExceeded {
+                    vertex_count: count,
+                    max_vertices: effective
+                }
+            );
+        }
+    }
+
+    /// The perpendicular foot on x = 2 bisects the supplied segment.
     #[test]
     fn segment_projection_has_exact_barycentric_witness() {
         let report = project_origin_onto_simplex(&[point(&[2, -1]), point(&[2, 1])]).unwrap();
@@ -303,6 +359,7 @@ mod tests {
         assert_eq!(report.active_vertices, vec![0, 1]);
     }
 
+    /// A strictly interior origin selects all three vertices at zero distance.
     #[test]
     fn triangle_containing_origin_projects_to_zero() {
         let report =
@@ -315,6 +372,7 @@ mod tests {
         assert_eq!(report.active_vertices.len(), 3);
     }
 
+    /// The origin is the equal-weight barycenter of these four vertices.
     #[test]
     fn tetrahedron_containing_origin_projects_to_zero() {
         let report = project_origin_onto_simplex(&[
@@ -331,6 +389,7 @@ mod tests {
         assert_eq!(report.barycentric_weights, vec![q(1, 4); 4]);
     }
 
+    /// Collinear triples still admit the closest singleton after a singular face solve.
     #[test]
     fn affine_dependent_faces_do_not_hide_a_valid_projection() {
         let report =

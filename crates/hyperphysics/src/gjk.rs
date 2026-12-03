@@ -7,17 +7,23 @@
 
 use hyperlattice::Vector3;
 use hyperreal::{Real, RealSign};
-use hypersolve::{SimplexProjectionReport, SimplexProjectionStatus, project_origin_onto_simplex};
+use hypersolve::{
+    SimplexProjectionConfig, SimplexProjectionReport, SimplexProjectionStatus,
+    project_origin_onto_simplex_with_config,
+};
 
 use crate::{AxisAlignedBox3, PhysicsResult};
 
 /// Exact support-map contract for a convex 3D set.
 pub trait ExactSupportMap3 {
-    /// Return a point maximizing `point dot direction`.
+    /// Return a member attaining the maximum of `point dot direction`. Any maximizer
+    /// is valid on a tie, including any member for a zero direction. Return a
+    /// typed error if the requested support cannot be established.
     fn support_point_exact(&self, direction: &Vector3) -> PhysicsResult<Vector3>;
 }
 
 impl ExactSupportMap3 for AxisAlignedBox3 {
+    /// Validate the box and choose an extremal corner coordinate by coordinate.
     fn support_point_exact(&self, direction: &Vector3) -> PhysicsResult<Vector3> {
         Ok(self.support_map(direction.clone())?.support_point)
     }
@@ -65,13 +71,15 @@ pub enum GjkTermination3 {
 /// Bounded GJK configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GjkConfig3 {
-    /// Maximum support/projection iterations.
+    /// Maximum simplex projections. The initial support pair is requested even for a zero limit.
     pub max_iterations: usize,
-    /// Minimum binary precision used by exact sign/equality refinement.
+    /// Binary refinement floor for simplex weight signs, distance orderings, and GJK
+    /// sign/equality tests. Support providers and strict linear solves have their own predicates.
     pub min_precision: i32,
 }
 
 impl Default for GjkConfig3 {
+    /// Allow 32 projection iterations and the predicate layer’s default refinement floor.
     fn default() -> Self {
         Self {
             max_iterations: 32,
@@ -91,9 +99,11 @@ pub struct GjkQueryReport3 {
     pub iterations: usize,
     /// Number of support-map pairs queried.
     pub support_queries: usize,
-    /// Final reduced paired-support simplex.
+    /// Support pairs in projection weight order. At the iteration limit these are the
+    /// pending vertices for the next projection.
     pub simplex: Vec<GjkSupportPoint3>,
-    /// Final Hypersolve projection evidence, if one was produced.
+    /// Evidence for this simplex, including an unresolved projection when available.
+    /// A pending simplex at the iteration limit has no projection.
     pub projection: Option<SimplexProjectionReport>,
     /// Exact closest point in the Minkowski difference.
     pub closest_difference: Option<Vector3>,
@@ -115,7 +125,11 @@ pub fn gjk_query_3d<A: ExactSupportMap3, B: ExactSupportMap3>(
     gjk_query_3d_with_config(first, second, GjkConfig3::default())
 }
 
-/// Run an exact-aware GJK query with explicit limits.
+/// Query the closed convex sets through paired support points. A certified zero
+/// projection proves contact. Otherwise a repeated active support or a supporting
+/// plane through the closest point proves separation. Completed reports include
+/// barycentric witnesses on both sets. Unresolved predicates and iteration
+/// exhaustion return partial evidence. Support-map errors propagate to the caller.
 pub fn gjk_query_3d_with_config<A: ExactSupportMap3, B: ExactSupportMap3>(
     first: &A,
     second: &B,
@@ -130,11 +144,15 @@ pub fn gjk_query_3d_with_config<A: ExactSupportMap3, B: ExactSupportMap3>(
 
     for iteration in 0..config.max_iterations {
         let projection_simplex = simplex.clone();
-        let projection = project_origin_onto_simplex(
+        let projection = project_origin_onto_simplex_with_config(
             &projection_simplex
                 .iter()
                 .map(|point| vector_components(&point.difference))
                 .collect::<Vec<_>>(),
+            SimplexProjectionConfig {
+                min_precision: config.min_precision,
+                ..Default::default()
+            },
         )
         .expect("GJK maintains a nonempty, three-dimensional, bounded simplex");
         if projection.status != SimplexProjectionStatus::Certified {
@@ -185,29 +203,17 @@ pub fn gjk_query_3d_with_config<A: ExactSupportMap3, B: ExactSupportMap3>(
         let direction = -&closest;
         let next = minkowski_support(first, second, &direction)?;
         support_queries += 1;
-        match simplex_contains(&simplex, &next.difference, config.min_precision) {
-            Some(true) => {
-                return complete_report(GjkCompletion {
-                    classification: GjkClassification3::Separated,
-                    termination: GjkTermination3::RepeatedSupport,
-                    iterations: iteration + 1,
-                    support_queries,
-                    simplex: projection_simplex,
-                    projection,
-                    closest_difference: closest,
-                    witnesses,
-                });
-            }
-            Some(false) => {}
-            None => {
-                return Ok(unknown_report(
-                    GjkTermination3::PredicateUnknown,
-                    iteration + 1,
-                    support_queries,
-                    projection_simplex,
-                    Some(projection),
-                ));
-            }
+        if has_certified_repeat(&simplex, &next.difference, config.min_precision) {
+            return complete_report(GjkCompletion {
+                classification: GjkClassification3::Separated,
+                termination: GjkTermination3::RepeatedSupport,
+                iterations: iteration + 1,
+                support_queries,
+                simplex: projection_simplex,
+                projection,
+                closest_difference: closest,
+                witnesses,
+            });
         }
 
         // Since `direction = -closest`, global optimality is certified when
@@ -248,6 +254,7 @@ pub fn gjk_query_3d_with_config<A: ExactSupportMap3, B: ExactSupportMap3>(
     ))
 }
 
+/// Pair a maximizer on the first set with a minimizer on the second in the same direction.
 fn minkowski_support<A: ExactSupportMap3, B: ExactSupportMap3>(
     first: &A,
     second: &B,
@@ -263,6 +270,7 @@ fn minkowski_support<A: ExactSupportMap3, B: ExactSupportMap3>(
     })
 }
 
+/// Apply the projection weights to both source sets in simplex order to recover paired witnesses.
 fn weighted_witnesses(simplex: &[GjkSupportPoint3], weights: &[Real]) -> (Vector3, Vector3) {
     let mut first = Vector3::zero();
     let mut second = Vector3::zero();
@@ -273,42 +281,36 @@ fn weighted_witnesses(simplex: &[GjkSupportPoint3], weights: &[Real]) -> (Vector
     (first, second)
 }
 
-fn simplex_contains(
-    simplex: &[GjkSupportPoint3],
-    point: &Vector3,
-    min_precision: i32,
-) -> Option<bool> {
-    for candidate in simplex {
+/// A proved repeat among the positive-weight vertices certifies optimality.
+/// If equality is inconclusive the caller can still use the supporting plane.
+fn has_certified_repeat(simplex: &[GjkSupportPoint3], point: &Vector3, min_precision: i32) -> bool {
+    simplex.iter().any(|candidate| {
         let difference = &candidate.difference - point;
-        let mut equal = true;
-        for axis in 0..3 {
-            match difference[axis].refine_sign_until(min_precision) {
-                Some(RealSign::Zero) => {}
-                Some(RealSign::Negative | RealSign::Positive) => {
-                    equal = false;
-                    break;
-                }
-                None => return None,
-            }
-        }
-        if equal {
-            return Some(true);
-        }
-    }
-    Some(false)
+        (0..3).all(|axis| difference[axis].refine_sign_until(min_precision) == Some(RealSign::Zero))
+    })
 }
 
+/// Evidence from one completed projection and its global termination proof.
 struct GjkCompletion {
+    /// Certified relation of the two source sets.
     classification: GjkClassification3,
+    /// Certificate that established the relation.
     termination: GjkTermination3,
+    /// Number of projections through the terminating iteration.
     iterations: usize,
+    /// Number of successful paired support requests.
     support_queries: usize,
+    /// Paired supports in the order used by the projection.
     simplex: Vec<GjkSupportPoint3>,
+    /// Certified origin projection onto the current simplex.
     projection: SimplexProjectionReport,
+    /// Projected point in the Minkowski difference.
     closest_difference: Vector3,
+    /// Source points whose difference is the closest point.
     witnesses: (Vector3, Vector3),
 }
 
+/// Compute the principal distance from its certified square and publish the paired witnesses.
 fn complete_report(completion: GjkCompletion) -> PhysicsResult<GjkQueryReport3> {
     let squared_distance = completion.projection.squared_distance.clone();
     let distance = squared_distance
@@ -330,6 +332,7 @@ fn complete_report(completion: GjkCompletion) -> PhysicsResult<GjkQueryReport3> 
     })
 }
 
+/// Keep the inspected or pending simplex and any local proof while withholding global witnesses.
 fn unknown_report(
     termination: GjkTermination3,
     iterations: usize,
@@ -352,10 +355,12 @@ fn unknown_report(
     }
 }
 
+/// Copy the three support coordinates into the dimension-independent solver representation.
 fn vector_components(vector: &Vector3) -> Vec<Real> {
     vec![vector[0].clone(), vector[1].clone(), vector[2].clone()]
 }
 
+/// Recover a spatial point from a projection on three-coordinate inputs.
 fn vector_from_components(components: &[Real]) -> Vector3 {
     Vector3::new([
         components[0].clone(),
@@ -365,21 +370,94 @@ fn vector_from_components(components: &[Real]) -> Vector3 {
 }
 
 #[cfg(test)]
+/// Exact separation, projection precision, contact and budget regression fixtures.
 mod tests {
     use super::*;
 
+    /// Lift an integer coordinate into exact arithmetic.
     fn r(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Construct a spatial vector from three integer coordinates.
     fn vector(x: i64, y: i64, z: i64) -> Vector3 {
         Vector3::new([r(x), r(y), r(z)])
     }
 
+    /// Construct a closed box from ordered integer endpoint triples.
     fn box3(min: (i64, i64, i64), max: (i64, i64, i64)) -> AxisAlignedBox3 {
         AxisAlignedBox3::new(vector(min.0, min.1, min.2), vector(max.0, max.1, max.2)).unwrap()
     }
 
+    /// A support tie along -Y may select either endpoint of the horizontal segment.
+    /// The hidden negative X coordinate prevents an equality proof at the requested
+    /// precision, while the supporting plane y = 1 certifies unit separation.
+    #[test]
+    fn unresolved_repeat_still_checks_the_supporting_plane() {
+        let [_, upper] = Real::pi().certified_rational_interval(-256).unwrap();
+        let left = Real::pi() - Real::from(upper);
+        assert_eq!(left.refine_sign_until(-32), None);
+        /// Horizontal segment from a known negative abscissa to zero at y = 1.
+        struct Segment(
+            /// Left endpoint’s X coordinate, strictly less than zero.
+            Real,
+        );
+        impl ExactSupportMap3 for Segment {
+            /// Choose the right endpoint for positive X and the left endpoint on a tie.
+            fn support_point_exact(&self, direction: &Vector3) -> PhysicsResult<Vector3> {
+                let x = match direction[0].refine_sign_until(-32) {
+                    Some(RealSign::Positive) => Real::zero(),
+                    Some(RealSign::Negative | RealSign::Zero) => self.0.clone(),
+                    None => return Err(crate::PhysicsError::UnknownShapeQuery),
+                };
+                Ok(Vector3::new([x, r(1), r(0)]))
+            }
+        }
+        let segment = Segment(left);
+        let origin = box3((0, 0, 0), (0, 0, 0));
+        let report = gjk_query_3d_with_config(
+            &segment,
+            &origin,
+            GjkConfig3 {
+                max_iterations: 1,
+                min_precision: -32,
+            },
+        )
+        .unwrap();
+        assert_eq!(report.termination, GjkTermination3::SupportOptimality);
+        assert_eq!(report.classification, GjkClassification3::Separated);
+        assert_eq!(report.distance, Some(r(1)));
+        assert_eq!(report.witness_first, Some(vector(0, 1, 0)));
+        assert_eq!(report.witness_second, Some(vector(0, 0, 0)));
+    }
+
+    /// The squared endpoint distances differ by less than the coarse refinement floor.
+    /// The second projection must count that unresolved ordering for the caller.
+    #[test]
+    fn projection_uses_the_query_precision() {
+        let [_, upper] = Real::pi().certified_rational_interval(-160).unwrap();
+        let delta = Real::from(upper) - Real::pi();
+        let segment =
+            AxisAlignedBox3::new(Vector3::new([-r(1) - delta, r(1), r(0)]), vector(1, 1, 0))
+                .unwrap();
+        let origin = box3((0, 0, 0), (0, 0, 0));
+        for precision in [-32, -512] {
+            let report = gjk_query_3d_with_config(
+                &segment,
+                &origin,
+                GjkConfig3 {
+                    max_iterations: 2,
+                    min_precision: precision,
+                },
+            )
+            .unwrap();
+            let projection = report.projection.unwrap();
+            assert_eq!(projection.inspected_faces, 3);
+            assert_eq!(projection.unknown_orderings, usize::from(precision == -32));
+        }
+    }
+
+    /// The closest X faces are two units apart and each supplies a witness.
     #[test]
     fn disjoint_boxes_return_exact_distance_and_witnesses() {
         let first = box3((0, 0, 0), (1, 1, 1));
@@ -394,6 +472,7 @@ mod tests {
         assert_eq!(report.witness_second.unwrap()[0], r(3));
     }
 
+    /// Both a positive-volume overlap and a boundary contact have zero distance.
     #[test]
     fn overlapping_and_touching_boxes_contain_origin_in_difference() {
         let first = box3((0, 0, 0), (2, 2, 2));
@@ -405,6 +484,7 @@ mod tests {
         }
     }
 
+    /// Exchanging the operands preserves both the distance and its square.
     #[test]
     fn separation_distance_is_symmetric() {
         let first = box3((-2, -1, 0), (-1, 1, 1));
@@ -418,6 +498,7 @@ mod tests {
         assert_eq!(forward.distance, reverse.distance);
     }
 
+    /// A zero projection budget returns the initial support pair as a pending simplex.
     #[test]
     fn zero_iteration_budget_is_explicitly_unknown() {
         let first = box3((0, 0, 0), (1, 1, 1));
@@ -434,5 +515,20 @@ mod tests {
 
         assert_eq!(report.classification, GjkClassification3::Unknown);
         assert_eq!(report.termination, GjkTermination3::IterationLimit);
+        assert_eq!(
+            (
+                report.iterations,
+                report.support_queries,
+                report.simplex.len()
+            ),
+            (0, 1, 1)
+        );
+        assert!(report.projection.is_none());
+        assert!(
+            report.closest_difference.is_none()
+                && report.witness_first.is_none()
+                && report.witness_second.is_none()
+        );
+        assert!(report.distance.is_none() && report.squared_distance.is_none());
     }
 }

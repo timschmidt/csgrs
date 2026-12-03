@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Solver singularity, simplex limits and collision evidence (2026-12-03)
+
+A dense Bareiss solve now reports the failed elimination column when it proves
+that the remaining pivot column is zero. A singularity detected by the final
+determinant check still names the final column. Handle `UndecidedPivot` when
+terminal approximation produces the only zero evidence, including for batched
+right-hand sides. The affine rank diagnostic now accepts a nonzero minor
+of the current order even if an earlier minor of that order was unresolved.
+Sketch bounded and angular preflight now reports a proved
+membership violation even when endpoint ordering remains unresolved.
+
+For simplex projection, `VertexLimitExceeded.max_vertices` reports the smaller
+of the configured vertex limit and the face-mask capacity. For GJK queries,
+`min_precision` also governs simplex weight and distance comparisons. A
+certified supporting plane can now complete separation when equality with an
+active support point remains unresolved. Callers retaining query reports
+should regenerate them if they depend on those counts or termination reasons.
+
 ## Selected sketch arcs and work-budget observations (2026-12-03)
 
 Regenerate planar and projected point-on-arc certificates. Both now append

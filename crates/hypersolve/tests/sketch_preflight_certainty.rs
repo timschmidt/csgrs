@@ -215,3 +215,30 @@ fn reference_dimension_preserves_active_construction_certification() {
     );
     assert_eq!(certificate.residual_replay.certified_satisfied_rows, 2);
 }
+
+/// Membership fails when the value exceeds the upper endpoint even if the relative
+/// order of the two endpoints cannot be certified at the available precision.
+#[test]
+fn a_proved_bound_violation_survives_unresolved_endpoint_order() {
+    let mut sketch = SketchSolveProblem::new();
+    let scalar = sketch.add_parameter("outside", Real::one());
+    let lower = hidden_positive();
+    warm_terminal(&lower, &Real::zero());
+    for domain in [
+        SketchParameterDomain::Bounded {
+            lower: Some(lower.clone()),
+            upper: Some(Real::zero()),
+        },
+        SketchParameterDomain::AngularRange {
+            lower,
+            upper: Real::zero(),
+        },
+    ] {
+        assert!(sketch.add_parameter_domain(scalar, domain));
+    }
+    for policy in POLICIES {
+        let report = preflight_sketch_parameter_domains_with_policy(&sketch, policy);
+        assert_eq!(report.certified_invalid_checks, 2);
+        assert_eq!(report.unknown_checks, 0);
+    }
+}

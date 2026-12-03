@@ -1,11 +1,8 @@
-//! Exact affine rank and degree-of-freedom diagnostics.
-//!
-//! This module is deliberately diagnostic, not a nonlinear solver. It consumes
-//! retained affine residual rows and computes exact coefficient and augmented
-//! matrix ranks through Bareiss determinants. That keeps rank/DOF claims out of
-//! the lossy dense adapter path, following the exact/approximate boundary;
-//! see the exact-geometric-computation model. The
-//! determinant kernel follows fraction-free elimination.
+//! Certify the rank and nullity of the active affine equality and soft rows.
+//! Compare the coefficient and augmented ranks to detect inconsistent equations.
+//! Rank is the largest order with a provably nonzero minor once all larger
+//! minors have been proved zero. The enumeration can be combinatorial in
+//! rows and columns. The precision floor governs sign refinement alone.
 
 use hyperreal::{CertifiedRealSign, Real, RealSign};
 
@@ -33,23 +30,25 @@ pub struct ExactAffineRankReport {
     pub status: ExactAffineRankStatus,
     /// Number of source variables.
     pub variable_count: usize,
-    /// Number of active equality-like rows consumed.
+    /// Number of active equality or soft rows with a retained affine form.
     pub equality_row_count: usize,
     /// Active non-equality rows skipped by this equality-rank diagnostic.
     pub skipped_non_equality_rows: usize,
-    /// Active equality-like rows without affine residual forms.
+    /// Source constraint indices of active equality or soft rows without affine forms.
     pub unsupported_rows: Vec<usize>,
     /// Certified rank of the coefficient matrix, when available.
     pub coefficient_rank: Option<usize>,
     /// Certified rank of the augmented matrix `[A | c]`, when available.
     pub augmented_rank: Option<usize>,
-    /// Degrees of freedom `variable_count - coefficient_rank`, when available.
+    /// Nullity of the coefficient matrix. On an inconsistent system this is the
+    /// homogeneous nullity even though the affine solution set is empty.
     pub degrees_of_freedom: Option<usize>,
-    /// Bareiss error that blocked a rank decision.
+    /// Bareiss diagnostic that blocked the rank search. An unresolved minor sign
+    /// records its order minus one in `UndecidedPivot::pivot`.
     pub error: Option<BareissError>,
 }
 
-/// Compute exact affine coefficient/augmented ranks for a analysis problem.
+/// Compute the coefficient and augmented ranks of the analyzed affine equations.
 ///
 /// Active equality and soft rows are treated as equality-like equations.
 /// Active inequalities are skipped because their rank contribution depends on
@@ -144,6 +143,7 @@ pub fn analyze_exact_affine_rank(
     }
 }
 
+/// Keep row counts and the blocking determinant error while withholding both ranks.
 fn undecided_report(
     analysis: &ProblemAnalysis<'_>,
     equality_row_count: usize,
@@ -163,6 +163,8 @@ fn undecided_report(
     }
 }
 
+/// Search square minors in descending order. One nonzero minor settles an order.
+/// moving down requires proof that every minor at the current order vanishes.
 fn exact_matrix_rank(matrix: &[Vec<Real>], min_precision: i32) -> Result<usize, BareissError> {
     let row_count = matrix.len();
     let column_count = matrix.first().map(Vec::len).unwrap_or(0);
@@ -172,6 +174,7 @@ fn exact_matrix_rank(matrix: &[Vec<Real>], min_precision: i32) -> Result<usize, 
     }
 
     for size in (1..=max_rank).rev() {
+        let mut unresolved_minor = false;
         let row_combinations = combinations(row_count, size);
         let column_combinations = combinations(column_count, size);
         for rows in &row_combinations {
@@ -188,15 +191,19 @@ fn exact_matrix_rank(matrix: &[Vec<Real>], min_precision: i32) -> Result<usize, 
                         ..
                     } => {}
                     CertifiedRealSign::Unknown { .. } => {
-                        return Err(BareissError::UndecidedPivot { pivot: size - 1 });
+                        unresolved_minor = true;
                     }
                 }
             }
+        }
+        if unresolved_minor {
+            return Err(BareissError::UndecidedPivot { pivot: size - 1 });
         }
     }
     Ok(0)
 }
 
+/// Copy the selected rows and columns in their original order for the determinant kernel.
 fn minor_matrix(matrix: &[Vec<Real>], rows: &[usize], columns: &[usize]) -> Vec<Vec<Real>> {
     rows.iter()
         .map(|row| {
@@ -208,6 +215,7 @@ fn minor_matrix(matrix: &[Vec<Real>], rows: &[usize], columns: &[usize]) -> Vec<
         .collect()
 }
 
+/// Enumerate strictly increasing index selections of the given size from 0..width.
 fn combinations(width: usize, size: usize) -> Vec<Vec<usize>> {
     if size == 0 {
         return vec![Vec::new()];
@@ -221,6 +229,7 @@ fn combinations(width: usize, size: usize) -> Vec<Vec<usize>> {
     result
 }
 
+/// Extend an increasing prefix only when enough indices remain to complete it.
 fn push_combinations(
     start: usize,
     width: usize,

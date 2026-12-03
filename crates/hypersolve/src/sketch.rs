@@ -1510,17 +1510,11 @@ pub enum SketchConstraintKind {
         /// Explicit arc and point-sector branch.
         sweep: SketchArcPointSweep,
     },
-    /// 2D point-on-cubic-Bezier incidence at a retained parameter.
-    ///
-    /// Lowering emits the two exact Bernstein-coordinate equations
-    /// `point.axis - B_axis(t) == 0`, where `B(t)` is the retained cubic
-    /// Bezier control net. The parameter is retained as ordinary sketch data;
-    /// callers should attach a [`SketchParameterDomain::Bounded`] obligation
-    /// when they need the usual segment domain `0 <= t <= 1`. This keeps the
-    /// proof package aligned with the exact-geometric-computation model: the curve object and parameter are preserved, while exact
-    /// residual replay, not sampled floating geometry, accepts candidates.
-    /// The Bernstein form follows de Casteljau's Bezier construction as
-    /// presented in the Bernstein/de Casteljau construction.
+    /// Require a planar point to equal the cubic Bézier polynomial at the retained
+    /// parameter. Replay checks both Bernstein coordinates. The polynomial is
+    /// defined outside the segment. A bounded parameter domain checks the source
+    /// value during preflight. Add a [range constraint](Self::ParameterRange)
+    /// to enforce the segment interval on subsequent candidate bindings.
     PointOnCubic2 {
         /// Point constrained to the curve.
         point: SketchEntityHandle,
@@ -1529,19 +1523,10 @@ pub enum SketchConstraintKind {
         /// Curve parameter used by the incidence equations.
         parameter: SketchParameterHandle,
     },
-    /// 3D/workplane point-on-cubic-Bezier incidence at a retained parameter.
-    ///
-    /// Lowering first proves the workplane unit-quaternion guard, projects the
-    /// retained 3D point relative to the workplane origin into exact `U/V`
-    /// coordinates, then replays the ordinary Bernstein-coordinate equations
-    /// `point_uv.axis - B_axis(t) == 0` against a retained 2D cubic Bezier.
-    /// The parameter is retained as source data; segment-domain policy remains
-    /// an explicit [`SketchParameterDomain::Bounded`] or range obligation.
-    /// This follows the exact-geometric-computation model: the
-    /// projection frame, curve, and parameter are preserved, while exact
-    /// residual replay accepts candidates. The workplane frame follows
-    /// the unit-quaternion construction, and the
-    /// Bernstein/de Casteljau curve model follows the Bernstein/de Casteljau construction.
+    /// Require a spatial point's workplane coordinates to equal a planar cubic
+    /// at the retained parameter. Replay checks the frame's unit quaternion and
+    /// both in-plane coordinates. The normal displacement is free. Parameter
+    /// bounds follow the same rules as [planar incidence](Self::PointOnCubic2).
     ProjectedPointOnCubic3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1552,17 +1537,11 @@ pub enum SketchConstraintKind {
         /// Curve parameter used by the incidence equations.
         parameter: SketchParameterHandle,
     },
-    /// 3D/workplane point-on-3D-cubic-Bezier incidence at a retained parameter.
-    ///
-    /// Lowering first proves the workplane unit-quaternion guard, projects the
-    /// retained 3D point and all four retained 3D cubic control points relative
-    /// to the workplane origin, evaluates the projected cubic in exact
-    /// Bernstein form, then replays `point_uv.axis - B_uv.axis(t) == 0`.
-    /// The curve remains a 3D source object; the workplane projection is part
-    /// of the proof package rather than a lossy preprocessing step. This is
-    /// the exact-object/replay boundary advocated by the exact-geometric-computation model. The frame uses the unit-quaternion construction's unit
-    /// quaternion rotation matrix from the unit-quaternion construction, and the cubic evaluation follows the
-    /// Bernstein/de Casteljau model in the Bernstein/de Casteljau construction.
+    /// Project a spatial point and four spatial Bézier controls into the same
+    /// workplane, relative to its origin. Replay checks the frame's unit
+    /// quaternion and both projected coordinates at the retained parameter.
+    /// Differences along the plane normal are allowed. Parameter bounds follow
+    /// the same rules as [planar incidence](Self::PointOnCubic2).
     ProjectedPointOnCubicCurve3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1573,7 +1552,9 @@ pub enum SketchConstraintKind {
         /// Curve parameter used by the incidence equations.
         parameter: SketchParameterHandle,
     },
-    /// Scalar parameter range constraint.
+    /// Require inclusive candidate bounds. Each supplied endpoint adds one inequality,
+    /// lower first. Two absent endpoints retain a reference-only row once the
+    /// parameter resolves. Reversed bounds yield incompatible inequalities.
     ParameterRange {
         /// Parameter constrained by the range.
         parameter: SketchParameterHandle,
@@ -1582,24 +1563,17 @@ pub enum SketchConstraintKind {
         /// Optional exact upper bound.
         upper: Option<Real>,
     },
-    /// Nondecreasing relation between two scalar parameters.
-    ///
-    /// Lowering emits `upper - lower >= 0` as an exact inequality row. This is
-    /// the generic monotonicity primitive for sketch parameters; domain-specific
-    /// clearance or manufacturing interpretations should retain their own
-    /// source objects and feed this only as a scalar proof obligation.
+    /// Require `upper - lower >= 0` on candidate bindings. Either missing handle
+    /// produces a source diagnostic. Equality satisfies the relation.
     ParameterOrdering {
         /// Parameter that must not exceed `upper`.
         lower: SketchParameterHandle,
         /// Parameter that must be greater than or equal to `lower`.
         upper: SketchParameterHandle,
     },
-    /// Minimum exact separation between two ordered scalar parameters.
-    ///
-    /// Lowering emits `upper - lower - margin >= 0` after proving `margin` is
-    /// nonnegative. This is the generic sketch-level design-rule-margin
-    /// primitive; domain crates should still own fabrication-specific rule
-    /// names, units, and geometry.
+    /// Require `upper - lower >= margin`. Lowering first checks the retained
+    /// margin's structural sign. A negative margin produces an invalid-bound row,
+    /// and an unknown sign produces an unresolved-bound row.
     ParameterMargin {
         /// Lower-side parameter.
         lower: SketchParameterHandle,
@@ -1608,7 +1582,9 @@ pub enum SketchConstraintKind {
         /// Required exact nonnegative margin.
         margin: Real,
     },
-    /// Soft objective that keeps a parameter near a target value.
+    /// Retain the weighted soft residual `parameter - target`. Candidate
+    /// certification checks active soft rows for zero residual, independently of
+    /// the objective weight.
     StayNearParameter {
         /// Parameter to bias.
         parameter: SketchParameterHandle,
@@ -1628,9 +1604,9 @@ pub struct SketchConstraint {
     pub group: Option<SketchGroupHandle>,
     /// Human-readable source name.
     pub name: String,
-    /// Whether this row contributes equations, not just diagnostics.
+    /// When true, lowering emits only a reference diagnostic and skips the constraint equations.
     pub reference: bool,
-    /// Whether this row is an active proof obligation.
+    /// Copied to each generated row. Candidate certification examines active rows.
     pub active: bool,
     /// High-level constraint payload.
     pub kind: SketchConstraintKind,
@@ -3561,11 +3537,7 @@ impl SketchSolveProblem {
         incidence::projected_point_on_line3(self, name, workplane, point, line).handle
     }
 
-    /// Add a point-on-cubic-Bezier incidence constraint at a retained parameter.
-    ///
-    /// This emits exact Bernstein-coordinate proof rows. The curve parameter
-    /// is not implicitly clamped; use [`Self::add_parameter_domain`] or
-    /// [`Self::add_parameter_range`] to make the segment interval explicit.
+    /// Retain a [cubic incidence constraint](SketchConstraintKind::PointOnCubic2) and return its source handle.
     pub fn add_point_on_cubic2(
         &mut self,
         name: impl Into<String>,
@@ -3576,7 +3548,7 @@ impl SketchSolveProblem {
         incidence::point_on_cubic2(self, name, point, cubic, parameter).handle
     }
 
-    /// Add a retained projected 3D point-on-cubic-Bezier incidence constraint.
+    /// Retain a [cubic incidence constraint](SketchConstraintKind::ProjectedPointOnCubic3) and return its source handle.
     pub fn add_projected_point_on_cubic3(
         &mut self,
         name: impl Into<String>,
@@ -3588,11 +3560,7 @@ impl SketchSolveProblem {
         incidence::projected_point_on_cubic3(self, name, workplane, point, cubic, parameter).handle
     }
 
-    /// Add projected 3D point-on-3D-cubic incidence at a retained parameter.
-    ///
-    /// The point and cubic control net are projected into the workplane before
-    /// exact Bernstein-coordinate replay. Segment-domain policy for the
-    /// parameter remains explicit.
+    /// Retain a [cubic incidence constraint](SketchConstraintKind::ProjectedPointOnCubicCurve3) and return its source handle.
     pub fn add_projected_point_on_cubic_curve3(
         &mut self,
         name: impl Into<String>,
@@ -3725,7 +3693,7 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a scalar parameter range constraint.
+    /// Retain an inclusive [candidate range](SketchConstraintKind::ParameterRange) and return its handle.
     pub fn add_parameter_range(
         &mut self,
         name: impl Into<String>,
@@ -3736,12 +3704,7 @@ impl SketchSolveProblem {
         ranges::parameter_range(self, name, parameter, lower, upper).handle
     }
 
-    /// Add a nondecreasing scalar parameter relation.
-    ///
-    /// Lowering emits the exact inequality `upper - lower >= 0`, matching the exact
-    /// construction/proof split: the retained relation records intent, while
-    /// ordinary exact candidate certification decides whether a candidate
-    /// satisfies it.
+    /// Retain the candidate inequality `upper - lower >= 0` and return its handle.
     pub fn add_parameter_ordering(
         &mut self,
         name: impl Into<String>,
@@ -3751,12 +3714,7 @@ impl SketchSolveProblem {
         ranges::parameter_ordering(self, name, lower, upper).handle
     }
 
-    /// Add a minimum exact margin between two ordered scalar parameters.
-    ///
-    /// Lowering emits `upper - lower - margin >= 0` after certifying that the
-    /// retained margin is nonnegative. Invalid or unresolved margins are
-    /// reported as lowering rows instead of being folded into a misleading
-    /// inequality.
+    /// Retain a [minimum separation](SketchConstraintKind::ParameterMargin) and return its handle.
     pub fn add_parameter_margin(
         &mut self,
         name: impl Into<String>,
@@ -10439,11 +10397,6 @@ impl SketchSolveProblem {
                 cubic,
                 parameter,
             } => {
-                // This is retained cubic-Bezier incidence, not a sampled
-                // curve test. The exact-decision discipline puts trust in exact replay, so the
-                // de Casteljau/Bernstein curve equations are emitted per axis
-                // and the segment-domain assumption for `t` remains an
-                // explicit parameter-domain or range obligation.
                 let Some(residuals) =
                     self.point_on_cubic2_exprs(point, cubic, parameter, constraint, rows)
                 else {
@@ -10466,13 +10419,6 @@ impl SketchSolveProblem {
                 cubic,
                 parameter,
             } => {
-                // This is retained cubic-Bezier incidence after exact
-                // workplane projection. The 3D point is projected through the
-                // certified U/V frame, then the same de Casteljau/Bernstein
-                // coordinate equations are replayed against the 2D cubic.
-                // the exact-decision discipline keeps projection, parameter, and curve source
-                // objects explicit; the unit-quaternion construction supplies the frame, and
-                // the Bernstein construction supplies the Bernstein curve model.
                 let Some(parts) = self.projected_point_on_cubic3_exprs(
                     workplane, point, cubic, parameter, constraint, rows,
                 ) else {
@@ -10503,11 +10449,6 @@ impl SketchSolveProblem {
                 cubic,
                 parameter,
             } => {
-                // This is retained 3D cubic incidence through a workplane
-                // projection: the point and every cubic control point are
-                // projected into U/V before exact Bernstein replay. Projection
-                // and curve evaluation both remain proof rows rather than
-                // proposal-side coordinate baking.
                 let Some(parts) = self.projected_point_on_cubic_curve3_exprs(
                     workplane, point, cubic, parameter, constraint, rows,
                 ) else {
@@ -10575,10 +10516,6 @@ impl SketchSolveProblem {
                 }
             }
             SketchConstraintKind::ParameterOrdering { lower, upper } => {
-                // the exact-geometric-computation model keeps
-                // the semantic relation separate from the exact predicate
-                // that certifies it. Monotonicity lowers to one scalar
-                // inequality and lets candidate replay prove the sign.
                 let (Some(lower_expr), Some(upper_expr)) = (
                     self.parameter_expr(lower, constraint, rows),
                     self.parameter_expr(upper, constraint, rows),
@@ -10601,9 +10538,6 @@ impl SketchSolveProblem {
                 upper,
                 ref margin,
             } => {
-                // This is the scalar form of a design-rule margin. Following
-                // the exact-decision discipline, the margin is retained as exact input and checked
-                // before it participates in the proof polynomial.
                 if !validate_parameter_margin(constraint, margin, rows) {
                     return;
                 }

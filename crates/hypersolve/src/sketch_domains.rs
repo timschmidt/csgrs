@@ -221,12 +221,10 @@ fn classify_closed_bounds(
     upper: Option<&Real>,
     policy: PredicatePolicy,
 ) -> SketchParameterDomainStatus {
-    if let (Some(lower), Some(upper)) = (lower, upper) {
-        match compare_reals(lower, upper, policy).value() {
-            Some(Ordering::Greater) => return SketchParameterDomainStatus::CertifiedInvalid,
-            Some(Ordering::Less | Ordering::Equal) => {}
-            None => return SketchParameterDomainStatus::Unknown,
-        }
+    if let (Some(lower), Some(upper)) = (lower, upper)
+        && compare_reals(lower, upper, policy).value() == Some(Ordering::Greater)
+    {
+        return SketchParameterDomainStatus::CertifiedInvalid;
     }
 
     let lower_ok = match lower {
