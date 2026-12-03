@@ -20,9 +20,8 @@ use crate::sketch_arc_length::{
     LineArcLengthExprs, LineArcSweepLengthExprs, line_arc_length_exprs, line_arc_sweep_length_exprs,
 };
 use crate::sketch_arc_tangent::{
-    ArcArcTangentExprs, ArcCubicSecondOrderContactExprs, ArcCubicTangentExprs, ArcLineTangentExprs,
-    arc_arc_tangent_exprs, arc_cubic_second_order_contact_exprs, arc_cubic_tangent_exprs,
-    arc_line_tangent_exprs,
+    ArcArcTangentExprs, ArcCubicSecondOrderContactExprs, ArcTangentExprs, arc_arc_tangent_exprs,
+    arc_cubic_second_order_contact_exprs, arc_tangent_exprs,
 };
 use crate::sketch_builders::{
     angle, distance, incidence, objective, orientation, ranges, symmetry, tangency,
@@ -418,11 +417,9 @@ pub enum SketchTangentOrientation {
 /// Radius-vector branch for retained 2D arc-arc tangency.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SketchArcTangencyBranch {
-    /// The selected radius vectors point in the same direction, certified by
-    /// `r_a . r_b >= 0`.
+    /// Select collinear radial vectors with a strictly positive dot product.
     SameRadiusDirection,
-    /// The selected radius vectors point in opposite directions, certified by
-    /// `r_a . r_b <= 0`.
+    /// Select collinear radial vectors with a strictly negative dot product.
     OppositeRadiusDirection,
 }
 
@@ -1106,18 +1103,9 @@ pub enum SketchConstraintKind {
         /// Signed orientation branch for the projected outgoing line tangent.
         orientation: SketchTangentOrientation,
     },
-    /// 2D circular-arc endpoint tangent to a projected 3D cubic Bezier.
-    ///
-    /// Lowering proves the workplane unit-quaternion guard, projects the 3D
-    /// cubic control net relative to the retained workplane origin, evaluates
-    /// the projected cubic point and derivative exactly in Bernstein form, and
-    /// replays the selected arc endpoint-on-radius, projected
-    /// cubic/endpoint incidence, radius/derivative perpendicularity, and
-    /// signed tangent-orientation rows. No projected derivative, radius
-    /// vector, workplane axis, or angle is normalized. This follows the exact-geometric-computation model by retaining the
-    /// workplane, arc endpoint, cubic carrier, parameter, and branch as proof
-    /// objects. The workplane frame follows the unit-quaternion construction, and the Bernstein derivative follows the Bernstein/de Casteljau construction,
-    /// the Bernstein/de Casteljau construction.
+    /// In a unit workplane, compare the projected cubic point and derivative at the supplied parameter
+    /// with the selected planar arc endpoint. Require a positive radius and a strictly oriented
+    /// perpendicular derivative. A derivative normal to the plane fails.
     ProjectedArcCubicCurveTangent3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1127,25 +1115,14 @@ pub enum SketchConstraintKind {
         arc_endpoint: SketchArcEndpoint,
         /// Retained 3D cubic Bezier entity.
         cubic: SketchEntityHandle,
-        /// Curve parameter used for projected point and derivative evaluation.
+        /// Parameter for polynomial evaluation. To restrict contact to the Bézier span, add
+        /// a candidate range constraint on this parameter from zero through one.
         parameter: SketchParameterHandle,
         /// Signed orientation branch for the projected outgoing cubic tangent.
         orientation: SketchTangentOrientation,
     },
-    /// 2D circular-arc endpoint second-order contact with a projected 3D cubic.
-    ///
-    /// This is the workplane-projected counterpart of
-    /// [`SketchConstraintKind::ArcCubicSecondOrderContact2`]. Lowering proves
-    /// the retained unit-quaternion frame, projects the native 3D cubic
-    /// control net into the workplane, evaluates `B(t)`, `B'(t)`, and
-    /// `B''(t)` exactly in Bernstein form, and replays endpoint radius,
-    /// projected endpoint incidence, radius/derivative perpendicularity,
-    /// signed tangent orientation, and the differentiated circle-incidence
-    /// row `B'(t).B'(t) + (B(t)-C).B''(t) == 0`. No projected vector, speed,
-    /// radius, or curvature is normalized. The exact replay boundary follows
-    /// the exact-geometric-computation model; the workplane frame
-    /// follows the unit-quaternion construction;
-    /// and the Bezier derivative control nets follow the Bernstein/de Casteljau construction.
+    /// Require regular oriented contact between the projected cubic and the selected positive-radius
+    /// arc. Test squared speed plus radial acceleration in workplane coordinates for equality to zero.
     ProjectedArcCubicCurveSecondOrderContact3 {
         /// Workplane entity that supplies origin and normal/quaternion.
         workplane: SketchEntityHandle,
@@ -1155,20 +1132,14 @@ pub enum SketchConstraintKind {
         arc_endpoint: SketchArcEndpoint,
         /// Retained 3D cubic Bezier entity.
         cubic: SketchEntityHandle,
-        /// Curve parameter used for projected point/derivative evaluation.
+        /// Parameter for polynomial evaluation. To restrict contact to the Bézier span, add
+        /// a candidate range constraint on this parameter from zero through one.
         parameter: SketchParameterHandle,
         /// Signed orientation branch for the projected outgoing cubic tangent.
         orientation: SketchTangentOrientation,
     },
-    /// 2D circular-arc endpoint tangent to another circular-arc endpoint.
-    ///
-    /// Lowering emits selected endpoint-on-radius rows for both arcs, endpoint
-    /// coordinate coincidence, radius-vector collinearity, and an explicit
-    /// same/opposite radius-vector branch. This covers retained arc-arc
-    /// tangency without deriving contact topology from primitive floats.
-    /// Degenerate arcs and ambiguous zero-radius branches remain explicit
-    /// entity-domain obligations, and the endpoint-aware branch vocabulary follows
-    /// the geometric-constraint-solver model.
+    /// Require both positive-radius arcs to share their selected endpoint and have collinear radial
+    /// vectors there. The branch selects a strictly positive or strictly negative radial dot product.
     ArcArcTangent2 {
         /// First circular arc entity.
         first: SketchEntityHandle,
@@ -1181,15 +1152,9 @@ pub enum SketchConstraintKind {
         /// Same/opposite radius-vector branch.
         branch: SketchArcTangencyBranch,
     },
-    /// 2D circular-arc endpoint tangent to a cubic Bezier at a retained parameter.
-    ///
-    /// Lowering evaluates the cubic point and derivative exactly in Bernstein
-    /// form, then emits selected arc endpoint-on-radius, cubic/endpoint
-    /// incidence, radius/cubic-derivative perpendicularity, and a signed
-    /// orientation branch. No radius, speed, or curvature is normalized.
-    /// Degenerate arcs, stationary cubic parameters, and segment-domain policy
-    /// remain explicit report-bearing obligations, following the exact-geometric-computation model. The derivative control net follows
-    /// the Bernstein/de Casteljau construction.
+    /// At the supplied parameter require the cubic point to coincide with the selected arc endpoint
+    /// on a circle of positive radius. The derivative must be perpendicular to the radial vector
+    /// with the strictly signed cross product chosen by the orientation.
     ArcCubicTangent2 {
         /// Circular arc entity.
         arc: SketchEntityHandle,
@@ -1197,21 +1162,15 @@ pub enum SketchConstraintKind {
         arc_endpoint: SketchArcEndpoint,
         /// Retained 2D cubic Bezier entity.
         cubic: SketchEntityHandle,
-        /// Curve parameter used for point and derivative evaluation.
+        /// Parameter for polynomial evaluation. To restrict contact to the Bézier span, add
+        /// a candidate range constraint on this parameter from zero through one.
         parameter: SketchParameterHandle,
         /// Signed orientation branch for the outgoing cubic tangent.
         orientation: SketchTangentOrientation,
     },
-    /// 2D circular-arc endpoint second-order contact with a cubic Bezier.
-    ///
-    /// Lowering extends [`SketchConstraintKind::ArcCubicTangent2`] with the
-    /// exact circle-contact second derivative row
-    /// `B'(t).B'(t) + (B(t)-C).B''(t) == 0`. This is a curvature-sensitive
-    /// retained proof package, not a sampled osculating-circle heuristic. It
-    /// avoids division by speed, radius, or curvature; stationary cubic
-    /// parameters and degenerate arcs stay explicit domain obligations,
-    /// following the exact-geometric-computation model. The cubic
-    /// derivative control nets follow the Bernstein/de Casteljau model.
+    /// Require oriented arc-cubic tangency at the supplied parameter and a zero second derivative
+    /// of squared circle incidence. The positive radius and nonzero cubic velocity make this a
+    /// regular contact test.
     ArcCubicSecondOrderContact2 {
         /// Circular arc entity.
         arc: SketchEntityHandle,
@@ -1219,7 +1178,8 @@ pub enum SketchConstraintKind {
         arc_endpoint: SketchArcEndpoint,
         /// Retained 2D cubic Bezier entity.
         cubic: SketchEntityHandle,
-        /// Curve parameter used for point and derivative evaluation.
+        /// Parameter for polynomial evaluation. To restrict contact to the Bézier span, add
+        /// a candidate range constraint on this parameter from zero through one.
         parameter: SketchParameterHandle,
         /// Signed orientation branch for the outgoing cubic tangent.
         orientation: SketchTangentOrientation,
@@ -2128,7 +2088,7 @@ pub enum SketchResidualFormKind {
     ProjectedArcCubicCurveTangentEndpointIncidencePolynomial,
     /// Exact projected radius/cubic derivative perpendicularity row.
     ProjectedArcCubicCurveTangentRadiusPerpendicularPolynomial,
-    /// Exact signed projected orientation predicate for projected cubic/arc tangency.
+    /// Signed radial-vector cross measured cubic derivative. Oriented contact requires strict positivity.
     ProjectedArcCubicCurveTangentOrientationPredicate,
     /// Exact selected endpoint-on-radius row for projected 3D cubic/arc second-order contact.
     ProjectedArcCubicCurveSecondOrderEndpointRadiusPolynomial,
@@ -2136,7 +2096,7 @@ pub enum SketchResidualFormKind {
     ProjectedArcCubicCurveSecondOrderEndpointIncidencePolynomial,
     /// Exact projected radius/cubic derivative perpendicularity row for second-order contact.
     ProjectedArcCubicCurveSecondOrderRadiusPerpendicularPolynomial,
-    /// Exact signed projected orientation predicate for projected second-order contact.
+    /// Signed radial-vector cross measured cubic derivative. Oriented contact requires strict positivity.
     ProjectedArcCubicCurveSecondOrderOrientationPredicate,
     /// Exact projected differentiated circle-incidence row for second-order contact.
     ProjectedArcCubicCurveSecondOrderContactPolynomial,
@@ -2146,7 +2106,7 @@ pub enum SketchResidualFormKind {
     ArcArcTangentEndpointIncidencePolynomial,
     /// Exact radius-vector collinearity proof row for arc-arc tangency.
     ArcArcTangentRadiusCrossProductPredicate,
-    /// Exact same/opposite radius branch predicate for arc-arc tangency.
+    /// Signed dot product of the selected radial vectors. Replay requires strict positivity.
     ArcArcTangentRadiusBranchPredicate,
     /// Exact selected arc endpoint-on-radius proof row for arc-cubic tangency.
     ArcCubicTangentEndpointRadiusPolynomial,
@@ -2154,7 +2114,7 @@ pub enum SketchResidualFormKind {
     ArcCubicTangentEndpointIncidencePolynomial,
     /// Exact radius/cubic-derivative perpendicularity proof row.
     ArcCubicTangentRadiusPerpendicularPolynomial,
-    /// Exact signed orientation predicate for arc-cubic tangency.
+    /// Signed radial-vector cross measured cubic derivative. Oriented contact requires strict positivity.
     ArcCubicTangentOrientationPredicate,
     /// Exact selected arc endpoint-on-radius proof row for arc-cubic second-order contact.
     ArcCubicSecondOrderEndpointRadiusPolynomial,
@@ -2162,7 +2122,7 @@ pub enum SketchResidualFormKind {
     ArcCubicSecondOrderEndpointIncidencePolynomial,
     /// Exact radius/cubic-derivative perpendicularity proof row for arc-cubic second-order contact.
     ArcCubicSecondOrderRadiusPerpendicularPolynomial,
-    /// Exact signed orientation predicate for arc-cubic second-order contact.
+    /// Signed radial-vector cross measured cubic derivative. Oriented contact requires strict positivity.
     ArcCubicSecondOrderOrientationPredicate,
     /// Exact differentiated circle-incidence proof row for arc-cubic second-order contact.
     ArcCubicSecondOrderContactPolynomial,
@@ -2253,7 +2213,7 @@ pub enum SketchResidualFormKind {
     NonnegativePointLineDistance,
     /// Squared length of one projected operand. A direction relation requires it to be positive.
     PositiveDirectionLengthSquared,
-    /// Unsquared radius of a circular arc used for oriented arc-line contact. Requires strict positivity.
+    /// Unsquared radius of an arc participating in oriented contact. Replay requires strict positivity.
     PositiveArcRadius,
 }
 
@@ -3150,11 +3110,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a retained 3D/workplane arc/cubic tangent relation.
-    ///
-    /// The projected 3D cubic point must coincide with the selected arc
-    /// endpoint, and the projected cubic derivative replays exact
-    /// radius-perpendicularity plus the signed tangent branch.
+    /// In a unit workplane, compare the projected cubic point and derivative at the supplied parameter
+    /// with the selected planar arc endpoint. Require a positive radius and a strictly oriented
+    /// perpendicular derivative. A derivative normal to the plane fails.
     #[allow(clippy::too_many_arguments)]
     pub fn add_projected_arc_cubic_curve_tangent3(
         &mut self,
@@ -3179,12 +3137,8 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add retained projected second-order contact between a 2D arc endpoint
-    /// and a native 3D cubic Bezier.
-    ///
-    /// The 3D cubic control net is projected into the retained workplane
-    /// before replaying tangent contact and the exact differentiated
-    /// circle-incidence row for the projected second derivative.
+    /// Require regular oriented contact between the projected cubic and the selected positive-radius
+    /// arc. Test squared speed plus radial acceleration in workplane coordinates for equality to zero.
     #[allow(clippy::too_many_arguments)]
     pub fn add_projected_arc_cubic_curve_second_order_contact3(
         &mut self,
@@ -3298,12 +3252,8 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a retained 2D arc/arc tangent relation with explicit endpoint and
-    /// same/opposite radius-vector branch flags.
-    ///
-    /// The selected endpoints are constrained to coincide, both endpoints are
-    /// checked against retained radii, and exact radius-vector predicates
-    /// certify the chosen tangency branch.
+    /// Require both positive-radius arcs to share their selected endpoint and have collinear radial
+    /// vectors there. The branch selects a strictly positive or strictly negative radial dot product.
     pub fn add_arc_arc_tangent2(
         &mut self,
         name: impl Into<String>,
@@ -3325,13 +3275,9 @@ impl SketchSolveProblem {
         .handle
     }
 
-    /// Add a retained 2D arc/cubic tangent relation with explicit endpoint,
-    /// parameter, and orientation flags.
-    ///
-    /// The selected arc endpoint is constrained to the exact cubic point at
-    /// `parameter`, while the retained radius vector is constrained
-    /// perpendicular to the exact cubic derivative with the requested signed
-    /// branch.
+    /// At the supplied parameter require the cubic point to coincide with the selected arc endpoint
+    /// on a circle of positive radius. The derivative must be perpendicular to the radial vector
+    /// with the strictly signed cross product chosen by the orientation.
     pub fn add_arc_cubic_tangent2(
         &mut self,
         name: impl Into<String>,
@@ -3345,10 +3291,9 @@ impl SketchSolveProblem {
             .handle
     }
 
-    /// Add retained second-order contact between a 2D arc endpoint and cubic.
-    ///
-    /// The proof package includes arc/cubic tangency plus the exact
-    /// differentiated circle-incidence row for `B''(t)`.
+    /// Require oriented arc-cubic tangency at the supplied parameter and a zero second derivative
+    /// of squared circle incidence. The positive radius and nonzero cubic velocity make this a
+    /// regular contact test.
     pub fn add_arc_cubic_second_order_contact2(
         &mut self,
         name: impl Into<String>,
@@ -6523,6 +6468,10 @@ impl SketchSolveProblem {
                     strategy: Some(SketchResidualStrategy::ArcCubicTangent),
                     residual: parts.orientation,
                 });
+                forms.push(positive_arc_radius_form(
+                    parts.radius,
+                    SketchResidualStrategy::ArcCubicTangent,
+                ));
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -6554,7 +6503,7 @@ impl SketchSolveProblem {
                         diagnostics,
                     };
                 };
-                let mut forms = Vec::with_capacity(6);
+                let mut forms = Vec::with_capacity(8);
                 forms.extend(parts.endpoint_radius.into_iter().map(|residual| {
                     SketchResidualForm {
                         kind: SketchResidualFormKind::ArcArcTangentEndpointRadiusPolynomial,
@@ -6583,6 +6532,9 @@ impl SketchSolveProblem {
                     strategy: Some(SketchResidualStrategy::ArcArcTangent),
                     residual: parts.radius_branch,
                 });
+                forms.extend(parts.radii.map(|radius| {
+                    positive_arc_radius_form(radius, SketchResidualStrategy::ArcArcTangent)
+                }));
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -6619,34 +6571,34 @@ impl SketchSolveProblem {
                         kind: SketchResidualFormKind::ArcCubicSecondOrderEndpointRadiusPolynomial,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::ArcCubicSecondOrderContact),
-                        residual: parts.arc_endpoint_radius,
+                        residual: parts.tangent.arc_endpoint_radius,
                     },
                     SketchResidualForm {
                         kind:
                             SketchResidualFormKind::ArcCubicSecondOrderEndpointIncidencePolynomial,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::ArcCubicSecondOrderContact),
-                        residual: parts.endpoint_incidence[0].clone(),
+                        residual: parts.tangent.endpoint_incidence[0].clone(),
                     },
                     SketchResidualForm {
                         kind:
                             SketchResidualFormKind::ArcCubicSecondOrderEndpointIncidencePolynomial,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::ArcCubicSecondOrderContact),
-                        residual: parts.endpoint_incidence[1].clone(),
+                        residual: parts.tangent.endpoint_incidence[1].clone(),
                     },
                     SketchResidualForm {
                         kind:
                             SketchResidualFormKind::ArcCubicSecondOrderRadiusPerpendicularPolynomial,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::ArcCubicSecondOrderContact),
-                        residual: parts.radius_perpendicular,
+                        residual: parts.tangent.radius_perpendicular,
                     },
                     SketchResidualForm {
                         kind: SketchResidualFormKind::ArcCubicSecondOrderOrientationPredicate,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::ArcCubicSecondOrderContact),
-                        residual: parts.orientation,
+                        residual: parts.tangent.orientation,
                     },
                 ];
                 forms.push(SketchResidualForm {
@@ -6655,6 +6607,10 @@ impl SketchSolveProblem {
                     strategy: Some(SketchResidualStrategy::ArcCubicSecondOrderContact),
                     residual: parts.second_order_contact,
                 });
+                forms.push(positive_arc_radius_form(
+                    parts.tangent.radius,
+                    SketchResidualStrategy::ArcCubicSecondOrderContact,
+                ));
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -7028,12 +6984,10 @@ impl SketchSolveProblem {
                     strategy: Some(SketchResidualStrategy::ArcLineTangent),
                     residual: parts.orientation,
                 });
-                forms.push(SketchResidualForm {
-                    kind: SketchResidualFormKind::PositiveArcRadius,
-                    role: SketchResidualFormRole::ExactProof,
-                    strategy: Some(SketchResidualStrategy::ArcLineTangent),
-                    residual: parts.radius,
-                });
+                forms.push(positive_arc_radius_form(
+                    parts.radius,
+                    SketchResidualStrategy::ArcLineTangent,
+                ));
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -7105,12 +7059,10 @@ impl SketchSolveProblem {
                     strategy: Some(SketchResidualStrategy::ProjectedArcLineTangent),
                     residual: parts.tangent.orientation,
                 });
-                forms.push(SketchResidualForm {
-                    kind: SketchResidualFormKind::PositiveArcRadius,
-                    role: SketchResidualFormRole::ExactProof,
-                    strategy: Some(SketchResidualStrategy::ProjectedArcLineTangent),
-                    residual: parts.tangent.radius,
-                });
+                forms.push(positive_arc_radius_form(
+                    parts.tangent.radius,
+                    SketchResidualStrategy::ProjectedArcLineTangent,
+                ));
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -7182,6 +7134,10 @@ impl SketchSolveProblem {
                     strategy: Some(SketchResidualStrategy::ProjectedArcCubicCurveTangent),
                     residual: parts.tangent.orientation,
                 });
+                forms.push(positive_arc_radius_form(
+                    parts.tangent.radius,
+                    SketchResidualStrategy::ProjectedArcCubicCurveTangent,
+                ));
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -7226,31 +7182,31 @@ impl SketchSolveProblem {
                         kind: SketchResidualFormKind::ProjectedArcCubicCurveSecondOrderEndpointRadiusPolynomial,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact),
-                        residual: parts.contact.arc_endpoint_radius,
+                        residual: parts.contact.tangent.arc_endpoint_radius,
                     },
                     SketchResidualForm {
                         kind: SketchResidualFormKind::ProjectedArcCubicCurveSecondOrderEndpointIncidencePolynomial,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact),
-                        residual: parts.contact.endpoint_incidence[0].clone(),
+                        residual: parts.contact.tangent.endpoint_incidence[0].clone(),
                     },
                     SketchResidualForm {
                         kind: SketchResidualFormKind::ProjectedArcCubicCurveSecondOrderEndpointIncidencePolynomial,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact),
-                        residual: parts.contact.endpoint_incidence[1].clone(),
+                        residual: parts.contact.tangent.endpoint_incidence[1].clone(),
                     },
                     SketchResidualForm {
                         kind: SketchResidualFormKind::ProjectedArcCubicCurveSecondOrderRadiusPerpendicularPolynomial,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact),
-                        residual: parts.contact.radius_perpendicular,
+                        residual: parts.contact.tangent.radius_perpendicular,
                     },
                     SketchResidualForm {
                         kind: SketchResidualFormKind::ProjectedArcCubicCurveSecondOrderOrientationPredicate,
                         role: SketchResidualFormRole::ExactProof,
                         strategy: Some(SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact),
-                        residual: parts.contact.orientation,
+                        residual: parts.contact.tangent.orientation,
                     },
                 ];
                 forms.push(SketchResidualForm {
@@ -7262,6 +7218,10 @@ impl SketchSolveProblem {
                     ),
                     residual: parts.contact.second_order_contact,
                 });
+                forms.push(positive_arc_radius_form(
+                    parts.contact.tangent.radius,
+                    SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact,
+                ));
                 SketchResidualFormsReport {
                     constraint: handle,
                     status: SketchResidualFormsStatus::Generated,
@@ -7842,7 +7802,7 @@ impl SketchSolveProblem {
                             * parts.distance_denominator.clone(),
                     SketchResidualStrategy::SquaredProjectedPointLineDistance,
                 );
-                self.push_support_guard(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
@@ -7889,7 +7849,7 @@ impl SketchSolveProblem {
                         - parts.radius.clone() * parts.radius * parts.distance_denominator.clone(),
                     SketchResidualStrategy::SquaredProjectedPointLineRadiusEquality,
                 );
-                self.push_support_guard(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
@@ -7968,7 +7928,7 @@ impl SketchSolveProblem {
                         Real::one(),
                     );
                 }
-                self.push_support_guard(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
@@ -8380,7 +8340,7 @@ impl SketchSolveProblem {
                         - parts.distance_numerator,
                     SketchResidualStrategy::SquaredProjectedLineLengthPointLineDistance,
                 );
-                self.push_support_guard(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
@@ -8426,7 +8386,7 @@ impl SketchSolveProblem {
                         - parts.distance_numerator,
                     SketchResidualStrategy::SquaredProjectedPointDistancePointLineDistance,
                 );
-                self.push_support_guard(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
@@ -8467,7 +8427,7 @@ impl SketchSolveProblem {
                         - parts.b_numerator * parts.a_denominator.clone(),
                     SketchResidualStrategy::SquaredProjectedEqualPointLineDistances,
                 );
-                self.push_support_guard(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
@@ -8475,7 +8435,7 @@ impl SketchSolveProblem {
                     parts.a_denominator,
                     SketchResidualStrategy::SquaredProjectedEqualPointLineDistances,
                 );
-                self.push_support_guard(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
@@ -8758,7 +8718,7 @@ impl SketchSolveProblem {
                     cross_squared - distance_squared * direction_norm_squared.clone(),
                     SketchResidualStrategy::SquaredPointLineDistance,
                 );
-                self.push_support_guard(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
@@ -8815,7 +8775,7 @@ impl SketchSolveProblem {
                         - distance_numerator,
                     SketchResidualStrategy::SquaredLineLengthPointLineDistance,
                 );
-                self.push_support_guard(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
@@ -8844,7 +8804,7 @@ impl SketchSolveProblem {
                     a_numerator * b_denominator.clone() - b_numerator * a_denominator.clone(),
                     SketchResidualStrategy::SquaredEqualPointLineDistances,
                 );
-                self.push_support_guard(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
@@ -8852,7 +8812,7 @@ impl SketchSolveProblem {
                     a_denominator,
                     SketchResidualStrategy::SquaredEqualPointLineDistances,
                 );
-                self.push_support_guard(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
@@ -9273,11 +9233,6 @@ impl SketchSolveProblem {
                 parameter,
                 orientation,
             } => {
-                // This is the retained mixed arc/cubic differential package:
-                // exact arc endpoint/radius validation plus exact Bernstein
-                // point/derivative rows. No tangent vector is normalized, so
-                // stationary parameters and degenerate arcs stay explicit
-                // domain/preflight obligations.
                 let Some(parts) = self.arc_cubic_tangent_exprs(
                     arc,
                     arc_endpoint,
@@ -9322,8 +9277,16 @@ impl SketchSolveProblem {
                     format!("{} cubic tangent orientation", constraint.name),
                     parts.orientation,
                     SketchResidualStrategy::ArcCubicTangent,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
+                );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "positive arc radius",
+                    parts.radius,
+                    SketchResidualStrategy::ArcCubicTangent,
                 );
             }
             SketchConstraintKind::ArcArcTangent2 {
@@ -9333,10 +9296,6 @@ impl SketchSolveProblem {
                 second_endpoint,
                 branch,
             } => {
-                // Arc/arc tangency is a retained branch package. The same or
-                // opposite radius-vector choice is replayed as an exact
-                // inequality instead of being inferred from a floating circle
-                // contact classifier.
                 let Some(parts) = self.arc_arc_tangent_exprs(
                     first,
                     first_endpoint,
@@ -9383,9 +9342,22 @@ impl SketchSolveProblem {
                     format!("{} radius branch", constraint.name),
                     parts.radius_branch,
                     SketchResidualStrategy::ArcArcTangent,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
+                for (label, radius) in ["positive first radius", "positive second radius"]
+                    .into_iter()
+                    .zip(parts.radii)
+                {
+                    self.push_positive_guard(
+                        problem,
+                        rows,
+                        constraint,
+                        label,
+                        radius,
+                        SketchResidualStrategy::ArcArcTangent,
+                    );
+                }
             }
             SketchConstraintKind::ArcCubicSecondOrderContact2 {
                 arc,
@@ -9394,9 +9366,6 @@ impl SketchSolveProblem {
                 parameter,
                 orientation,
             } => {
-                // Second-order arc/cubic contact differentiates the retained
-                // circle incidence equation instead of computing curvature
-                // through primitive-float normalization.
                 let Some(parts) = self.arc_cubic_second_order_contact_exprs(
                     arc,
                     arc_endpoint,
@@ -9413,10 +9382,10 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} arc endpoint radius", constraint.name),
-                    parts.arc_endpoint_radius,
+                    parts.tangent.arc_endpoint_radius,
                     SketchResidualStrategy::ArcCubicSecondOrderContact,
                 );
-                for (axis, residual) in parts.endpoint_incidence.into_iter().enumerate() {
+                for (axis, residual) in parts.tangent.endpoint_incidence.into_iter().enumerate() {
                     self.push_residual(
                         problem,
                         rows,
@@ -9431,7 +9400,7 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} radius cubic perpendicular", constraint.name),
-                    parts.radius_perpendicular,
+                    parts.tangent.radius_perpendicular,
                     SketchResidualStrategy::ArcCubicSecondOrderContact,
                 );
                 self.push_residual_with_kind(
@@ -9439,9 +9408,9 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} cubic tangent orientation", constraint.name),
-                    parts.orientation,
+                    parts.tangent.orientation,
                     SketchResidualStrategy::ArcCubicSecondOrderContact,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
                 self.push_residual(
@@ -9450,6 +9419,14 @@ impl SketchSolveProblem {
                     constraint,
                     format!("{} cubic second order circle contact", constraint.name),
                     parts.second_order_contact,
+                    SketchResidualStrategy::ArcCubicSecondOrderContact,
+                );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "positive arc radius",
+                    parts.tangent.radius,
                     SketchResidualStrategy::ArcCubicSecondOrderContact,
                 );
             }
@@ -9822,15 +9799,13 @@ impl SketchSolveProblem {
                     ConstraintKind::GreaterThan,
                     Real::one(),
                 );
-                self.push_residual_with_kind(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
-                    format!("{} positive arc radius", constraint.name),
+                    "positive arc radius",
                     parts.radius,
                     SketchResidualStrategy::ArcLineTangent,
-                    ConstraintKind::GreaterThan,
-                    Real::one(),
                 );
             }
             SketchConstraintKind::ProjectedArcLineTangent3 {
@@ -9897,15 +9872,13 @@ impl SketchSolveProblem {
                     ConstraintKind::GreaterThan,
                     Real::one(),
                 );
-                self.push_residual_with_kind(
+                self.push_positive_guard(
                     problem,
                     rows,
                     constraint,
-                    format!("{} positive arc radius", constraint.name),
+                    "positive arc radius",
                     parts.tangent.radius,
                     SketchResidualStrategy::ProjectedArcLineTangent,
-                    ConstraintKind::GreaterThan,
-                    Real::one(),
                 );
             }
             SketchConstraintKind::ProjectedArcCubicCurveTangent3 {
@@ -9916,10 +9889,6 @@ impl SketchSolveProblem {
                 parameter,
                 orientation,
             } => {
-                // Projected arc/cubic tangency uses the same retained
-                // endpoint/radius/perpendicular/orientation rows as ordinary
-                // arc/cubic tangency, after projecting the native 3D cubic
-                // control net through the certified workplane frame.
                 let Some(parts) = self.projected_arc_cubic_curve_tangent_exprs(
                     workplane,
                     arc,
@@ -9976,8 +9945,16 @@ impl SketchSolveProblem {
                     format!("{} projected cubic tangent orientation", constraint.name),
                     parts.tangent.orientation,
                     SketchResidualStrategy::ProjectedArcCubicCurveTangent,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
+                );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "positive arc radius",
+                    parts.tangent.radius,
+                    SketchResidualStrategy::ProjectedArcCubicCurveTangent,
                 );
             }
             SketchConstraintKind::ProjectedArcCubicCurveSecondOrderContact3 {
@@ -9988,11 +9965,6 @@ impl SketchSolveProblem {
                 parameter,
                 orientation,
             } => {
-                // This is the projected version of retained second-order
-                // arc/cubic contact: exact workplane projection first, then
-                // the same tangent and differentiated circle-incidence rows
-                // used by the 2D package. The circle-contact row avoids
-                // curvature division, matching the exact proof/replay boundary.
                 let Some(parts) = self.projected_arc_cubic_curve_second_order_contact_exprs(
                     workplane,
                     arc,
@@ -10018,10 +9990,16 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} projected arc cubic endpoint radius", constraint.name),
-                    parts.contact.arc_endpoint_radius,
+                    parts.contact.tangent.arc_endpoint_radius,
                     SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact,
                 );
-                for (axis, residual) in parts.contact.endpoint_incidence.into_iter().enumerate() {
+                for (axis, residual) in parts
+                    .contact
+                    .tangent
+                    .endpoint_incidence
+                    .into_iter()
+                    .enumerate()
+                {
                     self.push_residual(
                         problem,
                         rows,
@@ -10039,7 +10017,7 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} projected cubic radius perpendicular", constraint.name),
-                    parts.contact.radius_perpendicular,
+                    parts.contact.tangent.radius_perpendicular,
                     SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact,
                 );
                 self.push_residual_with_kind(
@@ -10047,9 +10025,9 @@ impl SketchSolveProblem {
                     rows,
                     constraint,
                     format!("{} projected cubic tangent orientation", constraint.name),
-                    parts.contact.orientation,
+                    parts.contact.tangent.orientation,
                     SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact,
-                    ConstraintKind::GreaterOrEqual,
+                    ConstraintKind::GreaterThan,
                     Real::one(),
                 );
                 self.push_residual(
@@ -10061,6 +10039,14 @@ impl SketchSolveProblem {
                         constraint.name
                     ),
                     parts.contact.second_order_contact,
+                    SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact,
+                );
+                self.push_positive_guard(
+                    problem,
+                    rows,
+                    constraint,
+                    "positive arc radius",
+                    parts.contact.tangent.radius,
                     SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact,
                 );
             }
@@ -10769,7 +10755,7 @@ impl SketchSolveProblem {
             .into_iter()
             .zip(directions)
         {
-            self.push_support_guard(
+            self.push_positive_guard(
                 problem,
                 rows,
                 constraint,
@@ -10780,15 +10766,15 @@ impl SketchSolveProblem {
         }
     }
 
-    /// Require the direction named by this operand label to have positive squared length at
-    /// the candidate, preserving its source constraint and strategy in the generic row.
-    fn push_support_guard(
+    /// Require strict positivity of the named operand expression at the candidate and retain
+    /// the source constraint and strategy in the generic row.
+    fn push_positive_guard(
         &self,
         problem: &mut Problem,
         rows: &mut Vec<SketchGeneratedRow>,
         constraint: &SketchConstraint,
         label: &str,
-        squared_length: Expr,
+        residual: Expr,
         strategy: SketchResidualStrategy,
     ) {
         self.push_residual_with_kind(
@@ -10796,7 +10782,7 @@ impl SketchSolveProblem {
             rows,
             constraint,
             format!("{} {label}", constraint.name),
-            squared_length,
+            residual,
             strategy,
             ConstraintKind::GreaterThan,
             Real::one(),
@@ -11886,10 +11872,10 @@ impl SketchSolveProblem {
         orientation: SketchTangentOrientation,
         constraint: &SketchConstraint,
         rows: &mut Vec<SketchGeneratedRow>,
-    ) -> Option<ArcLineTangentExprs> {
+    ) -> Option<ArcTangentExprs> {
         let arc = self.arc2_endpoint_parts(arc, arc_endpoint, constraint, rows)?;
         let line = self.line2_endpoint_tangent(line, line_endpoint, constraint, rows)?;
-        Some(arc_line_tangent_exprs(
+        Some(arc_tangent_exprs(
             &coordinate_exprs2(&arc.center),
             &coordinate_exprs2(&arc.endpoint),
             arc.radius,
@@ -11912,7 +11898,7 @@ impl SketchSolveProblem {
         orientation: SketchTangentOrientation,
         constraint: &SketchConstraint,
         rows: &mut Vec<SketchGeneratedRow>,
-    ) -> Option<ProjectedArcLineTangentExprs> {
+    ) -> Option<ProjectedArcTangentExprs> {
         let (origin, quaternion) =
             self.workplane_origin_and_quaternion(workplane, constraint, rows)?;
         let arc = self.arc2_endpoint_parts(arc, arc_endpoint, constraint, rows)?;
@@ -11924,9 +11910,9 @@ impl SketchSolveProblem {
         ];
         let projected_endpoint = projected_direction2(&endpoint_delta, &quaternion);
         let projected_tangent = projected_direction2(&line.tangent, &quaternion);
-        Some(ProjectedArcLineTangentExprs {
+        Some(ProjectedArcTangentExprs {
             quaternion,
-            tangent: arc_line_tangent_exprs(
+            tangent: arc_tangent_exprs(
                 &coordinate_exprs2(&arc.center),
                 &coordinate_exprs2(&arc.endpoint),
                 arc.radius,
@@ -11950,7 +11936,7 @@ impl SketchSolveProblem {
         orientation: SketchTangentOrientation,
         constraint: &SketchConstraint,
         rows: &mut Vec<SketchGeneratedRow>,
-    ) -> Option<ProjectedArcCubicCurveTangentExprs> {
+    ) -> Option<ProjectedArcTangentExprs> {
         let (origin, quaternion) =
             self.workplane_origin_and_quaternion(workplane, constraint, rows)?;
         let arc = self.arc2_endpoint_parts(arc, arc_endpoint, constraint, rows)?;
@@ -11962,9 +11948,9 @@ impl SketchSolveProblem {
             constraint,
             rows,
         )?;
-        Some(ProjectedArcCubicCurveTangentExprs {
+        Some(ProjectedArcTangentExprs {
             quaternion,
-            tangent: arc_cubic_tangent_exprs(
+            tangent: arc_tangent_exprs(
                 &coordinate_exprs2(&arc.center),
                 &coordinate_exprs2(&arc.endpoint),
                 arc.radius,
@@ -12026,10 +12012,10 @@ impl SketchSolveProblem {
         orientation: SketchTangentOrientation,
         constraint: &SketchConstraint,
         rows: &mut Vec<SketchGeneratedRow>,
-    ) -> Option<ArcCubicTangentExprs> {
+    ) -> Option<ArcTangentExprs> {
         let arc = self.arc2_endpoint_parts(arc, arc_endpoint, constraint, rows)?;
         let cubic = self.cubic2_point_tangent_exprs(cubic, parameter, constraint, rows)?;
-        Some(arc_cubic_tangent_exprs(
+        Some(arc_tangent_exprs(
             &coordinate_exprs2(&arc.center),
             &coordinate_exprs2(&arc.endpoint),
             arc.radius,
@@ -13069,6 +13055,16 @@ impl SketchSolveProblem {
     }
 }
 
+/// Expose the unsquared arc radius that must be strictly positive at replay.
+fn positive_arc_radius_form(radius: Expr, strategy: SketchResidualStrategy) -> SketchResidualForm {
+    SketchResidualForm {
+        kind: SketchResidualFormKind::PositiveArcRadius,
+        role: SketchResidualFormRole::ExactProof,
+        strategy: Some(strategy),
+        residual: radius,
+    }
+}
+
 /// Record strict positivity in projected coordinates for one operand of a direction relation.
 fn direction_guard_form(
     direction: &[Expr; 2],
@@ -13314,22 +13310,13 @@ struct ProjectedLineCircleTangentExprs {
     tangency: Expr,
 }
 
-/// Contact of a planar arc with a spatial line endpoint in workplane coordinates.
+/// First-order contact of a planar arc with a spatial operand projected into the workplane.
 #[derive(Clone, Debug)]
-struct ProjectedArcLineTangentExprs {
+struct ProjectedArcTangentExprs {
     /// Scalar-first quaternion for the workplane unit equation.
     quaternion: [Expr; 4],
-    /// Arc and projected line endpoint contact terms.
-    tangent: ArcLineTangentExprs,
-}
-
-/// Contact of a planar arc with a projected spatial cubic.
-#[derive(Clone, Debug)]
-struct ProjectedArcCubicCurveTangentExprs {
-    /// Scalar-first quaternion for the workplane unit equation.
-    quaternion: [Expr; 4],
-    /// Incidence and oriented tangent terms at the chosen arc endpoint and cubic parameter.
-    tangent: ArcCubicTangentExprs,
+    /// Incidence, radius and orientation evaluated using the projected point and tangent.
+    tangent: ArcTangentExprs,
 }
 
 /// Second-order contact of a projected spatial cubic with a planar arc.

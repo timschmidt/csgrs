@@ -1,3 +1,5 @@
+//! Test radius, tangent direction and endpoint coincidence on a planar cubic.
+
 #![no_main]
 
 use hyperreal::Real;
@@ -8,6 +10,7 @@ use hypersolve::{
 };
 use libfuzzer_sys::fuzz_target;
 
+/// Decode a signed little-endian coordinate from a length-checked byte slice.
 fn value(data: &[u8], index: usize) -> i64 {
     i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
 }
@@ -112,7 +115,7 @@ fuzz_target!(|data: &[u8]| {
         SketchTangentOrientation::CounterClockwise,
     );
     let lowered = sketch.lower_to_problem();
-    assert_eq!(lowered.problem.constraints.len(), 5);
+    assert_eq!(lowered.problem.constraints.len(), 6);
     assert!(lowered.rows.iter().all(|row| {
         row.status == SketchGeneratedRowStatus::Generated
             && row.strategy == Some(SketchResidualStrategy::ArcCubicTangent)

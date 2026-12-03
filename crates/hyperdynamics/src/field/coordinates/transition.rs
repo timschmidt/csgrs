@@ -8,16 +8,24 @@ pub enum CoordinateTransportError {
     /// The charts assign different time or ordered state meaning to their source.
     InterpretationMismatch,
     /// Original exact source/transition construction failure.
-    Transition(CoordinateTransitionError),
+    Transition(
+        /// Original diagnostic from Hypersolve chart composition.
+        CoordinateTransitionError,
+    ),
     /// Original graph, scalar or interval carrier failure.
-    Field(FieldError),
+    Field(
+        /// Field-level wrapper retaining the graph, interval or arithmetic cause.
+        FieldError,
+    ),
 }
 impl fmt::Display for CoordinateTransportError {
+    /// Include the transport operation and its typed diagnostic in the display message.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "coordinate transport: {self:?}")
     }
 }
 impl std::error::Error for CoordinateTransportError {
+    /// Return the wrapped field or chart diagnostic when the error has an underlying cause.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Transition(e) => Some(e),
@@ -27,11 +35,13 @@ impl std::error::Error for CoordinateTransportError {
     }
 }
 impl From<ExpressionError> for CoordinateTransportError {
+    /// Preserve the expression cause through the field error type.
     fn from(e: ExpressionError) -> Self {
         Self::Field(e.into())
     }
 }
 impl From<IntervalLatticeError> for CoordinateTransportError {
+    /// Preserve the interval-carrier cause through the field error type.
     fn from(e: IntervalLatticeError) -> Self {
         Self::Field(e.into())
     }
@@ -40,8 +50,11 @@ impl From<IntervalLatticeError> for CoordinateTransportError {
 /// Shared exact chart relation with the source's original time/state meaning.
 #[derive(Clone, Debug)]
 pub struct CoordinateFieldTransition<const N: usize> {
+    /// Originating field with its ordered state variables and original source.
     from: CoordinateField<N>,
+    /// Destination field whose native coordinates receive the enclosure.
     to: CoordinateField<N>,
+    /// Exact chart-to-chart affine relation prepared from the two transformations.
     relation: CoordinateTransition,
 }
 impl<const N: usize> CoordinateField<N> {
@@ -137,9 +150,13 @@ impl<const N: usize> CoordinateFieldTransition<N> {
 /// original input. No serialized relation, enclosure or flag is accepted as proof.
 #[derive(Clone, Debug)]
 pub struct CoordinateTransport<const N: usize> {
+    /// Prepared relation and field associations used for this proof.
     transition: CoordinateFieldTransition<N>,
+    /// Owned native input box in the originating chart, including the empty or unit case.
     initial: BoxN<DyadicInterval, N>,
+    /// Cartesian outer enclosure of the affine image in the destination chart.
     enclosure: BoxN<DyadicInterval, N>,
+    /// Policy in effect for this completed enclosure.
     policy: EnclosurePolicy,
 }
 impl<const N: usize> CoordinateTransport<N> {

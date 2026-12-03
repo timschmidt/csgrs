@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Oriented arc-cubic and arc-arc contact replay (2026-12-03)
+
+Regenerate certificates and lowered rows for both orders of arc-cubic contact,
+including workplane projections, and for planar arc-arc tangency. Each source
+arc appends a strict `PositiveArcRadius` form for its original distance
+parameter. Arc-arc contact appends the two checks in operand order. Existing
+form indices within a constraint still identify the same expressions.
+
+Arc-cubic orientation requires a strictly positive signed cross product with
+the derivative in the measured plane. A stationary derivative fails, including
+when a regular spatial cubic moves normal to the workplane. Second-order contact
+also retains the squared-speed plus radial-acceleration equation. Arc-arc
+contact requires a strictly signed radial dot product for the selected branch.
+A common regular point on coincident supports can satisfy the same-direction
+branch. The constraint establishes local contact at the selected endpoints.
+
 ## Oriented arc-line sketch contact (2026-12-03)
 
 Regenerate lowered rows and certificates for planar and workplane-projected

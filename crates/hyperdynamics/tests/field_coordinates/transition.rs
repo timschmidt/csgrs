@@ -1,5 +1,8 @@
+//! Transport certified field enclosures between source-bound state charts.
+
 use super::*;
 use hyperdynamics::field::coordinates::{CoordinateFieldTransition, CoordinateTransportError};
+/// Return the physical state chart with identity matrices and zero origin.
 fn identity() -> CoordinateChange {
     CoordinateChange {
         variables: vec![X, Y],
@@ -8,6 +11,7 @@ fn identity() -> CoordinateChange {
         origin: vec![0.into(), 0.into()],
     }
 }
+/// Prepare the constant field in a translated chart with shear 128.
 fn wide() -> CoordinateField<2> {
     let mut c = change();
     c.to_source[0][1] = 128.into();
@@ -16,6 +20,7 @@ fn wide() -> CoordinateField<2> {
         .in_coordinates(c, &mut budget())
         .unwrap()
 }
+/// Transport a vertical interval between equal shears, then compare the exact box obtained by each route.
 #[test]
 fn direct_chart_transport_avoids_cartesian_roundtrip_wrapping() {
     let a = wide();
@@ -63,6 +68,7 @@ fn direct_chart_transport_avoids_cartesian_roundtrip_wrapping() {
             .unwrap()
     );
 }
+/// Use a transported Picard endpoint as the next initial set and check the resulting source and chart bounds.
 #[test]
 fn generated_endpoint_changes_chart_and_is_consumed_by_next_step() {
     let a = chart(); // x=10+y0+y1, y=-3+y1, native derivative (1,1).
@@ -108,6 +114,7 @@ fn generated_endpoint_changes_chart_and_is_consumed_by_next_step() {
         .unwrap();
     assert_eq!(again.enclosure().lanes(), Some(&[d(1, 3), d(1, 3)]));
 }
+/// Distinguish empty and zero-dimensional input boxes and reject unrelated fields or altered time/state bindings.
 #[test]
 fn empty_unit_foreign_fields_and_time_interpretation() {
     let a = chart();
@@ -160,10 +167,12 @@ fn empty_unit_foreign_fields_and_time_interpretation() {
         Err(CoordinateTransportError::InterpretationMismatch)
     ));
 }
+/// Build a transition from the default test chart to itself for resource and evidence checks.
 fn prepared() -> CoordinateFieldTransition<2> {
     let a = chart();
     a.transition_to(&a, &mut budget()).unwrap()
 }
+/// Check exact and one-unit-short graph and scalar budgets, cancellation and reuse of the prepared map.
 #[test]
 fn transport_final_work_scalar_limits_cancellation_and_retry() {
     let m = prepared();
@@ -217,10 +226,12 @@ fn transport_final_work_scalar_limits_cancellation_and_retry() {
     );
 }
 
+/// Reject a corrupted inverse, then compare the regenerated transport proof and work balances from two children.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_transition_replay_rechecks_sources_and_inverses() {
     use hyperdynamics::field::coordinates::CoordinateFieldDefinition;
+    /// Carries both chart definitions and the initial box to the replay child.
     const KEY: &str = "HYPERDYNAMICS_CHART_TRANSITION_REPLAY";
     if let Ok(data) = std::env::var(KEY) {
         let (a, b, input): (
@@ -293,6 +304,7 @@ fn fresh_process_transition_replay_rechecks_sources_and_inverses() {
         previous = Some(line);
     }
 }
+/// Read the proof and relation under tracing and require zero predicate and rational dispatch.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn transport_getters_do_not_rediscover_scalar_proofs() {
@@ -318,6 +330,7 @@ fn transport_getters_do_not_rediscover_scalar_proofs() {
     assert!(trace.dispatch.is_empty());
     assert_eq!(trace.rational, Default::default());
 }
+/// Continue a certified Taylor endpoint in a second chart and check the final enclosure in physical coordinates.
 #[cfg(feature = "taylor-flow")]
 #[test]
 fn taylor_endpoint_survives_transport_and_further_taylor_step() {

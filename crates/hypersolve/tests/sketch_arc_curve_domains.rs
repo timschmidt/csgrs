@@ -1,0 +1,179 @@
+//! Exact contact domains for circular arcs paired with cubic jets or another selected arc.
+
+#[path = "support/arc_contact.rs"]
+mod arc_contact;
+
+use arc_contact::check_replay;
+use hypersolve::{
+    SketchArcEndpoint::Start,
+    SketchArcTangencyBranch, SketchConstraintHandle, SketchSolveProblem,
+    SketchTangentOrientation::{self, Clockwise, CounterClockwise},
+};
+
+/// Controls with velocity (0,6) and radial acceleration −6 at parameter zero.
+/// At radius six the speed and acceleration terms in the contact equation cancel.
+const REGULAR: [(i32, i32); 4] = [(6, 0), (6, 2), (5, 4), (3, 6)];
+
+/// Compare a planar cubic or its XY projection with the arc at (6,0). Spatial controls
+/// have successive integer heights, giving a nonzero normal component to the velocity.
+fn cubic_contact(
+    projected: bool,
+    second_order: bool,
+    controls: [(i32, i32); 4],
+    parameter: hyperreal::Real,
+    orientation: SketchTangentOrientation,
+) -> (SketchSolveProblem, SketchConstraintHandle) {
+    let mut s = SketchSolveProblem::new();
+    let center = s.add_point2d("center", 0.into(), 0.into());
+    let start = s.add_point2d("start", 6.into(), 0.into());
+    let end = s.add_point2d("end", 0.into(), 6.into());
+    let radius = s.add_distance("radius", 6.into());
+    let arc = s.add_arc_of_circle2("arc", center, start, end, radius);
+    let t = s.add_parameter("t", parameter);
+    let coords = [0_i32, 1, 2, 3].map(|z| {
+        let (x, y) = controls[z as usize];
+        (format!("p{z}"), x, y, z)
+    });
+    let handle = if projected {
+        let [a, b, c, d] =
+            coords.map(|(n, x, y, z)| s.add_point3d(n, x.into(), y.into(), z.into()));
+        let cubic = s.add_cubic3("cubic", a, b, c, d);
+        let origin = s.add_point3d("origin", 0.into(), 0.into(), 0.into());
+        let normal = s.add_normal3d("q", 1.into(), 0.into(), 0.into(), 0.into());
+        let plane = s.add_workplane("XY", origin, normal);
+        if second_order {
+            s.add_projected_arc_cubic_curve_second_order_contact3(
+                "contact",
+                plane,
+                arc,
+                Start,
+                cubic,
+                t,
+                orientation,
+            )
+        } else {
+            s.add_projected_arc_cubic_curve_tangent3(
+                "contact",
+                plane,
+                arc,
+                Start,
+                cubic,
+                t,
+                orientation,
+            )
+        }
+    } else {
+        let [a, b, c, d] = coords.map(|(n, x, y, _)| s.add_point2d(n, x.into(), y.into()));
+        let cubic = s.add_cubic2("cubic", a, b, c, d);
+        if second_order {
+            s.add_arc_cubic_second_order_contact2("contact", arc, Start, cubic, t, orientation)
+        } else {
+            s.add_arc_cubic_tangent2("contact", arc, Start, cubic, t, orientation)
+        }
+    };
+    (s, handle)
+}
+
+/// A stationary planar jet can satisfy even the second derivative equation. An unchanged
+/// spatial Z derivative cannot supply an orientation to the workplane projection.
+#[test]
+fn cubic_contact_requires_regular_velocity_in_the_measured_coordinates() {
+    for projected in [false, true] {
+        for second in [false, true] {
+            let (s, h) = cubic_contact(projected, second, REGULAR, 0.into(), CounterClockwise);
+            let orientation = 4 + usize::from(projected);
+            check_replay(&s, h, &[("p1.y", 0), ("p2.x", 6)], &[orientation]);
+            check_replay(&s, h, &[("p1.y", -2)], &[orientation]);
+            if second {
+                check_replay(&s, h, &[("p2.x", 6)], &[orientation + 1]);
+            }
+        }
+    }
+}
+
+/// At t = 1/2, y(t) = 3t(2t−1)² returns to zero with zero velocity.
+/// The normal velocity of the spatial curve survives this stationary projection.
+#[test]
+fn construction_rejects_interior_stationary_contact() {
+    let controls = [(6, 0), (6, 1), (6, -2), (6, 3)];
+    for projected in [false, true] {
+        for second in [false, true] {
+            let half = hyperreal::Rational::from(1) / hyperreal::Rational::from(2);
+            let (s, _) = cubic_contact(projected, second, controls, half.into(), CounterClockwise);
+            let certificate = hypersolve::certify_sketch_construction(&s);
+            assert_eq!(
+                certificate.status,
+                hypersolve::SketchConstructionCertificateStatus::ReplayRejected
+            );
+            let statuses = &certificate.residual_replay;
+            assert_eq!(statuses.certified_violation_rows, 1);
+            assert_eq!(statuses.certified_satisfied_rows + 1, statuses.rows.len());
+            assert!(matches!(
+                statuses.rows[4 + usize::from(projected)].status,
+                hypersolve::CertifiedCandidateStatus::CertifiedViolation { .. }
+            ));
+        }
+    }
+}
+
+/// Reflect the regular controls across the radial axis. Radial acceleration is unchanged
+/// and the reversed derivative now satisfies clockwise contact at either order.
+#[test]
+fn reflected_cubic_certifies_clockwise_contact() {
+    let controls = REGULAR.map(|(x, y)| (x, -y));
+    for projected in [false, true] {
+        for second in [false, true] {
+            let (s, h) = cubic_contact(projected, second, controls, 0.into(), Clockwise);
+            check_replay(&s, h, &[], &[]);
+            check_replay(&s, h, &[("p1.y", 2)], &[4 + usize::from(projected)]);
+        }
+    }
+}
+
+/// Squared circle incidence alone admits the negative of the chosen radius.
+#[test]
+fn cubic_contact_checks_the_unsquared_radius() {
+    for projected in [false, true] {
+        for second in [false, true] {
+            let (s, h) = cubic_contact(projected, second, REGULAR, 0.into(), CounterClockwise);
+            let radius = 5 + usize::from(projected) + usize::from(second);
+            check_replay(&s, h, &[("radius.value", -6)], &[radius]);
+        }
+    }
+}
+
+/// Compare internal and external contacts at (6,0). Each source radius must be positive,
+/// and shrinking either radius vector to zero makes the selected branch meaningless.
+#[test]
+fn arc_arc_contact_checks_both_radius_parameters_and_the_selected_branch() {
+    for (cx, branch) in [
+        (4, SketchArcTangencyBranch::SameRadiusDirection),
+        (8, SketchArcTangencyBranch::OppositeRadiusDirection),
+    ] {
+        let mut s = SketchSolveProblem::new();
+        let a = s.add_point2d("a", 0.into(), 0.into());
+        let b = s.add_point2d("b", cx.into(), 0.into());
+        let point = s.add_point2d("point", 6.into(), 0.into());
+        let end_a = s.add_point2d("end a", 0.into(), 6.into());
+        let end_b = s.add_point2d("end b", cx.into(), 2.into());
+        let ra = s.add_distance("ra", 6.into());
+        let rb = s.add_distance("rb", 2.into());
+        let first = s.add_arc_of_circle2("first", a, point, end_a, ra);
+        let second = s.add_arc_of_circle2("second", b, point, end_b, rb);
+        let h = s.add_arc_arc_tangent2("contact", first, Start, second, Start, branch);
+        check_replay(&s, h, &[("ra.value", -6)], &[6]);
+        check_replay(&s, h, &[("rb.value", -2)], &[7]);
+        check_replay(&s, h, &[("a.x", 6), ("ra.value", 0)], &[5, 6]);
+        check_replay(&s, h, &[("b.x", 6), ("rb.value", 0)], &[5, 7]);
+        check_replay(&s, h, &[("b.x", 12 - cx)], &[5]);
+        if branch == SketchArcTangencyBranch::SameRadiusDirection {
+            // Coincident supports have the same regular radial direction at the shared endpoint.
+            check_replay(
+                &s,
+                h,
+                &[("b.x", 0), ("rb.value", 6), ("end b.x", 0), ("end b.y", 6)],
+                &[],
+            );
+        }
+    }
+}

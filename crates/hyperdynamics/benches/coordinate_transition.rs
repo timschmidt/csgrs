@@ -1,5 +1,5 @@
 //! Complete direct and Cartesian-roundtrip chart transport, with all proofs retained.
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, black_box};
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     coordinates::{CoordinateFieldTransition, CoordinateTransport},
@@ -10,15 +10,21 @@ use hypersolve::{
     Expr, SymbolId,
     expression_program::{CoordinateChange, ExpressionBudget, ExpressionProgram},
 };
+/// First state coordinate in the field interpretation.
 const X: SymbolId = SymbolId(0);
+/// Second state coordinate, bound before time in the source program.
 const Y: SymbolId = SymbolId(1);
+/// Independent time symbol passed through the state chart.
 const T: SymbolId = SymbolId(2);
+/// Use a fresh default field budget for one preparation or timed query.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Construct the closed interval between two integer endpoints.
 fn d(l: i64, u: i64) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), 0).unwrap()
 }
+/// Translate a planar shear and supply its exact inverse matrix.
 fn change(shear: i64, origin: [i64; 2]) -> CoordinateChange {
     CoordinateChange {
         variables: vec![X, Y],
@@ -27,15 +33,24 @@ fn change(shear: i64, origin: [i64; 2]) -> CoordinateChange {
         origin: origin.into_iter().map(Into::into).collect(),
     }
 }
+/// Prepared direct and two-step maps with the exact boxes expected for the same initial set.
 struct Fixture {
+    /// Criterion group identifying the pair of charts.
     name: &'static str,
+    /// Prepared source-chart to destination-chart relation.
     direct: CoordinateFieldTransition<2>,
+    /// First leg of the two-step route through untransformed coordinates.
     to_physical: CoordinateFieldTransition<2>,
+    /// Return leg from the physical box to the destination chart.
     from_physical: CoordinateFieldTransition<2>,
+    /// Line segment at first coordinate zero in the source chart.
     initial: BoxN<DyadicInterval, 2>,
+    /// Independent endpoint box for the composed affine relation.
     expected_direct: BoxN<DyadicInterval, 2>,
+    /// Independent destination box after materializing both Cartesian enclosures.
     expected_roundtrip: BoxN<DyadicInterval, 2>,
 }
+/// Prepare both routes from the constant field (129, 1), with separately declared time and state slots.
 fn fixture(
     name: &'static str,
     old: i64,
@@ -76,6 +91,7 @@ fn fixture(
         expected_roundtrip: BoxN::new(roundtrip.map(|(l, u)| d(l, u))).unwrap(),
     }
 }
+/// Pair identity, equal-shear and changed-shear charts with independent Cartesian bounds.
 fn fixtures() -> Vec<Fixture> {
     vec![
         fixture(
@@ -104,9 +120,11 @@ fn fixtures() -> Vec<Fixture> {
         ),
     ]
 }
+/// Enclose the source box under the prepared composite and return its transport proof.
 fn direct(f: &Fixture) -> CoordinateTransport<2> {
     f.direct.enclose(f.initial.clone(), &mut budget()).unwrap()
 }
+/// Carry the first physical-axis enclosure into the destination chart using one shared budget.
 fn roundtrip(f: &Fixture) -> (CoordinateTransport<2>, CoordinateTransport<2>) {
     let mut work = budget();
     let first = f.to_physical.enclose(f.initial.clone(), &mut work).unwrap();
@@ -116,6 +134,7 @@ fn roundtrip(f: &Fixture) -> (CoordinateTransport<2>, CoordinateTransport<2>) {
         .unwrap();
     (first, second)
 }
+/// Check both exact box expectations and containment of the direct result before timing.
 fn check(f: &Fixture) {
     assert_eq!(direct(f).enclosure(), &f.expected_direct);
     assert_eq!(roundtrip(f).1.enclosure(), &f.expected_roundtrip);
@@ -129,6 +148,7 @@ fn check(f: &Fixture) {
             .unwrap()
     );
 }
+/// Time completed, dropped transport proofs after preparing all charts outside the query loop.
 fn benchmarks(c: &mut Criterion) {
     for f in fixtures() {
         check(&f);
@@ -150,5 +170,13 @@ fn benchmarks(c: &mut Criterion) {
         group.finish();
     }
 }
-criterion_group!(benches, benchmarks);
-criterion_main!(benches);
+/// Run the three chart pairs using Criterion's command-line configuration.
+pub fn benches() {
+    benchmarks(&mut Criterion::default().configure_from_args());
+}
+
+/// Execute the transport comparisons and emit Criterion's final summary.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

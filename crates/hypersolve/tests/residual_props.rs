@@ -1153,6 +1153,7 @@ proptest! {
         prop_assert_eq!(orientation.structural_facts().sign, Some(RealSign::Positive));
     }
 
+    /// Test radius, tangent direction and endpoint coincidence on a planar cubic.
     #[test]
     fn sketch_arc_cubic_tangent_rows_match_generated_integer_circle_tangents(
         cx in -8_i16..=8,
@@ -1201,7 +1202,7 @@ proptest! {
         let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 5);
+        prop_assert_eq!(lowered.rows.len(), 6);
         let all_rows_generated = lowered.rows.iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::ArcCubicTangent)
                 && row.status == SketchGeneratedRowStatus::Generated
@@ -1209,7 +1210,11 @@ proptest! {
         prop_assert!(all_rows_generated);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 5);
+        prop_assert_eq!(forms.forms.len(), 6);
+        for form in &forms.forms[5..] {
+            prop_assert_eq!(form.kind, SketchResidualFormKind::PositiveArcRadius);
+            prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
+        }
         for form in &forms.forms[..4] {
             prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
             prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
@@ -1222,6 +1227,7 @@ proptest! {
         prop_assert_eq!(orientation.structural_facts().sign, Some(RealSign::Positive));
     }
 
+    /// Test arc contact after projecting the spatial cubic into the workplane.
     #[test]
     fn sketch_projected_arc_cubic_curve_tangent_rows_match_projected_circle_tangents(
         ox in -4_i16..=4,
@@ -1297,7 +1303,7 @@ proptest! {
         let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 6);
+        prop_assert_eq!(lowered.rows.len(), 7);
         prop_assert_eq!(
             lowered.rows[0].strategy,
             Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -1309,7 +1315,11 @@ proptest! {
         prop_assert!(all_projected_tangent_rows);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 6);
+        prop_assert_eq!(forms.forms.len(), 7);
+        for form in &forms.forms[6..] {
+            prop_assert_eq!(form.kind, SketchResidualFormKind::PositiveArcRadius);
+            prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
+        }
         for form in &forms.forms[..5] {
             prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
             prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
@@ -1322,6 +1332,7 @@ proptest! {
         prop_assert_eq!(orientation.structural_facts().sign, Some(RealSign::Positive));
     }
 
+    /// Check regular projected tangent contact and the additional circle-acceleration equation.
     #[test]
     fn sketch_projected_arc_cubic_curve_second_order_contact_rows_match_projected_circle_jets(
         ox in -4_i16..=4,
@@ -1396,7 +1407,7 @@ proptest! {
         let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 7);
+        prop_assert_eq!(lowered.rows.len(), 8);
         prop_assert_eq!(
             lowered.rows[0].strategy,
             Some(SketchResidualStrategy::WorkplaneUnitQuaternion)
@@ -1408,7 +1419,11 @@ proptest! {
         prop_assert!(all_projected_contact_rows);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 7);
+        prop_assert_eq!(forms.forms.len(), 8);
+        for form in &forms.forms[7..] {
+            prop_assert_eq!(form.kind, SketchResidualFormKind::PositiveArcRadius);
+            prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
+        }
         for form in &forms.forms[..5] {
             prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
             prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
@@ -1429,6 +1444,7 @@ proptest! {
         );
     }
 
+    /// Check regular planar tangent contact and the additional circle-acceleration equation.
     #[test]
     fn sketch_arc_cubic_second_order_contact_rows_match_generated_circle_jets(
         cx in -8_i16..=8,
@@ -1475,7 +1491,7 @@ proptest! {
         let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 6);
+        prop_assert_eq!(lowered.rows.len(), 7);
         let all_rows_generated = lowered.rows.iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::ArcCubicSecondOrderContact)
                 && row.status == SketchGeneratedRowStatus::Generated
@@ -1483,7 +1499,11 @@ proptest! {
         prop_assert!(all_rows_generated);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 6);
+        prop_assert_eq!(forms.forms.len(), 7);
+        for form in &forms.forms[6..] {
+            prop_assert_eq!(form.kind, SketchResidualFormKind::PositiveArcRadius);
+            prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
+        }
         for form in &forms.forms[..4] {
             prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
             prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());
@@ -1498,6 +1518,7 @@ proptest! {
         );
     }
 
+    /// Check selected endpoint incidence, radial collinearity and branch for two positive-radius arcs.
     #[test]
     fn sketch_arc_arc_tangent_rows_match_generated_external_circle_tangents(
         cx in -8_i16..=8,
@@ -1548,7 +1569,7 @@ proptest! {
         let certification = certify_candidate(&lowered.problem.analyze(), &context);
         let forms = sketch.residual_forms_for_constraint(handle);
 
-        prop_assert_eq!(lowered.rows.len(), 6);
+        prop_assert_eq!(lowered.rows.len(), 8);
         let all_rows_generated = lowered.rows.iter().all(|row| {
             row.strategy == Some(SketchResidualStrategy::ArcArcTangent)
                 && row.status == SketchGeneratedRowStatus::Generated
@@ -1556,7 +1577,11 @@ proptest! {
         prop_assert!(all_rows_generated);
         prop_assert!(certification.all_satisfied());
         prop_assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-        prop_assert_eq!(forms.forms.len(), 6);
+        prop_assert_eq!(forms.forms.len(), 8);
+        for form in &forms.forms[6..] {
+            prop_assert_eq!(form.kind, SketchResidualFormKind::PositiveArcRadius);
+            prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::from(radius));
+        }
         for form in &forms.forms[..5] {
             prop_assert_eq!(form.role, SketchResidualFormRole::ExactProof);
             prop_assert_eq!(form.residual.eval_real(context.bindings()).unwrap(), Real::zero());

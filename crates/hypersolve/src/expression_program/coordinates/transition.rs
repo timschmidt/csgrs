@@ -9,14 +9,19 @@ pub enum CoordinateTransitionError {
     /// Charts reinterpret different variables or a different variable order.
     VariableMismatch,
     /// Original coordinate arithmetic or graph diagnostic.
-    Coordinate(CoordinateError),
+    Coordinate(
+        /// Original graph or exact-scalar failure during composition.
+        CoordinateError,
+    ),
 }
 impl fmt::Display for CoordinateTransitionError {
+    /// Include the transition operation and its typed diagnostic in the display message.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "coordinate transition: {self:?}")
     }
 }
 impl std::error::Error for CoordinateTransitionError {
+    /// Expose the wrapped coordinate failure when composition reached graph or scalar work.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Coordinate(e) => Some(e),
@@ -25,22 +30,30 @@ impl std::error::Error for CoordinateTransitionError {
     }
 }
 impl From<ExpressionError> for CoordinateTransitionError {
+    /// Preserve the expression error inside the coordinate diagnostic.
     fn from(e: ExpressionError) -> Self {
         Self::Coordinate(e.into())
     }
 }
 impl From<Problem> for CoordinateTransitionError {
+    /// Retain the original scalar problem from exact coefficient construction.
     fn from(e: Problem) -> Self {
         Self::Coordinate(CoordinateError::Scalar(e))
     }
 }
 
+/// Shared charts, exact coefficients and executable retained by a completed transition.
 #[derive(Debug)]
 struct TransitionData {
+    /// Validated chart in which input coordinates are expressed.
     from: CoordinateProgram,
+    /// Validated chart in which the output coordinates are expressed.
     to: CoordinateProgram,
+    /// Exact target inverse multiplied by the source chart matrix, in row order.
     matrix: Vec<Vec<Real>>,
+    /// Offset obtained by applying the target inverse to the difference of chart origins.
     origin: Vec<Real>,
+    /// Executable graph for the affine rows in chart variable order.
     program: ExpressionProgram,
 }
 
@@ -57,7 +70,10 @@ struct TransitionData {
 /// payload lifecycle, predicate internals, total heap bytes and cancellation
 /// inside scalar work retain the coordinate program's accounting exclusions.
 #[derive(Clone, Debug)]
-pub struct CoordinateTransition(Arc<TransitionData>);
+pub struct CoordinateTransition(
+    /// Shared chart associations and the generated affine program.
+    Arc<TransitionData>,
+);
 impl CoordinateTransition {
     /// Original chart, including its source and strict inverse proof.
     pub fn from(&self) -> &CoordinateProgram {

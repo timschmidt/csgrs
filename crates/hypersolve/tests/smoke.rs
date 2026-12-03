@@ -1565,6 +1565,7 @@ fn sketch_cubic_cubic_tangent_lowers_exact_derivative_branch_rows() {
     );
 }
 
+/// Test radius, tangent direction and endpoint coincidence on a planar cubic.
 #[test]
 fn sketch_arc_cubic_tangent_lowers_exact_derivative_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -1611,8 +1612,8 @@ fn sketch_arc_cubic_tangent_lowers_exact_derivative_branch_rows() {
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     let context = context_from_problem(&lowered.problem);
 
-    assert_eq!(lowered.problem.constraints.len(), 10);
-    assert_eq!(lowered.rows.len(), 10);
+    assert_eq!(lowered.problem.constraints.len(), 12);
+    assert_eq!(lowered.rows.len(), 12);
     assert!(lowered.rows.iter().all(|row| {
         row.strategy == Some(SketchResidualStrategy::ArcCubicTangent)
             && row.status == SketchGeneratedRowStatus::Generated
@@ -1628,12 +1629,12 @@ fn sketch_arc_cubic_tangent_lowers_exact_derivative_branch_rows() {
         CertifiedCandidateStatus::CertifiedSatisfiedInequality { .. }
     ));
     assert!(matches!(
-        certification.rows[9].status,
+        certification.rows[10].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert!(forms.diagnostics.is_empty());
-    assert_eq!(forms.forms.len(), 5);
+    assert_eq!(forms.forms.len(), 6);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::ArcCubicTangentEndpointRadiusPolynomial
@@ -1667,6 +1668,7 @@ fn sketch_arc_cubic_tangent_lowers_exact_derivative_branch_rows() {
     );
 }
 
+/// Test arc contact after projecting the spatial cubic into the workplane.
 #[test]
 fn sketch_projected_arc_cubic_curve_tangent_replays_projected_control_net_and_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -1729,9 +1731,9 @@ fn sketch_projected_arc_cubic_curve_tangent_replays_projected_control_net_and_br
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
 
-    assert_eq!(lowered.problem.constraints.len(), 12);
-    assert_eq!(lowered.rows.len(), 13);
-    assert!(lowered.rows[..12].iter().all(|row| {
+    assert_eq!(lowered.problem.constraints.len(), 14);
+    assert_eq!(lowered.rows.len(), 15);
+    assert!(lowered.rows[..14].iter().all(|row| {
         (row.strategy == Some(SketchResidualStrategy::ProjectedArcCubicCurveTangent)
             || row.strategy == Some(SketchResidualStrategy::WorkplaneUnitQuaternion))
             && row.status == SketchGeneratedRowStatus::Generated
@@ -1743,7 +1745,7 @@ fn sketch_projected_arc_cubic_curve_tangent_replays_projected_control_net_and_br
             expected: "3D cubic Bezier",
         }
     );
-    assert!(certification.rows[..6].iter().all(|row| {
+    assert!(certification.rows[..7].iter().all(|row| {
         matches!(
             row.status,
             CertifiedCandidateStatus::CertifiedZero { .. }
@@ -1751,12 +1753,12 @@ fn sketch_projected_arc_cubic_curve_tangent_replays_projected_control_net_and_br
         )
     }));
     assert!(matches!(
-        certification.rows[11].status,
+        certification.rows[12].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 6);
+    assert_eq!(forms.forms.len(), 7);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial
@@ -1797,6 +1799,7 @@ fn sketch_projected_arc_cubic_curve_tangent_replays_projected_control_net_and_br
     assert_eq!(wrong_forms.status, SketchResidualFormsStatus::InvalidInputs);
 }
 
+/// Check regular projected tangent contact and the additional circle-acceleration equation.
 #[test]
 fn sketch_projected_arc_cubic_curve_second_order_contact_replays_projected_circle_jet_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -1857,9 +1860,9 @@ fn sketch_projected_arc_cubic_curve_second_order_contact_replays_projected_circl
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
     let forms = sketch.residual_forms_for_constraint(valid.handle);
 
-    assert_eq!(lowered.problem.constraints.len(), 14);
-    assert_eq!(lowered.rows.len(), 15);
-    assert!(lowered.rows[..14].iter().all(|row| {
+    assert_eq!(lowered.problem.constraints.len(), 16);
+    assert_eq!(lowered.rows.len(), 17);
+    assert!(lowered.rows[..16].iter().all(|row| {
         (row.strategy == Some(SketchResidualStrategy::ProjectedArcCubicCurveSecondOrderContact)
             || row.strategy == Some(SketchResidualStrategy::WorkplaneUnitQuaternion))
             && row.status == SketchGeneratedRowStatus::Generated
@@ -1871,7 +1874,7 @@ fn sketch_projected_arc_cubic_curve_second_order_contact_replays_projected_circl
             expected: "3D cubic Bezier",
         }
     );
-    assert!(certification.rows[..7].iter().all(|row| {
+    assert!(certification.rows[..8].iter().all(|row| {
         matches!(
             row.status,
             CertifiedCandidateStatus::CertifiedZero { .. }
@@ -1879,12 +1882,12 @@ fn sketch_projected_arc_cubic_curve_second_order_contact_replays_projected_circl
         )
     }));
     assert!(matches!(
-        certification.rows[13].status,
+        certification.rows[14].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
 
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
-    assert_eq!(forms.forms.len(), 7);
+    assert_eq!(forms.forms.len(), 8);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::WorkplaneUnitQuaternionPolynomial
@@ -2026,6 +2029,7 @@ fn sketch_cubic_cubic_g2_lowers_exact_curvature_branch_rows() {
     );
 }
 
+/// Check regular planar tangent contact and the additional circle-acceleration equation.
 #[test]
 fn sketch_arc_cubic_second_order_contact_lowers_exact_curvature_row() {
     let mut sketch = SketchSolveProblem::new();
@@ -2074,8 +2078,8 @@ fn sketch_arc_cubic_second_order_contact_lowers_exact_curvature_row() {
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     let context = context_from_problem(&lowered.problem);
 
-    assert_eq!(lowered.problem.constraints.len(), 12);
-    assert_eq!(lowered.rows.len(), 12);
+    assert_eq!(lowered.problem.constraints.len(), 14);
+    assert_eq!(lowered.rows.len(), 14);
     assert!(lowered.rows.iter().all(|row| {
         row.strategy == Some(SketchResidualStrategy::ArcCubicSecondOrderContact)
             && row.status == SketchGeneratedRowStatus::Generated
@@ -2095,12 +2099,12 @@ fn sketch_arc_cubic_second_order_contact_lowers_exact_curvature_row() {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     assert!(matches!(
-        certification.rows[11].status,
+        certification.rows[12].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert!(forms.diagnostics.is_empty());
-    assert_eq!(forms.forms.len(), 6);
+    assert_eq!(forms.forms.len(), 7);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::ArcCubicSecondOrderEndpointRadiusPolynomial
@@ -2141,6 +2145,7 @@ fn sketch_arc_cubic_second_order_contact_lowers_exact_curvature_row() {
     );
 }
 
+/// Check selected endpoint incidence, radial collinearity and branch for two positive-radius arcs.
 #[test]
 fn sketch_arc_arc_tangent_lowers_exact_radius_branch_rows() {
     let mut sketch = SketchSolveProblem::new();
@@ -2200,8 +2205,8 @@ fn sketch_arc_arc_tangent_lowers_exact_radius_branch_rows() {
     let forms = sketch.residual_forms_for_constraint(valid.handle);
     let context = context_from_problem(&lowered.problem);
 
-    assert_eq!(lowered.problem.constraints.len(), 18);
-    assert_eq!(lowered.rows.len(), 18);
+    assert_eq!(lowered.problem.constraints.len(), 24);
+    assert_eq!(lowered.rows.len(), 24);
     assert!(lowered.rows.iter().all(|row| {
         row.strategy == Some(SketchResidualStrategy::ArcArcTangent)
             && row.status == SketchGeneratedRowStatus::Generated
@@ -2217,16 +2222,16 @@ fn sketch_arc_arc_tangent_lowers_exact_radius_branch_rows() {
         CertifiedCandidateStatus::CertifiedSatisfiedInequality { .. }
     ));
     assert!(matches!(
-        certification.rows[11].status,
+        certification.rows[13].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert!(matches!(
-        certification.rows[16].status,
+        certification.rows[20].status,
         CertifiedCandidateStatus::CertifiedViolation { .. }
     ));
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);
     assert!(forms.diagnostics.is_empty());
-    assert_eq!(forms.forms.len(), 6);
+    assert_eq!(forms.forms.len(), 8);
     assert_eq!(
         forms.forms[0].kind,
         SketchResidualFormKind::ArcArcTangentEndpointRadiusPolynomial

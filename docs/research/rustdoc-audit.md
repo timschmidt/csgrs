@@ -39135,10 +39135,70 @@ through first- and second-order contact. Also check the two-radius domain
 at arc-arc contact. The repository audit remains in progress under the
 session's full-workflow waiver.
 
+## Regular arc-cubic and arc-arc contact and direct chart transport (2026-12-03)
+
+Continued the constraint review through `ArcCubicSecondOrderContact2`. The
+positive scalar radius, oriented tangent and candidate-dependent proof belong
+to the Hypersolve contact rows (P6, P11, P19). On `815960395`, negative
+radii passed squared incidence and a stationary cubic passed the arc tangent
+branch. Each failure was reproduced by rebinding a valid operand. The same
+regularity condition applies to the measured workplane derivative. Spatial
+motion normal to the plane supplies no direction there.
+
+Planar and projected first-order contact now use the same radial vector,
+incidence and orientation expressions as line contact. Second-order contact
+retains that first-order evidence and the additional squared-speed plus radial-
+acceleration equation. A positive signed cross product requires both measured
+vectors to be nonzero. Each source arc contributes its own unsquared radius
+check. Arc-arc contact uses a strictly signed radial dot product. Tangent
+direction at a common point is meaningful on coincident circles as well.
+Cubic parameter range is a separately expressible constraint.
+
+| Source | Reviewed scope and evidence |
+| --- | --- |
+| `crates/hypersolve/src/sketch_arc_tangent.rs` | Whole symbolic contact owner. Followed all callers of its shared first-order terms, the second-order term and the two-arc branch, including both generic lowering and form inspection in `crates/hypersolve/src/sketch.rs`. |
+| `crates/hypersolve/tests/sketch_arc_curve_domains.rs`, `crates/hypersolve/tests/sketch_arc_line_domains.rs` and `crates/hypersolve/tests/support/arc_contact.rs` | Whole files. Exact failed row indices, certification of every other row, source attribution, retained proof kinds, reversal, independent radius edits, coincident supports and retry. At t = 1/2 the cubic with y(t) = 3t(2t−1)² reaches the selected point with zero projected velocity. Its second-order circle equation still vanishes. Construction replay rejects precisely its orientation row. |
+| `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_arc_tangent.rs`, `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_cubic_tangent.rs`, `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_cubic_second_order.rs`, `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_cubic_curve_tangent.rs` and `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_cubic_curve_second_order_contact.rs` | Read the integer decoders, selected endpoints, branch choices, malformed operands and all replay assertions. Updated counts and replayed each mode with fixed input bytes. Reviewed source-specific smoke and property assertions separately. |
+| `crates/hypersolve/src/expression_program/coordinates/transition.rs` and `crates/hyperdynamics/src/field/coordinates/transition.rs` | Whole files. Source definition and variable order checks precede composition. The field also checks time/state identity. Documented shared data, affine matrix and origin, exact program, input box, output enclosure, field associations, policy and original error causes. Verified the final budget checks and retained ownership at both layers. |
+| `crates/hypersolve/tests/program_coordinate_transition.rs` and `crates/hyperdynamics/tests/field_coordinates/transition.rs` | Whole files. Exact inverse evidence, 49 point-value checks, algebraic coefficients, empty and unit domains, changed source or variable roles, short budgets, cancellation, fresh-process replay and getter trace. Both Picard and Taylor fixtures consume the transported endpoint. |
+| `crates/hyperdynamics/benches/coordinate_transition.rs` | Whole file. All three source/target pairs, expected Cartesian boxes and both completed query routes. The two documented Criterion entry functions preserve the locked harness's argument handling and final summary. |
+
+Checked the direct chart transport entry in `INTERVAL_REFACTOR_PROGRESS.md`.
+Verified the 279-file, 1,172,257-byte digest at archived revision `ae8c65e44`.
+Recomputed the six median ranges from 18 Criterion estimates and the direct
+and round-trip first-coordinate widths from each stored dyadic box. The equal
+shear yields widths 0 and 512. The changed shear yields 128 and 384.
+All six stored post-drop readings are zero. The six current benchmark cases
+passed their exact box expectations in test mode. Timing and allocation
+observations belong to the archived workload.
+
+Validation covered 217 smoke tests, 131 properties, five arc-curve
+regressions, the three existing arc-line regressions, five core chart tests
+and 28 field-coordinate tests on the native host. The contact regressions
+passed with minimal and all features, including reflected clockwise jets at
+both orders. WASI Preview 1 exercised the eight contact regressions, five
+core chart tests and five applicable field transition tests. All 137 sketch
+benchmark callbacks completed in test mode. Focused warning-denied Clippy,
+private Rustdoc, and all five fuzz harnesses passed. Private fixture rendering
+kept Cargo's feature and dependency arguments and removed test attributes
+only in scratch copies.
+
+The all-feature private inventory including hidden items reports documented
+declarations of 1,165/1,165 in `sketch.rs`, 104/104 in the builders, 22/22
+in the contact expression owner and 20/20 and 25/25 in the two transition
+owners respectively. Both transition owners also document all four authored
+trait implementation members. The compiler-derived members without attached
+local prose number 237, six, nine, five and six across those sources. These
+counts cover the named files and configuration.
+
+Continuous sketch review resumes at `CubicLineTangent2`. Compare the planar
+and projected cubic-line and cubic-cubic branches with their measured
+derivatives. Repository-wide coverage remains open under the full-check waiver.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Retain direct exact chart transport”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Retain exact QR coordinate construction”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

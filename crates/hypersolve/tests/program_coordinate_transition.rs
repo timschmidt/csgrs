@@ -1,14 +1,20 @@
+//! Exact affine chart composition, source identity and preparation work limits.
+
 #![cfg(feature = "coordinate-transition")]
 use hyperreal::Real;
 use hypersolve::{
     Expr, SymbolId,
     expression_program::{CoordinateChange, ExpressionBudget, ExpressionProgram},
 };
+/// First coordinate of each chart.
 const X: SymbolId = SymbolId(0);
+/// Second coordinate, listed first in the source program.
 const Y: SymbolId = SymbolId(1);
+/// Allocate a fresh expression entry and work allowance.
 fn budget() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Supply a translated shear of 128 and its exact inverse.
 fn chart() -> CoordinateChange {
     CoordinateChange {
         variables: vec![X, Y],
@@ -17,6 +23,7 @@ fn chart() -> CoordinateChange {
         origin: vec![10.into(), (-3).into()],
     }
 }
+/// Rebuilding the same shear twice yields the identity matrix and zero translation.
 #[test]
 fn identical_sheared_charts_compose_exactly_before_enclosure() {
     let p =
@@ -40,9 +47,11 @@ fn identical_sheared_charts_compose_exactly_before_enclosure() {
     );
 }
 
+/// Compile two constant outputs with input slots in (Y, X) order.
 fn source() -> ExpressionProgram {
     ExpressionProgram::compile(&[Expr::int(2), Expr::int(1)], &[Y, X], &mut budget()).unwrap()
 }
+/// Compare shear-to-scaled-reflection transport with the affine formula at 49 points and inspect inverse evidence.
 #[test]
 fn independent_changed_chart_coefficients_and_point_values() {
     let p = source();
@@ -88,6 +97,7 @@ fn independent_changed_chart_coefficients_and_point_values() {
     assert_eq!(m.from().inverse_evidence().len(), 4);
     assert_eq!(m.to().inverse_evidence().len(), 4);
 }
+/// Translate between charts scaled by √2 and evaluate the empty-dimensional affine map.
 #[test]
 fn algebraic_scaling_translation_and_zero_dimension() {
     let s = Real::from(2).sqrt().unwrap();
@@ -137,6 +147,7 @@ fn algebraic_scaling_translation_and_zero_dimension() {
             .is_empty()
     );
 }
+/// Rebuild equivalent definitions and check rejection of a different source, variable order and invalid inverse.
 #[test]
 fn structural_reconstruction_is_admitted_but_foreign_sources_and_orders_are_not() {
     use hypersolve::expression_program::CoordinateTransitionError as E;
@@ -161,6 +172,7 @@ fn structural_reconstruction_is_admitted_but_foreign_sources_and_orders_are_not(
     invalid.from_source[0][1] = 0.into();
     assert!(source().change_coordinates(invalid, &mut budget()).is_err());
 }
+/// Measure the exact graph-work boundary, trigger entry exhaustion and cancellation, and retry preparation.
 #[test]
 fn preparation_final_work_and_cancellation_do_not_publish_partial_relations() {
     use hypersolve::expression_program::{

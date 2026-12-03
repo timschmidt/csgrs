@@ -1,9 +1,11 @@
 //! Candidate-dependent domains of oriented planar and workplane arc-line contact.
 
+#[path = "support/arc_contact.rs"]
+mod arc_contact;
+
 use hypersolve::{
-    CertifiedCandidateStatus, SketchArcEndpoint, SketchConstraintHandle, SketchLineEndpoint,
-    SketchSolveProblem, SketchTangentOrientation, certify_candidate, certify_sketch_construction,
-    context_from_problem,
+    SketchArcEndpoint, SketchConstraintHandle, SketchLineEndpoint, SketchSolveProblem,
+    SketchTangentOrientation, certify_sketch_construction,
 };
 
 /// Place the selected point at (1, 0) and vary the tangent rise. The spatial endpoint retains its
@@ -46,54 +48,10 @@ fn contact(projected: bool, rise: i32) -> (SketchSolveProblem, SketchConstraintH
     (sketch, handle)
 }
 
-/// Isolate exactly the failed rows after rebinding and verify that retrying the original
-/// bindings restores the proof with the same lowered expressions.
+/// Check a rebound line operand against the contact authored at rise three.
 fn check_replay(projected: bool, bindings: &[(&str, i32)], expected: &[usize]) {
     let (sketch, handle) = contact(projected, 3);
-    let lowering = sketch.lower_to_problem();
-    let analysis = lowering.problem.analyze();
-    let initial = context_from_problem(&lowering.problem);
-    let mut candidate = initial.clone();
-    for &(name, value) in bindings {
-        let variable = lowering
-            .problem
-            .variables
-            .iter()
-            .find(|v| v.name == name)
-            .unwrap();
-        candidate.bind(variable.symbol, value.into());
-    }
-    let replay = certify_candidate(&analysis, &candidate);
-    let failures: Vec<_> = replay
-        .rows
-        .iter()
-        .enumerate()
-        .filter_map(|(i, r)| {
-            matches!(
-                r.status,
-                CertifiedCandidateStatus::CertifiedViolation { .. }
-            )
-            .then_some(i)
-        })
-        .collect();
-    assert_eq!(failures, expected, "{bindings:?}, projected = {projected}");
-    assert_eq!(replay.all_satisfied(), expected.is_empty());
-    assert!(certify_candidate(&analysis, &initial).all_satisfied());
-    let forms = sketch.residual_forms_for_constraint(handle);
-    assert_eq!(forms.forms.len(), lowering.rows.len());
-    for (form, source) in forms.forms.iter().zip(lowering.rows) {
-        assert_eq!(source.constraint, handle);
-        let row = &lowering.problem.constraints[source.residual_index.unwrap()];
-        assert_eq!(form.residual, row.residual);
-        assert_eq!(form.strategy, source.strategy);
-        assert_eq!(form.role, hypersolve::SketchResidualFormRole::ExactProof);
-        let strict =
-            matches!(form.kind,
-            hypersolve::SketchResidualFormKind::PositiveArcRadius
-            | hypersolve::SketchResidualFormKind::ArcLineTangentOrientationPredicate
-            | hypersolve::SketchResidualFormKind::ProjectedArcLineTangentOrientationPredicate);
-        assert_eq!(row.kind == hypersolve::ConstraintKind::GreaterThan, strict);
-    }
+    arc_contact::check_replay(&sketch, handle, bindings, expected);
 }
 
 /// At zero tangent, perpendicularity and incidence still hold but the orientation disappears.

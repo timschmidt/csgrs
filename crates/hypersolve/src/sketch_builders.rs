@@ -193,15 +193,8 @@ pub mod tangency {
         }
     }
 
-    /// Add a retained 2D circular-arc/circular-arc tangent relation.
-    ///
-    /// The selected endpoints are constrained to coincide, both selected
-    /// endpoints are replayed against their retained radii, and the two radius
-    /// vectors are constrained collinear with an explicit same/opposite branch.
-    /// The branch is source evidence, not a floating contact classifier. This
-    /// follows the exact-geometric-computation model and the
-    /// endpoint-aware geometric-constraint vocabulary used by geometric constraint solvers,
-    /// the geometric-constraint-solver model.
+    /// Require both positive-radius arcs to share their selected endpoint and have collinear radial
+    /// vectors there. The branch selects a strictly positive or strictly negative radial dot product.
     pub fn arc_arc_tangent2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -227,15 +220,9 @@ pub mod tangency {
         }
     }
 
-    /// Add a retained 2D circular-arc/cubic-Bezier tangent relation.
-    ///
-    /// The selected arc endpoint is constrained to the exact cubic point
-    /// `B(t)`, and the arc radius vector is constrained perpendicular to the
-    /// exact cubic derivative `B'(t)` with a retained orientation branch. This
-    /// is the mixed conic/polynomial differential package: it preserves the
-    /// arc endpoint, cubic parameter, and branch as source evidence, then uses
-    /// exact replay for acceptance. The construction follows the exact-geometric-computation model, with the cubic derivative supplied
-    /// by the Bernstein/de Casteljau control-net formula.
+    /// At the supplied parameter require the cubic point to coincide with the selected arc endpoint
+    /// on a circle of positive radius. The derivative must be perpendicular to the radial vector
+    /// with the strictly signed cross product chosen by the orientation.
     pub fn arc_cubic_tangent2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -261,15 +248,9 @@ pub mod tangency {
         }
     }
 
-    /// Add retained second-order contact between a circular arc and cubic.
-    ///
-    /// This extends arc/cubic tangency with the exact differentiated
-    /// circle-incidence row
-    /// `B'(t).B'(t) + (B(t)-C).B''(t) == 0`. It is a curvature-sensitive
-    /// proof package expressed without square roots or curvature division.
-    /// Degenerate arcs and stationary parameters remain explicit retained
-    /// domain obligations, while the Bernstein/de Casteljau derivative
-    /// control nets supply `B'` and `B''`.
+    /// Require oriented arc-cubic tangency at the supplied parameter and a zero second derivative
+    /// of squared circle incidence. The positive radius and nonzero cubic velocity make this a
+    /// regular contact test.
     pub fn arc_cubic_second_order_contact2(
         sketch: &mut SketchSolveProblem,
         name: impl Into<String>,
@@ -383,14 +364,9 @@ pub mod tangency {
         }
     }
 
-    /// Add retained 3D/workplane arc-cubic tangency with endpoint and branch data.
-    ///
-    /// The projected 3D cubic point is constrained to the selected retained
-    /// 2D arc endpoint, and the projected cubic derivative is checked with
-    /// exact radius-perpendicularity and a signed orientation predicate. The
-    /// workplane guard, endpoint-on-radius, incidence, perpendicularity, and
-    /// branch rows follow the exact-decision discipline, the unit-quaternion frame, and the Bernstein/de Casteljau construction's
-    /// Bernstein/de Casteljau derivative construction.
+    /// In a unit workplane, compare the projected cubic point and derivative at the supplied parameter
+    /// with the selected planar arc endpoint. Require a positive radius and a strictly oriented
+    /// perpendicular derivative. A derivative normal to the plane fails.
     #[allow(clippy::too_many_arguments)]
     pub fn projected_arc_cubic_curve_tangent3(
         sketch: &mut SketchSolveProblem,
@@ -419,15 +395,8 @@ pub mod tangency {
         }
     }
 
-    /// Add retained 3D/workplane arc-cubic second-order contact.
-    ///
-    /// The projected 3D cubic point, first derivative, and second derivative
-    /// are replayed against the selected retained 2D arc endpoint. The proof
-    /// package extends projected arc/cubic tangency with the differentiated
-    /// circle-incidence row `B'(t).B'(t) + (B(t)-C).B''(t) == 0`, keeping
-    /// curvature-sensitive evidence polynomial and denominator-free. This
-    /// follows the exact-decision discipline, the unit-quaternion frame, and the Bernstein/de Casteljau construction's
-    /// Bernstein/de Casteljau derivative construction.
+    /// Require regular oriented contact between the projected cubic and the selected positive-radius
+    /// arc. Test squared speed plus radial acceleration in workplane coordinates for equality to zero.
     #[allow(clippy::too_many_arguments)]
     pub fn projected_arc_cubic_curve_second_order_contact3(
         sketch: &mut SketchSolveProblem,
