@@ -39426,10 +39426,113 @@ the two regression suites and the circuit benchmark. The supporting-target
 renders used Cargo’s dependency and feature arguments with test attributes
 removed in scratch copies.
 
+## Symbolic degree, source bindings and continuous point-mass flow (3 December 2026)
+
+Three tests reproduced discrepancies on `1b238e821`. Raising a symbol to
+2³² classified it as degree zero. A quadratic row containing `y² − y²`
+certified with no binding for `y`. A constant affine row failed because
+a model column absent from its expression had no binding.
+
+Hypersolve owns the structural classification and analyzed replay (P3, P6,
+P19, P37). Positive integer powers now saturate the stored degree before
+multiplication. Tests exercise the boundary, affine- and quadratic-looking low
+bits, nested powers and exact parity at −1. Analyzed quadratic replay checks
+source dependencies before using collected terms. An affine binding failure
+returns to the source tree. The regression pairs both cases with complete
+bindings and checks active-set audit and the missing source operand’s label.
+
+| Whole-file review | Evidence |
+| --- | --- |
+| `crates/hypersolve/src/symbolic.rs` | Read every node and tuple field, operator implementation, scalar lowering, derivative, degree rule and simplifier. A zero exponent produces a constant value on its domain and retains the base’s syntactic dependencies. The doctest checks zero and nonzero bindings. |
+| `crates/hypersolve/src/analysis.rs` | Traced dependency columns, inactive row indexing, degree-gated extraction, constant-sign evidence, dense sparsity and exact versus weighted proposal residuals through their consumers. |
+| `crates/hypersolve/src/affine.rs` and `crates/hypersolve/src/polynomial.rs` | Read dense fixed-arity and general replay, coefficient ordering, structural zero filtering, both accumulators, degree-64 and 256-higher-term cutoffs, and the conditions for declining extraction. Direct coefficient-form evaluation and replay of its source have separately documented binding requirements. |
+| `crates/hypersolve/tests/analyzed_replay_bindings.rs` and `crates/hypersolve/tests/symbolic_power_boundary.rs` | Verified the incomplete and restored contexts, unrelated extra binding, source labels, extreme derivatives, partial domains, binary64 projection failure and full-width power classification. |
+| `crates/hypersolve/tests/quadratic_extraction.rs` | Read the generator, coefficient oracle, cancellation witnesses and both 2,048-case properties. Checked all authored tuple fields and inspected the expanded Rustdoc for both properties. |
+| `crates/hyperphysics/src/dynamics.rs` | Traced the seven input roles, three force outputs, strict positive-mass receipt, original graph validation before extension, shared budget, source snapshot and six-state step and evolution reports. |
+| `crates/hyperphysics/tests/certified_flow.rs` and `crates/hyperphysics/benches/certified_flow.rs` | Checked continuous and velocity-first Euler expectations at one quarter time unit, algebraic mass, binding rotations, empty states, cancellation and retry, provenance limits, stopped prefixes, evidence access and prepared versus combined benchmark work. |
+| `crates/hyperphysics/Cargo.toml` and `crates/hyperinterval/conformance/wasi-dynamics.py` | Reproduced the missing process backend in `wait-timeout` through Proptest on WASI Preview 1. Select the in-process backend on that target. The coordinator validates native and guest test inventories and drives fresh physics guests with the native parent’s force and mass payload. |
+| `.github/workflows/hyperdynamics.yml` | Checked the push and pull-request path filters, Rust version matrix, quality job and WASI coordinator invocation. Hyperphysics changes now trigger the downstream conformance run. |
+
+All-feature and minimal private inventories cover all 250 declarations in
+the four solver modules and all ten authored trait members. The parent had
+103 documented declarations and zero documented authored trait members.
+Physics flow has attached prose on 46/46 declarations and 4/4 authored trait
+members in the flow-only and all-feature inventories. Compiler-derived members
+without attached prose number 57 for the all-feature solver modules and 11
+for physics flow. The private fixture renders include the two generated
+quadratic properties. Module-local and function-local review is tracked
+separately from these library counts.
+
+All 390 tests in the ten selected all-feature solver suites and five doctests
+passed. The two new binding cases, six power cases and seven quadratic
+extraction cases passed with minimal features on native and WASI. Six downstream
+Hyperpath suites passed 465 tests. All 81 selected benchmark callbacks ran in
+test mode. The eleven dispatch summaries matched the parent byte for byte.
+These runs establish no wall-time improvement.
+
+Verified the 110-file physics flow archive at
+`1e80e3579b838ecf0acb7b0d3ed6579b521dfac1` against the tracked digest
+and 1,817,565-byte total. Three archived 10,000-operation trials give
+6,517–6,582 ns for preparation, 32,785–33,050 ns for prepared verification,
+and 41,468–41,575 ns for the combined operation. The archived observer
+reported 328 retained bytes for a step, 449 graph and 316,536 scalar units,
+and zero incremental live bytes after destruction. Current checks exercised
+the complete benchmark fixture and kept the historical timing and allocation
+observations separate.
+
+## Adaptive Taylor order and duration, and platform-specific atlas checks (3 December 2026)
+
+Reviewed all of `crates/hyperdynamics/src/field/taylor_flow/adaptive.rs`,
+`crates/hyperdynamics/tests/adaptive_taylor.rs` and
+`crates/hyperdynamics/benches/adaptive_taylor.rs`. The controller starts with
+a certified native proposal and checks the absolute endpoint remainder in
+every coordinate. The report records a Taylor verification failure, a failed
+quality comparison and an accepted refinement separately. Its segment indices
+identify the accepted prefix even after a later stop. Checked invalid options
+on empty inputs, order-zero singleton remainders, order continuation and
+sharing, exact work cutoffs, independent exponential and oscillator bounds,
+and source replay. The benchmark checks both fixed and adaptive endpoints,
+their local remainders and proof destruction.
+
+Verified all 110 files and 2,070,653 bytes of the historical adaptive Taylor
+archive at `9a8116bd54b5bc0ea252119bc2d4f15a95ae9324` against the tracked
+record digest. Recomputed its three-trial fixed/adaptive ranges in µs/op:
+143.465–144.054 / 150.057–151.028 for constant flow and
+304.510–306.189 / 644.752–645.664 for exponential flow. The four resource
+rows report zero incremental live bytes after drop. The original stage
+prepared separate orders independently. The current controller extends the
+highest prepared order and retains shared coefficient stages.
+
+The WASI coordinator initially rejected two genuine target-specific inventory
+differences. The atlas panic-unwind witness requires unwinding. The RK
+negative-subnormal padding witness sets the x86 floating-point control register.
+The coordinator checks the host compiler configuration and requires and runs
+each applicable native case by exact name. Every other guest/native name must
+match. A new portable atlas regression installs a distinct caller scalar limit,
+invokes a successful job and checks restoration. The unwind regression now
+also identifies the callback's panic payload.
+
+Private compiler inventories for the adaptive-only and all-feature library
+configurations contain docs on all 77 declarations and seven authored trait
+members in the controller. Sixteen derived members have no attached prose.
+The all-feature supporting-target renders covered 20/20 declarations in the
+adaptive integration fixture and 5/5 in its benchmark. The atlas render
+includes both restoration regressions. The eleven native adaptive cases and
+ten native atlas cases passed, as did the four completed adaptive benchmark
+workloads with one measured iteration each.
+
+The complete coordinator passed on Rust 1.95.0 and stable (1.100.0), producing
+identical inventories and replay counts. Each run completed 202 direct WASI
+tests, 21 fresh replay cases, the native small-stack destruction test, the
+native unwind test and the x86 padding test. The physics flow suite accounts
+for ten direct cases and one native-parent/WASI-child replay. The ten separate
+physics property tests also passed on WASI. Focused Clippy, private Rustdoc and
+formatting passed. The offline zizmor workflow scan reported no findings.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Continuous point-mass flow consumer”.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Interface validation and production packaging”.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

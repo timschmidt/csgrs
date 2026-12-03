@@ -1,3 +1,4 @@
+//! Continuous point-mass source validation, interval evolution and evidence replay.
 #![cfg(feature = "certified-flow")]
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, FieldError,
@@ -14,18 +15,23 @@ use hyperphysics::{
 use hypersolve::{
     Expr, SymbolId, expression_program::ExpressionError, work_budget::CancellationToken,
 };
+/// Create a fresh native enclosure budget under the default policy.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Construct a closed dyadic interval from two integer bounds and a binary exponent.
 fn d(a: i64, b: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(a.into(), b.into(), e).unwrap()
 }
+/// Construct an exact integer singleton interval.
 fn point(a: i64) -> DyadicInterval {
     d(a, a, 0)
 }
+/// Start all three positions and velocities at zero.
 fn zero() -> BoxN<DyadicInterval, 6> {
     BoxN::new(std::array::from_fn(|_| point(0))).unwrap()
 }
+/// Build two attributed force contributions with total Cartesian force (4, −4, 0).
 fn force() -> ForceAccumulator3 {
     let mut forces = ForceAccumulator3::default();
     forces.push(ForceContribution3 {
@@ -38,6 +44,7 @@ fn force() -> ForceAccumulator3 {
     });
     forces
 }
+/// Enclose a quarter-time-unit step from rest under the fixture acceleration.
 fn proposal() -> PicardProposal<6> {
     PicardProposal {
         start: point(0),
@@ -54,6 +61,7 @@ fn proposal() -> PicardProposal<6> {
         .unwrap(),
     }
 }
+/// Compile the force outputs under the supplied binding permutation and retain their physical coordinate interpretation.
 fn definition(
     outputs: &[Expr],
     bindings: &[SymbolId],
@@ -68,9 +76,11 @@ fn definition(
         provenance: vec![SourceSpec::new("test force law", "exact expression")],
     }
 }
+/// Return time, position and velocity symbol IDs in canonical fixture order.
 fn xyz() -> [SymbolId; 7] {
     std::array::from_fn(|i| SymbolId(i as u32))
 }
+/// Require the dyadic singleton to be a subset of the certified scalar range.
 fn assert_contains(value: &DyadicInterval, n: i64, exponent: i32) {
     assert!(
         d(n, n, exponent)
@@ -79,6 +89,7 @@ fn assert_contains(value: &DyadicInterval, n: i64, exponent: i32) {
     );
 }
 
+/// Check the continuous constant-acceleration solution and velocity-first Euler update against their separate exact expectations.
 #[test]
 fn constant_force_flow_retains_all_sources_and_differs_from_discrete_replay() {
     let mut forces = force();
@@ -138,6 +149,7 @@ fn constant_force_flow_retains_all_sources_and_differs_from_discrete_replay() {
     assert!(replay.exact_replay);
 }
 
+/// Feed an uncertain endpoint into the next step, check its corner solutions, and verify a two-step horizon from rest.
 #[test]
 fn uncertain_initial_states_compose_and_whole_horizon_retains_attempts() {
     let model = force().dynamics(Real::from(2), &mut budget()).unwrap();
@@ -211,6 +223,7 @@ fn uncertain_initial_states_compose_and_whole_horizon_retains_attempts() {
     assert_eq!(end[3], point(1));
 }
 
+/// Compare the field and its six-by-six state Jacobian against hand-derived values across seven binding rotations.
 #[test]
 fn nonlinear_time_velocity_forces_and_permuted_bindings_have_exact_source_meaning() {
     let v = Expr::anonymous_symbol(SymbolId(4));
@@ -254,6 +267,7 @@ fn nonlinear_time_velocity_forces_and_permuted_bindings_have_exact_source_meanin
     }
 }
 
+/// Reject an invalid original output before node extension and a reciprocal pole during trajectory verification.
 #[test]
 fn original_invalid_refs_and_domain_guards_do_not_gain_validity_from_appended_nodes() {
     let mut def = definition(
@@ -283,6 +297,7 @@ fn original_invalid_refs_and_domain_guards_do_not_gain_validity_from_appended_no
     assert!(failed.native().end_enclosure().is_none());
 }
 
+/// Separate rejected masses, output counts, duplicate state IDs, valid empty sets and invalid step durations.
 #[test]
 fn invalid_masses_shapes_empty_states_and_times_are_distinct() {
     for mass in [Real::zero(), Real::from(-1)] {
@@ -324,6 +339,7 @@ fn invalid_masses_shapes_empty_states_and_times_are_distinct() {
     assert!(invalid.native().end_enclosure().is_none());
 }
 
+/// Exercise the exact provenance entry threshold and verify unchanged work counters on early rejection.
 #[test]
 fn force_provenance_shares_the_graph_entry_limit_before_construction() {
     let mut forces = definition(
@@ -362,6 +378,7 @@ fn force_provenance_shares_the_graph_entry_limit_before_construction() {
     );
 }
 
+/// Charge preexisting graph work, check one-unit-short construction and retry a canceled step with a fresh budget.
 #[test]
 fn shared_graph_budget_construction_cutoffs_cancelled_attempts_and_retry() {
     let forces = force();
@@ -408,6 +425,7 @@ fn shared_graph_budget_construction_cutoffs_cancelled_attempts_and_retry() {
     );
 }
 
+/// Verify positive-square bounds on acceleration for an algebraic mass and reject an approximate zero-sign receipt.
 #[test]
 fn algebraic_mass_is_authoritative_and_approximate_mass_signs_are_not_admitted() {
     let root = Real::from(2).sqrt().unwrap();
@@ -444,6 +462,7 @@ fn algebraic_mass_is_authoritative_and_approximate_mass_signs_are_not_admitted()
     ));
 }
 
+/// Check the reached prefix at the segment cap and the absence of an endpoint after scalar work exhaustion.
 #[test]
 fn rejected_evolution_never_publishes_a_completed_endpoint() {
     let model = force().dynamics(Real::from(2), &mut budget()).unwrap();
@@ -483,8 +502,10 @@ fn rejected_evolution_never_publishes_a_completed_endpoint() {
     assert!(rejected.native().end_enclosure().is_none());
 }
 
+/// Rebuild the force and mass from four signed integers in a child process and verify its continuous step.
 #[test]
 fn exact_source_replay_rebuilds_physics_and_native_proofs_in_a_fresh_process() {
+    /// Child-process payload containing the Cartesian force components followed by the mass.
     const KEY: &str = "HYPERPHYSICS_FLOW_REPLAY_CHILD";
     if let Some(payload) = std::env::var_os(KEY) {
         let values: Vec<i64> = payload
@@ -512,7 +533,7 @@ fn exact_source_replay_rebuilds_physics_and_native_proofs_in_a_fresh_process() {
         assert_eq!(model.provenance()[0].locator, "fixture wire definition");
         return;
     }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
+    let output = std::process::Command::new(replay::binary().unwrap())
         .args([
             "--exact",
             "exact_source_replay_rebuilds_physics_and_native_proofs_in_a_fresh_process",
@@ -529,6 +550,7 @@ fn exact_source_replay_rebuilds_physics_and_native_proofs_in_a_fresh_process() {
     );
 }
 
+/// Read the retained source, mass and native proof while recording scalar dispatch and require an empty trace.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn retained_physical_and_native_getters_do_not_recompute_predicates() {
@@ -547,3 +569,7 @@ fn retained_physical_and_native_getters_do_not_recompute_predicates() {
     std::hint::black_box(report.native().tube());
     assert!(hyperreal::dispatch_trace::snapshot().is_empty());
 }
+
+/// Choose the current native executable or the conformance driver that starts a fresh WASI guest.
+#[path = "../../hyperdynamics/tests/support/replay.rs"]
+mod replay;

@@ -41,6 +41,12 @@ hypersolve = { version = "0.4.0", path = "../hypersolve" }
 perf-atlas = { path = "../perf-atlas", features = ["hyperreal"] }
 hyperinterval = { version = "0.1.0", path = "../hyperinterval", default-features = false, features = ["dyadic"] }
 hyperlattice-interval = { version = "0.1.0", path = "../hyperlattice-interval", default-features = false, features = ["dyadic"] }
+
+# WASI Preview 1 property tests run in process because the target has no child processes.
+[target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dev-dependencies]
+proptest = { version = "1.7.0", default-features = false, features = ["std", "bit-set"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "wasi")))'.dev-dependencies]
 proptest = "1.7.0"
 
 [[bench]]

@@ -25,6 +25,7 @@ pub struct AdaptiveTaylorOptions<const N: usize> {
     pub native: EvolutionOptions,
 }
 impl<const N: usize> Default for AdaptiveTaylorOptions<N> {
+    /// Try orders zero through six with coordinate limits of 2⁻¹⁶, up to sixteen quality halvings and default native search limits.
     fn default() -> Self {
         Self {
             minimum_order: 0,
@@ -54,16 +55,24 @@ pub enum AdaptiveTaylorFailure {
         limit: u32,
     },
     /// Original native search, resource or cancellation diagnostic.
-    Search(EvolutionFailure),
+    Search(
+        /// Failure returned by the native evolution or shared budget.
+        EvolutionFailure,
+    ),
     /// Original coefficient, analyticity, native arithmetic or resource diagnostic.
-    Taylor(FlowTaylorError),
+    Taylor(
+        /// Failure returned while preparing or verifying the Taylor program.
+        FlowTaylorError,
+    ),
 }
 impl fmt::Display for AdaptiveTaylorFailure {
+    /// Format the failure variant and its retained diagnostic for display.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "adaptive Taylor: {self:?}")
     }
 }
 impl std::error::Error for AdaptiveTaylorFailure {
+    /// Expose the original native-search or Taylor error when either stage stopped the run.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Search(e) => Some(e),
@@ -73,21 +82,25 @@ impl std::error::Error for AdaptiveTaylorFailure {
     }
 }
 impl From<EvolutionFailure> for AdaptiveTaylorFailure {
+    /// Retain the native evolution failure, including a reached proposal or segment limit.
     fn from(e: EvolutionFailure) -> Self {
         Self::Search(e)
     }
 }
 impl From<ExpressionError> for AdaptiveTaylorFailure {
+    /// Preserve graph accounting and expression errors through the native evolution diagnostic.
     fn from(e: ExpressionError) -> Self {
         Self::Search(e.into())
     }
 }
 impl From<IntervalError> for AdaptiveTaylorFailure {
+    /// Preserve interval arithmetic failures through the native evolution diagnostic.
     fn from(e: IntervalError) -> Self {
         Self::Search(e.into())
     }
 }
 impl From<FlowTaylorError> for AdaptiveTaylorFailure {
+    /// Retain the coefficient preparation or refinement failure and its source.
     fn from(e: FlowTaylorError) -> Self {
         Self::Taylor(e)
     }
@@ -102,18 +115,22 @@ pub enum AdaptiveTaylorStatus {
     /// Validated empty initial product.
     Empty,
     /// Only the separately exposed prefix is complete.
-    Stopped(AdaptiveTaylorFailure),
+    Stopped(
+        /// Reason the requested horizon could not be published.
+        AdaptiveTaylorFailure,
+    ),
 }
 /// Source and finite selection configuration; construction alone proves no trajectory.
 #[derive(Clone, Debug)]
 pub struct AdaptiveTaylorField<const N: usize> {
+    /// Original field whose ordered state and time bindings define every proposal.
     field: ExpressionField<N>,
+    /// Finite search configuration retained verbatim, including limits awaiting validation.
     options: AdaptiveTaylorOptions<N>,
 }
 impl<const N: usize> ExpressionField<N> {
     /// Select ascending Taylor orders and bounded step sizes during integration.
     /// Configuration is validated by `integrate`, before empty/identity shortcuts.
-    /// Original fixed-order and native algorithms are unchanged.
     pub fn adaptive_taylor(&self, options: AdaptiveTaylorOptions<N>) -> AdaptiveTaylorField<N> {
         AdaptiveTaylorField {
             field: self.clone(),
@@ -124,10 +141,15 @@ impl<const N: usize> ExpressionField<N> {
 /// One refinement of an already certified Picard proposal, retaining failed quality.
 #[derive(Clone, Debug)]
 pub struct AdaptiveTaylorRefinement<const N: usize> {
+    /// Index of the retained coefficient program used for this refinement.
     program: usize,
+    /// Completed proof stages, including any partial evidence left by a rejected refinement.
     evidence: FlowTaylorEvidence<N>,
+    /// Outcome of Taylor verification before the coordinatewise quality test.
     status: FlowTaylorStatus,
+    /// Absolute endpoint remainder intervals published after all coordinates have been checked.
     magnitudes: Option<[DyadicInterval; N]>,
+    /// Whether every magnitude lies within its limit, absent until the full comparison completes.
     quality: Option<bool>,
 }
 impl<const N: usize> AdaptiveTaylorRefinement<N> {
@@ -155,8 +177,11 @@ impl<const N: usize> AdaptiveTaylorRefinement<N> {
 /// Native existence search followed by its ordered, bounded Taylor refinements.
 #[derive(Clone, Debug)]
 pub struct AdaptiveTaylorAttempt<const N: usize> {
+    /// Number of quality-driven retries since the last accepted segment or the start of the run.
     quality_halvings: u32,
+    /// Native existence search with its rejected proposals and any certified Picard segment.
     search: EvolutionReport<N>,
+    /// Taylor verification attempts in order, including rejected proofs and failed quality checks.
     refinements: Vec<AdaptiveTaylorRefinement<N>>,
 }
 impl<const N: usize> AdaptiveTaylorAttempt<N> {
@@ -176,8 +201,11 @@ impl<const N: usize> AdaptiveTaylorAttempt<N> {
 /// Borrowed certified segment selected only after all local quality comparisons.
 #[derive(Clone, Copy, Debug)]
 pub struct AdaptiveTaylorSegment<'a, const N: usize> {
+    /// Owner of the native existence proof for this selected segment.
     attempt: &'a AdaptiveTaylorAttempt<N>,
+    /// Selected Taylor proof whose complete endpoint passed all coordinate limits.
     refinement: &'a AdaptiveTaylorRefinement<N>,
+    /// Shared coefficient program used by the selected refinement.
     program: &'a FlowTaylorProgram<N>,
 }
 impl<'a, const N: usize> AdaptiveTaylorSegment<'a, N> {
@@ -221,12 +249,19 @@ impl<'a, const N: usize> AdaptiveTaylorSegment<'a, N> {
 /// expose `end_enclosure`. Local remainder limits do not bound global trajectory error.
 #[derive(Clone, Debug)]
 pub struct AdaptiveTaylorEvolution<const N: usize> {
+    /// Original field and selection options retained for reconstruction.
     controller: AdaptiveTaylorField<N>,
+    /// Original time endpoints and initial set, including on a stopped run.
     request: EvolutionRequest<N>,
+    /// Configuration of the shared budget supplied to integration.
     policy: EnclosurePolicy,
+    /// Successfully prepared orders in ascending order, reused across proposals.
     programs: Vec<FlowTaylorProgram<N>>,
+    /// Retained native searches and their Taylor trials, including failed attempts.
     attempts: Vec<AdaptiveTaylorAttempt<N>>,
+    /// Ordered (attempt, refinement) indices of the contiguous accepted prefix.
     segments: Vec<(usize, usize)>,
+    /// Final whole-request outcome used to decide whether an endpoint may be published.
     status: AdaptiveTaylorStatus,
 }
 impl<const N: usize> AdaptiveTaylorEvolution<N> {
@@ -297,6 +332,7 @@ impl<const N: usize> AdaptiveTaylorEvolution<N> {
             AdaptiveTaylorStatus::Stopped(_) => None,
         }
     }
+    /// Check aggregate record counts, including proposed additions, against the shared graph entry limit.
     fn check_records(
         &self,
         native_records: usize,
@@ -347,6 +383,7 @@ impl<const N: usize> AdaptiveTaylorField<N> {
         };
         report
     }
+    /// Validate the order range and limits, then advance only on a certified native proposal whose Taylor remainder meets each local bound.
     fn evolve(
         &self,
         report: &mut AdaptiveTaylorEvolution<N>,

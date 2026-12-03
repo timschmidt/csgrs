@@ -1,19 +1,14 @@
-//! Solver analysis for repeated residual and Jacobian work.
+//! Structural facts and exact coefficient forms retained for repeated residual and Jacobian queries.
 //!
-//! The analysis types in this module cache structural facts about constraints
-//! and residual expressions without evaluating variables or exporting to
-//! primitive floats. They are advisory scheduling data: a dense f64 linear
-//! adapter may consume the sparsity map, while a future exact/hyperlattice
-//! backend can consume the same facts to choose symbolic, affine, sparse, or
-//! non-polynomial rows. The design follows the exact-geometric-computation
-//! separation between object structure and arithmetic-package selection; see
-//! the exact-geometric-computation model.
+//! Each source row keeps its index and dependency columns. Work over active rows also
+//! contributes to the aggregate counts. Building the dense Boolean sparsity map uses one
+//! entry per constraint and variable pair.
 
 use crate::affine::AffineResidual;
 use crate::eval::{EvalError, EvaluationContext, ResidualEvaluation, positive_part};
 use crate::model::{ConstraintKind, Problem};
 use crate::polynomial::{QuadraticResidual, UnivariateQuadraticResidual};
-use crate::symbolic::{Expr, ExprDegree, ExprFacts, SymbolId};
+use crate::symbolic::{Expr, ExprDegree, ExprEvalError, ExprFacts, SymbolId};
 use hyperreal::RealSign;
 
 /// Cached structural facts for one active or inactive constraint.
@@ -27,15 +22,8 @@ pub struct ConstraintFacts {
     pub active: bool,
     /// Conservative expression facts for the residual.
     pub residual: ExprFacts,
-    /// Exact sign of a structurally constant residual, when the scalar layer
-    /// can certify it from retained `Real` facts.
-    ///
-    /// `None` means either the row depends on solver variables or the constant
-    /// sign is not structurally known. This is advisory solver metadata, not a
-    /// feasibility proof for variable-dependent constraints. It follows the exact
-    /// object-fact discipline: keep cheap exact facts near the residual block
-    /// so solver strategies can avoid unnecessary dense numerical work; see
-    /// the exact-geometric-computation model.
+    /// Sign available from Hyperreal’s structural facts for a literal scalar leaf.
+    /// Other expression shapes, including computed constants, have no sign here.
     pub residual_constant_sign: Option<RealSign>,
     /// Variable columns whose symbolic IDs occur in the residual expression.
     pub dependent_columns: Vec<usize>,
@@ -66,7 +54,7 @@ impl ConstraintFacts {
             )
     }
 
-    /// Returns whether the residual can be handled as a polynomial row.
+    /// Return the structural polynomial classification. Coefficient extraction has its own admission checks.
     pub fn is_polynomial_row(&self) -> bool {
         self.residual.degree.is_polynomial()
     }
@@ -111,18 +99,18 @@ pub struct ProblemFacts {
 }
 
 impl ProblemFacts {
-    /// Returns whether every active row is structurally affine.
+    /// Return true when there is at least one active row and every active row has structural degree one.
     pub fn all_active_rows_affine(&self) -> bool {
         self.active_constraint_count > 0 && self.affine_active_rows == self.active_constraint_count
     }
 
-    /// Returns whether every active row has an affine coefficient form.
+    /// Return true when there is at least one active row and every active row has an extracted affine form.
     pub fn all_active_rows_have_affine_forms(&self) -> bool {
         self.active_constraint_count > 0
             && self.affine_form_active_rows == self.active_constraint_count
     }
 
-    /// Returns whether every active row is structurally polynomial.
+    /// Return true when there is at least one active row and each is constant or structurally polynomial.
     pub fn all_active_rows_polynomial(&self) -> bool {
         self.active_constraint_count > 0
             && self.polynomial_active_rows == self.active_constraint_count
@@ -141,16 +129,24 @@ impl ProblemFacts {
 /// Borrowed analysis view of a [`Problem`].
 #[derive(Clone, Debug)]
 pub struct ProblemAnalysis<'a> {
+    /// Borrowed model that fixes the source expressions and variable-column order.
     problem: &'a Problem,
+    /// Structural facts for every row in source order.
     constraints: Vec<ConstraintFacts>,
+    /// A dense coefficient form for each successfully extracted constant or degree-one row.
     affine_residuals: Vec<Option<AffineResidual>>,
+    /// Single-symbol coefficient forms obtained from structural degree-two rows.
     univariate_quadratic_residuals: Vec<Option<UnivariateQuadraticResidual>>,
+    /// Collected constant, linear and quadratic terms obtained from structural degree-two rows.
     quadratic_residuals: Vec<Option<QuadraticResidual>>,
+    /// Model dimensions and counts for the active constraints.
     facts: ProblemFacts,
+    /// One Boolean per source row and variable column, including inactive rows.
     jacobian_sparsity: Vec<Vec<bool>>,
 }
 
 impl<'a> ProblemAnalysis<'a> {
+    /// Visit each source row, collect syntactic dependencies and try the coefficient extractors selected by its degree.
     pub(crate) fn new(problem: &'a Problem) -> Self {
         let mut constraints = Vec::with_capacity(problem.constraints.len());
         let mut active_constraint_count = 0_usize;
@@ -308,36 +304,45 @@ impl<'a> ProblemAnalysis<'a> {
         &self.quadratic_residuals
     }
 
-    /// Evaluate one source residual through the best retained exact package.
+    /// Evaluate the raw residual at a valid source row index. This also accepts inactive rows.
     ///
-    /// Affine forms use fixed product-sum coefficient blocks; quadratic forms
-    /// use retained constant, linear, square, and cross terms;
-    /// all other rows fall back to the original expression tree. This is the
-    /// solver analogue of the exact recommendation to choose an arithmetic package
-    /// from object structure before expanding into scalar questions.
-    /// the exact-geometric-computation model.
+    /// Use an extracted coefficient form when it can replay the supplied bindings.
+    /// A partial context must bind every symbol used by the source, including canceled
+    /// terms. Replay the original tree if a missing binding affects coefficient evaluation
+    /// so that the source operand supplies the diagnostic.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `constraint_index` is outside the source constraint table.
     pub fn evaluate_constraint_residual(
         &self,
         constraint_index: usize,
         context: &EvaluationContext,
     ) -> Result<hyperreal::Real, EvalError> {
+        let bindings = context.bindings();
         if let Some(affine) = &self.affine_residuals[constraint_index] {
-            return Ok(affine.eval_real(&self.problem.variables, context.bindings())?);
-        }
-        if let Some(quadratic) = &self.quadratic_residuals[constraint_index] {
-            return Ok(quadratic.eval_real(&self.problem.variables, context.bindings())?);
+            match affine.eval_real(&self.problem.variables, bindings) {
+                // Dense affine evaluation reads even the unused model columns.
+                Err(ExprEvalError::UnboundSymbol(_)) => {}
+                result => return Ok(result?),
+            }
+        } else if let Some(quadratic) = &self.quadratic_residuals[constraint_index]
+            && self.constraints[constraint_index]
+                .residual
+                .dependencies
+                .iter()
+                .all(|symbol| bindings.contains_key(symbol))
+        {
+            return Ok(quadratic.eval_real(&self.problem.variables, bindings)?);
         }
         Ok(self.problem.constraints[constraint_index]
             .residual
-            .eval_real(context.bindings())?)
+            .eval_real(bindings)?)
     }
 
-    /// Evaluate residuals against a context using the source problem.
-    ///
-    /// The analysis metadata is intentionally not required for correctness;
-    /// stale or missing analysis should be a performance miss rather than a
-    /// semantic change. Callers that cache a `ProblemAnalysis` can use this
-    /// helper to keep evaluation and metadata ownership adjacent.
+    /// Replay the active source rows in order, aborting on the first evaluation error.
+    /// Apply each row’s one-sided or equality convention before computing its weighted
+    /// proposal estimate. A failed binary64 projection leaves the exact value available.
     pub fn evaluate_residuals(
         &self,
         context: &EvaluationContext,
@@ -369,6 +374,7 @@ impl<'a> ProblemAnalysis<'a> {
     }
 }
 
+/// Read a scalar leaf’s structural sign when degree and dependency checks admit a constant.
 fn residual_constant_sign(expression: &Expr, facts: &ExprFacts) -> Option<RealSign> {
     if facts.degree != ExprDegree::Constant || !facts.dependencies.is_empty() {
         return None;
@@ -379,6 +385,7 @@ fn residual_constant_sign(expression: &Expr, facts: &ExprFacts) -> Option<RealSi
     }
 }
 
+/// Collect matching model columns in increasing index order, including distinct columns with the same symbol ID.
 fn dependent_columns(problem: &Problem, facts: &ExprFacts) -> Vec<usize> {
     let mut columns = Vec::new();
     for (column, variable) in problem.variables.iter().enumerate() {
@@ -389,6 +396,7 @@ fn dependent_columns(problem: &Problem, facts: &ExprFacts) -> Vec<usize> {
     columns
 }
 
+/// Mark the supplied valid column indices in a dense Boolean row of the model width.
 fn row_sparsity(variable_count: usize, dependent_columns: &[usize]) -> Vec<bool> {
     let mut row = vec![false; variable_count];
     for &column in dependent_columns {

@@ -1,4 +1,4 @@
-//! Integer-power derivatives at the exponent limits and their binary64 Jacobian proposals.
+//! Structural degrees, exact derivatives and binary64 Jacobian proposals at integer-power boundaries.
 
 use hyperreal::{Problem, Real};
 use hypersolve::{Expr, ExprEvalError, SymbolId};
@@ -170,4 +170,46 @@ fn identity_power_derivative_accepts_zero_and_retains_base_guards() {
         singular.eval_real(&HashMap::from([(symbol, Real::zero())])),
         Err(ExprEvalError::Hyperreal(_))
     ));
+}
+
+/// Structural dispatch caps high polynomial degrees even when the exponent's low
+/// bits look affine or quadratic. Exact replay still sees the original power.
+#[test]
+fn wide_positive_powers_keep_high_degree_and_exact_parity() {
+    use hypersolve::{Constraint, ExprDegree, Problem as SolverProblem, context_from_problem};
+
+    let limit = i64::from(u32::MAX);
+    for (exponent, expected) in [
+        (limit - 1, u32::MAX - 1),
+        (limit, u32::MAX),
+        (limit + 1, u32::MAX),
+        (limit + 2, u32::MAX),
+        (limit + 3, u32::MAX),
+        (i64::MAX, u32::MAX),
+    ] {
+        let mut problem = SolverProblem::default();
+        let id = problem.add_variable("x", Real::from(-1));
+        let symbol = SymbolId::from(id);
+        let power = Expr::anonymous_symbol(symbol).powi(exponent);
+        problem.add_constraint(Constraint::equality("power", power.clone()));
+        let analysis = problem.analyze();
+        assert_eq!(
+            analysis.constraints()[0].residual.degree,
+            ExprDegree::Polynomial(expected)
+        );
+        assert!(analysis.constraints()[0].depends_on_column(0));
+        assert_eq!(analysis.facts().affine_active_rows, 0);
+        assert!(analysis.affine_residuals()[0].is_none());
+        assert!(analysis.quadratic_residuals()[0].is_none());
+        let square = power.clone().powi(2);
+        assert_eq!(
+            square.structural_facts().degree,
+            ExprDegree::Polynomial(u32::MAX)
+        );
+        let bindings = context_from_problem(&problem);
+        assert_eq!(
+            power.eval_real(bindings.bindings()).unwrap(),
+            Real::from(if exponent % 2 == 0 { 1 } else { -1 })
+        );
+    }
 }

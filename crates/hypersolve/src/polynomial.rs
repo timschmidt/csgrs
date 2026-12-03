@@ -1,12 +1,8 @@
-//! Low-degree polynomial residual forms.
+//! Exact coefficient extraction and evaluation for polynomials of degree at most two.
 //!
-//! SolveSpace keeps symbolic expressions and derivative structure available
-//! before Newton iteration. This module adds the exact-stack equivalent for a
-//! deliberately narrow family: active univariate quadratic residuals. The row
-//! is still a nonlinear proposal row, but its bounded polynomial structure is
-//! preserved for exact replay, future interval/Krawczyk certificates, and
-//! solver dispatch. This follows the exact-geometric-computation model: retain object/expression structure
-//! and choose an arithmetic package before scalar evaluation.
+//! The univariate and multivariate collectors expand the supported expression grammar and
+//! retain higher terms temporarily so exact cancellations can expose a quadratic result.
+//! Extraction returns `None` when it cannot establish a form within its structural limits.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,10 +11,9 @@ use hyperreal::{Real, RealExactSetFacts};
 use crate::model::{Problem, Variable};
 use crate::symbolic::{Expr, ExprEvalError, SymbolId, SymbolRef};
 
-// These extractors are bounded quadratic recognizers, not unrestricted CAS
-// expansion. Retain enough of a higher-degree tail to prove ordinary
-// cancellations, but never turn resource exhaustion into a zero coefficient.
+/// Maximum total degree of a higher term admitted during multiplication.
 const MAX_CANCELLATION_DEGREE: usize = 64;
+/// Maximum number of distinct higher monomials retained after a multivariate sum or during a product.
 const MAX_CANCELLATION_TERMS: usize = 256;
 
 /// One exact linear term retained in a multivariate quadratic row.
@@ -43,18 +38,18 @@ pub struct QuadraticTerm {
 
 /// Exact coefficients for one degree-at-most-two residual.
 ///
-/// This is the multivariate sibling of [`UnivariateQuadraticResidual`].
-/// It preserves the bounded polynomial package
-/// `c + sum_i l_i*x_i + sum_ij q_ij*x_i*x_j` without expanding into a generic
-/// CAS. SolveSpace-style nonlinear dispatch can inspect the row before Newton
-/// iteration, while the exact-computation discipline is preserved because
-/// the original expression remains authoritative and exact replay is still
-/// required before accepting a candidate.
+/// Represents a constant plus linear terms and unordered pairs of variables with exact
+/// coefficients. Direct evaluation requires only symbols present in the retained terms.
+/// Candidate replay through [`crate::ProblemAnalysis`] also enforces source binding requirements.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuadraticResidual {
+    /// Scalar term independent of the variables.
     constant: Real,
+    /// Linear terms ordered by symbol ID after structural zero removal.
     linear_terms: Vec<QuadraticLinearTerm>,
+    /// Square and cross terms in lexicographic order of their sorted symbol pairs.
     quadratic_terms: Vec<QuadraticTerm>,
+    /// Joint representation facts for the constant and retained coefficients.
     coefficient_exact: RealExactSetFacts,
 }
 
@@ -64,8 +59,9 @@ impl QuadraticResidual {
     /// Returns `None` when the expression is not quadratic in the problem's
     /// variables or refers to a symbol outside the problem.
     /// Intermediate higher-degree cancellations are retained through degree
-    /// 64 and at most 256 nonzero higher-degree terms. Exceeding either limit
-    /// returns `None`, even if a larger expansion would eventually cancel.
+    /// 64. Multiplication checks the 256-higher-term cap as it accumulates products.
+    /// Addition checks the merged sum. Terms whose scalar coefficients cannot be proved
+    /// zero count toward the cap. Exceeding a limit declines extraction.
     pub fn from_expr(expression: &Expr, problem: &Problem) -> Option<Self> {
         let poly = collect_multivariate_quadratic(expression, problem)?;
         if !poly.is_higher_zero() {
@@ -127,7 +123,8 @@ impl QuadraticResidual {
         self.coefficient_exact
     }
 
-    /// Evaluate the quadratic row with bound variable values.
+    /// Evaluate the collected coefficients. Each retained symbol must occur in both the
+    /// variable table and the supplied bindings, or replay returns an unbound-symbol error.
     pub fn eval_real(
         &self,
         variables: &[Variable],
@@ -163,24 +160,27 @@ impl QuadraticResidual {
 
 /// Exact coefficients for one univariate quadratic residual.
 ///
-/// The row represents `quadratic * x^2 + linear * x + constant` for one solver
-/// symbol. It is not a general CAS form; it is a bounded structural summary
-/// meant to keep small polynomial rows inspectable before a lossy nonlinear
-/// backend proposes a candidate.
+/// Stores `quadratic * x² + linear * x + constant` and retains the one source symbol
+/// even if cancellation leaves a constant or the zero polynomial.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnivariateQuadraticResidual {
+    /// Symbol shared by all variable leaves admitted by extraction.
     symbol: SymbolId,
+    /// Coefficient of the degree-zero term.
     constant: Real,
+    /// Coefficient of the first power of the retained symbol.
     linear: Real,
+    /// Coefficient of the square of the retained symbol.
     quadratic: Real,
+    /// Joint scalar representation facts for the three coefficients.
     coefficient_exact: RealExactSetFacts,
 }
 
 impl UnivariateQuadraticResidual {
     /// Extract a univariate quadratic residual form from an expression.
     ///
-    /// Returns `None` when the expression is not a quadratic in exactly one
-    /// problem variable.
+    /// Requires exactly one source symbol declared by the problem. The resulting
+    /// polynomial may have degree zero, one or two. Unsupported expressions return `None`.
     /// Intermediate higher-degree cancellations are retained through degree
     /// 64; exceeding this expansion limit returns `None`.
     pub fn from_expr(expression: &Expr, problem: &Problem) -> Option<Self> {
@@ -232,7 +232,8 @@ impl UnivariateQuadraticResidual {
         self.coefficient_exact
     }
 
-    /// Evaluate the quadratic row with bound variable values.
+    /// Evaluate all three terms using the retained symbol. It must occur in the supplied
+    /// variable table and bindings even when its coefficients canceled to zero.
     pub fn eval_real(
         &self,
         variables: &[Variable],
@@ -256,16 +257,23 @@ impl UnivariateQuadraticResidual {
     }
 }
 
+/// Accumulate dense low coefficients and a sparse tail for at most one distinct symbol.
 #[derive(Clone, Debug)]
 struct PolynomialAccumulator {
+    /// Unique encountered symbol, retained through cancellation. Literal-only expressions have none.
     symbol: Option<SymbolId>,
+    /// Coefficient at degree zero.
     constant: Real,
+    /// Coefficient at degree one.
     linear: Real,
+    /// Coefficient at degree two.
     quadratic: Real,
+    /// Sorted degree–coefficient pairs for powers above two whose coefficients may be nonzero.
     higher: Vec<(usize, Real)>,
 }
 
 impl PolynomialAccumulator {
+    /// Start from a scalar leaf without choosing a symbol.
     fn constant(value: Real) -> Self {
         Self {
             symbol: None,
@@ -276,6 +284,7 @@ impl PolynomialAccumulator {
         }
     }
 
+    /// Start from the degree-one monomial for this symbol.
     fn symbol(symbol: SymbolId) -> Self {
         Self {
             symbol: Some(symbol),
@@ -286,6 +295,7 @@ impl PolynomialAccumulator {
         }
     }
 
+    /// Scale all coefficients and prune higher terms that become structurally zero.
     fn scale(mut self, scale: Real) -> Self {
         self.constant *= scale.clone();
         self.linear *= scale.clone();
@@ -297,6 +307,7 @@ impl PolynomialAccumulator {
         self
     }
 
+    /// Merge compatible symbols and add corresponding low and high coefficients.
     fn add(self, other: Self) -> Option<Self> {
         let symbol = merge_symbol(self.symbol, other.symbol)?;
         let mut higher = self.higher;
@@ -312,6 +323,7 @@ impl PolynomialAccumulator {
         })
     }
 
+    /// Convolve low terms explicitly and accumulate products involving a higher term within the degree limit.
     fn multiply(self, other: Self) -> Option<Self> {
         let symbol = merge_symbol(self.symbol, other.symbol)?;
         let constant = self.constant.clone() * other.constant.clone();
@@ -344,11 +356,13 @@ impl PolynomialAccumulator {
         })
     }
 
+    /// Return true when no higher coefficient survives structural zero filtering.
     fn is_higher_zero(&self) -> bool {
         self.higher.is_empty()
     }
 }
 
+/// Merge a contribution by degree in the sorted tail, omitting proved zeros and removing exact cancellations.
 fn add_univariate_coefficient(terms: &mut Vec<(usize, Real)>, degree: usize, coefficient: Real) {
     if is_structural_zero(&coefficient) {
         return;
@@ -364,6 +378,7 @@ fn add_univariate_coefficient(terms: &mut Vec<(usize, Real)>, degree: usize, coe
     }
 }
 
+/// Merge a coefficient at its sorted monomial key, dropping terms proved to vanish.
 fn add_coefficient(
     terms: &mut BTreeMap<Vec<SymbolId>, Real>,
     key: Vec<SymbolId>,
@@ -386,6 +401,7 @@ fn add_coefficient(
     }
 }
 
+/// Convolve the high tail of each factor with the other factor’s low terms and include each high–high pair once.
 #[cold]
 fn multiply_higher_terms(
     higher: &mut Vec<(usize, Real)>,
@@ -420,6 +436,7 @@ fn multiply_higher_terms(
     Some(())
 }
 
+/// Collect single-symbol arithmetic with constant divisors and first or second powers. Other powers and analytic nodes decline extraction.
 fn collect_polynomial(expression: &Expr) -> Option<PolynomialAccumulator> {
     match expression {
         Expr::Constant(value) => Some(PolynomialAccumulator::constant(value.clone())),
@@ -457,6 +474,7 @@ fn collect_polynomial(expression: &Expr) -> Option<PolynomialAccumulator> {
     }
 }
 
+/// Accept zero or one distinct symbol identity across both operands, preserving it if present.
 fn merge_symbol(left: Option<SymbolId>, right: Option<SymbolId>) -> Option<Option<SymbolId>> {
     match (left, right) {
         (None, None) => Some(None),
@@ -466,6 +484,7 @@ fn merge_symbol(left: Option<SymbolId>, right: Option<SymbolId>) -> Option<Optio
     }
 }
 
+/// Evaluate a symbol-free candidate denominator and decline extraction on a scalar error.
 fn constant_value(expression: &Expr) -> Option<Real> {
     let facts = expression.structural_facts();
     if !facts.dependencies.is_empty() {
@@ -474,24 +493,29 @@ fn constant_value(expression: &Expr) -> Option<Real> {
     expression.eval_real(&HashMap::new()).ok()
 }
 
+/// Accumulate exact monomial coefficients keyed by sorted symbol occurrences, including repeated factors.
 #[derive(Clone, Debug)]
 struct MultivariateQuadraticAccumulator {
+    /// Monomial coefficients in lexicographic order. The empty key denotes the constant.
     terms: BTreeMap<Vec<SymbolId>, Real>,
 }
 
 impl MultivariateQuadraticAccumulator {
+    /// Construct a single constant term at the empty key.
     fn constant(value: Real) -> Self {
         let mut terms = BTreeMap::new();
         terms.insert(Vec::new(), value);
         Self { terms }
     }
 
+    /// Construct a unit coefficient for a single model symbol.
     fn symbol(symbol: SymbolId) -> Self {
         let mut terms = BTreeMap::new();
         terms.insert(vec![symbol], Real::one());
         Self { terms }
     }
 
+    /// Multiply every coefficient and remove proved zeros.
     fn scale(mut self, scale: Real) -> Self {
         self.terms.retain(|_, coefficient| {
             *coefficient *= scale.clone();
@@ -500,6 +524,7 @@ impl MultivariateQuadraticAccumulator {
         self
     }
 
+    /// Merge equal monomials and check the higher-term count of the resulting sum.
     fn add(mut self, other: Self) -> Option<Self> {
         for (symbols, coefficient) in other.terms {
             add_coefficient(&mut self.terms, symbols, coefficient);
@@ -507,6 +532,7 @@ impl MultivariateQuadraticAccumulator {
         self.within_cancellation_limit().then_some(self)
     }
 
+    /// Form all retained term pairs, sort their factors, combine like terms and enforce both cancellation limits.
     fn multiply(self, other: Self) -> Option<Self> {
         let mut result = Self {
             terms: BTreeMap::new(),
@@ -541,10 +567,12 @@ impl MultivariateQuadraticAccumulator {
         Some(result)
     }
 
+    /// Check that every retained key contains at most two symbol occurrences.
     fn is_higher_zero(&self) -> bool {
         self.terms.keys().all(|symbols| symbols.len() <= 2)
     }
 
+    /// Check the number of distinct retained monomials of degree above two.
     fn within_cancellation_limit(&self) -> bool {
         self.terms
             .keys()
@@ -554,6 +582,7 @@ impl MultivariateQuadraticAccumulator {
     }
 }
 
+/// Resolve every symbol against the model while collecting products, sums, first or second powers, and quotients by invertible constants.
 fn collect_multivariate_quadratic(
     expression: &Expr,
     problem: &Problem,
@@ -600,6 +629,7 @@ fn collect_multivariate_quadratic(
     }
 }
 
+/// Require the supplied symbol to appear in the variable table before coefficient replay.
 fn ensure_problem_symbol(variables: &[Variable], symbol: SymbolId) -> Result<(), ExprEvalError> {
     if variables.iter().any(|variable| variable.symbol == symbol) {
         Ok(())
@@ -608,6 +638,7 @@ fn ensure_problem_symbol(variables: &[Variable], symbol: SymbolId) -> Result<(),
     }
 }
 
+/// Accept a cheap zero proof or consult structural facts when zero status is unresolved. Unknown coefficients remain in the expansion.
 fn is_structural_zero(value: &Real) -> bool {
     match value.zero_status() {
         hyperreal::ZeroKnowledge::Zero => true,

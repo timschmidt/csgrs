@@ -14,12 +14,18 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 use std::{hint::black_box, time::Instant};
+
+/// Construct the closed interval with integer endpoints scaled by two to the supplied power.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+
+/// Start a fresh graph and scalar allowance using the default enclosure policy.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+
+/// Prepare the scalar field for either constant derivative two or exponential growth with derivative x.
 fn field(exponential: bool) -> ExpressionField<1> {
     let t = SymbolId(0);
     let x = SymbolId(1);
@@ -43,6 +49,8 @@ fn field(exponential: bool) -> ExpressionField<1> {
     )
     .unwrap()
 }
+
+/// Time fixed order three and adaptive orders zero through three, including preparation, endpoint and remainder checks, and proof destruction.
 fn main() {
     let iterations: u32 = std::env::var("ADAPTIVE_TAYLOR_ITERATIONS")
         .map(|v| v.parse().unwrap())

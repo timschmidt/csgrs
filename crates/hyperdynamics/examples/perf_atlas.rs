@@ -2456,16 +2456,36 @@ mod tests {
         );
     }
 
+    /// Normal completion restores a distinct caller ceiling even on panic-abort targets.
+    #[test]
+    fn default_scalar_limit_is_restored_after_return() {
+        let previous = EnclosurePolicy::default().scalar_bits - 1;
+        let _restore = RestoreBits(SCALAR_BITS.replace(previous));
+        let run = default_bits(status_only(|| {
+            assert_eq!(policy().scalar_bits, EnclosurePolicy::default().scalar_bits);
+            Ok(())
+        }));
+        assert!(run().value.is_ok());
+        assert_eq!(policy().scalar_bits, previous);
+    }
+
     /// A caught callback panic restores the ceiling for the next measurement.
     #[cfg(panic = "unwind")]
     #[test]
     fn default_scalar_limit_is_restored_after_unwind() {
-        let previous = policy().scalar_bits;
+        let previous = EnclosurePolicy::default().scalar_bits - 1;
+        let _restore = RestoreBits(SCALAR_BITS.replace(previous));
         let run = default_bits(status_only(|| {
             assert_eq!(policy().scalar_bits, EnclosurePolicy::default().scalar_bits);
             panic!("test interruption");
         }));
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
+        let interruption = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+            .err()
+            .expect("the callback must unwind");
+        assert_eq!(
+            interruption.downcast_ref::<&str>(),
+            Some(&"test interruption")
+        );
         assert_eq!(policy().scalar_bits, previous);
     }
     /// On a threadless host the atlas still executes; on native hosts its worker cancels charged stages.

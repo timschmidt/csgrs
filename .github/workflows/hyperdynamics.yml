@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "crates/hyperdynamics/**"
+      - "crates/hyperphysics/**"
       - "crates/hypersolve/**"
       - "crates/hyperlattice/**"
       - "crates/hyperlattice-interval/**"
@@ -17,6 +18,7 @@ on:
   pull_request:
     paths:
       - "crates/hyperdynamics/**"
+      - "crates/hyperphysics/**"
       - "crates/hypersolve/**"
       - "crates/hyperlattice/**"
       - "crates/hyperlattice-interval/**"

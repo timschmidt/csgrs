@@ -14,27 +14,27 @@ use crate::symbolic::{Expr, ExprEvalError, SymbolId, SymbolRef};
 
 /// Exact coefficients for one affine residual row.
 ///
-/// The row represents `constant + sum(coefficients[i] * variables[i])` in the
-/// source problem's variable order. It is deliberately solver-owned metadata:
-/// it is not a general symbolic optimizer, and it does not decide feasibility.
-/// It preserves the bounded affine product-sum shape so exact or lossy solver
-/// adapters can choose an arithmetic package before scalar expansion. This is
-/// the expression-layer separation of the exact-computation model. The exact
-/// rational product-sum route uses delayed normalization like fraction-free
-/// elimination.
+/// Stores `constant + sum(coefficients[i] * variables[i])` in the extraction problem’s
+/// column order. Direct replay takes the caller’s variable slice in that order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AffineResidual {
+    /// Exact contribution independent of all model columns.
     constant: Real,
+    /// One scalar per model column, retaining zero coefficients.
     coefficients: Vec<Real>,
+    /// Joint scalar representation facts for the constant and the complete coefficient vector.
     coefficient_exact: RealExactSetFacts,
+    /// Count of coefficients whose structural facts do not establish zero.
     nonzero_coefficient_count: usize,
 }
 
 impl AffineResidual {
     /// Extract an affine residual form from an expression.
     ///
-    /// Returns `None` when the expression is not affine in the problem's
-    /// variables or contains an invalid constant division.
+    /// Collect sums, differences, negation, scalar multiples, division by an evaluable
+    /// nonzero constant and first powers. Unknown symbols, unsupported shapes and
+    /// failed constant evaluation decline extraction. A mathematically affine expression
+    /// can still require simplification before this collector recognizes it.
     pub fn from_expr(expression: &Expr, problem: &Problem) -> Option<Self> {
         let mut builder = AffineBuilder::new(problem);
         builder.collect(expression, Real::one())?;
@@ -56,12 +56,12 @@ impl AffineResidual {
         self.coefficient_exact
     }
 
-    /// Return the number of structurally nonzero coefficients.
+    /// Count coefficients that may contribute, including those with undecided zero status.
     pub fn nonzero_coefficient_count(&self) -> usize {
         self.nonzero_coefficient_count
     }
 
-    /// Returns whether this row has no variable coefficients.
+    /// Return true when all variable coefficients have a structural zero proof.
     pub fn is_constant(&self) -> bool {
         self.nonzero_coefficient_count == 0
     }
@@ -71,12 +71,12 @@ impl AffineResidual {
         self.coefficient_exact.all_exact_rational
     }
 
-    /// Evaluate the affine row with bound variable values.
+    /// Evaluate the constant and dense coefficient vector against the supplied columns.
     ///
-    /// Rows with up to four variables use fixed-arity product-sum builders so
-    /// the affine polynomial is preserved as one scalar package. Larger rows
-    /// fall back to exact scalar accumulation; that keeps the API general while
-    /// avoiding an unbounded symbolic optimizer in this hot path.
+    /// Requires the extraction-time column order, the same number of columns and a binding
+    /// for each column, including zero coefficients. A length mismatch or missing binding
+    /// returns [`ExprEvalError`]. Up to four columns use a fixed-arity product sum.
+    /// Larger rows accumulate products in column order.
     pub fn eval_real(
         &self,
         variables: &[Variable],
@@ -201,6 +201,7 @@ impl AffineResidual {
         }
     }
 
+    /// Accumulate a dense row in order, looking up each variable’s symbol before multiplying.
     fn eval_fallback(
         &self,
         variables: &[Variable],
@@ -220,13 +221,18 @@ impl AffineResidual {
     }
 }
 
+/// Collect affine terms using the variable order of the borrowed problem.
 struct AffineBuilder<'a> {
+    /// Model whose symbol table assigns columns during collection.
     problem: &'a Problem,
+    /// Running sum of scaled symbol contributions in column order.
     coefficients: Vec<Real>,
+    /// Running sum of scaled scalar contributions.
     constant: Real,
 }
 
 impl<'a> AffineBuilder<'a> {
+    /// Start a zero residual with one coefficient per problem variable.
     fn new(problem: &'a Problem) -> Self {
         Self {
             problem,
@@ -235,6 +241,7 @@ impl<'a> AffineBuilder<'a> {
         }
     }
 
+    /// Accumulate the expression multiplied by the current scale, declining unknown symbols, variable denominators and unsupported shapes.
     fn collect(&mut self, expression: &Expr, scale: Real) -> Option<()> {
         match expression {
             Expr::Constant(value) => {
@@ -291,6 +298,7 @@ impl<'a> AffineBuilder<'a> {
         }
     }
 
+    /// Compute representation and structural zero facts, then move the coefficients into the retained form.
     fn finish(self) -> AffineResidual {
         let mut values = self.coefficients.iter().collect::<Vec<_>>();
         values.push(&self.constant);
@@ -314,6 +322,7 @@ impl<'a> AffineBuilder<'a> {
     }
 }
 
+/// Evaluate with empty bindings only when the tree references no symbols. Scalar failure declines constant extraction.
 fn constant_value(expression: &Expr) -> Option<Real> {
     let facts = expression.structural_facts();
     if !facts.dependencies.is_empty() {

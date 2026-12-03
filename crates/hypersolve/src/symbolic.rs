@@ -1,3 +1,8 @@
+//! Solver expressions with explicit symbol bindings, structural degree analysis and formal differentiation.
+//!
+//! Tree operations recurse over owned operands. Analysis and simplification have no caller-supplied
+//! depth or work bound. Evaluation delegates scalar arithmetic and its errors to Hyperreal.
+
 use std::collections::{BTreeSet, HashMap};
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
@@ -6,17 +11,23 @@ use hyperreal::{Problem as HyperProblem, Rational, Real, SymbolicDependencyMask}
 /// Stable identifier for a solve variable.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct SymbolId(pub u32);
+pub struct SymbolId(
+    /// Binding-table key within the problem or expression program.
+    pub u32,
+);
 
 /// Metadata attached to a symbolic variable reference.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SymbolRef {
+    /// Key used to look up the bound value and identify differentiation variables.
     pub id: SymbolId,
+    /// Optional label carried into diagnostics. Different labels can refer to the same binding.
     pub name: Option<String>,
 }
 
 impl SymbolRef {
+    /// Associate a binding key with an optional diagnostic label.
     pub fn new(id: SymbolId, name: Option<String>) -> Self {
         Self { id, name }
     }
@@ -24,21 +35,20 @@ impl SymbolRef {
 
 /// Conservative degree classification for a solver expression.
 ///
-/// This is not a general CAS proof. It is a cheap structural summary over the
-/// current expression tree, meant to select solver strategies before lowering
-/// variables into [`Real`]. Polynomial degrees are reported only when the tree
-/// shape proves them directly; division by a variable expression and
-/// transcendental operations are marked non-polynomial. This follows the exact
-/// exact-geometric-computation guidance to preserve expression structure and
-/// choose arithmetic/solver packages before forcing scalar evaluation. See
-/// the exact-geometric-computation model.
+/// The classification describes the expression on its domain. Addition takes the larger degree,
+/// multiplication adds degrees, and neither cancels terms. Positive powers multiply the degree.
+/// The stored degree saturates at `u32::MAX`. Check [`ExprFacts::dependencies`] for symbols
+/// needed to evaluate a guarded constant such as `x^0`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExprDegree {
-    /// The expression has no solver-variable dependency.
+    /// The value is structurally constant wherever the expression is defined.
     Constant,
     /// The expression is structurally polynomial in solver variables.
-    Polynomial(u32),
-    /// The expression depends on variables through a non-polynomial form.
+    Polynomial(
+        /// Structural degree estimate after saturation at the largest representable value.
+        u32,
+    ),
+    /// The tree contains a variable-dependent operation outside the structural polynomial rules.
     NonPolynomial,
 }
 
@@ -59,7 +69,7 @@ impl ExprDegree {
 pub struct ExprFacts {
     /// Solver variables referenced by the expression.
     pub dependencies: BTreeSet<SymbolId>,
-    /// Conservative expression-degree classification.
+    /// Degree class on the expression’s domain, before algebraic cancellation.
     pub degree: ExprDegree,
     /// Coarse symbolic families present in embedded [`Real`] constants.
     pub real_symbolic_dependencies: SymbolicDependencyMask,
@@ -78,93 +88,202 @@ impl ExprFacts {
     }
 }
 
-/// Variable-aware expression tree.
+/// An owned expression evaluated with exact scalar values bound by [`SymbolId`].
 ///
-/// This deliberately lives in hypersolve first. `Real` keeps its current
-/// invariants, while `Expr` can track dependencies and lower to `Real` after
-/// variables are bound.
+/// Arithmetic operators construct nodes. [`Self::simplify`] applies local identities and folds
+/// constants. [`Self::eval_real`] evaluates the resulting tree with the supplied bindings.
+/// Derived equality compares the node structure, including labels on symbol occurrences.
+/// Two differently labeled occurrences of the same ID read the same binding.
+///
+/// ```
+/// use hyperreal::Real;
+/// use hypersolve::{Expr, ExprDegree, SymbolId};
+/// use std::collections::HashMap;
+///
+/// let id = SymbolId(3);
+/// let source = Expr::symbol(id, "radius").powi(0);
+/// let facts = source.structural_facts();
+/// assert_eq!(facts.degree, ExprDegree::Constant);
+/// assert!(facts.dependencies.contains(&id));
+/// assert_eq!(source.eval_real(&HashMap::from([(id, Real::from(2))])).unwrap(), Real::one());
+/// assert!(source.eval_real(&HashMap::from([(id, Real::zero())])).is_err());
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
-    Constant(Real),
-    Symbol(SymbolRef),
-    Add(Box<Expr>, Box<Expr>),
-    Sub(Box<Expr>, Box<Expr>),
-    Mul(Box<Expr>, Box<Expr>),
-    Div(Box<Expr>, Box<Expr>),
-    Neg(Box<Expr>),
-    PowI(Box<Expr>, i64),
-    Sqrt(Box<Expr>),
-    Sin(Box<Expr>),
-    Cos(Box<Expr>),
-    Ln(Box<Expr>),
-    Log10(Box<Expr>),
-    Asin(Box<Expr>),
-    Acos(Box<Expr>),
-    Acosh(Box<Expr>),
-    Atanh(Box<Expr>),
+    /// A scalar leaf that retains its Hyperreal representation.
+    Constant(
+        /// Value returned independently of the binding table.
+        Real,
+    ),
+    /// An occurrence of a solver variable.
+    Symbol(
+        /// Binding key and optional diagnostic label for this occurrence.
+        SymbolRef,
+    ),
+    /// Sum of two evaluated operands.
+    Add(
+        /// Left summand.
+        Box<Expr>,
+        /// Right summand.
+        Box<Expr>,
+    ),
+    /// Difference in the recorded operand order.
+    Sub(
+        /// Minuend.
+        Box<Expr>,
+        /// Subtrahend.
+        Box<Expr>,
+    ),
+    /// Product of two evaluated operands.
+    Mul(
+        /// Left factor.
+        Box<Expr>,
+        /// Right factor.
+        Box<Expr>,
+    ),
+    /// Quotient on the domain where the denominator is nonzero.
+    Div(
+        /// Numerator.
+        Box<Expr>,
+        /// Denominator whose zero excludes the binding.
+        Box<Expr>,
+    ),
+    /// Additive inverse.
+    Neg(
+        /// Operand whose sign is reversed.
+        Box<Expr>,
+    ),
+    /// Integer power with the scalar convention that zero to the zeroth power is undefined.
+    PowI(
+        /// Base, required to be nonzero for nonpositive exponents.
+        Box<Expr>,
+        /// Signed exponent retained at its full 64-bit width.
+        i64,
+    ),
+    /// Principal square root.
+    Sqrt(
+        /// Radicand, required to be nonnegative.
+        Box<Expr>,
+    ),
+    /// Sine of a real angle.
+    Sin(
+        /// Angle in radians.
+        Box<Expr>,
+    ),
+    /// Cosine of a real angle.
+    Cos(
+        /// Angle in radians.
+        Box<Expr>,
+    ),
+    /// Natural logarithm.
+    Ln(
+        /// Strictly positive argument.
+        Box<Expr>,
+    ),
+    /// Base-ten logarithm.
+    Log10(
+        /// Strictly positive argument.
+        Box<Expr>,
+    ),
+    /// Principal inverse sine, in radians.
+    Asin(
+        /// Argument in the closed interval from −1 to 1.
+        Box<Expr>,
+    ),
+    /// Principal inverse cosine, in radians.
+    Acos(
+        /// Argument in the closed interval from −1 to 1.
+        Box<Expr>,
+    ),
+    /// Nonnegative inverse hyperbolic cosine.
+    Acosh(
+        /// Argument greater than or equal to one.
+        Box<Expr>,
+    ),
+    /// Real inverse hyperbolic tangent.
+    Atanh(
+        /// Argument strictly between −1 and 1.
+        Box<Expr>,
+    ),
 }
 
 impl Expr {
+    /// Embed a scalar with its exact representation as a constant leaf.
     pub fn real(value: Real) -> Self {
         Self::Constant(value)
     }
 
+    /// Embed a signed 64-bit integer as an exact rational.
     pub fn int(value: i64) -> Self {
         Self::Constant(Real::new(Rational::new(value)))
     }
 
+    /// Construct the rational zero leaf used in residuals and derivatives.
     pub fn zero() -> Self {
         Self::int(0)
     }
 
+    /// Construct a named occurrence whose evaluation looks up `id`.
     pub fn symbol(id: SymbolId, name: impl Into<String>) -> Self {
         Self::Symbol(SymbolRef::new(id, Some(name.into())))
     }
 
+    /// Construct an occurrence with a binding key and no diagnostic label.
     pub fn anonymous_symbol(id: SymbolId) -> Self {
         Self::Symbol(SymbolRef::new(id, None))
     }
 
+    /// Raise the expression to a signed integer power. Evaluation checks the base for nonpositive exponents.
     pub fn powi(self, exponent: i64) -> Self {
         Self::PowI(Box::new(self), exponent)
     }
 
+    /// Construct the principal square root, defined for nonnegative bindings of the operand.
     pub fn sqrt(self) -> Self {
         Self::Sqrt(Box::new(self))
     }
 
+    /// Take the sine with the operand interpreted in radians.
     pub fn sin(self) -> Self {
         Self::Sin(Box::new(self))
     }
 
+    /// Take the cosine with the operand interpreted in radians.
     pub fn cos(self) -> Self {
         Self::Cos(Box::new(self))
     }
 
+    /// Construct the natural logarithm on the positive real axis.
     pub fn ln(self) -> Self {
         Self::Ln(Box::new(self))
     }
 
+    /// Construct the base-ten logarithm on the positive real axis.
     pub fn log10(self) -> Self {
         Self::Log10(Box::new(self))
     }
 
+    /// Construct the principal inverse sine on the closed interval from −1 to 1.
     pub fn asin(self) -> Self {
         Self::Asin(Box::new(self))
     }
 
+    /// Construct the principal inverse cosine on the closed interval from −1 to 1.
     pub fn acos(self) -> Self {
         Self::Acos(Box::new(self))
     }
 
+    /// Construct the nonnegative inverse hyperbolic cosine on arguments at least one.
     pub fn acosh(self) -> Self {
         Self::Acosh(Box::new(self))
     }
 
+    /// Construct the real inverse hyperbolic tangent on the open interval from −1 to 1.
     pub fn atanh(self) -> Self {
         Self::Atanh(Box::new(self))
     }
 
+    /// Collect distinct symbol keys in sorted order, including occurrences used only by a domain guard.
     pub fn dependencies(&self) -> BTreeSet<SymbolId> {
         let mut deps = BTreeSet::new();
         self.collect_dependencies(&mut deps);
@@ -189,6 +308,7 @@ impl Expr {
         }
     }
 
+    /// Insert the ID of every symbol leaf, descending through both operands even when their values could cancel.
     fn collect_dependencies(&self, deps: &mut BTreeSet<SymbolId>) {
         match self {
             Self::Constant(_) => {}
@@ -216,6 +336,7 @@ impl Expr {
         }
     }
 
+    /// Accumulate symbol IDs and the dependency masks of scalar leaves while classifying each enclosing operation.
     fn collect_facts(
         &self,
         deps: &mut BTreeSet<SymbolId>,
@@ -270,6 +391,8 @@ impl Expr {
         }
     }
 
+    /// Evaluate recursively with `bindings` keyed by symbol ID. Binary operands are evaluated left to right.
+    /// A missing binding retains its reference. Fallible scalar operations propagate the Hyperreal cause.
     pub fn eval_real(&self, bindings: &HashMap<SymbolId, Real>) -> Result<Real, ExprEvalError> {
         match self {
             Self::Constant(value) => Ok(value.clone()),
@@ -320,6 +443,9 @@ impl Expr {
         }
     }
 
+    /// Fold scalar constants and local identities from the leaves upward. A failed scalar fold leaves the
+    /// operation in the tree for later replay. An annihilating zero may remove variables that only
+    /// occur in a factor built from operations defined on all real inputs.
     pub fn simplify(self) -> Self {
         match self {
             Self::Add(left, right) => simplify_add(left.simplify(), right.simplify()),
@@ -419,6 +545,7 @@ impl Expr {
     }
 }
 
+/// Use the larger polynomial degree for a sum or difference before cancellation.
 fn merge_additive_degrees(left: ExprDegree, right: ExprDegree) -> ExprDegree {
     match (left, right) {
         (ExprDegree::NonPolynomial, _) | (_, ExprDegree::NonPolynomial) => {
@@ -431,6 +558,7 @@ fn merge_additive_degrees(left: ExprDegree, right: ExprDegree) -> ExprDegree {
     }
 }
 
+/// Add polynomial degrees with saturation. A non-polynomial operand propagates its classification.
 fn merge_multiplicative_degrees(left: ExprDegree, right: ExprDegree) -> ExprDegree {
     match (left, right) {
         (ExprDegree::NonPolynomial, _) | (_, ExprDegree::NonPolynomial) => {
@@ -444,75 +572,93 @@ fn merge_multiplicative_degrees(left: ExprDegree, right: ExprDegree) -> ExprDegr
     }
 }
 
+/// Classify integer powers on their defined domain, capping positive polynomial degrees at `u32::MAX`.
 fn pow_degree(value: ExprDegree, exponent: i64) -> ExprDegree {
     match (value, exponent) {
         (_, 0) => ExprDegree::Constant,
         (ExprDegree::Constant, _) => ExprDegree::Constant,
-        (ExprDegree::Polynomial(degree), exponent) if exponent > 0 => {
-            ExprDegree::Polynomial(degree.saturating_mul(exponent as u32))
-        }
+        (ExprDegree::Polynomial(degree), exponent) if exponent > 0 => ExprDegree::Polynomial(
+            degree.saturating_mul(u32::try_from(exponent).unwrap_or(u32::MAX)),
+        ),
         (ExprDegree::Polynomial(_), _) | (ExprDegree::NonPolynomial, _) => {
             ExprDegree::NonPolynomial
         }
     }
 }
 
+/// Failure to evaluate an expression or an extracted residual at the supplied bindings.
 #[derive(Clone, Debug)]
 pub enum ExprEvalError {
-    UnboundSymbol(SymbolRef),
-    /// A residual form no longer matches the model shape it was derived from.
-    ///
-    /// Exact-computation metadata is only valid while its structural
-    /// assumptions still hold. The exactness boundary frames this as choosing an arithmetic and
-    /// representation package for the current problem formulation, not as
-    /// creating a model-independent scalar cache.
+    /// A symbol lookup failed during evaluation.
+    UnboundSymbol(
+        /// Original occurrence, including its diagnostic label when supplied.
+        SymbolRef,
+    ),
+    /// The number of variables supplied for affine replay differs from the stored coefficient count.
     ResidualShapeMismatch {
+        /// Number of coefficients in the extracted residual.
         expected_coefficients: usize,
+        /// Length of the variable slice supplied by the caller.
         actual_variables: usize,
     },
-    Hyperreal(HyperProblem),
+    /// The underlying scalar operation failed during evaluation.
+    Hyperreal(
+        /// Original domain, arithmetic or resource failure from Hyperreal.
+        HyperProblem,
+    ),
 }
 
 impl Add for Expr {
+    /// Owned expression representing the sum.
     type Output = Self;
 
+    /// Construct an [`Expr::Add`] node for subsequent binding and evaluation.
     fn add(self, rhs: Self) -> Self::Output {
         Self::Add(Box::new(self), Box::new(rhs))
     }
 }
 
 impl Sub for Expr {
+    /// Owned expression representing the ordered difference.
     type Output = Self;
 
+    /// Construct an [`Expr::Sub`] node for subsequent binding and evaluation.
     fn sub(self, rhs: Self) -> Self::Output {
         Self::Sub(Box::new(self), Box::new(rhs))
     }
 }
 
 impl Mul for Expr {
+    /// Owned expression representing the product.
     type Output = Self;
 
+    /// Construct an [`Expr::Mul`] node for subsequent binding and evaluation.
     fn mul(self, rhs: Self) -> Self::Output {
         Self::Mul(Box::new(self), Box::new(rhs))
     }
 }
 
 impl Div for Expr {
+    /// Owned expression representing the quotient.
     type Output = Self;
 
+    /// Construct an [`Expr::Div`] node for subsequent binding and evaluation.
     fn div(self, rhs: Self) -> Self::Output {
         Self::Div(Box::new(self), Box::new(rhs))
     }
 }
 
 impl Neg for Expr {
+    /// Owned expression representing the negation.
     type Output = Self;
 
+    /// Construct an [`Expr::Neg`] node for subsequent binding and evaluation.
     fn neg(self) -> Self::Output {
         Self::Neg(Box::new(self))
     }
 }
 
+/// Remove additive zeros and fold a pair of scalar leaves.
 fn simplify_add(left: Expr, right: Expr) -> Expr {
     match (left, right) {
         (left, Expr::Constant(value)) if value == Real::zero() => left,
@@ -522,6 +668,7 @@ fn simplify_add(left: Expr, right: Expr) -> Expr {
     }
 }
 
+/// Drop a zero subtrahend or subtract two scalar constants in operand order.
 fn simplify_sub(left: Expr, right: Expr) -> Expr {
     match (left, right) {
         (left, Expr::Constant(value)) if value == Real::zero() => left,
@@ -530,6 +677,7 @@ fn simplify_sub(left: Expr, right: Expr) -> Expr {
     }
 }
 
+/// Fold constant factors and unit factors. A zero annihilates another expression only after checking its domain obligations.
 fn simplify_mul(left: Expr, right: Expr) -> Expr {
     match (left, right) {
         (left, Expr::Constant(value))
@@ -549,6 +697,7 @@ fn simplify_mul(left: Expr, right: Expr) -> Expr {
     }
 }
 
+/// Recognize expressions defined for all real bindings of their symbols. This permits discarding a factor multiplied by zero.
 fn has_no_domain_obligations(value: &Expr) -> bool {
     match value {
         Expr::Constant(_) | Expr::Symbol(_) => true,
@@ -569,6 +718,7 @@ fn has_no_domain_obligations(value: &Expr) -> bool {
     }
 }
 
+/// Remove a unit denominator or fold a defined constant quotient, retaining both operands if scalar division fails.
 fn simplify_div(left: Expr, right: Expr) -> Expr {
     match (left, right) {
         (left, Expr::Constant(value)) if value == Real::one() => left,
@@ -583,6 +733,7 @@ fn simplify_div(left: Expr, right: Expr) -> Expr {
     }
 }
 
+/// Negate a constant or unwrap a double negative.
 fn simplify_neg(value: Expr) -> Expr {
     match value {
         Expr::Constant(value) => Expr::Constant(-value),
@@ -591,6 +742,7 @@ fn simplify_neg(value: Expr) -> Expr {
     }
 }
 
+/// Remove an identity power and fold a constant power when the scalar operation succeeds.
 fn simplify_powi(value: Expr, exponent: i64) -> Expr {
     match (value, exponent) {
         (value, 1) => value,
@@ -602,14 +754,7 @@ fn simplify_powi(value: Expr, exponent: i64) -> Expr {
     }
 }
 
-/// Simplify a square-root endpoint without hiding invalid domains.
-///
-/// the exact-geometric-computation model favors retaining expression
-/// structure until a certified arithmetic package can decide a fact. For
-/// square roots, only exact in-domain constants are folded here; invalid or
-/// unsupported constants remain as `sqrt` nodes so
-/// `certify_candidate_domains` can report the domain failure explicitly. See
-/// the exact-geometric-computation model.
+/// Fold a constant root when Hyperreal accepts the radicand. Preserve the original node on failure.
 fn simplify_sqrt(value: Expr) -> Expr {
     match value {
         Expr::Constant(value) => match value.clone().sqrt() {
@@ -620,12 +765,7 @@ fn simplify_sqrt(value: Expr) -> Expr {
     }
 }
 
-/// Simplify exact sine endpoints.
-///
-/// Constants are folded through `Real::sin`, which preserves `hyperreal`'s
-/// symbolic/computable representation instead of lowering through primitive
-/// floats. This keeps trigonometric endpoint reduction inside the exact scalar
-/// package required at the exactness boundary rather than in a solver-local approximation.
+/// Evaluate the sine of a scalar leaf in Hyperreal, retaining symbolic or computable values.
 fn simplify_sin(value: Expr) -> Expr {
     match value {
         Expr::Constant(value) => Expr::Constant(value.sin()),

@@ -1,3 +1,5 @@
+//! Bounded quadratic coefficient extraction checked against an independent rational monomial expansion.
+
 use hyperreal::Real;
 use hypersolve::{
     Constraint, Expr, Problem, QuadraticResidual, SymbolId, UnivariateQuadraticResidual,
@@ -6,10 +8,12 @@ use num::{BigInt, BigRational, One, Zero};
 use proptest::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 
+/// Construct the named variable with the supplied zero-based index.
 fn symbol(index: u32) -> Expr {
     Expr::symbol(SymbolId(index), format!("x{index}"))
 }
 
+/// Create a model with consecutive symbol IDs and all initial values equal to zero.
 fn problem(count: u32) -> Problem {
     let mut problem = Problem::default();
     for index in 0..count {
@@ -18,6 +22,7 @@ fn problem(count: u32) -> Problem {
     problem
 }
 
+/// Require rejection of products whose surviving powers or distinct cubic monomials exceed the quadratic package.
 #[test]
 fn distinct_high_degrees_and_monomials_cannot_cancel() {
     let x = symbol(0);
@@ -43,6 +48,7 @@ fn distinct_high_degrees_and_monomials_cannot_cancel() {
     );
 }
 
+/// Replay exact cancellations across cubics, quartics and a permuted mixed monomial.
 #[test]
 fn genuine_higher_degree_cancellation_preserves_the_quadratic() {
     let p = problem(2);
@@ -73,6 +79,7 @@ fn genuine_higher_degree_cancellation_preserves_the_quadratic() {
     );
 }
 
+/// Decline forms involving undeclared symbols, excluded zero powers and unproved denominators.
 #[test]
 fn cancellation_does_not_erase_unbound_symbols_or_domain_obligations() {
     let p = problem(1);
@@ -91,6 +98,7 @@ fn cancellation_does_not_erase_unbound_symbols_or_domain_obligations() {
     }
 }
 
+/// Check the degree-64 cancellation boundary and the higher-term cap on a dense cubic in seventeen symbols.
 #[test]
 fn bounded_cancellation_exhaustion_is_unknown_not_zero() {
     let p = problem(1);
@@ -114,6 +122,7 @@ fn bounded_cancellation_exhaustion_is_unknown_not_zero() {
     assert!(QuadraticResidual::from_expr(&(cube.clone() - cube), &p).is_none());
 }
 
+/// Recover the linear cancellation and signed constant term with 22 rational, symbolic and computable coefficients.
 #[test]
 fn scalar_zero_filter_preserves_named_and_opaque_coefficient_families() {
     let p = problem(1);
@@ -173,20 +182,65 @@ fn scalar_zero_filter_preserves_named_and_opaque_coefficient_families() {
     }
 }
 
+/// Generator grammar translated separately into solver expressions and rational monomial coefficients.
 #[derive(Clone, Debug)]
 enum Node {
-    Constant(i16),
-    Variable(u32),
-    Add(Box<Self>, Box<Self>),
-    Sub(Box<Self>, Box<Self>),
-    Mul(Box<Self>, Box<Self>),
-    Square(Box<Self>),
-    Scale(Box<Self>, i16),
-    Divide(Box<Self>, i16),
+    /// Signed integer coefficient.
+    Constant(
+        /// Value embedded as an exact rational.
+        i16,
+    ),
+    /// Indeterminate in the generated model.
+    Variable(
+        /// Axis of its exponent in the oracle.
+        u32,
+    ),
+    /// Sum of two generated subtrees.
+    Add(
+        /// Left summand.
+        Box<Self>,
+        /// Right summand.
+        Box<Self>,
+    ),
+    /// Ordered difference of generated subtrees.
+    Sub(
+        /// Minuend.
+        Box<Self>,
+        /// Subtrahend.
+        Box<Self>,
+    ),
+    /// Product of generated subtrees.
+    Mul(
+        /// Left factor.
+        Box<Self>,
+        /// Right factor.
+        Box<Self>,
+    ),
+    /// Second power of an expression.
+    Square(
+        /// Factor used twice in the oracle convolution.
+        Box<Self>,
+    ),
+    /// Multiplication by a scalar.
+    Scale(
+        /// Polynomial to scale.
+        Box<Self>,
+        /// Integer factor, which may be zero.
+        i16,
+    ),
+    /// Division by a constant.
+    Divide(
+        /// Numerator subtree.
+        Box<Self>,
+        /// Nonzero signed integer chosen by the generator.
+        i16,
+    ),
 }
 
+/// Rational coefficients indexed by the three variable exponents, with zero coefficients omitted.
 type Oracle = BTreeMap<[u16; 3], BigRational>;
 
+/// Sum rational coefficients at matching exponent triples and remove exact zeros.
 fn add_oracle(mut first: Oracle, second: Oracle) -> Oracle {
     for (powers, coefficient) in second {
         *first.entry(powers).or_insert_with(BigRational::zero) += coefficient;
@@ -195,6 +249,7 @@ fn add_oracle(mut first: Oracle, second: Oracle) -> Oracle {
     first
 }
 
+/// Convolve by adding exponents coordinatewise, combining identical monomials with rational arithmetic.
 fn multiply_oracle(first: Oracle, second: Oracle) -> Oracle {
     let mut result = Oracle::new();
     for (a, ca) in first {
@@ -207,6 +262,7 @@ fn multiply_oracle(first: Oracle, second: Oracle) -> Oracle {
     result
 }
 
+/// Multiply every coefficient by the rational factor and prune zero terms.
 fn scale_oracle(mut polynomial: Oracle, scale: BigRational) -> Oracle {
     polynomial.values_mut().for_each(|c| *c *= &scale);
     polynomial.retain(|_, c| !c.is_zero());
@@ -214,6 +270,7 @@ fn scale_oracle(mut polynomial: Oracle, scale: BigRational) -> Oracle {
 }
 
 impl Node {
+    /// Translate the generator’s operations into the public solver expression tree.
     fn expression(&self) -> Expr {
         match self {
             Self::Constant(n) => Expr::int(i64::from(*n)),
@@ -227,6 +284,7 @@ impl Node {
         }
     }
 
+    /// Expand the same tree by exact rational convolution in a three-variable monomial basis.
     fn oracle(&self) -> Oracle {
         match self {
             Self::Constant(n) => scale_oracle(
@@ -255,6 +313,7 @@ impl Node {
     }
 }
 
+/// Generate depth-limited arithmetic trees over the specified variable range, with small integer constants and nonzero divisors.
 fn nodes(variables: u32) -> BoxedStrategy<Node> {
     prop_oneof![
         (-3_i16..=3).prop_map(Node::Constant),
@@ -274,6 +333,7 @@ fn nodes(variables: u32) -> BoxedStrategy<Node> {
     .boxed()
 }
 
+/// Recover the signed numerator and positive denominator of an exact rational test coefficient.
 fn rational(value: &Real) -> BigRational {
     let value = value.exact_rational_ref().unwrap();
     let mut numerator = BigInt::from(value.numerator().clone());
@@ -283,6 +343,7 @@ fn rational(value: &Real) -> BigRational {
     BigRational::new(numerator, BigInt::from(value.denominator().clone()))
 }
 
+/// Read the extracted terms into exponent triples for comparison with the independent expansion.
 fn actual_multi(poly: &QuadraticResidual) -> Oracle {
     let mut result = BTreeMap::from([([0; 3], rational(poly.constant()))]);
     for term in poly.linear_terms() {
@@ -302,6 +363,7 @@ fn actual_multi(poly: &QuadraticResidual) -> Oracle {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2048))]
+    /// Check admission and every surviving coefficient for generated trees over three variables.
     #[test]
     fn multivariate_extraction_matches_independent_rational_coefficients(node in nodes(3)) {
         let oracle = node.oracle();
@@ -313,6 +375,7 @@ proptest! {
         }
     }
 
+    /// Check single-variable admission and all three coefficients, including those that vanish.
     #[test]
     fn univariate_extraction_matches_independent_rational_coefficients(node in nodes(1)) {
         let expression = node.expression();

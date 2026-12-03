@@ -1,3 +1,4 @@
+//! Verify local Taylor selection, exact continuation, shared work limits and fresh source replay.
 #![cfg(feature = "adaptive-taylor")]
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
@@ -17,21 +18,28 @@ use hypersolve::{
     expression_program::{ExpressionBudget, ExpressionProgram},
 };
 
+/// Independent rational series bounds for the exponential trajectory.
 #[path = "support/exponential_oracle.rs"]
 mod exponential_oracle;
 use exponential_oracle::exp_bounds;
 
+/// Time symbol bound after all state symbols in the source program.
 const T: SymbolId = SymbolId(10);
+/// First state coordinate in the one- and two-dimensional fixtures.
 const X: SymbolId = SymbolId(20);
+/// Construct the closed interval with integer endpoints scaled by two to the supplied power.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Start a fresh graph and scalar allowance using the default enclosure policy.
 fn budget() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Give the independent endpoint and subset checks a separate dyadic work allowance.
 fn arithmetic() -> DyadicBudget {
     DyadicBudget::new(16384, 1_000_000_000)
 }
+/// Compile the ordered right-hand sides against the supplied states and time, then validate the field definition.
 fn field<const N: usize>(outputs: &[Expr], states: &[SymbolId]) -> ExpressionField<N> {
     let mut bindings = states.to_vec();
     bindings.push(T);
@@ -51,6 +59,7 @@ fn field<const N: usize>(outputs: &[Expr], states: &[SymbolId]) -> ExpressionFie
     )
     .unwrap()
 }
+/// Start at time zero with the supplied state intervals and request an endpoint at one half.
 fn request<const N: usize>(initial: [DyadicInterval; N]) -> EvolutionRequest<N> {
     EvolutionRequest {
         start: d(0, 0, 0),
@@ -58,6 +67,7 @@ fn request<const N: usize>(initial: [DyadicInterval; N]) -> EvolutionRequest<N> 
         initial: BoxN::new(initial).unwrap(),
     }
 }
+/// Try orders zero through three, with remainder limits of 1/1024 and a maximum step of one quarter.
 fn options<const N: usize>() -> AdaptiveTaylorOptions<N> {
     AdaptiveTaylorOptions {
         maximum_order: 3,
@@ -69,6 +79,7 @@ fn options<const N: usize>() -> AdaptiveTaylorOptions<N> {
         ..Default::default()
     }
 }
+/// Reject a nonzero singleton remainder under a zero allowance, accept order one and continue from its exact endpoint.
 #[test]
 fn constant_flow_escalates_past_nonzero_singleton_remainder_and_shares_orders() {
     let f = field::<1>(&[Expr::int(2)], &[X]);
@@ -117,6 +128,7 @@ fn constant_flow_escalates_past_nonzero_singleton_remainder_and_shares_orders() 
         Some(&BoxN::new([d(2, 2, 0)]).unwrap())
     );
 }
+/// Check the accepted quarter, quarter and half steps for the time-dependent derivative 1 − t.
 #[test]
 fn quality_halves_at_last_order_then_regrows_and_caps_exact_horizon() {
     let f = field::<1>(&[Expr::int(1) - Expr::anonymous_symbol(T)], &[X]);
@@ -174,6 +186,7 @@ fn quality_halves_at_last_order_then_regrows_and_caps_exact_horizon() {
         );
     }
 }
+/// Enclose the two extreme initial solutions at times one half and three quarters across successive requests.
 #[test]
 fn exponential_uncertainty_and_generated_endpoint_have_independent_bounds() {
     let f = field::<1>(&[Expr::anonymous_symbol(X)], &[X]);
@@ -210,6 +223,7 @@ fn exponential_uncertainty_and_generated_endpoint_have_independent_bounds() {
     assert!(end.contains_point(&lo));
     assert!(end.contains_point(&(hi * Q::from(2))));
 }
+/// Compare each stage through order four to a fresh program and check reuse of earlier stage definitions.
 #[test]
 fn ascending_orders_continue_shared_stages_and_equal_fresh_preparation() {
     let v = SymbolId(30);
@@ -268,6 +282,7 @@ fn ascending_orders_continue_shared_stages_and_equal_fresh_preparation() {
         }
     }
 }
+/// Check both coordinates at one quarter against successive rational partial sums for cosine and negative sine.
 #[test]
 fn oscillator_keeps_signed_remainders_and_independent_alternating_bounds() {
     let v = SymbolId(30);
@@ -306,6 +321,7 @@ fn oscillator_keeps_signed_remainders_and_independent_alternating_bounds() {
     assert!(sv.contains_point(&(-sine.clone())));
     assert!(sv.contains_point(&(-(&sine + sin_next))));
 }
+/// Validate orders, coordinate limits and time even on an empty set, then check identity and dimension-zero evolution.
 #[test]
 fn invalid_inputs_precede_empty_identity_and_unit_success() {
     let f = field::<1>(&[Expr::int(2)], &[X]);
@@ -381,6 +397,7 @@ fn invalid_inputs_precede_empty_identity_and_unit_success() {
     );
     assert!(!unit.end_enclosure().unwrap().is_empty());
 }
+/// Separate a rejected remainder, an accepted prefix stopped at one step and failure to enclose a reciprocal.
 #[test]
 fn quality_and_native_limits_are_distinct_and_prefix_is_never_whole_success() {
     let f = field::<1>(&[Expr::int(-2)], &[X]);
@@ -429,6 +446,7 @@ fn quality_and_native_limits_are_distinct_and_prefix_is_never_whole_success() {
     assert!(r.end_enclosure().is_none());
     assert!(r.programs().is_empty());
 }
+/// Spend the exact measured allowance, exhaust each smaller graph-work limit, cancel and retry with fresh counters.
 #[test]
 fn exact_final_budgets_all_graph_cutoffs_cancellation_and_retry() {
     let c = field::<1>(&[Expr::int(2)], &[X]).adaptive_taylor(options());
@@ -491,6 +509,7 @@ fn exact_final_budgets_all_graph_cutoffs_cancellation_and_retry() {
     assert_eq!(retry.end_enclosure(), full.end_enclosure());
     assert_eq!(retry.attempts().len(), full.attempts().len());
 }
+/// Keep the Taylor failure at a square-root singularity and check both coordinates of a separate rejected quality trial.
 #[test]
 fn analytic_failure_is_not_retried_as_quality_or_replaced_by_picard() {
     use hyperdynamics::field::taylor_flow::FlowTaylorError;
@@ -533,9 +552,11 @@ fn analytic_failure_is_not_retried_as_quality_or_replaced_by_picard() {
         &[d(0, 0, 0), d(1, 1, -1)]
     );
 }
+/// Rebuild the original field and request twice in fresh processes and compare complete reports and remaining work.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_source_request_and_selection_replay() {
+    /// Environment key carrying the original field, request and selection limits into each child.
     const KEY: &str = "HYPERDYNAMICS_ADAPTIVE_TAYLOR_REPLAY";
     if let Ok(data) = std::env::var(KEY) {
         let (
@@ -628,6 +649,7 @@ fn fresh_process_source_request_and_selection_replay() {
         previous = Some(row);
     }
 }
+/// Read completed and rejected evidence under dispatch recording and require empty predicate and rational traces.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn all_retained_evidence_getters_do_not_repeat_decisions() {
@@ -677,6 +699,7 @@ fn all_retained_evidence_getters_do_not_repeat_decisions() {
     assert_eq!(trace.rational, Default::default());
 }
 
+/// Locate the native child executable or the fresh WASI replay driver.
 #[cfg(feature = "serde")]
 #[path = "support/replay.rs"]
 mod replay;

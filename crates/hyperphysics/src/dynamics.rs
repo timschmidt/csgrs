@@ -44,21 +44,35 @@ pub struct ForceFieldDefinition3 {
 #[derive(Clone, Debug)]
 pub enum DynamicsError {
     /// Force output count differs from three.
-    ForceOutputCount { actual: usize },
+    ForceOutputCount {
+        /// Number of output references in the supplied force graph.
+        actual: usize,
+    },
     /// Mass was not strictly certified positive. Retains a negative/zero result
     /// separately from an unresolved predicate and its refinement requirement.
-    MassSign(PredicateOutcome<Sign>),
+    MassSign(
+        /// Strict sign receipt for the supplied mass.
+        PredicateOutcome<Sign>,
+    ),
     /// Original source/reference/graph resource or cancellation failure.
-    Expression(ExpressionError),
+    Expression(
+        /// Original graph failure from validation or budget accounting.
+        ExpressionError,
+    ),
     /// Original field shape/binding/derivative/native failure.
-    Field(FieldError),
+    Field(
+        /// Original failure constructing the six-state expression field.
+        FieldError,
+    ),
 }
 impl fmt::Display for DynamicsError {
+    /// Include the variant and its payload in the physical-dynamics diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "physical dynamics: {self:?}")
     }
 }
 impl std::error::Error for DynamicsError {
+    /// Expose the underlying expression or field error when construction failed in that layer.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Expression(e) => Some(e),
@@ -68,22 +82,31 @@ impl std::error::Error for DynamicsError {
     }
 }
 impl From<ExpressionError> for DynamicsError {
+    /// Preserve the original lower-layer error for source inspection.
     fn from(e: ExpressionError) -> Self {
         Self::Expression(e)
     }
 }
 impl From<FieldError> for DynamicsError {
+    /// Preserve the original lower-layer error for source inspection.
     fn from(e: FieldError) -> Self {
         Self::Field(e)
     }
 }
+/// Immutable physical input and generated field shared by model handles and trajectory reports.
 #[derive(Debug)]
 struct DynamicsData {
+    /// Fixed positive scalar dividing each force component.
     mass: Real,
+    /// Strict receipt produced before the force graph was extended.
     mass_sign: PredicateOutcome<Sign>,
+    /// Validated three-output graph with its original binding order.
     force_source: ExpressionProgram,
+    /// Authored references associated with the force model.
     provenance: Vec<SourceSpec>,
+    /// Snapshot of individual contributions for models constructed from constant forces.
     constant_forces: Option<ForceAccumulator3>,
+    /// Prepared field mapping position and velocity to velocity and acceleration.
     field: ExpressionField<6>,
 }
 
@@ -94,7 +117,10 @@ struct DynamicsData {
 /// initial/candidate sets and retain native qualified failures. Variable/uncertain
 /// mass, contact impulses, rotations and coupled bodies require separate contracts.
 #[derive(Clone, Debug)]
-pub struct PointMassDynamics3(Arc<DynamicsData>);
+pub struct PointMassDynamics3(
+    /// Shared validated definition retained across repeated steps.
+    Arc<DynamicsData>,
+);
 impl PointMassDynamics3 {
     /// Validate an exact mass and force definition, then build its six-state field.
     ///
@@ -110,6 +136,8 @@ impl PointMassDynamics3 {
     ) -> Result<Self, DynamicsError> {
         Self::build(mass, forces, None, budget)
     }
+    /// Validate the force graph before appending velocity outputs and divisions by the certified mass.
+    /// Charge the shared graph budget throughout preparation and check cancellation before publication.
     fn build(
         mass: Real,
         forces: ForceFieldDefinition3,
@@ -250,7 +278,9 @@ impl PointMassDynamics3 {
 /// Attempted physical step, including its model and native proof or typed rejection.
 #[derive(Clone, Debug)]
 pub struct PointMassStep3 {
+    /// Model whose equations and mass generated this step.
     model: PointMassDynamics3,
+    /// Step status and the enclosure evidence issued by the field verifier.
     native: PicardReport<6>,
 }
 impl PointMassStep3 {
@@ -266,7 +296,9 @@ impl PointMassStep3 {
 /// Whole-horizon physical evolution with retained model and qualified native prefix.
 #[derive(Clone, Debug)]
 pub struct PointMassEvolution3 {
+    /// Model retained across every attempted segment.
     model: PointMassDynamics3,
+    /// Native attempt history, certified prefix and whole-horizon status.
     native: EvolutionReport<6>,
 }
 impl PointMassEvolution3 {

@@ -7,12 +7,15 @@ use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperlattice_interval::BoxN;
 use hyperphysics::{ForceAccumulator3, ForceContribution3, Real, Vector3};
 use std::{hint::black_box, time::Instant};
+/// Start each preparation or verification with the default enclosure policy and fresh counters.
 fn b() -> EnclosureBudget {
     EnclosureBudget::new(EnclosurePolicy::default())
 }
+/// Build a closed interval from integer bounds on the specified binary grid.
 fn d(l: i64, u: i64, e: i32) -> DyadicInterval {
     DyadicInterval::new(l.into(), u.into(), e).unwrap()
 }
+/// Verify the tube and endpoint of a quarter-step from rest, then measure preparation, prepared reuse and their combined cost.
 fn main() {
     let iterations: u32 = std::env::var("PHYSICS_FLOW_ITERATIONS")
         .map(|v| v.parse().unwrap())

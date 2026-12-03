@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Structural degree and partial candidate bindings (2026-12-03)
+
+Rebuild cached solver classifications for positive integer powers above
+`u32::MAX`. Their structural degree now saturates at `u32::MAX`, as it
+already did for products. The expression retains its full signed exponent
+for evaluation and differentiation.
+
+Candidate certification and active-set auditing now require the bindings
+referenced by each source row. Supply a value even for a symbol whose
+quadratic coefficient cancels. An unrelated model column can be omitted
+from the candidate when evaluating an affine row. Missing operands are
+reported using their source expression labels.
+
 ## Circle incidence at a sketch candidate (2026-12-03)
 
 Regenerate lowered problems and certificates that place a planar or projected
