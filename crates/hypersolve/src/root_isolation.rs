@@ -247,6 +247,60 @@ impl UnivariateSturmSequence {
     ) -> Option<usize> {
         sturm_count(self, lower, upper, policy.certified_only())
     }
+
+    /// Recount retained isolators using closed bounds for explicit point witnesses
+    /// and half-open ownership for positive-width unwitnessed intervals.
+    /// The signs of the leading terms at both infinities give its total real
+    /// root count. Right-hand variations at a selected root's upper bound
+    /// identify its position in that count, even for repeated roots.
+    pub(super) fn certifies_complete_selection(
+        &self,
+        intervals: &[IsolatedRootInterval],
+        policy: PredicatePolicy,
+    ) -> Option<bool> {
+        let policy = policy.certified_only();
+        let mut negative = Vec::with_capacity(self.polynomials.len());
+        let mut positive = Vec::with_capacity(self.polynomials.len());
+        for member in &self.polynomials {
+            let leading = compare_reals(member.last()?, &Real::zero(), policy).value()?;
+            if leading == Ordering::Equal {
+                return None;
+            }
+            positive.push(leading);
+            negative.push(if member.len() % 2 == 0 {
+                leading.reverse()
+            } else {
+                leading
+            });
+        }
+        let total = sign_variations_for_orderings(&negative)
+            .checked_sub(sign_variations_for_orderings(&positive))?;
+        if total != intervals.len() {
+            return Some(false);
+        }
+        let mut positions = std::collections::HashSet::new();
+        for interval in intervals {
+            let upper = evaluate_sturm_at(self, &interval.upper, policy)?;
+            let owns_one = match compare_reals(&interval.lower, &interval.upper, policy).value()? {
+                Ordering::Greater => false,
+                Ordering::Equal => upper.polynomial_sign == Ordering::Equal,
+                Ordering::Less => {
+                    let lower = evaluate_sturm_at(self, &interval.lower, policy)?;
+                    // Explicit point witnesses use closed bounds, just as in refinement.
+                    // V(lower) - V(upper) counts only (lower, upper].
+                    let lower_root_is_owned =
+                        interval.exact_root.is_some() && lower.polynomial_sign == Ordering::Equal;
+                    lower.variations.checked_sub(upper.variations)
+                        == Some(usize::from(!lower_root_is_owned))
+                }
+            };
+            if interval.distinct_root_count != 1 || !owns_one || !positions.insert(upper.variations)
+            {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
 }
 
 /// Report for isolating roots of one active univariate equality residual.

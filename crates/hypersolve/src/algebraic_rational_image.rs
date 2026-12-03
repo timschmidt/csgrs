@@ -28,7 +28,7 @@ use hyperlimit::{PredicatePolicy, compare_reals};
 
 use crate::RealInterval;
 
-use crate::algebraic::sort_reals_exact;
+use crate::algebraic::sort_reals_with_policy;
 use hyperreal::{Rational, Real};
 
 use crate::algebraic::{
@@ -61,6 +61,7 @@ use crate::root_isolation::{
     refine_isolated_univariate_polynomial_interval, square_free_part,
 };
 
+/// Maximum combined degree admitted by the direct nonlinear rational-image elimination.
 const MAX_RATIONAL_IMAGE_SYLVESTER_DIMENSION: usize = 16;
 
 /// Status for constructing a rational-function image of a represented root.
@@ -71,6 +72,8 @@ pub enum AlgebraicRootRationalImageStatus {
     /// Evaluation certified that the image is disjoint from a requested
     /// closed target interval, so no representation was constructed.
     ImageIntervalDisjoint,
+    /// The lower endpoint of the requested closed target exceeds its upper endpoint.
+    InvalidTargetInterval,
     /// The input represented root failed structural validation.
     InvalidEvidence,
     /// The numerator polynomial is empty or unsupported.
@@ -124,48 +127,78 @@ pub struct AlgebraicRootRationalImageReport {
     pub message: Option<String>,
 }
 
+/// Evidence shared by several numerators evaluated on the same selected source and authored denominator.
 struct RationalImageBatchContext<'a> {
+    /// Selection shared by all component maps.
     root: &'a AlgebraicRootRepresentation,
+    /// Original denominator whose zeros constrain every component.
     denominator_coefficients: &'a [Real],
+    /// Denominator value or enclosure computed once on the original selection.
     denominator_evaluation: AlgebraicRootPolynomialEvaluationReport,
+    /// Lazy pole or refined interval proof shared across this batch.
     strengthened_domain: OnceLock<RationalImageDomainEvidence>,
+    /// Lazy primitive source coefficients for direct elimination.
     source_polynomial: OnceLock<Option<Vec<Real>>>,
+    /// Certified predicate stages used for evaluation and selection.
     policy: PredicatePolicy,
 }
 
 #[derive(Clone, Copy, Default)]
+/// Optional borrowed caches for map algebra that can be reused independently of the selected interval.
 struct RationalImageRetention<'a> {
+    /// Optional cache of coefficient normalization and reduction.
     direct_map: Option<&'a OnceLock<Option<DirectRationalMap>>>,
+    /// Optional cache of the prepared source coefficients.
     source_polynomial: Option<&'a OnceLock<Option<Vec<Real>>>>,
+    /// Optional cache of the image eliminant before selecting a real root.
     resultant_polynomial: Option<&'a OnceLock<Option<Vec<Real>>>>,
 }
 
+/// Outcome of checking the original denominator more closely on the selected source root.
 enum RationalImageDomainEvidence {
+    /// Keep the existing denominator evaluation.
     Unchanged,
+    /// The denominator vanishes at the selected source value.
     CertifiedPole,
-    Refined(Box<RefinedRationalImageDomain>),
+    /// A narrower source bracket yielded usable denominator evidence.
+    Refined(
+        /// Replacement selection and its matching evaluation.
+        Box<RefinedRationalImageDomain>,
+    ),
 }
 
+/// A narrowed selection paired with the denominator evaluation on those same bounds.
 struct RefinedRationalImageDomain {
+    /// Refined interval selecting the same source root.
     root: AlgebraicRootRepresentation,
+    /// Replacement denominator report evaluated on the refined bounds.
     denominator_evaluation: AlgebraicRootPolynomialEvaluationReport,
 }
 
+/// Reduced map algebra used only after checking the domain of the authored denominator.
 struct DirectRationalMap {
+    /// Normalized numerator in increasing power order.
     numerator: Vec<Real>,
+    /// Normalized denominator on the admitted source domain.
     denominator: Vec<Real>,
+    /// Proved constant quotient when the coefficient vectors are proportional.
     constant_value: Option<Real>,
+    /// Lazy numerator and denominator reduced modulo the defining source polynomial.
     source_reduced_map: OnceLock<Option<Box<DirectRationalMap>>>,
+    /// Shared coefficients of p′q−pq′ for derivative bounds.
     derivative_numerator: OnceLock<Option<Vec<Real>>>,
+    /// Numerator and denominator scaled together to integer coefficients.
     cleared_coefficients: OnceLock<Option<(Vec<Real>, Vec<Real>)>>,
 }
 
 impl<'a> RationalImageBatchContext<'a> {
+    /// Evaluate the common denominator once before visiting component numerators.
     fn new(
         root: &'a AlgebraicRootRepresentation,
         denominator_coefficients: &'a [Real],
         policy: PredicatePolicy,
     ) -> Self {
+        let policy = policy.certified_only();
         Self {
             root,
             denominator_coefficients,
@@ -180,6 +213,7 @@ impl<'a> RationalImageBatchContext<'a> {
         }
     }
 
+    /// Evaluate one component on the shared domain, reusing a refined denominator proof when available.
     fn transform(&self, numerator_coefficients: &[Real]) -> AlgebraicRootRationalImageReport {
         let mut root = self.root;
         let mut evaluation = evaluate_rational_expression_with_denominator_evaluation(
@@ -261,12 +295,19 @@ pub fn transform_algebraic_root_rational_images<const N: usize>(
 /// but does not populate the elimination cache. Resource exhaustion therefore
 /// cannot become a retained negative result that prevents a later retry.
 pub struct AlgebraicRootRationalMap {
+    /// Defining coefficients used to match a root to this map’s elimination cache.
     source_polynomial_coefficients: Vec<Real>,
+    /// Authored numerator retained for evaluation and diagnostics.
     numerator_coefficients: Vec<Real>,
+    /// Authored denominator retained for every pole check.
     denominator_coefficients: Vec<Real>,
+    /// Lazy algebraic reduction shared across matched roots.
     direct_map: OnceLock<Option<DirectRationalMap>>,
+    /// Primitive coefficients for matching source equations.
     source_polynomial: OnceLock<Option<Vec<Real>>>,
+    /// Eliminant shared across matched roots before interval selection.
     resultant_polynomial: OnceLock<Option<Vec<Real>>>,
+    /// Certified policy stages retained at map creation.
     policy: PredicatePolicy,
 }
 
@@ -278,6 +319,7 @@ impl AlgebraicRootRationalMap {
         denominator_coefficients: &[Real],
         policy: PredicatePolicy,
     ) -> Self {
+        let policy = policy.certified_only();
         Self {
             source_polynomial_coefficients: source_polynomial_coefficients.to_vec(),
             numerator_coefficients: numerator_coefficients.to_vec(),
@@ -306,6 +348,7 @@ impl AlgebraicRootRationalMap {
         self.transform_with_target(root, Some(target))
     }
 
+    /// Apply the prepared map to one selected source. A different defining equation requires fresh elimination data.
     fn transform_with_target(
         &self,
         root: &AlgebraicRootRepresentation,
@@ -394,6 +437,7 @@ pub fn transform_algebraic_root_rational_image_in_interval(
     )
 }
 
+/// Evaluate the original quotient and construct its selected image, optionally pruning against closed bounds.
 fn transform_algebraic_root_rational_image_with_target(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: &[Real],
@@ -401,6 +445,7 @@ fn transform_algebraic_root_rational_image_with_target(
     target: Option<&AlgebraicPolynomialValueInterval>,
     policy: PredicatePolicy,
 ) -> AlgebraicRootRationalImageReport {
+    let policy = policy.certified_only();
     let evaluation = evaluate_rational_expression_at_algebraic_root(
         root,
         numerator_coefficients,
@@ -418,6 +463,7 @@ fn transform_algebraic_root_rational_image_with_target(
     )
 }
 
+/// Check the requested target order and strengthen the denominator proof before using the retained map.
 fn transform_algebraic_root_rational_image_with_evaluation(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: &[Real],
@@ -427,6 +473,29 @@ fn transform_algebraic_root_rational_image_with_evaluation(
     evaluation: AlgebraicRootRationalEvaluationReport,
     retention: RationalImageRetention<'_>,
 ) -> AlgebraicRootRationalImageReport {
+    if let Some(bounds) = target {
+        let failure = match compare_reals(&bounds.lower, &bounds.upper, policy).value() {
+            Some(Ordering::Less | Ordering::Equal) => None,
+            Some(Ordering::Greater) => Some((
+                AlgebraicRootRationalImageStatus::InvalidTargetInterval,
+                "rational image target bounds are reversed",
+            )),
+            None => Some((
+                AlgebraicRootRationalImageStatus::Undecided,
+                "could not certify rational image target order",
+            )),
+        };
+        if let Some((status, message)) = failure {
+            return rational_image_report(
+                status,
+                numerator_coefficients,
+                denominator_coefficients,
+                evaluation,
+                RationalImageArtifacts::default(),
+                Some(message.into()),
+            );
+        }
+    }
     let (refined_root, evaluation) = strengthen_rational_image_domain_evidence(
         root,
         numerator_coefficients,
@@ -446,6 +515,7 @@ fn transform_algebraic_root_rational_image_with_evaluation(
     )
 }
 
+/// Select a point, direct eliminant or quotient of represented polynomial images, carrying the source domain report through failures.
 fn transform_algebraic_root_rational_image_with_domain_evaluation(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: &[Real],
@@ -832,6 +902,7 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
     }
 }
 
+/// When an enclosure straddles a potential pole, reuse the numerator with a stronger denominator proof or record the actual pole.
 fn strengthen_rational_image_domain_evidence(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: &[Real],
@@ -872,6 +943,7 @@ fn strengthen_rational_image_domain_evidence(
     }
 }
 
+/// Test vanishing at the owned root and boundedly narrow its interval when the denominator enclosure includes zero.
 fn strengthen_rational_image_denominator(
     root: &AlgebraicRootRepresentation,
     denominator_coefficients: &[Real],
@@ -961,6 +1033,7 @@ fn strengthen_rational_image_denominator(
     RationalImageDomainEvidence::Unchanged
 }
 
+/// Replace a provisional quotient evaluation by a pole verdict once source incidence certifies denominator zero.
 fn mark_rational_image_evaluation_as_certified_pole(
     evaluation: &mut AlgebraicRootRationalEvaluationReport,
 ) {
@@ -972,6 +1045,7 @@ fn mark_rational_image_evaluation_as_certified_pole(
         Some("the authored denominator vanishes at the selected algebraic root".to_owned());
 }
 
+/// Try the constant and Möbius cases, then a source-reduced rational map and bounded elimination with image selection.
 fn direct_rational_image_representation(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: &[Real],
@@ -1120,6 +1194,7 @@ fn direct_rational_image_representation(
     Some(representation)
 }
 
+/// Use numerator and denominator of degree at most one to transport an accepted selection by a linear-fractional map.
 fn direct_mobius_image_representation(
     root: &AlgebraicRootRepresentation,
     direct_map: &DirectRationalMap,
@@ -1157,6 +1232,7 @@ fn direct_mobius_image_representation(
     representation.is_valid().then_some(representation)
 }
 
+/// Replace numerator and denominator by their remainders on the defining source relation and rebuild the reduced map.
 fn reduce_rational_map_modulo_source(
     direct_map: &DirectRationalMap,
     source_polynomial: &[Real],
@@ -1175,6 +1251,7 @@ fn reduce_rational_map_modulo_source(
     direct_rational_map(&numerator, &denominator, policy)
 }
 
+/// Recover a point when a linear carrier, repeated quadratic or linear square-free factor determines one value.
 fn promote_linear_square_free_image_root(
     representation: AlgebraicRootRepresentation,
     policy: PredicatePolicy,
@@ -1224,6 +1301,7 @@ fn promote_linear_square_free_image_root(
     promote_image_root_candidate(representation, root, policy)
 }
 
+/// Replace an interval representation by a candidate point only after checking its bounds and defining equation.
 fn promote_image_root_candidate(
     representation: AlgebraicRootRepresentation,
     root: Real,
@@ -1250,6 +1328,7 @@ fn promote_image_root_candidate(
     canonical_linear_value_representation(&representation, root)
 }
 
+/// Trim and normalize map storage, recognize proportional coefficients and cancel rational common factors after domain admission.
 fn direct_rational_map(
     numerator_coefficients: &[Real],
     denominator_coefficients: &[Real],
@@ -1305,6 +1384,7 @@ fn direct_rational_map(
     })
 }
 
+/// Require all coefficients to vanish, using exact rational comparisons when available.
 fn is_exact_zero_polynomial(polynomial: &[Real], policy: PredicatePolicy) -> bool {
     if polynomial
         .iter()
@@ -1322,6 +1402,7 @@ fn is_exact_zero_polynomial(polynomial: &[Real], policy: PredicatePolicy) -> boo
     })
 }
 
+/// Clear all numerator and denominator coefficients with a shared positive scale so their quotient is preserved.
 fn clear_rational_map_denominators(
     numerator: &[Real],
     denominator: &[Real],
@@ -1340,6 +1421,7 @@ fn clear_rational_map_denominators(
     Some((numerator, denominator))
 }
 
+/// Construct the eliminant of the source and p−yq, using quotient-ring arithmetic or exact interpolation.
 fn resultant_polynomial_for_rational_image(
     source_polynomial: &[Real],
     numerator: &[Real],
@@ -1363,6 +1445,7 @@ fn resultant_polynomial_for_rational_image(
     trim_real_polynomial(primitive_integer_polynomial(&polynomial)?, policy)
 }
 
+/// Transport a singleton or the endpoints of a monotone, pole-free branch through the rational map.
 fn rational_image_interval(
     interval: &IsolatedRootInterval,
     numerator: &[Real],
@@ -1379,6 +1462,7 @@ fn rational_image_interval(
     )
 }
 
+/// Certify a single root of the image carrier in a transported enclosure, refining the source within its allowance.
 fn certified_rational_image_interval(
     root: &AlgebraicRootRepresentation,
     numerator: &[Real],
@@ -1402,6 +1486,7 @@ fn certified_rational_image_interval(
     )
 }
 
+/// Use monotonicity on a pole-free interval or enclose numerator times reciprocal denominator on the whole source box.
 fn rational_image_enclosure(
     interval: &IsolatedRootInterval,
     numerator: &[Real],
@@ -1417,13 +1502,12 @@ fn rational_image_enclosure(
         upper: interval.upper.clone(),
     };
     let derivative_interval = evaluate_interval_polynomial(derivative_numerator, &source, policy)?;
-    let derivative_sign = interval_strict_sign(&derivative_interval, policy)?;
-    if derivative_sign != Ordering::Equal {
+    if interval_excludes_zero(&derivative_interval, policy)? {
         return rational_image_interval(interval, numerator, denominator, policy);
     }
     let numerator_interval = evaluate_interval_polynomial(numerator, &source, policy)?;
     let denominator_interval = evaluate_interval_polynomial(denominator, &source, policy)?;
-    if interval_strict_sign(&denominator_interval, policy)? == Ordering::Equal {
+    if !interval_excludes_zero(&denominator_interval, policy)? {
         return None;
     }
     let lower_reciprocal =
@@ -1446,6 +1530,7 @@ fn rational_image_enclosure(
     })
 }
 
+/// Evaluate numerator and denominator at one exact point and divide only when a reciprocal can be constructed.
 fn evaluate_rational_polynomial(
     numerator: &[Real],
     denominator: &[Real],
@@ -1457,6 +1542,7 @@ fn evaluate_rational_polynomial(
     Some(numerator * crate::policy_division::reciprocal_with_policy(&denominator, policy)?)
 }
 
+/// Test coefficient proportionality and recover the common ratio from a nonzero denominator pivot.
 fn constant_rational_map_value(
     numerator: &[Real],
     denominator: &[Real],
@@ -1529,6 +1615,7 @@ fn constant_rational_map_value(
         .then_some(scale)
 }
 
+/// Form p′q−pq′, whose sign controls monotonicity wherever the original denominator stays nonzero.
 fn rational_derivative_numerator(
     numerator: &[Real],
     denominator: &[Real],
@@ -1552,6 +1639,7 @@ fn rational_derivative_numerator(
     )
 }
 
+/// Multiply each positive-power coefficient by its original exponent, dropping the constant term.
 fn derivative_coefficients(polynomial: &[Real]) -> Vec<Real> {
     polynomial
         .iter()
@@ -1561,6 +1649,7 @@ fn derivative_coefficients(polynomial: &[Real]) -> Vec<Real> {
         .collect()
 }
 
+/// Enclose polynomial values over ordered finite bounds with interval Horner arithmetic.
 fn evaluate_interval_polynomial(
     polynomial: &[Real],
     point: &RealInterval,
@@ -1589,6 +1678,7 @@ fn evaluate_interval_polynomial(
     Some(value)
 }
 
+/// Add corresponding endpoints of two closed enclosures.
 fn interval_add(left: RealInterval, right: &RealInterval) -> RealInterval {
     RealInterval {
         lower: left.lower + right.lower.clone(),
@@ -1596,6 +1686,7 @@ fn interval_add(left: RealInterval, right: &RealInterval) -> RealInterval {
     }
 }
 
+/// Enclose the four endpoint products using rational bounds when available and policy comparisons otherwise.
 fn interval_mul(
     left: &RealInterval,
     right: &RealInterval,
@@ -1620,25 +1711,22 @@ fn interval_mul(
         left.upper.clone() * right.lower.clone(),
         left.upper.clone() * right.upper.clone(),
     ];
-    sort_reals_exact(&mut products, policy)?;
+    sort_reals_with_policy(&mut products, policy)?;
     Some(RealInterval {
         lower: products[0].clone(),
         upper: products[3].clone(),
     })
 }
 
-fn interval_strict_sign(interval: &RealInterval, policy: PredicatePolicy) -> Option<Ordering> {
+/// Test whether both closed bounds enclose only positive or only negative values.
+/// Either unresolved endpoint comparison leaves separation undecided.
+fn interval_excludes_zero(interval: &RealInterval, policy: PredicatePolicy) -> Option<bool> {
     let lower = compare_reals(&interval.lower, &Real::zero(), policy).value()?;
     let upper = compare_reals(&interval.upper, &Real::zero(), policy).value()?;
-    if lower == Ordering::Greater {
-        Some(Ordering::Greater)
-    } else if upper == Ordering::Less {
-        Some(Ordering::Less)
-    } else {
-        Some(Ordering::Equal)
-    }
+    Some(lower == Ordering::Greater || upper == Ordering::Less)
 }
 
+/// Multiply each coefficient by the supplied scalar in its original order.
 fn polynomial_scale(polynomial: &[Real], scale: &Real) -> Vec<Real> {
     polynomial
         .iter()
@@ -1646,6 +1734,7 @@ fn polynomial_scale(polynomial: &[Real], scale: &Real) -> Vec<Real> {
         .collect()
 }
 
+/// Subtract corresponding powers, supplying zero beyond the shorter coefficient vector.
 fn polynomial_sub(left: &[Real], right: &[Real]) -> Vec<Real> {
     let len = left.len().max(right.len());
     (0..len)
@@ -1656,6 +1745,7 @@ fn polynomial_sub(left: &[Real], right: &[Real]) -> Vec<Real> {
         .collect()
 }
 
+/// Convolve the two ascending power arrays, treating empty storage as a zero factor.
 fn polynomial_mul(left: &[Real], right: &[Real]) -> Vec<Real> {
     if left.is_empty() || right.is_empty() {
         return vec![Real::zero()];
@@ -1670,6 +1760,7 @@ fn polynomial_mul(left: &[Real], right: &[Real]) -> Vec<Real> {
     product
 }
 
+/// Discard verified high zero coefficients, declining an unresolved leading sign.
 fn trim_real_polynomial(mut polynomial: Vec<Real>, policy: PredicatePolicy) -> Option<Vec<Real>> {
     while polynomial.len() > 1 {
         let trailing = polynomial.last()?;
@@ -1693,6 +1784,7 @@ fn trim_real_polynomial(mut polynomial: Vec<Real>, policy: PredicatePolicy) -> O
     Some(polynomial)
 }
 
+/// Require nonempty storage with a rational payload for every coefficient.
 fn has_exact_rational_coefficients(polynomial: &[Real]) -> bool {
     !polynomial.is_empty()
         && polynomial
@@ -1700,6 +1792,7 @@ fn has_exact_rational_coefficients(polynomial: &[Real]) -> bool {
             .all(|coefficient| coefficient.exact_rational_ref().is_some())
 }
 
+/// Test strict separation of the evaluated point or enclosure from the closed target. Touching bounds do not prune.
 fn rational_evaluation_is_disjoint(
     evaluation: &AlgebraicRootRationalEvaluationReport,
     target: &AlgebraicPolynomialValueInterval,
@@ -1722,6 +1815,7 @@ fn rational_evaluation_is_disjoint(
     })
 }
 
+/// Translate a failed numerator or denominator construction while preserving evidence and work-limit failures.
 fn polynomial_image_failure_status(
     status: AlgebraicRootPolynomialImageStatus,
     invalid_polynomial: AlgebraicRootRationalImageStatus,
@@ -1743,6 +1837,7 @@ fn polynomial_image_failure_status(
     }
 }
 
+/// Build and validate a linear point representation with the source row and interval identifiers.
 fn exact_constant_representation(
     source: &AlgebraicRootRepresentation,
     value: Real,
@@ -1770,13 +1865,19 @@ fn exact_constant_representation(
 }
 
 #[derive(Default)]
+/// Intermediate and selected root evidence attached to one rational-image outcome.
 struct RationalImageArtifacts {
+    /// Polynomial numerator construction when the fallback reached it.
     numerator_image: Option<AlgebraicRootPolynomialImageReport>,
+    /// Polynomial denominator construction when the fallback reached it.
     denominator_image: Option<AlgebraicRootPolynomialImageReport>,
+    /// Binary division report when the two component images were combined.
     quotient: Option<AlgebraicRootArithmeticReport>,
+    /// Selected final image or failed evidence available for inspection.
     representation: Option<AlgebraicRootRepresentation>,
 }
 
+/// Assemble map coefficients, evaluation, intermediate images and diagnostics, withholding the result on a reached work limit.
 fn rational_image_report(
     mut status: AlgebraicRootRationalImageStatus,
     numerator_coefficients: &[Real],

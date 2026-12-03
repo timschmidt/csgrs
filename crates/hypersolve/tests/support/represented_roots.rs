@@ -2,7 +2,7 @@
 //!
 //! The oracles below never call the represented-root module. A selected
 //! value is checked by exact `Real` replay of its defining polynomial,
-//! certified `hyperreal` signs against its isolating interval, and an
+//! certified `hyperreal` signs against its isolating interval, and a
 //! test-local Sturm count for rational polynomials or Vieta’s relation for
 //! quadratics with nonrational coefficients.
 
@@ -513,7 +513,10 @@ pub enum Authority {
     /// Declines every query, leaving the decision to Hypersolve.
     Defer,
     /// Returns a typed resource refusal from the specialized authority.
-    Refuse(UncertaintyReason),
+    Refuse(
+        /// Reason injected into the authority response to test propagation through the caller.
+        UncertaintyReason,
+    ),
     /// Fails with a typed context error.
     Fail,
 }

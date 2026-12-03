@@ -1462,6 +1462,7 @@ pub(super) fn rational_image_parameter(
         match evidence.status {
             AlgebraicRootRationalImageStatus::Transformed => "transformed",
             AlgebraicRootRationalImageStatus::ImageIntervalDisjoint => "interval-disjoint",
+            AlgebraicRootRationalImageStatus::InvalidTargetInterval => "invalid-target-interval",
             AlgebraicRootRationalImageStatus::InvalidEvidence => "invalid-evidence",
             AlgebraicRootRationalImageStatus::InvalidNumeratorPolynomial => "invalid-numerator",
             AlgebraicRootRationalImageStatus::InvalidDenominatorPolynomial => "invalid-denominator",

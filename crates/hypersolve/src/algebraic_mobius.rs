@@ -12,7 +12,7 @@ use hyperlimit::{PredicatePolicy, compare_reals};
 
 use crate::RealInterval;
 
-use crate::algebraic::sort_reals_exact;
+use crate::algebraic::sort_reals_with_policy;
 use hyperreal::{Rational, Real};
 
 use crate::algebraic::trim_polynomial;
@@ -892,7 +892,7 @@ fn linear_interval_image(
     let first = scale.clone() * interval.lower.clone() + offset.clone();
     let second = scale.clone() * interval.upper.clone() + offset.clone();
     let mut endpoints = [first, second];
-    sort_reals_exact(&mut endpoints, policy)?;
+    sort_reals_with_policy(&mut endpoints, policy)?;
     Some(RealInterval {
         lower: endpoints[0].clone(),
         upper: endpoints[1].clone(),

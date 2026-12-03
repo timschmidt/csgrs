@@ -1543,8 +1543,9 @@ pub trait ApproximationPolicy {
     fn observe_approximate_512(&self);
 }
 
-/// The sign of a represented value: a certified STRICT sign, else an
-/// `APPROXIMATE_512` comparison with zero when `policy` permits and records it.
+/// First seek a strict sign. If the policy permits a terminal comparison,
+/// replay local evidence and sign the explicit witness or both enclosure bounds.
+/// Bounds must agree. Record one receipt when a consumed decision is approximate.
 pub fn represented_policy_sign(
     value: &AlgebraicRootRepresentation,
     policy: &impl ApproximationPolicy,
@@ -1555,24 +1556,33 @@ pub fn represented_policy_sign(
     if !policy.permits_approximate_512() {
         return Classification::Uncertain(UncertaintyReason::Predicate);
     }
-    let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
-    let report = compare_algebraic_root_representations_with_refinement(
-        value,
-        &zero,
-        AlgebraicRootRefinementComparisonConfig {
-            policy: PredicatePolicy::APPROXIMATE_512,
-            ..AlgebraicRootRefinementComparisonConfig::default()
-        },
-    );
-    let Some(order) = matches!(
-        report.comparison.status,
-        AlgebraicRootComparisonStatus::Compared | AlgebraicRootComparisonStatus::SameRepresentation
-    )
-    .then_some(report.comparison.ordering)
-    .flatten() else {
+    if !value.has_valid_local_evidence() {
+        return Classification::Uncertain(UncertaintyReason::Predicate);
+    }
+    let scalar_order = |x: &Real| match hyperlimit::compare_reals(
+        x,
+        &Real::zero(),
+        PredicatePolicy::APPROXIMATE_512,
+    ) {
+        hyperlimit::PredicateOutcome::Decided {
+            value, certainty, ..
+        } => Some((value, certainty == hyperlimit::Certainty::Approximate)),
+        hyperlimit::PredicateOutcome::Unknown { .. } => None,
+    };
+    let result = if let Some(point) = value.exact_point_witness() {
+        scalar_order(point)
+    } else {
+        scalar_order(&value.interval.lower).and_then(|(lower, lower_approximate)| {
+            let (upper, upper_approximate) = scalar_order(&value.interval.upper)?;
+            (lower == upper).then_some((lower, lower_approximate || upper_approximate))
+        })
+    };
+    let Some((order, approximate)) = result else {
         return Classification::Uncertain(UncertaintyReason::Predicate);
     };
-    policy.observe_approximate_512();
+    if approximate {
+        policy.observe_approximate_512();
+    }
     Classification::Decided(match order {
         Ordering::Less => RealSign::Negative,
         Ordering::Equal => RealSign::Zero,

@@ -41,6 +41,7 @@ use crate::root_isolation::{
     square_free_part,
 };
 
+/// Largest sum of source and image degrees admitted by the bounded nonlinear resultant after source reduction.
 const MAX_SYLVESTER_DIMENSION: usize = 8;
 
 /// Status for constructing a polynomial image of a represented algebraic root.
@@ -91,6 +92,7 @@ pub fn transform_algebraic_root_polynomial_image(
     image_coefficients: &[Real],
     policy: PredicatePolicy,
 ) -> AlgebraicRootPolynomialImageReport {
+    let policy = policy.certified_only();
     if let Some(error) = crate::work_budget::exhaustion() {
         return polynomial_image_report(
             AlgebraicRootPolynomialImageStatus::BudgetExhausted,
@@ -299,6 +301,7 @@ pub fn transform_algebraic_root_polynomial_image(
     )
 }
 
+/// Represent a known rational image value by its linear equation and exact singleton, keeping the source identifiers.
 fn exact_constant_image(
     root: &AlgebraicRootRepresentation,
     image: Vec<Real>,
@@ -336,6 +339,7 @@ fn exact_constant_image(
     }
 }
 
+/// Detect q=kP+c by comparing exact rational coefficients. At every selected root of P the image equals c.
 fn exact_constant_source_relation(source: &[Real], image: &[Real]) -> Option<Real> {
     if source.len() <= 1 || source.len() != image.len() {
         return None;
@@ -372,6 +376,7 @@ fn exact_constant_source_relation(source: &[Real], image: &[Real]) -> Option<Rea
     Some(Real::from(constant))
 }
 
+/// Eliminate the source parameter from P(x) and q(x)−y to obtain coefficients of the image carrier up to scale.
 fn resultant_polynomial_for_image(
     source_polynomial: &[Real],
     image_polynomial: &[Real],
@@ -405,6 +410,7 @@ fn resultant_polynomial_for_image(
     trim_owned_exact_rational_polynomial(polynomial)
 }
 
+/// Clear denominators jointly in q and the unit y coefficient, preserving their relative scale in q(x)−y.
 fn primitive_integer_image_relation(image_polynomial: &[Real]) -> Option<(Vec<Real>, Real)> {
     let y_coefficient = Rational::one();
     let mut rationals = image_polynomial
@@ -421,6 +427,7 @@ fn primitive_integer_image_relation(image_polynomial: &[Real]) -> Option<(Vec<Re
     Some((coefficients, image_scale))
 }
 
+/// Map a point or the two endpoints of an interval with certified monotonicity, transporting endpoint inclusion.
 fn polynomial_image_interval(
     interval: &IsolatedRootInterval,
     image_polynomial: &[Real],
@@ -436,6 +443,7 @@ fn polynomial_image_interval(
     )
 }
 
+/// Use the derivative and source refinement to certify a single selected root of the resultant.
 fn certified_polynomial_image_interval(
     source_polynomial: &[Real],
     source_interval: &IsolatedRootInterval,
@@ -453,6 +461,7 @@ fn certified_polynomial_image_interval(
     )
 }
 
+/// Transport endpoint ownership on a monotone interval, otherwise enclose all polynomial values in closed Horner bounds.
 fn polynomial_image_enclosure(
     interval: &IsolatedRootInterval,
     image_polynomial: &[Real],
@@ -479,6 +488,7 @@ fn polynomial_image_enclosure(
     })
 }
 
+/// Read a strict sign or singleton zero from rational interval Horner bounds, declining an inseparable sign.
 fn certify_polynomial_interval_sign(
     polynomial: &[Real],
     interval: &IsolatedRootInterval,
@@ -506,6 +516,7 @@ fn certify_polynomial_interval_sign(
     }
 }
 
+/// Differentiate the ascending power coefficients, scaling each nonconstant term by its exponent.
 fn derivative_coefficients(polynomial: &[Real]) -> Option<Vec<Real>> {
     polynomial
         .iter()
@@ -519,6 +530,7 @@ fn derivative_coefficients(polynomial: &[Real]) -> Option<Vec<Real>> {
         .collect()
 }
 
+/// Evaluate at a rational point by Horner arithmetic, declining coefficients without rational payloads.
 fn evaluate_rational_polynomial(polynomial: &[Real], point: &Real) -> Option<Real> {
     let point = point.exact_rational_ref()?;
     let mut coefficients = polynomial.iter().rev();
@@ -529,6 +541,7 @@ fn evaluate_rational_polynomial(polynomial: &[Real], point: &Real) -> Option<Rea
     Some(Real::from(value))
 }
 
+/// Lift the rational Horner range to exact real endpoints for image selection.
 fn evaluate_interval_polynomial(polynomial: &[Real], point: &RealInterval) -> Option<RealInterval> {
     let value = evaluate_rational_interval_polynomial(polynomial, point)?;
     Some(RealInterval {
@@ -537,6 +550,7 @@ fn evaluate_interval_polynomial(polynomial: &[Real], point: &RealInterval) -> Op
     })
 }
 
+/// Enclose values on rational bounds with the leading sign controlling the first Horner product.
 fn evaluate_rational_interval_polynomial(
     polynomial: &[Real],
     point: &RealInterval,
@@ -580,11 +594,15 @@ fn evaluate_rational_interval_polynomial(
     Some(value)
 }
 
+/// Closed finite rational bounds used by the image and derivative enclosure filters.
 struct RationalValueInterval {
+    /// Least admitted enclosure value.
     lower: Rational,
+    /// Greatest admitted enclosure value.
     upper: Rational,
 }
 
+/// Choose the extremes of all four rational endpoint products.
 fn rational_interval_mul(
     left: &RationalValueInterval,
     right: &RationalValueInterval,
@@ -600,6 +618,7 @@ fn rational_interval_mul(
     Some(RationalValueInterval { lower, upper })
 }
 
+/// Copy the prefix remaining after high rational zeros, keeping one coefficient for a nonempty zero polynomial.
 fn trim_exact_rational_polynomial(polynomial: &[Real]) -> Vec<Real> {
     let mut len = polynomial.len();
     while len > 1
@@ -612,6 +631,7 @@ fn trim_exact_rational_polynomial(polynomial: &[Real]) -> Vec<Real> {
     polynomial[..len].to_vec()
 }
 
+/// Trim high zeros in owned storage and require rational payloads throughout the remaining polynomial.
 fn trim_owned_exact_rational_polynomial(mut polynomial: Vec<Real>) -> Option<Vec<Real>> {
     if polynomial.is_empty() {
         return None;
@@ -630,6 +650,7 @@ fn trim_owned_exact_rational_polynomial(mut polynomial: Vec<Real>) -> Option<Vec
         .then_some(polynomial)
 }
 
+/// Map an exact rational coefficient to its order relative to zero.
 fn rational_sign(value: &Rational) -> Ordering {
     if value.is_negative() {
         Ordering::Less
@@ -640,6 +661,7 @@ fn rational_sign(value: &Rational) -> Ordering {
     }
 }
 
+/// Insertion-sort the rational endpoint products for selection of the lower and upper bound.
 fn sort_rationals(values: &mut [Rational]) -> Option<()> {
     for index in 1..values.len() {
         let mut cursor = index;
@@ -654,6 +676,7 @@ fn sort_rationals(values: &mut [Rational]) -> Option<()> {
     Some(())
 }
 
+/// Pair the authored map with its image outcome. A reached work limit suppresses publication of a representation.
 fn polynomial_image_report(
     mut status: AlgebraicRootPolynomialImageStatus,
     image_coefficients: Vec<Real>,

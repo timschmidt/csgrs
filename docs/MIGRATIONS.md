@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Retained root reports and rational-image targets (2026-12-03)
+
+Handle `AlgebraicRootRationalImageStatus::InvalidTargetInterval` when
+pruning against reversed bounds. Bounds whose order cannot be certified
+give `Undecided`. Equal endpoints specify a valid closed point target.
+
+`represent_univariate_algebraic_roots_from_reports` checks the current active
+equality, its variable and the complete set of selected real roots. Regenerate
+stale reports after editing the problem. Report order may vary, but each
+distinct root must be selected exactly once.
+
+Polynomial evaluation retains coefficients of unresolved sign. Exact root
+arithmetic, affine images and rational maps may return an undecided outcome
+when the sign of a scale or denominator cannot be certified. For a sign
+decision with an explicitly permitted and recorded approximate terminal, use
+`represented_policy_sign`.
+
 ## Univariate root reports for the zero polynomial (2026-12-03)
 
 Handle `IdenticallyZero` in exhaustive matches on `RootIsolationStatus`,

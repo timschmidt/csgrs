@@ -21,7 +21,7 @@ use hyperlimit::{PredicatePolicy, compare_reals};
 
 use crate::RealInterval;
 
-use crate::algebraic::sort_reals_exact;
+use crate::algebraic::sort_reals_with_policy;
 use hyperreal::Real;
 
 use crate::algebraic::{
@@ -37,6 +37,7 @@ use crate::root_isolation::{
     refine_isolated_univariate_polynomial_interval, square_free_part,
 };
 
+/// Maximum degree product used for the bounded interpolation of an independent binary image.
 const MAX_BINARY_RESULTANT_DEGREE: usize = 9;
 
 /// Status for constructing a binary arithmetic image of two algebraic roots.
@@ -110,6 +111,7 @@ pub fn transform_algebraic_roots_binary(
     operation: AlgebraicRootArithmeticOp,
     policy: PredicatePolicy,
 ) -> AlgebraicRootBinaryTransformReport {
+    let policy = policy.certified_only();
     if let Some(error) = crate::work_budget::exhaustion() {
         return binary_report(
             operation,
@@ -351,6 +353,7 @@ pub fn transform_algebraic_roots_binary(
     )
 }
 
+/// Interpolate the eliminant from exact integer samples of the operation-specific resultant and discard a constant carrier.
 fn resultant_polynomial_for_binary_image(
     left_polynomial: &[Real],
     right_polynomial: &[Real],
@@ -388,6 +391,7 @@ fn resultant_polynomial_for_binary_image(
     trim_exact_rational_polynomial(polynomial)
 }
 
+/// Enclose the binary operation on two operand boxes, using the supplied policy to select product or quotient extrema.
 fn binary_image_interval(
     left: &IsolatedRootInterval,
     right: &IsolatedRootInterval,
@@ -435,6 +439,7 @@ fn binary_image_interval(
     })
 }
 
+/// Promote a singleton range to a point only after strict equality and, when needed, replay of the extrema.
 fn certified_binary_point_witness(
     left: &IsolatedRootInterval,
     right: &IsolatedRootInterval,
@@ -465,14 +470,17 @@ fn certified_binary_point_witness(
     }
 }
 
+/// Write xⁿQ(y/x) as ascending coefficients in x for a sampled product image y.
 fn reciprocal_product_polynomial(right_polynomial: &[Real], y: &Real) -> Vec<Real> {
     reversed_ascending_power_products(right_polynomial.iter(), y)
 }
 
+/// Write the cross-multiplied relation for x/y as an ascending polynomial in x, up to the common y scale.
 fn quotient_product_polynomial(right_polynomial: &[Real], y: &Real) -> Vec<Real> {
     reversed_ascending_power_products(right_polynomial.iter().rev(), y)
 }
 
+/// Multiply successive coefficients by ascending powers of y, then reverse into elimination-variable order.
 fn reversed_ascending_power_products<'a>(
     coefficients: impl ExactSizeIterator<Item = &'a Real>,
     y: &Real,
@@ -491,6 +499,7 @@ fn reversed_ascending_power_products<'a>(
     result
 }
 
+/// Substitute c+x or c−x by Horner composition with the indicated linear sign.
 fn compose_with_signed_unit_linear(
     polynomial: &[Real],
     constant: Real,
@@ -507,6 +516,7 @@ fn compose_with_signed_unit_linear(
     result
 }
 
+/// Convolve one coefficient row with c+x or c−x for the next Horner step.
 fn multiply_by_signed_unit_linear_factor(
     polynomial: &[Real],
     constant: Real,
@@ -535,6 +545,7 @@ fn multiply_by_signed_unit_linear_factor(
     result
 }
 
+/// Order the four exact endpoint products under the caller’s policy to bound all products.
 fn interval_mul(
     left: &RealInterval,
     right: &RealInterval,
@@ -546,13 +557,14 @@ fn interval_mul(
         left.upper.clone() * right.lower.clone(),
         left.upper.clone() * right.upper.clone(),
     ];
-    sort_reals_exact(&mut products, policy)?;
+    sort_reals_with_policy(&mut products, policy)?;
     Some(RealInterval {
         lower: products[0].clone(),
         upper: products[3].clone(),
     })
 }
 
+/// Require a divisor enclosure strictly on one side of zero, invert its endpoints and enclose the product.
 fn interval_div(
     left: &RealInterval,
     right: &RealInterval,
@@ -568,7 +580,7 @@ fn interval_div(
     let upper_reciprocal =
         crate::policy_division::reciprocal_after_certified_nonzero(&right.upper).ok()?;
     let mut reciprocal = [lower_reciprocal, upper_reciprocal];
-    sort_reals_exact(&mut reciprocal, policy)?;
+    sort_reals_with_policy(&mut reciprocal, policy)?;
     interval_mul(
         left,
         &RealInterval {
@@ -579,6 +591,7 @@ fn interval_div(
     )
 }
 
+/// Remove powers of the variable from a divisor carrier only when its selected interval excludes zero.
 fn remove_certified_divisor_zero_factors(
     polynomial: &mut Cow<'_, [Real]>,
     interval: &IsolatedRootInterval,
@@ -608,6 +621,7 @@ fn remove_certified_divisor_zero_factors(
     count
 }
 
+/// Test whether zero lies within both closed interval bounds. An unresolved comparison declines the test.
 fn interval_contains_zero(
     interval: &IsolatedRootInterval,
     policy: PredicatePolicy,
@@ -617,6 +631,7 @@ fn interval_contains_zero(
     Some(lower != Ordering::Greater && upper != Ordering::Less)
 }
 
+/// Remove high rational zeros and require a nonconstant survivor for the resultant carrier.
 fn trim_exact_rational_polynomial(mut polynomial: Vec<Real>) -> Option<Vec<Real>> {
     while polynomial.len() > 1 {
         if polynomial.last()?.exact_rational_ref()?.is_zero() {
@@ -628,6 +643,7 @@ fn trim_exact_rational_polynomial(mut polynomial: Vec<Real>) -> Option<Vec<Real>
     (polynomial.len() > 1).then_some(polynomial)
 }
 
+/// Require at least two power coefficients with rational payloads before independent elimination.
 fn has_exact_coefficients(polynomial: &[Real]) -> bool {
     polynomial.len() > 1
         && polynomial
@@ -635,6 +651,7 @@ fn has_exact_coefficients(polynomial: &[Real]) -> bool {
             .all(|coefficient| coefficient.exact_rational_ref().is_some())
 }
 
+/// Retain the operation and selected output unless the enclosing work scope stopped publication.
 fn binary_report(
     operation: AlgebraicRootArithmeticOp,
     mut status: AlgebraicRootBinaryTransformStatus,

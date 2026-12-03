@@ -41239,11 +41239,88 @@ cases have adverse separated intervals in both blocks. The current Interface
 diagonal projection transcript and the automatic two-rate noise horizon
 regression both passed. The timing observations refer to the archived builds.
 
+## Represented values, retained root sets and planar length constraints (3 December 2026)
+
+The Hypersolve all-feature library inventory at a79708639 lacked attached
+documentation on 393 ordinary declarations. Reviewed the undocumented
+declarations in `crates/hypersolve/src/algebraic.rs`,
+`crates/hypersolve/src/algebraic_binary.rs`,
+`crates/hypersolve/src/algebraic_polynomial_image.rs` and
+`crates/hypersolve/src/algebraic_rational_image.rs`. Private and public
+library JSON now reports zero missing ordinary declarations in those four
+files in both configurations. Across Hypersolve, 212 remain with all features
+and 179 with defaults disabled. Test bodies, other Cargo configurations
+and inherited trait documentation require separate review.
+
+For P6, P8, P9 and P19, traced exact point and interval operands through
+Horner evaluation, rational denominator checks, scalar arithmetic, affine
+images and prepared, batched and target-pruned rational maps. A trigonometric
+identity hiding the positive value 2⁻²⁰⁴⁸ reproduced four incorrect outcomes
+on the starting revision. The linear coefficient disappeared, a nonzero
+denominator became a pole, a nonzero product became exact zero and an
+invertible affine map acquired zero scale. Construction now uses certified
+predicates and retains an unresolved coefficient in the exact expression.
+The qualified sign consumer replays the point or enclosure and records a
+consumed terminal. The new integration suite exercises both policies,
+reversed target bounds, and a strict pass after an approximate decision.
+
+Checked retained isolation reports against the live source equation.
+One Sturm chain per nonconstant retained row supplies the number of distinct
+real roots and the rank selected by each interval. Missing, duplicated or
+moved roots fail replay. Reordering the selections remains valid. Exact point
+witnesses use closed bounds. Positive-width unwitnessed partitions exclude
+the lower bound. A two-root fixture distinguishes these conventions.
+`crates/hypersolve/tests/algebraic_value_evidence.rs` preserves these failures
+and their valid controls. A separate test expands (y−1)⁷⁰ with independent
+arbitrary-precision binomial coefficients. Its middle term overflowed the
+previous fixed-width oracle.
+
+Reviewed the ratio, ordered length difference, minor arc and directed arc
+sweep arms of `SketchSolveProblem::lower_constraint` and their form reports.
+The ratio requires positive denominator length. The difference needs the
+specified difference to be nonnegative and the squared-length branch guard after elimination. Both
+arc packages enforce endpoint incidence and a positive original radius.
+The directed package retains the signed cross-product guard and the major
+angle complement. Seven focused arc tests exercised candidate radius changes,
+semicircles, coincident ends and quarter-turn orientation. The projected
+3D segment reuses the planar sweep expressions after projecting its direction
+and adds the workplane unit-quaternion equation. Two projected sweep tests
+passed, including the major arc in an identity workplane.
+
+Checked five historical sections of `INTERVAL_REFACTOR_PROGRESS.md` against
+their archive tree digests. The machine profile and exact radius experiments
+each restored all 41 owner artifact hashes. Nine exact radius binaries exceeded
+the file cap by growing 4,144–4,488 bytes. The borrowed-radius and square-root
+experiments restored 41 and 57 owner artifact hashes respectively. The FOC
+order-image archive restores both native probe hashes and the WASM probe hash.
+Its test-only candidate failed the retained-data section cap. These observations
+describe archived builds. The current Hyperreal GMP catalog regression passed.
+
+Focused all-feature Hypersolve checks passed 688 library tests and 130
+integration tests covering represented roots, policy signs, rational images
+and sketch domains. With defaults disabled, 46 root and sign tests passed.
+Four downstream Hypercurve tests exercised parameter-map reuse, conjugates,
+coordinate order and cusp images. Private HTML for both crates and private
+Hypersolve library JSON built with warnings denied in both configurations.
+
+The expanded all-feature integration harness includes Rustdoc on all nine new
+test bodies and a registration for each. Test-target Rustdoc needed the
+matching library metadata from Cargo check. It exposed one missing tuple
+field in `crates/hypersolve/tests/support/represented_roots.rs`. After documenting
+the injected refusal reason, all 69 ordinary declarations emitted for this
+target and its support modules have attached documentation. Eleven
+derived trait members have no locally attached prose.
+
+All-feature Clippy passed with warnings denied for every Hypersolve target
+and the Hypercurve library. Workspace formatting and the retention-budget
+check passed. The file-scope inventory read all 4,641 tracked paths,
+including 3,048 Rust files.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-16: retained machine interval ownership fails current runtime gate”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `LengthRatioLines2`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-16: current widening witness retained; delegation rejected”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `PointLineDistance2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with owning-crate implementations and remaining build/support files.

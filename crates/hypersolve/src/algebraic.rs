@@ -463,12 +463,12 @@ pub enum AlgebraicRootRepresentationStatus {
     IdenticallyZero,
     /// The upstream isolation row was unsupported or undecided.
     UnsupportedIsolationStatus,
-    /// The isolation report did not identify a solver symbol.
+    /// A finite root report omitted its symbol, or a retained symbol is absent from the problem.
     MissingSymbol,
-    /// The row could not be extracted as an exact-rational univariate
-    /// polynomial.
+    /// The current row is missing, inactive, not an equality, or fails extraction
+    /// as a univariate polynomial matching the reported variable.
     MissingPolynomial,
-    /// At least one interval failed representation validation.
+    /// The retained census contradicts the current equality, or an interval failed validation.
     InvalidEvidence,
 }
 
@@ -499,23 +499,34 @@ pub fn represent_univariate_algebraic_roots(
     config: RootIsolationConfig,
 ) -> Vec<AlgebraicRootRepresentationReport> {
     let reports = isolate_univariate_polynomial_roots_with_config(analysis, config.clone());
-    represent_univariate_algebraic_roots_from_reports(analysis, &reports, config.policy)
+    reports
+        .iter()
+        .map(|report| {
+            represent_one_report(
+                analysis.problem(),
+                report,
+                config.policy.certified_only(),
+                false,
+            )
+        })
+        .collect()
 }
 
 /// Build represented algebraic roots from existing isolation reports.
 ///
-/// The caller supplies the isolation reports so path/curve code can preserve a
-/// previous isolation pass and still obtain persistent algebraic-root objects.
-/// Reports are matched by `constraint_index`; inactive and non-equality rows
-/// are rejected by construction rather than guessed from residual text.
+/// Reuse the supplied interval endpoints and order. Match each successful report
+/// to the current active equality and symbol, then check its complete distinct-root
+/// census against that polynomial. A Sturm chain replays the bounds without
+/// rerunning subdivision. An unavailable sign leaves the census undecided.
 pub fn represent_univariate_algebraic_roots_from_reports(
     analysis: &ProblemAnalysis<'_>,
     reports: &[UnivariateRootIsolationReport],
     policy: PredicatePolicy,
 ) -> Vec<AlgebraicRootRepresentationReport> {
+    let policy = policy.certified_only();
     reports
         .iter()
-        .map(|report| represent_one_report(analysis.problem(), report, policy))
+        .map(|report| represent_one_report(analysis.problem(), report, policy, true))
         .collect()
 }
 
@@ -1179,6 +1190,7 @@ pub fn algebraic_root_affine_relation(
     None
 }
 
+/// Compare selected point witnesses or count common roots in the intersection of the two owned intervals.
 fn admitted_represented_roots_share_isolated_common_root(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -1261,8 +1273,7 @@ pub(super) fn admitted_exact_point_is_represented_root(
 /// supported. These operations transform retained algebraic evidence rather
 /// than sampling approximations. Direct identity and point paths replay stored
 /// source evidence under `STRICT`, as does endpoint ownership for negation.
-/// Other decisions use the applicable predicate policy. A STRICT caller never crosses an
-/// implicit `APPROXIMATE_512` terminal. Unsupported algebraic arithmetic
+/// Scalar zero tests and construction decisions use the certified stages of the chosen policy. Unsupported algebraic arithmetic
 /// remains explicit. This follows the exact-object rule from the
 /// exact-geometric-computation model.
 pub fn arithmetic_algebraic_root_representations(
@@ -1271,6 +1282,7 @@ pub fn arithmetic_algebraic_root_representations(
     operation: AlgebraicRootArithmeticOp,
     policy: PredicatePolicy,
 ) -> AlgebraicRootArithmeticReport {
+    let policy = policy.certified_only();
     if let Some(error) = crate::work_budget::exhaustion() {
         return algebraic_arithmetic_report(
             operation,
@@ -1368,6 +1380,7 @@ pub(super) fn algebraic_root_payload_replays_strictly(root: &AlgebraicRootRepres
 }
 
 #[inline]
+/// Require both saved admissions and strict replay of their current payloads before comparing selections.
 fn algebraic_root_comparison_inputs_replay_strictly(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -1393,6 +1406,7 @@ fn compare_algebraic_values(
 }
 
 #[inline]
+/// Read a rational sign directly and otherwise compare the exact value to zero under the given policy.
 fn algebraic_value_sign(value: &Real, policy: PredicatePolicy) -> Option<Ordering> {
     if let Some(value) = value.exact_rational_ref() {
         return Some(if value.is_negative() {
@@ -1406,6 +1420,7 @@ fn algebraic_value_sign(value: &Real, policy: PredicatePolicy) -> Option<Orderin
     compare_reals(value, &Real::zero(), policy).value()
 }
 
+/// Check rational opposite values or the retained structural negation of two scalar expressions.
 fn exact_values_are_negations(left: &Real, right: &Real) -> bool {
     if let (Some(left), Some(right)) = (left.exact_rational_ref(), right.exact_rational_ref()) {
         return rational_values_are_negations(left, right);
@@ -1414,6 +1429,7 @@ fn exact_values_are_negations(left: &Real, right: &Real) -> bool {
 }
 
 #[inline]
+/// Compare signs and stored numerator and denominator magnitudes, treating two zeros alike.
 fn rational_values_are_negations(left: &Rational, right: &Rational) -> bool {
     if left.is_zero() || right.is_zero() {
         left.is_zero() && right.is_zero()
@@ -1424,6 +1440,7 @@ fn rational_values_are_negations(left: &Rational, right: &Rational) -> bool {
     }
 }
 
+/// Reject the operation after a saved admission disagrees with the current operand.
 fn stale_arithmetic_input_report(
     operation: AlgebraicRootArithmeticOp,
 ) -> AlgebraicRootArithmeticReport {
@@ -1494,6 +1511,7 @@ fn replay_rational_arithmetic_input(root: &AlgebraicRootRepresentation) -> Optio
     Some(value.is_zero())
 }
 
+/// Replay the required point operands and evaluate their scalar operation. A binary operation needs two witnesses.
 fn arithmetic_with_exact_point_operands(
     left: &AlgebraicRootRepresentation,
     right: Option<&AlgebraicRootRepresentation>,
@@ -1548,6 +1566,7 @@ fn arithmetic_with_exact_point_operands(
     Some(exact_point_arithmetic_report(operation, result))
 }
 
+/// Return the exact scalar result with the status matching its rational or general real storage.
 fn exact_point_arithmetic_report(
     operation: AlgebraicRootArithmeticOp,
     result: Real,
@@ -1571,6 +1590,7 @@ fn exact_point_arithmetic_report(
 }
 
 #[inline(always)]
+/// Represent the supplied point v by y−v and a closed singleton, preserving the source identifiers.
 pub(crate) fn canonical_linear_value_representation(
     source: &AlgebraicRootRepresentation,
     value: Real,
@@ -1685,13 +1705,14 @@ fn arithmetic_with_one_exact_point_scalar(
     }
 }
 
+/// Select the exact zero product or transport the root by the certified nonzero scale.
 fn multiply_by_exact_scalar_report(
     root: &AlgebraicRootRepresentation,
     scalar: &Real,
     operation: AlgebraicRootArithmeticOp,
     policy: PredicatePolicy,
 ) -> AlgebraicRootArithmeticReport {
-    let Some(ordering) = affine_scale_order(scalar, policy) else {
+    let Some(ordering) = algebraic_value_sign(scalar, policy) else {
         return algebraic_arithmetic_report(
             operation,
             AlgebraicRootArithmeticStatus::Undecided,
@@ -1722,13 +1743,14 @@ fn multiply_by_exact_scalar_report(
     )
 }
 
+/// Require a nonzero scalar and use its exact inverse as the scale of the affine image.
 fn divide_by_exact_scalar_report(
     root: &AlgebraicRootRepresentation,
     scalar: &Real,
     operation: AlgebraicRootArithmeticOp,
     policy: PredicatePolicy,
 ) -> AlgebraicRootArithmeticReport {
-    let Some(ordering) = affine_scale_order(scalar, policy) else {
+    let Some(ordering) = algebraic_value_sign(scalar, policy) else {
         return algebraic_arithmetic_report(
             operation,
             AlgebraicRootArithmeticStatus::Undecided,
@@ -1768,13 +1790,14 @@ fn divide_by_exact_scalar_report(
     )
 }
 
+/// Check the zero-dividend domain or construct the linear-fractional image c/x on its selected branch.
 fn divide_exact_scalar_by_root_report(
     root: &AlgebraicRootRepresentation,
     scalar: &Real,
     operation: AlgebraicRootArithmeticOp,
     policy: PredicatePolicy,
 ) -> AlgebraicRootArithmeticReport {
-    let Some(ordering) = affine_scale_order(scalar, policy) else {
+    let Some(ordering) = algebraic_value_sign(scalar, policy) else {
         return algebraic_arithmetic_report(
             operation,
             AlgebraicRootArithmeticStatus::Undecided,
@@ -1959,6 +1982,7 @@ fn arithmetic_with_same_representation(
     })
 }
 
+/// For ax²+bx+c=0, express the selected square as (−b/a)x−c/a, with a direct constant when b=0.
 fn same_rational_quadratic_square_report(
     left: &AlgebraicRootRepresentation,
     operation: AlgebraicRootArithmeticOp,
@@ -2071,6 +2095,7 @@ fn arithmetic_with_independent_representations(
     })
 }
 
+/// Translate affine image outcomes into arithmetic status while retaining the selected output and diagnostics.
 fn affine_transform_arithmetic_report(
     root: &AlgebraicRootRepresentation,
     scale: Real,
@@ -2110,6 +2135,7 @@ fn affine_transform_arithmetic_report(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Carry the linear-fractional construction and its domain or validation diagnostic into the arithmetic report.
 fn mobius_transform_arithmetic_report(
     root: &AlgebraicRootRepresentation,
     numerator_scale: Real,
@@ -2175,6 +2201,7 @@ pub fn transform_algebraic_root_affine(
     offset: Real,
     policy: PredicatePolicy,
 ) -> AlgebraicRootAffineTransformReport {
+    let policy = policy.certified_only();
     if !root.is_valid()
         || validate_algebraic_root_representation(root, PredicatePolicy::STRICT).status
             != AlgebraicRootValidationStatus::Valid
@@ -2187,7 +2214,7 @@ pub fn transform_algebraic_root_affine(
             Some("algebraic root representation must be valid before transformation".to_owned()),
         );
     }
-    let Some(scale_sign) = affine_scale_order(&scale, policy) else {
+    let Some(scale_sign) = algebraic_value_sign(&scale, policy) else {
         return algebraic_affine_transform_report(
             AlgebraicRootAffineTransformStatus::Undecided,
             scale,
@@ -2277,6 +2304,7 @@ pub fn transform_algebraic_root_affine(
 }
 
 #[cold]
+/// Refine the source selection before applying a decreasing map with a root on a boundary.
 fn transform_affine_after_ownership_refinement(
     root: &AlgebraicRootRepresentation,
     scale: Real,
@@ -2310,6 +2338,7 @@ pub(crate) fn algebraic_root_interval_endpoints_are_roots(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
 ) -> Option<bool> {
+    let policy = policy.certified_only();
     if integer_polynomial_modularly_excludes_endpoint_roots(
         &root.polynomial_coefficients,
         [&root.interval.lower, &root.interval.upper],
@@ -2320,6 +2349,7 @@ pub(crate) fn algebraic_root_interval_endpoints_are_roots(
 }
 
 #[cold]
+/// Evaluate the defining polynomial at each endpoint in order when modular exclusion was inconclusive.
 fn algebraic_root_interval_endpoints_are_roots_slow(
     root: &AlgebraicRootRepresentation,
     policy: PredicatePolicy,
@@ -2339,9 +2369,11 @@ fn algebraic_root_interval_endpoints_are_roots_slow(
     Some(false)
 }
 
+/// Prime below 2³² used for both endpoint Horner evaluations so a modular multiply-add fits u64.
 const ENDPOINT_NONVANISHING_PRIME: u64 = 4_294_967_291;
 
 #[inline(always)]
+/// Certify two nonroots when both integer endpoint evaluations have nonzero residues modulo the test prime.
 fn integer_polynomial_modularly_excludes_endpoint_roots(
     polynomial: &[Real],
     endpoints: [&Real; 2],
@@ -2374,6 +2406,7 @@ fn integer_polynomial_modularly_excludes_endpoint_roots(
 }
 
 #[inline(always)]
+/// Return the signed residue for integer inputs whose numerator magnitude fits a machine u64.
 fn integer_mod_prime(value: &Rational) -> Option<u64> {
     if !value.is_integer() {
         return None;
@@ -2435,6 +2468,7 @@ pub(crate) fn refine_reversed_algebraic_root_ownership(
     Err(IsolatedRootRefinementStatus::Undecided)
 }
 
+/// Attach the source identity to a linear carrier for an already evaluated affine point image.
 fn exact_affine_image(
     root: &AlgebraicRootRepresentation,
     scale: Real,
@@ -2452,6 +2486,7 @@ fn exact_affine_image(
 }
 
 #[inline(always)]
+/// Build the canonical linear equation and point interval for a rational affine image.
 fn exact_rational_affine_image(
     root: &AlgebraicRootRepresentation,
     scale: Real,
@@ -2485,6 +2520,7 @@ fn exact_rational_affine_image(
     )
 }
 
+/// Validate the transformed polynomial and isolator together and retain failed evidence for diagnosis.
 fn finish_affine_transform(
     root: &AlgebraicRootRepresentation,
     scale: Real,
@@ -2523,13 +2559,11 @@ fn finish_affine_transform(
 /// Evaluate an exact [`Real`]-coefficient polynomial at a represented
 /// algebraic root.
 ///
-/// This is the first consumer-facing scalar operation for
-/// [`AlgebraicRootRepresentation`]. If the root carries an exact point
-/// witness, the value is computed by exact Horner evaluation. Otherwise the
-/// polynomial is evaluated over the isolating interval with conservative
-/// interval arithmetic and the sign is certified only when the whole enclosure
-/// lies on one side of zero. This follows the exact-object/certified-decision
-/// split in the exact-geometric-computation model, and the isolating-interval model of the standard real-root isolation model.
+/// Coefficients are in ascending power order. A point witness yields an exact
+/// Horner value, which remains available if its sign cannot be certified.
+/// An interval-only selection yields a conservative closed Horner enclosure
+/// when its intermediate bounds can be ordered. An enclosure that reaches
+/// zero can leave the sign undetermined. Empty coefficient storage is invalid.
 pub fn evaluate_polynomial_at_algebraic_root(
     root: &AlgebraicRootRepresentation,
     polynomial_coefficients: &[Real],
@@ -2550,11 +2584,13 @@ pub fn evaluate_polynomial_at_algebraic_root(
     evaluate_polynomial_at_admitted_algebraic_root(root, polynomial_coefficients, policy)
 }
 
+/// Evaluate at an admitted point or over its isolator. Bounds, coefficient trimming and sign reports consume certified comparisons.
 fn evaluate_polynomial_at_admitted_algebraic_root(
     root: &AlgebraicRootRepresentation,
     polynomial_coefficients: &[Real],
     policy: PredicatePolicy,
 ) -> AlgebraicRootPolynomialEvaluationReport {
+    let policy = policy.certified_only();
     if polynomial_coefficients.is_empty() {
         return algebraic_polynomial_evaluation_report(
             AlgebraicRootPolynomialEvaluationStatus::InvalidPolynomial,
@@ -2564,19 +2600,11 @@ fn evaluate_polynomial_at_admitted_algebraic_root(
             Some("polynomial evaluation requires at least one coefficient".to_owned()),
         );
     }
-    let Some(polynomial) = trim_polynomial_for_evaluation(polynomial_coefficients, policy) else {
-        return algebraic_polynomial_evaluation_report(
-            AlgebraicRootPolynomialEvaluationStatus::Undecided,
-            None,
-            None,
-            None,
-            Some("could not trim evaluated polynomial coefficients exactly".to_owned()),
-        );
-    };
+    let polynomial = trim_polynomial_for_evaluation(polynomial_coefficients, policy);
     if let Some(witness) = root.exact_point_witness() {
         let value = evaluate_polynomial(polynomial, witness);
         let is_rational = value.exact_rational_ref().is_some();
-        let Some(sign) = exact_evaluation_value_sign(&value, policy) else {
+        let Some(sign) = algebraic_value_sign(&value, policy) else {
             return algebraic_polynomial_evaluation_report(
                 AlgebraicRootPolynomialEvaluationStatus::Undecided,
                 Some(value),
@@ -2695,6 +2723,7 @@ pub fn evaluate_rational_expression_at_algebraic_root(
     rational_expression_evaluation_from_polynomial_reports(numerator, denominator, policy)
 }
 
+/// Reuse a denominator report made for the same immutable root, then evaluate the numerator and check division.
 pub(crate) fn evaluate_rational_expression_with_denominator_evaluation(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: &[Real],
@@ -2717,11 +2746,13 @@ pub(crate) fn evaluate_rational_expression_with_denominator_evaluation(
     rational_expression_evaluation_from_polynomial_reports(numerator, denominator, policy)
 }
 
+/// Divide point values or conservative interval images only after checking denominator evidence. Retain both input reports.
 fn rational_expression_evaluation_from_polynomial_reports(
     numerator: AlgebraicRootPolynomialEvaluationReport,
     denominator: AlgebraicRootPolynomialEvaluationReport,
     policy: PredicatePolicy,
 ) -> AlgebraicRootRationalEvaluationReport {
+    let policy = policy.certified_only();
     if matches!(
         numerator.status,
         AlgebraicRootPolynomialEvaluationStatus::InvalidEvidence
@@ -2864,7 +2895,7 @@ fn rational_expression_evaluation_from_polynomial_reports(
             );
         };
         let quotient = numerator_value.clone() * reciprocal;
-        let sign = quotient_sign.or_else(|| exact_evaluation_value_sign(&quotient, policy));
+        let sign = quotient_sign.or_else(|| algebraic_value_sign(&quotient, policy));
         let status = if quotient.exact_rational_ref().is_some() {
             AlgebraicRootRationalEvaluationStatus::EvaluatedExactRationalWitness
         } else {
@@ -2961,19 +2992,6 @@ fn rational_expression_evaluation_from_polynomial_reports(
     )
 }
 
-fn exact_evaluation_value_sign(value: &Real, policy: PredicatePolicy) -> Option<Ordering> {
-    if let Some(value) = value.exact_rational_ref() {
-        return Some(if value.is_negative() {
-            Ordering::Less
-        } else if value.is_zero() {
-            Ordering::Equal
-        } else {
-            Ordering::Greater
-        });
-    }
-    compare_reals(value, &Real::zero(), policy).value()
-}
-
 /// Substitute `-x` while preserving the selected root of a strictly replayed
 /// payload. Singletons own their point. Proper intervals own only their upper
 /// endpoint, so a boundary root requires a new selector before reflection.
@@ -3041,10 +3059,12 @@ fn negate_algebraic_root_representation(
     Ok(representation)
 }
 
+/// Bind an isolation result to a source equality. Externally retained successful reports also need a fresh census.
 fn represent_one_report(
     problem: &Problem,
     report: &UnivariateRootIsolationReport,
     policy: PredicatePolicy,
+    replay_census: bool,
 ) -> AlgebraicRootRepresentationReport {
     let locus = match report.status {
         RootIsolationStatus::NoRealRoots => Some(AlgebraicRootRepresentationStatus::NoRealRoots),
@@ -3053,19 +3073,24 @@ fn represent_one_report(
         }
         _ => None,
     };
-    if let Some(status) = locus {
-        return representation_report(
+    let row = |status, message| {
+        representation_report(
             report.constraint_index,
             report.symbol,
             status,
             Vec::new(),
-            None,
-        );
+            message,
+        )
+    };
+    if !replay_census && let Some(status) = locus {
+        return row(status, None);
     }
-    if !matches!(
-        report.status,
-        RootIsolationStatus::Isolated | RootIsolationStatus::MultipleRoot
-    ) {
+    if locus.is_none()
+        && !matches!(
+            report.status,
+            RootIsolationStatus::Isolated | RootIsolationStatus::MultipleRoot
+        )
+    {
         return representation_report(
             report.constraint_index,
             report.symbol,
@@ -3077,6 +3102,105 @@ fn represent_one_report(
                 .or_else(|| Some("isolation report did not contain represented roots".to_owned())),
         );
     }
+    if locus.is_none() && report.symbol.is_none() {
+        return row(
+            AlgebraicRootRepresentationStatus::MissingSymbol,
+            Some("root selection has no matching problem variable".into()),
+        );
+    }
+    let Some(constraint) = problem.constraints.get(report.constraint_index) else {
+        return representation_report(
+            report.constraint_index,
+            report.symbol,
+            AlgebraicRootRepresentationStatus::MissingPolynomial,
+            Vec::new(),
+            Some("constraint index is outside the analysis problem".to_owned()),
+        );
+    };
+    if !constraint.active || constraint.kind != ConstraintKind::Equality {
+        return representation_report(
+            report.constraint_index,
+            report.symbol,
+            AlgebraicRootRepresentationStatus::MissingPolynomial,
+            Vec::new(),
+            Some("algebraic root representation requires an active equality row".to_owned()),
+        );
+    }
+    if replay_census
+        && report
+            .symbol
+            .is_some_and(|id| !problem.variables.iter().any(|v| v.symbol == id))
+    {
+        return row(
+            AlgebraicRootRepresentationStatus::MissingSymbol,
+            Some("isolation symbol is absent from the current problem".into()),
+        );
+    }
+    let Some(extracted) = collect_univariate_polynomial(&constraint.residual) else {
+        return representation_report(
+            report.constraint_index,
+            report.symbol,
+            AlgebraicRootRepresentationStatus::MissingPolynomial,
+            Vec::new(),
+            Some("constraint residual is not a supported univariate polynomial".to_owned()),
+        );
+    };
+    if extracted.symbol != report.symbol {
+        return representation_report(
+            report.constraint_index,
+            report.symbol,
+            AlgebraicRootRepresentationStatus::MissingPolynomial,
+            Vec::new(),
+            Some("isolation symbol does not match extracted polynomial symbol".to_owned()),
+        );
+    }
+    let Some(polynomial) = trim_polynomial(extracted.coefficients, policy) else {
+        return representation_report(
+            report.constraint_index,
+            report.symbol,
+            AlgebraicRootRepresentationStatus::MissingPolynomial,
+            Vec::new(),
+            Some("could not trim polynomial coefficients exactly".to_owned()),
+        );
+    };
+
+    if replay_census {
+        let consistent = if polynomial.len() == 1 {
+            algebraic_value_sign(&polynomial[0], policy).map(|sign| {
+                report.intervals.is_empty()
+                    && match report.status {
+                        RootIsolationStatus::IdenticallyZero => sign == Ordering::Equal,
+                        RootIsolationStatus::NoRealRoots => sign != Ordering::Equal,
+                        _ => false,
+                    }
+            })
+        } else if report.status == RootIsolationStatus::IdenticallyZero
+            || (report.status == RootIsolationStatus::NoRealRoots) != report.intervals.is_empty()
+        {
+            Some(false)
+        } else {
+            crate::UnivariateSturmSequence::new(&polynomial, policy)
+                .and_then(|chain| chain.certifies_complete_selection(&report.intervals, policy))
+        };
+        match consistent {
+            Some(true) => {}
+            Some(false) => {
+                return row(
+                    AlgebraicRootRepresentationStatus::InvalidEvidence,
+                    Some("retained root census contradicts the current equality".into()),
+                );
+            }
+            None => {
+                return row(
+                    AlgebraicRootRepresentationStatus::UnsupportedIsolationStatus,
+                    Some("could not certify the retained root census".into()),
+                );
+            }
+        }
+    }
+    if let Some(status) = locus {
+        return row(status, None);
+    }
     let Some(symbol) = report.symbol else {
         return representation_report(
             report.constraint_index,
@@ -3086,52 +3210,6 @@ fn represent_one_report(
             Some("isolation report did not carry a polynomial symbol".to_owned()),
         );
     };
-    let Some(constraint) = problem.constraints.get(report.constraint_index) else {
-        return representation_report(
-            report.constraint_index,
-            Some(symbol),
-            AlgebraicRootRepresentationStatus::MissingPolynomial,
-            Vec::new(),
-            Some("constraint index is outside the analysis problem".to_owned()),
-        );
-    };
-    if !constraint.active || constraint.kind != ConstraintKind::Equality {
-        return representation_report(
-            report.constraint_index,
-            Some(symbol),
-            AlgebraicRootRepresentationStatus::MissingPolynomial,
-            Vec::new(),
-            Some("algebraic root representation requires an active equality row".to_owned()),
-        );
-    }
-    let Some(extracted) = collect_univariate_polynomial(&constraint.residual) else {
-        return representation_report(
-            report.constraint_index,
-            Some(symbol),
-            AlgebraicRootRepresentationStatus::MissingPolynomial,
-            Vec::new(),
-            Some("constraint residual is not a supported univariate polynomial".to_owned()),
-        );
-    };
-    if extracted.symbol != Some(symbol) {
-        return representation_report(
-            report.constraint_index,
-            Some(symbol),
-            AlgebraicRootRepresentationStatus::MissingPolynomial,
-            Vec::new(),
-            Some("isolation symbol does not match extracted polynomial symbol".to_owned()),
-        );
-    }
-    let Some(polynomial) = trim_polynomial(extracted.coefficients, policy) else {
-        return representation_report(
-            report.constraint_index,
-            Some(symbol),
-            AlgebraicRootRepresentationStatus::MissingPolynomial,
-            Vec::new(),
-            Some("could not trim polynomial coefficients exactly".to_owned()),
-        );
-    };
-
     let mut saw_invalid = false;
     let roots = report
         .intervals
@@ -3294,12 +3372,16 @@ fn point_lies_in_interval(
 }
 
 #[derive(Clone, Debug)]
+/// One residual expressed in the power basis, together with its originating variable when present.
 struct ExtractedPolynomial {
+    /// Solver variable carried through extraction, including variable terms that cancel.
     symbol: Option<SymbolId>,
+    /// Dense coefficients from constant term upward, before certified degree trimming.
     coefficients: Vec<Real>,
 }
 
 impl ExtractedPolynomial {
+    /// Embed a scalar as the coefficient of degree zero with no variable dependency.
     fn constant(value: Real) -> Self {
         Self {
             symbol: None,
@@ -3307,6 +3389,7 @@ impl ExtractedPolynomial {
         }
     }
 
+    /// Start the power polynomial x for the specified solver symbol.
     fn symbol(symbol: SymbolId) -> Self {
         Self {
             symbol: Some(symbol),
@@ -3314,6 +3397,7 @@ impl ExtractedPolynomial {
         }
     }
 
+    /// Multiply all coefficients by a scalar while preserving the variable identity.
     fn scale(mut self, scale: Real) -> Self {
         for coefficient in &mut self.coefficients {
             *coefficient = coefficient.clone() * scale.clone();
@@ -3321,6 +3405,7 @@ impl ExtractedPolynomial {
         self
     }
 
+    /// Align powers and add their coefficients after checking that both expressions use a common variable.
     fn add(self, other: Self) -> Option<Self> {
         let symbol = merge_symbol(self.symbol, other.symbol)?;
         let len = self.coefficients.len().max(other.coefficients.len());
@@ -3337,6 +3422,7 @@ impl ExtractedPolynomial {
         })
     }
 
+    /// Convolve coefficient sequences on a common variable, retaining high zero coefficients until trimming.
     fn multiply(self, other: Self) -> Option<Self> {
         let symbol = merge_symbol(self.symbol, other.symbol)?;
         let mut coefficients =
@@ -3353,6 +3439,7 @@ impl ExtractedPolynomial {
         })
     }
 
+    /// Expand nonnegative integer powers by repeated multiplication, with one as the empty product.
     fn powi(self, exponent: i64) -> Option<Self> {
         if exponent < 0 {
             return None;
@@ -3365,6 +3452,7 @@ impl ExtractedPolynomial {
     }
 }
 
+/// Extract power coefficients from scalar and univariate arithmetic. A division requires an evaluable constant denominator.
 fn collect_univariate_polynomial(expression: &Expr) -> Option<ExtractedPolynomial> {
     match expression {
         Expr::Constant(value) => Some(ExtractedPolynomial::constant(value.clone())),
@@ -3396,6 +3484,7 @@ fn collect_univariate_polynomial(expression: &Expr) -> Option<ExtractedPolynomia
     }
 }
 
+/// Combine a constant or common variable dependency. Two distinct variables preclude univariate extraction.
 fn merge_symbol(left: Option<SymbolId>, right: Option<SymbolId>) -> Option<Option<SymbolId>> {
     match (left, right) {
         (None, None) => Some(None),
@@ -3405,6 +3494,7 @@ fn merge_symbol(left: Option<SymbolId>, right: Option<SymbolId>) -> Option<Optio
     }
 }
 
+/// Evaluate a denominator with empty bindings after checking that it has no variable dependencies.
 fn constant_value(expression: &Expr) -> Option<Real> {
     let facts = expression.structural_facts();
     if !facts.dependencies.is_empty() {
@@ -3413,10 +3503,12 @@ fn constant_value(expression: &Expr) -> Option<Real> {
     expression.eval_real(&HashMap::new()).ok()
 }
 
+/// Remove certified high zeros, retaining one scalar zero for the zero polynomial. A required but unresolved degree returns no polynomial.
 pub(crate) fn trim_polynomial(
     mut polynomial: Vec<Real>,
     policy: PredicatePolicy,
 ) -> Option<Vec<Real>> {
+    let policy = policy.certified_only();
     while polynomial.len() > 1 {
         let trailing = polynomial.last()?;
         match compare_reals(trailing, &Real::zero(), policy).value()? {
@@ -3432,23 +3524,17 @@ pub(crate) fn trim_polynomial(
     Some(polynomial)
 }
 
-fn trim_polynomial_for_evaluation(polynomial: &[Real], policy: PredicatePolicy) -> Option<&[Real]> {
+/// Remove only proved zero high coefficients. Horner evaluation is defined for
+/// any stored degree, so a coefficient with an undecided sign stays in the input.
+fn trim_polynomial_for_evaluation(polynomial: &[Real], policy: PredicatePolicy) -> &[Real] {
     let mut len = polynomial.len();
-    while len > 1 {
-        let trailing = &polynomial[len - 1];
-        let is_zero = if let Some(trailing) = trailing.exact_rational_ref() {
-            trailing.is_zero()
-        } else {
-            compare_reals(trailing, &Real::zero(), policy).value()? == Ordering::Equal
-        };
-        if !is_zero {
-            break;
-        }
+    while len > 1 && algebraic_value_sign(&polynomial[len - 1], policy) == Some(Ordering::Equal) {
         len -= 1;
     }
-    (len > 0).then_some(&polynomial[..len])
+    &polynomial[..len]
 }
 
+/// Evaluate ascending coefficients by Horner arithmetic, preserving exact reduction for symbolic constants.
 fn evaluate_polynomial(polynomial: &[Real], point: &Real) -> Real {
     if let [constant] = polynomial {
         if constant.exact_rational_ref().is_some() {
@@ -3462,6 +3548,7 @@ fn evaluate_polynomial(polynomial: &[Real], point: &Real) -> Real {
     Real::eval_poly(polynomial, point)
 }
 
+/// Build sⁿP((y−b)/s) by homogeneous Horner steps on a known nonzero scale s and offset b.
 fn affine_transformed_polynomial(
     polynomial: &[Real],
     scale: &Real,
@@ -3478,6 +3565,7 @@ fn affine_transformed_polynomial(
     affine_transformed_polynomial_real_horner(polynomial, scale, offset, policy)
 }
 
+/// Accumulate the transformed polynomial in rational arithmetic and remove rational high zeros.
 fn affine_transformed_polynomial_rational_horner(
     polynomial: &[Real],
     scale: &Real,
@@ -3500,6 +3588,7 @@ fn affine_transformed_polynomial_rational_horner(
     Some(transformed.into_iter().map(Real::from).collect())
 }
 
+/// Accumulate the affine substitution with exact real coefficients and certify the resulting degree.
 fn affine_transformed_polynomial_real_horner(
     polynomial: &[Real],
     scale: &Real,
@@ -3518,6 +3607,7 @@ fn affine_transformed_polynomial_real_horner(
     trim_polynomial(transformed, policy)
 }
 
+/// Multiply ascending rational coefficients by y+c, updating high powers first.
 fn rational_polynomial_mul_monic_linear_in_place(
     polynomial: &mut Vec<Rational>,
     constant: &Rational,
@@ -3531,6 +3621,7 @@ fn rational_polynomial_mul_monic_linear_in_place(
     polynomial[0] = &polynomial[0] * constant;
 }
 
+/// Multiply ascending exact real coefficients by y+c with one additional coefficient slot.
 fn real_polynomial_mul_monic_linear_in_place(polynomial: &mut Vec<Real>, constant: &Real) {
     let old_len = polynomial.len();
     debug_assert!(old_len < polynomial.capacity());
@@ -3543,6 +3634,7 @@ fn real_polynomial_mul_monic_linear_in_place(polynomial: &mut Vec<Real>, constan
 }
 
 #[cfg(test)]
+/// Independently expand the affine substitution by the binomial theorem for the Horner regression tests.
 fn affine_transformed_polynomial_power_sum(
     polynomial: &[Real],
     scale: &Real,
@@ -3556,7 +3648,9 @@ fn affine_transformed_polynomial_power_sum(
         let term_scale = coefficient.clone() * scale_factor;
         for binomial_power in 0..=power {
             let coefficient_index = binomial_power;
-            let binomial = Real::from(binomial_coefficient(power, binomial_power) as i64);
+            let binomial =
+                num::integer::binomial(num::BigInt::from(power), num::BigInt::from(binomial_power));
+            let binomial = Real::from(Rational::from_bigint(binomial));
             let offset_power = real_pow_nonnegative(&(-offset.clone()), power - binomial_power);
             transformed[coefficient_index] = transformed[coefficient_index].clone()
                 + term_scale.clone() * binomial * offset_power;
@@ -3565,6 +3659,7 @@ fn affine_transformed_polynomial_power_sum(
     trim_polynomial(transformed, policy)
 }
 
+/// Map both interval bounds and the optional witness, exchanging the bounds when the scale is negative.
 fn affine_transformed_interval(
     interval: &IsolatedRootInterval,
     scale: &Real,
@@ -3589,19 +3684,7 @@ fn affine_transformed_interval(
     })
 }
 
-fn affine_scale_order(scale: &Real, policy: PredicatePolicy) -> Option<Ordering> {
-    if let Some(scale) = scale.exact_rational_ref() {
-        return Some(if scale.is_negative() {
-            Ordering::Less
-        } else if scale.is_zero() {
-            Ordering::Equal
-        } else {
-            Ordering::Greater
-        });
-    }
-    compare_reals(scale, &Real::zero(), policy).value()
-}
-
+/// Evaluate scale times value plus offset without converting the scalar representation.
 fn eval_affine(value: &Real, scale: &Real, offset: &Real) -> Real {
     if let (Some(value), Some(scale), Some(offset)) = (
         value.exact_rational_ref(),
@@ -3614,6 +3697,7 @@ fn eval_affine(value: &Real, scale: &Real, offset: &Real) -> Real {
 }
 
 #[cfg(test)]
+/// Compute a small nonnegative integer power for the independent affine expansion.
 fn real_pow_nonnegative(value: &Real, exponent: usize) -> Real {
     let mut result = Real::one();
     for _ in 0..exponent {
@@ -3622,16 +3706,7 @@ fn real_pow_nonnegative(value: &Real, exponent: usize) -> Real {
     result
 }
 
-#[cfg(test)]
-fn binomial_coefficient(n: usize, k: usize) -> u64 {
-    let k = k.min(n - k);
-    let mut result = 1_u64;
-    for i in 0..k {
-        result = result * (n - i) as u64 / (i + 1) as u64;
-    }
-    result
-}
-
+/// Enclose a polynomial on a closed source interval by rational or exact-real interval Horner arithmetic.
 fn evaluate_polynomial_interval(
     polynomial: &[Real],
     point: &AlgebraicPolynomialValueInterval,
@@ -3658,6 +3733,7 @@ fn evaluate_polynomial_interval(
     Some(value)
 }
 
+/// Use rational Horner bounds when every coefficient and both endpoints carry rational payloads.
 fn evaluate_rational_polynomial_interval(
     polynomial: &[Real],
     point: &AlgebraicPolynomialValueInterval,
@@ -3683,6 +3759,7 @@ fn evaluate_rational_polynomial_interval(
     })
 }
 
+/// Add the two lower and the two upper bounds of closed finite intervals.
 fn interval_add(
     left: AlgebraicPolynomialValueInterval,
     right: &AlgebraicPolynomialValueInterval,
@@ -3693,6 +3770,7 @@ fn interval_add(
     }
 }
 
+/// Enclose a product by ordering the four endpoint products under the supplied policy.
 fn interval_mul(
     left: &AlgebraicPolynomialValueInterval,
     right: &AlgebraicPolynomialValueInterval,
@@ -3717,13 +3795,14 @@ fn interval_mul(
         left.upper.clone() * right.lower.clone(),
         left.upper.clone() * right.upper.clone(),
     ];
-    sort_reals_exact(&mut products, policy)?;
+    sort_reals_with_policy(&mut products, policy)?;
     Some(AlgebraicPolynomialValueInterval {
         lower: products[0].clone(),
         upper: products[3].clone(),
     })
 }
 
+/// Invert a finite interval already proved strictly on one side of zero, reversing its bounds.
 fn interval_reciprocal_after_certified_nonzero(
     value: &AlgebraicPolynomialValueInterval,
 ) -> Option<AlgebraicPolynomialValueInterval> {
@@ -3735,6 +3814,7 @@ fn interval_reciprocal_after_certified_nonzero(
     Some(AlgebraicPolynomialValueInterval { lower, upper })
 }
 
+/// Read a strict sign or exact zero from closed bounds when their comparisons permit it.
 fn interval_sign(
     value: &AlgebraicPolynomialValueInterval,
     policy: PredicatePolicy,
@@ -3766,8 +3846,9 @@ fn interval_sign(
     }
 }
 
-/// Insertion-sorts exact reals under `policy`; `None` if an order is undecided.
-pub(crate) fn sort_reals_exact(values: &mut [Real], policy: PredicatePolicy) -> Option<()> {
+/// Insertion-sort under the caller’s policy. Certified enclosure builders must supply
+/// its certified stages. An undecided comparison leaves the slice partially sorted.
+pub(crate) fn sort_reals_with_policy(values: &mut [Real], policy: PredicatePolicy) -> Option<()> {
     for index in 1..values.len() {
         let mut cursor = index;
         while cursor > 0 {
@@ -3816,6 +3897,7 @@ fn singleton_isolator_contains(
                         == Some(Ordering::Equal))))
 }
 
+/// Install a successful refinement and validate its updated root payload before further comparison.
 fn apply_refined_interval(
     root: &mut AlgebraicRootRepresentation,
     refinement: &IsolatedRootRefinementReport,
@@ -3890,6 +3972,7 @@ pub(crate) fn represented_root_sign_admitted(
     None
 }
 
+/// Pair the comparison outcome with its optional ordering and diagnostic.
 fn algebraic_comparison_report(
     status: AlgebraicRootComparisonStatus,
     ordering: Option<Ordering>,
@@ -3902,6 +3985,7 @@ fn algebraic_comparison_report(
     }
 }
 
+/// Retain the refinement history and optional difference construction underlying the final ordering.
 fn algebraic_difference_comparison_report(
     comparison: AlgebraicRootComparisonReport,
     refinement: AlgebraicRootRefinementComparisonReport,
@@ -3914,6 +3998,7 @@ fn algebraic_difference_comparison_report(
     }
 }
 
+/// Report both final selections, their per-operand refinement histories and the number of rounds.
 fn algebraic_refinement_comparison_report(
     comparison: AlgebraicRootComparisonReport,
     refined_left: AlgebraicRootRepresentation,
@@ -3932,6 +4017,7 @@ fn algebraic_refinement_comparison_report(
     }
 }
 
+/// Assemble an arithmetic outcome, dropping unpublished results if the enclosing work scope exhausted.
 fn algebraic_arithmetic_report(
     operation: AlgebraicRootArithmeticOp,
     mut status: AlgebraicRootArithmeticStatus,
@@ -3954,6 +4040,7 @@ fn algebraic_arithmetic_report(
     }
 }
 
+/// Record the supplied affine map alongside its optional resulting representation and validation status.
 fn algebraic_affine_transform_report(
     status: AlgebraicRootAffineTransformStatus,
     scale: Real,
@@ -3970,6 +4057,7 @@ fn algebraic_affine_transform_report(
     }
 }
 
+/// Keep the scalar or interval image and its separately established sign.
 fn algebraic_polynomial_evaluation_report(
     status: AlgebraicRootPolynomialEvaluationStatus,
     exact_value: Option<Real>,
@@ -3986,6 +4074,7 @@ fn algebraic_polynomial_evaluation_report(
     }
 }
 
+/// Retain numerator and denominator evidence alongside the optional quotient, sign and domain diagnostic.
 fn algebraic_rational_evaluation_report(
     status: AlgebraicRootRationalEvaluationStatus,
     numerator: AlgebraicRootPolynomialEvaluationReport,
@@ -4006,6 +4095,7 @@ fn algebraic_rational_evaluation_report(
     }
 }
 
+/// Associate represented roots or the construction failure with the original row and symbol.
 fn representation_report(
     constraint_index: usize,
     symbol: Option<SymbolId>,
@@ -6767,6 +6857,22 @@ mod tests {
         assert_eq!(transformed.interval.lower, real(2));
         assert_eq!(transformed.interval.upper, real(3));
         assert!(transformed.is_valid());
+    }
+
+    /// The middle coefficient of (y−1)^70 exceeds both i64 and u64.
+    #[test]
+    fn affine_reference_preserves_large_binomial_coefficients() {
+        let mut source = vec![Real::zero(); 71];
+        source[70] = Real::one();
+        let result = affine_transformed_polynomial_power_sum(
+            &source,
+            &Real::one(),
+            &Real::one(),
+            PredicatePolicy::STRICT,
+        )
+        .unwrap();
+        let expected = Rational::from_bigint(num::BigInt::from(-112186277816662845432_i128));
+        assert_eq!(result[35], Real::from(expected));
     }
 
     #[test]

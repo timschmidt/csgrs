@@ -117,8 +117,10 @@ fn a_zero_equation_has_no_finite_root_count() {
     let mut problem = Problem::default();
     let x = Expr::anonymous_symbol(SymbolId::from(problem.add_variable("x", Real::zero())));
     for zero in [Expr::int(0), Expr::Sub(Box::new(x.clone()), Box::new(x))] {
+        let index = problem.constraints.len();
+        problem.add_constraint(hypersolve::Constraint::equality("zero row", zero.clone()));
         let policy = PredicatePolicy::STRICT;
-        let isolation = isolate_univariate_polynomial_expr(3, &zero, &problem, policy);
+        let isolation = isolate_univariate_polynomial_expr(index, &zero, &problem, policy);
         assert_eq!(
             isolation.status,
             hypersolve::RootIsolationStatus::IdenticallyZero
@@ -137,7 +139,7 @@ fn a_zero_equation_has_no_finite_root_count() {
             hypersolve::AlgebraicRootRepresentationStatus::IdenticallyZero
         );
         assert!(represented[0].roots.is_empty());
-        let counts = count_descartes_univariate_polynomial_expr(3, &zero, &problem, policy);
+        let counts = count_descartes_univariate_polynomial_expr(index, &zero, &problem, policy);
         assert_eq!(
             counts.status,
             hypersolve::DescartesRootCountStatus::IdenticallyZero
@@ -151,7 +153,7 @@ fn a_zero_equation_has_no_finite_root_count() {
             (None, None, None)
         );
         let bound = count_bernstein_univariate_polynomial_interval_expr(
-            3,
+            index,
             &zero,
             &problem,
             Real::zero(),
@@ -171,7 +173,7 @@ fn a_zero_equation_has_no_finite_root_count() {
             (Some(true), Some(true), None)
         );
         let subdivision = subdivide_bernstein_univariate_polynomial_interval_expr(
-            3,
+            index,
             &zero,
             &problem,
             Real::zero(),
