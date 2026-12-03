@@ -5,6 +5,36 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Bivariate degree bounds on 32-bit targets (2026-12-03)
+
+Hypersolve now returns `DegreeBoundExceeded` for bivariate projections,
+cofactor lifts and interpolated common components when the retained-axis
+degree would require more interpolation nodes than fit in `usize`. Earlier
+degree arithmetic could overflow before the configured cap was checked,
+including on WebAssembly. The report stores the degree bound saturated at
+`usize::MAX`. A cap of `usize::MAX` still enforces this node-count limit.
+Admission at this boundary consumes zero algebraic promotions.
+
+## Exact binomial weights and factor proposals (2026-12-03)
+
+`hypersolve::exact_factor::checked_binomial` now returns every representable
+`u64` coefficient. Previously, intermediate multiplication could cause a false
+overflow starting at C(63,29). Hypercurve's moment code uses the same calculation
+with its native index limit.
+
+Bounded bilinear factor discovery now checks a proposed root against the
+remaining polynomial when a specialization yielded only a partial root list.
+Re-run searches that previously omitted a factor. Each returned factor and
+cofactor must still multiply back to the source.
+
+For trivariate lifts, an unresolved leading slice can now return `None`
+where earlier code reported a smaller degree. Taylor slices accept lift
+coordinates 0 and 1. Rebuilding a multi-affine factor requires both input
+slices to be bilinear, including any certified zero padding. Scale recovery
+requires a linear anchor equation in the probed variable. Alignment across
+two anchors now requires nonzero multipliers for both anchors and the leading
+slice. Previously a zero multiplier could discard the second anchor.
+
 ## Rational image selection across a reduced denominator pole (2026-12-03)
 
 For an interval-isolated source, reducing a rational map modulo the source

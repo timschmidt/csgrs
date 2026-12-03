@@ -41739,16 +41739,66 @@ free constructors, retained map, report and sketch method. Workspace formatting,
 all 15 inventory-tool tests and the repository size check passed. The file
 inventory covered 4,647 paths, including 3,054 Rust sources.
 
+## Bivariate projection, exact factor evidence and interval fixtures (3 December 2026)
+
+Reviewed the following behavior against `eedcbad63` and the repaired owners.
+The projection budget bounds interpolation degree and node count. The
+factor searches have finite proposal and specialization limits.
+
+| Source | Contract and regression evidence |
+| --- | --- |
+| `crates/hypersolve/src/curve_resultant.rs` and `crates/hypersolve/src/curve_resultant/tests/coefficient_evidence.rs` | A sparse pair with both equations equal to x⁶⁵⁵³⁶+y⁶⁵⁵³⁷ trapped in 32-bit degree arithmetic. Projection, adjugate lifts and interpolated common components now saturate the degree bound and reject an unrepresentable node count before charging a promotion. The fixture inspects the three distinct reports with a zero work budget. |
+| `crates/hypersolve/src/curve_resultant/tests.rs` and `crates/hypersolve/proptest-regressions/curve_resultant/tests.txt` | Reviewed the original inline suite and its five generated properties. Moved the corpus beside its owner and preserved the original seed bytes. Observed each property open the relocated regression file on replay. A deterministic test distinguishes exact division of −x by x from the nonzero remainder of 1−x. A second checks that two equations independent of the eliminated coordinate can have a common retained root even when their empty Sylvester determinant is one. The tensor test checks all coefficients of (a+b+c)²−2, and the independent determinant oracle establishes the degree bound before comparing nine values. |
+| `crates/hypersolve/src/exact_factor.rs` and `crates/hypersolve/tests/exact_factoring.rs` | Reviewed the bounded rational-root search, division, support metadata, reconstructed square roots, fiber proposals, slice alignment, interpolation and basis helpers with their public fixtures. Changed the fourth-fiber rejection to retain an undivided residual. For (x−y−3)(x+10⁹x²y(y−1)(y+1)), the fourth search removes zero but misses the root five. The fixture checks the linear divisor on its defining line and recomposes the source on a determining grid. Additional cases retain uncertainty in a leading slice, reject invalid axes and unsupported powers, admit certified zero padding, and require both anchors to contribute to a projective lift. |
+| `crates/hypercurve/src/bezier_moment.rs` and `crates/hypercurve/src/rational_bezier_general.rs` | The exact recurrence previously rejected the representable C(63,29) when an intermediate product overflowed. Public tests compare every coefficient through row 100 with Pascal addition in u128. Checked the native-index moment consumer, its separate out-of-row convention, and the arbitrary-precision Bernstein weights. |
+| `crates/hypersolve/src/sketch.rs` and `crates/hypersolve/tests/sketch_arc_curve_domains.rs` | Followed arc/arc contact through both radius guards, each incidence coordinate, radial collinearity and the strictly signed branch. A fixture with four independent endpoint handles exercises all start/end combinations and checks exactly which rows fail after one selected point moves. |
+| `crates/hypersolve/src/interval_migration/algebraic.rs`, `crates/hypersolve/src/interval_migration/root_isolation.rs` and `crates/hypersolve/src/root_isolation_monic_tests.rs` | Reviewed the two frozen Horner evaluators, their Hyperinterval counterparts, the production recurrences, the 702-input corpus and fresh-process trace comparison. The independent exclusion fixture checks x²+1 on [−1,1] and the derivative of π+x. Reviewed monic normalization through reciprocal admission, literal leading one, scaled lower coefficients and square-free reduction of logarithmic factors. |
+| `crates/hypersolve/src/jacobian_tests.rs` | Reviewed all six finite-difference fixtures with the dense proposal owner. They check signed perturbations from rebound coordinates, fixed and unused variables, missing or unprojectable active rows, underflow and overflow. When both signed endpoints fit but their difference overflows, scaling before subtraction recovers the exact binary64 slope 2¹⁰²³ for the tested step. The quadratic fixture also asserts dispatch counts. |
+| `crates/hypersolve/src/work_budget/tests.rs` | Reviewed the 26 work-budget fixtures against frame admission, shared counters, coefficient ceilings, cancellation polling, unwind cleanup and publication. Tests cover fresh-token retry, restoring the parent before a rejected result runs its destructor, and observing a parent token from a child without its own token. A spawned worker owns its own frame stack. |
+| `crates/hypersolve/src/resultant.rs` and `crates/hypersolve/src/root_isolation.rs` | Documented the test-only scaled integer quotient-ring determinant sampler and the primitive square-free evidence module. Checked the sampler against its interpolation and Sylvester comparisons and the two signed primitive-polynomial regressions against their exact roots. |
+
+Recomputed the 548-file residual-certainty owner-image archive and 171-file
+allocator archive manifests. Checked the historical test executable's 15,456
+additional bytes and 928 bytes of headroom in its 16 KiB account. Compared
+108 trace observations, then read all 146 allocator logs and reconciled 219
+epochs from 73 instrumented runs. Every run retained the same 6,312 request
+events. Usable allocation size varied at 73 ordinals. These measurements
+belong to the archived builds.
+
+All 697 native all-feature Hypersolve library tests passed. The compiled test
+harness retained attached prose on each of its 697 registered functions, on
+all 18 public exact-factor tests and on all eight public sketch-contact tests.
+All 90 resultant fixtures also passed with minimal features. Additional checks
+passed for the two zero-pair, seven tensor-resultant, 25 bivariate boundary
+and axis cases and 17 public trivariate arithmetic cases. The 32-bit WASI
+projection fixture returned the typed degree denial on all three paths.
+The 18 public exact-factor cases passed on native and WASI. The native-index
+Bernstein moment regression also passed on WASI.
+
+Downstream checks passed for 27 multi-affine factor cases, 22 moment cases,
+two arbitrary-precision Bernstein conversions, ten parameter component cases,
+25 rational image locations and eleven rational point images. Both crates
+built private all-feature documentation and passed library and test Clippy
+with warnings denied. Inspected the rendered projection, fiber search,
+binomial weights, lift admission and sketch endpoint contracts.
+
+The test-configured private Hypersolve inventory contained 8,724 named items.
+Of these, 7,132 had attached documentation. All 1,592 without attached prose
+were compiler-derived trait members. Expanded harness checks cover test
+functions separately. Workspace formatting, the 15 inventory-tool tests and
+the repository size check passed. The file inventory covered 4,648 tracked
+paths, including 3,055 Rust files.
+
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Residual-certainty owner images and trace allocation”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ArcArcTangent2`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Five-repair solver composition”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ArcCubicSecondOrderContact2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
-Continue the Hypersolve unit-test review with the inline fixtures in
-`crates/hypersolve/src/curve_resultant.rs`, alongside the owning-crate
-implementations and remaining build and support files.
+Continue with the public Hypersolve integration fixtures, including
+`crates/hypersolve/tests/trivariate_arithmetic.rs`, and the remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

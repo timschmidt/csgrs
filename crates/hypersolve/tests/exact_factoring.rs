@@ -9,20 +9,24 @@ use hyperreal::{Rational, Real};
 use hypersolve::BivariatePolynomial;
 use hypersolve::exact_factor::*;
 
+/// Embed a signed integer coefficient exactly.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Construct a reduced rational oracle value with a nonzero denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Require a stored rational before comparing oracle values or scanning degrees.
 fn rational(value: &Real) -> Rational {
     value
         .exact_rational()
         .expect("oracle values stay exact rationals")
 }
 
+/// Compare two exact rational values by their reduced fractions.
 fn assert_equal(left: &Real, right: &Real) {
     assert_eq!(rational(left), rational(right));
 }
@@ -40,6 +44,7 @@ fn assert_zero(value: &Real) {
     );
 }
 
+/// Distinct rational evaluation points for polynomial identity checks up to degree seven.
 const NODES: [(i64, u64); 8] = [
     (0, 1),
     (1, 1),
@@ -51,6 +56,7 @@ const NODES: [(i64, u64); 8] = [
     (-7, 4),
 ];
 
+/// Return the requested prefix of the eight rational interpolation points.
 fn nodes(count: usize) -> Vec<Real> {
     NODES[..count]
         .iter()
@@ -58,10 +64,12 @@ fn nodes(count: usize) -> Vec<Real> {
         .collect()
 }
 
+/// Form a nonnegative integer power by repeated multiplication, starting with one.
 fn power(base: &Real, exponent: usize) -> Real {
     (0..exponent).fold(Real::one(), |product, _| product * base)
 }
 
+/// Evaluate the ascending univariate coefficients by a direct sum of monomials.
 fn eval1(coefficients: &[Real], x: &Real) -> Real {
     coefficients
         .iter()
@@ -71,6 +79,7 @@ fn eval1(coefficients: &[Real], x: &Real) -> Real {
         })
 }
 
+/// Evaluate the ragged bivariate coefficient grid by summing its stored monomials.
 fn eval2(polynomial: &BivariatePolynomial, s: &Real, t: &Real) -> Real {
     let mut sum = Real::zero();
     for (i, row) in polynomial.coefficients.iter().enumerate() {
@@ -81,12 +90,14 @@ fn eval2(polynomial: &BivariatePolynomial, s: &Real, t: &Real) -> Real {
     sum
 }
 
+/// Compare two univariate functions at bound+1 points for the caller's polynomial degree bound.
 fn assert_identity1(bound: usize, left: impl Fn(&Real) -> Real, right: impl Fn(&Real) -> Real) {
     for x in nodes(bound + 1) {
         assert_equal(&left(&x), &right(&x));
     }
 }
 
+/// Compare two bivariate polynomials on a determining rectangular grid for the supplied axis bounds.
 fn assert_identity2(
     bounds: [usize; 2],
     left: impl Fn(&Real, &Real) -> Real,
@@ -100,6 +111,7 @@ fn assert_identity2(
     }
 }
 
+/// Find the highest power with a nonzero rational coefficient, using zero for the zero polynomial.
 fn degree1(coefficients: &[Real]) -> usize {
     coefficients
         .iter()
@@ -127,6 +139,7 @@ fn assert_polynomial1(coefficients: &[Real], bound: usize, expected: impl Fn(&Re
     assert_identity1(bound, |x| eval1(coefficients, x), expected);
 }
 
+/// Check both output degrees before comparing with the expected polynomial on a determining grid.
 fn assert_polynomial2(
     polynomial: &BivariatePolynomial,
     bounds: [usize; 2],
@@ -161,6 +174,7 @@ fn assert_product2(
     );
 }
 
+/// Accumulate a list of scalar monomials into an ascending bivariate grid, adding repeated indices.
 fn bi(terms: &[(Real, [usize; 2])]) -> BivariatePolynomial {
     let mut dimensions = [1_usize; 2];
     for (_, exponents) in terms {
@@ -175,6 +189,7 @@ fn bi(terms: &[(Real, [usize; 2])]) -> BivariatePolynomial {
     BivariatePolynomial::new(coefficients)
 }
 
+/// Multiply two fixture polynomials by pairing their monomials and adding exponents.
 fn mul2(left: &BivariatePolynomial, right: &BivariatePolynomial) -> BivariatePolynomial {
     let mut terms = Vec::new();
     for (i, row) in left.coefficients.iter().enumerate() {
@@ -189,6 +204,7 @@ fn mul2(left: &BivariatePolynomial, right: &BivariatePolynomial) -> BivariatePol
     bi(&terms)
 }
 
+/// Add both grids' monomial lists, retaining coefficients that share an index.
 fn add2(left: &BivariatePolynomial, right: &BivariatePolynomial) -> BivariatePolynomial {
     let mut terms = Vec::new();
     for polynomial in [left, right] {
@@ -201,6 +217,7 @@ fn add2(left: &BivariatePolynomial, right: &BivariatePolynomial) -> BivariatePol
     bi(&terms)
 }
 
+/// Convolve two nonempty univariate coefficient lists to make a dividend independently.
 fn mul1(left: &[Real], right: &[Real]) -> Vec<Real> {
     let mut product = vec![Real::zero(); left.len() + right.len() - 1];
     for (i, a) in left.iter().enumerate() {
@@ -211,6 +228,7 @@ fn mul1(left: &[Real], right: &[Real]) -> Vec<Real> {
     product
 }
 
+/// Read one bivariate term, supplying zero beyond either stored dimension.
 fn coefficient(polynomial: &BivariatePolynomial, first: usize, second: usize) -> Real {
     polynomial
         .coefficients
@@ -234,6 +252,7 @@ fn undecided_zero() -> Real {
     zero
 }
 
+/// Check nonzero rational roots by substitution and exercise irreducible, nonrational and inadmissible coefficient inputs.
 #[test]
 fn rational_root_search_returns_only_true_rational_roots() {
     // (3x - 2)(x^2 + 1): 2/3 is the only real root.
@@ -284,6 +303,7 @@ fn rational_root_search_returns_only_true_rational_roots() {
     }
 }
 
+/// Check support across zero padding, certified trigonometric cancellation and an unresolved coefficient.
 #[test]
 fn bivariate_support_metadata_reports_degrees_and_undecided_signs() {
     // 3 + 4st + 5s^2, with a trailing zero row and column.
@@ -318,6 +338,7 @@ fn bivariate_support_metadata_reports_degrees_and_undecided_signs() {
     );
 }
 
+/// Fix the sign of a recovered root at the origin, compare its polynomial on a grid and exercise non-square and undecided inputs.
 #[test]
 fn bivariate_square_roots_square_back_and_non_squares_are_rejected() {
     // base = 1 + 2t + 3s - s^2 t.
@@ -362,6 +383,7 @@ fn bivariate_square_roots_square_back_and_non_squares_are_rejected() {
     assert!(bivariate_exact_square_root(&undecided).is_none());
 }
 
+/// Compare nested evaluation with the independent monomial expansion of a rational bivariate quadratic on a determining grid.
 #[test]
 fn bivariate_exact_evaluation_matches_monomial_sums() {
     let polynomial = BivariatePolynomial::new(vec![
@@ -376,6 +398,7 @@ fn bivariate_exact_evaluation_matches_monomial_sums() {
     );
 }
 
+/// Retain a cubic with a double linear factor and reject a generically square-free cubic even though its first probe is singular.
 #[test]
 fn cubic_repeated_factor_probes_never_reject_a_genuine_square() {
     // (w - s)^2 (w + t) = w^3 + (t - 2s) w^2 + (s^2 - 2st) w + s^2 t.
@@ -395,6 +418,7 @@ fn cubic_repeated_factor_probes_never_reject_a_genuine_square() {
     ]));
 }
 
+/// Verify canonical zero storage, preservation of interior zero powers and refusal to trim an unresolved leading coefficient.
 #[test]
 fn trimming_removes_only_trailing_zeros() {
     let polynomial = BivariatePolynomial::new(vec![
@@ -415,6 +439,7 @@ fn trimming_removes_only_trailing_zeros() {
     assert!(bivariate_trim_exact(undecided).is_none());
 }
 
+/// Interpolate a bilinear divisor from three root pairs and compare its defining equation up to scale, including repeated samples.
 #[test]
 fn bilinear_factor_from_roots_vanishes_on_the_sampled_curve() {
     // F = (2 - y) + x (1 + 3y); its root in x at sample y is -(2 - y)/(1 + 3y).
@@ -441,6 +466,7 @@ fn bilinear_factor_from_roots_vanishes_on_the_sampled_curve() {
     // Proportional to F: G * F(1, 1) = F * G(1, 1) everywhere.
     let (one, factor_at_one) = (r(1), eval2(&factor, &r(1), &r(1)));
     let proposed_at_one = eval2(&proposed, &one, &one);
+    assert_ne!(rational(&proposed_at_one), Rational::zero());
     assert_identity2(
         [1, 1],
         |s, t| eval2(&proposed, s, t) * &factor_at_one,
@@ -472,6 +498,7 @@ fn bilinear_factor_from_roots_vanishes_on_the_sampled_curve() {
     }
 }
 
+/// Recompose each reported factor and cofactor on a degree-determining grid under candidate and output limits.
 #[test]
 fn bounded_bilinear_factorizations_multiply_back() {
     let first = bi(&[
@@ -538,6 +565,30 @@ fn bounded_bilinear_factorizations_multiply_back() {
     assert!(bivariate_bilinear_factorizations_bounded(&irreducible, 4, 64).is_empty());
 }
 
+/// At y=0,1,−1 the fiber is x(x−y−3). At y=2 the bounded divisor
+/// search finds zero but misses five. The exact divisor x−y−3 still exists.
+#[test]
+fn partial_fourth_fiber_root_search_preserves_a_valid_bilinear_divisor() {
+    let factor = bi(&[(r(1), [1, 0]), (r(-1), [0, 1]), (r(-3), [0, 0])]);
+    // x + M x² y(y−1)(y+1) leaves a primitive leading coefficient 6M
+    // after stripping x at y=2. This exceeds the trial-divisor cap.
+    let m = r(1_000_000_000);
+    let cofactor = bi(&[(r(1), [1, 0]), (-m.clone(), [2, 1]), (m, [2, 3])]);
+    let product = mul2(&factor, &cofactor);
+    let factors = bivariate_bilinear_factorizations_bounded(&product, 16, 128);
+    let (recovered, quotient) = factors
+        .iter()
+        .find(|(candidate, _)| {
+            degrees2(candidate) == [1, 1]
+                && [0, 1, 2]
+                    .into_iter()
+                    .all(|y| rational(&eval2(candidate, &r(y + 3), &r(y))) == Rational::zero())
+        })
+        .expect("the fourth fiber contains the proposed root five");
+    assert_product2(recovered, quotient, &product);
+}
+
+/// Extend a target in both axes and check its resulting polynomial after adding a negatively scaled source.
 #[test]
 fn scaled_accumulation_grows_the_target_grid() {
     let mut target = bi(&[(r(1), [0, 0]), (r(1), [1, 0])]);
@@ -552,6 +603,7 @@ fn scaled_accumulation_grows_the_target_grid() {
     });
 }
 
+/// Substitute a linear root into quadratic and cubic constraints and compare the cleared equations coefficientwise by interpolation.
 #[test]
 fn linear_root_resultant_matches_the_homogenized_constraint() {
     let constant = bi(&[(r(1), [0, 0]), (r(1), [1, 1])]);
@@ -574,6 +626,7 @@ fn linear_root_resultant_matches_the_homogenized_constraint() {
     assert!(bivariate_linear_root_resultant(&constant, &linear, &[]).is_none());
 }
 
+/// Verify the padded quadratic norm using two known rational roots and the square of the constraint's leading coefficient.
 #[test]
 fn quadratic_constraint_resultant_matches_the_root_product() {
     // G = 3(x - 2)(x + 1/3) = 3x^2 - 5x - 2; Res(F, G) = 9 F(2) F(-1/3).
@@ -601,6 +654,7 @@ fn quadratic_constraint_resultant_matches_the_root_product() {
     assert!(bivariate_quadratic_constraint_resultant(&unit, &[r(1), r(1)]).is_none());
 }
 
+/// Check affine interval substitution, division by an authored linear factor, and conversion from the quadratic Bernstein basis.
 #[test]
 fn univariate_reparameterization_division_and_bernstein_conversion() {
     let polynomial = [r(2), r(-1), r(0), r(3)];
@@ -639,6 +693,7 @@ fn lift_fixture() -> Vec<BivariatePolynomial> {
     ]
 }
 
+/// Check both lift axes against individual tensor coefficients and explicit analytic derivatives at rational anchors.
 #[test]
 fn axis_lift_slices_read_powers_values_and_derivatives() {
     let coefficients = lift_fixture();
@@ -709,8 +764,66 @@ fn axis_lift_slices_read_powers_values_and_derivatives() {
         }
     }
     assert!(trivariate_axis_lift_taylor_slice(&[], 0, &r(1), false).is_none());
+    for derivative in [false, true] {
+        assert!(trivariate_axis_lift_taylor_slice(&coefficients, 2, &r(1), derivative).is_none());
+    }
 }
 
+/// A lower certified term cannot settle the degree while a higher slice is
+/// unresolved. One nonzero coefficient in the highest slice suffices.
+#[test]
+fn lift_degree_respects_unknown_higher_coefficients() {
+    let unknown = undecided_zero();
+    for axis in 0..2 {
+        let mut terms = vec![(r(1), [0, 0]), (unknown.clone(), [1, 1])];
+        assert_eq!(trivariate_axis_lift_degree(&[bi(&terms)], axis), None);
+        let mut powers = [0, 0];
+        powers[axis] = 1;
+        terms.push((r(2), powers));
+        assert_eq!(trivariate_axis_lift_degree(&[bi(&terms)], axis), Some(1));
+    }
+}
+
+/// Nonlinear and unresolved terms outside a two-by-two lift grid must survive
+/// validation. Explicit zero padding represents the same affine input.
+#[test]
+fn multi_affine_lift_validates_both_input_supports() {
+    let linear = bi(&[(r(1), [1, 0])]);
+    for coefficient in [r(1), undecided_zero()] {
+        for powers in [[2, 0], [0, 2]] {
+            let nonlinear = bi(&[(r(1), [1, 0]), (coefficient.clone(), powers)]);
+            for (a, t) in [(&nonlinear, &linear), (&linear, &nonlinear)] {
+                assert!(
+                    rational_multi_affine_lift_factor_coefficients(a, t, &r(1), &r(0), 0).is_none()
+                );
+            }
+        }
+    }
+    let padded = bi(&[(r(1), [1, 0]), (r(0), [2, 2])]);
+    let expected =
+        rational_multi_affine_lift_factor_coefficients(&linear, &linear, &r(1), &r(0), 0).unwrap();
+    assert_eq!(
+        Some(expected),
+        rational_multi_affine_lift_factor_coefficients(&padded, &padded, &r(1), &r(0), 0)
+    );
+    // With unit Taylor data a truncated anchor x would propose scale one.
+    // A genuine or unresolved quadratic term prevents using that linear probe.
+    let unit = bi(&[(r(1), [0, 0])]);
+    assert_eq!(
+        rational_multi_affine_lift_scale(&unit, &padded, &unit, &unit),
+        Some(r(1))
+    );
+    for coefficient in [r(1), undecided_zero()] {
+        let anchor = bi(&[(r(1), [1, 0]), (coefficient, [2, 0])]);
+        assert!(rational_multi_affine_lift_scale(&unit, &anchor, &unit, &unit).is_none());
+    }
+    for rows in [vec![], vec![vec![r(1)]]] {
+        let anchor = BivariatePolynomial::new(rows);
+        assert!(rational_multi_affine_lift_scale(&linear, &anchor, &linear, &linear).is_none());
+    }
+}
+
+/// Recover a scale from independent anchor slices, reconstruct the affine lift and exercise underdetermined and unsupported slices.
 #[test]
 fn multi_affine_lift_scales_and_coefficients_recover_the_factor() {
     // F(t, w, l) = A0 + l T0 with bilinear A0 = 1 + 2w + t(3 - w), T0 = w + 2t.
@@ -794,6 +907,14 @@ fn multi_affine_lift_scales_and_coefficients_recover_the_factor() {
         &r(-2),
     );
     assert!(proportional.is_none());
+    // A=T=1, B=x and distinct anchors force the multiplier of B to zero.
+    // A null vector exists, but it cannot rescale all three projective factors.
+    let unit = bi(&[(r(1), [0, 0])]);
+    let independent = bi(&[(r(1), [1, 0])]);
+    assert!(
+        rational_multi_affine_lift_scale_from_anchor_pair(&unit, &independent, &unit, &r(1))
+            .is_none()
+    );
     let quadratic = bi(&[(r(1), [2, 0])]);
     assert!(
         rational_multi_affine_lift_scale_from_anchor_pair(&quadratic, &other_factor, &t0, &r(-2))
@@ -821,15 +942,21 @@ fn multi_affine_lift_scales_and_coefficients_recover_the_factor() {
     );
 }
 
+/// Compare every value through row 100 with Pascal addition, including
+/// coefficients that fit in u64 only after dividing the recurrence numerator.
 #[test]
 fn checked_binomials_match_pascals_triangle() {
-    let mut row = vec![1_u64];
-    for n in 0..=40_usize {
+    let mut row = vec![1_u128];
+    for n in 0..=100_usize {
         for (k, expected) in row.iter().enumerate() {
-            assert_eq!(checked_binomial(n, k), Some(*expected));
+            assert_eq!(
+                checked_binomial(n, k),
+                u64::try_from(*expected).ok(),
+                "C({n},{k})"
+            );
         }
         assert_eq!(checked_binomial(n, n + 1), None);
-        let mut next = vec![1_u64; n + 2];
+        let mut next = vec![1_u128; n + 2];
         for k in 1..=n {
             next[k] = row[k - 1] + row[k];
         }

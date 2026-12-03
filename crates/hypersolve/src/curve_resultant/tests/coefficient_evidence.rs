@@ -3,6 +3,64 @@
 use super::*;
 use crate::test_support::terminal_zero;
 
+/// The ragged input x^65536 + y^65537 has only two nonzero terms. Its
+/// resultant and cofactor degree bounds exceed 32 bits before elimination.
+#[test]
+fn sparse_bidegrees_are_admitted_before_spending_a_promotion() {
+    use crate::work_budget::{WorkBudget, with_budget};
+
+    let mut rows = vec![Vec::new(); 65_537];
+    rows[0] = vec![Real::zero(); 65_538];
+    rows[0][65_537] = Real::one();
+    rows[65_536] = vec![Real::one()];
+    let equation = BivariatePolynomial::new(rows);
+    let axis = CurveResultantParameter::First;
+    for cap in [0, usize::MAX] {
+        // On the wider host every bound fits. Only exercise the refused
+        // constructions here, without allocating any interpolation grid.
+        if cap == usize::MAX && usize::BITS > 32 {
+            continue;
+        }
+        let config = CurveIntersectionResultantConfig {
+            max_resultant_degree: cap,
+            ..Default::default()
+        };
+        let run = with_budget(WorkBudget::ZERO, || {
+            let projection =
+                resultant_bivariate_polynomial_system(&equation, &equation, axis, config);
+            assert_eq!(
+                projection.status,
+                CurveIntersectionResultantStatus::DegreeBoundExceeded
+            );
+            assert!(projection.resultant_coefficients.is_empty());
+            let lift = linear_parameter_lifts_bivariate_polynomial_system(
+                &equation, &equation, axis, config,
+            );
+            assert_eq!(
+                lift.status,
+                CurveIntersectionParameterLiftStatus::DegreeBoundExceeded
+            );
+            assert!(lift.maps.is_empty());
+            let component =
+                parameter_component_bivariate_polynomial_system(&equation, &equation, axis, config);
+            assert_eq!(
+                component.status,
+                BivariatePolynomialComponentStatus::DegreeBoundExceeded
+            );
+            assert!(component.reduced_equations.is_none());
+            for (actual, bound) in [
+                (projection.degree_bound, 2 * 65_537 * 65_536_u64),
+                (lift.degree_bound, (2 * 65_537 - 1) * 65_536_u64),
+                (component.degree_bound, 2 * 65_536 * 65_536_u64),
+            ] {
+                assert_eq!(actual, usize::try_from(bound).unwrap_or(usize::MAX));
+            }
+        });
+        run.result.unwrap();
+        assert_eq!(run.usage.promotions, 0);
+    }
+}
+
 /// A single certified nonzero term disproves polynomial zero in either coefficient order.
 #[test]
 fn mixed_weight_coefficients() {

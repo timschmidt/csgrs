@@ -6169,6 +6169,8 @@ fn evaluate_power_polynomial_value_and_derivative(
     )
 }
 
+/// Return an exact Bernstein weight, promoting to scalar arithmetic when the
+/// coefficient exceeds u64. An index outside the row has no weight here.
 pub(crate) fn exact_binomial(n: usize, k: usize) -> Option<Real> {
     if let Some(value) = checked_binomial(n, k) {
         return Some(Real::from(value));
@@ -6182,6 +6184,8 @@ pub(crate) fn exact_binomial(n: usize, k: usize) -> Option<Real> {
     Some(result)
 }
 
+/// Multiply two Bernstein weights in u64 when possible, keeping an exact scalar
+/// product when either coefficient or the product exceeds that range.
 fn exact_binomial_product(
     first_n: usize,
     first_k: usize,

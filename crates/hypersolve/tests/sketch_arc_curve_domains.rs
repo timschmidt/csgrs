@@ -4,7 +4,7 @@
 mod sketch_contact;
 
 use hypersolve::{
-    SketchArcEndpoint::Start,
+    SketchArcEndpoint::{End, Start},
     SketchArcTangencyBranch, SketchConstraintHandle, SketchSolveProblem,
     SketchTangentOrientation::{self, Clockwise, CounterClockwise},
 };
@@ -207,6 +207,46 @@ fn arc_arc_contact_checks_both_radius_parameters_and_the_selected_branch() {
                 &[],
             );
         }
+    }
+}
+
+/// Select two distinct point handles at (3,4). Moving the second point to its
+/// antipode preserves both radii and collinearity but breaks coincidence and the branch.
+#[test]
+fn arc_arc_contact_uses_only_the_two_selected_endpoints() {
+    for (first_endpoint, second_endpoint) in
+        [(Start, Start), (Start, End), (End, Start), (End, End)]
+    {
+        let mut sketch = SketchSolveProblem::new();
+        let a = sketch.add_point2d("center a", 0.into(), 0.into());
+        let b = sketch.add_point2d("center b", 6.into(), 8.into());
+        let p = sketch.add_point2d("p", 3.into(), 4.into());
+        let q = sketch.add_point2d("q", 3.into(), 4.into());
+        let remote_a = sketch.add_point2d("remote a", (-4).into(), 3.into());
+        let remote_b = sketch.add_point2d("remote b", 10.into(), 5.into());
+        let radius = sketch.add_distance("r", 5.into());
+        let (p0, p1) = if first_endpoint == Start {
+            (p, remote_a)
+        } else {
+            (remote_a, p)
+        };
+        let (q0, q1) = if second_endpoint == Start {
+            (q, remote_b)
+        } else {
+            (remote_b, q)
+        };
+        let first = sketch.add_arc_of_circle2("first", a, p0, p1, radius);
+        let second = sketch.add_arc_of_circle2("second", b, q0, q1, radius);
+        let h = sketch.add_arc_arc_tangent2(
+            "contact",
+            first,
+            first_endpoint,
+            second,
+            second_endpoint,
+            SketchArcTangencyBranch::OppositeRadiusDirection,
+        );
+        check_replay(&sketch, h, &[("remote a.x", 4), ("remote b.y", 11)], &[]);
+        check_replay(&sketch, h, &[("q.x", 9), ("q.y", 12)], &[2, 3, 5]);
     }
 }
 

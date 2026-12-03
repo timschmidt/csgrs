@@ -666,6 +666,10 @@ pub(crate) fn bezout_matrix_with<P: Clone, A: BezoutArithmetic<P>>(
     Ok(Some(matrix))
 }
 
+/// For an integer source of degree d, evaluate the determinant of the scaled
+/// numerator minus t times the scaled denominator multiplication matrix at
+/// t = 0 through d. A failed matrix construction or exact determinant gives
+/// `None`. These samples retain the common pseudo-division scale.
 #[cfg(test)]
 fn quotient_ring_resultant_samples(
     source: &[Real],

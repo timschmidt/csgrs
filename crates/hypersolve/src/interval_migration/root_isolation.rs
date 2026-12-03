@@ -1,7 +1,8 @@
-// Frozen 8f5c14723 algorithms and differential cases. Production authority
-// moves to Hyperinterval only after the migration gates pass.
+//! Qualify rational Horner zero exclusion for a polynomial and its derivative against the frozen solver and Hyperinterval implementations.
+
 use super::*;
 
+/// Compare the production and Hyperinterval exclusion decisions with the frozen recurrence on all 702 inputs, including unavailable comparisons.
 #[test]
 fn rational_horner_exclusion_exact_differential() {
     for (polynomial, lower, upper) in crate::test_support::rational_horner_cases() {
@@ -40,6 +41,30 @@ fn rational_horner_exclusion_exact_differential() {
     }
 }
 
+/// The polynomial x²+1 stays positive on [-1,1], but interval Horner reaches
+/// zero there. A derivative with rational positive-power terms can still
+/// exclude zero when its discarded constant is π.
+#[test]
+fn zero_exclusion_uses_the_enclosure_and_only_the_needed_coefficients() {
+    let lower = Real::from(-1);
+    let upper = Real::one();
+    let positive = [Real::one(), Real::zero(), Real::one()];
+    assert_eq!(
+        super::exact_rational_polynomial_interval_excludes_zero(&positive, &lower, &upper),
+        Some(false)
+    );
+    let affine = [Real::pi(), Real::one()];
+    assert_eq!(
+        super::exact_rational_polynomial_interval_excludes_zero(&affine, &lower, &upper),
+        None
+    );
+    assert_eq!(
+        super::exact_rational_polynomial_derivative_interval_excludes_zero(&affine, &lower, &upper),
+        Some(true)
+    );
+}
+
+/// Collect two value and two derivative observations per case and compare the full ordered result and dispatch logs from separate backend processes.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn rational_horner_exclusion_dispatch_differential() {
@@ -54,12 +79,12 @@ fn rational_horner_exclusion_dispatch_differential() {
                         hyperreal::dispatch_trace::reset();
                         hyperreal::dispatch_trace::reset_rational_stats();
                         let result = hyperreal::dispatch_trace::with_recording(|| {
-                            match (legacy,derivative) {
-                        (true,false)=>legacy_exact_rational_polynomial_interval_excludes_zero(&polynomial,&lower,&upper),
-                        (true,true)=>legacy_exact_rational_polynomial_derivative_interval_excludes_zero(&polynomial,&lower,&upper),
-                        (false,false)=>candidate_exact_rational_polynomial_interval_excludes_zero(&polynomial,&lower,&upper),
-                        (false,true)=>candidate_exact_rational_polynomial_derivative_interval_excludes_zero(&polynomial,&lower,&upper),
-                    }
+                            match (legacy, derivative) {
+                                (true, false) => legacy_exact_rational_polynomial_interval_excludes_zero(&polynomial, &lower, &upper),
+                                (true, true) => legacy_exact_rational_polynomial_derivative_interval_excludes_zero(&polynomial, &lower, &upper),
+                                (false, false) => candidate_exact_rational_polynomial_interval_excludes_zero(&polynomial, &lower, &upper),
+                                (false, true) => candidate_exact_rational_polynomial_derivative_interval_excludes_zero(&polynomial, &lower, &upper),
+                            }
                         });
                         println!(
                             "HORNER {:?} {result:?}",
@@ -72,6 +97,7 @@ fn rational_horner_exclusion_dispatch_differential() {
     );
 }
 
+/// Fold the frozen rational product over ascending coefficients and test whether the closed enclosure lies strictly on one side of zero.
 fn legacy_exact_rational_polynomial_interval_excludes_zero(
     polynomial: &[Real],
     lower: &Real,
@@ -100,6 +126,7 @@ fn legacy_exact_rational_polynomial_interval_excludes_zero(
     Some(range_lower.is_positive() || range_upper.is_negative())
 }
 
+/// Enclose the derivative with the frozen product, weighting each positive power by its degree. Constants have no derivative terms in this filter.
 fn legacy_exact_rational_polynomial_derivative_interval_excludes_zero(
     polynomial: &[Real],
     lower: &Real,
@@ -131,6 +158,7 @@ fn legacy_exact_rational_polynomial_derivative_interval_excludes_zero(
     Some(range_lower.is_positive() || range_upper.is_negative())
 }
 
+/// Apply the closed Hyperinterval Horner recurrence to rational-stored coefficients. Empty input, reversed bounds or unavailable rationals return `None`.
 fn candidate_exact_rational_polynomial_interval_excludes_zero(
     polynomial: &[Real],
     lower: &Real,
@@ -151,6 +179,7 @@ fn candidate_exact_rational_polynomial_interval_excludes_zero(
     Some(range_lower.is_positive() || range_upper.is_negative())
 }
 
+/// Check strict zero exclusion for the derivative using Hyperinterval. Only positive-degree coefficients require rational storage, and their degrees must fit in i64.
 fn candidate_exact_rational_polynomial_derivative_interval_excludes_zero(
     polynomial: &[Real],
     lower: &Real,

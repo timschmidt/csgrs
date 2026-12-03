@@ -32,7 +32,7 @@ use std::ops::Range;
 use crate::bezier_metric::subdivide_controls_at;
 use hyperreal::Real;
 use hypersolve::bivariate_arithmetic::{polynomial_multiply, polynomial_power};
-use hypersolve::exact_factor::exact_rational_polynomial_root;
+use hypersolve::exact_factor::{checked_binomial, exact_rational_polynomial_root};
 
 use crate::classify::{compare_reals, in_closed_unit_interval};
 use crate::{
@@ -2509,24 +2509,16 @@ fn derivative_coefficients(coefficients: &[Real]) -> CurveResult<Vec<Real>> {
         .collect()
 }
 
+/// Return the binomial weight in the native index range, with zero outside the row.
+/// A weight too large for this representation yields the moment path's polynomial error.
 fn binomial(n: usize, k: usize) -> CurveResult<usize> {
     if k > n {
         return Ok(0);
     }
 
-    let k = k.min(n - k);
-    let mut value = 1usize;
-    for step in 1..=k {
-        let numerator = n
-            .checked_add(1)
-            .and_then(|value| value.checked_sub(step))
-            .ok_or(CurveError::InvalidBezierPolynomial)?;
-        value = value
-            .checked_mul(numerator)
-            .ok_or(CurveError::InvalidBezierPolynomial)?
-            / step;
-    }
-    Ok(value)
+    checked_binomial(n, k)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or(CurveError::InvalidBezierPolynomial)
 }
 
 #[cfg(test)]
@@ -2600,6 +2592,8 @@ mod tests {
         );
     }
 
+    /// Convert the final quartic Bernstein basis function to t⁴. Native binomial
+    /// weights retain every fitting quotient and reject an oversized result.
     #[test]
     fn bernstein_to_power_handles_supported_higher_degree() {
         let coefficients = bernstein_to_power(vec![
@@ -2622,6 +2616,10 @@ mod tests {
             ]
         );
         assert_eq!(binomial(4, 2), Ok(6));
+        assert_eq!(binomial(4, 5), Ok(0));
+        assert_eq!(binomial(34, 17), Ok(2_333_606_220));
+        assert_eq!(binomial(usize::MAX, 1), Ok(usize::MAX));
+        assert_eq!(binomial(100, 50), Err(CurveError::InvalidBezierPolynomial));
     }
 
     #[test]

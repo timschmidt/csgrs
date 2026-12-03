@@ -5800,6 +5800,8 @@ mod tests {
     }
 }
 
+/// Check primitive signed rational-polynomial evidence after square-free reduction,
+/// including a radical root of a sextic and exact division of a repeated factor.
 #[cfg(test)]
 mod primitive_root_evidence_regression {
     use super::*;

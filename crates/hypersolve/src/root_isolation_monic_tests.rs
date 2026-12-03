@@ -1,5 +1,8 @@
+//! Check the certified leading unit and reciprocal preconditions used by square-free reduction.
+
 use super::*;
 
+/// Distinguish zero and nonzero constants, an empty input, and leading values whose reciprocal cannot be certified under strict policy.
 #[test]
 fn monic_normalization_keeps_scalar_and_failed_reciprocal_boundaries() {
     let policy = PredicatePolicy::STRICT;
@@ -27,6 +30,7 @@ fn monic_normalization_keeps_scalar_and_failed_reciprocal_boundaries() {
     }
 }
 
+/// Check every scaled lower coefficient and the exact rational leading one across rational, radical and symbolic leading terms and nine degree boundaries.
 #[test]
 fn monic_normalization_preserves_lower_coefficients_and_certified_unit() {
     let policy = PredicatePolicy::STRICT;
@@ -63,6 +67,7 @@ fn monic_normalization_preserves_lower_coefficients_and_certified_unit() {
     }
 }
 
+/// Multiply selected factors with roots zero, ln(2) and ln(2)+1, then check every coefficient of the reduced polynomial against one copy of each present factor.
 #[test]
 fn square_free_log_factors_do_not_rebuild_an_opaque_leading_unit() {
     let policy = PredicatePolicy::STRICT;

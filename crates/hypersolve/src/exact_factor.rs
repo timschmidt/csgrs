@@ -11,8 +11,13 @@ use crate::curve_resultant::{
 };
 use crate::real_interval::strict_real_sign;
 
-/// Returns a rational root of an exact rational polynomial, if a bounded rational-root search finds one.
+/// Search for a nonzero rational root using divisors of the primitive integer
+/// coefficients. Supply ascending powers with a nonzero constant and leading
+/// coefficient. Each of those two magnitudes must be at most one billion after
+/// clearing denominators and content. A missing result can also mean that the
+/// input or candidate search was outside these limits.
 pub fn exact_rational_polynomial_root(polynomial: &[Real]) -> Option<Real> {
+    /// Largest primitive constant or leading magnitude admitted to trial divisor enumeration.
     const MAX_RATIONAL_ROOT_FACTOR: u64 = 1_000_000_000;
 
     if polynomial.len() < 2 {
@@ -268,12 +273,20 @@ pub fn cubic_specialization_rejects_repeated_factor(
         })
 }
 
-/// Extracts every exact-rational linear factor that the bounded rational-root
-/// theorem finds. An irreducible remainder is retained implicitly; factors
-/// already recovered before that boundary remain valid candidates.
+/// A bounded rational-root search on one univariate specialization.
+#[derive(Default)]
+struct RationalRootSearch {
+    /// Roots removed by exact division, in discovery order with multiplicity.
+    roots: Vec<Real>,
+    /// Remaining factor after removing those roots. An empty search supplies no exclusion evidence.
+    residual: Vec<Real>,
+}
+
+/// Divide out each rational root found, retaining multiplicity and the undivided
+/// residual. The search can stop with rational roots still in that residual.
 #[cold]
 #[inline(never)]
-fn exact_rational_univariate_roots(mut polynomial: Vec<Real>) -> Option<Vec<Real>> {
+fn exact_rational_univariate_roots(mut polynomial: Vec<Real>) -> Option<RationalRootSearch> {
     let mut roots = Vec::with_capacity(polynomial.len().saturating_sub(1));
     loop {
         while polynomial.len() > 1 && strict_real_sign(polynomial.last()?)? == RealSign::Zero {
@@ -298,7 +311,10 @@ fn exact_rational_univariate_roots(mut polynomial: Vec<Real>) -> Option<Vec<Real
         roots.push(root);
         polynomial = quotient;
     }
-    (!roots.is_empty()).then_some(roots)
+    (!roots.is_empty()).then_some(RationalRootSearch {
+        roots,
+        residual: polynomial,
+    })
 }
 
 /// Returns one 3x3 minor of a 3x4 exact matrix.
@@ -316,7 +332,9 @@ fn three_by_three_minor(rows: &[[Real; 4]; 3], omitted: usize) -> Real {
             * (&rows[1][first] * &rows[2][second] - &rows[1][second] * &rows[2][first])
 }
 
-/// Removes structurally zero trailing rows and columns.
+/// Trim trailing coefficients certified zero under the strict policy. An
+/// undecided trailing coefficient in a multi-entry row stops trimming with
+/// `None`. A remaining row is dropped only when every entry is certified zero.
 pub fn bivariate_trim_exact(mut polynomial: BivariatePolynomial) -> Option<BivariatePolynomial> {
     for row in &mut polynomial.coefficients {
         while row.len() > 1 && strict_real_sign(row.last()?)? == RealSign::Zero {
@@ -392,16 +410,14 @@ pub fn bivariate_bilinear_factor_from_roots(
     bivariate_trim_exact(factor)
 }
 
-/// Uses an unused exact specialization only to reject a proposed factor.
-/// A nonzero specialized axis coefficient fixes one rational root; if that
-/// root is absent from a nonempty exact root set, full bivariate division
-/// cannot succeed. Empty or undecidable root sets make no negative claim.
+/// Reject a proposed linear factor only when its defined root differs from
+/// every recovered root and the undivided fiber residual is nonzero there.
 fn bivariate_bilinear_factor_matches_roots_at_sample(
     factor: &BivariatePolynomial,
     sample: &Real,
-    roots: &[Real],
+    fiber: &RationalRootSearch,
 ) -> bool {
-    if roots.is_empty() {
+    if fiber.roots.is_empty() {
         return true;
     }
     let constant = Real::eval_poly(&factor.coefficients[0], sample);
@@ -413,7 +429,7 @@ fn bivariate_bilinear_factor_matches_roots_at_sample(
                 return true;
             };
             let mut undecidable = false;
-            for candidate in roots {
+            for candidate in &fiber.roots {
                 match strict_real_sign(&(&root - candidate)) {
                     Some(RealSign::Zero) => return true,
                     Some(RealSign::Negative | RealSign::Positive) => {}
@@ -421,6 +437,11 @@ fn bivariate_bilinear_factor_matches_roots_at_sample(
                 }
             }
             undecidable
+                || (fiber.residual.len() > 1
+                    && !matches!(
+                        strict_real_sign(&Real::eval_poly(&fiber.residual, &root)),
+                        Some(RealSign::Negative | RealSign::Positive)
+                    ))
         }
     }
 }
@@ -468,6 +489,7 @@ fn bivariate_attach_second_parameter_content(
         return Vec::new();
     };
     exact_rational_univariate_roots(content)
+        .map(|search| search.roots)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|root| {
@@ -483,7 +505,9 @@ fn bivariate_attach_second_parameter_content(
 /// through four bounded exact rational specializations, inspecting at most
 /// `maximum_proposals` root triples. Four choose three sample triples tolerate
 /// one degree drop without making a sampled value part of the proof. An unused
-/// fourth specialization rejects mismatched proposals before exact division.
+/// fourth specialization rejects a proposal only when its removed roots and
+/// undivided residual both exclude the proposed root. Exact division verifies
+/// the surviving factors. An empty result does not prove irreducibility.
 #[cold]
 #[inline(never)]
 pub fn bivariate_bilinear_factorizations_bounded(
@@ -494,6 +518,7 @@ pub fn bivariate_bilinear_factorizations_bounded(
     if maximum_factorizations == 0 || maximum_proposals == 0 {
         return Vec::new();
     }
+    /// Each triple proposes a factor and leaves one independent fiber for rejection.
     const SAMPLE_TRIPLES: [[usize; 3]; 4] = [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]];
     let samples = [
         Real::zero(),
@@ -501,19 +526,16 @@ pub fn bivariate_bilinear_factorizations_bounded(
         Real::from(-1_i8),
         Real::from(2_i8),
     ];
-    let roots = samples
-        .iter()
-        .map(|sample| {
-            exact_rational_univariate_roots(bivariate_specialize_second(polynomial, sample))
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>();
+    let fibers = samples.each_ref().map(|sample| {
+        exact_rational_univariate_roots(bivariate_specialize_second(polynomial, sample))
+            .unwrap_or_default()
+    });
     let mut factorizations = Vec::with_capacity(3);
     let mut proposals = 0_usize;
     for [first, second, third] in SAMPLE_TRIPLES {
-        for first_root in &roots[first] {
-            for second_root in &roots[second] {
-                for third_root in &roots[third] {
+        for first_root in &fibers[first].roots {
+            for second_root in &fibers[second].roots {
+                for third_root in &fibers[third].roots {
                     if proposals >= maximum_proposals {
                         return factorizations;
                     }
@@ -535,7 +557,7 @@ pub fn bivariate_bilinear_factorizations_bounded(
                             && !bivariate_bilinear_factor_matches_roots_at_sample(
                                 &factor,
                                 &samples[index],
-                                &roots[index],
+                                &fibers[index],
                             )
                     }) {
                         continue;
@@ -568,15 +590,18 @@ pub fn bivariate_bilinear_factorizations_bounded(
     factorizations
 }
 
-/// Returns the four coefficients of a bilinear polynomial.
+/// Read the coefficients of 1, y, x and xy, padding absent entries with zero.
+/// Any stored terms outside these powers must have certified zero coefficients.
 fn bivariate_bilinear_coefficients(polynomial: &BivariatePolynomial) -> Option<[Real; 4]> {
-    if polynomial.coefficients.len() > 2
-        || polynomial
-            .coefficients
+    for (power, row) in polynomial.coefficients.iter().enumerate() {
+        let keep = if power < 2 { 2 } else { 0 };
+        if row
             .iter()
-            .any(|coefficients| coefficients.len() > 2)
-    {
-        return None;
+            .skip(keep)
+            .any(|coefficient| strict_real_sign(coefficient) != Some(RealSign::Zero))
+        {
+            return None;
+        }
     }
     Some(std::array::from_fn(|index| {
         polynomial
@@ -720,7 +745,11 @@ pub fn polynomial_restrict_to_interval(
 }
 
 /// Divides by `x - root`, given that `root` is a root, by synthetic division.
-/// The input must have positive degree.
+/// The caller establishes the zero remainder.
+///
+/// # Panics
+///
+/// Panics if fewer than two ascending coefficients are supplied.
 pub fn divide_by_linear_root(coefficients: &[Real], root: &Real) -> Vec<Real> {
     let degree = coefficients.len() - 1;
     let mut quotient = vec![Real::zero(); degree];
@@ -808,7 +837,9 @@ pub fn trivariate_axis_lift_power_slice(
     Some(BivariatePolynomial::new(slice))
 }
 
-/// Returns the degree of an axis lift.
+/// Find the highest lift power with a certified nonzero coefficient. All
+/// higher slices must be certified zero. An unresolved leading slice, a
+/// zero tensor or an axis outside 0 and 1 gives `None`.
 pub fn trivariate_axis_lift_degree(
     coefficients: &[BivariatePolynomial],
     lift_coordinate: usize,
@@ -825,21 +856,34 @@ pub fn trivariate_axis_lift_degree(
             .map(Vec::len)
             .max()?
     };
-    (0..count).rev().find(|power| {
-        trivariate_axis_lift_power_slice(coefficients, lift_coordinate, *power)
-            .and_then(|slice| bivariate_exact_nonzero_metadata(&slice))
-            .is_some_and(|metadata| metadata.is_some())
-    })
+    for power in (0..count).rev() {
+        let slice = trivariate_axis_lift_power_slice(coefficients, lift_coordinate, power)?;
+        let mut unresolved = false;
+        for coefficient in slice.coefficients.iter().flatten() {
+            match strict_real_sign(coefficient) {
+                Some(RealSign::Negative | RealSign::Positive) => return Some(power),
+                Some(RealSign::Zero) => {}
+                None => unresolved = true,
+            }
+        }
+        if unresolved {
+            return None;
+        }
+    }
+    None
 }
 
 /// Returns the constant or first-order Taylor slice after translating the lift
-/// coordinate by `anchor`.
+/// coordinate by `anchor`. Only coordinates 0 and 1 select a coefficient axis.
 pub fn trivariate_axis_lift_taylor_slice(
     coefficients: &[BivariatePolynomial],
     lift_coordinate: usize,
     anchor: &Real,
     derivative: bool,
 ) -> Option<BivariatePolynomial> {
+    if lift_coordinate >= 2 {
+        return None;
+    }
     let retained_count = if lift_coordinate == 0 {
         coefficients
             .iter()
@@ -898,17 +942,28 @@ pub fn trivariate_axis_lift_taylor_slice(
     Some(BivariatePolynomial::new(slice))
 }
 
-/// Returns the rational scale of a multi-affine lift.
+/// Probe a linear anchor factor against the Taylor slice. A certified nonzero
+/// ratio at a defined sample proposes a lift scale for subsequent exact division.
 pub fn rational_multi_affine_lift_scale(
     first_taylor_slice: &BivariatePolynomial,
     anchor_factor: &BivariatePolynomial,
     top_factor: &BivariatePolynomial,
     anchor_quotient: &BivariatePolynomial,
 ) -> Option<Real> {
+    let [constant_row, linear_row, higher_rows @ ..] = anchor_factor.coefficients.as_slice() else {
+        return None;
+    };
+    if higher_rows
+        .iter()
+        .flatten()
+        .any(|c| strict_real_sign(c) != Some(RealSign::Zero))
+    {
+        return None;
+    }
     let base = try_bivariate_multiply(top_factor, anchor_quotient)?;
     for retained in [0_i8, 1, -1, 2, -2, 3, -3].map(Real::from) {
-        let constant = Real::eval_poly(&anchor_factor.coefficients[0], &retained);
-        let linear = Real::eval_poly(&anchor_factor.coefficients[1], &retained);
+        let constant = Real::eval_poly(constant_row, &retained);
+        let linear = Real::eval_poly(linear_row, &retained);
         if !matches!(
             strict_real_sign(&linear),
             Some(RealSign::Negative | RealSign::Positive)
@@ -939,7 +994,9 @@ pub fn rational_multi_affine_lift_scale(
     None
 }
 
-/// Returns the factor coefficients of a multi-affine lift.
+/// Construct the factor A + (l−anchor) scale T from two bilinear slices A and T.
+/// Return `None` for an invalid lift coordinate or a slice with higher terms
+/// that cannot be certified zero. Exact division verifies the proposed factor.
 pub fn rational_multi_affine_lift_factor_coefficients(
     anchor_factor: &BivariatePolynomial,
     top_factor: &BivariatePolynomial,
@@ -947,32 +1004,25 @@ pub fn rational_multi_affine_lift_factor_coefficients(
     anchor: &Real,
     lift_coordinate: usize,
 ) -> Option<[BivariatePolynomial; 2]> {
+    if lift_coordinate >= 2 {
+        return None;
+    }
+    let anchor_terms = bivariate_bilinear_coefficients(anchor_factor)?;
+    let top_terms = bivariate_bilinear_coefficients(top_factor)?;
     let mut result =
         std::array::from_fn(|_| BivariatePolynomial::new(vec![vec![Real::zero(); 2]; 2]));
     for (axis_power, target) in result.iter_mut().enumerate() {
         for retained_power in 0..2 {
-            let at_anchor = anchor_factor
-                .coefficients
-                .get(axis_power)
-                .and_then(|row| row.get(retained_power))
-                .cloned()
-                .unwrap_or_else(Real::zero);
-            let lift = top_factor
-                .coefficients
-                .get(axis_power)
-                .and_then(|row| row.get(retained_power))
-                .cloned()
-                .unwrap_or_else(Real::zero)
-                * scale;
+            let index = 2 * axis_power + retained_power;
+            let at_anchor = &anchor_terms[index];
+            let lift = &top_terms[index] * scale;
             let constant = at_anchor - anchor * &lift;
             if lift_coordinate == 0 {
                 target.coefficients[0][retained_power] = constant;
                 target.coefficients[1][retained_power] = lift;
-            } else if lift_coordinate == 1 {
+            } else {
                 target.coefficients[retained_power][0] = constant;
                 target.coefficients[retained_power][1] = lift;
-            } else {
-                return None;
             }
         }
     }
@@ -981,8 +1031,9 @@ pub fn rational_multi_affine_lift_factor_coefficients(
 
 /// Aligns three projective slice factors exactly. If `A`, `B`, and `T` are
 /// factors at two lift anchors and at the highest lift coefficient, then
-/// `s_b*B-s_a*A-(b-a)*s_t*T=0`. A nonzero right null vector gives the exact
-/// lift scale `s_t/s_a`; complete tensor division remains the authority.
+/// `s_b*B-s_a*A-(b-a)*s_t*T=0`. A right null vector with all three multipliers
+/// nonzero gives the exact lift scale `s_t/s_a`. Complete tensor division
+/// validates the assembled factor.
 pub fn rational_multi_affine_lift_scale_from_anchor_pair(
     anchor_factor: &BivariatePolynomial,
     other_factor: &BivariatePolynomial,
@@ -1020,6 +1071,10 @@ pub fn rational_multi_affine_lift_scale_from_anchor_pair(
             if !relation_holds
                 || strict_real_sign(&scales[1]) == Some(RealSign::Zero)
                 || strict_real_sign(&scales[2]) == Some(RealSign::Zero)
+                || !matches!(
+                    strict_real_sign(&scales[0]),
+                    Some(RealSign::Negative | RealSign::Positive)
+                )
             {
                 continue;
             }
@@ -1035,26 +1090,35 @@ pub fn rational_multi_affine_lift_scale_from_anchor_pair(
     None
 }
 
-/// The binomial coefficient `n choose k`, or `None` on overflow or `k > n`.
+/// Compute `n choose k` exactly when it fits in `u64`. Return `None` when
+/// `k > n` or the coefficient itself exceeds that range.
 pub fn checked_binomial(n: usize, k: usize) -> Option<u64> {
     let k = k.min(n.checked_sub(k)?);
     (0..k).try_fold(1_u64, |result, index| {
         let numerator = u64::try_from(n.checked_sub(index)?).ok()?;
         let denominator = u64::try_from(index.checked_add(1)?).ok()?;
-        result
-            .checked_mul(numerator)
-            .map(|value| value / denominator)
+        if let Some(product) = result.checked_mul(numerator) {
+            Some(product / denominator)
+        } else {
+            // Both factors fit in u64. The exact division can recover a
+            // representable coefficient even when their product needs u128.
+            let quotient = u128::from(result) * u128::from(numerator) / u128::from(denominator);
+            u64::try_from(quotient).ok()
+        }
     })
 }
 
 #[cfg(test)]
+/// Rational-root, support metadata and bivariate factor reconstruction witnesses.
 mod tests {
     use super::*;
 
+    /// Embed a signed fixture coefficient in the exact scalar field.
     fn r(value: i64) -> Real {
         Real::from(value)
     }
 
+    /// Substitute a recovered rational root and inspect the independent axis degrees and leading term.
     #[test]
     fn rational_roots_and_metadata_are_exact() {
         // (2x - 1)(x + 3) = 2x^2 + 5x - 3.
@@ -1074,6 +1138,7 @@ mod tests {
         );
     }
 
+    /// Square a bivariate affine polynomial, reject its unit perturbation, and check all proposed bilinear factors.
     #[test]
     fn square_roots_and_bilinear_factors_reproduce_the_input() {
         let base = BivariatePolynomial::new(vec![vec![r(1), r(2)], vec![r(3)]]);

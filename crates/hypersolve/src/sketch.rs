@@ -1162,6 +1162,7 @@ pub enum SketchConstraintKind {
     },
     /// Require both positive-radius arcs to share their selected endpoint and have collinear radial
     /// vectors there. The branch selects a strictly positive or strictly negative radial dot product.
+    /// Each endpoint is selected independently. Only those points enter the contact equations.
     ArcArcTangent2 {
         /// First circular arc entity.
         first: SketchEntityHandle,

@@ -1,7 +1,8 @@
-// Frozen 8f5c14723 algorithms and differential cases. Production authority
-// moves to Hyperinterval only after the migration gates pass.
+//! Compare the frozen rational Horner evaluator from 8f5c14723 with Hyperinterval and the production algebraic-value enclosure.
+
 use super::*;
 
+/// Compare both exact endpoints or absence across all three evaluators on the 702-case rational and unsupported-input corpus.
 #[test]
 fn rational_horner_exact_differential() {
     for (polynomial, lower, upper) in crate::test_support::rational_horner_cases() {
@@ -23,6 +24,7 @@ fn rational_horner_exact_differential() {
     }
 }
 
+/// Compare two ordered result and dispatch observations per case between fresh processes running the frozen and Hyperinterval evaluators.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn rational_horner_dispatch_differential() {
@@ -51,6 +53,7 @@ fn rational_horner_dispatch_differential() {
     );
 }
 
+/// Enclose an ascending rational polynomial by the frozen sign-partitioned interval product. Empty coefficients, unavailable rational storage or reversed bounds return `None`.
 fn legacy_evaluate_rational_polynomial_interval(
     polynomial: &[Real],
     point: &AlgebraicPolynomialValueInterval,
@@ -81,6 +84,7 @@ fn legacy_evaluate_rational_polynomial_interval(
     })
 }
 
+/// Replay the same Horner steps with closed Hyperinterval products and point additions, requiring stored rationals and ordered endpoints.
 fn candidate_evaluate_rational_polynomial_interval(
     polynomial: &[Real],
     point: &AlgebraicPolynomialValueInterval,
