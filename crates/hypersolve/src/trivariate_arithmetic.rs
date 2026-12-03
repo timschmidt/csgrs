@@ -14,11 +14,12 @@ use crate::curve_resultant::{
 };
 use crate::exact_factor::*;
 use crate::real_interval::strict_real_sign;
+use crate::root_isolation::trim_polynomial_slice;
 use crate::work_budget::{BudgetExceeded, exhaustion};
 
 /// A balanced product of 24 multi-affine factors occupies 25^3 controls. Keep
-/// that measured-safe symbolic recursion envelope while sending larger exact
-/// products to the complete rank-independent projection below.
+/// this split limit for the specialized factor search. Consumers can continue
+/// with their general projection when the specialization declines.
 pub const MAX_TRIVARIATE_EXACT_FACTOR_SPLITS: usize = 24;
 /// Coefficient extent of that bounded factor product along one axis.
 pub const MAX_TRIVARIATE_EXACT_FACTOR_COEFFICIENTS: usize = MAX_TRIVARIATE_EXACT_FACTOR_SPLITS + 1;
@@ -393,7 +394,11 @@ impl TrivariatePolynomial {
     }
 }
 
-/// Reduces one tensor axis modulo a selected root's defining polynomial.
+/// Reduce powers along `axis` modulo the supplied defining polynomial in
+/// ascending order. The returned tensor agrees with the input at each root.
+/// The caller supplies any particular root selection. An empty tensor, invalid
+/// axis, constant relation, unavailable leading division, or an axis already
+/// below the supplied degree gives `None`.
 ///
 /// The source tensor is rectangularized once, then high powers are consumed
 /// in descending order. Each source slice is moved rather than cloned, keeping
@@ -526,8 +531,10 @@ fn trivariate_axis_fiber(
     Some(fiber)
 }
 
-/// Returns the nonconstant univariate content shared by every tensor fiber
-/// along one axis.
+/// Find a nonconstant univariate divisor shared by all nonzero fibers along
+/// `axis`. A single fiber retains its scale. At least one positive-power
+/// coefficient of the result must be certified nonzero. An invalid axis,
+/// constant content, a zero tensor or an inconclusive search gives `None`.
 pub fn trivariate_axis_content(
     polynomial: &TrivariatePolynomial,
     axis: usize,
@@ -558,10 +565,21 @@ pub fn trivariate_axis_content(
             }
         }
     }
-    content.filter(|content| content.len() > 1)
+    content.filter(|content| {
+        content.iter().skip(1).rev().any(|coefficient| {
+            matches!(
+                strict_real_sign(coefficient),
+                Some(RealSign::Positive | RealSign::Negative)
+            )
+        })
+    })
 }
 
-/// Divides every fiber along `axis` exactly by the univariate `content`.
+/// Divide all fibers along `axis` by the same certified nonconstant polynomial.
+/// Trailing zero coefficients on the divisor do not affect its degree. A zero
+/// tensor with stored coefficients has a zero quotient for any admitted divisor.
+/// Invalid axes, absent scalar storage, undecided divisor degree, failed
+/// tensor reservation or a fiber without a certified exact quotient give `None`.
 pub fn trivariate_divide_axis_content(
     polynomial: &TrivariatePolynomial,
     axis: usize,
@@ -569,7 +587,11 @@ pub fn trivariate_divide_axis_content(
 ) -> Option<TrivariatePolynomial> {
     let dimensions = polynomial.dimensions();
     let mut counts = [dimensions.0, dimensions.1, dimensions.2];
-    if axis >= 3 || content.len() <= 1 || content.len() > counts[axis] {
+    if axis >= 3 || counts.contains(&0) {
+        return None;
+    }
+    let content = trim_polynomial_slice(content, hyperlimit::PredicatePolicy::STRICT)?;
+    if content.len() <= 1 {
         return None;
     }
     let remaining = match axis {
@@ -578,7 +600,9 @@ pub fn trivariate_divide_axis_content(
         2 => [0, 1],
         _ => unreachable!(),
     };
-    counts[axis] = counts[axis].checked_sub(content.len())?.checked_add(1)?;
+    // Even when the divisor exceeds the stored degree, a zero fiber has
+    // the scalar zero quotient. Exact division still rejects nonzero remainders.
+    counts[axis] = counts[axis].saturating_sub(content.len() - 1).max(1);
     let mut coefficients = try_zero_trivariate_coefficients(counts)?;
     for first_other in 0..counts[remaining[0]] {
         for second_other in 0..counts[remaining[1]] {
@@ -739,12 +763,22 @@ pub fn trivariate_axis_bivariate_coefficients(
     polynomial: &TrivariatePolynomial,
     axis: usize,
 ) -> Option<(Vec<BivariatePolynomial>, [usize; 2])> {
+    trivariate_axis_slices_in_range(polynomial, axis, 1..=usize::MAX)
+}
+
+/// Check the requested axis extent before allocating or filling any bivariate
+/// coefficient grids. The range applies to the stored power count on that axis.
+fn trivariate_axis_slices_in_range(
+    polynomial: &TrivariatePolynomial,
+    axis: usize,
+    admitted_counts: std::ops::RangeInclusive<usize>,
+) -> Option<(Vec<BivariatePolynomial>, [usize; 2])> {
     if axis >= 3 {
         return None;
     }
     let dimensions = polynomial.dimensions();
     let counts = [dimensions.0, dimensions.1, dimensions.2];
-    if counts[axis] == 0 {
+    if !admitted_counts.contains(&counts[axis]) {
         return None;
     }
     let remaining = match axis {
@@ -795,12 +829,14 @@ pub fn trivariate_specialize_axis_bivariate(
     Some((value, remaining))
 }
 
-/// Returns the constant and linear bivariate coefficients of a polynomial of degree one along `axis`.
+/// Split exactly two stored powers along `axis` into a constant and slope.
+/// The slope can vanish. This inspects the tensor extent without proving
+/// a mathematical degree or trimming higher slices. Remaining axes are in ascending order.
 pub fn trivariate_linear_axis_coefficients(
     polynomial: &TrivariatePolynomial,
     axis: usize,
 ) -> Option<(BivariatePolynomial, BivariatePolynomial, [usize; 2])> {
-    let (coefficients, remaining) = trivariate_axis_bivariate_coefficients(polynomial, axis)?;
+    let (coefficients, remaining) = trivariate_axis_slices_in_range(polynomial, axis, 2..=2)?;
     let [constant, linear]: [BivariatePolynomial; 2] = coefficients.try_into().ok()?;
     Some((constant, linear, remaining))
 }
@@ -838,7 +874,9 @@ pub fn trivariate_from_bivariate_axes(
     TrivariatePolynomial::from_coefficients(coefficients)
 }
 
-/// Rebuilds a trivariate polynomial from ascending bivariate coefficients along `axis`.
+/// Assemble ascending `axis` powers in the supplied axis permutation. Empty
+/// slices contribute zero if at least one slice has a stored scalar. An invalid
+/// permutation, no scalar storage or a failed reservation gives `None`.
 #[cold]
 #[inline(never)]
 pub fn trivariate_from_axis_bivariate_coefficients(
@@ -860,6 +898,9 @@ pub fn trivariate_from_axis_bivariate_coefficients(
         .flat_map(|coefficient| &coefficient.coefficients)
         .map(Vec::len)
         .max()?;
+    if second_count == 0 {
+        return None;
+    }
     let mut counts = [0; 3];
     counts[axis] = coefficients.len();
     counts[remaining[0]] = first_count;
@@ -917,7 +958,9 @@ pub fn trivariate_divide_linear_axis_factor(
     trivariate_from_axis_bivariate_coefficients(&quotient, axis, remaining)
 }
 
-/// Reparameterizes every axis from its `(lower, upper)` bounds onto the unit interval.
+/// Substitute `lower + (upper - lower) * t` independently on each axis. Zero
+/// padding supplies missing ragged coefficients. Equal endpoints specialize
+/// that coordinate, and descending endpoints reverse its traversal.
 pub fn trivariate_restrict_to_box_bounds(
     polynomial: &TrivariatePolynomial,
     bounds: [(&Real, &Real); 3],
@@ -1124,7 +1167,7 @@ pub fn trivariate_quadratic_axis_factorizations(
     if let Some(exceeded) = exhaustion() {
         return Err(exceeded);
     }
-    let Some((coefficients, remaining)) = trivariate_axis_bivariate_coefficients(polynomial, axis)
+    let Some((coefficients, remaining)) = trivariate_axis_slices_in_range(polynomial, axis, 3..=3)
     else {
         return Ok(None);
     };
@@ -1175,13 +1218,15 @@ pub fn trivariate_quadratic_axis_factorizations(
     Ok((!factorizations.is_empty()).then_some(factorizations))
 }
 
-/// Recovers one exact rational multi-affine factor from a resource-bounded
-/// tensor in `axis`. Specializations only propose bilinear slice factors.
+/// Search for one exact rational multi-affine factor in a tensor with 4 through
+/// 25 stored powers on `axis`. The axis limit is checked before forming slices.
+/// It does not bound the two retained extents or total memory. Specializations
+/// propose bilinear slice factors.
 /// Hypersolve exact division proves each slice, derives the inter-slice scale
 /// from the translated first-order coefficient or an exact two-anchor
 /// projective alignment for repeated factors, and finally proves the complete
-/// trivariate factor. Cubic through octic tensors retain exhaustive proposal
-/// enumeration; higher degrees receive bounded first-factor passes. Unsupported
+/// trivariate factor. Cubic through octic tensors enumerate proposals from
+/// the recovered slice roots. Higher degrees receive capped first-factor passes. Unsupported
 /// coefficient towers, exhausted proposal budgets, or degenerate slices make
 /// no claim. Exhausting the shared operation budget during normalization is
 /// returned separately from those mathematical and scheduling limitations.
@@ -1195,13 +1240,13 @@ pub fn trivariate_rational_multi_affine_axis_factorizations(
     if let Some(exceeded) = exhaustion() {
         return Err(exceeded);
     }
-    let Some((coefficients, remaining)) = trivariate_axis_bivariate_coefficients(polynomial, axis)
-    else {
+    let Some((coefficients, remaining)) = trivariate_axis_slices_in_range(
+        polynomial,
+        axis,
+        4..=MAX_TRIVARIATE_EXACT_FACTOR_COEFFICIENTS,
+    ) else {
         return Ok(None);
     };
-    if !(4..=MAX_TRIVARIATE_EXACT_FACTOR_COEFFICIENTS).contains(&coefficients.len()) {
-        return Ok(None);
-    }
     let exhaustive = coefficients.len() <= MAX_EXHAUSTIVE_MULTI_AFFINE_COEFFICIENTS;
     // Try the first proved slice factors before enumerating every divisor. The
     // exhaustive pass remains authoritative in its measured-safe envelope.

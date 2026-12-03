@@ -287,3 +287,39 @@ fn second_order_rows_use_the_cubic_acceleration_at_the_candidate_parameter() {
         );
     }
 }
+
+/// Scaling the regular fixture's parameter by ±2 gives squared speed 144 and
+/// radial dot product −144 at t = 0. Moving P₂ in x changes only the acceleration
+/// term. Moving P₃ leaves the position and both derivatives at t = 0 unchanged.
+#[test]
+fn second_order_contact_uses_the_speed_of_the_reparameterized_cubic() {
+    for projected in [false, true] {
+        for (sign, orientation) in [(1, CounterClockwise), (-1, Clockwise)] {
+            let controls = [(6, 0), (6, 4 * sign), (2, 8 * sign), (-6, 12 * sign)];
+            let (sketch, handle) = cubic_contact(projected, true, controls, 0.into(), orientation);
+            check_replay(&sketch, handle, &[("p3.x", 19)], &[]);
+            check_replay(
+                &sketch,
+                handle,
+                &[("p2.x", 6)],
+                &[5 + usize::from(projected)],
+            );
+            let lowered = sketch.lower_to_problem();
+            let mut context = hypersolve::context_from_problem(&lowered.problem);
+            let p2x = lowered
+                .problem
+                .variables
+                .iter()
+                .find(|v| v.name == "p2.x")
+                .unwrap()
+                .symbol;
+            context.bind(p2x, 6.into());
+            let forms = sketch.residual_forms_for_constraint(handle).forms;
+            let row = &forms[5 + usize::from(projected)].residual;
+            assert_eq!(
+                row.eval_real(context.bindings()).unwrap(),
+                hyperreal::Real::from(144)
+            );
+        }
+    }
+}

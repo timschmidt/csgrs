@@ -1,10 +1,14 @@
+//! Exact remainder coefficients under large rational scaling in six independent tensor fibers.
+
 use hyperreal::{Rational, Real};
 use hypersolve::{DenseTensorPolynomial, PredicatePolicy};
 
+/// Construct an exact rational fixture coefficient with a positive denominator.
 fn fraction(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Recover each linear remainder from its values at −3/7 and 5/11 for both tensor and modulus rescalings.
 #[test]
 fn tensor_remainders_preserve_wide_scale_and_independent_fiber_values() {
     let first_root = fraction(-3, 7);

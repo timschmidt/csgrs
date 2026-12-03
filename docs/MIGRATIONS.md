@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Trivariate content division and slice reconstruction (2026-12-03)
+
+Hypersolve now requires evidence of a nonzero positive-power coefficient
+before reporting nonconstant axis content. When dividing by proposed content,
+it certifies the divisor degree before skipping any zero fibers. Recompute
+quotients previously obtained with a zero, constant or undecidable divisor.
+A valid divisor with trailing zeros now uses its mathematical degree. A stored
+zero tensor has a zero quotient even if the divisor exceeds its stored degree.
+
+Rebuilding a tensor from bivariate axis coefficients now returns `None` when
+all rows are empty. A stored scalar zero is sufficient to represent a zero
+tensor, and empty slices beside populated ones still contribute zero.
+
 ## Bivariate degree bounds on 32-bit targets (2026-12-03)
 
 Hypersolve now returns `DegreeBoundExceeded` for bivariate projections,

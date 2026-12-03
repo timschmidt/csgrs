@@ -41790,15 +41790,57 @@ the repository size check passed. The file inventory covered 4,648 tracked
 paths, including 3,055 Rust files.
 
 
+## Trivariate content, coefficient storage and public solver fixtures (3 December 2026)
+
+Reviewed the following Hypersolve contracts against `d86f023d9` and the
+repaired implementation. The fixtures cover strict nonzero evidence, exact
+division, successful reconstruction as input to dense conversion, and the
+cost of declining a specialized factor search.
+
+| Source | Contract and regression evidence |
+| --- | --- |
+| `crates/hypersolve/src/trivariate_arithmetic.rs`, `crates/hypersolve/src/root_isolation.rs` and `crates/hypersolve/tests/trivariate_arithmetic.rs` | A stored high power with an undecided coefficient cannot establish nonconstant content. A certified nonzero lower power suffices while retaining undecided higher coefficients. Exact division validates and trims the divisor even for zero fibers. The regressions distinguish zero, constant, padded and unresolved divisors on each axis, and verify the coefficients of (x²−1)/(x−1). Reconstruction rejects slices with no scalars anywhere and preserves an empty slice alongside a populated one in either retained-axis order. Reviewed the entire public fixture file, including the degree bounds of its evaluation oracles and nonempty repeated-factor expectations. |
+| `crates/hypersolve/src/trivariate_arithmetic.rs` and its public fixture above | Linear extraction and the quadratic and rational multi-affine searches check the selected storage extent before constructing bivariate slices. The dispatch-traced regression on 26 coefficients previously observed 78 additions across the three declined calls. It now observes zero and checks that unrestricted extraction performs 26 and retains the high coefficient. This measures the declined calls on that input. |
+| `crates/hypersolve/tests/bivariate_empty_axis.rs` and `crates/hypersolve/tests/bivariate_multiplicities.rs` | Reviewed each helper and fixture against lifting and branch reconstruction. An empty system result must also have no vertical component. At the two vertical roots of x²−2, replay checks the defining equation and opposite signs of the selected x coordinates. The multiplicity comparisons require equal arc and root counts before pairing. Closed-fiber endpoint counts, nodes, cusps, isolated events and scaled powers retain their separate expectations. |
+| `crates/hypersolve/src/expression_program/bivariate.rs` and `crates/hypersolve/tests/bivariate_expression.rs` | Reviewed value and derivative evaluation, shared graph entries, the source denominator at a pole, serialization, work limits and cancellation against the public examples. |
+| `crates/hypersolve/src/tensor_resultant.rs` and `crates/hypersolve/tests/tensor_remainder_scale.rs` | Checked the retained nominal axis extent against the six independently interpolated fibers at −3/7 and 5/11 under signed rescaling. |
+| `crates/hypersolve/src/sketch.rs`, `crates/hypersolve/src/sketch_arc_tangent.rs` and `crates/hypersolve/tests/sketch_arc_curve_domains.rs` | Reviewed arc–cubic second-order contact through the public builder, radius and orientation guards and seven lowered rows. At the cubic endpoint, scaling parameter speed by ±2 gives a squared speed of 144. Planar and projected fixtures perturb the unused far control and then the second derivative control, isolating the acceleration residual. The polynomial parameter needs a separate constraint for finite-span contact. |
+
+Reviewed the five-repair composition and initial complete-consumer resource
+sections of `INTERVAL_REFACTOR_PROGRESS.md`. Recomputed both archived
+manifests (122 and 843 files), compared 32 residual traces and eight exact
+controls, and checked the owner dispatch report. Recomputed allocation
+metrics from all 8,256 archived cycles and the ten failed growth metrics
+in four of 66 accounts. These measurements describe the archived builds.
+The current solver composition fixture ran in the all-feature library suite.
+
+All 697 Hypersolve library tests and all 52 public fixtures in the six
+reviewed suites passed on native with all features. The 21 public trivariate
+cases also passed on 32-bit WASI. With minimal features, all 20 applicable
+trivariate cases and all five bivariate expression cases passed. Hypercurve
+passed 27 multi-affine and two quadratic factor tests, nine coupled three-field factor tests,
+the separable axis-content fixture and the linear-resultant foreign-conjugate
+fixture. Hypersolve library and test Clippy and private all-feature Rustdoc
+passed with warnings denied.
+
+Checked all 52 test registrations against the expanded harness functions and
+their attached Rustdoc. The private compiler inventories also showed attached
+prose for all 52 named items emitted from those six source files. Inspected
+six rendered owner pages covering axis extraction, division, content,
+reconstruction, dense remainders and sketch contact. Workspace formatting,
+the 15 inventory-tool tests and the repository size check passed. The
+file inventory covered 4,648 tracked paths, including 3,055 Rust sources.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “Five-repair solver composition”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ArcCubicSecondOrderContact2`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “repeated five-repair resource and stack qualification”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `CubicCubicTangent2`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
 Continue with the public Hypersolve integration fixtures, including
-`crates/hypersolve/tests/trivariate_arithmetic.rs`, and the remaining build and support files.
+`crates/hypersolve/tests/recursive_quadratic_fields.rs` and
+`crates/hypersolve/tests/recursive_quadratic_field_signs.rs`, and the remaining build and support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

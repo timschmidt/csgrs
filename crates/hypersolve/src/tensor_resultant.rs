@@ -580,6 +580,9 @@ impl DenseTensorPolynomial {
 
     /// Replaces every selected-axis fiber by its exact polynomial remainder.
     ///
+    /// The output extent on this axis is the supplied coefficient count minus one.
+    /// Division certifies the actual nonconstant degree after trimming and pads
+    /// the remainder with zeros up to that nominal extent.
     /// At any root of `modulus`, the returned tensor has exactly the same
     /// value as `self`. Reducing before a constrained resultant is therefore
     /// quotient-ring canonicalization, not approximation, and prevents powers

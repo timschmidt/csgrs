@@ -3324,9 +3324,14 @@ fn exact_root_refinement_report(
     )
 }
 
+/// Borrow the prefix ending at the highest coefficient the policy classifies
+/// as nonzero. Empty and scalar inputs pass through. A longer zero polynomial
+/// keeps its constant term, and an undecided trailing comparison gives `None`.
 #[inline]
-/// Discard certified high zero coefficients in borrowed storage, retaining a scalar zero for a nonempty zero polynomial.
-fn trim_polynomial_slice(mut polynomial: &[Real], policy: PredicatePolicy) -> Option<&[Real]> {
+pub(crate) fn trim_polynomial_slice(
+    mut polynomial: &[Real],
+    policy: PredicatePolicy,
+) -> Option<&[Real]> {
     while polynomial.len() > 1 {
         let trailing = polynomial.last()?;
         if let Some(trailing) = trailing.exact_rational_ref() {

@@ -1192,8 +1192,9 @@ pub enum SketchConstraintKind {
         orientation: SketchTangentOrientation,
     },
     /// Require oriented arc-cubic tangency at the supplied parameter and a zero second derivative
-    /// of squared circle incidence. The positive radius and nonzero cubic velocity make this a
-    /// regular contact test.
+    /// of squared circle incidence. The row uses half that derivative at the supplied
+    /// polynomial parameter. Positive radius and strict orientation enforce regular contact.
+    /// Constrain the parameter separately when contact must lie on the finite Bézier span.
     ArcCubicSecondOrderContact2 {
         /// Circular arc entity.
         arc: SketchEntityHandle,
@@ -3334,8 +3335,9 @@ impl SketchSolveProblem {
     }
 
     /// Require oriented arc-cubic tangency at the supplied parameter and a zero second derivative
-    /// of squared circle incidence. The positive radius and nonzero cubic velocity make this a
-    /// regular contact test.
+    /// of squared circle incidence. The row uses half that derivative at the supplied
+    /// polynomial parameter. Positive radius and strict orientation enforce regular contact.
+    /// Constrain the parameter separately when contact must lie on the finite Bézier span.
     pub fn add_arc_cubic_second_order_contact2(
         &mut self,
         name: impl Into<String>,

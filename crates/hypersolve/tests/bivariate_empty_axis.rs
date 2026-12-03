@@ -1,8 +1,11 @@
+//! Distinguish empty closed rectangles of a curve from complete vertical components of its equation.
+
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_topology::{
     BivariateCurveDomain, BivariateTopologyError, decompose_bivariate_curve,
 };
 
+/// Use the closed rectangle [−1,1] × [−2,2] for exact emptiness and boundary checks.
 fn domain() -> BivariateCurveDomain {
     BivariateCurveDomain {
         first: [(-1_i32).into(), 1_i32.into()],
@@ -10,12 +13,15 @@ fn domain() -> BivariateCurveDomain {
     }
 }
 
+/// Check the retained equation and domain, the complete topology and rational fibers at the three named coordinates.
 fn assert_empty(equation: BivariatePolynomial) {
     let rectangle = domain();
     let topology = decompose_bivariate_curve(&equation, &rectangle, Default::default())
         .expect("the equation has no real zero in the closed rectangle");
     assert_eq!(topology.equation(), &equation);
     assert_eq!(topology.domain(), &rectangle);
+    assert!(topology.is_empty());
+    assert!(topology.vertical_components().is_empty());
     assert!(
         topology
             .events()
@@ -34,6 +40,7 @@ fn assert_empty(equation: BivariatePolynomial) {
     }
 }
 
+/// Use strict positivity of x²+1 to exclude all points independently of the second coordinate.
 #[test]
 fn positive_axis_polynomial_has_empty_topology() {
     // x^2 + 1 >= 1 for every real x, independently of the solver.
@@ -44,6 +51,7 @@ fn positive_axis_polynomial_has_empty_topology() {
     ]));
 }
 
+/// The only vertical line of x−3 misses the full closed rectangle.
 #[test]
 fn excluded_axis_root_has_empty_topology() {
     // The sole zero of x - 3 is outside the closed x-domain [-1, 1].
@@ -53,6 +61,7 @@ fn excluded_axis_root_has_empty_topology() {
     ]));
 }
 
+/// Distinguish a nonzero constant from simple vertical lines at either bound and in the interior.
 #[test]
 fn constant_empty_and_live_vertical_intervals_stay_distinct() {
     assert_empty(BivariatePolynomial::new(vec![vec![2_i32.into()]]));
@@ -71,6 +80,7 @@ fn constant_empty_and_live_vertical_intervals_stay_distinct() {
     }
 }
 
+/// A reversed first interval fails domain admission even for a nonzero constant equation.
 #[test]
 fn malformed_domain_is_not_hidden_by_empty_geometry() {
     let equation = BivariatePolynomial::new(vec![vec![2_i32.into()]]);
@@ -82,6 +92,7 @@ fn malformed_domain_is_not_hidden_by_empty_geometry() {
     );
 }
 
+/// Check excluded repeated, sextic and irrational-root equations against the closed first interval.
 #[test]
 fn repeated_and_higher_degree_axis_sources_keep_empty_domains() {
     // (x-3)^2, x^6+1 and x^2-2 have no zero in [-1, 1].
@@ -92,6 +103,7 @@ fn repeated_and_higher_degree_axis_sources_keep_empty_domains() {
     }
 }
 
+/// Verify both selected conjugates of x²−2 and the multiplicity of the repeated vertical line at the right boundary.
 #[test]
 fn algebraic_and_repeated_boundary_roots_remain_live_vertical_components() {
     let mut rectangle = domain();
@@ -109,6 +121,26 @@ fn algebraic_and_repeated_boundary_roots_remain_live_vertical_components() {
             .all(|v| v.defining_exponent() == 1
                 && topology.events()[v.event_index()].parameter().is_valid())
     );
+    let coordinate =
+        hypersolve::DenseTensorPolynomial::try_new(vec![2], vec![0.into(), 1.into()]).unwrap();
+    let relation =
+        hypersolve::DenseTensorPolynomial::try_new(vec![3], vec![(-2).into(), 0.into(), 1.into()])
+            .unwrap();
+    for (component, sign) in topology
+        .vertical_components()
+        .iter()
+        .zip([std::cmp::Ordering::Less, std::cmp::Ordering::Greater])
+    {
+        let root = std::slice::from_ref(topology.events()[component.event_index()].parameter());
+        assert_eq!(
+            hypersolve::sign_at_selected_tuple(&relation, root),
+            Some(std::cmp::Ordering::Equal)
+        );
+        assert_eq!(
+            hypersolve::sign_at_selected_tuple(&coordinate, root),
+            Some(sign)
+        );
+    }
     let boundary = BivariatePolynomial::new(vec![
         vec![1_i32.into()],
         vec![(-2_i32).into()],
@@ -125,6 +157,7 @@ fn algebraic_and_repeated_boundary_roots_remain_live_vertical_components() {
     );
 }
 
+/// Distinguish the axis and projection caps from shared work exhaustion and replay the empty census after either refusal.
 #[test]
 fn empty_axis_degree_and_work_refusals_allow_a_larger_retry() {
     use hypersolve::bivariate_topology::BivariateTopologyConfig;

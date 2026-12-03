@@ -1,3 +1,5 @@
+//! Check exact expression graphs, derivatives, denominator guards and budgeted replay of bivariate quotients.
+
 #![cfg(feature = "expression-program")]
 
 use hyperreal::Real;
@@ -9,10 +11,12 @@ use hypersolve::{
     work_budget::CancellationToken,
 };
 
+/// Allow 100,000 definition entries and one million work units for fixture construction or replay.
 fn budget() -> ExpressionBudget {
     ExpressionBudget::new(100_000, 1_000_000)
 }
 
+/// Compile 0/v and 5u²/v, inspect their shared denominator node and replay both ordinary and zero-denominator inputs.
 #[test]
 fn empty_ragged_polynomials_keep_shared_original_denominator_guards() {
     let zero = BivariatePolynomial::new(Vec::new());
@@ -63,6 +67,7 @@ fn empty_ragged_polynomials_keep_shared_original_denominator_guards() {
     ));
 }
 
+/// Measure construction work and stored entries, test each smaller allowance and retry after pre-cancellation.
 #[test]
 fn construction_budget_boundaries_cancellation_and_retry_are_explicit() {
     let p = BivariatePolynomial::new(vec![vec![1.into(), 2.into()], vec![3.into()]]);
@@ -127,6 +132,7 @@ fn construction_budget_boundaries_cancellation_and_retry_are_explicit() {
     ));
 }
 
+/// Check the exact quotient and both quotient-rule derivatives at (1,2) with asymmetric axes and bindings.
 #[test]
 fn bivariate_quotients_preserve_axis_order_and_independent_derivatives() {
     // P(u,v) = 1 + 2v + 3u + 4u²v; W(u,v) = 1 + u.
@@ -169,6 +175,7 @@ fn bivariate_quotients_preserve_axis_order_and_independent_derivatives() {
     );
 }
 
+/// Evaluate the degree-34 radical quotient and its two analytic partials at (1,1) by strict comparison.
 #[test]
 fn high_degree_algebraic_coefficients_retain_independent_values_and_derivatives() {
     // P=sqrt(2)*u^34*v^3+3, W=1+v. This is outside a low-degree catalog.
@@ -215,6 +222,7 @@ fn high_degree_algebraic_coefficients_retain_independent_values_and_derivatives(
     }
 }
 
+/// An empty output vector retains its two ordered variable bindings and rejects every tested wrong arity.
 #[test]
 fn empty_output_maps_still_validate_ordered_bindings() {
     let program = ExpressionProgram::from_bivariate_quotients(
@@ -238,6 +246,7 @@ fn empty_output_maps_still_validate_ordered_bindings() {
     }
 }
 
+/// Round-trip the definition through JSON and reject a quotient that refers to its own output node.
 #[cfg(feature = "serde")]
 #[test]
 fn native_definition_replay_preserves_shared_denominator_and_rejects_bad_references() {

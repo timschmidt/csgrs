@@ -8,6 +8,7 @@ use hypersolve::bivariate_topology::{
 };
 use hypersolve::{BivariatePolynomial, UnivariateSturmSequence};
 
+/// Embed a ragged grid of integer coefficients in ascending powers of each coordinate.
 fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
     BivariatePolynomial::new(
         rows.iter()
@@ -15,17 +16,20 @@ fn polynomial(rows: &[&[i32]]) -> BivariatePolynomial {
             .collect(),
     )
 }
+/// Form a known defining power by repeated multiplication from one.
 fn power(source: &BivariatePolynomial, exponent: usize) -> BivariatePolynomial {
     (0..exponent).fold(polynomial(&[&[1]]), |value, _| {
         bivariate_multiply(&value, source)
     })
 }
+/// Use the closed square [−2,2]² for all graph and root-count comparisons.
 fn rectangle() -> BivariateCurveDomain {
     BivariateCurveDomain {
         first: [(-2).into(), 2.into()],
         second: [(-2).into(), 2.into()],
     }
 }
+/// Admit the degrees and projection bounds needed by the powered fixtures.
 fn config() -> BivariateTopologyConfig {
     BivariateTopologyConfig {
         max_axis_degree: 12,
@@ -33,9 +37,11 @@ fn config() -> BivariateTopologyConfig {
         ..Default::default()
     }
 }
+/// Decompose a known admissible equation on the common closed square.
 fn build(source: &BivariatePolynomial) -> BivariateCurveTopology {
     decompose_bivariate_curve(source, &rectangle(), config()).unwrap()
 }
+/// Collect event root counts and ordered arc endpoint ordinals for each slab.
 fn layout(topology: &BivariateCurveTopology) -> (Vec<usize>, Vec<Vec<(usize, usize)>>) {
     (
         topology
@@ -56,6 +62,7 @@ fn layout(topology: &BivariateCurveTopology) -> (Vec<usize>, Vec<Vec<(usize, usi
     )
 }
 
+/// Use strict Sturm counts at five rational fibers and check each exact point or isolating interval against the known support.
 fn verify_fibers(topology: &BivariateCurveTopology, support: &BivariatePolynomial) {
     // Independent univariate counts on the known reduced support validate
     // each reported selector and the complete closed fiber. Original repeated
@@ -83,6 +90,7 @@ fn verify_fibers(topology: &BivariateCurveTopology, support: &BivariatePolynomia
     }
 }
 
+/// Compare all stored coefficients exactly with implicit zero padding across both ragged grids.
 fn assert_polynomial_eq(first: &BivariatePolynomial, second: &BivariatePolynomial) {
     for i in 0..first.coefficients.len().max(second.coefficients.len()) {
         let a = first.coefficients.get(i).map_or(&[][..], Vec::as_slice);
@@ -95,6 +103,7 @@ fn assert_polynomial_eq(first: &BivariatePolynomial, second: &BivariatePolynomia
     }
 }
 
+/// Rebuild the original scaled equation and reduced support, then verify slab root memberships and event evidence.
 fn verify_factors(topology: &BivariateCurveTopology, expected: &[(&BivariatePolynomial, usize)]) {
     let evidence = topology.repeated_factorization().unwrap();
     assert_eq!(evidence.factors().len(), expected.len());
@@ -125,6 +134,7 @@ fn verify_factors(topology: &BivariateCurveTopology, expected: &[(&BivariatePoly
     assert_polynomial_eq(&support, topology.geometric_equation());
     assert_eq!(topology.geometric_equation(), evidence.support());
     for slab in topology.slabs() {
+        assert_eq!(slab.arcs().len(), slab.roots().len());
         for (arc, root) in slab.arcs().iter().zip(slab.roots()) {
             let selected = arc.repeated_factor_index().unwrap();
             for (index, &(known, _)) in expected.iter().enumerate() {
@@ -152,6 +162,7 @@ fn verify_factors(topology: &BivariateCurveTopology, expected: &[(&BivariatePoly
     }
 }
 
+/// Compare signed squares and cubes with the control support, retaining each original equation and multiplicity.
 fn check_powers(support: BivariatePolynomial) {
     let control = build(&support);
     verify_fibers(&control, &support);
@@ -172,6 +183,7 @@ fn check_powers(support: BivariatePolynomial) {
     }
 }
 
+/// Check the two semicircles between the simple critical fibers after repeating the circle equation.
 #[test]
 fn repeated_circle_keeps_both_selected_branches() {
     let circle = polynomial(&[&[-1, 0, 1], &[], &[1]]);
@@ -188,11 +200,13 @@ fn repeated_circle_keeps_both_selected_branches() {
     check_powers(circle);
 }
 
+/// Check the two branches of y²=x and their shared critical point after rescaling and repetition.
 #[test]
 fn repeated_parabola_keeps_its_two_sided_critical_fiber() {
     check_powers(polynomial(&[&[0, 0, 1], &[-1]]));
 }
 
+/// Require two incident branches on each side of the node of y²=x², including after repetition.
 #[test]
 fn repeated_node_keeps_all_four_incident_half_branches() {
     let node = polynomial(&[&[0, 0, 1], &[], &[-1]]);
@@ -209,11 +223,13 @@ fn repeated_node_keeps_all_four_incident_half_branches() {
     check_powers(node);
 }
 
+/// Check the two branches of y²=x³ over positive x and their common cusp after repetition.
 #[test]
 fn repeated_cusp_keeps_its_selected_one_sided_branches() {
     check_powers(polynomial(&[&[0, 0, 1], &[], &[], &[-1]]));
 }
 
+/// Keep the single event point of x²+y²=0 when every open slab is empty.
 #[test]
 fn repeated_isolated_point_is_not_an_empty_curve() {
     let isolated = polynomial(&[&[0, 0, 1], &[], &[1]]);
@@ -224,6 +240,7 @@ fn repeated_isolated_point_is_not_an_empty_curve() {
     check_powers(isolated);
 }
 
+/// Check individual and shared event ownership for the square of the circle times the cube of the horizontal axis.
 #[test]
 fn different_factor_multiplicities_keep_the_original_crossings() {
     let circle = polynomial(&[&[-1, 0, 1], &[], &[1]]);
@@ -260,6 +277,7 @@ fn different_factor_multiplicities_keep_the_original_crossings() {
     );
 }
 
+/// Retain a squared first-axis factor without roots in the square alongside the cubed circle.
 #[test]
 fn rootless_axis_factors_keep_their_defining_powers() {
     let circle = polynomial(&[&[-1, 0, 1], &[], &[1]]);
@@ -274,6 +292,7 @@ fn rootless_axis_factors_keep_their_defining_powers() {
     }
 }
 
+/// Check degree and work refusals before and during reduction, then rebuild the repeated curve on retry.
 #[test]
 fn repeated_components_preserve_degree_budget_and_retry() {
     use hypersolve::bivariate_topology::BivariateTopologyError;

@@ -91,14 +91,10 @@ pub(crate) fn arc_tangent_exprs(
 /// Build exact rows for second-order contact between an arc endpoint and a
 /// retained cubic Bezier evaluated at a retained parameter.
 ///
-/// First-order contact comes from [`arc_tangent_exprs`]. The additional row differentiates the retained
-/// circle incidence equation `|B(t)-C|^2 - r^2 == 0` twice:
-///
-/// `B'(t).B'(t) + (B(t)-C).B''(t) == 0`.
-///
-/// At a regular cubic parameter this equation matches the second derivative of circle
-/// incidence. It can also vanish at a stationary parameter. The strict first-order orientation row excludes
-/// a stationary derivative.
+/// First-order contact comes from [`arc_tangent_exprs`]. For cubic position B and
+/// circle center C, the extra residual is half the second derivative of
+/// squared circle incidence, `B′·B′ + (B−C)·B″`. Both terms use the supplied
+/// parameter. Strict orientation excludes a stationary derivative.
 pub(crate) fn arc_cubic_second_order_contact_exprs(
     center: &[Expr; 2],
     arc_endpoint: &[Expr; 2],

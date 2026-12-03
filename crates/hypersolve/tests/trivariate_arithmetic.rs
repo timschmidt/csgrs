@@ -3,33 +3,37 @@
 //! Polynomial identities are checked by exact rational evaluation on a grid
 //! with one more node per axis than the asserted per-axis degree bound. Two
 //! polynomials of that degree that agree on the grid are equal, so every
-//! identity below is a proof rather than a sample. Inputs are built and
-//! multiplied with local helpers, never with the functions under test.
+//! checked grid identity depends on the stated bounds. Local convolution and
+//! evaluation provide independent expectations for products and substitutions.
 
 use hyperreal::{Rational, Real};
 use hypersolve::trivariate_arithmetic::*;
 use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 use hypersolve::{BivariatePolynomial, CurveIntersectionResultantConfig, TrivariatePolynomial};
 
+/// Embed a signed integer as an exact scalar coefficient.
 fn r(value: i64) -> Real {
     Real::from(value)
 }
 
+/// Build an exact rational scalar from a signed numerator and a positive denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
 
+/// Require the oracle value to retain an exact rational representation.
 fn rational(value: &Real) -> Rational {
     value
         .exact_rational()
         .expect("oracle values stay exact rationals")
 }
 
+/// Compare the exact rational values of the two expressions.
 fn assert_equal(left: &Real, right: &Real) {
     assert_eq!(rational(left), rational(right));
 }
 
-/// Distinct rational nodes; the first `degree + 1` prove a degree bound.
+/// Distinct rational nodes for determining a polynomial of independently bounded degree.
 const NODES: [(i64, u64); 8] = [
     (0, 1),
     (1, 1),
@@ -41,6 +45,7 @@ const NODES: [(i64, u64); 8] = [
     (-7, 4),
 ];
 
+/// Take a prefix of the eight distinct test nodes for one evaluation axis.
 fn nodes(count: usize) -> Vec<Real> {
     NODES[..count]
         .iter()
@@ -48,10 +53,12 @@ fn nodes(count: usize) -> Vec<Real> {
         .collect()
 }
 
+/// Compute a small nonnegative power by repeated multiplication, including the unit at exponent zero.
 fn power(base: &Real, exponent: usize) -> Real {
     (0..exponent).fold(Real::one(), |product, _| product * base)
 }
 
+/// Sum the ascending monomials explicitly at the supplied coordinate.
 fn eval1(coefficients: &[Real], x: &Real) -> Real {
     coefficients
         .iter()
@@ -61,6 +68,7 @@ fn eval1(coefficients: &[Real], x: &Real) -> Real {
         })
 }
 
+/// Evaluate the stored bivariate monomials directly, treating absent ragged entries as zero.
 fn eval2(polynomial: &BivariatePolynomial, s: &Real, t: &Real) -> Real {
     let mut sum = Real::zero();
     for (i, row) in polynomial.coefficients.iter().enumerate() {
@@ -71,6 +79,7 @@ fn eval2(polynomial: &BivariatePolynomial, s: &Real, t: &Real) -> Real {
     sum
 }
 
+/// Evaluate the tensor by summing each coefficient times its three coordinate powers.
 fn eval3(polynomial: &TrivariatePolynomial, point: [&Real; 3]) -> Real {
     let mut sum = Real::zero();
     for (i, rows) in polynomial.coefficients.iter().enumerate() {
@@ -83,6 +92,7 @@ fn eval3(polynomial: &TrivariatePolynomial, point: [&Real; 3]) -> Real {
     sum
 }
 
+/// Compare exact values on a Cartesian grid after the caller bounds both expressions on each axis.
 fn assert_identity3(
     bounds: [usize; 3],
     left: impl Fn([&Real; 3]) -> Real,
@@ -98,6 +108,7 @@ fn assert_identity3(
     }
 }
 
+/// Compare two expressions on a determining grid for the supplied pair of degree bounds.
 fn assert_identity2(
     bounds: [usize; 2],
     left: impl Fn(&Real, &Real) -> Real,
@@ -126,6 +137,7 @@ fn degrees3(polynomial: &TrivariatePolynomial) -> [usize; 3] {
     degrees
 }
 
+/// Read the highest nonzero rational coefficient powers on each axis, returning zero degrees for zero.
 fn degrees2(polynomial: &BivariatePolynomial) -> [usize; 2] {
     let mut degrees = [0; 2];
     for (i, row) in polynomial.coefficients.iter().enumerate() {
@@ -157,6 +169,7 @@ fn assert_polynomial3(
     assert_identity3(bounds, |point| eval3(polynomial, point), expected);
 }
 
+/// Bound the returned bivariate support before comparing with the independently bounded expected expression.
 fn assert_polynomial2(
     polynomial: &BivariatePolynomial,
     bounds: [usize; 2],
@@ -260,6 +273,7 @@ fn embed_axis(coefficients: &[BivariatePolynomial], axis: usize) -> TrivariatePo
     tri(&terms)
 }
 
+/// List the two remaining axes in increasing order for a fixture axis in 0 through 2.
 fn other_axes(axis: usize) -> [usize; 2] {
     match axis {
         0 => [1, 2],
@@ -268,11 +282,13 @@ fn other_axes(axis: usize) -> [usize; 2] {
     }
 }
 
+/// Convert the stored tensor dimensions to an array indexed by fixture axis.
 fn extents(polynomial: &TrivariatePolynomial) -> [usize; 3] {
     let (first, second, third) = polynomial.dimensions();
     [first, second, third]
 }
 
+/// Place three supplied values into their designated coordinate slots.
 fn point_with(axis_values: [(usize, &Real); 3]) -> [Real; 3] {
     let mut point = [Real::zero(), Real::zero(), Real::zero()];
     for (axis, value) in axis_values {
@@ -281,6 +297,7 @@ fn point_with(axis_values: [(usize, &Real); 3]) -> [Real; 3] {
     point
 }
 
+/// Borrow the coordinates of an assembled point for direct evaluation.
 fn refs(point: &[Real; 3]) -> [&Real; 3] {
     [&point[0], &point[1], &point[2]]
 }
@@ -310,6 +327,7 @@ fn sample_polynomial() -> TrivariatePolynomial {
     ])
 }
 
+/// Check each stored zero and reject impossible extent products and native-word capacity requests.
 #[test]
 fn zero_tensors_report_shape_overflow_and_capacity_failure() {
     let zero = try_zero_trivariate_coefficients([2, 3, 4]).unwrap();
@@ -349,6 +367,7 @@ fn zero_tensors_report_shape_overflow_and_capacity_failure() {
     }
 }
 
+/// Verify the values and extents of padded tensors, interior gaps, canonical scalar zero and absent storage.
 #[test]
 fn construction_pads_ragged_tensors_and_trims_only_trailing_zeros() {
     assert!(TrivariatePolynomial::from_coefficients(Vec::new()).is_none());
@@ -402,6 +421,7 @@ fn construction_pads_ragged_tensors_and_trims_only_trailing_zeros() {
     );
 }
 
+/// Embed the same quadratic on each axis and check the separate empty-input conventions of both constructors.
 #[test]
 fn axis_lifts_place_univariate_coefficients_on_the_requested_axis() {
     let coefficients = [r(3), r(-1), q(1, 2)];
@@ -424,6 +444,7 @@ fn axis_lifts_place_univariate_coefficients_on_the_requested_axis() {
     assert!(TrivariatePolynomial::from_axis_polynomial_or_zero(&[], 3).is_none());
 }
 
+/// Compare exact sums, differences, scales, weighted sums and signed products on determining grids.
 #[test]
 fn ring_operations_match_pointwise_arithmetic() {
     let p = sample_polynomial();
@@ -491,6 +512,7 @@ fn ring_operations_match_pointwise_arithmetic() {
     assert!(TrivariatePolynomial::sum_products(&[(&empty, &unit, false)]).is_none());
 }
 
+/// Compare the embedded determinant with independently evaluated products over (a,b) and (a,c).
 #[test]
 fn ab_ac_determinant_matches_its_two_products() {
     // Factors over (a, b) and (a, c).
@@ -511,6 +533,7 @@ fn ab_ac_determinant_matches_its_two_products() {
     });
 }
 
+/// Decode all eighteen flat entries using the expected strides and check against the original ragged tensor.
 #[test]
 fn dense_conversion_preserves_every_coefficient_value() {
     let ragged = TrivariatePolynomial {
@@ -536,6 +559,7 @@ fn dense_conversion_preserves_every_coefficient_value() {
     );
 }
 
+/// Check each bounded remainder on the two rational roots of 2t²+5t−3, across every eliminated axis.
 #[test]
 fn axis_reduction_preserves_values_at_both_defining_roots() {
     // (2t - 1)(t + 3) = 2t^2 + 5t - 3 has the exact roots 1/2 and -3.
@@ -580,6 +604,7 @@ fn axis_reduction_preserves_values_at_both_defining_roots() {
     assert!(trivariate_reduce_axis_mod_defining(polynomial, 0, &[r(1), r(1), r(0)]).is_none());
 }
 
+/// Recover quadratic content by its degree and two roots, then recompose every coefficient through the quotient.
 #[test]
 fn axis_content_divides_every_fiber_exactly() {
     for axis in 0..3 {
@@ -633,6 +658,56 @@ fn axis_content_divides_every_fiber_exactly() {
     assert!(trivariate_divide_axis_content(&polynomial, 3, &[r(1), r(1)]).is_none());
 }
 
+/// A zero dividend still requires a nonconstant divisor. Zero padding cannot
+/// change which divisors are admitted or the degree of the quotient.
+#[test]
+fn axis_content_division_certifies_the_divisor_even_for_zero_fibers() {
+    for axis in 0..3 {
+        let mut powers = [0; 3];
+        powers[axis] = 2;
+        let zero = tri(&[(r(0), powers)]);
+        for divisor in [[r(0), r(0)], [r(1), r(0)], [r(0), undecided_zero()]] {
+            assert!(trivariate_divide_axis_content(&zero, axis, &divisor).is_none());
+        }
+        let source = tri(&[(r(-1), [0; 3]), (r(1), powers)]);
+        let factor = [r(-1), r(1), r(0), r(0)];
+        let quotient = trivariate_divide_axis_content(&source, axis, &factor).unwrap();
+        assert_polynomial3(&quotient, powers.map(|power| power / 2), |point| {
+            point[axis] + r(1)
+        });
+        for input in [zero, tri(&[])] {
+            let quotient = trivariate_divide_axis_content(&input, axis, &factor).unwrap();
+            assert_polynomial3(&quotient, [0; 3], |_| r(0));
+        }
+    }
+}
+
+/// A lone fiber still needs a certified positive-power term before it can
+/// establish nonconstant content. An unresolved higher term can coexist with
+/// a certified linear coefficient.
+#[test]
+fn axis_content_requires_evidence_of_nonconstant_dependence() {
+    for axis in 0..3 {
+        let mut linear = [0; 3];
+        linear[axis] = 1;
+        let unknown = undecided_zero();
+        let inconclusive = tri(&[(r(1), [0; 3]), (unknown.clone(), linear)]);
+        assert!(trivariate_axis_content(&inconclusive, axis).is_none());
+        let quadratic = linear.map(|power| 2 * power);
+        let nonconstant = tri(&[(r(2), linear), (unknown, quadratic)]);
+        let content = trivariate_axis_content(&nonconstant, axis).unwrap();
+        assert_eq!(content.len(), 3);
+        assert_equal(&content[1], &r(2));
+        assert_eq!(
+            &content[2],
+            nonconstant
+                .coefficient(quadratic[0], quadratic[1], quadratic[2])
+                .unwrap()
+        );
+    }
+}
+
+/// Check the six axis permutations against direct substitution, including a signed rational affine scale.
 #[test]
 fn sum_product_and_affine_substitutions_match_composition() {
     // Degree two on every axis.
@@ -694,6 +769,7 @@ fn sum_product_and_affine_substitutions_match_composition() {
     assert!(trivariate_substitute_affine_axis(&empty, 0, 1, &scale, &offset).is_none());
 }
 
+/// Reassemble all power slices, check retained axis order and evaluate specializations at four rational parameters.
 #[test]
 fn axis_bivariate_slices_rebuild_and_specialize_the_tensor() {
     let polynomial = sample_polynomial();
@@ -761,6 +837,38 @@ fn axis_bivariate_slices_rebuild_and_specialize_the_tensor() {
     assert!(trivariate_axis_bivariate_coefficients(&hollow, 0).is_none());
 }
 
+/// Reconstructing from wholly empty rows cannot publish a tensor without any
+/// stored scalar. An empty slice alongside a populated slice contributes zero.
+#[test]
+fn axis_reconstruction_requires_scalar_storage_across_its_slices() {
+    let empty = BivariatePolynomial::new(vec![vec![], vec![]]);
+    for axis in 0..3 {
+        let [u, v] = other_axes(axis);
+        for retained in [[u, v], [v, u]] {
+            assert!(
+                trivariate_from_axis_bivariate_coefficients(
+                    std::slice::from_ref(&empty),
+                    axis,
+                    retained
+                )
+                .is_none()
+            );
+            let slices = [empty.clone(), bi(&[(r(3), [0, 1])])];
+            let polynomial =
+                trivariate_from_axis_bivariate_coefficients(&slices, axis, retained).unwrap();
+            let mut bounds = [0; 3];
+            bounds[axis] = 1;
+            bounds[retained[1]] = 1;
+            assert_polynomial3(&polynomial, bounds, |point| {
+                r(3) * point[axis] * point[retained[1]]
+            });
+            let dense = polynomial.to_dense_polynomial().unwrap();
+            assert_eq!(dense.dimensions(), extents(&polynomial));
+        }
+    }
+}
+
+/// Reconstruct the constant and slope in y and compare two-axis embeddings with the original bivariate values.
 #[test]
 fn linear_axis_coefficients_and_bivariate_embeddings_are_exact() {
     // (1 + x - z) + y (2 - xz).
@@ -808,6 +916,7 @@ fn linear_axis_coefficients_and_bivariate_embeddings_are_exact() {
     assert!(trivariate_from_bivariate_axes(&surface, [0, 3]).is_none());
 }
 
+/// Recompose each linear-axis quotient and reject remainders, invalid slopes and indivisible leading coefficients.
 #[test]
 fn linear_axis_division_recovers_the_exact_cofactor() {
     for axis in 0..3 {
@@ -834,6 +943,7 @@ fn linear_axis_division_recovers_the_exact_cofactor() {
     }
 }
 
+/// Compare restriction with three explicit affine maps, including reversal of the third axis.
 #[test]
 fn box_restriction_reparameterizes_every_axis() {
     let polynomial = sample_polynomial();
@@ -854,6 +964,7 @@ fn box_restriction_reparameterizes_every_axis() {
     });
 }
 
+/// Replay three ragged shapes whose unequal row and plane extents previously lost terms or indexed a missing coefficient.
 #[test]
 fn box_restriction_reparameterizes_ragged_tensors() {
     // Omitted coefficients are zero. A short first row, a short later row and
@@ -913,6 +1024,7 @@ fn factored_fixture(axis: usize) -> ([BivariatePolynomial; 2], TrivariatePolynom
     (factor, polynomial)
 }
 
+/// Convolve two bivariate fixture grids locally to create shared content for a proposed factor.
 fn multiply_bivariate(
     left: &BivariatePolynomial,
     right: &BivariatePolynomial,
@@ -930,6 +1042,7 @@ fn multiply_bivariate(
     bi(&terms)
 }
 
+/// Check direct division, removal of separable and mixed content, exhausted normalization and larger-budget recovery.
 #[test]
 fn normalized_linear_factor_division_strips_common_content() {
     let config = CurveIntersectionResultantConfig::default();
@@ -1066,6 +1179,7 @@ fn normalized_linear_factor_division_strips_common_content() {
     }
 }
 
+/// Check returned factors for distinct and repeated quadratic factors, nonsquare discriminants and exhausted normalization.
 #[test]
 fn quadratic_axis_factorizations_multiply_back_to_the_tensor() {
     let config = CurveIntersectionResultantConfig::default();
@@ -1096,6 +1210,7 @@ fn quadratic_axis_factorizations_multiply_back_to_the_tensor() {
         let factorizations = trivariate_quadratic_axis_factorizations(&square, axis, config)
             .unwrap()
             .unwrap();
+        assert!(!factorizations.is_empty());
         for (factor, quotient) in &factorizations {
             assert_product3(factor, quotient, &square);
         }
@@ -1166,6 +1281,7 @@ fn assert_multi_affine_factorization(
     }
 }
 
+/// Recompose simple and repeated trilinear factors along each axis and check the single remaining lift of a planar product.
 #[test]
 fn multi_affine_axis_factorization_recovers_a_trilinear_divisor() {
     let config = CurveIntersectionResultantConfig::default();
@@ -1254,4 +1370,42 @@ fn multi_affine_axis_factorization_recovers_a_trilinear_divisor() {
             .unwrap()
             .is_none()
     );
+}
+
+/// A stored axis beyond all three specialization limits is refused before
+/// filling any rectangular slice. Generic slicing remains available on that axis.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn specialized_axis_searches_decline_before_coefficient_arithmetic() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    let config = CurveIntersectionResultantConfig::default();
+    for axis in 0..3 {
+        let mut powers = [0; 3];
+        powers[axis] = MAX_TRIVARIATE_EXACT_FACTOR_COEFFICIENTS;
+        let source = tri(&[(r(1), powers)]);
+        reset();
+        with_recording(|| {
+            assert!(trivariate_linear_axis_coefficients(&source, axis).is_none());
+            assert!(
+                trivariate_quadratic_axis_factorizations(&source, axis, config)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                trivariate_rational_multi_affine_axis_factorizations(&source, axis, config)
+                    .unwrap()
+                    .is_none()
+            );
+        });
+        assert_eq!(take_trace().operation_count("real", "add"), 0);
+        reset();
+        let (slices, _) =
+            with_recording(|| trivariate_axis_bivariate_coefficients(&source, axis).unwrap());
+        assert_eq!(
+            take_trace().operation_count("real", "add"),
+            (MAX_TRIVARIATE_EXACT_FACTOR_COEFFICIENTS + 1) as u64
+        );
+        assert_eq!(slices.len(), MAX_TRIVARIATE_EXACT_FACTOR_COEFFICIENTS + 1);
+        assert_equal(&slices.last().unwrap().coefficients[0][0], &r(1));
+    }
 }
