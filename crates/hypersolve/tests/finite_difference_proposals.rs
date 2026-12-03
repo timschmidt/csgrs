@@ -1,8 +1,12 @@
+//! Public dense forward-difference checks on weighted active rows.
+
 use hyperreal::Real;
 use hypersolve::eval::EvalError;
 use hypersolve::jacobian::{FiniteDifferenceConfig, finite_difference_jacobian};
 use hypersolve::{Constraint, EvaluationContext, Expr, ExprEvalError, Problem, SymbolId};
 
+/// Compare the two weighted polynomial rows with independently expanded signed
+/// forward differences, including the signs of zero and the fixed column.
 #[test]
 fn weighted_polynomial_columns_follow_the_active_bindings() {
     for x in -3..=3 {
@@ -75,6 +79,8 @@ fn weighted_polynomial_columns_follow_the_active_bindings() {
     }
 }
 
+/// An unbound active variable must identify the missing symbol before
+/// perturbation and preserve the empty context and its generation.
 #[test]
 fn a_missing_active_coordinate_preserves_the_error_and_context() {
     let mut problem = Problem::default();

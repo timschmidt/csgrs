@@ -1,6 +1,10 @@
+//! Root ownership, orientation, degree and storage checks for deflation of a divisor at zero.
+
 use super::*;
 use crate::SymbolId;
 
+/// Multiply the supplied integer linear factors in order and retain the sign and magnitude
+/// of the leading scale.
 fn carrier(roots: &[i64], scale: i64) -> Vec<Real> {
     let mut p = vec![Real::from(scale)];
     for &root in roots {
@@ -14,6 +18,7 @@ fn carrier(roots: &[i64], scale: i64) -> Vec<Real> {
     p
 }
 
+/// Build a witnessed integer root of the supplied carrier with fixed provenance indices.
 fn point(polynomial_coefficients: Vec<Real>, value: i64) -> AlgebraicRootRepresentation {
     AlgebraicRootRepresentation {
         constraint_index: 7,
@@ -33,6 +38,8 @@ fn point(polynomial_coefficients: Vec<Real>, value: i64) -> AlgebraicRootReprese
     }
 }
 
+/// Require input immutability and strict validation and provenance of any returned quotient
+/// representation.
 fn divide(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -54,6 +61,8 @@ fn divide(
     report
 }
 
+/// Zero factors outside the selected divisor must allow zero and nonzero quotients on the
+/// retained branches.
 #[test]
 fn division_recovers_unused_common_zero_roots() {
     for left_roots in [&[0][..], &[0, 0], &[0, 1], &[0, -2]] {
@@ -86,6 +95,8 @@ fn division_recovers_unused_common_zero_roots() {
     );
 }
 
+/// Compute the original resultant without deflation and check its primitive orientation
+/// against the product over all numerator roots.
 #[test]
 fn division_preserves_signed_nonzero_resultants() {
     for m in 1..=3 {
@@ -106,6 +117,14 @@ fn division_preserves_signed_nonzero_resultants() {
                             m * (k + 1),
                         )
                         .unwrap();
+                        // For Q(x)=b x^k(x+1), the cleared divisor is b x^k(x+y).
+                        // The root product leaves a signed multiple of ∏(y+r).
+                        let root_product: i64 = left_roots.iter().product();
+                        let sign = left_scale.signum().pow((k + 1) as u32)
+                            * right_scale.signum().pow(m as u32)
+                            * root_product.signum().pow(k as u32);
+                        let quotient_roots: Vec<_> = left_roots.iter().map(|r| -r).collect();
+                        assert_eq!(expected, carrier(&quotient_roots, sign));
                         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
                             let report = divide(&left, &right, policy);
                             assert_eq!(
@@ -124,6 +143,8 @@ fn division_preserves_signed_nonzero_resultants() {
     }
 }
 
+/// On x(x−1)⁸ divided by itself at the selected one, reduce the repeated factors before
+/// removing the unused divisor zero.
 #[test]
 fn division_deflates_after_shared_oversized_square_free_reduction() {
     let mut roots = vec![0];
@@ -146,6 +167,8 @@ fn division_deflates_after_shared_oversized_square_free_reduction() {
     }
 }
 
+/// Removing an unused zero admits a degree-nine quotient polynomial. The larger reduced
+/// product still exceeds the limit.
 #[test]
 fn division_admits_only_the_reduced_degree_bound() {
     let right = point(carrier(&[0, 3, 4, 5], 1), 3);
@@ -172,6 +195,8 @@ fn division_admits_only_the_reduced_degree_bound() {
     }
 }
 
+/// Keep a divisor enclosure touching zero blocked and reject stale degree or point evidence
+/// even when a zero factor is visible.
 #[test]
 fn division_keeps_zero_interval_and_invalid_payload_guards() {
     let left = point(carrier(&[0], 1), 0);
@@ -200,6 +225,8 @@ fn division_keeps_zero_interval_and_invalid_payload_guards() {
     );
 }
 
+/// Removing two zero factors must borrow the suffix or reuse the original allocation and its
+/// capacity.
 #[test]
 fn divisor_deflation_borrows_or_reuses_owned_storage() {
     let coefficients = carrier(&[0, 0, -2], 1);
@@ -227,6 +254,8 @@ fn divisor_deflation_borrows_or_reuses_owned_storage() {
     assert_eq!(owned.as_slice(), &coefficients[2..]);
 }
 
+/// Unresolved zero exclusion, constant remainders and empty carriers must leave the input
+/// storage untouched.
 #[test]
 fn divisor_deflation_requires_strict_nonzero_and_nonconstant_residual() {
     let coefficients = carrier(&[0, 1], 1);

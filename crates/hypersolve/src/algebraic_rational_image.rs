@@ -100,6 +100,9 @@ pub enum AlgebraicRootRationalImageStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
+    /// A required component image encountered exact scalar data outside its
+    /// rational-storage domain. Its nested report identifies the component.
+    UnsupportedScalarRepresentation,
 }
 
 /// Report for `beta = p(alpha) / q(alpha)`.
@@ -1826,6 +1829,9 @@ fn polynomial_image_failure_status(
         | AlgebraicRootPolynomialImageStatus::InvalidTransformedEvidence => {
             AlgebraicRootRationalImageStatus::InvalidTransformedEvidence
         }
+        AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation => {
+            AlgebraicRootRationalImageStatus::UnsupportedScalarRepresentation
+        }
         AlgebraicRootPolynomialImageStatus::InvalidImagePolynomial => invalid_polynomial,
         AlgebraicRootPolynomialImageStatus::BudgetExhausted => {
             AlgebraicRootRationalImageStatus::BudgetExhausted
@@ -2536,43 +2542,45 @@ mod tests {
         assert!(affine.denominator_image.is_none());
     }
 
+    /// A radical quadratic coefficient blocks either component of a nonlinear
+    /// quotient. Preserve which component failed in the nested image report.
     #[test]
     fn rational_image_distinguishes_unsupported_nonlinear_map_coefficients() {
         let sqrt_two_value = real(2).sqrt().unwrap();
-        let invalid_numerator = transform_algebraic_root_rational_image(
+        let unsupported_numerator = transform_algebraic_root_rational_image(
             &sqrt_two_positive(),
             &[Real::one(), Real::zero(), sqrt_two_value.clone()],
             &[Real::one()],
             PredicatePolicy::STRICT,
         );
         assert_eq!(
-            invalid_numerator.status,
-            AlgebraicRootRationalImageStatus::InvalidNumeratorPolynomial
+            unsupported_numerator.status,
+            AlgebraicRootRationalImageStatus::UnsupportedScalarRepresentation
         );
         assert_eq!(
-            invalid_numerator
+            unsupported_numerator
                 .numerator_image
                 .as_ref()
                 .map(|report| &report.status),
-            Some(&AlgebraicRootPolynomialImageStatus::InvalidImagePolynomial)
+            Some(&AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation)
         );
 
-        let invalid_denominator = transform_algebraic_root_rational_image(
+        let unsupported_denominator = transform_algebraic_root_rational_image(
             &sqrt_two_positive(),
             &[Real::one()],
             &[real(10), Real::zero(), sqrt_two_value],
             PredicatePolicy::STRICT,
         );
         assert_eq!(
-            invalid_denominator.status,
-            AlgebraicRootRationalImageStatus::InvalidDenominatorPolynomial
+            unsupported_denominator.status,
+            AlgebraicRootRationalImageStatus::UnsupportedScalarRepresentation
         );
         assert_eq!(
-            invalid_denominator
+            unsupported_denominator
                 .denominator_image
                 .as_ref()
                 .map(|report| &report.status),
-            Some(&AlgebraicRootPolynomialImageStatus::InvalidImagePolynomial)
+            Some(&AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation)
         );
     }
 

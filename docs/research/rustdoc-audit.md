@@ -41567,15 +41567,82 @@ WASI Preview 1. The public ball example compiled and ran. The HyperSDF voxel
 enclosure and frame suites passed all 23 tests. The Hypervoxel private HTML
 build, all-feature all-target Clippy and nested-workspace formatting passed.
 
+## Represented-root operations and rational Bézier parameter images (3 December 2026)
+
+On `a2add0ccd`, an admitted point at the sine-addition residual for zero on
+the equation x=0 yielded `InvalidEvidence` in arithmetic, polynomial and
+rational evaluation, and affine transformation. Strict replay could not
+certify that identity. Both policies now report an unresolved proof. Setting
+the point to one on the same equation still refutes it. The public regressions
+check both operand positions and verify the absence of a scalar, sign,
+enclosure or completed image on failed source replay (P6, P11, P19).
+
+The independent binary, polynomial, Möbius and signed square-root image
+constructors had the same source error. They check all saved admissions before
+replaying live operands in order. The square-root report distinguishes an
+undecided input from a later branch-sign decision. The bounded polynomial
+image distinguishes a missing rational payload from an invalid selection or
+an empty polynomial. The nonlinear rational-image tests check the nested
+receipt for each component. A shared-denominator batch with an unresolved
+denominator on a valid source still retains each exact numerator.
+
+| Scope | Review and evidence |
+| --- | --- |
+| `crates/hypersolve/src/algebraic.rs` and `crates/hypersolve/src/algebraic/tests.rs` | Moved the represented-root fixtures into their own module. Reviewed selection, strict comparison, arithmetic, endpoint ownership, coefficient transforms and generated oracles. Added independent expanded quadratic coefficients and translated bounds to the generated scalar-addition property. All 67 test functions, including 14 Proptest functions, had documentation in the expanded harness. The full list of 690 registered tests matched the parent revision. Test-configured private Rustdoc JSON retained the module and all five helpers with prose. |
+| `crates/hypersolve/proptest-regressions/algebraic/tests.txt` | Moved the existing seed byte for byte to Proptest's persistence path for the extracted module. A run with zero random cases opened and read the new seed file and passed the selected negation property. |
+| `crates/hypersolve/src/algebraic_binary/tests.rs` and `crates/hypersolve/src/algebraic_binary/zero_factor_tests.rs` | Extracted and documented the independent binary resultant fixtures and reviewed the complete zero-factor fixture file. The 31 tests cover point witnesses, half-open intervals, exact extrema, denominator exclusion, selected radical branches, signed primitive orientation, reduced degree and storage reuse. For Q(x)=b·xᵏ(x+1), the signed primitive quotient polynomial is checked independently by multiplying the factors y+r for all left roots r, with the sign from both leading coefficients and the factors rᵏ. The original direct resultant comparison remains in place. |
+| `crates/hypersolve/tests/fiber_interval_evidence.rs` | Extended public replay coverage through unary and binary arithmetic, affine images, polynomial and rational evaluation, shared-denominator batches, both binary image positions, signed radicals and Möbius images. |
+| `crates/hypercurve/src/rational_bezier_general/parameter_images.rs` | Whole authored module. Reviewed forward and inverse projective maps, overlap transport, homogeneous conic charts, quotient-matrix determinants, Bernstein signs, root inventories and pole/endpoint checks. Documented private fields, chart caches, unit and unbounded evaluation and the checked refinement schedule. Private and hidden all-feature Rustdoc JSON contained 50 documented named declarations and one anonymous inherent impl in this module. Direct map blockers preserve unsupported scalar storage and exhausted work. The source-selected test uses the positive root of t²−1/2 and the nonlinear map √2 t², whose image lies inside the unit interval. Both parameter domains report exhaustion with a preconsumed budget and unsupported scalar storage on a fresh attempt. |
+| `crates/hypersolve/src/sketch.rs` and `crates/hypersolve/tests/sketch_cubic_contact_domains.rs` | Reviewed the planar cubic/line lowering arm and both projected cubic/line arms, their helper expressions, proof rows and strict dot-product inequality. All three replay at t=2 with the extrapolated point x=6 and a positive outgoing direction. The API documents the separate range constraint for a finite Bézier span. |
+| `crates/hypersolve/tests/finite_difference_proposals.rs` and `crates/hypersolve/tests/support/linear_adapter_finite.rs` | Whole authored files. Documented six regressions covering weighted rebound coordinates, signed zero in free/fixed columns, unbound symbols, dimension-error priority, nonfinite inputs, intermediate overflow, clipping, retry and nonlinear-solver diagnostics. |
+
+Continued the historical progress review through “Non-finite linear proposal
+repair rejected on stack”. Recomputed the archive manifests for the Jacobian
+context review (1,792 files), dense adapter review (22 files) and rejected
+finite-arithmetic repair (998 files). The current Jacobian regression checks
+2c+h at five centers and both signs of h. The current dense adapter tests
+distinguish nonfinite input, arithmetic overflow and singularity. Historical
+stack measurements apply to the archived candidates.
+
+At the bounded-memory policy migration (`425c28eeb`), the new memory ledger
+named the fixed baseline and had zero accounts. The 57 size accounts were
+byte-identical to their parent. Checked the separate measurement, cumulative
+charge and deployment headroom requirements in the current admission protocol.
+Verified the 68-file domain-certainty archive at `2553a8fbd` and reviewed
+`crates/hypersolve/src/domain_certification/tests.rs` against the current
+classifier. All three tests passed with dispatch tracing, including the twelve
+symbolic cases, their rational controls, and the strict/approximate/strict
+transitions. The two signed offsets still exercise approximate answers opposite
+to their independently known mathematical validity.
+
+Verified the 15-file archive for selected polynomial enclosures and checked the
+current bracketing, strict containment and refinement code against its three
+Hypercurve consumers. The six current bounds tests and nine selected-definition
+replay tests passed, including midpoint singleton reuse at zero budget and
+reconstruction in a fresh process.
+
+The all-feature Hypersolve library passed 690 tests. The minimal-feature run
+passed all 67 represented-root and 31 binary-resultant tests. The twelve
+public evidence regressions passed on native and 32-bit WASI, as did the
+nonlinear image storage regression. Hypercurve passed all 57 rational Bézier
+family tests with dispatch tracing and 38 focused integration tests. Both
+crates built all-feature private Rustdoc with warnings denied and passed
+all-target, all-feature Clippy. Cargo reported the existing optional bench
+dependency warnings for `curvo` and `i_overlay`. The composed Hypercurve
+suite passed all 23 enabled workloads in the debug run during repair and again
+in the optimized run after the final source edits. Each run reported 12 ignored
+workloads. The file inventory read all 4,645 tracked paths, including 3,052
+Rust files and 76 Cargo manifests.
+
 ## Next work
 
 One main-integration file still has a partial review. Resume
-`INTERVAL_REFACTOR_PROGRESS.md` at “2026-11-17 UTC: Jacobian context bug reproduced; repairs rejected on stack”.
-Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `CubicLineTangent2`. Consult earlier per-family reviews alongside the current implementation.
+`INTERVAL_REFACTOR_PROGRESS.md` at “Selected polynomial sign-filter inventory review”.
+Continue the sequential sketch source review in `SketchSolveProblem::lower_constraint`, beginning with `ProjectedCubicCurveCubicCurveTangent3`. Consult earlier per-family reviews alongside the current implementation.
 Follow other consumers of PCB geometry as their owning modules are audited.
 
-Continue the Hypersolve unit-test review with the represented-root fixtures in
-`crates/hypersolve/src/algebraic.rs`. Continue the owning-crate implementations and remaining build/support files.
+Continue the Hypersolve unit-test review with the polynomial-image and rational-image fixtures
+in `crates/hypersolve/src/algebraic_polynomial_image.rs` and `crates/hypersolve/src/algebraic_rational_image.rs`. Continue the owning-crate implementations and remaining build/support files.
 Consult existing whole-file records before selecting the next batch, and maintain
 review records with each batch. Extend the library inventories to feature subsets,
 additional platforms and non-library targets. Inspect generated and function-local

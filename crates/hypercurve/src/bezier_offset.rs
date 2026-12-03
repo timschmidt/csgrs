@@ -10210,7 +10210,8 @@ fn represented_chord_direction_speed(
                 UncertaintyReason::StorageUnavailable,
             ));
         }
-        AlgebraicRootSquareRootStatus::UndecidedSign => {
+        AlgebraicRootSquareRootStatus::UndecidedEvidence
+        | AlgebraicRootSquareRootStatus::UndecidedSign => {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",

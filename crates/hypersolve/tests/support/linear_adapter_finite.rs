@@ -1,9 +1,13 @@
+//! Finite-input, overflow and retry contracts for the lossy dense proposal engines.
+
 use hyperreal::Real;
 use hypersolve::{
     Constraint, ConvergenceReason, DenseLinearBackend, Expr, LinearBackend, LinearSolveError,
     Problem, ProposalEngineKind, SolverConfig, SolverState, SymbolId, solve_damped_least_squares,
 };
 
+/// Check each input position for NaN and both infinities, including empty systems.
+/// Dimension mismatches take precedence for malformed matrix shapes.
 #[test]
 fn all_adapters_reject_nonfinite_inputs_before_success() {
     let b = DenseLinearBackend;
@@ -35,6 +39,8 @@ fn all_adapters_reject_nonfinite_inputs_before_success() {
     }
 }
 
+/// Exercise overflow in accumulation, damping and norm formation, then reuse
+/// the same backend on a finite problem with known step and pivot.
 #[test]
 fn finite_overflow_is_distinct_from_invalid_input_and_singularity() {
     let b = DenseLinearBackend;
@@ -65,6 +71,8 @@ fn finite_overflow_is_distinct_from_invalid_input_and_singularity() {
     assert_eq!(report.min_abs_pivot, Some(5.0));
 }
 
+/// Check binary64 step bits, the lossy receipt and the epsilon floor used
+/// for nonpositive trust radii.
 #[test]
 fn ordinary_directions_retain_their_values_and_receipts() {
     let b = DenseLinearBackend;
@@ -92,6 +100,8 @@ fn ordinary_directions_retain_their_values_and_receipts() {
     }
 }
 
+/// A failed first linear proposal preserves the residual and its specific
+/// convergence reason without reporting a completed iteration.
 #[test]
 fn nonlinear_reports_preserve_new_linear_failure_diagnostics() {
     let large = Real::try_from(1e200).unwrap();

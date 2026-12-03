@@ -327,3 +327,222 @@ fn root_comparisons_distinguish_unresolved_and_refuted_point_evidence() {
         }
     }
 }
+
+/// Keep the saved admission while replacing the equation with x=0. The sine
+/// identity leaves its replay unresolved, while x=1 refutes it exactly.
+fn replay_operands() -> [(AlgebraicRootRepresentation, bool); 2] {
+    [(sine_addition_residual(), false), (Real::one(), true)].map(|(point, refuted)| {
+        let mut root = AlgebraicRootRepresentation::from_exact_value(&point);
+        root.polynomial_coefficients = vec![Real::zero(), Real::one()];
+        (root, refuted)
+    })
+}
+
+/// Unary and binary arithmetic must propagate a failed strict replay before
+/// publishing a scalar or an image, whichever operand carries the evidence.
+#[test]
+fn arithmetic_preserves_strict_replay_status() {
+    use hypersolve::{
+        AlgebraicRootArithmeticOp as Op, AlgebraicRootArithmeticStatus as Status,
+        arithmetic_algebraic_root_representations as arithmetic,
+    };
+    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    for (root, refuted) in replay_operands() {
+        let expected = if refuted {
+            Status::InvalidEvidence
+        } else {
+            Status::Undecided
+        };
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for (left, right, op) in [
+                (&root, None, Op::Negate),
+                (&root, Some(&one), Op::Add),
+                (&one, Some(&root), Op::Subtract),
+                (&root, Some(&one), Op::Multiply),
+                (&one, Some(&root), Op::Divide),
+            ] {
+                let report = arithmetic(left, right, op, policy);
+                assert_eq!(report.status, expected, "{report:?}");
+                assert!(report.exact_result.is_none() && report.result_representation.is_none());
+            }
+        }
+    }
+}
+
+/// A unit denominator and constant numerator still require an admitted
+/// source. Neither component can publish a sign on an unresolved selection.
+#[test]
+fn evaluation_preserves_strict_replay_status() {
+    use hypersolve::{
+        AlgebraicRootPolynomialEvaluationStatus as Polynomial,
+        AlgebraicRootRationalEvaluationStatus as Quotient,
+        evaluate_polynomial_at_algebraic_root as evaluate,
+        evaluate_rational_expression_at_algebraic_root as divide,
+    };
+    for (root, refuted) in replay_operands() {
+        let (polynomial, quotient) = if refuted {
+            (Polynomial::InvalidEvidence, Quotient::InvalidEvidence)
+        } else {
+            (Polynomial::Undecided, Quotient::Undecided)
+        };
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let result = divide(&root, &[Real::zero()], &[Real::one()], policy);
+            assert_eq!(result.status, quotient, "{result:?}");
+            assert!(
+                result.exact_value.is_none()
+                    && result.interval_value.is_none()
+                    && result.sign.is_none()
+            );
+            for component in [
+                evaluate(&root, &[Real::one()], policy),
+                result.numerator,
+                result.denominator,
+            ] {
+                assert_eq!(component.status, polynomial);
+                assert!(
+                    component.exact_value.is_none()
+                        && component.interval_value.is_none()
+                        && component.sign.is_none()
+                );
+            }
+        }
+    }
+}
+
+/// Shared-denominator images propagate a failed source replay to every
+/// component. If only the denominator sign is unresolved, the admitted
+/// numerator retains its exact value.
+#[test]
+fn shared_denominator_images_preserve_strict_replay_status() {
+    use hypersolve::{
+        AlgebraicRootPolynomialEvaluationStatus as Polynomial,
+        AlgebraicRootRationalImageStatus as Image, transform_algebraic_root_rational_images,
+    };
+    let one = [Real::one()];
+    let zero = [Real::zero()];
+    let numerators: [&[Real]; 2] = [&zero, &one];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (root, refuted) in replay_operands() {
+            let (status, component) = if refuted {
+                (Image::InvalidEvidence, Polynomial::InvalidEvidence)
+            } else {
+                (Image::Undecided, Polynomial::Undecided)
+            };
+            for image in transform_algebraic_root_rational_images(&root, numerators, &one, policy) {
+                assert_eq!(image.status, status);
+                assert!(image.representation.is_none() && image.quotient.is_none());
+                for part in [image.evaluation.numerator, image.evaluation.denominator] {
+                    assert_eq!(part.status, component);
+                    assert!(
+                        part.exact_value.is_none()
+                            && part.interval_value.is_none()
+                            && part.sign.is_none()
+                    );
+                }
+            }
+        }
+        let admitted = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+        let denominator = [sine_addition_residual()];
+        let images =
+            transform_algebraic_root_rational_images(&admitted, numerators, &denominator, policy);
+        for (image, expected) in images.into_iter().zip(numerators) {
+            assert_eq!(image.status, Image::Undecided);
+            assert!(image.representation.is_none());
+            assert_eq!(
+                image.evaluation.numerator.exact_value.as_ref(),
+                Some(&expected[0])
+            );
+            assert_eq!(
+                image.evaluation.denominator.exact_value.as_ref(),
+                Some(&denominator[0])
+            );
+            assert!(image.evaluation.denominator.sign.is_none());
+        }
+    }
+}
+
+/// Reflection preserves mathematical existence. Its input replay must
+/// distinguish an unresolved point equation from an exactly false one.
+#[test]
+fn affine_image_preserves_strict_replay_status() {
+    use hypersolve::{
+        AlgebraicRootAffineTransformStatus as Status, transform_algebraic_root_affine,
+    };
+    for (root, refuted) in replay_operands() {
+        let expected = if refuted {
+            Status::InvalidEvidence
+        } else {
+            Status::Undecided
+        };
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let report = transform_algebraic_root_affine(&root, -Real::one(), Real::zero(), policy);
+            assert_eq!(report.status, expected, "{report:?}");
+            assert!(report.representation.is_none());
+        }
+    }
+}
+
+/// A resultant, polynomial map, Möbius map and signed radical all need a
+/// selected source before constructing an image. Replay both binary positions.
+#[test]
+fn constructed_images_preserve_strict_replay_status() {
+    use hypersolve::{
+        AlgebraicRootArithmeticOp, AlgebraicRootBinaryTransformStatus as Binary,
+        AlgebraicRootMobiusTransformStatus as Mobius,
+        AlgebraicRootPolynomialImageStatus as Polynomial, AlgebraicRootSquareRootStatus as Radical,
+        square_root_algebraic_root_representation, transform_algebraic_root_mobius,
+        transform_algebraic_root_polynomial_image, transform_algebraic_roots_binary,
+    };
+    let one = AlgebraicRootRepresentation::from_exact_value(&Real::one());
+    for (root, refuted) in replay_operands() {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let polynomial = transform_algebraic_root_polynomial_image(
+                &root,
+                &[Real::zero(), Real::zero(), Real::one()],
+                policy,
+            );
+            let mobius = transform_algebraic_root_mobius(
+                &root,
+                Real::one(),
+                Real::zero(),
+                Real::one(),
+                Real::one(),
+                policy,
+            );
+            let radical = square_root_algebraic_root_representation(&root, 1);
+            let (poly_status, mobius_status, radical_status, binary_status) = if refuted {
+                (
+                    Polynomial::InvalidEvidence,
+                    Mobius::InvalidEvidence,
+                    Radical::InvalidEvidence,
+                    Binary::InvalidEvidence,
+                )
+            } else {
+                (
+                    Polynomial::Undecided,
+                    Mobius::Undecided,
+                    Radical::UndecidedEvidence,
+                    Binary::Undecided,
+                )
+            };
+            assert_eq!(polynomial.status, poly_status);
+            assert_eq!(mobius.status, mobius_status);
+            assert_eq!(radical.status, radical_status);
+            for (left, right) in [(&root, &one), (&one, &root)] {
+                let binary = transform_algebraic_roots_binary(
+                    left,
+                    right,
+                    AlgebraicRootArithmeticOp::Add,
+                    policy,
+                );
+                assert_eq!(binary.status, binary_status);
+                assert!(binary.representation.is_none());
+            }
+            assert!(
+                polynomial.representation.is_none()
+                    && mobius.representation.is_none()
+                    && radical.representation.is_none()
+            );
+        }
+    }
+}

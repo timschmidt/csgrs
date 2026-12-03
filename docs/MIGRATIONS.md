@@ -5,6 +5,31 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Strict replay before represented-root operations (2026-12-03)
+
+Hypersolve now reports `Undecided` when strict replay of an admitted root
+cannot certify its live point equation during direct arithmetic, affine source
+validation, polynomial evaluation or rational evaluation. A refuted equation
+still yields `InvalidEvidence`. Callers that treat a refuted witness as a
+permanent input error should handle an unresolved proof separately.
+
+In shared-denominator rational images, an unresolved source leaves both
+component evaluations without values. If the source passes replay and only
+the denominator sign is unresolved, the numerator keeps its evaluation.
+
+Binary resultant, polynomial and Möbius images also report `Undecided` on
+unresolved source replay. Signed square roots report the new
+`AlgebraicRootSquareRootStatus::UndecidedEvidence` before testing the radical
+branch. Exhaustive matches can handle this alongside `UndecidedSign` when
+both should propagate predicate uncertainty.
+
+The bounded polynomial-image constructor reports `UnsupportedScalarRepresentation`
+for an admitted source or a map coefficient lacking the required rational
+storage. An empty coefficient array still yields `InvalidImagePolynomial`.
+Nonlinear rational images propagate the new status and retain the failed
+numerator or denominator report. Hypercurve's direct conic parameter mapping
+propagates the storage restriction as `UncertaintyReason::Unsupported`.
+
 ## Checked Hypervoxel field balls (2026-12-03)
 
 `CertifiedFieldInterval::enclosing_ball()` now returns

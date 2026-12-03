@@ -25,7 +25,7 @@ use crate::RealInterval;
 
 use crate::algebraic::{
     AlgebraicRootRepresentation, AlgebraicRootValidationReport, AlgebraicRootValidationStatus,
-    validate_algebraic_root_representation,
+    transform_input_failure, validate_algebraic_root_representation,
 };
 use crate::algebraic_mobius::{
     AlgebraicRootMobiusTransformStatus, transform_algebraic_root_mobius,
@@ -51,7 +51,7 @@ pub enum AlgebraicRootPolynomialImageStatus {
     Transformed,
     /// The input represented root failed structural validation.
     InvalidEvidence,
-    /// The image polynomial is empty or has a non-exact-rational coefficient.
+    /// The image polynomial has no coefficients.
     InvalidImagePolynomial,
     /// Bounded refinement could not certify one distinct image root.
     ImageIsolationFailed,
@@ -63,6 +63,9 @@ pub enum AlgebraicRootPolynomialImageStatus {
     Undecided,
     /// The enclosing operation declined required promotion or refinement work.
     BudgetExhausted,
+    /// A source coefficient, bound, point witness or map coefficient has no
+    /// stored rational payload required by this resultant implementation.
+    UnsupportedScalarRepresentation,
 }
 
 /// Report for `beta = q(alpha)`.
@@ -101,12 +104,13 @@ pub fn transform_algebraic_root_polynomial_image(
             Some(error.to_string()),
         );
     }
-    if !root.is_valid()
-        || validate_algebraic_root_representation(root, PredicatePolicy::STRICT).status
-            != AlgebraicRootValidationStatus::Valid
-    {
+    if let Some(status) = transform_input_failure(
+        &[root],
+        AlgebraicRootPolynomialImageStatus::InvalidEvidence,
+        AlgebraicRootPolynomialImageStatus::Undecided,
+    ) {
         return polynomial_image_report(
-            AlgebraicRootPolynomialImageStatus::InvalidEvidence,
+            status,
             image_coefficients.to_vec(),
             None,
             Some("algebraic root representation must be valid before transformation".to_owned()),
@@ -125,7 +129,7 @@ pub fn transform_algebraic_root_polynomial_image(
             .is_some_and(|witness| witness.exact_rational_ref().is_none())
     {
         return polynomial_image_report(
-            AlgebraicRootPolynomialImageStatus::InvalidEvidence,
+            AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation,
             image_coefficients.to_vec(),
             None,
             Some(
@@ -133,13 +137,20 @@ pub fn transform_algebraic_root_polynomial_image(
             ),
         );
     }
-    if image_coefficients.is_empty()
-        || image_coefficients
-            .iter()
-            .any(|coefficient| coefficient.exact_rational_ref().is_none())
-    {
+    if image_coefficients.is_empty() {
         return polynomial_image_report(
             AlgebraicRootPolynomialImageStatus::InvalidImagePolynomial,
+            Vec::new(),
+            None,
+            Some("polynomial image construction requires at least one coefficient".to_owned()),
+        );
+    }
+    if image_coefficients
+        .iter()
+        .any(|coefficient| coefficient.exact_rational_ref().is_none())
+    {
+        return polynomial_image_report(
+            AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation,
             image_coefficients.to_vec(),
             None,
             Some(
@@ -928,6 +939,8 @@ mod tests {
         assert!(report.representation.is_none());
     }
 
+    /// An empty map is malformed. An exact normal coefficient without rational
+    /// storage and a valid radical singleton both reach the representation limit.
     #[test]
     fn polynomial_image_rejects_empty_and_nonrational_authored_storage() {
         let empty = transform_algebraic_root_polynomial_image(
@@ -950,7 +963,7 @@ mod tests {
         );
         assert_eq!(
             unsupported.status,
-            AlgebraicRootPolynomialImageStatus::InvalidImagePolynomial
+            AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation
         );
         assert!(unsupported.representation.is_none());
 
@@ -975,7 +988,7 @@ mod tests {
         );
         assert_eq!(
             unsupported.status,
-            AlgebraicRootPolynomialImageStatus::InvalidEvidence
+            AlgebraicRootPolynomialImageStatus::UnsupportedScalarRepresentation
         );
         assert!(unsupported.representation.is_none());
     }

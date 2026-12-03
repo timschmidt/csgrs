@@ -34,7 +34,8 @@ fn cubic(s: &mut SketchSolveProblem, name: &str, spatial: bool) -> SketchEntityH
     }
 }
 
-/// Both the selected line direction and the curve derivative must survive projection.
+/// Both measured directions must survive projection. The cubic x(t)=3t also
+/// admits contact at x=6 for an unrestricted parameter t=2.
 #[test]
 fn cubic_line_requires_both_measured_directions() {
     use SketchLineEndpoint::Start;
@@ -58,6 +59,7 @@ fn cubic_line_requires_both_measured_directions() {
             let l = s.add_line_segment2("line", p, q);
             s.add_cubic_line_tangent2("contact", a, t, l, Start)
         };
+        check_replay(&s, h, &[("t", 2), ("p.x", 6), ("end.x", 7)], &[]);
         for name in ["a1.x", "end.x"] {
             for x in [0, -1] {
                 check_replay(&s, h, &[(name, x)], &[3 + usize::from(spatial_line)]);

@@ -15,7 +15,7 @@ use crate::algebraic::{
     AlgebraicRootRepresentation, AlgebraicRootValidationReport, AlgebraicRootValidationStatus,
     algebraic_root_interval_endpoints_are_roots, canonical_linear_value_representation,
     refine_reversed_algebraic_root_ownership, represented_root_sign_admitted,
-    validate_algebraic_root_representation,
+    transform_input_failure, validate_algebraic_root_representation,
 };
 use crate::root_isolation::{IsolatedRootInterval, UnivariateSturmSequence};
 
@@ -41,6 +41,8 @@ pub enum AlgebraicRootSquareRootStatus {
     StorageUnavailable,
     /// The constructed representation failed exact validation.
     InvalidTransformedEvidence,
+    /// Strict replay could not establish the live source payload before branch selection.
+    UndecidedEvidence,
 }
 
 /// Exact construction report for `branch*sqrt(alpha)`.
@@ -69,13 +71,14 @@ pub fn square_root_algebraic_root_representation(
     root: &AlgebraicRootRepresentation,
     branch: i8,
 ) -> AlgebraicRootSquareRootReport {
-    if !root.is_valid()
-        || validate_algebraic_root_representation(root, PredicatePolicy::STRICT).status
-            != AlgebraicRootValidationStatus::Valid
-    {
+    if let Some(status) = transform_input_failure(
+        &[root],
+        AlgebraicRootSquareRootStatus::InvalidEvidence,
+        AlgebraicRootSquareRootStatus::UndecidedEvidence,
+    ) {
         return report(
             branch,
-            AlgebraicRootSquareRootStatus::InvalidEvidence,
+            status,
             None,
             "square-root construction requires valid represented evidence",
         );

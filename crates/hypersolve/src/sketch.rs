@@ -1214,7 +1214,8 @@ pub enum SketchConstraintKind {
     CubicLineTangent2 {
         /// Retained 2D cubic Bezier entity.
         cubic: SketchEntityHandle,
-        /// Curve parameter used for point and derivative evaluation.
+        /// Polynomial evaluation parameter. Add a range constraint from zero through one
+        /// to require contact on the finite Bézier span.
         parameter: SketchParameterHandle,
         /// Line segment entity whose selected endpoint lies on the cubic.
         line: SketchEntityHandle,
@@ -1231,7 +1232,8 @@ pub enum SketchConstraintKind {
         workplane: SketchEntityHandle,
         /// Retained 2D cubic Bezier entity in workplane coordinates.
         cubic: SketchEntityHandle,
-        /// Curve parameter used for point and derivative evaluation.
+        /// Polynomial evaluation parameter. Add a range constraint from zero through one
+        /// to require contact on the finite Bézier span.
         parameter: SketchParameterHandle,
         /// 3D line segment whose selected endpoint projects onto the cubic.
         line: SketchEntityHandle,
@@ -1248,7 +1250,8 @@ pub enum SketchConstraintKind {
         workplane: SketchEntityHandle,
         /// Retained 3D cubic Bezier entity.
         cubic: SketchEntityHandle,
-        /// Curve parameter used for point and derivative evaluation.
+        /// Polynomial evaluation parameter. Add a range constraint from zero through one
+        /// to require contact on the finite Bézier span.
         parameter: SketchParameterHandle,
         /// 3D line segment whose selected endpoint projects onto the cubic.
         line: SketchEntityHandle,

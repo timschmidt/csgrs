@@ -8617,6 +8617,83 @@ mod tests {
         );
     }
 
+    /// At the positive root of t²−1/2, the quadratic map √2 t² lies
+    /// inside the unit interval. Its nonlinear rational-storage backend
+    /// must report the coefficient limitation on bounded and unbounded calls
+    /// after a pre-exhausted attempt leaves the same candidate available for retry.
+    #[test]
+    fn nonlinear_parameter_image_preserves_unsupported_scalar_reason() {
+        use crate::tests::decided;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let polynomial = decided(
+                BezierParameterPolynomial::try_new_power_basis_with_policy(
+                    vec![r!(-1 / 2), Real::zero(), Real::one()],
+                    &policy,
+                )
+                .unwrap(),
+            );
+            let interval = decided(
+                BezierParameterInterval::try_new_with_policy(r!(1 / 2), r!(3 / 4), &policy)
+                    .unwrap(),
+            );
+            let source = BezierParameter2::Algebraic(decided(
+                BezierAlgebraicParameter2::try_isolate_with_policy(polynomial, interval, &policy)
+                    .unwrap(),
+            ));
+            let root = parameter_root_representation(&source, &policy);
+            let coefficients = (
+                vec![Real::zero(), Real::zero(), Real::from(2).sqrt().unwrap()],
+                vec![Real::one()],
+            );
+            let candidate = decided(
+                conic_parameter_candidate(&root.polynomial_coefficients, &coefficients, &policy)
+                    .unwrap(),
+            );
+            let images = || {
+                [
+                    rational_image_parameter(&root, &candidate, &policy),
+                    rational_parameter_image_unbounded(
+                        &source,
+                        &coefficients.0,
+                        &coefficients.1,
+                        &policy,
+                    ),
+                ]
+            };
+            let denied = hypersolve::work_budget::with_budget(
+                hypersolve::work_budget::WorkBudget::ZERO,
+                || {
+                    use hypersolve::work_budget::{WorkKind, consume};
+                    assert!(consume(WorkKind::AlgebraicPromotion, 1).is_err());
+                    for result in images() {
+                        assert!(
+                            matches!(
+                                result,
+                                Ok(Classification::Uncertain(
+                                    UncertaintyReason::BudgetExhausted
+                                ))
+                            ),
+                            "{result:?}"
+                        );
+                    }
+                },
+            );
+            assert_eq!(
+                denied.result.unwrap_err().kind(),
+                hypersolve::work_budget::WorkKind::AlgebraicPromotion
+            );
+            for result in images() {
+                assert!(
+                    matches!(
+                        result,
+                        Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+                    ),
+                    "{result:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn rational_parameter_image_map_reuses_quotient_authority_across_isolators() {
         let third = r!(1 / 3);

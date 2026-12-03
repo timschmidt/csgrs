@@ -19,7 +19,8 @@ use crate::algebraic::trim_polynomial;
 use crate::algebraic::{
     AlgebraicRootRepresentation, AlgebraicRootValidationReport, AlgebraicRootValidationStatus,
     algebraic_root_interval_endpoints_are_roots, canonical_linear_value_representation,
-    refine_reversed_algebraic_root_ownership, validate_algebraic_root_representation,
+    refine_reversed_algebraic_root_ownership, transform_input_failure,
+    validate_algebraic_root_representation,
 };
 use crate::root_isolation::{
     ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, IsolatedRootInterval,
@@ -98,12 +99,13 @@ pub fn transform_algebraic_root_mobius(
     // The report carries no approximation receipt. A terminal sign cannot
     // establish invertibility, exclude a pole or validate an exact image.
     let policy = policy.certified_only();
-    if !root.is_valid()
-        || validate_algebraic_root_representation(root, PredicatePolicy::STRICT).status
-            != AlgebraicRootValidationStatus::Valid
-    {
+    if let Some(status) = transform_input_failure(
+        &[root],
+        AlgebraicRootMobiusTransformStatus::InvalidEvidence,
+        AlgebraicRootMobiusTransformStatus::Undecided,
+    ) {
         return mobius_report(
-            AlgebraicRootMobiusTransformStatus::InvalidEvidence,
+            status,
             numerator_scale,
             numerator_offset,
             denominator_scale,

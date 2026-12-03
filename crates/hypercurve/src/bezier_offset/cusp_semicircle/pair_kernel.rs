@@ -1384,7 +1384,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                         UncertaintyReason::StorageUnavailable,
                     ));
                 }
-                AlgebraicRootSquareRootStatus::UndecidedSign => {
+                AlgebraicRootSquareRootStatus::UndecidedEvidence
+                | AlgebraicRootSquareRootStatus::UndecidedSign => {
                     return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
                 }
                 AlgebraicRootSquareRootStatus::InvalidEvidence

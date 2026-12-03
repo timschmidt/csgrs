@@ -6,6 +6,8 @@
 
 use super::*;
 
+/// Construct the full unit-to-unit overlap after image equality has been established. Both
+/// endpoints are included and reversal exchanges the second range endpoints.
 pub(super) fn complete_rational_bezier_image_overlap(
     reversed: bool,
 ) -> Classification<RationalBezierSharedComponentReplay> {
@@ -27,6 +29,8 @@ pub(super) fn complete_rational_bezier_image_overlap(
     ))
 }
 
+/// Apply the endpoint-preserving or endpoint-exchanging fractional linear correspondence in
+/// the requested direction, restricted to the target range.
 pub(super) fn endpoint_projective_parameter_image(
     parameter: &BezierParameter2,
     second_to_first_scale: &Real,
@@ -43,6 +47,8 @@ pub(super) fn endpoint_projective_parameter_image(
     projective_parameter_image(parameter, &numerator, &denominator, range, policy)
 }
 
+/// Return ascending linear numerator and denominator coefficients for the endpoint chart
+/// change. The endpoint-exchanging map is its own inverse.
 pub(super) fn endpoint_projective_parameter_coefficients(
     second_to_first_scale: &Real,
     reversed: bool,
@@ -69,6 +75,8 @@ pub(super) fn endpoint_projective_parameter_coefficients(
     }
 }
 
+/// Transport a selected parameter between two retained ranges, clipping to the destination.
+/// Without scalar range endpoints this construction reports unsupported.
 pub(super) fn range_projective_parameter_image(
     parameter: &BezierParameter2,
     first_range: &BezierParameterRange2,
@@ -101,6 +109,8 @@ pub(super) fn range_projective_parameter_image(
     )
 }
 
+/// Conjugate the chart map by the two affine range changes. Exchange target endpoints for
+/// reversed traversal and invert the fractional linear pair for reverse transport.
 pub(super) fn range_projective_parameter_coefficients(
     first_range: &BezierParameterRange2,
     second_range: &BezierParameterRange2,
@@ -144,6 +154,8 @@ pub(super) fn range_projective_parameter_coefficients(
     })
 }
 
+/// Compute the projective image, test finite membership in the destination range, then
+/// promote an admitted image to a Bézier parameter.
 pub(super) fn projective_parameter_image(
     parameter: &BezierParameter2,
     numerator: &[Real; 2],
@@ -168,6 +180,9 @@ pub(super) fn projective_parameter_image(
     }
 }
 
+/// Recover a corresponding parameter on a known shared component using conic coordinates, a
+/// polynomial graph, point incidence or a certified injective axis. Forward unresolved
+/// decisions when these routes cannot select a parameter.
 pub(super) fn overlap_parameter_on_curve(
     source: &RationalBezier2,
     target: &RationalBezier2,
@@ -285,6 +300,9 @@ pub(super) fn overlap_parameter_on_curve(
     ))
 }
 
+/// Map the source to the chosen coordinate and isolate its target preimages on the unit
+/// interval. The caller supplies injectivity. Recheck coordinates to remove conjugates and
+/// detect competing matches.
 pub(super) fn overlap_parameter_through_injective_axis(
     source: &RationalBezier2,
     target: &RationalBezier2,
@@ -306,7 +324,9 @@ pub(super) fn overlap_parameter_through_injective_axis(
     );
     let coordinate_image = coordinate_map.transform(&source_root);
     if coordinate_image.status != AlgebraicRootRationalImageStatus::Transformed {
-        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+        return Ok(Classification::Uncertain(rational_image_blocker(
+            &coordinate_image.status,
+        )));
     }
     let Some(coordinate_image) = coordinate_image.representation.as_ref() else {
         return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
@@ -372,6 +392,9 @@ pub(super) fn overlap_parameter_through_injective_axis(
     })
 }
 
+/// Form DⁿP(N/D) in ascending powers, where n is the degree of P. An empty image polynomial
+/// or an unrepresentable product size yields no polynomial. The caller retains the
+/// denominator guard.
 pub(super) fn rational_map_preimage_polynomial(
     image_polynomial: &[Real],
     numerator: &[Real],
@@ -391,23 +414,43 @@ pub(super) fn rational_map_preimage_polynomial(
     Some(preimage)
 }
 
+/// Homogeneous conic coordinates and a primary rational parameter map for one source curve in
+/// the conic control frame.
 pub(super) struct ConicParameterMap2 {
+    /// Localized numerator and denominator of the primary conic chart.
     pub(super) primary: (Vec<Real>, Vec<Real>),
+    /// Three homogeneous coordinate polynomials for evaluating alternative charts at a
+    /// primary pole.
     pub(super) coordinates: [Vec<Real>; 3],
+    /// Origin of the conic parameter chart used to localize the homogeneous map.
     pub(super) range_start: Real,
+    /// Signed chart width used when converting a source parameter to local coordinates.
     pub(super) range_span: Real,
 }
 
+/// One rational chart over a fixed defining polynomial, with lazy image and quotient-ring
+/// evidence shared across its selected source roots.
 pub(super) struct ConicParameterCandidate2 {
+    /// Retained solver map for constructing an image or excluding a target interval.
     pub(super) map: AlgebraicRootRationalMap,
+    /// Ascending numerator coefficients after any common exact scalar normalization.
     pub(super) numerator: Vec<Real>,
+    /// Ascending denominator coefficients whose vanishing excludes this chart.
     pub(super) denominator: Vec<Real>,
+    /// Lazy resultant defining candidate image values for this chart.
     pub(super) image_polynomial: OnceLock<Option<BezierParameterPolynomial>>,
+    /// Cached result of isolating the candidate image roots in the closed unit interval.
     pub(super) image_parameters: OnceLock<CurveResult<Classification<Vec<BezierParameter2>>>>,
+    /// Optional multiplication matrices for the numerator and denominator in the source
+    /// quotient ring.
     pub(super) quotient_matrices: OnceLock<Option<QuotientRingRationalMapMatrices>>,
+    /// Global determinant coefficients materialized when the local Bernstein test certifies a
+    /// single root.
     pub(super) quotient_power: OnceLock<Option<Vec<Real>>>,
 }
 
+/// Use the nondegenerate homogeneous control triangle to express the source curve in conic
+/// coordinates. Retained source controls require the original chart origin and width.
 pub(super) fn conic_parameter_map(
     conic: &RationalBezier2,
     curve: &RationalBezier2,
@@ -456,6 +499,8 @@ pub(super) fn conic_parameter_map(
     }))
 }
 
+/// Try the primary conic chart, then localize two alternative charts when needed. A certified
+/// disjoint primary image excludes an algebraic parameter from the target range.
 pub(super) fn conic_parameter_from_curve_parameter(
     parameter_map: &ConicParameterMap2,
     primary_candidate: &ConicParameterCandidate2,
@@ -530,6 +575,7 @@ pub(super) fn conic_parameter_from_curve_parameter(
     }
 }
 
+/// Express the parameter in local coordinates by replacing N/D with (N−start·D)/(span·D).
 pub(super) fn localize_conic_parameter_candidate(
     numerator: Vec<Real>,
     denominator: Vec<Real>,
@@ -545,6 +591,9 @@ pub(super) fn localize_conic_parameter_candidate(
     )
 }
 
+/// Search strict chart images for a finite unit parameter. Exact-source poles leave other
+/// charts available. Algebraic selections try progressively refined direct images before the
+/// general image-root search.
 pub(super) fn conic_parameter_from_candidates(
     candidates: &[ConicParameterCandidate2],
     curve_parameter: &BezierParameter2,
@@ -619,6 +668,9 @@ pub(super) fn conic_parameter_from_candidates(
     })
 }
 
+/// Build the image equation from a quotient-ring norm or from exact resultant samples at
+/// integer nodes followed by interpolation. The returned equation still needs a selected
+/// image root.
 pub(super) fn rational_map_image_polynomial(
     source_polynomial: &[Real],
     numerator: &[Real],
@@ -669,6 +721,8 @@ pub(super) fn rational_map_image_polynomial(
     }
 }
 
+/// Return coefficients of det(M_N−y M_D) for the two multiplication operators when the source
+/// admits quotient-ring matrices.
 pub(super) fn quotient_ring_rational_map_image_coefficients(
     source: &[Real],
     numerator: &[Real],
@@ -678,6 +732,8 @@ pub(super) fn quotient_ring_rational_map_image_coefficients(
     determinant_linear_power_polynomial(&matrices.numerator, &matrices.denominator, matrices.degree)
 }
 
+/// Trim the quotient-ring determinant under the supplied policy. An unresolved degree or
+/// unavailable norm yields no usable equation.
 pub(super) fn quotient_ring_rational_map_image_polynomial(
     source: &[Real],
     numerator: &[Real],
@@ -693,6 +749,8 @@ pub(super) fn quotient_ring_rational_map_image_polynomial(
     }
 }
 
+/// Expand det(A−yB) over column subsets using row-major square inputs. Checked dimensions and
+/// mask width precede allocation of 2ⁿ subset slots.
 pub(super) fn determinant_linear_power_polynomial(
     constants: &[Real],
     negative_linear_coefficients: &[Real],
@@ -742,6 +800,9 @@ pub(super) fn determinant_linear_power_polynomial(
     partials.pop()?
 }
 
+/// For quotient degree at most six, refine the source and test rational enclosures with local
+/// Bernstein signs. A single variation with nonzero endpoint signs selects one root. Outer
+/// None leaves the general image search available.
 pub(super) fn locally_certified_rational_image_parameter(
     source_parameter: &BezierParameter2,
     candidate: &ConicParameterCandidate2,
@@ -913,6 +974,10 @@ pub(super) fn locally_certified_rational_image_parameter(
     Ok(None)
 }
 
+/// Select the finite unit image under strict policy. After the local certificate path,
+/// isolate all unit roots of the image equation and refine competing candidates. A proved
+/// pole or out-of-range image gives no parameter. The doubling schedule can exceed the
+/// initial 64 steps.
 pub(super) fn real_coefficient_rational_image_parameter(
     source_parameter: &BezierParameter2,
     candidate: &ConicParameterCandidate2,
@@ -1109,6 +1174,8 @@ pub(super) fn real_coefficient_rational_image_parameter(
     }
 }
 
+/// Keep the candidate unless its known interval is strictly disjoint from the map enclosure.
+/// Touching or undecided bounds remain candidates.
 pub(super) fn image_parameter_may_meet_map_interval(
     parameter: &BezierParameter2,
     image_interval: &RealInterval,
@@ -1129,6 +1196,8 @@ pub(super) fn image_parameter_may_meet_map_interval(
     )
 }
 
+/// Start at two steps and double subsequent requests with checked arithmetic. An
+/// unrepresentable depth returns a topology error.
 pub(super) fn next_rational_image_refinement(current: usize) -> CurveResult<usize> {
     if current == 0 {
         Ok(2)
@@ -1168,6 +1237,9 @@ pub(crate) fn exact_contact_point_evidence(
     }
 }
 
+/// Test whether the target is the map image of this source. Scalar sources require a nonzero
+/// denominator. Represented sources use target bounds for exclusion before coordinate
+/// equality.
 pub(crate) fn rational_parameter_image_matches(
     source: &BezierParameter2,
     target: &BezierParameter2,
@@ -1211,7 +1283,9 @@ pub(crate) fn rational_parameter_image_matches(
                     return Ok(Classification::Decided(false));
                 }
                 if evidence.status != AlgebraicRootRationalImageStatus::Transformed {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+                    return Ok(Classification::Uncertain(rational_image_blocker(
+                        &evidence.status,
+                    )));
                 }
                 let Some(image) = evidence.representation.as_ref() else {
                     return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
@@ -1232,12 +1306,16 @@ pub(crate) fn rational_parameter_image_matches(
 
 /// Operation-scoped exact rational map with policy-isolated algebraic proof caches.
 pub(crate) struct RationalParameterImageMap2 {
+    /// Authored numerator and denominator shared by every call on this map.
     pub(super) coefficients: (Vec<Real>, Vec<Real>),
+    /// Cached normalized chart for each structurally matching source polynomial.
     pub(super) candidates: Vec<(Vec<Real>, ConicParameterCandidate2)>,
+    /// Requested policy for parameter evaluation and permitted fallback decisions.
     pub(super) policy: CurveContext,
 }
 
 impl RationalParameterImageMap2 {
+    /// Retain the rational map and policy with an empty cache of source charts.
     pub(crate) fn new(numerator: Vec<Real>, denominator: Vec<Real>, policy: &CurveContext) -> Self {
         Self {
             coefficients: (numerator, denominator),
@@ -1246,6 +1324,9 @@ impl RationalParameterImageMap2 {
         }
     }
 
+    /// Map to the closed unit interval. Scalar evaluation tries strict decisions first.
+    /// Represented inputs share a chart by defining polynomial and select the image under
+    /// strict policy.
     pub(crate) fn image(
         &mut self,
         source: &BezierParameter2,
@@ -1322,6 +1403,9 @@ impl RationalParameterImageMap2 {
     }
 }
 
+/// Evaluate numerator and denominator at the scalar source. A denominator classified as
+/// zero under the supplied policy gives no finite parameter. Optional unit-range checks
+/// consume that policy too, including its permitted terminal decisions.
 pub(super) fn exact_rational_parameter_image(
     source: &Real,
     numerator: &[Real],
@@ -1351,6 +1435,8 @@ pub(super) fn exact_rational_parameter_image(
     }
 }
 
+/// Map a scalar or selected algebraic parameter to the finite affine line. Keep the authored
+/// pole check while allowing values outside the unit interval.
 pub(super) fn rational_parameter_image_unbounded(
     source: &BezierParameter2,
     numerator: &[Real],
@@ -1379,7 +1465,9 @@ pub(super) fn rational_parameter_image_unbounded(
         return Ok(Classification::Decided(None));
     }
     if evidence.status != AlgebraicRootRationalImageStatus::Transformed {
-        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+        return Ok(Classification::Uncertain(rational_image_blocker(
+            &evidence.status,
+        )));
     }
     let Some(representation) = evidence.representation.as_ref() else {
         return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
@@ -1388,6 +1476,8 @@ pub(super) fn rational_parameter_image_unbounded(
         .map(|parameter| parameter.map(Some))
 }
 
+/// Trim the map under strict policy. Divide by a common nonzero coefficient only when all
+/// normalized coefficients acquire rational payloads. Start with empty image caches.
 pub(super) fn conic_parameter_candidate(
     source_polynomial: &[Real],
     candidate: &(Vec<Real>, Vec<Real>),
@@ -1441,6 +1531,21 @@ pub(super) fn conic_parameter_candidate(
     }
 }
 
+/// Translate an unsuccessful component image after the caller has handled its
+/// domain-specific outcomes, including a pole or an image outside its target.
+fn rational_image_blocker(status: &AlgebraicRootRationalImageStatus) -> UncertaintyReason {
+    match status {
+        AlgebraicRootRationalImageStatus::BudgetExhausted => UncertaintyReason::BudgetExhausted,
+        AlgebraicRootRationalImageStatus::UnsupportedScalarRepresentation => {
+            UncertaintyReason::Unsupported
+        }
+        _ => UncertaintyReason::Predicate,
+    }
+}
+
+/// Restrict a retained conic parameter image to the closed unit interval.
+/// A certified disjoint image has no parameter. Unsupported scalar storage
+/// and exhausted construction work remain distinct from unresolved ordering.
 pub(super) fn rational_image_parameter(
     source: &AlgebraicRootRepresentation,
     candidate: &ConicParameterCandidate2,
@@ -1478,6 +1583,9 @@ pub(super) fn rational_image_parameter(
             AlgebraicRootRationalImageStatus::InvalidTransformedEvidence => {
                 "invalid-transformed-evidence"
             }
+            AlgebraicRootRationalImageStatus::UnsupportedScalarRepresentation => {
+                "unsupported-scalar-representation"
+            }
             AlgebraicRootRationalImageStatus::Undecided => "undecided",
             AlgebraicRootRationalImageStatus::BudgetExhausted => "budget-exhausted",
         },
@@ -1485,13 +1593,10 @@ pub(super) fn rational_image_parameter(
     if evidence.status == AlgebraicRootRationalImageStatus::ImageIntervalDisjoint {
         return Ok(Classification::Decided(None));
     }
-    if evidence.status == AlgebraicRootRationalImageStatus::BudgetExhausted {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::BudgetExhausted,
-        ));
-    }
     if evidence.status != AlgebraicRootRationalImageStatus::Transformed {
-        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+        return Ok(Classification::Uncertain(rational_image_blocker(
+            &evidence.status,
+        )));
     }
     let Some(representation) = evidence.representation.as_ref() else {
         return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
