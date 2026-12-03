@@ -18,15 +18,30 @@ use std::{fmt, sync::Arc};
 #[derive(Clone, Debug)]
 pub enum SdfProgramError {
     /// This compiler has no source-preserving translation for the named form.
-    Unsupported(&'static str),
+    Unsupported(
+        /// Source form that this compiler cannot lower.
+        &'static str,
+    ),
     /// Original graph, domain, resource or cancellation diagnostic.
-    Expression(ExpressionError),
+    Expression(
+        /// Diagnostic from program construction or natural interval evaluation.
+        ExpressionError,
+    ),
     /// Original Taylor regularity, coefficient or remainder diagnostic.
-    Taylor(TaylorError),
+    Taylor(
+        /// Diagnostic from construction of the centered Taylor proof.
+        TaylorError,
+    ),
     /// Original strict primitive-parameter domain or undecided diagnostic.
-    Source(SdfEvaluationError),
+    Source(
+        /// Primitive validation failure from the original field.
+        SdfEvaluationError,
+    ),
     /// Original exact box-selection, bisection or arithmetic diagnostic.
-    Lattice(hyperlattice::IntervalLatticeError),
+    Lattice(
+        /// Diagnostic from the exact box or interval operation.
+        hyperlattice::IntervalLatticeError,
+    ),
     /// The requested retained-tree capacity cannot admit the next records.
     SubdivisionCapacity {
         /// Configured maximum number of tree records.
@@ -36,11 +51,13 @@ pub enum SdfProgramError {
     },
 }
 impl fmt::Display for SdfProgramError {
+    /// Identify the SDF program operation and display its diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "SDF program: {self:?}")
     }
 }
 impl std::error::Error for SdfProgramError {
+    /// Expose the underlying proof, primitive or lattice error for diagnostic traversal.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Source(e) => Some(e),
@@ -52,21 +69,25 @@ impl std::error::Error for SdfProgramError {
     }
 }
 impl From<SdfEvaluationError> for SdfProgramError {
+    /// Retain the primitive parameter diagnostic during source lowering.
     fn from(e: SdfEvaluationError) -> Self {
         Self::Source(e)
     }
 }
 impl From<hyperlattice::IntervalLatticeError> for SdfProgramError {
+    /// Retain the box-operation diagnostic during subdivision.
     fn from(e: hyperlattice::IntervalLatticeError) -> Self {
         Self::Lattice(e)
     }
 }
 impl From<ExpressionError> for SdfProgramError {
+    /// Carry the graph or interval-evaluation failure into the SDF operation.
     fn from(e: ExpressionError) -> Self {
         Self::Expression(e)
     }
 }
 impl From<TaylorError> for SdfProgramError {
+    /// Carry the model-construction or domain error with its original cause.
     fn from(e: TaylorError) -> Self {
         Self::Taylor(e)
     }
@@ -100,8 +121,8 @@ impl SdfProgram {
     /// publication. Scalar payloads, source ingestion/destruction and heap bytes
     /// retain ExpressionBudget's exclusions. Primitive admission uses the owner's
     /// strict predicate policy; its scalar refinement is not graph work.
-    /// The source is immutable and no
-    /// failed attempt caches evidence. No domain guard is simplified away.
+    /// Failed attempts leave the source available for retry. The generated graph
+    /// retains the domain guards of the source expression.
     pub fn compile(
         source: Arc<Sdf>,
         budget: &mut ExpressionBudget,
@@ -143,7 +164,9 @@ impl SdfProgram {
     }
     /// Certify a centered exact polynomial plus the complete Taylor remainder.
     /// Native regularity applies on the entire cell. Request coordinates are x,y,z.
-    /// A containing-zero image remains unresolved, not a proof of a boundary.
+    /// A singleton zero image means the field vanishes throughout the cell. A
+    /// wider range containing zero gives an unknown sign. Neither case certifies
+    /// the topology of the zero set.
     pub fn taylor_cell(
         &self,
         request: TaylorRequest,
@@ -219,13 +242,27 @@ impl SdfCellEnclosure {
 /// Pending visit or postorder operation on the iterative compilation stack.
 enum Task<'a> {
     /// Compile a borrowed subtree with the current three coordinate bindings.
-    Visit(&'a SdfExpr, [usize; 3]),
+    Visit(
+        /// Subexpression to lower.
+        &'a SdfExpr,
+        /// Node indices supplying x, y and z in this subexpression's coordinate frame.
+        [usize; 3],
+    ),
     /// Apply a native unary operation to the last completed child.
-    Unary(U),
+    Unary(
+        /// Operator waiting for its child result.
+        U,
+    ),
     /// Combine the two completed child outputs in source order.
-    Binary(B),
+    Binary(
+        /// Operator waiting for both operands in source order.
+        B,
+    ),
     /// Subtract the authored field offset from the completed child.
-    Offset(&'a Real),
+    Offset(
+        /// Exact scalar subtracted from the field value.
+        &'a Real,
+    ),
     /// Lower tangent to sine and cosine of the same input followed by division.
     Tan,
 }

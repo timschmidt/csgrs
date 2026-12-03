@@ -1,9 +1,11 @@
+//! World-space Lipschitz certificates for fields evaluated through stored inverse affine maps.
 use hyperlattice::Matrix4;
 use hyperlimit::{Point3, PredicatePolicy, compare_reals};
 use hyperreal::Real;
 use hypersdf::{Sdf, SdfExpr};
 use std::cmp::Ordering;
 
+/// Use the exact slope two over a unit world segment as a lower bound on the reported constant.
 #[test]
 fn inverse_affine_expansion_cannot_understate_a_certified_lipschitz_bound() {
     let mut matrix = Matrix4::identity();
@@ -16,24 +18,29 @@ fn inverse_affine_expansion_cannot_understate_a_certified_lipschitz_bound() {
     let delta = sdf.evaluate_point(&hi).unwrap() - sdf.evaluate_point(&lo).unwrap();
     assert_eq!(delta, Real::from(2));
     // World distance is exactly one, so a certified bound must be at least 2.
-    assert_ne!(
-        compare_reals(
-            report.bound.as_ref().unwrap(),
-            &delta,
-            PredicatePolicy::STRICT
-        )
-        .value(),
-        Some(Ordering::Less),
-        "certified affine bound is smaller than the exact difference quotient"
+    assert!(
+        matches!(
+            compare_reals(
+                report.bound.as_ref().unwrap(),
+                &delta,
+                PredicatePolicy::STRICT
+            )
+            .value(),
+            Some(Ordering::Greater | Ordering::Equal)
+        ),
+        "strict comparison must certify the bound covers the exact difference quotient"
     );
 }
 
+/// Construct an exact world point from three signed integers.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Construct an exact rational scale from integers with a nonzero denominator.
 fn ratio(a: i32, b: i32) -> Real {
     (Real::from(a) / Real::from(b)).unwrap()
 }
+/// Require a certified and internally consistent report on the cube [−2, 2]³ and extract its bound.
 fn bound(expr: SdfExpr) -> Real {
     let sdf = Sdf::new(expr);
     let report = sdf.lipschitz_cell(&point(-2, -2, -2), &point(2, 2, 2));
@@ -41,12 +48,14 @@ fn bound(expr: SdfExpr) -> Real {
     assert!(report.is_self_consistent());
     report.bound.unwrap()
 }
+/// Require strict comparison to prove equality of the two exact scalars.
 fn assert_equal(a: &Real, b: &Real) {
     assert_eq!(
         compare_reals(a, b, PredicatePolicy::STRICT).value(),
         Some(Ordering::Equal)
     );
 }
+/// Check reciprocal scales, a reflected similarity, an algebraic rotation and the shear Gram row-sum bound.
 #[test]
 fn exact_similarities_axis_scales_and_shears_transport_the_bound() {
     for (scale, want) in [
@@ -92,6 +101,7 @@ fn exact_similarities_axis_scales_and_shears_transport_the_bound() {
         &Real::one(),
     );
 }
+/// Check multiplied inverse scales, zero variation of a constant and a raw inverse with zero linear part.
 #[test]
 fn nesting_constants_and_raw_inverse_fields_keep_exact_composition() {
     let mut first = Matrix4::identity();
@@ -133,6 +143,7 @@ fn nesting_constants_and_raw_inverse_fields_keep_exact_composition() {
     };
     assert_eq!(bound(raw), Real::zero());
 }
+/// Compare squared field differences with squared Euclidean bounds along four integer displacement vectors.
 #[test]
 fn transformed_point_pair_inequalities_use_exact_independent_world_distances() {
     let mut m = Matrix4::identity();
@@ -173,8 +184,10 @@ fn transformed_point_pair_inequalities_use_exact_independent_world_distances() {
         }
     }
 }
+/// Computable-real fixture with an undecided strict sign.
 #[path = "support/uncertainty.rs"]
 mod uncertainty;
+/// Use a guarded zero to make row ordering undecided and check the fallback bound lies strictly between one and two.
 #[test]
 fn undecided_norm_order_uses_an_independent_frobenius_certificate() {
     let zero = uncertainty::terminal_zero(Real::zero());
@@ -201,6 +214,7 @@ fn undecided_norm_order_uses_an_independent_frobenius_certificate() {
         Some(Ordering::Less)
     );
 }
+/// Require uncertified reports for an unbounded derivative rule and an invalid squared radius under an identity frame.
 #[test]
 fn child_unknowns_are_not_repaired_by_a_transform_norm() {
     for expr in [
@@ -214,6 +228,7 @@ fn child_unknowns_are_not_repaired_by_a_transform_norm() {
         assert!(report.is_self_consistent());
     }
 }
+/// Count exact-rational comparisons for affine coordinate, constant and tangent fields and a translation.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn affine_bound_predicate_counts_preserve_old_work_before_transport() {
@@ -243,21 +258,19 @@ fn affine_bound_predicate_counts_preserve_old_work_before_transport() {
         );
     }
 }
+/// Reconstruct the half-scale map in a fresh process and check the unit-segment difference quotient.
 #[test]
 fn fresh_process_recomputes_the_correct_affine_certificate() {
-    const KEY: &str = "HYPERSDF_AFFINE_LIPSCHITZ_REPLAY";
-    if std::env::var(KEY).is_ok() {
-        inverse_affine_expansion_cannot_understate_a_certified_lipschitz_bound();
-        return;
-    }
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_recomputes_the_correct_affine_certificate",
-            "--nocapture",
-        ])
-        .env(KEY, "1")
-        .status()
-        .unwrap();
-    assert!(status.success());
+    crate::replay::check(
+        "fresh_process_recomputes_the_correct_affine_certificate",
+        "HYPERSDF_AFFINE_LIPSCHITZ_REPLAY",
+        "1",
+        |_| {
+            inverse_affine_expansion_cannot_understate_a_certified_lipschitz_bound();
+        },
+    );
 }
+
+/// Child-process execution and positive completion checks for authored recipes.
+#[path = "support/replay.rs"]
+mod replay;

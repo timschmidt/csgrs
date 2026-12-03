@@ -61,14 +61,23 @@ pub enum CoordinateEvolutionStatus {
     /// Validated successful empty evolution.
     Empty,
     /// Original native failure, without a transported partial-output claim.
-    Stopped(EvolutionFailure),
+    Stopped(
+        /// Failure reported by the integrator in chart coordinates.
+        EvolutionFailure,
+    ),
     /// Native completion succeeded but original-coordinate materialization failed.
-    TransportFailed(CoordinateFieldError),
+    TransportFailed(
+        /// Error encountered projecting completed native output with the remaining budget.
+        CoordinateFieldError,
+    ),
 }
 
+/// Cartesian projections published together after every accepted segment has been transported.
 #[derive(Clone, Debug)]
 struct SourceEvolution<const N: usize> {
+    /// Enclosure of the original initial set obtained by mapping the native request box.
     initial: BoxN<DyadicInterval, N>,
+    /// Tube and endpoint enclosures paired in accepted native segment order.
     segments: Vec<(BoxN<DyadicInterval, N>, BoxN<DyadicInterval, N>)>,
 }
 
@@ -76,9 +85,13 @@ struct SourceEvolution<const N: usize> {
 /// Time is unchanged by the chart; endpoints are in `native().proposal()`.
 #[derive(Clone, Copy, Debug)]
 pub struct CoordinateSegment<'a, const N: usize> {
+    /// Exact chart used to map this segment to the original field.
     chart: &'a CoordinateField<N>,
+    /// Accepted native proof at the same position in the evolution history.
     native: &'a PicardReport<N>,
+    /// Original-coordinate bounds over the complete time step.
     tube: &'a BoxN<DyadicInterval, N>,
+    /// Original-coordinate bounds at the final time of this step.
     end: &'a BoxN<DyadicInterval, N>,
 }
 impl<'a, const N: usize> CoordinateSegment<'a, N> {
@@ -110,9 +123,13 @@ impl<'a, const N: usize> CoordinateSegment<'a, N> {
 /// and refinement retain the exclusions of [`EnclosureBudget`].
 #[derive(Clone, Debug)]
 pub struct CoordinateEvolution<const N: usize> {
+    /// Source and transformed fields with their common chart evidence.
     chart: CoordinateField<N>,
+    /// Native attempts and any certified prefix, including when transport fails.
     native: EvolutionReport<N>,
+    /// Outcome of both native integration and original-coordinate projection.
     status: CoordinateEvolutionStatus,
+    /// Present after every projection succeeds, including empty and identity outcomes.
     source: Option<SourceEvolution<N>>,
 }
 impl<const N: usize> CoordinateEvolution<N> {
@@ -155,6 +172,9 @@ impl<const N: usize> CoordinateEvolution<N> {
                 end,
             })
     }
+    /// Admit the combined live records before projecting the initial box and every accepted
+    /// tube and endpoint. Each projection consumes the shared budget. On any failure the
+    /// local results drop together and the native report remains available to the caller.
     fn materialize(
         &self,
         budget: &mut EnclosureBudget,

@@ -251,14 +251,23 @@ fn common_fiber_count_preserves_vanishing_parameter_factors_and_selector_validat
     );
 }
 
-/// Build an interval-only payload with a declared count of one and replay its structural validation.
-fn declared_root(coefficients: Vec<Real>, lower: Real, upper: Real) -> AlgebraicRootRepresentation {
+/// Replace the polynomial and bounds of an interval-only selection and recompute its validation report.
+fn revalidated_root(
+    coefficients: Vec<Real>,
+    lower: Real,
+    upper: Real,
+) -> AlgebraicRootRepresentation {
     let mut root = retained_root();
     root.polynomial_coefficients = coefficients;
     root.interval.lower = lower;
     root.interval.upper = upper;
     root.validation = validate_algebraic_root_representation(&root, PredicatePolicy::STRICT);
-    // Structural validation does not certify the claimed isolation count.
+    root
+}
+
+/// Require structural admission of a proper interval before testing its independently claimed root count.
+fn declared_root(coefficients: Vec<Real>, lower: Real, upper: Real) -> AlgebraicRootRepresentation {
+    let root = revalidated_root(coefficients, lower, upper);
     assert_eq!(root.validation.status, AlgebraicRootValidationStatus::Valid);
     root
 }
@@ -362,7 +371,20 @@ fn selected_root_replay_checks_uncached_singleton_membership() {
         let neighbor = &point + Real::one();
         let coefficients = vec![&point * &neighbor, -(&point + &neighbor), Real::one()];
         for (selected, valid) in [(point.clone(), true), (&point + Real::from(2), false)] {
-            let root = declared_root(coefficients.clone(), selected.clone(), selected);
+            let mut root = revalidated_root(coefficients.clone(), selected.clone(), selected);
+            assert_eq!(
+                root.validation.status,
+                if valid {
+                    AlgebraicRootValidationStatus::Valid
+                } else {
+                    AlgebraicRootValidationStatus::WitnessDoesNotSatisfyPolynomial
+                }
+            );
+            // Replay must also reject the same non-root when the caller supplies a stale success.
+            root.validation = AlgebraicRootValidationReport {
+                status: AlgebraicRootValidationStatus::Valid,
+                message: None,
+            };
             let field = AlgebraicField::new(&root);
             if valid {
                 assert!(field.is_ok(), "{field:?}");

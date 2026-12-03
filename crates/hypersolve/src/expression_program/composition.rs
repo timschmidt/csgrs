@@ -8,18 +8,33 @@ use std::{fmt, sync::Arc};
 #[derive(Clone, Debug)]
 pub enum CompositionError {
     /// There must be one selected inner output per outer binding slot.
-    BindingCount { expected: usize, actual: usize },
+    BindingCount {
+        /// Number of input slots declared by the outer program.
+        expected: usize,
+        /// Number of inner output selections supplied by the caller.
+        actual: usize,
+    },
     /// A binding selects an output outside the inner program's output table.
-    InvalidInput { binding: usize, output: usize },
+    InvalidInput {
+        /// First outer binding slot whose selection is out of range.
+        binding: usize,
+        /// Requested index in the inner output table.
+        output: usize,
+    },
     /// Original validation, resource or cooperative cancellation failure.
-    Expression(ExpressionError),
+    Expression(
+        /// Cause returned by graph validation or the caller's structural budget.
+        ExpressionError,
+    ),
 }
 impl fmt::Display for CompositionError {
+    /// Include the composition operation and the structured diagnostic.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "program composition: {self:?}")
     }
 }
 impl std::error::Error for CompositionError {
+    /// Expose the graph failure when validation, work limits or cancellation stopped construction.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Expression(error) => Some(error),
@@ -28,6 +43,7 @@ impl std::error::Error for CompositionError {
     }
 }
 impl From<ExpressionError> for CompositionError {
+    /// Carry the exact graph error through the composition boundary.
     fn from(error: ExpressionError) -> Self {
         Self::Expression(error)
     }
@@ -53,10 +69,15 @@ impl From<ExpressionError> for CompositionError {
 /// serialized validity flags alone do not prove the composition association.
 #[derive(Clone, Debug)]
 pub struct CompositionProgram {
+    /// Original function whose binding slots receive selected inner outputs.
     outer: ExpressionProgram,
+    /// Original argument program whose complete output domain constrains the composition.
     inner: ExpressionProgram,
+    /// Inner output selected for each outer binding slot, shared across clones.
     bindings: Arc<[usize]>,
+    /// Validated executable with the original inner nodes and guard outputs first.
     program: ExpressionProgram,
+    /// Executable node index for each outer node, including substitutions and unreachable nodes.
     outer_mapping: Arc<[usize]>,
 }
 impl CompositionProgram {

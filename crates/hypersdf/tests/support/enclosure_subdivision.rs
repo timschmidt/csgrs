@@ -452,20 +452,12 @@ fn three_dimensional_cover_splits_every_axis_and_matches_exact_octants() {
 /// Recompile the polynomial in a child process and check the six exact leaf domains again.
 #[test]
 fn fresh_process_reconstructs_source_and_complete_cover_evidence() {
-    /// The parent sets this flag only for the child that rebuilds the fixture.
-    const KEY: &str = "HYPERSDF_SUBDIVISION_REPLAY";
-    if std::env::var(KEY).is_ok() {
-        complete_dependency_cover_has_independent_exact_leaves_and_reusable_evidence();
-        return;
-    }
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "subdivision_acceptance::fresh_process_reconstructs_source_and_complete_cover_evidence",
-            "--nocapture",
-        ])
-        .env(KEY, "1")
-        .status()
-        .unwrap();
-    assert!(status.success());
+    crate::replay::check(
+        "subdivision_acceptance::fresh_process_reconstructs_source_and_complete_cover_evidence",
+        "HYPERSDF_SUBDIVISION_REPLAY",
+        "1",
+        |_| {
+            complete_dependency_cover_has_independent_exact_leaves_and_reusable_evidence();
+        },
+    );
 }

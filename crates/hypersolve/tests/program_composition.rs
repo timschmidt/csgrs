@@ -1,3 +1,4 @@
+//! Check strict partial-function composition from the input bindings through replay and Taylor projection.
 #![cfg(feature = "expression-program")]
 use hyperreal::Real;
 use hypersolve::{
@@ -8,14 +9,19 @@ use hypersolve::{
     },
     work_budget::CancellationToken,
 };
+/// Input symbol deliberately reused across the two independent scopes.
 const X: SymbolId = SymbolId(5);
+/// Second input symbol, bound before X in the permutation fixture.
 const Y: SymbolId = SymbolId(11);
+/// Give each independent construction or evaluation fresh structural limits.
 fn budget() -> ExpressionBudget {
     ExpressionBudget::new(1_000_000, 100_000_000)
 }
+/// Compile the ordered outputs against the supplied binding table.
 fn compile(outputs: &[Expr], bindings: &[SymbolId]) -> ExpressionProgram {
     ExpressionProgram::compile(outputs, bindings, &mut budget()).unwrap()
 }
+/// Build a quadratic outer function and a sum/difference inner pair in y, x binding order.
 fn pair() -> (ExpressionProgram, ExpressionProgram) {
     let x = Expr::anonymous_symbol(X);
     let y = Expr::anonymous_symbol(Y);
@@ -25,6 +31,7 @@ fn pair() -> (ExpressionProgram, ExpressionProgram) {
     )
 }
 
+/// Check the complete output prefix, analytic derivatives and a second nonlinear composition.
 #[test]
 fn independent_scopes_binding_permutation_and_chain_rule_are_exact() {
     let (outer, inner) = pair();
@@ -72,6 +79,7 @@ fn independent_scopes_binding_permutation_and_chain_rule_are_exact() {
     }
 }
 
+/// Exercise unused singular outputs and unreachable nodes across exact evaluation.
 #[test]
 fn inner_output_guards_survive_ignored_bindings_and_empty_outer_outputs() {
     let x = Expr::anonymous_symbol(X);
@@ -145,6 +153,7 @@ fn inner_output_guards_survive_ignored_bindings_and_empty_outer_outputs() {
     );
 }
 
+/// Check shared inputs, duplicate output selection and linear growth on a repeated-squaring graph.
 #[test]
 fn repeated_references_keep_linear_graphs_and_source_node_mappings() {
     let mut nodes = vec![
@@ -204,6 +213,7 @@ fn repeated_references_keep_linear_graphs_and_source_node_mappings() {
     );
 }
 
+/// Distinguish selection errors, structural limits and cancellation, then retry both original graphs.
 #[test]
 fn shape_limits_cancellation_and_retry_are_explicit() {
     let (outer, inner) = pair();
@@ -267,6 +277,7 @@ fn shape_limits_cancellation_and_retry_are_explicit() {
 }
 
 #[cfg(feature = "dispatch-trace")]
+/// Require construction to share the sources without dispatching scalar operations.
 #[test]
 fn composition_construction_performs_no_scalar_dispatch_or_predicate_queries() {
     use hyperreal::dispatch_trace;
@@ -288,13 +299,36 @@ fn composition_construction_performs_no_scalar_dispatch_or_predicate_queries() {
 }
 
 #[cfg(feature = "serde")]
+/// Validate both serialized definitions and the binding selection in a fresh process.
 #[test]
 fn replay_revalidates_both_original_sources_and_the_binding_selection() {
+    /// Emitted only after the child validates both damaged graphs and evaluates the valid composition.
+    const RECEIPT: &str = "verified inner and outer definitions and composition bindings";
     if let Ok(data) = std::env::var("HYPERSOLVE_COMPOSITION_REPLAY") {
         let (outer, inner, bindings): (ExpressionDefinition, ExpressionDefinition, Vec<usize>) =
             serde_json::from_str(&data).unwrap();
+        for source in [&inner, &outer] {
+            let mut invalid = source.clone();
+            invalid.outputs[0] = usize::MAX;
+            assert!(matches!(
+                ExpressionProgram::from_definition(invalid, &mut budget()),
+                Err(ExpressionError::InvalidOutput {
+                    output: 0,
+                    node: usize::MAX
+                })
+            ));
+        }
         let outer = ExpressionProgram::from_definition(outer, &mut budget()).unwrap();
         let inner = ExpressionProgram::from_definition(inner, &mut budget()).unwrap();
+        let mut invalid = bindings.clone();
+        invalid[1] = inner.definition().outputs.len();
+        assert!(matches!(
+            outer.compose(&inner, &invalid, &mut budget()),
+            Err(CompositionError::InvalidInput {
+                binding: 1,
+                output: 2
+            })
+        ));
         let replay = outer.compose(&inner, &bindings, &mut budget()).unwrap();
         assert_eq!(
             replay
@@ -303,6 +337,7 @@ fn replay_revalidates_both_original_sources_and_the_binding_selection() {
                 .unwrap(),
             vec![Real::from(5), Real::from(1), Real::from(16)]
         );
+        println!("\n{RECEIPT}");
         return;
     }
     let (outer, inner) = pair();
@@ -318,11 +353,13 @@ fn replay_revalidates_both_original_sources_and_the_binding_selection() {
         replay.program().definition(),
         composed.program().definition()
     );
-    assert!(
-        outer
-            .compose(&inner, &[usize::MAX, 0], &mut budget())
-            .is_err()
-    );
+    assert!(matches!(
+        outer.compose(&inner, &[usize::MAX, 0], &mut budget()),
+        Err(CompositionError::InvalidInput {
+            binding: 0,
+            output: usize::MAX
+        })
+    ));
     let mut invalid = outer.definition().clone();
     invalid.outputs[0] = usize::MAX;
     assert!(matches!(
@@ -341,14 +378,20 @@ fn replay_revalidates_both_original_sources_and_the_binding_selection() {
         )
         .output()
         .unwrap();
+    let stdout = String::from_utf8(child.stdout).unwrap();
     assert!(
         child.status.success(),
-        "{}",
+        "{stdout}{}",
         String::from_utf8_lossy(&child.stderr)
+    );
+    assert!(
+        stdout.lines().any(|line| line == RECEIPT),
+        "missing composition replay confirmation: {stdout}"
     );
 }
 
 #[cfg(feature = "interval-program")]
+/// Distinguish the inhabited zero-dimensional product from an empty argument interval.
 #[test]
 fn zero_input_unit_and_empty_products_keep_original_domain_semantics() {
     use hyperinterval::{DyadicBudget, DyadicInterval};
@@ -396,11 +439,13 @@ fn zero_input_unit_and_empty_products_keep_original_domain_semantics() {
 }
 
 #[cfg(feature = "taylor-affine")]
+/// Project the logistic image and verify that an unused reciprocal still constrains evaluation.
 #[test]
 fn nonlinear_taylor_projection_retains_correlation_and_all_source_guards() {
     use hyperinterval::{DyadicBudget, DyadicInterval};
     use hypersolve::expression_program::{
-        TaylorAffineMap, TaylorAffineModel, TaylorAffineRow, TaylorRequest,
+        TaylorAffineError, TaylorAffineMap, TaylorAffineModel, TaylorAffineRow, TaylorError,
+        TaylorRequest,
     };
     use std::sync::Arc;
     let d = |a: i64, b: i64, e: i32| DyadicInterval::new(a.into(), b.into(), e).unwrap();
@@ -456,11 +501,12 @@ fn nonlinear_taylor_projection_retains_correlation_and_all_source_guards() {
             .bounds(),
         &[d(1, 1, -2)]
     );
-    assert!(
-        projection
-            .enclose_on(&[d(2, 2, 0)], &mut budget(), &mut arithmetic)
-            .is_err()
-    );
+    assert!(matches!(
+        projection.enclose_on(&[d(2, 2, 0)], &mut budget(), &mut arithmetic),
+        Err(TaylorAffineError::Taylor(TaylorError::OutsideDomain {
+            slot: 0
+        }))
+    ));
     assert!(
         projection
             .enclose_on(&[DyadicInterval::empty()], &mut budget(), &mut arithmetic)
@@ -471,11 +517,11 @@ fn nonlinear_taylor_projection_retains_correlation_and_all_source_guards() {
     let zero = compile(&[Expr::int(0)], &[])
         .compose(&bad, &[], &mut budget())
         .unwrap();
-    assert!(
-        zero.program()
-            .eval_dyadic(&[d(0, 0, 0)], -64, &mut budget(), &mut arithmetic)
-            .is_err()
-    );
+    assert!(matches!(
+        zero.program().eval_dyadic(&[d(0, 0, 0)], -64, &mut budget(), &mut arithmetic),
+        Err(ExpressionError::Enclosure { node, source: hyperinterval::IntervalError::ContainsZero })
+            if node == bad.definition().outputs[0]
+    ));
     assert_eq!(
         zero.program()
             .eval_dyadic(
@@ -490,5 +536,6 @@ fn nonlinear_taylor_projection_retains_correlation_and_all_source_guards() {
 }
 
 #[cfg(feature = "serde")]
+/// Locate the native test executable or configured replay driver.
 #[path = "support/replay_binary.rs"]
 mod replay_binary;

@@ -1,3 +1,4 @@
+//! Fixed-chart evolution checked against an analytic flow, atomic transport and replay.
 use super::*;
 use hyperdynamics::field::{
     FieldError,
@@ -7,6 +8,7 @@ use hyperdynamics::field::{
 use hyperinterval::{DyadicBudget, IntervalError};
 use hypersolve::expression_program::ExpressionError;
 
+/// Request the three-unit horizon with one fixed and one interval-valued native coordinate.
 fn request() -> EvolutionRequest<2> {
     EvolutionRequest {
         start: d(0, 0),
@@ -14,17 +16,20 @@ fn request() -> EvolutionRequest<2> {
         initial: BoxN::new([d(0, 0), d(-1, 1)]).unwrap(),
     }
 }
+/// Limit each accepted step to one unit of time.
 fn options() -> EvolutionOptions {
     EvolutionOptions {
         maximum_step: Some(d(1, 1)),
         ..EvolutionOptions::default()
     }
 }
+/// Require all three original-coordinate output accessors to withhold projections on failure.
 fn no_source<const N: usize>(report: &CoordinateEvolution<N>) {
     assert!(report.source_initial_enclosure().is_none());
     assert!(report.source_end_enclosure().is_none());
     assert_eq!(report.segments().len(), 0);
 }
+/// Check each of three native endpoints and transported boxes against the analytic flow, including field identity and tube inclusion.
 fn constant_flow(report: &CoordinateEvolution<2>) {
     assert!(
         matches!(report.status(), CoordinateEvolutionStatus::Completed),
@@ -73,6 +78,7 @@ fn constant_flow(report: &CoordinateEvolution<2>) {
     );
 }
 
+/// Use the retained chart to prove a point-valued invariant and continue from the native endpoint.
 #[test]
 fn exact_endpoints_retained_correlation_and_subsequent_consumption() {
     let chart = chart();
@@ -120,6 +126,7 @@ fn exact_endpoints_retained_correlation_and_subsequent_consumption() {
     );
 }
 
+/// Measure graph and scalar work, exhaust each during transport and consume exact one-run and two-run allowances.
 #[test]
 fn late_transport_failure_is_atomic_and_retry_uses_fresh_budget() {
     let chart = chart();
@@ -201,6 +208,7 @@ fn late_transport_failure_is_atomic_and_retry_uses_fresh_budget() {
     println!("WORK native_graph={ng} native_scalar={ns} complete_graph={gw} complete_scalar={sw}");
 }
 
+/// Preserve the single-step native prefix on a step limit and replay a cancelled request with fresh resources.
 #[test]
 fn native_prefix_and_cancellation_keep_original_diagnostics() {
     let chart = chart();
@@ -245,6 +253,7 @@ fn native_prefix_and_cancellation_keep_original_diagnostics() {
     constant_flow(&chart.integrate(request(), options(), &mut budget()));
 }
 
+/// Admit the total live records for 64 steps and reject a capacity one entry smaller after native success.
 #[test]
 fn output_entries_are_checked_together_before_transport_allocation() {
     let chart = chart();
@@ -292,6 +301,7 @@ fn output_entries_are_checked_together_before_transport_allocation() {
     println!("ENTRIES {entries}");
 }
 
+/// Exercise zero duration, empty initial sets, invalid time and step data, and the inhabited zero-dimensional state space.
 #[test]
 fn identity_empty_unit_and_invalid_requests_remain_distinct() {
     let chart = chart();
@@ -307,6 +317,10 @@ fn identity_empty_unit_and_invalid_requests_remain_distinct() {
         identity.status(),
         CoordinateEvolutionStatus::Identity
     ));
+    assert_eq!(
+        identity.source_initial_enclosure().unwrap().lanes(),
+        Some(&[d(9, 11), d(-4, -2)])
+    );
     assert_eq!(
         identity.source_initial_enclosure(),
         identity.source_end_enclosure()
@@ -379,9 +393,11 @@ fn identity_empty_unit_and_invalid_requests_remain_distinct() {
     assert!(!report.source_end_enclosure().unwrap().is_empty());
 }
 
+/// Rebuild and check the analytic flow in two child processes and compare the complete serialized projections.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_replays_chart_request_and_outputs() {
+    /// Carries the serialized chart, request and step options into the selected child.
     const KEY: &str = "HYPERDYNAMICS_COORDINATE_EVOLUTION_REPLAY";
     if let Ok(data) = std::env::var(KEY) {
         let (definition, req, opts): (
@@ -448,6 +464,7 @@ fn fresh_process_replays_chart_request_and_outputs() {
     }
 }
 
+/// Check the complete three-step result and require zero traced dispatch and rational arithmetic events.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn native_and_transported_dispatch_counts_are_fixed() {

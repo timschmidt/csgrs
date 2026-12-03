@@ -245,24 +245,36 @@ fn admitted_stage_counts_preserve_structural_and_rational_shortcuts() {
 ///
 /// Any existing guard value runs the checks in the current process and returns.
 /// Otherwise spawn the current test executable with an exact test-name filter,
-/// set the guard, inherit the remaining environment, and require successful exit.
+/// set the guard and require the child to confirm that every orientation check passed.
 /// This is process isolation of the fixture run, not serialized-source replay.
 #[test]
 fn frontier_replays_in_a_fresh_process() {
     /// Environment presence guard that prevents recursive child spawning for this test.
     const KEY: &str = "HYPERLIMIT_INTERVAL_FRONTIER_REPLAY";
+    /// Exact output line emitted only after the child validates the entire corpus.
+    const RECEIPT: &str = "verified nine orientation cases under both policies";
     if std::env::var_os(KEY).is_some() {
         check_frontier();
+        println!("\n{RECEIPT}");
         return;
     }
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "frontier_replays_in_a_fresh_process",
             "--nocapture",
         ])
         .env(KEY, "1")
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success());
+    let stdout = String::from_utf8(child.stdout).unwrap();
+    assert!(
+        child.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert!(
+        stdout.lines().any(|line| line == RECEIPT),
+        "missing orientation replay confirmation: {stdout}"
+    );
 }

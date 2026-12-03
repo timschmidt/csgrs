@@ -1,7 +1,9 @@
+//! Enclosure, derivative and graph-cost witnesses for retained world-to-child coordinate maps.
 use super::*;
 use hyperlattice::Matrix4;
 use hypersdf::{SdfEvaluationError, SdfTransform};
 
+/// Map child coordinates (a, b, c) to world coordinates (a + 2b + 3, b, 1 − 2c).
 fn frame() -> Matrix4 {
     // Child-to-world: (a+2b+3, b, 1-2c); inverse: (x-2y-3, y, (1-z)/2).
     Matrix4([
@@ -11,6 +13,7 @@ fn frame() -> Matrix4 {
         [0.into(), 0.into(), 0.into(), 1.into()],
     ])
 }
+/// Pull back the squared-radius-four sphere field through the inverse frame.
 fn field() -> Arc<Sdf> {
     Arc::new(Sdf::new(
         SdfExpr::sphere(point(0, 0, 0), 4.into())
@@ -18,6 +21,7 @@ fn field() -> Arc<Sdf> {
             .unwrap(),
     ))
 }
+/// Check the retained source identity and polynomial value at a point inside the transformed sphere.
 #[test]
 fn sheared_reflected_sphere_is_a_native_program_operand() {
     let source = field();
@@ -31,6 +35,7 @@ fn sheared_reflected_sphere_is_a_native_program_operand() {
     );
 }
 
+/// Evaluate the inverse-coordinate polynomial at 125 integer points and check its world gradient at (6, 1, 3).
 #[test]
 fn independent_affine_values_and_chain_rule_include_every_coordinate() {
     let p = SdfProgram::compile(field(), &mut graph()).unwrap();
@@ -67,6 +72,7 @@ fn independent_affine_values_and_chain_rule_include_every_coordinate() {
     );
 }
 
+/// Enclose the transformed quadratic on a segment, restrict its Taylor model and square the field in a second program.
 #[test]
 fn transformed_cell_taylor_proof_keeps_correlation_and_reuses_native_source() {
     let expr = logistic()
@@ -109,15 +115,14 @@ fn transformed_cell_taylor_proof_keeps_correlation_and_reuses_native_source() {
             .unwrap(),
         vec![d(-1, -1, -3)]
     );
-    assert!(
-        model
-            .enclose_on(
-                &[d(5, 5, 0), d(2, 2, 0), d(1, 1, 0)],
-                &mut graph(),
-                &mut arithmetic()
-            )
-            .is_err()
-    );
+    assert!(matches!(
+        model.enclose_on(
+            &[d(5, 5, 0), d(2, 2, 0), d(1, 1, 0)],
+            &mut graph(),
+            &mut arithmetic()
+        ),
+        Err(TaylorError::OutsideDomain { slot: 1 })
+    ));
     let id = hypersolve::SymbolId(78);
     let outer =
         ExpressionProgram::compile(&[Expr::anonymous_symbol(id).powi(2)], &[id], &mut graph())
@@ -137,6 +142,7 @@ fn transformed_cell_taylor_proof_keeps_correlation_and_reuses_native_source() {
     );
 }
 
+/// Check an algebraic scale and verify that raw affine fields use the first three stored inverse rows.
 #[test]
 fn native_algebraic_frame_and_raw_inverse_field_semantics_are_preserved() {
     let root = Real::from(2).sqrt().unwrap();
@@ -188,6 +194,7 @@ fn native_algebraic_frame_and_raw_inverse_field_semantics_are_preserved() {
     assert_eq!(p.source().metric_status(), SdfMetricStatus::SignEquivalent);
 }
 
+/// Check separate coordinate scopes against 3x − 8y − 14 and count emitted nodes across 64 nested frames.
 #[test]
 fn nested_and_sibling_frames_keep_local_bindings_and_linear_growth() {
     let child = SdfExpr::x()
@@ -233,6 +240,7 @@ fn nested_and_sibling_frames_keep_local_bindings_and_linear_growth() {
     );
 }
 
+/// Exercise source admission, a square-root domain guard, empty cells and exact compile cutoffs under a frame.
 #[test]
 fn affine_guards_empty_queries_and_typed_retry_survive_composition() {
     for radius in [Real::from(-1), uncertainty::terminal_zero(Real::zero())] {
@@ -253,15 +261,15 @@ fn affine_guards_empty_queries_and_typed_retry_survive_composition() {
         ));
     }
     let p = program(SdfExpr::x().sqrt().affine_transform(frame()).unwrap());
-    assert!(
+    assert!(matches!(
         p.image(
             [zero(), zero(), zero()],
             -48,
             &mut graph(),
             &mut arithmetic()
         )
-        .is_err()
-    );
+        , Err(SdfProgramError::Expression(ExpressionError::Enclosure {node, source: IntervalError::EmptyDomain})) if node == p.program().definition().outputs[0]
+    ));
     assert_eq!(
         p.image(
             [DyadicInterval::empty(), zero(), zero()],
@@ -273,14 +281,16 @@ fn affine_guards_empty_queries_and_typed_retry_survive_composition() {
         .location(),
         None
     );
-    assert!(
+    assert_eq!(
         p.image(
             [d(4, 4, 0), zero(), zero()],
             -48,
             &mut graph(),
             &mut arithmetic()
         )
-        .is_ok()
+        .unwrap()
+        .image(),
+        &d(1, 1, 0)
     );
     for (source, entries) in [
         (
@@ -322,6 +332,7 @@ fn affine_guards_empty_queries_and_typed_retry_survive_composition() {
     }
 }
 
+/// Record compilation of a transformed coordinate and check that it retains the original field without arithmetic dispatch.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn affine_compilation_reuses_retained_inverse_without_scalar_or_predicate_dispatch() {
@@ -337,21 +348,15 @@ fn affine_compilation_reuses_retained_inverse_without_scalar_or_predicate_dispat
     assert!(Arc::ptr_eq(p.source(), &source));
 }
 
+/// Rebuild the frame and its correlated quadratic in a child and repeat the Taylor and composition checks.
 #[test]
 fn fresh_process_replays_affine_recipe_and_reestablishes_taylor_proof() {
-    const KEY: &str = "HYPERSDF_AFFINE_REPLAY";
-    if std::env::var(KEY).is_ok() {
-        transformed_cell_taylor_proof_keeps_correlation_and_reuses_native_source();
-        return;
-    }
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "affine_acceptance::fresh_process_replays_affine_recipe_and_reestablishes_taylor_proof",
-            "--nocapture",
-        ])
-        .env(KEY, "1")
-        .status()
-        .unwrap();
-    assert!(status.success());
+    crate::replay::check(
+        "affine_acceptance::fresh_process_replays_affine_recipe_and_reestablishes_taylor_proof",
+        "HYPERSDF_AFFINE_REPLAY",
+        "1",
+        |_| {
+            transformed_cell_taylor_proof_keeps_correlation_and_reuses_native_source();
+        },
+    );
 }

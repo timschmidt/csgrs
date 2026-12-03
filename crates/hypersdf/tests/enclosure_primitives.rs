@@ -1,9 +1,11 @@
+//! Public entry-point check for compiling a sphere polynomial.
 #![cfg(feature = "enclosure-program")]
 use hyperlimit::Point3;
 use hyperreal::Real;
 use hypersdf::{Sdf, SdfExpr, SdfProgram};
 use hypersolve::expression_program::ExpressionBudget;
 use std::sync::Arc;
+/// At (2, 0, 0), the unit sphere field evaluates to squared distance four minus one.
 #[test]
 fn sphere_is_a_native_program_operand() {
     let source = Arc::new(Sdf::new(SdfExpr::sphere(

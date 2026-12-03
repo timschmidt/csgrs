@@ -1,8 +1,10 @@
+//! Polynomial primitive lowering and downstream use of the emitted expression graph.
 use super::*;
 use hyperlimit::{Plane3, PredicatePolicy, compare_reals};
 use hypersdf::{SdfCoordinate, SdfEvaluationError};
 use std::error::Error;
 
+/// Compare native and compiled plane, sphere and axis-specific torus fields against integer polynomial oracles.
 #[test]
 fn polynomial_primitives_match_independent_integer_geometry_on_every_axis() {
     let plane = program(SdfExpr::plane(Plane3::new(point(2, -3, 5), (-7).into())));
@@ -45,6 +47,7 @@ fn polynomial_primitives_match_independent_integer_geometry_on_every_axis() {
     }
 }
 
+/// Check algebraic translations and the exact field values produced by admitted degenerate parameters.
 #[test]
 fn exact_algebraic_centers_and_degenerate_parameters_keep_their_meaning() {
     let root = Real::from(2).sqrt().unwrap();
@@ -119,6 +122,7 @@ fn exact_algebraic_centers_and_degenerate_parameters_keep_their_meaning() {
     );
 }
 
+/// Differentiate the torus polynomial, restrict its quartic Taylor model and consume its output in a squared field.
 #[test]
 fn native_squares_taylor_and_later_composition_preserve_complete_source() {
     let p = program(SdfExpr::sphere(point(0, 0, 0), 4.into()).translate(point(3, 0, 0)));
@@ -194,6 +198,7 @@ fn native_squares_taylor_and_later_composition_preserve_complete_source() {
     );
 }
 
+/// Recover source admission errors under multiplication by zero and preserve an undecided radius sign.
 #[test]
 fn invalid_and_undecided_primitive_parameters_retain_native_causes() {
     let invalid = [
@@ -222,6 +227,7 @@ fn invalid_and_undecided_primitive_parameters_retain_native_causes() {
     ));
 }
 
+/// Measure compile work per primitive, exercise one-less limits and retry after cancellation.
 #[test]
 fn primitive_entry_work_limits_cancellation_and_retry_are_exact() {
     for (expr, entries) in [
@@ -266,6 +272,7 @@ fn primitive_entry_work_limits_cancellation_and_retry_are_exact() {
     }
 }
 
+/// Compare recorded admission work with the native scalar and paired-radius predicates.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn parameter_admission_reuses_the_exact_native_dispatch_counts() {
@@ -321,32 +328,37 @@ fn parameter_admission_reuses_the_exact_native_dispatch_counts() {
     assert_eq!(trace::take_trace(), expected);
 }
 
+/// Rebuild a translated sphere from its squared radius and certify the full cell inside in the child.
 #[test]
 fn fresh_process_recompiles_primitive_recipe_before_using_taylor_proof() {
-    const KEY: &str = "HYPERSDF_PRIMITIVE_REPLAY_RADIUS_SQUARED";
-    if let Ok(radius) = std::env::var(KEY) {
-        let radius = radius.parse::<i64>().unwrap();
-        let p = program(SdfExpr::sphere(point(1, 0, 0), radius.into()).translate(point(2, 0, 0)));
-        let r = p
-            .taylor_cell(
-                TaylorRequest {
-                    center: vec![d(3, 3, 0), zero(), zero()],
-                    domain: vec![d(2, 4, 0), d(-1, 1, 0), d(-1, 1, 0)],
-                    order: 2,
-                    precision: -64,
-                },
-                &mut graph(),
-                &mut arithmetic(),
-            )
-            .unwrap();
-        assert_eq!(r.model().unwrap().remainder(), &[zero()]);
-        assert_eq!(r.image(), &d(-4, -1, 0));
-        assert_eq!(r.location(), Some(Location::ConservativeInside));
-        return;
-    }
-    assert!(std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact","primitive_acceptance::fresh_process_recompiles_primitive_recipe_before_using_taylor_proof"]).env(KEY,"4").status().unwrap().success());
+    crate::replay::check(
+        "primitive_acceptance::fresh_process_recompiles_primitive_recipe_before_using_taylor_proof",
+        "HYPERSDF_PRIMITIVE_REPLAY_RADIUS_SQUARED",
+        "4",
+        |radius| {
+            let radius = radius.parse::<i64>().unwrap();
+            let p =
+                program(SdfExpr::sphere(point(1, 0, 0), radius.into()).translate(point(2, 0, 0)));
+            let r = p
+                .taylor_cell(
+                    TaylorRequest {
+                        center: vec![d(3, 3, 0), zero(), zero()],
+                        domain: vec![d(2, 4, 0), d(-1, 1, 0), d(-1, 1, 0)],
+                        order: 2,
+                        precision: -64,
+                    },
+                    &mut graph(),
+                    &mut arithmetic(),
+                )
+                .unwrap();
+            assert_eq!(r.model().unwrap().remainder(), &[zero()]);
+            assert_eq!(r.image(), &d(-4, -1, 0));
+            assert_eq!(r.location(), Some(Location::ConservativeInside));
+        },
+    );
 }
 
+/// Bound the recentered torus polynomial on a box of half-width 1/4 and verify its strictly negative image.
 #[test]
 fn quartic_torus_taylor_proves_a_full_cell_that_natural_evaluation_cannot() {
     let p = program(SdfExpr::torus(
