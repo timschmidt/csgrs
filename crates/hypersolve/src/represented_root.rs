@@ -2319,7 +2319,8 @@ fn strict_coefficients_identically_zero(coefficients: &[Real]) -> Classification
     }
 }
 
-/// The sign of a dense tensor polynomial at a selected root tuple.
+/// Copy a tensor into working storage and determine its sign at the selected roots.
+/// A failed copy returns `StorageUnavailable` before consulting the root authority.
 #[track_caller]
 pub fn dense_polynomial_tuple_sign<C: SelectedAlgebraContext>(
     polynomial: &DenseTensorPolynomial,
@@ -2327,7 +2328,9 @@ pub fn dense_polynomial_tuple_sign<C: SelectedAlgebraContext>(
     policy: &C,
 ) -> Result<Classification<RealSign>, C::Error> {
     let Some(polynomial) = try_clone_dense_tensor(polynomial) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
     };
     dense_polynomial_tuple_sign_owned(polynomial, sources, policy)
 }
@@ -2336,6 +2339,8 @@ pub fn dense_polynomial_tuple_sign<C: SelectedAlgebraContext>(
 /// affine source collapse and reduction, structural zero, multi-source point
 /// substitution, the context's single-root authority, then refinement. Resource
 /// refusals from the authority end the query and preserve the reason for retry.
+/// Refinement needs an additional tensor axis. If its working buffers cannot
+/// be reserved, the query returns `StorageUnavailable` before refinement.
 #[track_caller]
 pub fn dense_polynomial_tuple_sign_owned<C: SelectedAlgebraContext>(
     polynomial: DenseTensorPolynomial,
@@ -2391,14 +2396,16 @@ pub fn dense_polynomial_tuple_sign_owned<C: SelectedAlgebraContext>(
             ));
         }
         if result.is_decided()
-            || matches!(result, Classification::Uncertain(reason) if reason.is_resource_failure())
+            || result.is_resource_failure()
             || policy.has_bounded_exact_predicate_budget()
         {
             return Ok(result);
         }
     }
     let Some(value) = dense_tensor_with_output_axis(&polynomial) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
     };
     Ok(dense_tuple_sign_by_refinement(
         &polynomial,
@@ -2423,11 +2430,17 @@ pub fn combined_sign_uncertainty(
 
 /// Combines signs for A+B*sqrt(S), with S strictly positive and magnitude
 /// A^2-B^2*S. A zero magnitude alone does not select the cancelling sheet.
+/// A resource refusal in any supplied decision takes priority according to [`Classification::zip`].
 pub fn positive_root_sum_sign_from_components(
     rational_sign: Classification<RealSign>,
     radical_sign: Classification<RealSign>,
     magnitude_sign: Classification<RealSign>,
 ) -> Classification<RealSign> {
+    if let Classification::Uncertain(reason) = rational_sign.zip(radical_sign).zip(magnitude_sign)
+        && reason.is_resource_failure()
+    {
+        return Classification::Uncertain(reason);
+    }
     match magnitude_sign {
         Classification::Decided(RealSign::Positive) => rational_sign,
         Classification::Decided(RealSign::Negative) => radical_sign,
@@ -2518,7 +2531,8 @@ pub fn dense_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
 }
 
 /// Sign a reduced one-root sum after the caller has proved its radicand strictly
-/// positive. Equal component signs decide directly; opposing signs need the norm.
+/// positive. Equal component signs decide directly. Opposing signs need the norm.
+/// A work or storage refusal ends evaluation before the next component is queried.
 fn sign_with_positive_radicand<C: SelectedAlgebraContext>(
     rational: &DenseTensorPolynomial,
     radical: &DenseTensorPolynomial,
@@ -2528,7 +2542,13 @@ fn sign_with_positive_radicand<C: SelectedAlgebraContext>(
 ) -> Result<Classification<RealSign>, C::Error> {
     let reduce = |polynomial| dense_reduce_selected_tuple_relations(polynomial, sources);
     let rational_sign = dense_polynomial_tuple_sign(rational, sources, policy)?;
+    if rational_sign.is_resource_failure() {
+        return Ok(rational_sign);
+    }
     let radical_sign = dense_polynomial_tuple_sign(radical, sources, policy)?;
+    if radical_sign.is_resource_failure() {
+        return Ok(radical_sign);
+    }
     if let (Classification::Decided(rational_sign), Classification::Decided(radical_sign)) =
         (&rational_sign, &radical_sign)
         && let Some(sign) = same_positive_root_sheet_signs(*rational_sign, *radical_sign)
@@ -2608,6 +2628,7 @@ pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
     policy: &C,
 ) -> Result<Classification<RealSign>, C::Error> {
     let reduce = |polynomial| dense_reduce_selected_tuple_relations(polynomial, sources);
+    /// Reduce one tensor against the retained root equations, recording the blocked input on failure.
     macro_rules! reduce_input {
         ($value:expr, $path:literal) => {
             match reduce($value) {
@@ -2653,6 +2674,9 @@ pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
         sources,
         policy,
     )?;
+    if retained.is_resource_failure() {
+        return Ok(retained);
+    }
     let candidate = sign_with_positive_radicand(
         &expression.second,
         &expression.product,
@@ -2660,6 +2684,9 @@ pub fn dense_two_positive_square_root_sum_sign<C: SelectedAlgebraContext>(
         sources,
         policy,
     )?;
+    if candidate.is_resource_failure() {
+        return Ok(candidate);
+    }
     if let (Classification::Decided(retained), Classification::Decided(candidate)) =
         (&retained, &candidate)
         && let Some(sign) = same_positive_root_sheet_signs(*retained, *candidate)

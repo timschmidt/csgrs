@@ -1813,8 +1813,14 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 {
                     Classification::Decided(RealSign::Zero)
                 } else {
+                    let rational_sign = polynomial_sign(&system.incidence.rational)?;
+                    if let Classification::Uncertain(reason) = rational_sign
+                        && reason.is_resource_failure()
+                    {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     positive_root_sum_sign_from_components(
-                        polynomial_sign(&system.incidence.rational)?,
+                        rational_sign,
                         polynomial_sign(&system.incidence.radical)?,
                         Classification::Decided(RealSign::Zero),
                     )

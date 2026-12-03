@@ -561,6 +561,8 @@ pub struct Context {
     pub bounded: bool,
     /// Number of requests reaching the specialized sign authority.
     pub authority_calls: Cell<usize>,
+    /// Optional test hook run just before returning a one-root decision.
+    pub on_authority_return: Option<fn()>,
 }
 
 impl Context {
@@ -571,6 +573,7 @@ impl Context {
             authority,
             bounded,
             authority_calls: Cell::new(0),
+            on_authority_return: None,
         }
     }
 
@@ -635,6 +638,9 @@ impl SelectedAlgebraContext for Context {
         _root: &AlgebraicRootRepresentation,
     ) -> Result<Classification<RealSign>, ContextError> {
         self.authority_calls.set(self.authority_calls.get() + 1);
+        if let Some(hook) = self.on_authority_return {
+            hook();
+        }
         match self.authority {
             Authority::Defer => Ok(Classification::Uncertain(UncertaintyReason::Predicate)),
             Authority::Refuse(reason) => Ok(Classification::Uncertain(reason)),

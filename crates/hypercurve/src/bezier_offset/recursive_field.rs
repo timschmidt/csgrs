@@ -5421,7 +5421,13 @@ impl BezierRecursiveQuadraticParallelExpression2 {
             }
         }
         let rational_sign = polynomial_sign(&self.rational)?;
+        if rational_sign.is_resource_failure() {
+            return Ok(rational_sign);
+        }
         let radical_sign = polynomial_sign(&self.radical)?;
+        if radical_sign.is_resource_failure() {
+            return Ok(radical_sign);
+        }
         if let (Classification::Decided(rational), Classification::Decided(radical)) =
             (&rational_sign, &radical_sign)
             && let Some(sign) = same_positive_root_sheet_signs(*rational, *radical)

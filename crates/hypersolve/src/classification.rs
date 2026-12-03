@@ -53,9 +53,15 @@ macro_rules! decided {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Classification<T> {
     /// The classification was decided.
-    Decided(T),
+    Decided(
+        /// Value returned by the deciding operation under its active policy.
+        T,
+    ),
     /// The active policy could not decide the classification.
-    Uncertain(UncertaintyReason),
+    Uncertain(
+        /// Typed reason the operation could not supply a value.
+        UncertaintyReason,
+    ),
 }
 
 impl<T> Classification<T> {
@@ -67,6 +73,11 @@ impl<T> Classification<T> {
     /// Returns true when this classification carries an explicit uncertainty reason.
     pub const fn is_uncertain(&self) -> bool {
         matches!(self, Self::Uncertain(_))
+    }
+
+    /// Whether a work limit or unavailable storage stopped this decision.
+    pub const fn is_resource_failure(&self) -> bool {
+        matches!(self, Self::Uncertain(reason) if reason.is_resource_failure())
     }
 
     /// Pair two completed classifications, keeping both values on success.

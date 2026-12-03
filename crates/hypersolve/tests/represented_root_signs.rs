@@ -1116,3 +1116,86 @@ fn two_square_root_sums_propagate_authority_errors() {
         Err(ContextError::Authority)
     );
 }
+
+/// A refusal on a required component stops the one- or two-root decision at
+/// that authority call. At x = √2 both x − √2 and (x − √2)√3 have zero norm.
+#[test]
+fn radical_signs_stop_at_the_first_component_resource_refusal() {
+    let sources = [sqrt2()];
+    let retained = two_root(x(), c(-1), c(0), c(0));
+    let candidate = two_root(c(0), c(0), x(), c(-1));
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        for mode in [Mode::Strict, Mode::Approximate] {
+            let context = Context::new(mode, Authority::Refuse(reason), false);
+            assert_eq!(
+                dense_positive_square_root_sum_sign(&x(), &c(-1), &c(2), &sources, &context),
+                Ok(Classification::Uncertain(reason))
+            );
+            assert_eq!(context.authority_calls.get(), 1);
+            assert_eq!(context.policy.observed.get(), 0);
+            for expression in [&retained, &candidate] {
+                for sign in [
+                    dense_two_positive_square_root_sum_sign,
+                    dense_two_positive_square_root_sum_sign_at_projected_zero,
+                ] {
+                    let context = Context::new(mode, Authority::Refuse(reason), false);
+                    assert_eq!(
+                        sign(expression, &c(2), &c(3), &sources, &context),
+                        Ok(Classification::Uncertain(reason))
+                    );
+                    assert_eq!(context.authority_calls.get(), 1);
+                    assert_eq!(context.policy.observed.get(), 0);
+                    assert_eq!(
+                        sign(expression, &c(2), &c(3), &sources, &Context::strict()),
+                        Ok(Classification::Decided(RealSign::Zero))
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A precomputed norm can settle ordinary uncertainty about the smaller term.
+/// Resource refusals from already attempted components retain the zip priority.
+#[test]
+fn radical_sign_components_keep_resource_refusals_on_either_term() {
+    use Classification::{Decided, Uncertain};
+    let plus = Decided(RealSign::Positive);
+    let minus = Decided(RealSign::Negative);
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        assert_eq!(
+            positive_root_sum_sign_from_components(plus, Uncertain(reason), plus),
+            Uncertain(reason)
+        );
+        assert_eq!(
+            positive_root_sum_sign_from_components(Uncertain(reason), minus, minus),
+            Uncertain(reason)
+        );
+        assert_eq!(
+            positive_root_sum_sign_from_components(
+                Uncertain(reason),
+                plus,
+                Uncertain(UncertaintyReason::Predicate)
+            ),
+            Uncertain(reason)
+        );
+    }
+    assert_eq!(
+        positive_root_sum_sign_from_components(
+            Uncertain(UncertaintyReason::StorageUnavailable),
+            plus,
+            Uncertain(UncertaintyReason::BudgetExhausted)
+        ),
+        Uncertain(UncertaintyReason::BudgetExhausted)
+    );
+    assert_eq!(
+        positive_root_sum_sign_from_components(plus, Uncertain(UncertaintyReason::RealSign), plus),
+        plus
+    );
+}

@@ -25022,6 +25022,49 @@ fn recursive_parallel_expression_signs_keep_the_selected_speed_sheet() {
     }
 }
 
+/// A refusal on either coefficient ends the positive-speed sheet query before
+/// it constructs or caches a squared magnitude. The same expression can retry.
+#[test]
+fn recursive_parallel_expression_signs_stop_on_component_resource_failure() {
+    let scalar =
+        |value| DenseTensorPolynomial::try_new(Vec::new(), vec![Real::from(value)]).unwrap();
+    let field = RecursiveQuadraticField::base(Vec::new(), scalar(2), scalar(3)).unwrap();
+    let one = vec![field.constant(Real::one()).unwrap()];
+    let expression =
+        BezierRecursiveQuadraticParallelExpression2::new(one.clone(), one.clone(), one.into());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for reason in [
+            UncertaintyReason::StorageUnavailable,
+            UncertaintyReason::BudgetExhausted,
+        ] {
+            for refuse_at in [2, 3] {
+                let mut calls = 0;
+                let result = expression
+                    .sign_with_positive_speed(&policy, |_| {
+                        calls += 1;
+                        Ok(if calls == refuse_at {
+                            Classification::Uncertain(reason)
+                        } else {
+                            Classification::Decided(RealSign::Positive)
+                        })
+                    })
+                    .unwrap();
+                assert_eq!(result, Classification::Uncertain(reason));
+                assert_eq!(calls, refuse_at);
+                assert!(expression.squared_magnitude.get().is_none());
+            }
+        }
+        assert_eq!(
+            expression
+                .sign_with_positive_speed(&policy, |_| Ok(Classification::Decided(
+                    RealSign::Positive
+                )))
+                .unwrap(),
+            Classification::Decided(RealSign::Positive)
+        );
+    }
+}
+
 #[test]
 fn recursive_parallel_expression_signs_reject_poles_and_zero_speed() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
